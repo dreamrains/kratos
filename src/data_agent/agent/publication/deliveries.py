@@ -107,6 +107,8 @@ def product_admissions(requirements, available):
     admissions = {}
     for req in active:
         carried = prior_delivery_products(req)
+        request = req.get('business_request', {})
+        readback = request.get('arguments', {}).get('readback') if request.get('action') == 'continue_analysis' else None
         display = req.get('display_product_refs')
         for kind, products in available.items():
             key = kind + '_ids'
@@ -142,7 +144,7 @@ def product_admissions(requirements, available):
                     roles.add('candidate')
                 if selectable:
                     roles.add('selected')
-                    if offered and ref in direct and ref not in prior:
+                    if offered and ref in direct and (ref not in prior or readback and ref in readback['product_refs']):
                         roles.add('default')
     return admissions
 

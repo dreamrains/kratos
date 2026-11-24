@@ -229,10 +229,9 @@ def _create_execution_authorization_owner():
 
 
     def _referenced_prior_requests(current, originals, by_request):
-        """Use the same original spans to rank and to show literal references."""
+        """Rank literal navigation candidates; words never settle their meaning."""
         import re
-        from .request_language import (HISTORICAL_DEMONSTRATIVE, QUOTED_HISTORY_NAME, has_affirmative_keyword,
-                                       history_action, history_operand, literal_business_title, reference_terms)
+        from .request_language import QUOTED_HISTORY_NAME, literal_business_title, reference_terms
 
         wanted = reference_terms(current)
         hits = {rid: wanted.intersection(reference_terms(text)) for rid, text in originals.items()}
@@ -240,63 +239,31 @@ def _create_execution_authorization_owner():
         for rid, matches in hits.items():
             for match in matches:
                 owners_by_fragment.setdefault(match, set()).add(by_request[rid]['business_requirement_id'])
-        folded_current = current.casefold()
-        # Quotation delimiters belong to the reference, not the name. A
-        # prefix in an unquoted phrase can be separated only at a name already
-        # quoted in the canonical history. Keep all matching businesses.
-        quoted_name = QUOTED_HISTORY_NAME
-        demonstrative = r'(?=\s*' + HISTORICAL_DEMONSTRATIVE + r')'
-        bare = set(re.findall(r'(?<!\w)(\w+?)' + demonstrative, folded_current))
-        named = {name for original in originals.values()
-                 for match in re.findall(quoted_name, original.casefold()) for name in match if name}
-        # Quoted names are references only where they act as an operand
-        # of the current noun phrase. A quote that declares a name does
-        # not bind an older business that happens to use the same label.
-        possessive = r'(?=\s*的)'
-        known_possessive = {name for match in re.findall('(?:' + quoted_name + ')' + possessive, folded_current)
-                            for name in match if name in named}
-        quoted = known_possessive | {
-            name for match in re.findall('(?:' + quoted_name + ')' + demonstrative, folded_current)
-            for name in match if name}
-
-        def label_pattern(label):
-            token = re.escape(label)
-            return re.compile(r'(?<![a-z0-9_])' + token + r'(?![a-z0-9_])'
-                              if label.isascii() else token, re.IGNORECASE)
-
-        labels = set(quoted) | bare
-        if bare:
-            for name in named:
-                if any(phrase.endswith(name) and (not name.isascii() or label_pattern(name).search(phrase))
-                       for phrase in bare):
-                    labels.add(name)
-        patterns = {label: label_pattern(label) for label in labels}
-
+        folded = current.casefold()
+        labels = {label.casefold() for match in re.findall(QUOTED_HISTORY_NAME, current)
+                  for label in match if label}
+        # A historical quoted name can also occur unquoted in the current
+        # question. Keep it even under negation: C14 sees the actual originals.
+        for original in originals.values():
+            for match in re.findall(QUOTED_HISTORY_NAME, original):
+                labels.update(label.casefold() for label in match if label and label.casefold() in folded)
+        patterns = [re.compile(r'(?<![a-z0-9_])' + re.escape(label) + r'(?![a-z0-9_])'
+                              if label.isascii() else re.escape(label), re.IGNORECASE)
+                    for label in labels]
         ranks, references = {}, {}
         for rid, original in originals.items():
             item = by_request[rid]
             title = literal_business_title(original)
-            title_text = title[1].strip() if title else ''
-            full_title = (item['id'] == item['business_requirement_id'] and title is not None
-                          and title_text.casefold() in folded_current)
-            spans = set()
-            if full_title:
-                operand = history_operand(re.escape(title_text.casefold()))
-                for use in re.finditer(history_action(operand)
-                                       + r'(?=\s|[，,。；;、！？!?]|$)|' + operand + r'\s*(?:'
-                                       + HISTORICAL_DEMONSTRATIVE + r'|的(?:正式|原|旧)?答复)', folded_current):
-                    if has_affirmative_keyword(current, (use[0],)):
-                        spans.add(title.span(1))
-                        break
-            matched = {name for name, pattern in patterns.items() if pattern.search(original)}
-            if matched:
-                for sentence in re.finditer(r'[^。！？!?；;\r\n]+[。！？!?；;]*', original):
-                    if any(patterns[name].search(sentence[0]) for name in matched):
-                        spans.add(sentence.span())
+            full_title = bool(item['id'] == item['business_requirement_id'] and title
+                              and title[1].strip().casefold() in folded)
+            spans = {title.span(1)} if full_title else set()
+            for sentence in re.finditer(r'[^。！？!?；;\r\n]+[。！？!?；;]*', original):
+                if any(pattern.search(sentence[0]) for pattern in patterns):
+                    spans.add(sentence.span())
             if spans:
                 references[rid] = [{'start': start, 'end': end, 'text': original[start:end]}
                                    for start, end in sorted(spans)]
-            ranks[rid] = (2 if full_title and title.span(1) in spans else int(bool(spans)),
+            ranks[rid] = (2 if full_title else int(bool(spans)),
                           sum(len(owners_by_fragment[match]) == 1 for match in hits[rid]))
         return ranks, references
 
@@ -372,7 +339,7 @@ def _create_execution_authorization_owner():
         return packed
 
 
-    def _prior_business(loop, messages, root, remaining, sources, read_prior, proposed=()):
+    def _prior_business(loop, messages, root, remaining, sources, read_prior, proposed=(), exact_requests=()):
         """Offer verified old business candidates independently of conversational recency."""
         selected = root.get('business_requirement_id')
         if selected == root['id']:
@@ -381,8 +348,9 @@ def _create_execution_authorization_owner():
         members = [r for r in state.answer_requirements if r.get('request_root')
                    and r.get('lifecycle_status') == 'active' and r['id'] != root['id']]
         owners = {r['id'] for r in members if r.get('business_requirement_id') == r['id']}
-        proposed_owners = {row.get('action', {}).get('arguments', {}).get('task_id')
-            for row in proposed if row.get('name') == 'continue_analysis'} & owners
+        proposed_owners = ({row.get('action', {}).get('arguments', {}).get('task_id')
+            for row in proposed} |
+            {row['business_requirement_id'] for row in members if row['source_message_ref'] in exact_requests}) & owners
         if selected:
             owners.intersection_update({selected})
         by_request = {r['source_message_ref']: r for r in members
@@ -447,18 +415,27 @@ def _create_execution_authorization_owner():
                     pass  # An unavailable answer grants no historical basis.
             return row
 
+        exact_owners = proposed_owners | ({selected} if selected else set())
         groups = {}
-        for rid in sorted(originals, key=priority):
+        for rid in sorted(originals, key=lambda rid: (by_request[rid]['business_requirement_id'] not in exact_owners, priority(rid))):
             item = by_request[rid]
             owner_row = item['id'] in owners
-            group = ('business', item['business_requirement_id']) if owner_row or rid in changes or rid in references else ('request', rid)
+            group = ('business', item['business_requirement_id']) if owner_row or item['business_requirement_id'] in exact_owners or rid in changes or rid in references else ('request', rid)
             groups.setdefault(group, []).append(rid)
-        explicit, optional, exclude = [], [], set()
-        incomplete = False
+        exact, explicit, optional, exclude = [], [], [], set()
+        omissions = []
+        missing_exact = {by_request[rid]['business_requirement_id'] for rid in by_request
+                         if rid not in originals and by_request[rid]['business_requirement_id'] in exact_owners}
+        for owner in sorted(missing_exact):
+            omissions.append({'business_id': owner, 'reason': 'canonical_original_unavailable',
+                'request_ids': sorted(rid for rid in by_request if by_request[rid]['business_requirement_id'] == owner)})
+            exclude.update(rid for rid in by_request if by_request[rid]['business_requirement_id'] == owner)
         remaining -= 2  # Array brackets for prior_business.
         for (kind, key), request_ids in groups.items():
             is_referenced = kind == 'business' and (ranked_owners.get(key, (0, 0))[0] > 0
                                                    or key in proposed_owners)
+            if kind == 'business' and key in missing_exact:
+                continue
             if kind == 'business':
                 request_ids.sort(key=lambda rid: by_request[rid]['id'] != key)
                 has_original = by_request[request_ids[0]]['id'] == key
@@ -467,22 +444,37 @@ def _create_execution_authorization_owner():
                 if is_referenced or len(request_ids) > 1 or not has_original:
                     exclude.update(request_ids)
                 if not has_original:
-                    incomplete |= is_referenced
+                    if is_referenced:
+                        omissions.append({'business_id': key, 'request_ids': request_ids, 'reason': 'canonical_original_unavailable'})
                     continue
-            if is_referenced:
+            if kind == 'business' and key in exact_owners:
+                exact.append(request_ids)
+            elif is_referenced:
                 explicit.extend(request_ids)
             else:
                 optional.append((key, request_ids))
         # Competing literal matches share the budget before any candidate
         # gets more text or unrelated history is considered.
-        rows = _fit_business_rows([verified_row(rid) for rid in explicit], remaining, references, allow_excerpt=True)
-        incomplete |= bool(explicit and not rows)
+        rows = []
+        for request_ids in exact:
+            # Exact proposed identities use the existing complete SDK request
+            # capacity check. The incidental history allowance must not remove
+            # their original conditions or effective amendments.
+            group_rows = [verified_row(rid) for rid in request_ids]
+            rows.extend(group_rows)
+            remaining = max(0, remaining-sum(map(_history_row_size, group_rows)))
+        ranked_rows = _fit_business_rows([verified_row(rid) for rid in explicit], remaining, references, allow_excerpt=True)
+        if explicit and not ranked_rows:
+            for owner in sorted({by_request[rid]['business_requirement_id'] for rid in explicit}):
+                omissions.append({'business_id': owner, 'reason': 'candidate_exceeds_history_capacity',
+                    'request_ids': [rid for rid in explicit if by_request[rid]['business_requirement_id'] == owner]})
+        rows.extend(ranked_rows)
         bindings = {}
         for row in rows:
             answers = bindings.setdefault(row['business_id'], [])
             if 'answer_ref' in row:
                 answers.append(row['answer_ref'])
-        remaining -= sum(map(_history_row_size, rows))
+        remaining -= sum(map(_history_row_size, ranked_rows))
         for key, request_ids in optional:
             if remaining <= 0:
                 break
@@ -494,7 +486,7 @@ def _create_execution_authorization_owner():
             rows.extend(group_rows)
             remaining -= sum(map(_history_row_size, group_rows))
             exclude.update(row['request_id'] for row in group_rows)
-        return rows, remaining, exclude, bindings, incomplete
+        return rows, remaining, exclude, bindings, omissions
 
 
 
@@ -844,16 +836,19 @@ def _create_execution_authorization_owner():
                 ref = origin.message['answer_ref']
                 pinned = {'request_id': request_id, 'text': headers[request_id][0]['original_text'],
                           'answer_ref': {key: ref[key] for key in ('answer_id', 'sha256')}}
-                remaining -= _history_row_size(pinned)
-                if remaining < 0:
-                    raise ContractError('execution_rewrite_scope', '所选原答的原请求超过本次许可上下文容量。')
+                remaining = max(0, remaining-_history_row_size(pinned))
                 if confirmation:
                     from .publication.accepted_answers import answer_sources_current
                     if not answer_sources_current(loop, origin.answer['source_snapshot']):
                         raise ContractError('stale_answer_baseline', '同名原答的已选来源版本已变化。')
-                    return [], [pinned], {}, False
-            business, remaining, exclude, bindings, incomplete = _prior_business(
-                loop, messages, root, remaining, sources, read_prior, proposed)
+                    return [], [pinned], {}, []
+            requested_answers = {row.get('action', {}).get('arguments', {}).get('readback', {}).get('answer_ref')
+                for row in proposed if row.get('name') == 'continue_analysis'
+                and isinstance(row.get('action', {}).get('arguments', {}).get('readback'), dict)}
+            exact_requests = {rid for rid, header in headers.items()
+                              if header[2]['answer_ref']['answer_id'] in requested_answers}
+            business, remaining, exclude, bindings, omissions = _prior_business(
+                loop, messages, root, remaining, sources, read_prior, proposed, exact_requests)
             if pinned:
                 exclude = {*exclude, pinned['request_id']}
                 if any(row.get('answer_ref', {}).get('answer_id') == pinned['answer_ref']['answer_id']
@@ -879,7 +874,7 @@ def _create_execution_authorization_owner():
                 if remaining < -1:
                     break
                 retained.append(row)
-            return business, ([pinned] if pinned else []) + list(reversed(retained)), bindings, incomplete
+            return business, ([pinned] if pinned else []) + list(reversed(retained)), bindings, omissions
         except ContractError:
             raise
         except (ValueError, OSError, KeyError, TypeError) as exc:
@@ -928,16 +923,17 @@ def _create_execution_authorization_owner():
             'tool_catalog': _catalog_view(catalog)}
         from data_agent.skills.catalogue import method_catalogue
         request['method_materials']=method_catalogue()[0]
-        business, prior_context, historical_bindings, incomplete = _history_projection(
+        business, prior_context, historical_bindings, omissions = _history_projection(
             loop, history, root, sources, expanded, rewrite=rewrite, confirmation=confirmation,
             proposed=actions.values())
         request['prior_business'] = business
-        if incomplete:
+        if omissions:
             request['history_candidates_incomplete'] = True
+            request['history_omissions'] = omissions
         if prior_context:
             request['prior_requests'] = prior_context
         offered_answers = _offered_answer_refs(request)
-        if not incomplete and (offered_answers or len(historical_bindings)>1):
+        if offered_answers or len(historical_bindings)>1:
             request['history_selection'] = True
             if offered_answers:
                 request['rewrite_authorization'] = True
@@ -1051,7 +1047,7 @@ def _create_execution_authorization_owner():
         grants=source_scope_grants(loop.context,root,record,expected)
         if expected==current:return expected,grants
         scope=record['business_scope']
-        if scope['decision']!='allow':return expected
+        if scope['decision']!='allow':return expected,grants
         from data_agent.tools.registry import registry
         for receipt in loop.context.analysis_state.tool_receipts:
             name=receipt['tool_name'];binding=receipt.get('operation_binding') or {}
@@ -1181,7 +1177,8 @@ def _create_execution_authorization_owner():
         if confirmed:
             return
         selected = record.get('history_business_id')
-        if record['history_candidates_incomplete'] or selected not in (None, business_id):
+        offered = {row['business_id'] for row in record['request_original']['input'].get('prior_business', ())}
+        if business_id not in offered or selected not in (None, business_id):
             raise ContractError('execution_reference_unresolved', '本动作未绑定本次原问的明确历史业务。',
                                 fault_scope='call', recoverability='correct_proposal')
 

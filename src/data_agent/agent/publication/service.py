@@ -257,6 +257,10 @@ class PublicationService:
             carried_answers = {}
             for rid, req in active.items():
                 for prior in prior_delivery_records(req):
+                    readback = req.get('business_request', {}).get('arguments', {}).get('readback')
+                    if readback and not any(rid in product_owners.get((kind, ref), ())
+                            for kind, refs in prior['products'].items() for ref in refs):
+                        continue
                     if prior.get('reply_id'):
                         carried_answers.setdefault(prior['answer_id'], (prior, []))[1].append(rid)
             for aid, (prior, owners) in carried_answers.items():

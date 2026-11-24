@@ -2241,3 +2241,95 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
         assert len(permissions) == 1
         live = '\n'.join(row.get('reply_content', '') for row in previews)
         assert '180' in live and '记录数：12' not in live
+
+
+@pytest.mark.parametrize('select_optional,permit_optional', [(False, True), (True, True), (True, False)])
+def test_history_selection_uses_exact_members_not_cumulative_keywords(engine, tmp_path, select_optional, permit_optional):
+    from tests.test_native_business_contracts import seed
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.renderer import accepted_render_rows
+    from data_agent.agent.publication.turns import TERMINAL_CHANNEL
+
+    loop, _ = engine
+    seed(loop)
+    sdk = []
+    first = run(loop, ReturnAuthor(A, [('start_analysis', {'datasets': ['orders']}), COUNT],
+                ('start_analysis', 'describe_dataset'), [], statistic='rows'), sdk, streaming=True)
+    first_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    second = run(loop, ReturnAuthor(C, [('continue_analysis', {}), SUM],
+                 ('continue_analysis', 'describe_dataset'), [], statistic='sum'), sdk, streaming=True)
+    second_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    def published(answer, statistic):
+        visible = {row['ref'] for row in accepted_render_rows(answer, {'claim'}, visible=True)}
+        return next(claim for claim in answer['source_snapshot']['claims']
+                    if claim['id'] in visible and claim['target'].get('statistic') == statistic)
+    rows, total = published(first, 'rows'), published(second, 'sum')
+    assert rows['value'] == 12 and total['value'] == 180
+    original = '沿用已发布的 amount 合计；可附上原记录数，保原范围和方法，不重算。'
+    default = {'answer_ref': second_ref['answer_id'], 'product_refs': [total['id']]}
+
+    class Author(ReturnAuthor):
+        def __init__(self):
+            super().__init__(original, [('continue_analysis', {'readback': deepcopy(default)})],
+                             ('continue_analysis',), [], statistic='sum')
+            if permit_optional:
+                self.readback_permissions.append({'answer_ref': first_ref['answer_id'], 'product_refs': [rows['id']]})
+            self.offered = []
+            self.presentation_position = None
+
+        def chat(self, messages, system='', tools=None, **kwargs):
+            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1]) if '</accepted_answer_contract>\n' in system else None
+            response = super().chat(messages, system=system, tools=tools, **kwargs)
+            for call in response.tool_calls:
+                if call.name != TERMINAL_CHANNEL:
+                    continue
+                self.offered = deepcopy(view['product_slots'])
+                optional = [slot for slot, row in self.offered.items() if row['ref'] == rows['id']]
+                assert bool(optional) == permit_optional
+                assert all(not self.offered[slot]['included_by_default'] for slot in optional)
+                mandatory = [row for row in self.offered.values() if row['ref'] == total['id']]
+                assert mandatory and all(row['included_by_default'] for row in mandatory)
+                call.arguments['products'] = optional if select_optional else []
+                if select_optional and optional:
+                    positions = view['presentation_slots']
+                    matches = [position for position in positions
+                               if position['owner'] == {'kind': 'claim', 'ref': rows['id']}
+                               and position['role'] == 'column_label' and position['path'] == ['label']]
+                    assert len(matches) == 1
+                    position = matches[0]
+                    self.presentation_position = position['slot']
+                    from data_agent.agent.publication.contracts import encode
+                    self.review_presentations.add(encode({'owner': position['owner'], 'path': position['path'],
+                        'role': position['role'], 'text': 'Metric'}))
+                    call.arguments['presentation'] = [{'slot': position['slot'], 'text': 'Metric'}]
+                call.raw_arguments = json.dumps(call.arguments, ensure_ascii=False)
+            return response
+
+    author = Author()
+    before = len(loop.context.analysis_state.tool_receipts)
+    offset = len(sdk)
+    combined = run(loop, author, sdk, streaming=True)
+    fresh = loop.context.analysis_state.tool_receipts[before:]
+    assert [receipt['tool_name'] for receipt in fresh if receipt['tool_name'] != 'tool_search'] == ['continue_analysis']
+    assert sum(request['purpose'] == 'execution_authorization' for request in sdk[offset:]) == 1
+    visible = {row['ref'] for row in accepted_render_rows(combined, {'claim'}, visible=True)}
+    assert total['id'] in visible
+    if select_optional and permit_optional:
+        assert author.presentation_position is not None and 'Metric' in combined['body']
+    assert (rows['id'] in visible) == (select_optional and permit_optional)
+    links = {row['answer_ref']['answer_id'] for row in accepted_render_rows(combined, {'continuation'}, visible=True)}
+    assert second_ref['answer_id'] in links
+    assert (first_ref['answer_id'] in links) == (select_optional and permit_optional)
+    assert read_answer(loop.session_id, first_ref) == first
+    assert read_answer(loop.session_id, second_ref) == second
+    combined_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    assert read_answer(loop.session_id, combined_ref)['body'] == combined['body']
+    assert read_answer(loop.session_id, combined_ref)['render_trace'] == combined['render_trace']
+    from data_agent.agent.publication.answer_source import _baseline_expected_views
+    frozen = _baseline_expected_views(loop, combined_ref, answer=read_answer(loop.session_id, combined_ref))
+    assert total['id'] in frozen['claim']
+    assert (rows['id'] in frozen['claim']) == (select_optional and permit_optional)
+    (tmp_path / 'exact-multiple-answer-members.json').write_text(json.dumps({
+        'sdk': sdk[offset:], 'originals': [first_ref, second_ref], 'answer': combined,
+        'expected': {'default_sum': 180, 'optional_rows': 12, 'selected': select_optional and permit_optional}},
+        ensure_ascii=False), encoding='utf-8')

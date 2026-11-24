@@ -204,7 +204,7 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None) -
     return _commit_business_change(loop,frame,mutate,action='start_analysis',arguments=arguments)
 
 
-@registry.register(name='continue_analysis',description='可选：继续准确原业务。新工作用typed obligations；只读回已发表成员时，用readback.answer_ref准确AA身份及product_refs成员，可选source_ref定位当前原文。允许单项或累计多个成员，不用统计词或latest猜。普通改写在submit_answer同次完成，无须continue。',
+@registry.register(name='continue_analysis',description='可选：继续准确原业务。新工作用typed obligations；只读回已发表成员时，用readback.answer_ref准确AA身份及product_refs成员，可选source_ref定位当前原文。该对象的product_refs保默认必答；同业务其他C14获准AA的正式成员可在原终稿products同次选入累计，不新增握手，不用统计词或latest猜。普通改写在submit_answer同次完成，无须continue。',
     declare=lambda context,args:operation_deliveries(context,args,'continue_analysis'),
     schema_overrides={'obligations':_business_obligations_schema(scope_required=True),
                       'readback': {'type':['object','null'],'additionalProperties':False,

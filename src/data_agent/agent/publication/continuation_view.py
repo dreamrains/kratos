@@ -61,7 +61,73 @@ def selected_prior_readback(root):
     return None
 
 
-def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, selected_readback=None,
+def readback_product_choices(loop, root, baselines, headers, canonical_products, read):
+    """Offer only current, published members of explicitly permitted old answers.
+
+    The single readback names its default members. Other C14-permitted answers
+    of that same business offer optional products for the existing terminal
+    selection; permission alone never makes them default results.
+    """
+    from .answer_source import _baseline_product_views
+    from data_agent.agent.execution_authorization import publication_output_scope, require_resolved_reference
+    selection = selected_prior_readback(root)
+    values = {kind: {} for kind in ('claim', 'artifact', 'effect')}
+    records, unavailable = [], []
+    if not selection:
+        return values, records, unavailable
+    authorized = publication_output_scope(loop)
+    grants = authorized[0]['answer_refs'] if authorized else ()
+    owner = root.get('business_requirement_id')
+    ordered = sorted(grants, key=lambda row: row['answer_ref'] != selection['answer_ref'])
+    seen = set()
+    for grant in ordered:
+        aid = grant['answer_ref']
+        baseline, header = baselines.get(aid), headers.get(aid)
+        if not baseline or not header:
+            unavailable.append({'answer_id': aid, 'reason': 'canonical_answer_unavailable'})
+            continue
+        reference, reply = header[2]['answer_ref'], header[2]['reply_id']
+        origins = {req['id'] for req in baseline['requirements']
+                   if req.get('request_root') and not req['withdrawn']
+                   and req.get('business_context', {}).get('owner_id') == owner}
+        if not origins:
+            continue  # This action continues one exact business, never another task.
+        answer = read(reference)
+        if answer is None:
+            unavailable.append({'answer_id': aid, 'reason': 'canonical_answer_unavailable'})
+            continue
+        allowed = grant['product_refs']
+        members = [row for row in baseline['published_products']
+                   if row.get('product_sha256') and origins.intersection(row.get('requirement_ids', ()))
+                   and (allowed is None or row['ref'] in allowed)]
+        require_resolved_reference(loop, reference, arguments={'product_refs': [row['ref'] for row in members]})
+        by_origin = {}
+        for row in members:
+            kind, ref = row['kind'], row['ref']
+            try:
+                current = _baseline_product_views(loop, reference, answer=answer,
+                    canonical_products=canonical_products, members={(kind, ref)})[kind][ref]
+                if kind == 'artifact' and chart_publication_gap(current):
+                    raise ContractError('prior_readback_current', 'The original chart is not a current formal product.')
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                unavailable.append({'answer_id': aid, 'kind': kind, 'ref': ref,
+                                    'reason': getattr(exc, 'code', 'original_member_unavailable')})
+                continue
+            if ref in values[kind] and values[kind][ref] != current:
+                raise ContractError('prior_readback_conflict', '同一正式成员具有冲突的原答视图。')
+            if (kind, ref) in seen:
+                continue
+            values[kind][ref] = current
+            seen.add((kind, ref))
+            origin = next(rid for rid in row['requirement_ids'] if rid in origins)
+            by_origin.setdefault(origin, {key: [] for key in values})[kind].append(ref)
+        for origin, products in by_origin.items():
+            records.append({'answer_id': aid, 'answer_ref': deepcopy(reference), 'reply_id': reply,
+                            'origin_requirement_id': origin, 'products': products})
+    return values, records, unavailable
+
+
+def partial_delivery_refs(host, request_id, baselines, *, rule_context=None,
                           rewrite_origins=None):
     """Find previously rendered products with the exact current proof.
 
@@ -88,8 +154,6 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, sel
             business.pop(key, None)
         return identity
     for baseline in reversed(baselines):
-        if selected_readback and baseline['answer_id']!=selected_readback['answer_ref']:
-            continue
         for original in baseline['requirements']:
             rid = original['id']
             requirement = current.get(rid)
@@ -104,15 +168,12 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, sel
             display = requirement.get('display_product_refs')
             refs = {kind: set() for kind in product_maps}
             changed_products = set()
-            readback = bool(selected_readback)
-            seen = carried.setdefault(turn['id'] if readback else rid, {kind: set() for kind in product_maps})
+            seen = carried.setdefault(rid, {kind: set() for kind in product_maps})
             for row in baseline['published_products']:
                 if rid not in row.get('requirement_ids', ()):
                     continue
                 kind, ref = row['kind'], row['ref']
                 product = product_maps[kind].get(ref)
-                if selected_readback and ref not in selected_readback['product_refs']:
-                    continue
                 if (product is None or row.get('product_sha256') != digest(encode(product))
                         or kind in {'claim', 'artifact'} and display is not None and ref not in display
                         or kind == 'artifact' and chart_publication_gap(product)):
@@ -120,16 +181,6 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, sel
                     continue
                 if ref not in seen[kind]:
                     refs[kind].add(ref)
-            if readback and any(refs.values()):
-                aid = baseline['answer_id']
-                for kind, identifiers in refs.items():
-                    seen[kind].update(identifiers)
-                result.setdefault(turn['id'], []).append({
-                    'answer_id': aid, 'answer_ref': deepcopy(baseline['answer_ref']),
-                    'reply_id': baseline['reply_id'], 'origin_requirement_id': rid,
-                    'products': {kind: sorted(values) for kind, values in refs.items()},
-                })
-                continue
             if any(refs.values()):
                 prior_claims = {c['id']: c for c in baseline.get('claims', [])}
                 # Baseline texts come only from actual accepted render spans.
@@ -184,9 +235,6 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None, sel
                                'products': {kind: sorted(values) for kind, values in refs.items()},
                                **({'text_parts': texts} if texts else {}),
                                **({'obligation_checks': checks} if checks else {})})
-    if selected_readback and set(selected_readback['product_refs']) != set().union(
-            *carried.get(turn['id'], {}).values()):
-        return {}  # Exact requested members must all remain current and published.
     return result
 
 
@@ -397,4 +445,11 @@ def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()
         for product in host.get(key, []):
             if product.get('receipt_id', product.get('target', {}).get('receipt_id')) in receipt_ids | read_receipts:
                 refs[kind].discard(product['id'])
+    for requirement in requirements.values():
+        selection = requirement.get('business_request', {})
+        if (selection.get('action') == 'continue_analysis' and selection.get('arguments', {}).get('readback')
+                and selection.get('source_message_ref') == requirement['source_turn']):
+            for kind in refs:
+                refs[kind].difference_update(requirement.get(kind + '_ids', ()))
+                refs[kind].difference_update(requirement.get('product_' + kind + '_ids', ()))
     return refs

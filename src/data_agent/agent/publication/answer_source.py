@@ -453,14 +453,30 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
         answer = accepted_answers.read_answer(loop.session_id, registered_answer_ref)
     source = answer['source_snapshot']
     expected = _product_maps(source['claims'], source['artifacts'], source.get('effects', []))
+    visible_current = {(trace['kind'], trace['ref'])
+                       for trace in accepted_render_rows(answer, expected, visible=True)}
+    def current_readback(req):
+        selection = req.get('business_request', {})
+        return selection.get('action') == 'continue_analysis' and selection.get('arguments', {}).get('readback')
     supported = {('claim', ref) for req in source['requirements'] if not req['withdrawn']
-                 for ref in req.get('context_claim_ids', [])}
+                 for ref in req.get('context_claim_ids', [])
+                 if not current_readback(req) or ('claim', ref) in visible_current}
     for trace in accepted_render_rows(answer):
         if trace['kind'] in expected:
             supported.add((trace['kind'], trace['ref']))
         supported.update(('claim', ref) for ref in trace.get('claim_refs', ()))
-    previous_deliveries = [(req, prior) for req in source['requirements']
-                           for prior in prior_delivery_records(req)]
+    previous_deliveries = []
+    for req in source['requirements']:
+        for prior in prior_delivery_records(req):
+            if current_readback(req):
+                # Optional offered members are not promoted by saving the
+                # candidate snapshot. A later rewrite sees actual publication.
+                products = {kind: [ref for ref in refs if (kind, ref) in visible_current]
+                            for kind, refs in prior['products'].items()}
+                if not any(products.values()):
+                    continue
+                prior = dict(prior, products=products)
+            previous_deliveries.append((req, prior))
     earlier = registered_answers[:registered_answers.index(registered_answer_ref)]
     opened = {}
     for req, previous in previous_deliveries:
@@ -859,7 +875,7 @@ def _completed_source_change_requests(root, owners, scoped, projected, origins):
             closed.add(original['id'])
     return closed
 
-def _rewrite_candidates(session_id, headers, request, recent_requests):
+def _rewrite_candidates(session_id, headers, request, recent_requests, *, exact_answers=()):
     """Locate canonical replies without opening unselected accepted objects."""
     from data_agent.agent.request_language import QUOTED_HISTORY_NAME, literal_business_title
     from data_agent.agent.request_context import AUXILIARY_HISTORY_BYTES
@@ -869,6 +885,7 @@ def _rewrite_candidates(session_id, headers, request, recent_requests):
     labels = {label.casefold() for match in re.findall(QUOTED_HISTORY_NAME, request)
               for label in match if label}
     terms = set(re.findall(r'[a-z0-9_]+|[\u4e00-\u9fff]', current))
+    exact_answers = set(exact_answers)
     ranked = []
     for index, (root, _, message, _) in enumerate(headers):
         if root.get('lifecycle_status') != 'active':
@@ -883,19 +900,36 @@ def _rewrite_candidates(session_id, headers, request, recent_requests):
                  for label in match if label}
         named = bool(labels & names or title and title[1].strip().casefold() in current)
         candidate_terms = set(re.findall(r'[a-z0-9_]+|[\u4e00-\u9fff]', original.casefold()))
-        priority = (aid in request, named, len(terms & candidate_terms), source in recent_requests, index)
+        exact = aid in exact_answers or aid in request
+        priority = (exact, named, len(terms & candidate_terms), source in recent_requests, index)
         row = {'answer_id': aid, 'session_id': session_id, 'content_sha256': sha,
                'source_requirement_ids': [root['id']],
-               'original_requests': [original] if aid in request or named or source in recent_requests else []}
+               'original_requests': [original] if exact or named or source in recent_requests else []}
         ranked.append((priority, row))
     candidates = {}
     remaining = AUXILIARY_HISTORY_BYTES
-    for _, row in sorted(ranked, key=lambda item: item[0], reverse=True):
+    omitted, text_omitted = [], []
+    for priority, row in sorted(ranked, key=lambda item: item[0], reverse=True):
         size = len(encode(row).encode('utf-8'))
+        if priority[0]:
+            # A concrete identity uses the existing whole-request capacity
+            # policy; optional navigation cannot evict its original question.
+            candidates[row['answer_id']] = row
+            remaining = max(0, remaining-size)
+            continue
+        if size > remaining and row['original_requests']:
+            text_omitted.append(row['answer_id'])
+            row = dict(row, original_requests=[])
+            size = len(encode(row).encode('utf-8'))
         if size <= remaining:
             candidates[row['answer_id']] = row
             remaining -= size
-    return candidates
+        else:
+            omitted.append(row['answer_id'])
+    coverage = {'candidate_count': len(ranked), 'offered_count': len(candidates),
+        'omitted_answer_ids': omitted, 'original_text_omitted_answer_ids': text_omitted,
+        'instruction': 'This is navigation, not selection or permission. Omitted material is not nonexistent or ambiguous; do not substitute another answer.'}
+    return candidates, coverage
 
 def _review_context(root, headers, prior, read, read_sources):
     """Use original request context and only exact accepted historical material."""

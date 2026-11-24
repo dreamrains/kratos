@@ -1399,3 +1399,69 @@ def test_candidate_registration_does_not_read_values_outside_the_calculation_win
     assert not any(r['tool_name'] in {'describe_dataset','compare_periods','run_python'}
         for r in loop.context.analysis_state.tool_receipts)
     assert len(loop.context.analysis_state.hypothesis_sets)==1
+
+
+@pytest.mark.parametrize('title,repeats', [('A', 70), ('net value', 70), ('net_value', 500)])
+def test_exact_task_proposal_keeps_the_whole_original_before_unrelated_history(engine, title, repeats):
+    from tests.test_native_business_contracts import run, seed
+    from tests.support.publication_runtime import kernel_request_frame
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    from data_agent.agent.execution_authorization import authorize_once, require_historical_business
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.request_context import AUXILIARY_HISTORY_BYTES
+    from data_agent.agent.publication.contracts import encode
+
+    loop, _ = engine
+    seed(loop)
+    original = title + '，报告 orders 的 amount 合计。' + '保留来源和适用范围。' * repeats
+    original += '中间条件：只使用原始记录，不把记录数解释为去重人数。'
+    original += '保留必要限制。' * 60
+    run(loop, original, [('start_analysis', {'datasets': ['orders']}),
+                        ('describe_dataset', {'name': 'orders', 'sum_columns': ['amount'], 'record_count': False})])
+    target = next(row for row in loop.context.analysis_state.answer_requirements
+                  if row.get('request_root') and row['original_text'] == original)
+    target_answer = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    for index in range(5):
+        other = f'另一项业务{index}，报告 orders 的实际记录数。' + '与前项独立，保留本项来源。' * 90
+        run(loop, other, [('start_analysis', {'datasets': ['orders']}),
+                          ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []})])
+    current = 'Please continue task ' + target['id'] + '; retain its full original scope.'
+    frame = kernel_request_frame(loop, ['continue_analysis'], current)
+    author = FixedAuthorizationClient(permitted=('continue_analysis',))
+    loop.auxiliary_llm_client = author
+    before = deepcopy(loop.context.analysis_state.tool_receipts)
+    authorize_once(loop, proposed=[ToolCall('exact_task', 'continue_analysis', {'task_id': target['id']})])
+    request, = author.requests
+    row, = [row for row in request['prior_business'] if row['business_id'] == target['id']]
+    assert row['request_id'] == target['source_message_ref'] and row['text'] == original
+    assert 'text_excerpt' not in row
+    assert row['answer_ref']['answer_id'] == target_answer['answer_id']
+    assert row['answer_ref']['sha256'] == target_answer['sha256']
+    if len(encode(row).encode()) <= AUXILIARY_HISTORY_BYTES - 4:
+        assert len(encode(request['prior_business']).encode()) + len(encode(request.get('prior_requests', [])).encode()) <= AUXILIARY_HISTORY_BYTES
+    else:
+        assert request['prior_business'] == [row] and not request.get('prior_requests')
+        assert '中间条件：只使用原始记录，不把记录数解释为去重人数。' in row['text']
+    require_historical_business(loop, target['id'])
+    assert loop.context.analysis_state.tool_receipts == before
+    assert request['current_request']['text'] == current and frame.request_id == request['binding']['request_id']
+
+
+def test_answer_navigation_pins_exact_identity_and_reports_omitted_material_without_selecting_it():
+    from data_agent.agent.publication.answer_source import _rewrite_candidates
+    from data_agent.agent.request_context import AUXILIARY_HISTORY_BYTES
+    headers = []
+    for index in range(50):
+        aid = f'answer_{index:03}'
+        original = f'net_value_{index}，' + 'Keep the middle condition and original scope. ' * 400
+        root = {'id': f'req_{index}', 'source_message_ref': f'msg_{index}',
+                'original_text': original, 'lifecycle_status': 'active'}
+        ref = {'answer_id': aid, 'content_sha256': 'sha256:' + 'a' * 64}
+        headers.append((root, f'business_{index}', {'answer_ref': ref}, None))
+    selected, coverage = _rewrite_candidates('session', headers, 'Please use answer_001.', set())
+    assert selected['answer_001']['original_requests'] == [headers[1][0]['original_text']]
+    assert len(headers[1][0]['original_text'].encode()) > AUXILIARY_HISTORY_BYTES
+    assert coverage['candidate_count'] == 50 and coverage['offered_count'] == 1
+    assert set(coverage['omitted_answer_ids']) == {f'answer_{i:03}' for i in range(50) if i != 1}
+    assert 'not nonexistent or ambiguous' in coverage['instruction']
+    assert all('permission' not in row and 'selected' not in row for row in selected.values())

@@ -79,7 +79,7 @@ def _create_authorization_contracts():
             else:
                 instructions += '改写须同时给准确answer_refs。仅选择能独立确定的对象，依据不足留空。'
         if request.get('history_candidates_incomplete'):
-            instructions += ' 字面匹配的业务依据超限或不全，不能凭剩余历史确定该指代；需依赖该指代的许可保持未确定。'
+            instructions += ' 部分历史候选依据超限或不全；缺失目标不得视为不存在或从邻近答复代替。完整提供的独立目标仍按其原文及本次提议核定，缺依据的指代保持未确定。'
         if request.get('cross_round_proposals'):
             instructions += (' proposed_actions 的 provenance 标明每项提出轮次、归属帧与时间。'
                              '本请求待许可的动作可由多轮组成；逐项核其对象、参数和原问依据，而不是只核本轮。'

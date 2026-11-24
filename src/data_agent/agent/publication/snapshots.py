@@ -839,6 +839,7 @@ class _PublicationRead(NamedTuple):
     active_requirements: str
     archive_digests: tuple | None
     metadata_selection: dict | None
+    history_coverage: dict
 
 @contextmanager
 def _publication_phase(loop, phase, *, draft_digest='', inclusive=False):
@@ -1114,7 +1115,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         rows = [replacements.get(row['id'], row) for row in rows]
     rows, delivery_projection = project_deliveries(scoped.answer_requirements, claims, artifacts,
         effects=effects, product_gaps=gaps, rows=rows, amendment_ownership=amendment_ownership,metadata_selection=metadata_selection)
-    from data_agent.agent.publication.continuation_view import partial_delivery_refs, selected_prior_readback
+    from data_agent.agent.publication.continuation_view import partial_delivery_refs, selected_prior_readback, readback_product_choices
     selected_readback = selected_prior_readback(root)
     bindings = bind_requirements(scoped, claims, artifacts, effects=effects, source_answers=source_answers,
         product_gaps=gaps,catalogue_projection=(rows,delivery_projection),request_id=last_request,
@@ -1155,9 +1156,14 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             settlements[key] = _host_settlement_current(requirement, answer, trace)
         return settlements[key]
 
-    candidates = (_rewrite_candidates(loop.session_id, headers.values(), root['original_text'],
-                                      {row['request_id'] for row in prior_requests})
-                  if offer_rewrites and root else {})
+    exact_answers = {root.get('source_answer_id')} if root else set()
+    if selected_readback:
+        exact_answers.add(selected_readback['answer_ref'])
+    if rewrite_selection:
+        exact_answers.add(rewrite_selection['answer_ref']['answer_id'])
+    candidates, history_coverage = (_rewrite_candidates(loop.session_id, headers.values(), root['original_text'],
+                                      {row['request_id'] for row in prior_requests}, exact_answers=exact_answers)
+                                  if offer_rewrites and root else ({}, {}))
     reused = {rewrite_source[2]['answer_id']: rewrite_source[2]} if rewrite_source is not None else {}
     baselines = {b['answer_id']: b for b in answer_source.answer_baselines(loop, answers=related, settlement=settled, reused=reused)}
 
@@ -1293,31 +1299,38 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         raise ContractError('hypothesis_execution_context', '冻结前实际执行回执已变化。')
     delivery_baselines = [dict(baseline, answer_ref=headers[aid][2]['answer_ref'],
                                reply_id=headers[aid][2]['reply_id']) for aid, baseline in baselines.items()]
-    prior_deliveries = partial_delivery_refs(
+    prior_deliveries = {} if selected_readback else partial_delivery_refs(
         {'requirements': projected, 'claims': claims,
         'artifacts': artifacts, 'effects': effects, 'hypotheses': hypothesis_parts}, last_request,
         delivery_baselines,
-        rule_context=getattr(loop,'_effective_rule_context',{}), selected_readback=selected_readback,
+        rule_context=getattr(loop,'_effective_rule_context',{}),
         rewrite_origins=rewrite_origins_by_requirement)
+    readback_unavailable = []
     if selected_readback:
+        choices, provenance, readback_unavailable = readback_product_choices(
+            loop, root, baselines, headers, canonical_products, read_relevant)
         projected = [req for req in projected if req['source_turn'] == last_request]
         current_ids = {req['id'] for req in projected}
-        carried = {ref for prior in prior_deliveries.get(root['id'], ()) for members in prior['products'].values() for ref in members}
-        claims = [claim for claim in claims if claim['id'] in carried]
-        artifacts = [artifact for artifact in artifacts if artifact['id'] in carried]
-        effects = [effect for effect in effects if effect['id'] in carried]
+        default = set(selected_readback['product_refs'])
+        anchor_members = {ref for record in provenance if record['answer_id'] == selected_readback['answer_ref']
+                          for refs in record['products'].values() for ref in refs}
+        claims, artifacts, effects = (list(choices[kind].values()) for kind in ('claim', 'artifact', 'effect'))
         for req in projected:
-            for key in ('claim_ids', 'product_claim_ids', 'context_claim_ids', 'display_product_refs',
-                        'direct_product_refs', 'artifact_ids', 'product_artifact_ids'):
-                if key in req:
-                    req[key] = [ref for ref in req[key] if ref in carried]
-            if req['id'] == root['id'] and not carried and req['gap'] is None:
-                req['gap'] = {'status': 'evidence_insufficient', 'reason': '所选原答的具名正式成员不完整、已失效或未发表。'}
+            for kind in choices:
+                req[kind + '_ids'] = [ref for ref in choices[kind] if ref in default] if req['id'] == root['id'] else []
+                req['product_' + kind + '_ids'] = list(choices[kind]) if req['id'] == root['id'] else []
+            if req['id'] == root['id']:
+                req['context_claim_ids'] = list(choices['claim'])
+                req['direct_product_refs'] = sorted(default & set().union(*(set(rows) for rows in choices.values())))
+                req['display_product_refs'] = [ref for products in choices.values() for ref in products]
+                if not default <= anchor_members and req['gap'] is None:
+                    req['gap'] = {'status': 'evidence_insufficient', 'reason': '所选原答的具名正式成员不完整、已失效或未发表。'}
+        prior_deliveries = {root['id']: provenance} if provenance else {}
         current_use_views = [row for row in current_use_views if row['requirement_id'] in current_ids
-                             and row['ref'] in carried]
+                             and row['ref'] in choices['claim']]
         delivery_projection = {need: row for need, row in delivery_projection.items()
                                if row['requirement_id'] in current_ids}
-        rows = _restrict_catalogue(rows, claims, artifacts, effects)
+        rows = catalogue(claims, artifacts, effects, state=state)
     for req in projected:
         if req['id'] in prior_deliveries:
             req['prior_deliveries'] = prior_deliveries[req['id']]
@@ -1436,12 +1449,14 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         raise ContractError('stale_answer_baseline','构造期间原答元数据选择已变化。')
     loop._publication_runtime = _PublicationRead(
         delivery_projection, snapshot, history, gaps,
-        _review_context(root, headers, prior_requests, read_relevant, read_sources), expanded,
+        dict(_review_context(root, headers, prior_requests, read_relevant, read_sources),
+             **({'history_coverage': history_coverage} if history_coverage else {}),
+             **({'readback_unavailable_members': readback_unavailable} if readback_unavailable else {})), expanded,
         receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         admissions, formal_product_owners(admissions), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
-        None if archive_errors else tuple(archive_digests),metadata_selection)
+        None if archive_errors else tuple(archive_digests),metadata_selection,history_coverage)
     return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
                        if aid in baselines or aid in candidates]) if with_baselines else snapshot
 

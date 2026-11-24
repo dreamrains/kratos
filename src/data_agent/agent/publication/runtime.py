@@ -71,6 +71,8 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         context["model_view_budget"] = {"soft_target_tokens": cfg.publication_soft_tokens,
                                         "expanded_past_soft_target": tokens > cfg.publication_soft_tokens}
     context['reusable_answers'] = [answer_summary(b) if 'requirements' in b else b for b in baselines]
+    if read.history_coverage:
+        context['history_coverage'] = deepcopy(read.history_coverage)
     context['answer_slots'] = {'answer_'+str(i):b['answer_id'] for i,b in enumerate(baselines)}
     loop._publication_terminal_requirements = host['requirements']
     available = _owned_products._product_maps(host['claims'], host['artifacts'], host['effects'])
@@ -145,11 +147,19 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
                 'kind':kind, 'ref':ref,
                 'included_by_default': any('default' in roles for roles in admissions[kind, ref].values()),
                 **metadata}
+            origins = [record['answer_id'] for req in host['requirements'] for record in prior_delivery_records(req)
+                       if ref in record['products'][kind]]
+            if origins:
+                context['product_slots']['product_'+str(len(context['product_slots'])-1)]['accepted_answer_ids'] = list(dict.fromkeys(origins))
             members = complete_groups.get(ref) if kind == 'claim' else None
             if members and set(members) <= eligible['claim']:
                 context['product_slots']['product_'+str(len(context['product_slots'])-1)]['members'] = members
     from data_agent.agent.publication.renderer import presentation_slots
     context['presentation_slots'] = presentation_slots(host, context['product_slots'], identity=snapshot.digest)
+    if current_request and current_request.get('business_request', {}).get('arguments', {}).get('readback'):
+        context['readback_product_policy'] = ('readback.product_refs保本轮默认必答；同业务其他准确AA的获准正式成员列在product_slots，'
+            '通过本次products或content.product选择才加入，accepted_answer_ids给准确原答。'
+            'presentation可同次给这些产品的文字；许可不等于必须选择，未发表或失效成员不提供，均不得重算。')
     context['model_view_instruction'] += ('带members的产品槽是原生产者的完整组，选择该槽即选择组内真实产品；'
         '完整比较或拟合分析优先选择完整组，再用行内引用解释重点，无需逐叶拼表或复述全部数值。'
         '范围明确只要求部分时仍只选相应产品；不得全选无关候选。')

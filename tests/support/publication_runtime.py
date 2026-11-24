@@ -408,6 +408,7 @@ class _NativeProductModel:
         if tool is not None and content: self.review_originals.add(content)
         self.review_proposals={encode(review_proposal_shape(proposal)) for proposal in [*specs,*review_proposals]}
         self.review_texts=set()
+        self.review_presentations=set()
         self.terminal_content=deepcopy(terminal_content)
         self.product_filters=deepcopy(product_filters)
         self.necessary_scope_proposal=deepcopy(necessary_scope_proposal)
@@ -507,6 +508,10 @@ class _NativeProductModel:
             elif part['kind'] in {'style','constraint'}:
                 if part.get('purpose')=='chart_presentation':
                     assert part['text'] in self.review_titles, 'Unknown chart title cannot be accepted by a fixed reviewer'
+                elif part.get('purpose')=='product_presentation':
+                    position=part['presentation_position']
+                    expected={key:position[key] for key in ('owner','path','role')}
+                    assert encode(dict(expected,text=part['text'])) in self.review_presentations, 'Unknown presentation position/text cannot be accepted by a fixed reviewer'
                 elif part.get('purpose')=='source_scale_declaration':
                     assert any(part['text'] in original for original in self.review_originals), 'Unknown source declaration origin'
                 else:
