@@ -731,3 +731,42 @@ def test_typed_scope_card_keeps_original_question_and_reason_across_reuse(engine
     reused = confirmation_runtime.suspend_confirmation(loop, changed, turn_id='same_scope', frame=frame)
     assert reused.confirmation_id == active.confirmation_id
     assert confirmation_runtime.confirmation_service(loop).get(loop.session_id, active.confirmation_id).to_dict() == before
+
+
+@pytest.mark.parametrize('choice',['confirm_scope','revise_scope','skip','pending'])
+def test_current_business_task_scope_comes_from_original_card_in_warm_and_cold_views(engine,choice):
+    from contextvars import Context
+    from data_agent.agent.publication.answer_source import business_task_binding
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.agent.context import use_agent_context
+    loop,cfg,frame,_,signal=scope_request(engine)
+    active=confirmation_runtime.suspend_confirmation(loop,signal,turn_id='task_scope',frame=frame)
+    if choice=='skip':
+        confirmation_runtime.confirmation_service(loop).skip(loop.session_id,active.confirmation_id,active.version,'skip_task_scope')
+    elif choice!='pending':
+        answer(loop,active,choice)
+    root=next(r for r in loop.context.analysis_state.answer_requirements
+              if r.get('request_root') and r.get('business_requirement_id')==r['id']
+              and r['source_message_ref']==json.loads(frame.request_source_json)['message_ref'])
+    raw=deepcopy(loop.context.analysis_state.answer_requirements)
+    native_operation_request(loop,'继续先前orders业务；确认口径须沿原卡，不能由旧答摘要代替。',['continue_analysis'])
+    view=business_task_binding(loop.context)
+    task,=[t for t in view['tasks'] if t['id']==root['id']]
+    if choice=='confirm_scope':
+        projected=next(r for r in effective(loop) if r['id']==root['id'])
+        assert task['necessary_scope']==projected['confirmed_necessary_scope']
+        assert task['necessary_scope']['confirmation_id']==active.confirmation_id
+        assert task['necessary_scope']['results'][0]['scope']=={'datasets':['orders'],'quantity':'rows'}
+        assert task['source_data_identities']==projected['source_data_identities']
+        assert view['sources']['orders']==task['source_data_identities']['orders']
+    else:
+        assert 'necessary_scope' not in task
+    assert all(loop.context.analysis_state.answer_requirements[i]==r for i,r in enumerate(raw))
+    loop._auto_save()
+    manager=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object())
+    def cold_view():
+        cold=manager.get_or_create(loop.session_id)
+        assert cold is not loop
+        with use_agent_context(cold.context):
+            assert business_task_binding(cold.context)==view
+    Context().run(cold_view)

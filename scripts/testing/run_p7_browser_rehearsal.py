@@ -1185,10 +1185,9 @@ class ScriptedClient:
     def _original_cost_scope(view):
         """Read only the actual public same-business, same-source confirmation.
 
-        Historical answers are context, not authority. Their original scope is
-        reusable only with its currently resolved public confirmation reference
-        and exact current business/source identities. No authored memory flag
-        can stand in for that public evidence; the host still owns freshness.
+        The current task view comes from the original confirmation owner.
+        Old answer summaries and authored memory flags do not stand in for
+        that projection; the host still owns source freshness and execution.
         """
         original='【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。'
         current=view.get('business_tasks',{})
@@ -1198,29 +1197,22 @@ class ScriptedClient:
         if len(tasks)!=1:
             raise RuntimeError('Original cost scope has no unique current public business/source.')
         task=tasks[0];found={}
-        for answer in view.get('reusable_answers',[]):
-            if answer.get('data_identities',{}).get('ic_sales')!=current['sources']['ic_sales']:
-                continue
-            for requirement in answer.get('requirements',[]):
-                scope=requirement.get('necessary_scope',{})
-                if (requirement.get('id')!=task['id'] or requirement.get('withdrawn')
-                        or scope.get('business_requirement_id')!=task['id']
-                        or scope.get('requirement_id')!=task['id']
-                        or scope.get('request_source',{}).get('source_message_ref')!=task['source_message_ref']
-                        or scope.get('request_source',{}).get('original_text')!=original):
-                    continue
-                refs=[r for r in view.get('confirmation_refs',[]) if r.get('confirmation_id')==scope.get('confirmation_id')
-                    and r.get('response_id')==scope.get('response_id') and r.get('status')=='resolved'
-                    and r.get('spec_version')=='necessary_scope.v2'
-                    and r.get('response') in {'仅代金券成本','代金券及渠道成本'}]
-                if len(refs)!=1:continue
-                results=scope.get('results',[])
-                if (len(results)!=1 or results[0].get('scope')!={'datasets':['ic_sales']}
-                        or results[0].get('owner_requirement_id')!=task['id']
-                        or results[0].get('current_confirmation_id')!=scope['confirmation_id']
-                        or results[0].get('source',{}).get('source_message_ref')!=task['source_message_ref']
-                        or not results[0].get('meaning','').startswith('按'+refs[0]['response']+'口径')):
-                    continue
+        scope=task.get('necessary_scope',{})
+        # This is the current canonical scope supplied by the existing task
+        # owner, not an obsolete complete requirement inside an AA summary.
+        if (scope.get('business_requirement_id')==task['id']
+                and scope.get('requirement_id')==task['id']
+                and scope.get('request_source',{}).get('source_message_ref')==task['source_message_ref']
+                and scope.get('request_source',{}).get('original_text')==original):
+            results=scope.get('results',[])
+            if (len(results)==1 and results[0].get('scope')=={'datasets':['ic_sales']}
+                    and results[0].get('owner_requirement_id')==task['id']
+                    and results[0].get('current_confirmation_id')==scope.get('confirmation_id')
+                    and results[0].get('source',{}).get('source_message_ref')==task['source_message_ref']
+                    and bool(scope.get('confirmation_id')) and bool(scope.get('response_id'))
+                    and results[0].get('meaning') in {
+                        '按'+label+'口径说明当前促销净收益哪些已计算、未计算或证据不足；选择不提供缺失成本金额或因果证据。'
+                        for label in ('仅代金券成本','代金券及渠道成本')}):
                 found[(scope['confirmation_id'],scope['response_id'])]=scope
         if len(found)!=1:
             raise RuntimeError('Original cost choice is absent, stale or outside the public current business/source.')

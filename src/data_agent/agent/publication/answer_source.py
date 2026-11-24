@@ -1041,7 +1041,11 @@ def business_task_binding(context, *, unfinished=False, data=None, history=None,
         original=originals[root['source_message_ref']]
         if original[root['source_start']:root['source_end']]!=root['original_text']:
             raise ContractError('business_origin','原业务任务的规范原文不可核。')
+    from data_agent.agent.request_requirements import load_confirmed_scope_requirements
+    effective={row['id']:row for row in load_confirmed_scope_requirements(state,history)} if roots else {}
     return {'session_id':context.session_id,'request_id':request_id,'unfinished':unfinished,**({'data':data} if data is not None else {}),'task_ids':sorted(r['id'] for r in roots),
-        'tasks':[{k:deepcopy(r.get(k)) for k in ('id','original_text','source_message_ref','source_data_identities','business_changes')}
+        'tasks':[{**{k:deepcopy(effective.get(r['id'],r).get(k)) for k in ('id','original_text','source_message_ref','source_data_identities','business_changes')},
+            **({'necessary_scope':deepcopy(effective[r['id']]['confirmed_necessary_scope'])}
+               if effective.get(r['id'],{}).get('confirmed_necessary_scope') else {})}
             for r in sorted(roots,key=lambda r:r['id'])],
         'sources':{n:context.workspace._publication_data_identity(n) for n in sorted({n for r in roots for n in target_datasets(r)})}}

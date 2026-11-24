@@ -438,7 +438,7 @@ def test_driver_preserves_failed_score_without_inventing_a_dependency_stop(statu
 from tests.support.audit_return import document
 
 
-def test_public_cost_author_uses_complete_current_source_and_confirmation(monkeypatch):
+def test_public_cost_author_uses_complete_current_source_and_confirmation():
     import hashlib
     from data_agent.agent.publication.contracts import encode
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
@@ -447,27 +447,30 @@ def test_public_cost_author_uses_complete_current_source_and_confirmation(monkey
     assert hashlib.sha256(cost_raw).hexdigest()=='60ee3974e402c0257be917fd844e0f132767965f5293d5d4c0f7bd913d7fb9cb'
     cost=json.loads(cost_raw)
     assert cost['status'].startswith('CONSTRUCTED_PUBLIC_ADAPTER_INPUT_')
-    cost_view=cost['view'];cost_before=encode(cost_view)
+    # The immutable old fixture is historical data. Current task projections
+    # carry the same actual scope; old AA requirements/confirmation lists alone
+    # cannot supply it or grant execution.
+    with pytest.raises(RuntimeError):
+        ScriptedClient._original_cost_scope(cost['view'])
+    expected={**deepcopy(cost['expected_task']),'necessary_scope':deepcopy(cost['expected_scope'])}
+    cost_view={'business_tasks':{**deepcopy(cost['view']['business_tasks']),'tasks':[expected]}}
+    cost_before=encode(cost_view)
     task,scope=ScriptedClient._original_cost_scope(cost_view)
-    assert task==cost['expected_task'] and encode(scope)==encode(cost['expected_scope'])
+    assert task==expected and encode(scope)==encode(cost['expected_scope'])
     assert encode(cost_view)==cost_before
-    for fault in ('wrong_current_source','wrong_owner','unresolved_confirmation','duplicate_confirmation','wrong_cost_value','withdrawn','wrong_meaning'):
+    for fault in ('wrong_current_source','wrong_owner','unresolved_confirmation','duplicate_task',
+                  'wrong_cost_value','withdrawn','wrong_origin','wrong_confirmation','missing_response'):
         changed=deepcopy(cost_view)
-        cost_id=scope['confirmation_id']
+        target=changed['business_tasks']['tasks'][0]
         if fault=='wrong_current_source':changed['business_tasks']['sources']['ic_sales']['version_id']='foreign'
-        elif fault=='wrong_owner':changed['business_tasks']['tasks'][0]['id']='foreign-owner'
-        elif fault=='unresolved_confirmation':
-            next(r for r in changed['confirmation_refs'] if r['confirmation_id']==cost_id)['status']='pending'
-        elif fault=='duplicate_confirmation':
-            changed['confirmation_refs'].append(deepcopy(next(r for r in changed['confirmation_refs'] if r['confirmation_id']==cost_id)))
-        elif fault=='wrong_cost_value':
-            next(r for r in changed['confirmation_refs'] if r['confirmation_id']==cost_id)['response']='7 天'
-        else:
-            for answer in changed['reusable_answers']:
-                for requirement in answer['requirements']:
-                    if requirement['id']==task['id']:
-                        if fault=='withdrawn':requirement['withdrawn']=True
-                        else:requirement['necessary_scope']['results'][0]['meaning']='Different unconfirmed meaning'
+        elif fault=='wrong_owner':target['id']='foreign-owner'
+        elif fault=='unresolved_confirmation':target.pop('necessary_scope')
+        elif fault=='duplicate_task':changed['business_tasks']['tasks'].append(deepcopy(target))
+        elif fault=='withdrawn':changed['business_tasks']['tasks']=[]
+        elif fault=='wrong_origin':target['necessary_scope']['request_source']['source_message_ref']='foreign'
+        elif fault=='wrong_confirmation':target['necessary_scope']['results'][0]['current_confirmation_id']='foreign'
+        elif fault=='missing_response':target['necessary_scope']['response_id']=''
+        else:target['necessary_scope']['results'][0]['meaning']='按7 天口径说明不相关的窗口'
         with pytest.raises(RuntimeError) as refused:
             ScriptedClient._original_cost_scope(changed)
         assert str(refused.value).startswith(('Original cost scope has no unique current public business/source.',
