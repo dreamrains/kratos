@@ -1048,8 +1048,15 @@ def create_chart(
             )
         df = contract.dataframe
         if metadata is not None:
-            metadata['plotted_source_fields']=sorted(_chart_frame_field_uses(
-                source_frame,input_arguments,chart_source_df,x_col,labels,contract))
+            plotted=sorted(_chart_frame_field_uses(source_frame,input_arguments,chart_source_df,x_col,labels,contract))
+            if result_binding is not None:
+                from data_agent.agent.context import get_current_context
+                from data_agent.tools.result_reference import chart_result_output_scope
+                producer=next(receipt for receipt in get_current_context().analysis_state.tool_receipts
+                              if receipt['id']==result_binding['receipt_id'])
+                metadata['plotted_result_fields']=plotted
+                metadata['plotted_source_fields']=chart_result_output_scope(result_payload,producer,plotted)['fields']
+            else:metadata['plotted_source_fields']=plotted
             metadata["semantic_roles"] = contract.semantic_roles
             metadata['value_role_basis']='observed_dtype_and_numeric_compatibility; business meaning is unverified'
             metadata["transformations"] = contract.transformations

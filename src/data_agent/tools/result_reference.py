@@ -77,9 +77,24 @@ def load_chart_result_reference(reference, *, dataset=""):
         raise ValueError("Result has no chart_data array")
     from data_agent.agent.context import get_current_context
     receipt = next(row for row in get_current_context().analysis_state.tool_receipts if row['id']==binding['receipt_id'])
-    if receipt['tool_name'] == 'compare_periods':
+    if receipt['tool_name']=='compare_periods':
         from data_agent.tools.eda import comparison_chart_data
-        rows, columns = comparison_chart_data(payload)
-        if payload['chart_data'] != rows or payload.get('chart_columns') != columns:
-            raise ValueError('Comparison chart data does not match exact original window aggregates')
+        rows,columns=comparison_chart_data(payload)
+    elif receipt['tool_name']=='curve_fitting':
+        from data_agent.tools.curve_fitting import curve_chart_data
+        rows,columns=curve_chart_data(payload)
+    else:raise ValueError('Result producer has no chart-data contract')
+    if payload['chart_data']!=rows or payload.get('chart_columns')!=columns:
+        raise ValueError('Chart data does not match the original producer values and columns')
     return payload, binding, name
+
+
+def chart_result_output_scope(payload,receipt,selected_fields):
+    """Use the actual producer's closed field/window map, never alias words."""
+    if receipt['tool_name']=='compare_periods':
+        from data_agent.tools.eda import comparison_chart_output_scope
+        return comparison_chart_output_scope(payload,selected_fields)
+    if receipt['tool_name']=='curve_fitting':
+        from data_agent.tools.curve_fitting import curve_chart_output_scope
+        return curve_chart_output_scope(payload,receipt['method_parameters'],selected_fields)
+    raise ValueError('Result producer has no chart-scope contract')

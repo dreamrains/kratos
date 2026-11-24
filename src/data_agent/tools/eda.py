@@ -781,12 +781,17 @@ def compare_periods(name: str,date_col: str="",metrics: str | list="",period_a: 
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
 
 
+def comparison_chart_columns(parameters):
+    metrics=parameters['metrics'];dimensions=parameters['dimensions']
+    label='period'
+    while label in {*metrics,*dimensions}:label='_'+label
+    return {'x':label,'metrics':list(metrics),'dimensions':list(dimensions)}
+
+
 def comparison_chart_data(result):
     """Project exact window aggregates, preserving every metric and group."""
-    metrics = result['parameters']['metrics']
-    dimensions = result['parameters']['dimensions']
-    label = 'period'
-    while label in {*metrics, *dimensions}: label = '_' + label
+    columns=comparison_chart_columns(result['parameters'])
+    metrics=columns['metrics'];dimensions=columns['dimensions'];label=columns['x']
     rows = []
     groups = [(group['dimension_values'],group) for group in result['comparisons']] if dimensions else [({},result['metrics'])]
     for dimension_values, group in groups:
@@ -795,7 +800,23 @@ def comparison_chart_data(result):
             row = {**dimension_values, label:result[period]['label']}
             for metric in metrics: row[metric] = group[metric]['exact_aggregates'][key]
             rows.append(row)
-    return rows, {'x':label, 'metrics':list(metrics), 'dimensions':list(dimensions)}
+    return rows,columns
+
+
+def comparison_chart_output_scope(result, selected_fields):
+    """Map exact plotted result fields to this comparison's original columns."""
+    parameters=result['parameters']
+    columns=comparison_chart_columns(parameters)
+    known={columns['x'],*columns['metrics'],*columns['dimensions']}
+    if not set(selected_fields)<=known:raise ValueError('Unknown comparison chart field')
+    fields=set()
+    for column in selected_fields:
+        if column==columns['x']:continue  # Actual window labels, carried in row_scope.
+        formula=parameters.get('metric_formulas',{}).get(column)
+        fields.update((formula['numerator'],formula['denominator']) if formula else [column])
+    return {'granularity':'aggregate','fields':sorted(fields),'row_scope':{
+        **{key:'~'.join(result[key]['range']) for key in ('period_a','period_b')},
+        'filters':{'date_column':parameters['date_col']}}}
 
 
 def _period_comparison_result(frame,arguments,algebra=None):

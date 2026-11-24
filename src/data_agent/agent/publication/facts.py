@@ -264,12 +264,10 @@ def _chart_completion_binding(session_id, receipt, result, binding, *, producer_
         'fields':deepcopy(metadata.get('plotted_source_fields',[])), 'row_scope':None}
     if result_source := metadata.get('result_binding'):
         _, producer, payload, _ = load_receipt_result(session_id=session_id,receipt_id=result_source['receipt_id'])
-        if producer['tool_name'] in {'compare_periods','curve_fitting','synthesize_time_series'}:
-            output_scope['granularity']='aggregate'
-        if producer['tool_name']=='compare_periods':
-            output_scope['fields']=list(payload['parameters']['metrics'])+list(payload['parameters']['dimensions'])
-            output_scope['row_scope']={key:'~'.join(payload[key]['range']) for key in ('period_a','period_b')}
-            output_scope['row_scope']['filters']={'date_column':payload['parameters']['date_col']}
+        from data_agent.tools.result_reference import chart_result_output_scope
+        output_scope=chart_result_output_scope(payload,producer,metadata['plotted_result_fields'])
+        if output_scope['fields']!=metadata['plotted_source_fields']:
+            raise ContractError('chart_output_scope','图内实际结果字段与原方法来源映射不一致。')
     return {"completion_gap": deepcopy(metadata.get("completion_gap")),
             "chart_binding": {"metadata_ref": ref, "metadata_sha256": sha, "result_sha256": binding["result_sha256"],
                               "publication_level": level, "output_scope":output_scope,

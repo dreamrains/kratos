@@ -583,10 +583,9 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         product=_minimal_business_product(claim,receipt,result)
         if product is not None: claim["target"]["business_product"]=product
         if receipt['tool_name']=='compare_periods':
-            claim['target']['output_scope']={'granularity':'aggregate',
-                'fields':list(product.get('metrics',[]))+list(result['parameters']['dimensions']) if product else [],
-                'row_scope':{**{key:'~'.join(result[key]['range']) for key in ('period_a','period_b')},
-                    'filters':{'date_column':result['parameters']['date_col']}}}
+            from data_agent.tools.eda import comparison_chart_output_scope
+            selected=list(product.get('metrics',[]))+list(result['parameters']['dimensions']) if product else []
+            claim['target']['output_scope']=comparison_chart_output_scope(result,selected)
         if receipt["tool_name"]=="curve_fitting":
             if scale_binding:
                 claim["target"]["curve_scale_binding"]=deepcopy(scale_binding)

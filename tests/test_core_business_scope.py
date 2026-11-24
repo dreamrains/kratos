@@ -1062,3 +1062,102 @@ def test_export_source_acl_checks_all_copied_columns_and_each_row_before_writing
         assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_data']
     assert len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'copy_source'),original)
+
+
+@pytest.mark.parametrize('mode',['comparison_metric','comparison_collision','comparison_group','comparison_ratio','curve_long','curve_fit','curve_wide','curve_weighted'])
+@pytest.mark.parametrize('allow_all',[True,False])
+def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(engine,monkeypatch,mode,allow_all):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from plotly.graph_objects import Figure
+    from data_agent.llm.client import ToolCall
+    from data_agent.tools.chart_contract import _plot_array_values
+    from data_agent.agent.publication.products import collect_products,tool_display_projection
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.session.public_messages import public_artifacts
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    def unavailable(*args,**kwargs):raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    chart={'chart_type':'line','title':'Original result values','purpose':'exploratory'}
+    if mode.startswith('comparison'):
+        original=pd.DataFrame({'when':['2026-09-01','2026-09-01','2026-09-10','2026-09-10'],
+            'region':['A','B','A','B'],'amount':[10,20,30,40],'other':[9,8,7,6],'base':[100,100,100,100]})
+        method='compare_periods'
+        args={'name':'result_source','date_col':'when','metrics':'amount,other',
+              'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-10~2026-09-10'}
+        chart.update(x_col='period',y_col='amount')
+        expected_fields=['amount'];expected_values=[[30,70]]
+        if mode=='comparison_collision':
+            original['period']=original.pop('amount')
+            args['metrics']='period,other';chart.update(x_col='_period',y_col='period')
+            expected_fields=['period']
+        if mode=='comparison_group':
+            args['dimensions']='region';chart['color_col']='region'
+            expected_fields=['amount','region'];expected_values=[[10,30],[20,40]]
+        if mode=='comparison_ratio':
+            args.update(metrics='ratio',metric_formulas={'ratio':{'operator':'ratio_of_sums','numerator':'amount','denominator':'base'}})
+            chart['y_col']='ratio';expected_fields=['amount','base'];expected_values=[[.15,.35]]
+        operations=('description','chart')
+        row_scope={'period_a':args['period_a'],'period_b':args['period_b'],'filters':{'date_column':'when'}}
+    else:
+        method='curve_fitting';operations=('description','chart');row_scope=None
+        chart.update(x_col='x',y_col='actual')
+        expected_values=[[10,20,40,80,160]]
+        if mode in {'curve_long','curve_fit'}:
+            original=pd.DataFrame({'age':[1,2,3,4,5],'value':[10,20,40,80,160]})
+            args={'name':'result_source','x_col':'age','y_col':'value','zero_values':'keep'}
+            expected_fields=['age','value']
+            if mode=='curve_fit':chart['y_col']='exponential_fit'
+        else:
+            original=pd.DataFrame({'s1':[8,12],'s2':[16,24],'s3':[32,48],'s4':[64,96],'s5':[128,192]})
+            args={'name':'result_source','series_columns':','.join(original.columns),'zero_values':'keep'}
+            expected_fields=sorted(original.columns)
+            if mode=='curve_weighted':
+                original['people']=[1,3];original['mature']=[5,5]
+                args.update(weight_col='people',mature_through_col='mature')
+                expected_fields=sorted(original.columns);expected_values=[[11,22,44,88,176]]
+    persist_original_data(loop,'result_source',original)
+    native_operation_request(loop,'Compute the original method and display only the selected original result fields under this one permission.',
+                             [method,'create_chart'])
+    permission=scope(datasets=('result_source',),operations=operations)
+    permitted_fields=expected_fields if allow_all else [field for field in expected_fields if field!=expected_fields[-1]]
+    if len(expected_fields)==1 and not allow_all:permitted_fields=['other']
+    permission['output_limits']=[{'source_ref':'result_source','fields':permitted_fields,
+                                  'row_scope':row_scope,'granularities':['aggregate']}]
+    author=authorize_existing_request(loop,permitted=(method,'create_chart'),business_scope=permission,
+        proposed=[ToolCall('original_method',method,args)])
+    producer_id,produced=native_tool_receipt(loop,'registry',method,args)
+    assert producer_id
+    producer=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==producer_id)
+    if mode.startswith('curve'):assert [point['y'] for point in produced['points']]==expected_values[0]
+    chart['result_ref']=producer['detail_ref']['path']
+    rid,result=native_tool_receipt(loop,'registry','create_chart',chart,result_kind='tool')
+    assert rid and not result.is_error and result.artifacts
+    meta_path=cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']
+    raw=meta_path.read_bytes();metadata=json.loads(raw)
+    assert metadata['plotted_source_fields']==expected_fields
+    assert set(metadata['plotted_result_fields'])=={chart['x_col'],chart['y_col'],*([chart['color_col']] if chart.get('color_col') else [])}
+    values=[_plot_array_values(trace['y']) for trace in metadata['figure']['data']]
+    assert len(values)==len(expected_values)
+    for actual,expected in zip(values,expected_values):assert actual==pytest.approx(expected)
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,
+        receipt_ids={rid},_with_rows=True)
+    artifact,=artifacts
+    output=artifact['target']['chart_binding']['output_scope']
+    assert output=={'granularity':'aggregate','fields':expected_fields,'row_scope':row_scope}
+    original_scope,grants=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(original_scope,grants,rows,claims,artifacts,effects)
+    assert (artifact['id'] not in excluded) is allow_all
+    public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
+    assert restricted and (result.data['artifact_path'] in public['summary']) is allow_all
+    loop._auto_save()
+    for projected in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+        assert any(row.get('id')==artifact['id'] for row in projected) is allow_all
+    assert meta_path.read_bytes()==raw and len(author.requests)==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'result_source'),original)

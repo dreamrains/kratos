@@ -71,6 +71,24 @@ def curve_deliveries(context, arguments):
     return result
 
 
+def curve_chart_data(result):
+    """The original point/fit projection, shared by producer and result reader."""
+    rows=[{'x':point['x'],'actual':point['y'],
+           **{fit['family']+'_fit':fit['predicted'][index] for fit in result['fits']}}
+          for index,point in enumerate(result['points'])]
+    return rows,{'x':'x','actual':'actual','fitted':result['best_family']+'_fit'}
+
+
+def curve_chart_output_scope(result, arguments, selected_fields):
+    """Each retained point/fit uses the actual method's selected source columns."""
+    known={'x','actual',*(fit['family']+'_fit' for fit in result['fits'])}
+    if not selected_fields or not set(selected_fields)<=known:raise ValueError('Unknown curve chart field')
+    fields=(_curve_series_columns(arguments['series_columns']) if arguments.get('series_columns')
+            else [arguments['x_col'],arguments['y_col']])
+    fields.extend(arguments[key] for key in ('weight_col','mature_through_col') if arguments.get(key))
+    return {'granularity':'aggregate','fields':sorted(set(fields)),'row_scope':None}
+
+
 def _fit(x: np.ndarray, y: np.ndarray, family: str):
     if np.any(x <= 0) or (family != "logarithmic" and np.any(y <= 0)):
         return None
@@ -275,11 +293,6 @@ def curve_fitting(name: str, series_columns: str = "", x_col: str = "", y_col: s
                 scenarios.append(row)
         receipt["scenarios"]=scenarios
         receipt["limitations"].append("未验证参数情景只比较原拟合公式在指定 x 的数值；未来真实值未知，没有留出、回测或外部验证，不裁剪负值，不证明预测可用。")
-    receipt["chart_data"] = [
-        {"x": point["x"], "actual": point["y"],
-         **{fit["family"] + "_fit": fit["predicted"][i] for fit in fits}}
-        for i, point in enumerate(points)
-    ]
-    receipt["chart_columns"] = {"x": "x", "actual": "actual", "fitted": receipt["best_family"] + "_fit"}
+    receipt['chart_data'],receipt['chart_columns']=curve_chart_data(receipt)
     summary = f"最佳描述曲线: {receipt['best_family'] or '无'}；有效点 {len(points)}。"
     return ToolResult(summary=summary, data=receipt)
