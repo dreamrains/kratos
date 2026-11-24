@@ -3978,18 +3978,19 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
         from data_agent.agent.publication.contracts import PreparedDraft,ContractError
         owners={('effect',effect['id']):[root['id']]}
         disclosure=read.review_context['current_disclosure']
-        kept=runtime._retained_execution_presentations(answer,read.snapshot,owners,disclosure,read.product_detail_paths)
+        rules=getattr(loop,'_publication_rule_context',{})
+        kept=runtime._retained_execution_presentations(answer,read.snapshot,owners,disclosure,read.product_detail_paths,rule_context=rules)
         assert len(kept)==1 and kept[0]['text']==encode({'report':expected})
         changed=deepcopy(disclosure);changed['output_limits'][0]['fields']=[]
-        assert runtime._retained_execution_presentations(answer,read.snapshot,owners,changed,read.product_detail_paths)==[]
+        assert runtime._retained_execution_presentations(answer,read.snapshot,owners,changed,read.product_detail_paths,rule_context=rules)==[]
         for fault in ('content_sha256','product_sha256','receipt_id'):
             broken=deepcopy(answer)
             part=next(row for row in broken['render_trace'] if row.get('presentation_position',{}).get('readonly'))
             part['presentation_position']['source_binding'][fault]='wrong-original'
-            assert runtime._retained_execution_presentations(broken,read.snapshot,owners,disclosure,read.product_detail_paths)==[]
+            assert runtime._retained_execution_presentations(broken,read.snapshot,owners,disclosure,read.product_detail_paths,rule_context=rules)==[]
         # Component recovery is separate from the normal commit-failure entry:
         # preserve the accepted output without a second semantic call.
-        service=PublicationService(read.snapshot,prior_context=read.review_context,retained_presentation=kept,
+        service=PublicationService(read.snapshot,prior_context=read.review_context,retained_presentation=kept,rule_context=rules,
             product_detail_paths=read.product_detail_paths,quantity_refs=read.quantity_refs)
         retained=compose_component(service,selected=owners).as_dict()
         assert 'Python程序输出：' in retained['body'] and prose in retained['body']
@@ -4004,3 +4005,29 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
         with pytest.raises(ContractError) as refusal:
             PublicationService(read.snapshot,product_detail_paths=read.product_detail_paths).publish(forged)
         assert refusal.value.code=='readonly_execution_data'
+        # Exercise the real fallback caller and Service, keeping C14, the
+        # product and data fixed. This is a bounded recovery-entry stimulus,
+        # separate from the actual normal commit-failure programs.
+        from data_agent.agent.publication.contracts import SCHEMA
+        from data_agent.agent.publication.review_rules import validate_rule_context
+        issue={'code':'publication_product_invalidated','reason':'Independent fallback-entry rule comparison fixture.'}
+        document={'schema':SCHEMA,'sections':[],'issues':[]}
+        same=runtime._publish_fallback(loop,read.snapshot,issue,document,retain_from=answer,require_product=True)
+        assert prose in same['body'] and 'Python程序输出：' in same['body']
+        layer={'scope':'session','source':'session:'+loop.session_id,'text':'Keep raw execution-note content private.'}
+        layer['sha256']=digest(layer['text'])
+        layers=[*rules.get('layers',[]),layer]
+        changed_rules=validate_rule_context({'layers':layers,'sha256':digest(encode(layers)),
+            'prompt':'<project_rules>\n'+'\n---\n'.join(row['text'] for row in layers if row['text'].strip())+'\n</project_rules>'})
+        try:
+            loop._publication_rule_context=changed_rules
+            assert runtime._retained_execution_presentations(answer,read.snapshot,owners,disclosure,
+                read.product_detail_paths,rule_context=changed_rules)==[]
+            withheld=runtime._publish_fallback(loop,read.snapshot,issue,document,retain_from=answer,require_product=True)
+            assert prose not in withheld['body'] and 'Python程序输出：' not in withheld['body']
+            assert not any(row.get('presentation_position',{}).get('readonly') and row['disposition']=='accepted'
+                for row in withheld['render_trace'])
+            assert withheld['review_context']['current_disclosure']==answer['review_context']['current_disclosure']
+            assert withheld['source_snapshot']==answer['source_snapshot']
+        finally:loop._publication_rule_context=rules
+        assert len(reviewer.audit_requests)==1

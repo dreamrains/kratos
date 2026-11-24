@@ -692,8 +692,9 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
     return retained
 
 
-def _retained_execution_presentations(answer,snapshot,owners,current_disclosure,detail_paths):
+def _retained_execution_presentations(answer,snapshot,owners,current_disclosure,detail_paths,*,rule_context):
     """Reuse accepted data only at the same original execution and scope."""
+    if answer.get('review_context',{}).get('rule_context',{})!=rule_context:return []
     if answer.get('review_context',{}).get('current_disclosure')!=current_disclosure:return []
     from .renderer import presentation_slots
     host=snapshot.as_dict()
@@ -741,7 +742,7 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
         current_disclosure=read.review_context.get('current_disclosure'), quantity_refs=read.quantity_refs,
         product_detail_paths=read.product_detail_paths) if retain_from else []
     retained_presentation=(_retained_execution_presentations(retain_from,snapshot,owners,
-        read.review_context.get('current_disclosure'),read.product_detail_paths) if retain_from else [])
+        read.review_context.get('current_disclosure'),read.product_detail_paths,rule_context=rule_context) if retain_from else [])
     service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
                                  prior_context=read.review_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),

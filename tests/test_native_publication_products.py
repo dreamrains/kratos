@@ -106,9 +106,16 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     with pytest.raises(ContractError) as rejected:turns.prepare_terminal_draft(loop,response)
     assert rejected.value.code=='typed_terminal_schema' and rejected.value.path==['value']
     assert response.tool_calls[0].arguments==bad and loop.context.analysis_state.tool_receipts==before
+    from tests.support.publication_runtime import _NativeProductModel
+    for author in (loop.client,loop.auxiliary_llm_client):
+        if isinstance(author,_NativeProductModel):
+            author.review_execution_data.add(encode({'calculation':{'users':22400,'rate':rate,'product':22400*rate}}))
     body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('claim',claim['id'])]));assert error is None
     assert loop._accepted_answer["source_snapshot"]["claims"][0]["value"]["product"]==pytest.approx(expected,abs=1e-10)
-    assert all(has_number(body, key, value) for key, value in claim["value"].items()) and not getattr(loop,"_turn_finalization_recovery_used",False)
+    shown=visible_text(body);data,_=json.JSONDecoder().raw_decode(shown[shown.index('{'):])
+    assert data['calculation']['users']==22400 and data['calculation']['rate']==rate
+    assert data['calculation']['product']==pytest.approx(expected,abs=1e-10)
+    assert not getattr(loop,"_turn_finalization_recovery_used",False)
 
 
 @pytest.mark.parametrize("tool,args,keys",[

@@ -115,7 +115,7 @@ class PublicModel(_NativeProductModel):
         return response
 
 
-def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, batch_actions=True, authorized_files=(), review_originals=(),authorized_sources=None,authorized_source_limits=None,constraint_verdicts=None):
+def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, batch_actions=True, authorized_files=(), review_originals=(),authorized_sources=None,authorized_source_limits=None,constraint_verdicts=None,execution_data=()):
     from data_agent.tools.registry import registry
     for name,args in actions:
         assert registry.get(name) is not None, name
@@ -124,6 +124,8 @@ def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, b
     # Author the actual original message; scope references never come from a tool result.
     model.content = text
     model.constraint_verdicts=deepcopy(constraint_verdicts or {})
+    from data_agent.agent.publication.contracts import encode
+    model.review_execution_data={encode(value) for value in execution_data}
     if authorized_sources is not None:model.authorization_source_refs=tuple(authorized_sources)
     if authorized_source_limits is not None:model.authorization_source_limits=deepcopy(authorized_source_limits)
     if authorized_files:
@@ -528,7 +530,8 @@ def test_python_declares_exact_inputs_and_keeps_exploratory_output_boundary(engi
     seed(loop)
     args={'code':"df=get_dataset('orders'); result={'summary':{'rows':len(df),'amount':float(df['amount'].sum())}}",
           'inputs':['orders'],'outputs':[{'key':'summary','kind':'table'}]}
-    model,result=run(loop,'执行自定义代码并交付其探索性结果，不声称预测或因果验证。',[('run_python',args)],root_kind='operation')
+    model,result=run(loop,'执行自定义代码并交付其探索性结果，不声称预测或因果验证。',[('run_python',args)],root_kind='operation',
+        execution_data=[{'summary':{'rows':12,'amount':180.0}}])
     assert 'run_python' in model.calls,result
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='run_python')
     assert receipt['arguments']['inputs']==['orders'] and receipt['required_delivery_ids']
@@ -670,11 +673,12 @@ def test_python_without_data_is_a_program_result_not_a_dataset_measurement(engin
     loop,_=engine
     _,result=run(loop,'执行给定日期计算并显示结果。',[('run_python',{
         'code':"result={'calendar':{'days':calendar.monthrange(2024,2)[1]}}",'inputs':[],
-        'outputs':[{'key':'calendar','kind':'table'}]})])
+        'outputs':[{'key':'calendar','kind':'table'}]})],execution_data=[{'calendar':{'days':29}}])
     assert loop.context.analysis_state.accepted_answers,(result,loop.messages[-4:])
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     effect=next(e for e in answer['source_snapshot']['effects'] if e['action']=='run_python')
     assert effect['details']['outputs']=={'calendar':{'days':29}},result
+    assert '29' in answer['body'] and 'Python程序输出：' in answer['body']
     assert not effect['data_identities'] and not answer['source_snapshot']['claims']
     from data_agent.agent.publication.facts import execution_parameter_texts
     from data_agent.agent.publication.answer_references import execution_text_catalog,compile_runs
@@ -722,10 +726,12 @@ def test_program_execution_effect_keeps_inputs_and_output_kind_out_of_method_str
     code=("df=get_dataset('orders'); " if with_data else '')+"result={'value':7}"
     _,result=run(loop,'执行这段原程序并交付其输出，不声明该值为业务统计或预测。',[('run_python',{
         'code':code,'inputs':inputs,'outputs':[{'key':'value','kind':'measurement'}],
-        'business_parameters':{'start_date':'2026-09-01','end_date':'2026-09-30'}})],root_kind='operation')
+        'business_parameters':{'start_date':'2026-09-01','end_date':'2026-09-30'}})],root_kind='operation',
+        execution_data=[{'value':7}])
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     effect=next(e for e in answer['source_snapshot']['effects'] if e['action']=='run_python')
     assert effect['details']['outputs']=={'value':7} and not effect.get('completion_gap')
+    assert 'Python程序输出：' in answer['body']
     assert set(effect['data_identities'])==set(inputs) and answer['requirement_outcomes'][0]['status']=='answered',result
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==effect['receipt_id'])
     original=deepcopy(receipt['operation_binding'])

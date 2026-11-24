@@ -590,7 +590,10 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
 
 @pytest.mark.parametrize('product_kind,accept_code,fault',[('claim',True,None),('claim',False,None),
     ('claim',True,'part_repair'),('claim',True,'artifact_write'),('claim',True,'session_save'),
-    ('claim',True,'cancel'),('claim',True,'dispatch_sha'),('effect',True,None)])
+    ('claim',True,'cancel'),('claim',True,'dispatch_sha'),('effect',True,None),
+    ('claim',True,'aggregate_only'),
+    ('effect',True,'part_repair'),('effect',True,'artifact_write'),('effect',True,'session_save'),
+    ('effect',True,'cancel'),('effect',True,'dispatch_sha')])
 def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(engine,product_kind,accept_code,fault,monkeypatch):
     import pandas as pd
     from contextvars import Context
@@ -628,7 +631,9 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
     permission=scope(datasets=('orders',) if product_kind=='claim' else (),operations=('python',))
     if product_kind=='claim':permission['output_limits']=[{'source_ref':'orders','fields':['amount'],
-        'row_scope':None,'granularities':['aggregate','metadata']}]
+        # These positives request raw execution output plus an exact program
+        # quote. They do not prove an arbitrary Python aggregate footprint.
+        'row_scope':None,'granularities':['aggregate','metadata'] if fault=='aggregate_only' else ['records','metadata']}]
     author=authorize_existing_request(loop,permitted=['run_python'],business_scope=permission,
         proposed=[ToolCall('actual_code','run_python',args)])
     rid,result=native_tool_receipt(loop,'registry','run_python',args)
@@ -646,6 +651,27 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     if product_kind=='effect':assert not loop._publication_runtime.snapshot.as_dict()['claims']
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
+    if fault=='aggregate_only':
+        assert not any(row['kind']=='claim' and row['ref']==total['id'] for row in view['product_slots'].values())
+        reviewer=_NativeProductModel('',None,None,None,[],review_original=original,
+            review_proposals=[declaration],expected_result_available=False)
+        loop.auxiliary_llm_client=reviewer
+        response=Response(tool_calls=[ToolCall('unproved_raw_aggregate','submit_answer',{'products':[],'content':[]})])
+        response.request_frame=frame
+        body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+        assert error is None and '150' not in body and marker not in body
+        assert all(row['status']!='answered' for row in loop._accepted_answer['requirement_outcomes'])
+        assert len(author.requests)==len(reviewer.audit_requests)==1
+        assert json.loads(detail.read_bytes())['result_data']['total']==150 and detail.read_bytes()==private_bytes
+        assert runtime.commit(loop,{'role':'assistant'},body) is None
+        reference=loop.context.analysis_state.accepted_answers[-1]
+        answer=read_answer(loop.session_id,reference)
+        assert next(row for row in answer['source_snapshot']['claims'] if row['id']==total['id'])['value']==150
+        public,_=build_view(answer,'turn')
+        assert '150' not in public['body'] and not public['claims']
+        assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+        assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python'])==1
+        return
     slot,=[slot for slot,row in view['answer_references'].items() if row['kind']=='execution_text'
         and row['source_product']=={'kind':product_kind,'ref':total['id']} and row['parameter_path']==['code']]
     product,=[slot for slot,row in view['product_slots'].items() if row['kind']==product_kind and row['ref']==total['id']]
@@ -673,7 +699,8 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
                 response=Response(text=encode(returned))
             return response
     reviewer=Review('',None,None,None,[],review_original=original,review_proposals=[declaration])
-    reviewer.review_texts={quoted,method};loop.auxiliary_llm_client=reviewer
+    reviewer.review_texts={quoted,method};reviewer.review_execution_data={encode({'total':150})}
+    loop.auxiliary_llm_client=reviewer
     response=Response(tool_calls=[ToolCall('exact_terminal','submit_answer',{'products':[product],
         'content':[{'purpose':'interpretation','text':method},{'purpose':'interpretation','runs':[
             {'text':'Recorded program input (not evidence of branch execution):'},{'ref':slot}]}]})])
@@ -697,7 +724,7 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     assert loop.context.analysis_state.tool_receipts==receipts_before
     body,error=runtime.publish(loop,prepared)
     assert error is None and '150' in body and (marker in body) is accept_code and method in body
-    assert len(author.authorization_requests)==len(reviewer.audit_requests)==1
+    assert len(author.requests)==len(reviewer.audit_requests)==1
     if fault in {'artifact_write','session_save','cancel','dispatch_sha'}:
         import data_agent.session.history as history
         before=history.load_canonical_history(loop.session_id)
@@ -720,7 +747,7 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
         from data_agent.session.public_messages import public_messages
         assert marker not in encode(public_messages(loop.messages,loop.session_id))
         assert detail.read_bytes()==private_bytes and dispatch.read_bytes()==dispatch_bytes
-        assert len(author.authorization_requests)==len(reviewer.audit_requests)==1
+        assert len(author.requests)==len(reviewer.audit_requests)==1
         return
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
@@ -759,3 +786,75 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
         assert '150' in output and (marker in output) is accept_code
         if fmt=='html':assert '<script>unsafe()</script>' not in output
     assert detail.read_bytes()==private_bytes and (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==stored
+
+
+@pytest.mark.parametrize('recovery',['shell_B','part_repair'])
+def test_raw_execution_data_survives_real_main_recovery_with_one_review_and_one_execution(engine,recovery):
+    import pandas as pd
+    from data_agent.llm.client import Response,ToolCall
+    from tests.test_native_business_contracts import seed
+    from tests.support.publication_runtime import _NativeProductModel,is_publication_review,public_product_slots
+    from tests.support.execution_authorization import is_authorization_request
+    from tests.support.native_publication_cases import _operation_spec
+    from tests.test_core_business_scope import scope
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.rendered_text import visible_text
+    loop,cfg=engine;seed(loop)
+    original='Execute the registered program once and publish the exact total as raw program output, preserving its unverified professional-method boundary.'
+    method='This is actual program execution output; professional-method validation remains unresolved.'
+    args={'code':"df=get_dataset('orders'); result={'total':float(df['amount'].sum())}",
+        'inputs':['orders'],'outputs':[{'key':'total','kind':'measurement'}],'purpose':'original raw execution output'}
+    declaration=_operation_spec('run_python',args,['orders'])
+    permission=scope(operations=('python',))
+    permission['sources'][0]['fields']=['amount']
+    permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,'granularities':['records']}]
+    class Author(_NativeProductModel):
+        def __init__(self):
+            super().__init__(original,None,'run_python',args,[declaration],review_original=original,
+                product_filters=[{'kind':'effect','action':'run_python'}])
+            self.authorization_scope=permission
+            self.review_execution_data={encode({'total':180.0})}
+            self.review_texts={method};self.terminals=[]
+        def chat(self,messages,system='',**kwargs):
+            if is_authorization_request(kwargs.get('tools')) or is_publication_review(system) or self.actions:
+                return super().chat(messages,system=system,**kwargs)
+            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+            assert not any(row.get('readonly') for row in view['presentation_slots'])
+            selected=public_product_slots(view,self.product_filters)
+            assert len(selected)==1
+            self.terminals.append(recovery)
+            if len(self.terminals)==1:
+                if recovery=='shell_B':return Response(text='{"schema":"forged","schema":"duplicate"}')
+                return Response(tool_calls=[ToolCall('bad_original_fragment','submit_answer',{
+                    'products':selected,'content':[{'purpose':'interpretation','runs':[{'ref':'foreign_quantity'}]}]})])
+            assert len(self.terminals)==2
+            content={'purpose':'interpretation','text':method}
+            if recovery=='part_repair':
+                tool=next(row.get('function',row) for row in kwargs['tools'] if row.get('function',row)['name']=='submit_answer')
+                token=tool['parameters']['properties']['repair_of']['const']
+                payload={'repair_of':token,'replacements':[{'part_id':'content:0','content':content}]}
+            else:payload={'products':selected,'content':[content]}
+            return Response(tool_calls=[ToolCall('bounded_raw_output_recovery','submit_answer',payload)])
+    author=Author();loop.client=loop.auxiliary_llm_client=author
+    events=list(loop.stream_turn(original))
+    assert not [row for row in events if row['type'] in {'error','suspended'}],events
+    assert author.terminals==[recovery,recovery] and loop._turn_finalization_recovery_used
+    assert len(author.authorization_requests)==len(author.audit_requests)==1
+    receipts=[row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python']
+    assert len(receipts)==1 and len(loop.context.analysis_state.accepted_answers)==1
+    reference=loop.context.analysis_state.accepted_answers[0]
+    answer=read_answer(loop.session_id,reference)
+    assert 'Python程序输出：{"total":180.0}' in visible_text(answer['body']) and method in answer['body']
+    assert not any(row['kind']=='claim' and row['disposition']=='accepted' for row in answer['render_trace'])
+    assert all(row['status']=='answered' for row in answer['requirement_outcomes'])
+    readonly=[row for row in answer['render_trace'] if row.get('presentation_position',{}).get('readonly')]
+    assert len(readonly)==1 and readonly[0]['disposition']=='accepted'
+    public,_=build_view(answer,'turn');assert not public['claims'] and '180.0' in public['body']
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported' and '180.0' in (cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
