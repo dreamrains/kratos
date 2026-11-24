@@ -133,6 +133,16 @@ def test_export_includes_publication_receipt_and_pending_findings(engine):
         assert rid in text and "原需求交付" in text
         assert gap['requirement_outcomes'][0]['status'] in text and "订单量因果影响" in text
         assert "180" in text and "证据不足" in text
+        from data_agent.web.app import create_app
+        from data_agent.session.public_messages import public_artifacts
+        from contextvars import Context
+        raw=(cfg.sessions_resolved.parent/result['artifact_path']).read_bytes()
+        for catalog in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+            assert any(row['path']==result['artifact_path'] for row in catalog)
+        with create_app().test_client() as http:
+            response=http.get('/api/files/'+result['artifact_path'])
+            assert response.status_code==200 and response.data==raw
+
 
 
 def test_chart_exports_keep_values_and_status_without_internal_metadata(tmp_path):

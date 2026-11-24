@@ -296,16 +296,21 @@ def public_artifacts(session_id: str, *, context=None) -> list[dict]:
     records=list_artifacts(session_id)
     if not isinstance(records,list):return []
     visible={row['path'] for row in _public_receipt_artifacts(session_id,manifest=records,context=context)}
-    from data_agent.agent.operation_contracts import RECORD_OPERATIONS
-    scoped_types={'chart','file'} | {kind for kind,_ in RECORD_OPERATIONS.values()}
+    # These are the existing public-history export producers, not a default
+    # exemption for every unknown or relabelled registration type.
+    report_types={'conversation_md':'.md','conversation_html':'.html','report_pdf':'.pdf'}
     cfg=get_config();projected=[]
     for row in records:
-        if not isinstance(row,dict) or row.get('type')=='accepted_answer':continue
+        if (not isinstance(row,dict) or not isinstance(row.get('type'),str)
+                or not isinstance(row.get('path'),str) or row['type']=='accepted_answer'):continue
         try:
             path=resolve_reference(row['path'],project=cfg.project_resolved,sessions=cfg.sessions_resolved,session_id=session_id)
             if is_answer_original(path) or is_private_session_original(path,sessions=cfg.sessions_resolved):continue
         except (ValueError,OSError,KeyError,TypeError):continue
-        if row.get('type') not in scoped_types or row.get('path') in visible:projected.append(row)
+        report=(row.get('type') in report_types
+            and path.parent==(cfg.sessions_resolved/session_id/'reports').resolve()
+            and path.suffix==report_types[row['type']])
+        if row.get('path') in visible or report:projected.append(row)
     return projected
 
 

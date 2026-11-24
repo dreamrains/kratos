@@ -779,6 +779,8 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     assert exported['status']=='exported'
     content=(cfg.sessions_resolved/loop.session_id/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
     assert answer['body'] in content and all(secret not in content for secret in ('Alice','Bob','Carol'))
+    assert computed['id'] in content and preview['id'] not in content
+    assert preview['structured_result_sha256'] not in content
     assert read_answer(loop.session_id,reference)==answer
     from data_agent.session.public_messages import public_artifacts
     from data_agent.agent.publication.answer_source import source_page
@@ -814,6 +816,8 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     manifest=root/'artifacts.json';manifest_raw=manifest.read_bytes()
     records=json.loads(manifest_raw)
     with create_app().test_client() as http:
+        report=http.get('/api/files/'+exported['artifact_path'])
+        assert report.status_code==200 and report.data==(cfg.sessions_resolved.parent/exported['artifact_path']).read_bytes()
         for url in ('/api/artifacts/'+loop.session_id,'/api/sessions/'+loop.session_id+'/artifacts-list'):
             response=http.get(url)
             assert response.status_code==200 and not any(row.get('type')=='accepted_answer' for row in response.get_json())
@@ -1782,6 +1786,13 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
         # research disclosure proof. All exact originals and old indices survive.
         index=own/'artifacts.json';index_raw=index.read_bytes()
         try:
+            for role in ('legacy_analysis_detail','conversation_md'):
+                relabelled=[dict(row,type=role) if row['path']==record['path'] else row for row in manifest]
+                index.write_text(json.dumps(relabelled),encoding='utf-8')
+                assert http.get('/api/files/'+record['path']).status_code==403
+                for records in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+                    assert not any(row['path']==record['path'] for row in records)
+                    assert marker not in json.dumps(records,ensure_ascii=False)
             index.write_text(json.dumps([row for row in manifest if row['path']!=record['path']]),encoding='utf-8')
             assert http.get('/api/files/'+record['path']).status_code==403
         finally:index.write_bytes(index_raw)

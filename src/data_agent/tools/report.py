@@ -535,8 +535,17 @@ def export_assistant_reply(session_id: str, content: str = "", format: str = "ma
 
 def _publication_appendix(answer):
     """Use only the verified persisted answer from this export."""
-    proofs = {p["receipt_id"]: p for c in answer["source_snapshot"]["claims"] for p in c["basis_refs"]}
-    proofs.update({e["receipt_id"]:{"tool_name":e["action"],"result_sha256":e["result_sha256"]} for e in answer["source_snapshot"].get("effects",[])})
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.agent.publication.renderer import accepted_render_rows
+    view,catalog=build_view(answer,'turn')
+    selected={row['ref'] for row in view['products']}
+    selected.update(row['claim_id'] for row in catalog.values())
+    for trace in accepted_render_rows(answer,visible=True):
+        selected.update(trace.get('evidence_refs',()))
+    host=answer['source_snapshot']
+    proofs = {p["receipt_id"]: p for c in host["claims"] if c['id'] in selected for p in c["basis_refs"]}
+    proofs.update({e["receipt_id"]:{"tool_name":e["action"],"result_sha256":e["result_sha256"]}
+        for e in host.get("effects",[]) if e['id'] in selected})
     sources = "\n".join("- " + rid + " / " + p["tool_name"] + " / " + p["result_sha256"] for rid, p in proofs.items())
     outcomes = "\n".join("- " + o["requirement_id"] + "：" + o["status"] + ("；" + o["reason"] if o["reason"] else "") for o in answer["requirement_outcomes"])
     return "### 接受答案来源\n\n" + answer["answer_id"] + "\n\n" + sources + "\n\n### 原需求交付\n\n" + outcomes
