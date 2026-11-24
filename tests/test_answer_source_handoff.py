@@ -574,8 +574,10 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
     assert len(author.requests)==1 and len(reviewer.audit_requests)==1
 
 
-@pytest.mark.parametrize('accept_code',[True,False])
-def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(engine,accept_code):
+@pytest.mark.parametrize('product_kind,accept_code,fault',[('claim',True,None),('claim',False,None),
+    ('claim',True,'part_repair'),('claim',True,'artifact_write'),('claim',True,'session_save'),
+    ('claim',True,'cancel'),('claim',True,'dispatch_sha'),('effect',True,None)])
+def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(engine,product_kind,accept_code,fault,monkeypatch):
     import pandas as pd
     from contextvars import Context
     from data_agent.llm.client import Response,ToolCall
@@ -585,7 +587,7 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     from data_agent.agent.publication.answer_source import build_view,source_page
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.products import read_products
-    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.agent.publication.contracts import encode,digest,ContractError
     from data_agent.tools.report import export_assistant_reply
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
@@ -593,37 +595,50 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt,_NativeProductModel
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.native_publication_cases import _operation_spec
     from tests.test_core_business_scope import scope
     loop,cfg=engine
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[40,50,60]}))
     marker='EXACT_CODE_Alice_1000'
-    code="# "+marker+" result=999 ``` <script>unsafe()</script>\ndf=get_dataset('orders')\nresult={'total':float(df['amount'].sum()),'extra':[{'note':'unselected'}]}"
-    args={'code':code,'inputs':['orders'],'outputs':[{'key':'total','kind':'measurement'},{'key':'extra','kind':'table'}],
+    code="# "+marker+" result=999 ``` <script>unsafe()</script>\n"+(
+        "df=get_dataset('orders')\nresult={'total':float(df['amount'].sum()),'extra':[{'note':'unselected'}]}"
+        if product_kind=='claim' else "result={'total':40+50+60}")
+    args={'code':code,'inputs':['orders'] if product_kind=='claim' else [],
+          'outputs':[{'key':'total','kind':'measurement'}]+([{'key':'extra','kind':'table'}] if product_kind=='claim' else []),
           'purpose':'Compute the total from the original rows.'}
     original=('Compute the total and show the exact complete program as recorded input; do not present other output products.' if accept_code else
               'Compute the total and explain its method; keep program comments and other outputs private.')
     root=native_operation_request(loop,original,['run_python'])
-    declaration={'kind':'measurement','scope':{'datasets':['orders'],'quantity':'value','parameters':{'python_output':'total'}}}
+    declaration=({'kind':'measurement','scope':{'datasets':['orders'],'quantity':'value','parameters':{'python_output':'total'}}}
+        if product_kind=='claim' else _operation_spec('run_python',args))
     declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
-    author=authorize_existing_request(loop,permitted=['run_python'],business_scope=scope(operations=('python',)),
+    author=authorize_existing_request(loop,permitted=['run_python'],business_scope=scope(
+        datasets=('orders',) if product_kind=='claim' else (),operations=('python',)),
         proposed=[ToolCall('actual_code','run_python',args)])
     rid,result=native_tool_receipt(loop,'registry','run_python',args)
     assert result['result_data']['total']==150
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
-    claims,_=read_products(loop.context.analysis_state,receipt)
-    total,=[row for row in claims if row['basis_refs'][0]['result_path']==['result_data','total']]
+    if product_kind=='claim':
+        claims,_=read_products(loop.context.analysis_state,receipt)
+        total,=[row for row in claims if row['basis_refs'][0]['result_path']==['result_data','total']]
+    else:
+        from data_agent.agent.operation_effects import resolve_operation_effect
+        total=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+        assert total['details']['outputs']=={'total':150} and not total['data_identities']
     detail=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];private_bytes=detail.read_bytes()
     runtime.publication_prompt(loop)
+    if product_kind=='effect':assert not loop._publication_runtime.snapshot.as_dict()['claims']
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
     slot,=[slot for slot,row in view['answer_references'].items() if row['kind']=='execution_text'
-        and row['source_product']=={'kind':'claim','ref':total['id']} and row['parameter_path']==['code']]
-    product,=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==total['id']]
+        and row['source_product']=={'kind':product_kind,'ref':total['id']} and row['parameter_path']==['code']]
+    product,=[slot for slot,row in view['product_slots'].items() if row['kind']==product_kind and row['ref']==total['id']]
     sources=loop._publication_runtime.execution_texts
     catalog=execution_text_catalog([row for row in sources if row['origin']['product_ref']==total['id'] and row['origin']['parameter_path']==['code']])
     exact_ref,=catalog
     quoted=compile_runs([{'text':'Recorded program input (not evidence of branch execution):'},{'ref':exact_ref}],catalog)['text']
-    method='The sum uses the original amount rows; professional validation remains unresolved.'
+    method=('The sum uses the original amount rows; professional validation remains unresolved.' if product_kind=='claim' else
+            'This is the original constant program output; it is not a dataset measurement or method validation.')
     class Review(_NativeProductModel):
         def review_live(self,request):
             parts=[(slot,row) for slot,row in request['parts'].items() if row['kind']=='text' and row['text']==quoted]
@@ -643,22 +658,62 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
         'content':[{'purpose':'interpretation','text':method},{'purpose':'interpretation','runs':[
             {'text':'Recorded program input (not evidence of branch execution):'},{'ref':slot}]}]})])
     response.request_frame=frame
-    prepared=prepare_terminal_draft(loop,response)
+    receipts_before=deepcopy(loop.context.analysis_state.tool_receipts)
+    if fault=='part_repair':
+        good=deepcopy(response.tool_calls[0].arguments['content'][1])
+        response.tool_calls[0].arguments['content'][1]['runs'][-1]['ref']='foreign_execution_text'
+        with pytest.raises(ContractError) as error:prepare_terminal_draft(loop,response)
+        assert error.value.code=='terminal_parts_repair'
+        assert [row['part_id'] for row in error.value.feedback['parts']]==['content:1']
+        repaired_frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+        loop._active_request_frame=repaired_frame;loop._turn_finalization_recovery_used=True
+        replacement=Response(tool_calls=[ToolCall('exact_code_repair','submit_answer',{
+            'repair_of':error.value.feedback['repair_of'],
+            'replacements':[{'part_id':'content:1','content':good}]})])
+        replacement.request_frame=repaired_frame
+        prepared=prepare_terminal_draft(loop,replacement)
+    else:
+        prepared=prepare_terminal_draft(loop,response)
+    assert loop.context.analysis_state.tool_receipts==receipts_before
     body,error=runtime.publish(loop,prepared)
     assert error is None and '150' in body and (marker in body) is accept_code and method in body
     assert len(author.authorization_requests)==len(reviewer.audit_requests)==1
+    if fault in {'artifact_write','session_save','cancel','dispatch_sha'}:
+        import data_agent.session.history as history
+        before=history.load_canonical_history(loop.session_id)
+        dispatch=cfg.sessions_resolved/loop.session_id/receipt['execution_binding_ref']['path']
+        dispatch_bytes=dispatch.read_bytes()
+        try:
+            with monkeypatch.context() as patch:
+                def fail(*args,**kwargs):raise OSError('exact code publication save failure')
+                if fault=='artifact_write':patch.setattr(history,'_write_json_atomic',fail)
+                elif fault=='session_save':patch.setattr(history,'save_session',fail)
+                elif fault=='cancel':loop._interrupt_event.set()
+                else:dispatch.write_bytes(dispatch_bytes+b' ')
+                refusal=runtime.commit(loop,{'role':'assistant'},body)
+                assert refusal and (fault!='cancel' or refusal=='本轮已停止。')
+        finally:
+            loop._interrupt_event.clear()
+            if fault=='dispatch_sha':dispatch.write_bytes(dispatch_bytes)
+        assert history.load_canonical_history(loop.session_id)==before
+        assert not loop.context.analysis_state.accepted_answers and not any(row.get('answer_ref') for row in loop.messages)
+        from data_agent.session.public_messages import public_messages
+        assert marker not in encode(public_messages(loop.messages,loop.session_id))
+        assert detail.read_bytes()==private_bytes and dispatch.read_bytes()==dispatch_bytes
+        assert len(author.authorization_requests)==len(reviewer.audit_requests)==1
+        return
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
     answer=read_answer(loop.session_id,reference)
     stored=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
     public,catalog=build_view(answer,'turn')
-    assert [row['value'] for row in public['claims']]==[150]
+    assert [row['value'] for row in public['claims']]==([150] if product_kind=='claim' else [])
     texts=[row for row in catalog.values() if row['kind']=='execution_text']
     assert len(texts)==int(accept_code) and (marker in encode(public)) is accept_code
     if accept_code:
         assert texts[0]['text']==code and texts[0]['origin']['execution_binding_ref']==receipt['execution_binding_ref']
         trace,=[row for row in answer['render_trace'] if row.get('rendered_text')==quoted]
-        assert trace['mechanical_sources']['products']==[{'kind':'claim','ref':total['id']}]
+        assert trace['mechanical_sources']['products']==[{'kind':product_kind,'ref':total['id']}]
         assert trace['mechanical_sources']['claims']==[]
     cold=Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))
     assert cold==(public,catalog)
