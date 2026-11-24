@@ -36,7 +36,7 @@ def authorize(loop, business_scope):
 
 
 
-def _publish_scoped_chart_fixture(loop,receipt_id,expected_title,*,accept=True):
+def _publish_scoped_chart_fixture(loop,receipt_id,expected_title,*,accept=True,expected_annotation=None):
     """One fixed audit fixture, real selection/service/CAS save; no model claim."""
     from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.runtime import commit
@@ -49,7 +49,11 @@ def _publish_scoped_chart_fixture(loop,receipt_id,expected_title,*,accept=True):
     reviewed=[]
     def review(view):
         chart,=[part for part in view['parts'] if part.get('purpose')=='chart_presentation']
-        assert chart['text']==expected_title
+        assert chart['chart_presentation']['title']==expected_title
+        assert chart['text']==(expected_title or '图内文字与数据（未设置标题）')
+        if expected_annotation is not None:
+            assert any(expected_annotation in row['text'].replace('<br>','')
+                for row in chart['chart_presentation']['annotations'])
         reviewed.append(view)
         return bind(view,document(view,[{'part_id':part['part_id'],
             'disposition':'gap' if part is chart and not accept else 'accept',
@@ -1798,7 +1802,8 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
 
 
 @pytest.mark.parametrize('accept',[True,False])
-def test_restricted_chart_open_text_is_private_until_the_original_once_review_and_saved_aa(engine,monkeypatch,accept):
+@pytest.mark.parametrize('text_location',['title','annotation_only'])
+def test_restricted_chart_open_text_is_private_until_the_original_once_review_and_saved_aa(engine,monkeypatch,accept,text_location):
     import json
     import hashlib
     import pandas as pd
@@ -1820,13 +1825,15 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     loop,cfg=engine
     monkeypatch.setattr(Figure,'to_image',lambda *args,**kwargs:_S3_WRITE_PNG)
     marker='PRIVATE_OPEN_TEXT_Alice'
-    title='Amount observations' if accept else marker
+    title=('Amount observations' if accept else marker) if text_location=='title' else ''
+    annotation=('Exploratory amount observations' if accept else marker) if text_location=='annotation_only' else None
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20,30]}))
     native_operation_request(loop,'Draw the exact amount observations; disclose the allowed values and preserve the original evidence boundary.',['create_chart'])
     permission=scope(operations=('chart',))
     permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,
         'granularities':['records','aggregate','metadata']}]
     arguments={'chart_type':'line','data':'orders','title':title,'purpose':'exploratory'}
+    if annotation is not None:arguments['chart_text']={'exploratory_note':annotation}
     author=authorize_existing_request(loop,permitted=['create_chart'],business_scope=permission,
         proposed=[ToolCall('original_graph','create_chart',arguments)])
     rid,result=native_tool_receipt(loop,'registry','create_chart',arguments,result_kind='tool')
@@ -1834,6 +1841,7 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     own=cfg.sessions_resolved/loop.session_id
     metadata=json.loads((own/result.data['chart_metadata_ref']).read_bytes())
+    assert metadata['figure']['layout'].get('title',{}).get('text','')==title
     from data_agent.tools.chart_contract import _plot_array_values
     assert _plot_array_values(metadata['figure']['data'][0]['y'])==[10,20,30]
     _,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
@@ -1851,7 +1859,7 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     assert marker not in json.dumps(current) and not any(row.get('reply_artifacts') for row in current['current_results'])
     with create_app().test_client() as http:
         for suffix in files:assert http.get('/api/files/'+Path(result.data['artifact_path']).with_suffix(suffix).as_posix()).status_code==403
-    answer=_publish_scoped_chart_fixture(loop,rid,title,accept=accept)
+    answer=_publish_scoped_chart_fixture(loop,rid,title,accept=accept,expected_annotation=annotation)
     assert any(row.get('ref')==artifact['id'] and row.get('disposition')=='accepted' for row in answer['render_trace']) is accept
     reference=loop.context.analysis_state.accepted_answers[-1]
     raw_answer=(own/reference['path']).read_bytes()

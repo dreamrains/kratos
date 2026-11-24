@@ -347,13 +347,13 @@ class PublicationService:
         from data_agent.agent.publication.facts import chart_review_presentation
         chart_parts=[{'part_id':'chart:'+ref,'kind':'constraint','purpose':'chart_presentation',
             'requirement_ids':list(owners),'claim_refs':[],
-            'text':artifacts[ref]['target']['chart_binding']['presentation']['title'],
+            'text':artifacts[ref]['target']['chart_binding']['presentation']['title'] or '图内文字与数据（未设置标题）',
             'chart_presentation':chart_review_presentation(artifacts[ref]),
             'chart_artifact':{'ref':ref,**{key:deepcopy(artifacts[ref]['target'][key]) for key in
                 ('dataset','parameters','data_identities')},
                 **{key:artifacts[ref]['target']['chart_binding'][key] for key in ('metadata_ref','metadata_sha256')}}}
             for (kind,ref),owners in product_owners.items() if kind=='artifact' and ref not in prior_charts
-            and artifacts[ref].get('target',{}).get('chart_binding',{}).get('presentation',{}).get('title')]
+            and artifacts[ref].get('type')=='chart']
         scale_groups = {}
         for (kind, ref), owners in product_owners.items():
             if kind != 'claim':
