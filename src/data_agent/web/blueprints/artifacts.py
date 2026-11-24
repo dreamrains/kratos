@@ -38,7 +38,8 @@ def serve_file(filepath: str):
         return jsonify({"error": "File not found"}), 404
 
     from data_agent.agent.publication.accepted_answers import is_answer_original
-    if is_answer_original(resolved):
+    from data_agent.session.artifact_paths import is_private_session_original
+    if is_answer_original(resolved) or is_private_session_original(resolved,sessions=cfg.sessions_resolved):
         return jsonify({'error':'Use the accepted reply, evidence detail or exact reply export.'}),403
 
     sessions = cfg.sessions_resolved.resolve()

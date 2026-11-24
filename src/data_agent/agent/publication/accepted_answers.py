@@ -114,11 +114,11 @@ def is_answer_original(path):
     resolved=Path(path).resolve()
     if not resolved.is_relative_to(sessions):return False
     relative=resolved.relative_to(sessions).parts
-    if len(relative)<3 or relative[1]!='analyses' or resolved.suffix.lower()!='.json':return False
+    if len(relative)<3 or relative[1].casefold()!='analyses' or resolved.suffix.lower()!='.json':return False
     # The existing commit_accepted_answer storage codec remains private even
     # when a manifest/index was lost. This is an owned storage role, not a
     # filename classifier for user uploads or independent project sources.
-    if resolved.name.startswith('answer_'):return True
+    if resolved.name.casefold().startswith('answer_'):return True
     sid=relative[0];own=sessions/sid
     from data_agent.agent.context import get_current_context
     current=get_current_context()

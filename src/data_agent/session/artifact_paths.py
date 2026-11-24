@@ -4,6 +4,14 @@ from pathlib import Path, PurePosixPath
 ARTIFACT_DIRS = {"tool_outputs", "output", "charts", "reports", "analyses", "analysis_flow", "transcripts"}
 
 
+def is_private_session_original(path: Path, *, sessions: Path) -> bool:
+    """Owned proof/transcript storage is not a generic public download role."""
+    resolved=path.resolve();root=sessions.resolve()
+    if not resolved.is_relative_to(root):return False
+    parts=resolved.relative_to(root).parts
+    return len(parts)>=3 and parts[1].casefold() in {'tool_outputs','transcripts'}
+
+
 def resolve_reference(reference: str, *, project: Path, sessions: Path, session_id: str = "") -> Path:
     normalized = str(reference).replace("\\", "/")
     parts = PurePosixPath(normalized).parts

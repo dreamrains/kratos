@@ -806,6 +806,11 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     assert all(page['sha256']==reference['sha256'].removeprefix('sha256:') for page in pages)
     assert pages[0]['view_sha256']=='sha256:'+hashlib.sha256(view_text.encode()).hexdigest()
     assert pages[0]['view_sha256']!=reference['sha256']
+    from data_agent.agent.compact import write_transcript
+    transcript=write_transcript(loop.session_id,saved['messages'])
+    private_originals=[original_answer,private_path,transcript]
+    private_bytes={path:path.read_bytes() for path in private_originals}
+    assert all(any(secret in raw.decode('utf-8') for secret in ('Alice','Bob','Carol')) for raw in private_bytes.values())
     manifest=root/'artifacts.json';manifest_raw=manifest.read_bytes()
     records=json.loads(manifest_raw)
     with create_app().test_client() as http:
@@ -813,9 +818,26 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
             response=http.get(url)
             assert response.status_code==200 and not any(row.get('type')=='accepted_answer' for row in response.get_json())
             assert all(secret not in response.get_data(as_text=True) for secret in ('Alice','Bob','Carol'))
-        for path in (public_reference,'sessions/'+loop.session_id+'/analyses/../'+reference['path']):
-            response=http.get('/api/files/'+path)
-            assert response.status_code==403 and all(secret not in response.get_data(as_text=True) for secret in ('Alice','Bob','Carol'))
+        import os
+        for private_original in private_originals:
+            exact='sessions/'+loop.session_id+'/'+private_original.relative_to(root).as_posix()
+            aliases=[exact,'sessions/'+loop.session_id+'/analyses/../'+private_original.relative_to(root).as_posix()]
+            if os.name=='nt':aliases.append(exact.upper())
+            for alias in aliases:
+                response=http.get('/api/files/'+alias)
+                assert response.status_code==403 and all(secret not in response.get_data(as_text=True) for secret in ('Alice','Bob','Carol'))
+        # A legacy/incorrect manifest label does not make a compound proof or
+        # canonical transcript a formal public file. Preserve original manifest.
+        from data_agent.session.history import register_artifact
+        try:
+            for private_original in (private_path,transcript):
+                exact='sessions/'+loop.session_id+'/'+private_original.relative_to(root).as_posix()
+                register_artifact(loop.session_id,exact,'legacy_analysis_detail','Alice Bob Carol')
+                assert http.get('/api/files/'+exact).status_code==403
+            for catalog in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+                assert all(row.get('type')!='legacy_analysis_detail' for row in catalog)
+                assert all(secret not in json.dumps(catalog,ensure_ascii=False) for secret in ('Alice','Bob','Carol'))
+        finally:manifest.write_bytes(manifest_raw)
         # A lost registration cannot turn the private original into public raw
         # JSON. Keep the actual canonical reference/state and all original bytes.
         try:
@@ -836,6 +858,7 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     listing=output.getvalue()
     assert original_answer.name not in listing and all(secret not in listing for secret in ('Alice','Bob','Carol'))
     assert original_answer.read_bytes()==private_answer and manifest.read_bytes()==manifest_raw
+    assert all(path.read_bytes()==raw for path,raw in private_bytes.items())
     assert hashlib.sha256(private_path.read_bytes()).hexdigest()==raw_sha
     assert sum(request['purpose']=='execution_authorization' for request in sdk)==1
     c14=next(request for request in sdk if request['purpose']=='execution_authorization')
