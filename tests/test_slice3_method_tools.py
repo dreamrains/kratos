@@ -178,6 +178,53 @@ def test_f2_explicit_population_and_maturity_columns_reach_same_original_curve(e
     assert result["zero_value_semantics"] == "unknown"
     assert "scenarios" not in result and result["claim_ceiling"] == "descriptive"
     assert result["observed_x_range"]==[1.,7.]
+    # Formal leaves and whole series carry the same actual method context.
+    # Neither an accompanying audit product nor a free scope string owns it.
+    from copy import deepcopy
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.publication.renderer import Renderer,presentation_slots
+    from tests.support.rendered_text import has_number
+    claims,_=resolve_native_products(session_id=loop.session_id,receipt_id=receipt)
+    whole=next(row for row in claims if row['basis_refs'][0]['result_path']==['points'])
+    leaf=next(row for row in claims if row['basis_refs'][0]['result_path']==['points',6,'y'])
+    expected_fields=set('D'+str(i) for i in range(1,8)) if layout=='wide' else {'day','retention'}
+    if weighted:expected_fields.add('population')
+    if maturity:expected_fields.add('observed_through')
+    from data_agent.agent.publication.answer_references import build_reference_catalog,compile_runs
+    operands=build_reference_catalog([whole,leaf])
+    first=next(key for key,row in operands.items() if row['kind']=='quantity' and row['claim_id']==whole['id'] and row['path']==[0,'y'])
+    last=next(key for key,row in operands.items() if row['kind']=='quantity' and row['claim_id']==leaf['id'] and row['path']==[])
+    ratio=compile_runs([{'expression':{'op':'ratio','inputs':[{'ref':last},{'ref':first}]},
+        'display':{'style':'percent','decimals':6}}],operands)
+    assert float(ratio['text'].removesuffix('%'))==pytest.approx(100*expected[-1]/expected[0],abs=1e-6)
+    for selected in (whole,leaf):
+        method=selected['target']['curve_observation']
+        assert method['effective_n']==7 and method['observed_x_range']==[1.,7.]
+        assert set(method['value_fields'])==(set('D'+str(i) for i in range(1,8)) if layout=='wide' else {'retention'})
+        assert set(method['coordinate_fields'])==(set('D'+str(i) for i in range(1,8)) if layout=='wide' else {'day'})
+        assert set(selected['target']['output_scope']['fields'])==(expected_fields if selected is whole else {'D7'} if layout=='wide' else {'retention'})
+        assert method['configuration']['zero_values']==policy
+        assert method['configuration']['weight_col']==('population' if weighted else '')
+        assert method['configuration']['mature_through_col']==('observed_through' if maturity else '')
+        poisoned=deepcopy(selected)
+        poisoned['scope'].update(population='PRIVATE_POPULATION_Alice',grain='PRIVATE_GRAIN_Alice',
+            time_scope=json.dumps({'parameters':{'purpose':'PRIVATE_PARAMETER_Alice'},'other':'PRIVATE_OTHER_Alice'}))
+        method_path=['target','curve_observation']
+        for permitted in (True,False):
+            all_paths=[[*method_path,key] for key in ('method','status','effective_n','observed_x_range')]+[['label']]
+            all_paths += [[*method_path,'configuration',key] for key in method['configuration']]
+            paths={selected['id']:all_paths if permitted else []}
+            renderer=Renderer(product_detail_paths=paths)
+            renderer.bind_products([poisoned])
+            renderer.add_product('claim',poisoned,context=[poisoned],part_id='selected',requirement_ids=[])
+            shown=renderer.body
+            assert all(marker not in shown for marker in ('PRIVATE_POPULATION_Alice','PRIVATE_GRAIN_Alice','PRIVATE_PARAMETER_Alice','PRIVATE_OTHER_Alice'))
+            assert ('实际观测 x 范围：1 至 7' in shown)==permitted
+            assert ('原完整方法依据保留' in shown)==(not permitted)
+            if permitted:assert '纳入坐标点数' in shown and has_number(shown,'纳入坐标点数',7) and '日历日期或采集截止' in shown
+            slots=presentation_slots({'claims':[poisoned],'artifacts':[],'effects':[]},
+                {'p':{'kind':'claim','ref':selected['id']}},identity='isolated_curve',product_detail_paths=paths)
+            assert any(row['path']==['limitations',2] for row in slots)==permitted
 
 
 @pytest.mark.parametrize("route", ["direct", "registry", "automatic"])
@@ -617,7 +664,7 @@ def test_f2_declared_display_never_grants_unit_or_overrides_original_confirmatio
     if service:assert service.get(loop.session_id,candidate.confirmation_id).to_dict()==before
 
 
-@pytest.mark.parametrize("fault", ["max","ordinary","weighted","age","count","weight","strategy","scale_parameter","comparison_parameter"])
+@pytest.mark.parametrize("fault", ["max","ordinary","weighted","age","count","weight","strategy","scale_parameter","comparison_parameter","original_point","point_count","x_coverage","open_limitation"])
 def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(engine, fault, tmp_path, monkeypatch):
     from tests.test_r3_comparison_host_claims import _tamper
     import hashlib
@@ -651,6 +698,10 @@ def test_f2_sensitivity_and_display_self_report_tampering_cannot_be_published(en
     if fault=='strategy':sens['comparison']='model_proved'
     if fault=='scale_parameter':result['parameters']['value_scale']='percentage_points'
     if fault=='comparison_parameter':result['parameters']['compare_weights']=False
+    if fault=='original_point':result['points'][0]['y']=999
+    if fault=='point_count':result['effective_n']=999
+    if fault=='x_coverage':result['observed_x_range']=[0,999]
+    if fault=='open_limitation':result['limitations'].append('PRIVATE_LIMIT_Alice')
     _tamper(loop,cfg,rid,result)
     monkeypatch.setattr(native,'load_receipt_result',observed_reader)
     row=component_snapshot(loop).as_dict()['requirements'][0]

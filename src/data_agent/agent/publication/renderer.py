@@ -79,8 +79,7 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None):
                         and type(product['value']) in (int,float,type(None))):
                     _present(['label'], '指标', 'column_label')
                     _present(['value'], '已核值与单位', 'column_label')
-                for index,note in enumerate(product.get('limitations', ())):
-                    _present(['limitations',index], note, 'limitation')
+                _limitations(product)
             elif kind == 'artifact':
                 artifact_text(product)
             else:
@@ -106,10 +105,34 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None):
     return list(slots.values())
 
 
+def _detail_allowed(path):
+    current=_presentation.get()
+    paths=current.get('detail_paths') if current else None
+    return paths is None or list(path) in paths
+
+
+def product_label(claim, *, allowed_paths=None):
+    curve=claim.get('target',{}).get('curve_observation')
+    if curve is not None and curve['label_fields'] and allowed_paths is not None and ['label'] not in allowed_paths:
+        return '观测值'
+    return claim['label']
+
+
+def _display_label(claim):
+    current=_presentation.get()
+    return product_label(claim,allowed_paths=current.get('detail_paths') if current else None)
+
+
+def _limitation_visible(claim,index):
+    curve=claim.get('target',{}).get('curve_observation')
+    return not (curve is not None and index==curve['range_limitation_index']
+        and not _detail_allowed(['target','curve_observation','observed_x_range']))
+
+
 def _limitations(claim):
     positions = claim.get('_limitation_positions', range(len(claim['limitations'])))
     return [_present(['limitations',index], note, 'limitation')
-            for index,note in zip(positions,claim['limitations'])]
+            for index,note in zip(positions,claim['limitations']) if _limitation_visible(claim,index)]
 
 
 def _unit_unknown():
@@ -259,7 +282,7 @@ def _business_table(claim, context, *, shared_comparison_scope=False):
         quantiles = value["quantiles"]
         normality = value["normality_test"]
         conclusion = _present(['value','normality_test','conclusion'], {"not_rejected": "未拒绝正态性", "rejected": "拒绝正态性"}.get(normality["conclusion"], "未知"), 'status_text')
-        parts = [_cell(claim["label"]),
+        parts = [_cell(_display_label(claim)),
                  _table([_heading(['value',key], label) for key,label in [('count','有效观测数'),('mean','均值'),('std','总体标准差'),('skewness','偏度'),('kurtosis','峰度')]],
                         [[value[k] for k in ("count", "mean", "std", "skewness", "kurtosis")]]),
                  _table([_heading(['value','quantiles','min'], '最小值'), '25%'+_heading(['value','quantiles','25%'], '分位数'), _heading(['value','quantiles','50%'], '中位数'), '75%'+_heading(['value','quantiles','75%'], '分位数'), _heading(['value','quantiles','max'], '最大值')],
@@ -509,6 +532,30 @@ def _scope_caption(claim, context, *, include_time=True):
         rows += [[column,method] for column,method in audit['method']['aggregation'].items()]
         return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'\n\n'+
             _table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
+    if claim.get('target',{}).get('tool')=='curve_fitting':
+        pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])]
+        method=claim['target'].get('curve_observation')
+        path=['target','curve_observation']
+        if method is None:
+            pieces.append(_cell(_present(path,'原正式产品未保存可核曲线方法详情，完整方法依据尚未交付。','limitation')))
+        else:
+            config=method['configuration']
+            members=[('method','实际方法',method['method']),('status','实际状态',method['status']),
+                ('effective_n','纳入坐标点数',method['effective_n']),('observed_x_range','实际观测 x 范围',method['observed_x_range'])]
+            members += [(('configuration',key),label,config[key]) for key,label in
+                (('mode','输入布局'),('zero_values','零值处理'),('value_scale','呈现尺度声明'),('compare_weights','比较普通与人数加权'),
+                 ('series_columns','实际序列列'),('x_col','x 字段'),('y_col','观测值字段'),('weight_col','人数权重字段'),('mature_through_col','最大已观测日龄字段'))
+                if key in {'mode','zero_values','value_scale','compare_weights'} or config[key]]
+            rows=[];withheld=False
+            for key,label,value in members:
+                member=[*path,*(key if isinstance(key,tuple) else (key,))]
+                if _detail_allowed(member):rows.append([label,value])
+                else:withheld=True
+            if rows:pieces.append(_table([_heading([*path,'label'],'项目'),_heading([*path,'value'],'实际值')],rows))
+            if withheld:pieces.append(_cell(_present([*path,'withheld'],
+                '部分曲线方法详情未获本轮披露资格，原完整方法依据保留。','limitation')))
+            pieces.append(_cell(_present([*path,'coordinate_role'],'x 坐标覆盖不证明日历日期或采集截止。','limitation')))
+        return '\n\n'.join(pieces)
     if claim.get('target', {}).get('tool')=='describe_dataset':
         observed=claim['target'].get('observed_date_columns')
         pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])]
@@ -608,11 +655,11 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
     if target.get("tool")=="curve_fitting" and path==["sensitivity"]:
         value=claim["value"]
         return (_table([_heading(['value','points',key],label) for key,label in [('x','日龄'),('ordinary_mean','普通均值（原值）'),('weighted_mean','人数加权均值（原值）'),('absolute_difference','绝对差（原值）')]],[[p[k] for k in ('x','ordinary_mean','weighted_mean','absolute_difference')] for p in value['points']])
-            +'\n\n'+_cell(_present(['value','max_absolute_difference'],'最大绝对口径敏感性差：'))+_cell(value['max_absolute_difference'])+_cell(_present(['value','max_difference_x'],'；对应日龄：'))+_cell(value['max_difference_x'])+'。'+('\n\n'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else ''))
+            +'\n\n'+_cell(_present(['value','max_absolute_difference'],'最大绝对口径敏感性差：'))+_cell(value['max_absolute_difference'])+_cell(_present(['value','max_difference_x'],'；对应日龄：'))+_cell(value['max_difference_x'])+'。'+('\n\n'+_scope_caption(claim,context)+'\n\n'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else ''))
     if target.get("tool")=="curve_fitting" and _curve_declared_note(claim):
-        return _cell(claim['label'])+'：'+_shown_claim_value(claim)+'；'+_cell(_unit_unknown())+'。\n\n'+_curve_declared_note(claim)+('；'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else '')
+        return _cell(_display_label(claim))+'：'+_shown_claim_value(claim)+'；'+_cell(_unit_unknown())+'。\n\n'+_curve_declared_note(claim)+('\n\n'+_scope_caption(claim,context)+'；'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else '')
     if target.get("tool")=="curve_fitting" and len(path)==3 and path[0]=="points" and path[-1]=="y" and scale in {"fraction","percentage_points"}:
-        return _cell(claim['label'])+'：'+_cell(_declared_curve_number(claim['value'],scale))+('；'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else '')
+        return _cell(_display_label(claim))+'：'+_cell(_declared_curve_number(claim['value'],scale))+('\n\n'+_scope_caption(claim,context)+'；'+'；'.join(_cell(x) for x in _limitations(claim)) if include_context else '')
     table = _business_table(claim, context, shared_comparison_scope=shared_comparison_scope)
     if table is not None:
         details = [_scope_caption(claim, context, include_time=not shared_comparison_scope),
@@ -628,19 +675,19 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
         return table + ('\n\n' + '；'.join(v for v in details if v) if details else '')
     if (target.get("tool") == "list_data" and claim["scope"]["dataset"] is None
             and isinstance(claim["value"], (dict,list)) and claim["value"]):
-        return "\n\n".join([_cell(claim["label"]),_structured_tables(claim["value"]),
+        return "\n\n".join([_cell(_display_label(claim)),_structured_tables(claim["value"]),
             '；'.join(_cell(v) for v in [claim['scope']['population'],claim['scope']['time_scope']]+_limitations(claim))])
     if claim["scope"]["dataset"] is not None and isinstance(claim["value"], (dict, list)):
         unit = (_cell(_present(['target','source_unit_proof'], '核定源单位：')) + _cell(source_unit['units'][0]) if source_unit else _cell(_unit_unknown()) if claim['unit'] is None else _cell(claim['unit']))
         if not include_context:
-            return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"])]
+            return "\n\n".join([_cell(_display_label(claim)), _structured_tables(claim["value"])]
                 + ([unit] if source_unit or claim['unit'] is not None else []))
-        return "\n\n".join([_cell(claim["label"]), _structured_tables(claim["value"]),
+        return "\n\n".join([_cell(_display_label(claim)), _structured_tables(claim["value"]),
                                 _scope_caption(claim, context), unit,
                                 '；'.join(_cell(v) for v in dict.fromkeys(_limitations(claim)))])
     shown = _shown_claim_value(claim)
     if not include_context:
-        return _cell(claim["label"]) + "：" + shown
+        return _cell(_display_label(claim)) + "：" + shown
     file = target.get("tool") in {"read_file", "list_files"} and claim["scope"]["dataset"] is None
     scope = claim["scope"]
     time_scope = scope["time_scope"]
@@ -649,7 +696,7 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
     except (ValueError, TypeError):
         structured = None
     if isinstance(structured, dict):
-        return _cell(claim['label']) + '：' + shown + '\n\n' + _scope_caption(claim, context) + '\n\n' + '；'.join(_cell(v) for v in _limitations(claim))
+        return _cell(_display_label(claim)) + '：' + shown + '\n\n' + _scope_caption(claim, context) + '\n\n' + '；'.join(_cell(v) for v in _limitations(claim))
     if time_scope and claim.get("target", {}).get("tool") == "compare_periods":
         # Render the existing verified host window, never parse answer prose or
         # rewrite an AcceptedAnswer that was already stored.
@@ -657,7 +704,7 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
     details = ([scope["dataset"]] if scope["dataset"] is not None else ["文件范围" if file else "目录元数据"]) + [str(v) for v in (scope["population"], time_scope, scope["grain"]) if v]
     if claim["limitations"]:
         details.extend(_limitations(claim))
-    return claim["label"] + "：" + shown + "；" + "；".join(details)
+    return _cell(_display_label(claim)) + "：" + shown + "；" + "；".join(details)
 
 
 def artifact_text(artifact):
@@ -858,6 +905,10 @@ class Renderer:
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
             return claim_text(claim, context=context, **options)
 
+    def _product_label(self, claim):
+        return product_label(claim,allowed_paths=self._product_detail_paths.get(claim['id'], [])
+            if self._product_detail_paths is not None else None)
+
     def _claim_label(self, claim, path, original, role='caption'):
         with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
@@ -898,7 +949,13 @@ class Renderer:
         table only when its full proof, method, unit and exact path/value match.
         """
         from copy import deepcopy
-        claims = list(claims)
+        visible=[]
+        for claim in claims:
+            with _presenting({'kind':'claim','ref':claim['id']},
+                    detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
+                rows=[(i,note) for i,note in enumerate(claim['limitations']) if _limitation_visible(claim,i)]
+            visible.append(dict(claim,limitations=[note for _,note in rows],_limitation_positions=[i for i,_ in rows]))
+        claims=visible
         self._receipt_bundles = {}
         self._receipt_spans = {}
         self._common_limits = []
@@ -927,14 +984,15 @@ class Renderer:
             shared[method] = common
             for note in members[0]['limitations']:
                 if note in common:
-                    index = members[0]['limitations'].index(note)
+                    position = members[0]['limitations'].index(note)
+                    index = members[0].get('_limitation_positions',range(len(members[0]['limitations'])))[position]
                     self._common_limits.append({'text':self._claim_label(members[0], ['limitations',index], note, 'limitation'),'scopes':[json.loads(s) for s in scopes],
                         'claims':[c['id'] for c in members]})
         # Exact producer notes shared by every selected object of this method
         # become one scoped disclosure. Source-specific notes stay attached.
         self._presentation_claims = {}
         for claim in claims:
-            keep = [(index,note) for index,note in enumerate(claim['limitations'])
+            keep = [(index,note) for index,note in zip(claim.get('_limitation_positions',range(len(claim['limitations']))),claim['limitations'])
                 if note not in shared.get((claim.get('target',{}).get('tool'),self._presentation_signature(claim)),set())]
             self._presentation_claims[claim['id']] = dict(deepcopy(claim),
                 limitations=[note for _,note in keep], _limitation_positions=[index for index,_ in keep])
@@ -1044,7 +1102,7 @@ class Renderer:
                     continue
                 if type(item['value']) in (int, float, type(None)):
                     with _presenting({'kind':'claim','ref':item['id']}, labels=self._labels):
-                        scalars.append([item['label'], _shown_claim_value(item, for_table=True)])
+                        scalars.append([self._product_label(item), _shown_claim_value(item, for_table=True)])
                 else:
                     pieces.append(self._claim_text(item, context=context, include_context=False,
                         shared_comparison_scope=item['id'] in self._comparison_scopes))
@@ -1067,7 +1125,7 @@ class Renderer:
                     path = item['basis_refs'][0]['result_path']
                     label = ({'points':'实际观测','fits':'拟合模型与误差',
                         'scenarios':'未验证参数情景','effective_n':'有效观测数'}.get(path[0],item['label'])
-                        if item['target'].get('tool')=='curve_fitting' and len(path)==1 else item['label'])
+                        if item['target'].get('tool')=='curve_fitting' and len(path)==1 else self._product_label(item))
                     if label not in owners: owners.append(label)
                 applicability.setdefault(tuple(owners), []).append(note)
             for owners, notes in applicability.items():
@@ -1219,7 +1277,7 @@ class Renderer:
                 shown = (_declared_curve_number(claim["value"], scale) if claim["value"] is not None and
                          claim.get("target", {}).get("tool") == "curve_fitting" and len(path) == 3 and path[0] == "points" and path[-1] == "y" and scale in {"fraction", "percentage_points"}
                           else _shown_claim_value(claim, for_table=True))
-            rows.append([claim["label"], shown])
+            rows.append([self._product_label(claim), shown])
         table = _table([self._claim_label(first, ['label'], '指标', 'column_label'),
                         self._claim_label(first, ['value'], '已核值与单位', 'column_label')], rows)
         notes=[]

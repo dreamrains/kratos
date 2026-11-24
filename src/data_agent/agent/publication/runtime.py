@@ -19,6 +19,16 @@ from data_agent.agent.publication import accepted_answers
 from data_agent.agent.publication.service import PublicationService
 
 
+def _model_target(target):
+    from .contracts import public_claim_target
+    value=public_claim_target(target)
+    # Exact parameters stay in the author context. Host-only frozen rendering
+    # projections are not repeated on every point in the model's target table.
+    for key in ('observed_date_columns','resample_audit','resample_output_rows','curve_observation'):
+        value.pop(key,None)
+    return value
+
+
 def publication_prompt(loop, *, base_prompt=""):
     snapshot, baselines = _owned_snapshots.snapshot_for_turn(loop, with_baselines=True, offer_rewrites=True)
     return _publication_prompt(loop, snapshot, baselines, base_prompt)
@@ -136,13 +146,15 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     context['product_slots'] = {}
     from data_agent.agent.publication.products import complete_product_groups
     complete_groups = complete_product_groups(available['claim'].values())
-    from data_agent.agent.publication.contracts import public_claim_target
     for kind in eligible:
         for ref in sorted(eligible[kind]):
             p = available[kind][ref]
             metadata = {k:deepcopy(p[k]) for k in ('label','scope','unit','target','limitations') if k in p}
+            if kind=='claim':
+                from .renderer import product_label
+                metadata['label']=product_label(p,allowed_paths=read.product_detail_paths.get(ref,[]))
             if kind == 'claim' and 'target' in metadata:
-                metadata['target'] = public_claim_target(metadata['target'])
+                metadata['target'] = _model_target(metadata['target'])
             context['product_slots']['product_'+str(len(context['product_slots']))] = {
                 'kind':kind, 'ref':ref,
                 'included_by_default': any('default' in roles for roles in admissions[kind, ref].values()),
@@ -224,7 +236,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         material_ids={claim['id'] for claim in material['claims']}
         context['answer_materials'][slot] = {'answer_id': aid, **body,
             'body_sha256': digest(material['body']), 'context_only': True,
-            'claims': [{key: public_claim_target(c[key]) if key=='target' else deepcopy(c[key])
+            'claims': [{key: _model_target(c[key]) if key=='target' else deepcopy(c[key])
                         for key in ('id','label','target','unit','scope','limitations')}
                        for c in original['source_snapshot']['claims'] if c['id'] in material_ids],
             'outcomes': deepcopy(original['requirement_outcomes'])}
@@ -232,8 +244,16 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         for ref, operand in catalog.items():
             if not current_operand(operand):
                 continue
-            if ref in reference_catalog and reference_catalog[ref] != operand:
-                raise ContractError('answer_source_conflict', '当前与历史引用的准确身份冲突。')
+            if ref in reference_catalog:
+                current,saved=deepcopy(reference_catalog[ref]),deepcopy(operand)
+                # Product slots locate this frame; a quantity's optional x
+                # locator is not part of its canonical numeric proof.
+                if current.get('kind') in {'quantity','coordinate'} and current.get('kind')==saved.get('kind'):
+                    for item in (current,saved):
+                        item.pop('product_slots',None)
+                        if item['kind']=='quantity':item.pop('coordinate',None)
+                if current!=saved:
+                    raise ContractError('answer_source_conflict', '当前与历史引用的准确身份冲突。')
             historical_catalog[ref] = operand
     # Read-only original answers supply their actually retained input quotes;
     # selecting a result never revives every private parameter in that receipt.
@@ -369,8 +389,7 @@ def model_publication_context(host, state, owner, *, rows, projection, completed
             tables[key].append(deepcopy(value))
         return indexes[key][encoded]
     def target_view(target):
-        from data_agent.agent.publication.contracts import public_claim_target
-        value=public_claim_target(target)
+        value=_model_target(target)
         if "parameters" in value:value["parameters_ref"]=intern("parameters",value.pop("parameters"))
         product=value.get("business_product")
         if isinstance(product,dict) and "parameters" in product:

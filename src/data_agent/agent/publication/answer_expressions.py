@@ -97,7 +97,7 @@ def _leaf(row, ref):
             'exp_coordinate_step': role.get('kind') == 'exponential_rate_parameter',
             'refs': [ref], 'roles': [role], 'bindings': [{
                 'claim_id': row['claim_id'], 'value_path': deepcopy(row['path']), 'value': row['value'],
-                'coordinate': deepcopy(row.get('coordinate')), 'scope': deepcopy(row.get('scope', {})),
+                'coordinate': None, 'scope': deepcopy(row.get('scope', {})),
                 'public_claim_sha256': row['claim_sha256'], 'producer_role': role,
                 'method_limits': deepcopy(claim.get('limitations', []))}],
             'original_value': value, 'source_unit': row.get('unit'), 'derived': False}

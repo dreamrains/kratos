@@ -30,6 +30,18 @@ def _handle(kind, identity):
     return prefix + '_' + digest(encode(identity)).split(':', 1)[1][:24]
 
 
+def _curve_value_group(claim):
+    bases=claim.get('basis_refs',())
+    if (bases and bases[0].get('tool_name')=='curve_fitting'
+            and all(isinstance(bases[0].get(key),str) and bases[0][key] for key in ('session_id','receipt_id','result_sha256'))
+            and isinstance(bases[0].get('data_identities'),dict) and bases[0]['data_identities']):
+        basis=bases[0]
+        role='scenario' if claim.get('target',{}).get('business_product',{}).get('kind')=='scenario' else 'observed'
+        return _handle('curve_axis',[role,*(basis.get(key) for key in
+            ('session_id','receipt_id','result_sha256','data_identities'))])
+    return claim['id']+':curve_value'
+
+
 def _producer_role(claim, path, coordinate, curve):
     target = claim.get('target', {})
     kind = target.get('business_product', {}).get('kind')
@@ -137,7 +149,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
             'product_slots': sorted(k for k, v in slots.items()
                 if isinstance(v, dict) and v.get('kind') == 'claim' and v.get('ref') == claim['id'])}
         catalog[key]['producer_role'] = _producer_role(claim, path, coordinate, curve)
-        catalog[key]['arithmetic_group'] = claim['id'] + ':curve_value' if curve else None
+        catalog[key]['arithmetic_group'] = _curve_value_group(claim) if curve else None
         if coordinate is not None and type(coordinate.get('x')) in (int, float):
             _owned_numeric_literals._number(coordinate['x'])
             xkey = _handle('coordinate', [claim['id'], path, sha])
@@ -162,7 +174,11 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
             for index, child in enumerate(value):
                 scalars(claim, child, path + [index])
         else:
-            add_quantity(claim, path, value)
+            original_path=(claim.get('basis_refs') or [{}])[0].get('result_path')
+            point_leaf=(claim.get('target',{}).get('tool')=='curve_fitting'
+                and isinstance(original_path,list) and len(original_path)==3
+                and original_path[0]=='points' and original_path[-1]=='y')
+            add_quantity(claim,path,value,curve=point_leaf)
 
     labels = {('identifier', value) for value in source_labels}
     date_sources = {}
@@ -199,7 +215,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
                 # A scenario remains unvalidated; it is never an observation.
                 if kind == 'scenario' and (row.get('status') != 'unvalidated' or row.get('validation') != 'none'):
                     continue
-                add_quantity(claim, [index, field], row.get(field), coordinate=row, curve=True)
+                add_quantity(claim, [index, field], row.get(field), coordinate={'x':row.get('x')}, curve=True)
         else:
             scalars(claim, claim.get('value'), [])
     for requirement in requirements:
@@ -482,7 +498,7 @@ def expand_reference_tables(context):
                 if column['coordinate_from_row']:
                     if not isinstance(original,dict) or type(original.get('x')) not in (int,float):
                         _fail('catalog', '曲线引用坐标不指向原数值。')
-                    descriptor['coordinate']=deepcopy(original)
+                    descriptor['coordinate']={'x':deepcopy(original['x'])}
                     if descriptor['kind']=='coordinate':cell=original['x']
                 _owned_numeric_literals._number(cell)
                 result[slot] = {**descriptor, 'claim_id': identity,
@@ -525,7 +541,7 @@ def compact_reference_tables(context):
             metadata = {field: deepcopy(item) for field, item in row.items()
                         if field not in {'claim_id', 'path', 'value'}}
             from_row=('coordinate' in metadata and isinstance(original,dict)
-                and encode(metadata['coordinate'])==encode(original)
+                and encode(metadata['coordinate'])==encode({'x':original.get('x')})
                 and type(original.get('x')) in (int,float))
             cell=original[key] if key is not None else original
             if row['kind']=='coordinate' and from_row:cell=original['x']
@@ -734,6 +750,7 @@ def _compile_run(run, catalog):
         literal, _ = _owned_numeric_literals._format(_owned_numeric_literals._number(row['value']), decimals, style)
         check_assertion(_evaluate_run(run, catalog), {'relation': 'eq'}, literal_spec(literal))
         proof = {k: deepcopy(v) for k, v in row.items() if k != '_claim'}
+        proof['coordinate'] = None
         proof['authority'] = 'original_producer_value_only'
     selected = [row['claim_id']] if row['path'] == [] and proof.get('authority') == 'original_producer_value_only' else []
     return literal, 'quantity', proof, [row['claim_id']], selected
@@ -922,6 +939,7 @@ def verify_literal(run, catalog, literal, *, context_text=None):
             else:
                 check_assertion(_evaluate_run(run, catalog), None, spec)
                 proof = {key: deepcopy(value) for key, value in row.items() if key != '_claim'}
+                proof['coordinate'] = None
                 proof['authority'] = 'original_producer_value_only'
         else:
             _fail('kind', '普通数字不能借标签或结构记录取得数量证明。')

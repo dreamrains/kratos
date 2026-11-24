@@ -873,13 +873,17 @@ def _create_workspace_registry(
             from data_agent.tools.factor_analysis import _attribution_result
             try:return _attribution_result(frame,arguments,storage.get_data_identity(arguments["name"]))
             except (ValueError,TypeError):return None
-        if operation == "publication_curve_sensitivity":
+        if operation == "publication_curve_observations":
             arguments=args[0];frame=storage.get(arguments["name"])
             if frame is None:return None
-            from data_agent.tools.curve_fitting import _curve_points, _weight_sensitivity
+            from data_agent.tools.curve_fitting import _curve_points, _weight_sensitivity, _curve_parameters, _curve_limitations
             try:
-                points,_=_curve_points(frame, **{key:arguments[key] for key in ("series_columns","x_col","y_col","zero_values","weight_col","mature_through_col","compare_weights") if key in arguments})
-                return _weight_sensitivity(points)
+                points,mode=_curve_points(frame, **{key:arguments[key] for key in ("series_columns","x_col","y_col","zero_values","weight_col","mature_through_col","compare_weights") if key in arguments})
+                parameters=_curve_parameters(mode,arguments)
+                observed=[min(p['x'] for p in points),max(p['x'] for p in points)] if points else None
+                return dict(points=points,parameters=parameters,observed_x_range=observed,
+                    limitations=_curve_limitations(parameters,observed),
+                    sensitivity=_weight_sensitivity(points) if arguments.get('compare_weights') else None)
             except (ValueError,TypeError,OverflowError):return None
         if operation == "publication_contribution_result":
             arguments=args[0];frame=storage.get(arguments["name"])
@@ -1382,9 +1386,9 @@ class WorkspaceProxy:
         """Storage-owned original OLS association, without raw frame exposure."""
         return self.__operate("publication_factor_result", arguments)
 
-    def _publication_curve_sensitivity(self, arguments):
-        """Storage-owned comparison of the receipt-bound observations; no raw frame grant."""
-        return self.__operate("publication_curve_sensitivity", arguments)
+    def _publication_curve_observations(self, arguments):
+        """Storage-owned exact curve observations/configuration; no raw frame grant."""
+        return self.__operate("publication_curve_observations", arguments)
 
     def _publication_contribution_result(self, arguments):
         """Storage-owned original decomposition; no raw frame exposure."""

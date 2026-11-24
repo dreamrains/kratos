@@ -368,6 +368,30 @@ def product_detail_paths(output_scope, claims, effects):
             allowed.append(path)
         result[effect['id']] = allowed
     for claim in claims:
+        curve=claim.get('target',{}).get('curve_observation')
+        if curve is not None:
+            base=['target','curve_observation']
+            config=curve['configuration']
+            # Fixed method/state policies carry no source rows or cell values.
+            # Data-dependent counts, coverage and field identities are separate.
+            allowed=[[*base,key] for key in ('method','status')]
+            allowed += [[*base,'configuration',key] for key in ('mode','zero_values','value_scale','compare_weights')]
+            members=[([*base,'effective_n'],list(dict.fromkeys([*curve['value_fields'],*curve['coordinate_fields']])),'aggregate'),
+                     ([*base,'observed_x_range'],curve['coordinate_fields'],'aggregate')]
+            if curve['label_fields']:members.append((['label'],curve['label_fields'],'aggregate'))
+            else:allowed.append(['label'])
+            for key in ('x_col','y_col','weight_col','mature_through_col','series_columns'):
+                value=config[key]
+                if value:members.append(([*base,'configuration',key],value if isinstance(value,list) else [value],'metadata'))
+            for path,fields,grain in members:
+                if output_scope is not None:
+                    view=dict(claim,target=dict(claim['target'],output_scope={
+                        'fields':fields,'granularity':grain,'row_scope':None}))
+                    row={'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
+                        'artifact_ids':[],'effect_ids':[],'data_identities':{},'metrics':fields,'parameters':{}}
+                    if disclosure_exclusions(*output_scope,[row],[view],[],[]):continue
+                allowed.append(path)
+            result[claim['id']]=allowed
         dates = claim.get('target', {}).get('observed_date_columns')
         if dates is None:
             continue
@@ -460,7 +484,7 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                         excluded.add(ref); break
                 if limit['row_scope'] is not None:
                     if (output is not None and output['row_scope'] is None
-                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset'} or row['kind']=='chart')):
+                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting'} or row['kind']=='chart')):
                         # A verified complete source is an upper bound on the
                         # plotted rows/aggregates. Do not invent a parameter
                         # window or pick a date column when none was selected.

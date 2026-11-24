@@ -132,6 +132,9 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
     series,=[c for c in answer['source_snapshot']['claims'] if c['id'] in public
              and c['basis_refs'][0]['receipt_id']==receipt['id'] and c['basis_refs'][0]['result_path']==['points']]
     assert series['value']==result['points'] and series['unit'] is None
+    method=series['target']['curve_observation']
+    assert method['observed_x_range']==[1.,365.] and method['effective_n']==365
+    assert method['configuration']['mode']=='long_columns' and method['value_fields']==['retention'] and method['coordinate_fields']==['day']
     scalars={c['basis_refs'][0]['result_path'][1]:c for c in answer['source_snapshot']['claims']
              if c['basis_refs'][0]['receipt_id']==receipt['id'] and len(c['basis_refs'][0]['result_path'])==3
              and c['basis_refs'][0]['result_path'][0]=='points'}
@@ -149,6 +152,8 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
         assert point['target']['parameters']==registry.get(point['target']['tool']).effective_arguments(args)
     traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==series['id'] and t['disposition']=='accepted']
     assert traces and all(answer['body'][t['start']:t['end']]==t['rendered_text'] for t in traces)
+    assert all(['target','curve_observation','observed_x_range'] in t['product_detail_paths']
+        and ['target','curve_observation','effective_n'] in t['product_detail_paths'] for t in traces)
     from tests.support.rendered_text import has_record
     assert all(any(has_record(t['rendered_text'],{'x（原值）':i+1,'观测值（原值）':expected[i]}) for t in traces) for i in range(365))
     aa_path=cfg.sessions_resolved/loop.session_id/message['answer_ref']['path'];aa_raw=aa_path.read_bytes()

@@ -580,9 +580,16 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         facts.extend(_confirmed_aggregate_claims(receipt,binding,result,aggregate_inputs))
     if receipt["tool_name"]=="curve_fitting":
         args=receipt["method_parameters"]
+        expected=context.workspace._publication_curve_observations(args)
+        if (expected is None or result.get('method')!='curve_family_comparison'
+                or encode(result.get('points'))!=encode(expected['points'])
+                or type(result.get('effective_n')) is not int or result['effective_n']!=len(expected['points'])
+                or encode(result.get('parameters'))!=encode(expected['parameters'])
+                or encode(result.get('observed_x_range'))!=encode(expected['observed_x_range'])
+                or result.get('limitations')!=expected['limitations']):
+            raise ContractError('result_contract_mismatch','曲线实际点、配置、数量、坐标覆盖或原方法限制与真实来源不一致。')
         if args.get("compare_weights"):
-            expected=context.workspace._publication_curve_sensitivity(args)
-            if expected is None or encode(result.get("sensitivity"))!=encode(expected):
+            if encode(result.get("sensitivity"))!=encode(expected['sensitivity']):
                 raise ContractError("result_contract_mismatch", "敏感性比较与当前原观测、人数及成熟/零值筛选不一致。")
         elif "sensitivity" in result:
             raise ContractError("result_contract_mismatch", "未请求敏感性比较，原件不能自报独立比较值。")
@@ -592,10 +599,34 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         declared=args.get("value_scale","unknown")
         if declared!="unknown" and unit and unit!={"fraction":"proportion","percentage_points":"percent"}.get(declared):
             raise ContractError("unit_scope_conflict", "声明呈现口径与有效原单位确认冲突。")
+        from data_agent.tools.curve_fitting import _curve_series_columns, curve_output_fields
+        for claim in facts:
+            claim['target']['curve_observation']={'method':result['method'],'status':result['status'],
+                'effective_n':len(expected['points']),'observed_x_range':deepcopy(expected['observed_x_range']),
+                'configuration':dict(expected['parameters'],value_scale=args.get('value_scale','unknown'),
+                    compare_weights=args.get('compare_weights',False),weight_col=args.get('weight_col',''),
+                    mature_through_col=args.get('mature_through_col',''),
+                    series_columns=_curve_series_columns(args.get('series_columns','')),
+                    x_col=args.get('x_col',''),y_col=args.get('y_col','')),
+                'value_fields':(list(dict.fromkeys(point['column'] for point in expected['points']))
+                    if args.get('series_columns') else [args['y_col']]),
+                'coordinate_fields':(list(dict.fromkeys(point['column'] for point in expected['points']))
+                    if args.get('series_columns') else [args['x_col']]),
+                'range_limitation_index':2 if expected['observed_x_range'] is not None else None}
         for index,point in enumerate(result.get("points",[])):
             _number(point["x"]);_number(point["y"])
             add(["points",index,"y"],point["y"],"观测点 "+str(point["x"]),unit)
             facts[-1]["target"]["metric"]=(receipt["method_parameters"].get("y_col") or point.get("column", ""))
+    if tool=='curve_fitting':
+        metadata=next(claim['target']['curve_observation'] for claim in facts if 'curve_observation' in claim['target'])
+        for claim in facts:
+            detail=deepcopy(metadata)
+            path=claim['basis_refs'][0]['result_path']
+            leaf=len(path)==3 and path[0]=='points' and path[-1]=='y'
+            detail['label_fields']=([result['points'][path[1]]['column']] if args.get('series_columns') else [args['x_col']]) if leaf else []
+            claim['target']['curve_observation']=detail
+            claim['target']['output_scope']={'fields':curve_output_fields(result,args,path),'granularity':'aggregate','row_scope':None}
+            claim['limitations']=list(limits)
     for claim in facts:
         params=receipt.get("method_parameters",{})
         metric=params.get("value_col") or params.get("target_col") or params.get("y_col")

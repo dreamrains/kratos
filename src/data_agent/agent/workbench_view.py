@@ -251,20 +251,23 @@ def build_workbench_view(state, *, current_request=None):
                 if cid in seen:
                     continue
                 claim = claims[cid]
+                from data_agent.agent.publication.renderer import product_label
+                from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+                label=product_label(claim,allowed_paths=accepted_product_detail_paths(answer,'claim',cid))
                 seen.add(cid)
                 current=claim_current(claim)
                 if not current:
                     metadata_unknown = unknown_metadata(claim["basis_refs"])
-                    pending.append({"id": claim["id"], "claim": claim["label"], "status": "unassessed" if metadata_unknown else "stale", "status_label": "元数据当前性未核实" if metadata_unknown else "失效历史结果（当前源身份无法核实）", "basis": "历史已接受结果：" + _basis_text(answer,accepted[cid],cid), "gap": "缺少同会话实际元数据运行所有者；原目录仅作历史，不授当前结论" if metadata_unknown else "数据版本、授权范围、目录快照、原回执或原假设产物身份已变化/无法核实", "next_step": "在实际会话中核对当前元数据范围" if metadata_unknown else "在当前数据范围重新计算"})
+                    pending.append({"id": claim["id"], "claim": label, "status": "unassessed" if metadata_unknown else "stale", "status_label": "元数据当前性未核实" if metadata_unknown else "失效历史结果（当前源身份无法核实）", "basis": "历史已接受结果：" + _basis_text(answer,accepted[cid],cid), "gap": "缺少同会话实际元数据运行所有者；原目录仅作历史，不授当前结论" if metadata_unknown else "数据版本、授权范围、目录快照、原回执或原假设产物身份已变化/无法核实", "next_step": "在实际会话中核对当前元数据范围" if metadata_unknown else "在当前数据范围重新计算"})
                     continue
                 trace = current_product_trace(claim, accepted[cid], original_requirements)
                 if trace is None:
-                    pending.append({'id':claim['id'],'claim':claim['label'],'status':'stale',
+                    pending.append({'id':claim['id'],'claim':label,'status':'stale',
                         'status_label':'历史交付（已退出当前业务范围）','basis':'原已接受结果：'+_basis_text(answer,accepted[cid],cid),
                         'gap':'原业务义务已换源、撤回或等待新源派生重建；原结果保留审计，不作为当前业务结论。','next_step':''})
                     continue
                 bases[claim['id']] = _basis_text(answer,[trace],cid)
-                conclusions.append({"id": claim["id"], "claim": claim["label"],
+                conclusions.append({"id": claim["id"], "claim": label,
                     "summary": trace['rendered_text'], "confidence": "host_verified",
                     "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
             guidance_claims=set()
@@ -441,10 +444,10 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
                 claims = [p for p in host['claims'] if p['basis_refs'][0]['receipt_id'] == receipt['id']]
                 gaps = [g for g in read.gaps if g.get('receipt_id') == receipt['id']]
                 from data_agent.agent.publication.products import public_product_view
-                claims,gaps=public_product_view(context,receipt,claims,gaps)
+                claims,gaps,detail_paths=public_product_view(context,receipt,claims,gaps)
             else:
                 previous = read.native_checks.get(receipt['id']) if read else None
-                claims, gaps = read_products(state, receipt, previous=previous,for_display=True) if previous else read_products(state, receipt,for_display=True)
+                claims, gaps, detail_paths = read_products(state, receipt, previous=previous,for_display=True) if previous else read_products(state, receipt,for_display=True)
             visible = [c for c in claims if c['id'] not in accepted_claims]
             if not visible and not gaps:
                 continue
@@ -454,10 +457,10 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
                 continue
             row = {'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],
                    'label': '已核计算与范围缺口；原请求完成另行裁决' if gaps else '已核计算产品；原请求完成另行裁决',
-                   'rendered_content': _render_receipt(visible, claims, gaps),
-                   'view_digest': digest(encode({'claims': visible, 'gaps': gaps}))}
+                   'rendered_content': _render_receipt(visible, claims, gaps, detail_paths),
+                   'view_digest': digest(encode({'claims': visible, 'gaps': gaps,'detail_paths':{c['id']:detail_paths.get(c['id'],[]) for c in visible}}))}
             if selected:
-                row['reply_content'] = row['rendered_content'] if selected == visible else _render_receipt(selected, claims, gaps)
+                row['reply_content'] = row['rendered_content'] if selected == visible else _render_receipt(selected, claims, gaps, detail_paths)
             groups.append(row)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             code = getattr(exc, 'code', 'product_unavailable')
@@ -484,9 +487,9 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
             'reply_artifacts': [chart], 'view_digest': digest(encode(artifact))})
     return groups
 
-def _render_receipt(selected, claims, gaps):
+def _render_receipt(selected, claims, gaps, detail_paths):
     from data_agent.agent.publication.renderer import Renderer, verified_limit_text
-    renderer = Renderer()
+    renderer = Renderer(product_detail_paths=detail_paths)
     renderer.bind_products(selected)
     for claim in selected:
         renderer.add_product('claim', claim, context=claims, part_id=claim['id'], requirement_ids=())

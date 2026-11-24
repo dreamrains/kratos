@@ -27,6 +27,26 @@ def curve_business_parameters(arguments):
     return parameters
 
 
+def _curve_parameters(mode, arguments):
+    """The original applied curve configuration, shared with source verification."""
+    parameters={'mode':mode,'zero_values':arguments.get('zero_values','exclude')}
+    for key,default in (('weight_col',''),('mature_through_col',''),('value_scale','unknown'),('compare_weights',False)):
+        value=arguments.get(key,default)
+        if value!=default:parameters[key]=value
+    return parameters
+
+
+def _curve_limitations(parameters, observed_x_range):
+    """Fixed producer statements; x coverage is a coordinate, never a date."""
+    limits=['拟合只描述当前观测范围，不支持外推或因果解释。',
+        '零值处理是计算口径；排除零值不证明其为未观测。无法据此确定个体行为、优化ROI或选择偏差大小。']
+    if observed_x_range is not None:
+        limits.append(f'实际观测 x 范围：{observed_x_range[0]:g} 至 {observed_x_range[1]:g}；拟合参数和误差仅针对这些已纳入点。')
+    limits.append('聚合口径：'+('按显式人数列加权。' if parameters.get('weight_col') else '普通均值；未提供人数权重，不能解释为总体人数加权留存。'))
+    limits.append('成熟范围：'+('按显式最大已观测日龄逐点筛选。' if parameters.get('mature_through_col') else '未提供最大已观测日龄列，成熟度未知；不从零值推断未到期。'))
+    return limits
+
+
 def _curve_series_columns(series_columns):
     return [item.strip() for item in series_columns.split(',') if item.strip()]
 
@@ -79,13 +99,34 @@ def curve_chart_data(result):
     return rows,{'x':'x','actual':'actual','fitted':result['best_family']+'_fit'}
 
 
+def curve_output_fields(result, arguments, path):
+    """Actual displayed curve members, distinct from private input dependencies."""
+    series=bool(arguments.get('series_columns'))
+    values=(list(dict.fromkeys(p['column'] for p in result['points'])) if series else [arguments['y_col']])
+    coordinates=values if series else [arguments['x_col']]
+    if len(path)==3 and path[0]=='points' and path[-1]=='y':
+        return [result['points'][path[1]]['column']] if series else [arguments['y_col']]
+    if path==['sensitivity','max_absolute_difference']:
+        return values
+    fields=list(dict.fromkeys([*values,*coordinates]))
+    if path==['points']:
+        # The complete point table really displays weight aggregates and
+        # maturity/validity counts. A numeric leaf does not display that row.
+        fields.extend(arguments[key] for key in ('weight_col','mature_through_col') if arguments.get(key))
+    elif path==['sensitivity'] and arguments.get('weight_col'):
+        fields.append(arguments['weight_col'])  # actual displayed weight_sum
+    return list(dict.fromkeys(fields))
+
+
 def curve_chart_output_scope(result, arguments, selected_fields):
     """Each retained point/fit uses the actual method's selected source columns."""
     known={'x','actual',*(fit['family']+'_fit' for fit in result['fits'])}
     if not selected_fields or not set(selected_fields)<=known:raise ValueError('Unknown curve chart field')
-    fields=(_curve_series_columns(arguments['series_columns']) if arguments.get('series_columns')
-            else [arguments['x_col'],arguments['y_col']])
-    fields.extend(arguments[key] for key in ('weight_col','mature_through_col') if arguments.get(key))
+    values=(list(dict.fromkeys(point['column'] for point in result['points'])) if arguments.get('series_columns')
+            else [arguments['y_col']])
+    coordinates=values if arguments.get('series_columns') else [arguments['x_col']]
+    fields=([*values] if any(field!='x' for field in selected_fields) else [])
+    if 'x' in selected_fields:fields.extend(coordinates)
     return {'granularity':'aggregate','fields':sorted(set(fields)),'row_scope':None}
 
 
@@ -243,24 +284,15 @@ def curve_fitting(name: str, series_columns: str = "", x_col: str = "", y_col: s
                                     mature_through_col=mature_through_col, compare_weights=compare_weights)
     except ValueError as exc:
         return ToolResult(summary=str(exc), data={"error":str(exc),"error_type":"curve_validation","fault_scope":"call","recoverability":"correct_proposal"})
-    parameters = {"mode": mode, "zero_values": zero_values}
-    if weight_col:
-        parameters["weight_col"] = weight_col
-    if mature_through_col:
-        parameters["mature_through_col"] = mature_through_col
-    if value_scale != "unknown":
-        parameters["value_scale"] = value_scale
-    if compare_weights:
-        parameters["compare_weights"] = True
-    receipt = method_receipt(name, method="curve_family_comparison", status="limited", effective_n=len(points), parameters=parameters, limitations=["拟合只描述当前观测范围，不支持外推或因果解释。", "零值处理是计算口径；排除零值不证明其为未观测。无法据此确定个体行为、优化ROI或选择偏差大小。"], claim_ceiling="descriptive")
+    parameters = _curve_parameters(mode,dict(zero_values=zero_values,weight_col=weight_col,
+        mature_through_col=mature_through_col,value_scale=value_scale,compare_weights=compare_weights))
+    observed_range=[min(p['x'] for p in points),max(p['x'] for p in points)] if points else None
+    receipt = method_receipt(name, method="curve_family_comparison", status="limited", effective_n=len(points),
+        parameters=parameters, limitations=_curve_limitations(parameters,observed_range), claim_ceiling="descriptive")
     receipt["zero_value_semantics"] = "unknown"
     if compare_weights:
         receipt["sensitivity"] = _weight_sensitivity(points)
-    if points:
-        receipt["observed_x_range"] = [min(p["x"] for p in points), max(p["x"] for p in points)]
-        receipt["limitations"].append(f"实际观测 x 范围：{receipt['observed_x_range'][0]:g} 至 {receipt['observed_x_range'][1]:g}；拟合参数和误差仅针对这些已纳入点。")
-    receipt["limitations"].append("聚合口径：" + ("按显式人数列加权。" if weight_col else "普通均值；未提供人数权重，不能解释为总体人数加权留存。"))
-    receipt["limitations"].append("成熟范围：" + ("按显式最大已观测日龄逐点筛选。" if mature_through_col else "未提供最大已观测日龄列，成熟度未知；不从零值推断未到期。"))
+    if observed_range is not None:receipt['observed_x_range']=observed_range
     if len(points) < 5:
         receipt.update(reason_code="insufficient_points", points=points, fits=[])
         return ToolResult(summary="可用拟合点不足（至少需要 5 个不同 x）", data=receipt)

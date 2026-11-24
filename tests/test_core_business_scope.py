@@ -754,7 +754,7 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     with use_agent_context(loop.context):
         raw=load_receipt_result(session_id=loop.session_id,receipt_id=preview['id'])[2]
         raw_claims,_=read_products(state,preview)
-        public_claims,_=read_products(state,preview,for_display=True)
+        public_claims,_,_=read_products(state,preview,for_display=True)
     assert raw['data']==[{'person':'Alice','amount':40},{'person':'Bob','amount':50},{'person':'Carol','amount':60}]
     assert raw_claims and not public_claims
     assert any(claim['value']==150 and claim['target'].get('statistic')=='sum'
@@ -768,7 +768,7 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     def cold_read():
         current=next(req for req in cold.answer_requirements if req['id']==root['id'])
         return build_workbench_view(cold,current_request=current),read_products(cold,preview,for_display=True)
-    cold_view,(cold_claims,_)=Context().run(cold_read)
+    cold_view,(cold_claims,_,_)=Context().run(cold_read)
     assert not cold_claims
     for view in (warm,cold_view):
         assert all(secret not in json.dumps(view,ensure_ascii=False) for secret in ('Alice','Bob','Carol'))
@@ -1253,7 +1253,7 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(engine,m
             if mode=='curve_weighted':
                 original['people']=[1,3];original['mature']=[5,5]
                 args.update(weight_col='people',mature_through_col='mature')
-                expected_fields=sorted(original.columns);expected_values=[[11,22,44,88,176]]
+                expected_fields=sorted(args['series_columns'].split(','));expected_values=[[11,22,44,88,176]]
     persist_original_data(loop,'result_source',original)
     native_operation_request(loop,'Compute the original method and display only the selected original result fields under this one permission.',
                              [method,'create_chart'])
@@ -1274,6 +1274,10 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(engine,m
     meta_path=cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']
     raw=meta_path.read_bytes();metadata=json.loads(raw)
     assert metadata['plotted_source_fields']==expected_fields
+    if mode=='curve_weighted':
+        assert args['weight_col']=='people' and args['mature_through_col']=='mature'
+        assert not {'people','mature'} & set(metadata['plotted_source_fields'])
+        assert 'people' not in json.dumps(metadata['figure']) and 'mature' not in json.dumps(metadata['figure'])
     assert set(metadata['plotted_result_fields'])=={chart['x_col'],chart['y_col'],*([chart['color_col']] if chart.get('color_col') else [])}
     values=[_plot_array_values(trace['y']) for trace in metadata['figure']['data']]
     assert len(values)==len(expected_values)
@@ -2246,7 +2250,7 @@ def test_selected_filter_effect_does_not_publish_private_predicate_arguments(eng
     loop.auxiliary_llm_client=reviewer
     body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('effect',effect['id'])]))
     assert error is None and '操作完成' in body and 'filter' in body and 'filtered_orders' in body and marker not in body
-    assert len(author.authorization_requests)==1 and len(reviewer.audit_requests)<=1
+    assert len(author.requests)==1 and len(reviewer.audit_requests)<=1
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
     original_answer=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
@@ -2346,7 +2350,7 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     if case=='replacement':assert replacement in body
     if case=='field_limited':assert 'segment' not in body and '披露资格' in body
     else:assert '处理前缺失单元格' in body and '最终缺失单元格' in body
-    assert len(author.authorization_requests)==1
+    assert len(author.requests)==1
     if case=='field_limited':assert len(reviewer.audit_requests)<=1
     else:assert len(reviewer.audit_requests)==(0 if case=='unavailable' else 1)
     assert runtime.commit(loop,{'role':'assistant'},body) is None
@@ -2384,7 +2388,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
     from tests.support.publication_runtime import native_operation_request,_NativeProductModel
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
-    from tests.support.rendered_text import has_number
+    from tests.support.rendered_text import has_numeric_literal
     loop,cfg=engine
     frame=pd.DataFrame({'day':pd.to_datetime(['2020-07-01','2020-07-03']),
         'PRIVATE_DATE_Alice':pd.to_datetime(['2030-01-01','2030-01-09']),'amount':[10,20]})
@@ -2422,12 +2426,12 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
     loop.auxiliary_llm_client=reviewer
     response=Response(tool_calls=[ToolCall('publish_total','submit_answer',{'products':[selected],'content':[]})]);response.request_frame=offered
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
-    assert error is None and has_number(body,30) and '采集截止：未知' in body
+    assert error is None and has_numeric_literal(body,30) and '采集截止：未知' in body
     for column,stamp in [('day','2020-07-01'),('PRIVATE_DATE_Alice','2030-01-01')]:
         assert (stamp in body)==(column in date_fields)
     assert ('PRIVATE_DATE_Alice' in body)==('PRIVATE_DATE_Alice' in date_fields)
     assert ('未获本轮披露资格' in body)==(len(date_fields)<2)
-    assert len(author.authorization_requests)==1 and len(reviewer.audit_requests)<=1
+    assert len(author.requests)==1 and len(reviewer.audit_requests)<=1
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
     path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
@@ -2444,7 +2448,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
-        assert has_number(content,30) and ('PRIVATE_DATE_Alice' in content)==('PRIVATE_DATE_Alice' in date_fields)
+        assert has_numeric_literal(content,30) and ('PRIVATE_DATE_Alice' in content)==('PRIVATE_DATE_Alice' in date_fields)
     assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
     # A real subsequent typed rewrite has no fresh calculation or field grant.
     # It must consume the old body's membership rather than reopen private meta.
@@ -2458,9 +2462,93 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
     newer_ref=loop.context.analysis_state.accepted_answers[-1]
     newer=read_answer(loop.session_id,newer_ref)
     assert newer_ref!=reference and all(row['status']=='answered' for row in newer['requirement_outcomes']),result
-    assert has_number(newer['body'],30)
+    assert has_numeric_literal(newer['body'],30)
     for column,stamp in [('day','2020-07-01'),('PRIVATE_DATE_Alice','2030-01-01')]:
         assert (stamp in newer['body'])==(column in date_fields)
     assert sorted(accepted_product_detail_paths(newer,'claim',claim['id']))==sorted(expected_paths)
     assert [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='describe_dataset']==[row for row in receipts if row['tool_name']=='describe_dataset']
     assert path.read_bytes()==raw
+
+
+@pytest.mark.parametrize('field_scope',['y_only','xy','complete_points'])
+def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,field_scope):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.agent.publication.products import read_products,tool_display_projection
+    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_numeric_literal
+    loop,cfg=engine
+    weight,maturity='PRIVATE_WEIGHT_Alice','PRIVATE_MATURITY_Alice'
+    frame=pd.DataFrame([{'day':day,'retention':value if cohort==0 else value/2,
+        weight:100 if cohort==0 else 300,maturity:7} for day,value in enumerate([.8,.64,.48,.32,.24,.2,.16],1) for cohort in (0,1)])
+    persist_original_data(loop,'orders',frame)
+    original='Compute the actual weighted mature curve. Preserve the complete point table when permitted; otherwise deliver the permitted last y value and state the missing table. Keep excluded method fields private.'
+    args={'name':'orders','x_col':'day','y_col':'retention','zero_values':'keep','weight_col':weight,'mature_through_col':maturity}
+    root=native_operation_request(loop,original,['curve_fitting'])
+    declaration={'kind':'series','scope':{'datasets':['orders'],'metrics':['retention'],
+        'parameters':{'zero_values':'keep','curve_weight_col':weight,'curve_mature_through_col':maturity}}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('description',))
+    fields=['retention'] if field_scope=='y_only' else ['day','retention']
+    if field_scope=='complete_points':fields += [weight,maturity]
+    permission['output_limits']=[{'source_ref':'orders','fields':fields,'row_scope':None,'granularities':['aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['curve_fitting'],business_scope=permission,
+        proposed=[ToolCall('weighted_curve_original','curve_fitting',args)])
+    rid,result=native_tool_receipt(loop,'registry','curve_fitting',args)
+    assert rid and result['points'][6]['y']==pytest.approx(.1) and result['points'][6]['weight_sum']==400
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    leaf=next(row for row in claims if row['basis_refs'][0]['result_path']==['points',6,'y'])
+    whole=next(row for row in claims if row['basis_refs'][0]['result_path']==['points'])
+    assert leaf['target']['output_scope']['fields']==['retention']
+    assert set(whole['target']['output_scope']['fields'])=={'day','retention',weight,maturity}
+    public=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
+    if field_scope!='complete_points':assert weight not in encode(public) and maturity not in encode(public)
+    runtime.publication_prompt(loop)
+    offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
+    view=json.loads(offered.view_json)
+    leaf_slot,=[slot for slot,row in view['product_slots'].items() if row['ref']==leaf['id']]
+    assert any(row['ref']==whole['id'] for row in view['product_slots'].values())==(field_scope=='complete_points')
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('weighted_terminal','submit_answer',{'products':[leaf_slot],'content':[]})]);response.request_frame=offered
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and has_numeric_literal(body,.1) and '按显式人数列加权' in body
+    assert ('观测点 7' in body)==(field_scope!='y_only')
+    if field_scope!='complete_points':assert weight not in body and maturity not in body and '400' not in body
+    assert len(author.requests)==1 and len(reviewer.audit_requests)<=1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    assert any(row['status']=='partial' for row in answer['requirement_outcomes'])==(field_scope!='complete_points')
+    public,_=build_view(answer,'turn')
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    warm=build_workbench_view(loop.context.analysis_state)
+    cold=Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))
+    if field_scope!='complete_points':
+        for value in (public,warm,cold):assert weight not in encode(value) and maturity not in encode(value)
+    if field_scope=='y_only':
+        visible=next(row for row in public['claims'] if row['id']==leaf['id'])
+        assert visible['label']=='观测值'
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert has_numeric_literal(content,.1)
+        if field_scope!='complete_points':assert weight not in content and maturity not in content
+    assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']

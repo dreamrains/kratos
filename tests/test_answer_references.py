@@ -324,3 +324,44 @@ def test_nonfinite_products_never_enter_numeric_reference_catalog(value):
     request, _ = context()
     request['claims'][1]['value'] = value
     with pytest.raises(ContractError): build_reference_catalog(request['claims'])
+
+
+@pytest.mark.parametrize('selection',['y','coordinate','expression'])
+def test_curve_quantity_source_does_not_publish_sibling_point_members(selection):
+    import json
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.answer_references import compile_literal_references
+    request,part=context()
+    curve=request['claims'][0]
+    for point in curve['value']:
+        point.update(weight_sum=1000,n_observed=2,n_excluded_immature=1,private_note='PRIVATE_POINT_Alice')
+    catalog=part_reference_catalog(request,part)
+    assert all(row['coordinate'] is None or set(row['coordinate'])=={'x'} for row in catalog.values()
+        if row['kind'] in {'quantity','coordinate'})
+    q=ref(catalog,'curve',[6,'y'])
+    run=({'ref':q} if selection=='y' else {'ref':ref(catalog,'curve',[6,'y'],'coordinate'),'display':'coordinate'}
+         if selection=='coordinate' else ratio(catalog))
+    compiled=compile_runs([run],catalog)
+    part.update(text=compiled['text'],host_bindings=compiled['host_bindings'])
+    assert validate_host_bindings(request,part)
+    if selection=='y':
+        assert compiled['host_bindings'][0]['proof']['coordinate'] is None
+        bound=compile_literal_references(compiled['text'],[{'start':0,'end':len(compiled['text']),'value':{'ref':q}}],catalog)
+        assert bound['host_bindings']==compiled['host_bindings']
+    proof=compiled['host_bindings'][0]['proof']
+    assert 'PRIVATE_POINT_Alice' not in encode(proof) and 'weight_sum' not in encode(proof)
+    answer={'answer_id':'unit_exact_quote','content_sha256':digest(compiled['text']),'body':compiled['text'],
+        'source_snapshot':{'claims':[curve],'artifacts':[],'effects':[]},
+        'requirement_outcomes':[], 'render_trace':[{'kind':'text','part_id':'quote','disposition':'accepted',
+            'start':0,'end':len(compiled['text']),'rendered_text':compiled['text'],
+            'claim_refs':compiled['claim_refs'],'host_bindings':compiled['host_bindings']}]}
+    public,selected=build_view(answer,'turn')
+    assert public['body']==compiled['text'] and public['claims']==[]
+    assert 'PRIVATE_POINT_Alice' not in encode(public) and 'weight_sum' not in encode(public) and 'n_excluded_immature' not in encode(public)
+    assert {row['kind'] for row in selected.values()}==({'coordinate'} if selection=='coordinate' else {'quantity'})
+    if selection!='coordinate':assert all(row.get('coordinate') is None for row in selected.values())
+    else:assert all(row['value']==7 and row['coordinate']=={'x':7} for row in selected.values())
+    # The complete input evidence, including private sibling values, is intact.
+    assert all(point['weight_sum']==1000 and point['private_note']=='PRIVATE_POINT_Alice' for point in curve['value'])
+    assert json.loads(encode(answer))['source_snapshot']['claims'][0]==curve

@@ -106,6 +106,7 @@ def build_view(answer, scope):
     from data_agent.agent.publication.answer_references import build_reference_catalog, terminal_reference_catalog, reference_slots, execution_text_catalog, compile_runs
     if scope not in {'turn', 'session'}:
         raise ContractError('answer_source_scope', '原答读取范围须为turn或session。')
+    from .renderer import product_label
     claims = {c['id']: c for c in answer['source_snapshot']['claims']}
     rendered = set()
     quantities = set()
@@ -136,16 +137,21 @@ def build_view(answer, scope):
                     raise ContractError('answer_source_execution_text', '执行文本不是原答实际接受的准确文字。')
                 execution_catalog.update(exact)
             for operand in [proof,*proof.get('bindings',())]:
-                if operand.get('claim_id') in claims and 'path' in operand:
-                    quantities.add((operand['claim_id'], encode(operand['path'])))
+                path=operand.get('path',operand.get('value_path'))
+                if operand.get('claim_id') in claims and path is not None:
+                    kind=operand.get('kind','quantity' if 'value_path' in operand else binding.get('kind'))
+                    if kind in {'quantity','coordinate'}:quantities.add((operand['claim_id'],encode(path),kind))
         parts.append({k: deepcopy(trace[k]) for k in ('kind', 'ref', 'start', 'end','claim_refs') if k in trace})
-    ids = rendered | {cid for cid, _ in quantities}
+    ids = rendered | {cid for cid, _, _ in quantities}
     # A rendered leaf offers that exact operand, not the rest of its private
     # table/series. Whole scalar bindings already select their complete value.
-    public_claims=rendered | {cid for cid,path in quantities if path==encode([])}
+    public_claims=rendered | {cid for cid,path,kind in quantities if path==encode([]) and kind=='quantity'}
     catalog = build_reference_catalog([claims[cid] for cid in sorted(ids)])
     catalog = {ref: row for ref, row in catalog.items() if row.get('claim_id') in rendered
-               or (row.get('claim_id'), encode(row.get('path'))) in quantities}
+               or (row.get('claim_id'),encode(row.get('path')),row['kind']) in quantities}
+    for row in catalog.values():
+        if row['kind']=='quantity' and row['claim_id'] not in rendered:
+            row['coordinate']=None
     catalog.update(execution_catalog)
     operands = terminal_reference_catalog(catalog)
     # A selected string does not publish arbitrary keys elsewhere in its
@@ -172,6 +178,10 @@ def build_view(answer, scope):
         identity=part.get('source_data_identity',{})
         if part['hypothesis_id'] in selected_hypotheses and identity.get('version_id'):
             source_versions[part['hypothesis_id']]=[{'dataset':part['dataset'],'version_id':identity['version_id']}]
+    def published_label(claim):
+        if claim.get('target',{}).get('tool')!='curve_fitting':return claim['label']
+        if claim['id'] not in rendered:return '观测值'
+        return product_label(claim,allowed_paths=accepted_product_detail_paths(answer,'claim',claim['id']))
     view = {'schema': VIEW, 'answer_id': answer['answer_id'], 'scope': scope,
             'content_sha256': answer['content_sha256'], 'body': answer['body'],
             'parts': parts, 'answer_references': {slot: operands[ref] for slot, ref in slots.items()},
@@ -179,7 +189,8 @@ def build_view(answer, scope):
             # context. Internal SDK/review consumers retain the complete target.
             # Method/field identities are closed producer facts; public method
             # prose remains the exact retained body, including its limitations.
-            'claims': [dict({k:deepcopy(c[k]) for k in ('id','label','value','unit')},
+            'claims': [dict({k:deepcopy(c[k]) for k in ('id','value','unit')},
+                            label=published_label(c),
                            target={k:deepcopy(c['target'][k]) for k in ('dataset','tool','statistic','metric') if k in c['target']})
                        for cid, c in claims.items() if cid in public_claims],
             'source_versions':source_versions,

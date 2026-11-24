@@ -436,7 +436,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation"})
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
@@ -486,6 +486,31 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             or not isinstance(view['row_scopes'],list)):
                         raise ContractError('sandbox_input_projection','Python输入副本身份或形状无效。')
             target=claim['target']
+            if 'curve_observation' in target:
+                curve=target['curve_observation']
+                fields(curve,{'method','status','effective_n','observed_x_range','configuration','value_fields','coordinate_fields','label_fields','range_limitation_index'})
+                config=curve['configuration']
+                fields(config,{'mode','zero_values','value_scale','compare_weights','weight_col','mature_through_col','series_columns','x_col','y_col'})
+                if (target['tool']!='curve_fitting' or curve['method']!='curve_family_comparison'
+                        or curve['status'] not in {'supported','limited'}
+                        or type(curve['effective_n']) is not int or curve['effective_n']<0
+                        or config['mode'] not in {'wide_series','long_columns'} or config['zero_values'] not in {'keep','exclude'}
+                        or config['value_scale'] not in {'unknown','fraction','percentage_points'}
+                        or type(config['compare_weights']) is not bool):
+                    raise ContractError('curve_observation','曲线实际方法与观测配置无效。')
+                for key in ('value_fields','coordinate_fields','label_fields'):refs(curve[key],limit=2048)
+                refs(config['series_columns'],limit=2048)
+                for key in ('weight_col','mature_through_col','x_col','y_col'):
+                    if not isinstance(config[key],str):raise ContractError('curve_observation','曲线字段身份无效。')
+                observed=curve['observed_x_range']
+                if observed is not None:
+                    import math
+                    if (not isinstance(observed,list) or len(observed)!=2
+                            or any(type(v) not in {int,float} or not math.isfinite(v) for v in observed) or observed[0]>observed[1]):
+                        raise ContractError('curve_observation','曲线坐标覆盖无效。')
+                position=curve['range_limitation_index']
+                if (position is not None and (type(position) is not int or not 0<=position<len(claim['limitations']))):
+                    raise ContractError('curve_observation','坐标限制必须绑定原文字位置。')
             if 'observed_date_columns' in target:
                 observed=target['observed_date_columns']
                 fields(observed,{'kind','columns','collection_cutoff'})

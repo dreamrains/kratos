@@ -178,22 +178,23 @@ def public_product_view(context, receipt, claims, gaps):
     """Apply the same original disclosure projection to current result cards."""
     from data_agent.agent.execution_authorization import receipt_output_scope
     from .deliveries import catalogue
-    from .presentation_scope import disclosure_exclusions
+    from .presentation_scope import disclosure_exclusions,product_detail_paths
     scope,grants,authorization=receipt_output_scope(context,receipt)
     excluded=disclosure_exclusions(scope,grants,authorization,catalogue(claims,state=context.analysis_state),claims,[],[])
     excluded.update(_private_execution_claims(claims))
+    detail_paths=product_detail_paths((scope,grants,authorization),claims,[])
     if not excluded:
-        return claims,gaps
+        return claims,gaps,detail_paths
     # The private originals keep all diagnostics. A display cannot reintroduce
     # restricted values through a diagnostic side panel or companion context.
     public_gaps=[{key:value for key,value in gap.items() if key!='public_context'} for gap in gaps]
-    return [claim for claim in claims if claim['id'] not in excluded],public_gaps
+    return [claim for claim in claims if claim['id'] not in excluded],public_gaps,detail_paths
 
 
 def tool_display_projection(context, receipt, public_result):
     """Project actual products; a tool's complete execution context is private."""
     from data_agent.agent.execution_authorization import receipt_output_scope
-    from .presentation_scope import disclosure_exclusions
+    from .presentation_scope import disclosure_exclusions,product_detail_paths
     from .renderer import Renderer
     if receipt['tool_name']=='tool_search':
         # Discovery metadata is owned by Registry. Its actual keyword is not
@@ -227,7 +228,7 @@ def tool_display_projection(context, receipt, public_result):
         excluded.update(artifact['id'] for artifact in artifacts if artifact.get('type')=='chart')
     excluded.update(effect['id'] for effect in effects if effect.get('action')=='propose_hypotheses')
     selected=[claim for claim in claims if claim['id'] not in excluded]
-    renderer=Renderer()
+    renderer=Renderer(product_detail_paths=product_detail_paths((scope,grants,authorization),claims,effects))
     renderer.bind_products(selected)
     for kind,products in (('claim',selected),('artifact',artifacts),('effect',effects)):
         for product in products:
