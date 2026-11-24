@@ -2,20 +2,15 @@
 from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, encode, digest, fields, text
 
-def row_scope_contains(container, actual, *, reference_date=None):
-    """Containment of producer-owned date ranges, without request-language parsing."""
-    if container is None:
-        return True
-    if not isinstance(container, dict) or not isinstance(actual, dict):
-        return False
+def row_scope_intervals(scope, *, reference_date=None):
+    """Normalize the existing date/clock range union into closed instants."""
+    if not isinstance(scope,dict):return None
     import pandas as pd
     import re
     from data_agent.tools._utils import calendar_period_bounds,parse_period_range
     def interval(start,end):
         lower,upper=pd.Timestamp(start),pd.Timestamp(end)
         if pd.isna(lower) or pd.isna(upper) or lower>upper:return None
-        # Date-only boundaries use the existing whole-calendar-day contract.
-        # An explicit clock boundary remains an instant, including midnight.
         if re.fullmatch(r'(?:[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|[0-9]{8})',str(end).strip()):
             upper=calendar_period_bounds(upper,upper)[1]-pd.Timedelta(nanoseconds=1)
         return lower,upper
@@ -28,31 +23,33 @@ def row_scope_contains(container, actual, *, reference_date=None):
             lower,next_day=calendar_period_bounds(*parsed)
             return lower,next_day-pd.Timedelta(nanoseconds=1)
         return interval(*value.split('~'))
-    def intervals(scope):
+    try:
         if 'period_a' in scope or 'period_b' in scope:
             parsed=[period(scope[key]) for key in ('period_a','period_b') if key in scope]
-            return parsed if all(parsed) else None
-        if {'start_date','end_date'}.issubset(scope):
-            parsed=interval(scope['start_date'],scope['end_date'])
-            return [parsed] if parsed else None
-        return None
+        elif {'start_date','end_date'}.issubset(scope):parsed=[interval(scope['start_date'],scope['end_date'])]
+        else:return None
+        return parsed if parsed and all(parsed) else None
+    except (ValueError,TypeError,KeyError,OverflowError):return None
+
+
+def row_scope_contains(container, actual, *, reference_date=None):
+    """Containment of producer-owned ranges, without request-language parsing."""
+    if container is None:return True
+    import pandas as pd
     try:
-        allowed, wanted = intervals(container), intervals(actual)
-        if not allowed or not wanted or any(a is None or b is None or a > b for a,b in [*allowed,*wanted]):
-            return False
-        expected_column = container.get('filters', {}).get('date_column')
-        if expected_column and actual.get('filters', {}).get('date_column') != expected_column:
-            return False
-        # A union remains a union; a gap cannot be authorized by its endpoints.
+        allowed=row_scope_intervals(container,reference_date=reference_date)
+        wanted=row_scope_intervals(actual,reference_date=reference_date)
+        if not allowed or not wanted:return False
+        expected_column=container.get('filters',{}).get('date_column')
+        if expected_column and actual.get('filters',{}).get('date_column')!=expected_column:return False
         merged=[]
         for start,end in sorted(allowed):
-            if merged and start <= merged[-1][1] + pd.Timedelta(nanoseconds=1):
+            if merged and start<=merged[-1][1]+pd.Timedelta(nanoseconds=1):
                 merged[-1]=(merged[-1][0],max(merged[-1][1],end))
-            else:
-                merged.append((start,end))
-        return all(any(lo <= start <= end <= hi for lo,hi in merged) for start,end in wanted)
-    except (ValueError, TypeError, KeyError, OverflowError):
-        return False
+            else:merged.append((start,end))
+        return all(any(lo<=start<=end<=hi for lo,hi in merged) for start,end in wanted)
+    except (ValueError,TypeError,KeyError,OverflowError):return False
+
 
 def frame_row_scope_contains(frame, scope, *, reference_date=None):
     """Check every actual dated row, preserving holes in a permitted union."""

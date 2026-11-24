@@ -1337,3 +1337,81 @@ def test_period_parameter_domain_matches_actual_whole_day_effect_without_relaxin
         assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='compare_periods']
     assert len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'period_clock_source'),original)
+
+
+@pytest.mark.parametrize('mode,expected',[
+    ('clock_union',30),('calendar_day',50),('relative_month',50),
+    ('clock_empty',0),('bad_empty',None),('relative_empty',None)])
+def test_python_child_and_original_receipt_preserve_exact_clock_projection(engine,monkeypatch,mode,expected):
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.context import AgentContext,use_agent_context
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.tools import sandbox
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    original=pd.DataFrame({'when':pd.to_datetime(['2026-09-01T08:00:00','2026-09-01T12:00:00','2026-09-01T18:00:00']),
+                           'amount':[10,20,20],'secret':[777,888,999]})
+    if mode.endswith('_empty'):original=original.iloc[:0].copy()
+    persist_original_data(loop,'python_clock_source',original)
+    native_operation_request(loop,'Run the authorized Python sum only on amount within the exact original date/time union.', ['run_python'])
+    permission=scope(datasets=('python_clock_source',),operations=('python',))
+    window={'period_a':'2026-09-01T08:00:00~2026-09-01T09:00:00',
+            'period_b':'2026-09-01T17:00:00~2026-09-01T18:00:00','filters':{'date_column':'when'}}
+    expected_ranges=[['2026-09-01T08:00:00','2026-09-01T09:00:00'],
+                     ['2026-09-01T17:00:00','2026-09-01T18:00:00']]
+    if mode=='calendar_day':
+        window={'start_date':'2026-09-01','end_date':'2026-09-01','filters':{'date_column':'when'}}
+        expected_ranges=[['2026-09-01T00:00:00','2026-09-01T23:59:59.999999999']]
+    if mode.startswith('relative_'):
+        window={'period_a':'this_month','filters':{'date_column':'when'}}
+        expected_ranges=[['2026-09-01T00:00:00','2026-09-01T23:59:59.999999999']]
+    if mode=='bad_empty':window={'start_date':'NaT','end_date':'NaT','filters':{'date_column':'when'}}
+    permission['sources'][0].update(fields=['amount'],row_scope=window)
+    args={'code':"result={'sum':float(get_dataset('python_clock_source')['amount'].sum())}",
+          'inputs':['python_clock_source'],'outputs':[{'key':'sum','kind':'measurement'}],
+          'purpose':'original scoped amount sum'}
+    author=authorize_existing_request(loop,permitted=('run_python',),business_scope=permission,
+        proposed=[ToolCall('scoped_python','run_python',args)])
+    execute=sandbox._execute_isolated;sent=[]
+    def observe(code,timeout,datasets,stop_requested=None):
+        supplied=datasets['python_clock_source']
+        assert list(supplied.columns)==['amount'] and not supplied.attrs
+        assert supplied.index.tolist()==list(range(len(supplied)))
+        assert supplied['amount'].tolist()==([] if mode=='clock_empty' else [10,20] if mode=='clock_union' else [10,20,20])
+        sent.append(supplied.copy())
+        return execute(code,timeout,datasets,stop_requested)
+    monkeypatch.setattr(sandbox,'_execute_isolated',observe)
+    rid,result=native_tool_receipt(loop,'registry','run_python',args)
+    assert bool(rid) is (expected is not None) and bool(sent) is (expected is not None)
+    if rid:
+        receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+        assert result['result_data']=={'sum':expected}
+        view=result['input_views']['python_clock_source']
+        assert view=={'fields':['amount'],'row_scopes':[{'date_column':'when','ranges':expected_ranges}],
+                      'rows':0 if mode=='clock_empty' else 2 if mode=='clock_union' else 3}
+        frozen=load_execution_binding(loop.context,receipt)['operation_binding']['input_projections']['python_clock_source']
+        assert frozen=={key:value for key,value in view.items() if key!='rows'}
+        loop._auto_save()
+        def cold_read():
+            state=load_analysis_state(loop.session_id)
+            cold=AgentContext(session_id=loop.session_id,project_name=state.project_name,analysis_state=state)
+            assert cold.workspace._restore_persisted_snapshot('python_clock_source')
+            with use_agent_context(cold):
+                saved=load_receipt_result(session_id=loop.session_id,receipt_id=rid,operation=True)[2]
+                effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+                return saved,effect
+        saved,effect=Context().run(cold_read)
+        assert saved['input_views']==result['input_views'] and saved['result_data']=={'sum':expected}
+        assert effect['details']['input_views']==result['input_views']
+        assert len(sent)==1  # Reading the original cannot re-execute the child.
+    else:
+        assert result['error_type']=='execution_not_authorized'
+        assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python']
+    assert len(author.requests)==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'python_clock_source'),original)

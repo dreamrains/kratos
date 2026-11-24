@@ -38,7 +38,7 @@ def _get_dataset(name: str) -> pd.DataFrame | None:
 
 def python_input_projections(context, inputs, grants):
     """Freeze the exact host-limited views sent to the existing child process."""
-    from data_agent.tools._utils import parse_period_range
+    from data_agent.agent.publication.source_scope import row_scope_intervals
     projections={}
     for name in inputs:
         permitted=grants.get(name,())
@@ -57,19 +57,11 @@ def python_input_projections(context, inputs, grants):
             if column not in frame:
                 raise ContractError('execution_not_authorized','Python行范围缺少准确日期列。')
             dates=pd.to_datetime(frame[column],errors='coerce').dropna()
-            if dates.empty:
-                # Absolute windows are resolvable on an empty source; relative
-                # windows without a real reference date confer no rows.
-                reference=pd.Timestamp('1970-01-01')
-                if any(scope.get(key) in {'last_week','this_week','last_month','this_month'} for key in ('period_a','period_b')):
-                    raise ContractError('execution_not_authorized','Python相对行范围缺少真实参考日期。')
-            else:reference=dates.max().normalize()
+            reference=None if dates.empty else dates.max().normalize()
             try:
-                periods=([parse_period_range(scope[key],reference) for key in ('period_a','period_b') if key in scope]
-                    if 'period_a' in scope or 'period_b' in scope else
-                    [(pd.Timestamp(scope['start_date']),pd.Timestamp(scope['end_date']))])
-                if not periods or any(pair is None or pair[0]>pair[1] for pair in periods):raise ValueError('range')
-                ranges.append({'date_column':column,'ranges':[[str(a.date()),str(b.date())] for a,b in periods]})
+                periods=row_scope_intervals(scope,reference_date=reference)
+                if not periods:raise ValueError('range')
+                ranges.append({'date_column':column,'ranges':[[a.isoformat(),b.isoformat()] for a,b in periods]})
             except (KeyError,ValueError,TypeError,OverflowError) as exc:
                 raise ContractError('execution_not_authorized','Python行范围不能正规化。') from exc
         projections[name]={'fields':fields,'row_scopes':ranges}
@@ -78,7 +70,6 @@ def python_input_projections(context, inputs, grants):
 
 def project_python_input(frame, projection):
     """Apply the frozen field intersection and each granted range union."""
-    from data_agent.tools._utils import inclusive_date_period_mask
     if set(projection)!={'fields','row_scopes'} or not set(projection['fields'])<=set(frame.columns):
         raise ContractError('sandbox_input_projection','Python字段投影与实际来源不一致。')
     selected=pd.Series(True,index=frame.index)
@@ -88,7 +79,10 @@ def project_python_input(frame, projection):
         values=pd.to_datetime(frame[column],errors='coerce')
         allowed=pd.Series(False,index=frame.index)
         for start,end in scope['ranges']:
-            allowed|=inclusive_date_period_mask(values,pd.Timestamp(start),pd.Timestamp(end))
+            lower,upper=pd.Timestamp(start),pd.Timestamp(end)
+            if pd.isna(lower) or pd.isna(upper) or lower>upper:
+                raise ContractError('sandbox_input_projection','Python日期范围不可核。')
+            allowed|=(values>=lower)&(values<=upper)
         selected&=allowed
     result=frame.loc[selected,projection['fields']].copy(deep=True).reset_index(drop=True)
     result.attrs={}

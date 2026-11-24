@@ -1349,7 +1349,7 @@ def test_bounded_python_child_receives_only_frozen_fields_and_rows(engine,monkey
     assert payload['result_data']=={'value':30.0}
     view=payload['input_views']['orders']
     assert view=={'fields':['amount'],'row_scopes':[{'date_column':'date',
-        'ranges':[['2026-09-01','2026-09-02']]}],'rows':2}
+        'ranges':[['2026-09-01T00:00:00','2026-09-02T23:59:59.999999999']]}],'rows':2}
     frozen=load_execution_binding(loop.context,receipt)['operation_binding']['input_projections']['orders']
     assert frozen=={key:value for key,value in view.items() if key!='rows'}
     assert any(m.get('tool_issue',{}).get('code')=='sandbox_execution_error'
