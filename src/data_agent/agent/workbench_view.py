@@ -391,9 +391,11 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
             if receipt['id'] in fresh_receipts:
                 claims = [p for p in host['claims'] if p['basis_refs'][0]['receipt_id'] == receipt['id']]
                 gaps = [g for g in read.gaps if g.get('receipt_id') == receipt['id']]
+                from data_agent.agent.publication.products import public_product_view
+                claims,gaps=public_product_view(context,receipt,claims,gaps)
             else:
                 previous = read.native_checks.get(receipt['id']) if read else None
-                claims, gaps = read_products(state, receipt, previous=previous) if previous else read_products(state, receipt)
+                claims, gaps = read_products(state, receipt, previous=previous,for_display=True) if previous else read_products(state, receipt,for_display=True)
             visible = [c for c in claims if c['id'] not in accepted_claims]
             if not visible and not gaps:
                 continue

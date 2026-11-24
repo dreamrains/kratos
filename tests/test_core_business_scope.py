@@ -675,3 +675,83 @@ def test_business_omission_and_explicit_none_preserve_actual_original_and_dispat
     assert not any(k in receipt for k in ('plan_id', 'step_id', 'task_id'))
     owner = next(r for r in loop.context.analysis_state.answer_requirements if r['id'] == result['business_requirement_id'])
     assert owner['original_text'] == original and set(owner['source_data_identities']) == {'orders'}
+
+
+@pytest.mark.parametrize('restriction', ['aggregate_only', 'field_subset'])
+def test_current_result_cards_share_saved_disclosure_scope_without_hiding_computation(engine, tmp_path, restriction):
+    import hashlib
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.test_native_business_contracts import PublicModel
+    from tests.test_n2_multiturn_context import fixed_client
+    loop,cfg=engine
+    persist_original_data(loop,'private_orders',pd.DataFrame({
+        'person':['Alice','Bob','Carol'],'amount':[40,50,60]}))
+    original='Compute the sum of amount. Keep person values private; the individual record table is not requested.'
+    actions=[('preview_data',{'name':'private_orders','n':3}),
+             ('describe_dataset',{'name':'private_orders','record_count':False,'sum_columns':['amount']})]
+    author=PublicModel(actions,batch_actions=False)
+    author.content=original
+    author.review_originals.add(original)
+    allowed=scope(datasets=('private_orders',),operations=('inspection',))
+    allowed['output_limits']=[{'source_ref':'private_orders',
+        'fields':None if restriction=='aggregate_only' else ['amount'], 'row_scope':None,
+        'granularities':['aggregate'] if restriction=='aggregate_only' else ['aggregate','records','metadata']}]
+    author.authorization_scope=allowed
+    sdk=[]
+    loop.client=loop.auxiliary_llm_client=fixed_client(author,sdk)
+    declare_review_original(loop,original=original)
+    events=list(loop.stream_turn(original))
+    assert not [event for event in events if event['type'] in {'error','suspended'}],events
+    assert all(secret not in json.dumps(events,ensure_ascii=False) for secret in ('Alice','Bob','Carol'))
+    state=loop.context.analysis_state
+    preview,=[receipt for receipt in state.tool_receipts if receipt['tool_name']=='preview_data']
+    computed,=[receipt for receipt in state.tool_receipts if receipt['tool_name']=='describe_dataset']
+    with use_agent_context(loop.context):
+        raw=load_receipt_result(session_id=loop.session_id,receipt_id=preview['id'])[2]
+        raw_claims,_=read_products(state,preview)
+        public_claims,_=read_products(state,preview,for_display=True)
+    assert raw['data']==[{'person':'Alice','amount':40},{'person':'Bob','amount':50},{'person':'Carol','amount':60}]
+    assert raw_claims and not public_claims
+    assert any(claim['value']==150 and claim['target'].get('statistic')=='sum'
+               for claim in read_products(state,computed)[0])
+    reference=deepcopy(state.accepted_answers[-1]);answer=read_answer(loop.session_id,reference)
+    root=next(req for req in state.answer_requirements if req.get('request_root') and req['original_text']==original)
+    private_path=cfg.sessions_resolved/loop.session_id/preview['detail_ref']['path']
+    raw_sha=hashlib.sha256(private_path.read_bytes()).hexdigest()
+    with use_agent_context(loop.context):warm=build_workbench_view(state,current_request=root)
+    cold=load_analysis_state(loop.session_id)
+    def cold_read():
+        current=next(req for req in cold.answer_requirements if req['id']==root['id'])
+        return build_workbench_view(cold,current_request=current),read_products(cold,preview,for_display=True)
+    cold_view,(cold_claims,_)=Context().run(cold_read)
+    assert not cold_claims
+    for view in (warm,cold_view):
+        assert all(secret not in json.dumps(view,ensure_ascii=False) for secret in ('Alice','Bob','Carol'))
+    assert '150' in answer['body'] and all(secret not in answer['body'] for secret in ('Alice','Bob','Carol'))
+    saved=load_session(loop.session_id)
+    from data_agent.session.public_messages import public_messages
+    refreshed=public_messages(saved['messages'],loop.session_id)
+    assert all(secret not in json.dumps(refreshed,ensure_ascii=False) for secret in ('Alice','Bob','Carol'))
+    assert any(secret in json.dumps(saved['messages'],ensure_ascii=False) for secret in ('Alice','Bob','Carol'))
+    reply=next(message for message in saved['messages'] if message.get('answer_ref')==reference)
+    exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format='markdown')
+    assert exported['status']=='exported'
+    content=(cfg.sessions_resolved/loop.session_id/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
+    assert answer['body'] in content and all(secret not in content for secret in ('Alice','Bob','Carol'))
+    assert read_answer(loop.session_id,reference)==answer
+    assert hashlib.sha256(private_path.read_bytes()).hexdigest()==raw_sha
+    assert sum(request['purpose']=='execution_authorization' for request in sdk)==1
+    c14=next(request for request in sdk if request['purpose']=='execution_authorization')
+    assert [row['name'] for row in json.loads(c14['messages'][-1]['content'])['proposed_actions'].values()]==['preview_data']
+    (tmp_path/'disclosure-originals.json').write_text(json.dumps({'sdk':sdk,'answer':answer,
+        'warm':warm,'cold':cold_view,'private_sha256':raw_sha,'expected_sum':150},ensure_ascii=False),encoding='utf-8')

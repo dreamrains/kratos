@@ -198,6 +198,10 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
             item['answer_id'] = item['answer_ref']['answer_id']
             item['answer_sha256'] = item['answer_ref']['content_sha256']
         item.pop("execution_error", None)
+        if item.get('role') == 'tool' and isinstance(item.get('public_summary'),str):
+            item['content']=item['public_summary']
+            if isinstance(item.get('tool_receipt_ref'),dict):
+                item['tool_receipt_ref']={key:value for key,value in item['tool_receipt_ref'].items() if key=='receipt_id'}
         if item.get('role') == 'tool' and item.get('tool_issue'):
             item['content'] = item.get('public_summary') or '本次工具调用未完成；相关未完成项不代表有效结论。'
             item.pop('tool_issue', None)

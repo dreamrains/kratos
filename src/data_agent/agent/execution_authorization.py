@@ -1237,6 +1237,35 @@ def _create_execution_authorization_owner():
             loop.context.workspace._publication_source_identities())
         return deepcopy(record['business_scope']),grants
 
+    def receipt_output_scope(context, receipt):
+        """Read a receipt's original disclosure scope; never grant new execution."""
+        from data_agent.config import get_config
+        from .request_context import _source
+        from data_agent.session.history import load_canonical_history
+        from types import SimpleNamespace
+        roots=[root for root in context.analysis_state.answer_requirements
+               if root.get('request_root') and root['id']==receipt.get('request_requirement_id')]
+        if len(roots)!=1:
+            raise ContractError('product_disclosure_origin','当前产品没有唯一原请求披露出处。')
+        root=roots[0]
+        original=_source(load_canonical_history(context.session_id),root['source_message_ref'])
+        if original!=root['original_text']:
+            raise ContractError('product_disclosure_origin','当前产品原请求与规范历史不一致。')
+        cfg=get_config()
+        binding={'session_id':context.session_id,'request_id':root['source_message_ref'],
+                 'source_sha256':digest(original),'project_name':context.project_name,
+                 'project_root':str(cfg.project_resolved.resolve()),'sessions_root':str(cfg.sessions_resolved.resolve())}
+        record=read_authorization_record(context.session_id,root,binding)
+        if (record is None or record['status']!='decided' or record['business_scope']['decision']!='allow'
+                or receipt.get('execution_authorization_ref')!=record['request_ref']):
+            raise ContractError('product_disclosure_origin','当前产品没有同一原C14的披露依据。')
+        if not record['business_scope']['output_limits']:
+            return deepcopy(record['business_scope']),{}
+        sources,grants=_advance_request_sources(SimpleNamespace(context=context,session_id=context.session_id),
+            root,record,context.workspace._publication_source_identities())
+        return deepcopy(record['business_scope']),grants
+
+
     def rejected_publication_boundary(loop):
         # Only a recorded failure needs this extra projection. Decided normal
         # paths keep their existing checks and incur no additional proof read.
@@ -1291,16 +1320,16 @@ def _create_execution_authorization_owner():
     permission_owner_codes = tuple((fn,fn.__code__) for fn in
         (permission_identity,inspect_permission,_validate_permission_owner,require_tool_permission,
          _canonical,_current_record,_read_original,_tool_contract,_same_tool_contract,
-         authorized_business_ids,require_historical_business,publication_output_scope,
+         authorized_business_ids,require_historical_business,publication_output_scope,receipt_output_scope,
          canonical_action_arguments,_action,_check_action_scope,_scoped_permitted,_advance_request_sources,dataset_arguments_for_tool,
          _parse_decisions,_business_scope,_record_identity,read_authorization_record,_session_root,
          _budget_policy,_request_instructions,_reason_schema,_selected_budget,_catalog_view,_source_view,
          _offered_answer_refs,tool_definition))
 
-    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope
 
 
-(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner
 
 

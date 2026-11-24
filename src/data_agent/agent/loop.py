@@ -2207,6 +2207,14 @@ class AgentLoop:
                 message['tool_receipt_ref'] = {'receipt_id':receipt,
                     **({'detail_ref':recorded['detail_ref']} if recorded.get('detail_ref') else {})}
             public_result = result.to_web()
+            if receipt and not failed:
+                from data_agent.agent.publication.products import tool_display_projection
+                try:
+                    public_result,restricted=tool_display_projection(self.context,recorded,public_result)
+                except (ValueError,OSError,KeyError,TypeError,OverflowError):
+                    public_result,restricted={'summary':'工具原件已保存；当前披露范围未核，结果未公开。'},True
+                if restricted:
+                    message['public_summary']=public_result['summary']
             if denial_proof:
                 message['permission_refusal'] = denial_proof
                 public_result['summary'] = '本次动作未获许可，未执行；继续处理原获准内容。'

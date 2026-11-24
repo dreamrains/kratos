@@ -92,7 +92,7 @@ def seal_products(loop, receipt):
     return True
 
 
-def read_products(state, receipt, *, previous=None):
+def read_products(state, receipt, *, previous=None, for_display=False):
     """Check original bytes, ownership, current source and verifier; never execute."""
     from data_agent.config import get_config
     from data_agent.session.workspace import persisted_receipt_identity_matches
@@ -121,7 +121,8 @@ def read_products(state, receipt, *, previous=None):
                     # This exact scope exposes no data or history, regardless
                     # of hidden namespace contents. The normal verifier still
                     # checks its actual dispatch, result and scope originals.
-                    return resolve_native_products(session_id=state.session_id, receipt_id=receipt['id'])
+                    claims,gaps=resolve_native_products(session_id=state.session_id, receipt_id=receipt['id'])
+                    return public_product_view(context,receipt,claims,gaps) if for_display else (claims,gaps)
                 from data_agent.session.workspace_metadata import decode_workspace_metadata
                 sessions = get_config().sessions_resolved.resolve()
                 own = (sessions / state.session_id).resolve()
@@ -141,15 +142,56 @@ def read_products(state, receipt, *, previous=None):
                 if (path.read_bytes() != raw or any(not persisted_receipt_identity_matches(
                         state.session_id, name, info['data_identity']) for name, info in datasets.items())):
                     raise ContractError('product_source_stale', '目录持久来源在读取期间变化。')
-                return result
+                return public_product_view(context,receipt,*result) if for_display else result
             for name, identity in receipt.get('data_identities', {}).items():
                 if (not context.workspace._restore_persisted_snapshot(name)
                         or not context.workspace._receipt_identity_matches(name, identity)):
                     raise ContractError('product_source_stale', '原计算来源版本或原件不可核，不能冷读为当前产品。')
-            return read_products(context.analysis_state, receipt)
+            return read_products(context.analysis_state, receipt, for_display=for_display)
     from data_agent.agent.publication.facts import load_receipt_result
-    return _read_current_products(receipt, load_receipt_result(session_id=state.session_id, receipt_id=receipt['id']),
-                                  previous=previous)
+    original=load_receipt_result(session_id=state.session_id, receipt_id=receipt['id'])
+    claims,gaps=_read_current_products(receipt,original,previous=previous)
+    return public_product_view(original[0],receipt,claims,gaps) if for_display else (claims,gaps)
+
+
+def public_product_view(context, receipt, claims, gaps):
+    """Apply the same original disclosure projection to current result cards."""
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from .deliveries import catalogue
+    from .presentation_scope import disclosure_exclusions
+    scope,grants=receipt_output_scope(context,receipt)
+    excluded=disclosure_exclusions(scope,grants,catalogue(claims,state=context.analysis_state),claims,[],[])
+    if not excluded:
+        return claims,gaps
+    # The private originals keep all diagnostics. A display cannot reintroduce
+    # restricted values through a diagnostic side panel or companion context.
+    public_gaps=[{key:value for key,value in gap.items() if key!='public_context'} for gap in gaps]
+    return [claim for claim in claims if claim['id'] not in excluded],public_gaps
+
+
+def tool_display_projection(context, receipt, public_result):
+    """Keep raw tool bytes private when the same C14 limits disclosure."""
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from .presentation_scope import disclosure_exclusions
+    from .renderer import Renderer
+    if receipt['tool_name']=='tool_search':
+        return public_result,False  # The existing metadata-only discovery route needs no C14.
+    scope,grants=receipt_output_scope(context,receipt)
+    if not scope['output_limits']:
+        return public_result,False
+    claims,artifacts,gaps,_,effects,rows,_=collect_products(context.analysis_state,context.session_id,
+        receipt_ids={receipt['id']},_with_rows=True)
+    excluded=disclosure_exclusions(scope,grants,rows,claims,artifacts,effects)
+    selected=[claim for claim in claims if claim['id'] not in excluded]
+    renderer=Renderer()
+    renderer.bind_products(selected)
+    for kind,products in (('claim',selected),('artifact',artifacts),('effect',effects)):
+        for product in products:
+            if product['id'] not in excluded:
+                renderer.add_product(kind,product,context=selected,part_id=product['id'],requirement_ids=())
+    # Raw data, previews and diagnostic samples are intentionally not copied
+    # into this public transport projection. Their immutable receipt stays full.
+    return {'summary':renderer.body or '工具原件已保存；受限内容未公开。'},True
 
 
 def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None):
