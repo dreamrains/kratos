@@ -241,9 +241,10 @@ def _chart_completion_binding(session_id, receipt, result, binding, *, producer_
         if (context is None or context.session_id!=session_id or not source
                 or not context.workspace._publication_chart_count_matches(name,source,args,metadata)):
             raise ContractError('chart_count_contract','原计数图的分组、有效计数或实际图值与原输入不一致。')
-    output_scope = {'granularity':'aggregate' if args.get('aggregation') else 'records',
-        'fields':list(dict.fromkeys(column.strip() for key in ('x_col','y_col','color_col')
-            for column in args.get(key,'').split(',') if column.strip())), 'row_scope':None}
+    aggregate_plot=bool(metadata.get('aggregation_audit') or metadata.get('correlation_audit')
+        or metadata.get('chart_type')=='pie' and not metadata.get('y_cols'))
+    output_scope = {'granularity':'aggregate' if aggregate_plot else 'records',
+        'fields':deepcopy(metadata.get('plotted_source_fields',[])), 'row_scope':None}
     if result_source := metadata.get('result_binding'):
         _, producer, payload, _ = load_receipt_result(session_id=session_id,receipt_id=result_source['receipt_id'])
         if producer['tool_name'] in {'compare_periods','curve_fitting','synthesize_time_series'}:

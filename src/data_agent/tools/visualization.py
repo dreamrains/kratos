@@ -796,6 +796,11 @@ def chart_input_fields(context, arguments):
     if frame is None:
         return {}
     prepared, actual_x, labels, contract = _admit_chart_input(frame, arguments, name)
+    return {name:_chart_frame_field_uses(frame,arguments,prepared,actual_x,labels,contract)}
+
+
+def _chart_frame_field_uses(frame,arguments,prepared,actual_x,labels,contract):
+    """One actual selector map for admission and sealed chart field disclosure."""
     kind = arguments['chart_type']
     x = arguments.get('x_col', '')
     y = [c.strip() for c in arguments.get('y_col', '').split(',') if c.strip()]
@@ -825,7 +830,7 @@ def chart_input_fields(context, arguments):
             step, count = _funnel_row_columns(row, actual_x, y[0] if y else '')
             add(step, 'dimension')
             add(count, 'numeric_value')
-    return {name: uses}
+    return uses
 
 
 @registry.register(
@@ -883,6 +888,7 @@ def create_chart(
     scatter_mode: str = "markers",
     chart_text: dict | None = None,
 ) -> str | ToolResult:
+    input_arguments=locals().copy()
     parameter_error = chart_parameter_error(chart_type, x_col or label_columns,
         [c.strip() for c in y_col.split(',') if c.strip()], color_col, aggregation, scatter_mode, chart_text)
     if parameter_error:
@@ -947,6 +953,7 @@ def create_chart(
             correctable_evidence_input = bool(pinned and pinned == current)
 
     try:
+        source_frame=df
         df, x_col, labels, metadata, validation_error = _chart_input_spec(df, locals(), data_name)
         if validation_error:
             return validation_error
@@ -1041,6 +1048,8 @@ def create_chart(
             )
         df = contract.dataframe
         if metadata is not None:
+            metadata['plotted_source_fields']=sorted(_chart_frame_field_uses(
+                source_frame,input_arguments,chart_source_df,x_col,labels,contract))
             metadata["semantic_roles"] = contract.semantic_roles
             metadata['value_role_basis']='observed_dtype_and_numeric_compatibility; business meaning is unverified'
             metadata["transformations"] = contract.transformations

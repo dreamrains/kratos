@@ -298,6 +298,8 @@ def disclosure_exclusions(scope, grants, rows, claims, artifacts, effects):
                 if grain not in limit['granularities']:
                     excluded.add(ref); break
                 if limit['fields'] is not None:
+                    if row['kind']=='chart' and not fields:
+                        excluded.add(ref); break
                     origins=set()
                     unresolved=False
                     for field in fields:

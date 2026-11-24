@@ -755,3 +755,88 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     assert [row['name'] for row in json.loads(c14['messages'][-1]['content'])['proposed_actions'].values()]==['preview_data']
     (tmp_path/'disclosure-originals.json').write_text(json.dumps({'sdk':sdk,'answer':answer,
         'warm':warm,'cold':cold_view,'private_sha256':raw_sha,'expected_sum':150},ensure_ascii=False),encoding='utf-8')
+
+
+@pytest.mark.parametrize('mode,allow_labels,visible',[
+    ('combined_bar',False,False),('combined_bar',True,True),('default_line',False,True),
+    ('default_funnel',False,False),('default_funnel',True,True),
+    ('time_line',True,True),('pairwise_heatmap',True,True),('category_pie',True,True)])
+def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(engine,monkeypatch,mode,allow_labels,visible):
+    import json
+    import pandas as pd
+    from plotly.graph_objects import Figure
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import read_products,collect_products,tool_display_projection
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.component_drafts import component_snapshot
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    def unavailable(*args,**kwargs):raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    if mode=='time_line':
+        original=pd.DataFrame({'when':pd.to_datetime(['2026-09-01','2026-09-01','2026-09-02']),
+                               'amount':[10,20,30]})
+        args={'chart_type':'line','data':'chart_source','x_col':'when','y_col':'amount'}
+        allowed_fields=expected_fields=['amount','when']
+    elif mode=='pairwise_heatmap':
+        original=pd.DataFrame({'a':[1,2,3],'b':[2,4,6]})
+        args={'chart_type':'heatmap','data':'chart_source','x_col':'a','y_col':'b'}
+        allowed_fields=expected_fields=['a','b']
+    elif mode=='category_pie':
+        original=pd.DataFrame({'category':['A','A','B']})
+        args={'chart_type':'pie','data':'chart_source','x_col':'category'}
+        allowed_fields=expected_fields=['category']
+    elif mode=='default_funnel':
+        original=pd.DataFrame({'step':['Alice','Bob','Carol'],'count':[30,20,10]})
+        args={'chart_type':'funnel','data':'chart_source'}
+        allowed_fields=['count'] if not allow_labels else ['step','count']
+        expected_fields=['count','step']
+    else:
+        original=pd.DataFrame({'person':['Alice','Alice','Bob'],'channel':['online','online','store'],'amount':[10,20,30]})
+        args={'chart_type':'bar','data':'chart_source','label_columns':'person,channel',
+              'y_col':'amount','aggregation':'sum'} if mode=='combined_bar' else {'chart_type':'line','data':'chart_source'}
+        allowed_fields=['amount'] if not allow_labels else ['person','channel','amount']
+        expected_fields=['amount','channel','person'] if mode=='combined_bar' else ['amount']
+    persist_original_data(loop,'chart_source',original)
+    native_operation_request(loop,'Draw current values under the selected disclosure scope; keep computation and original files complete.',
+                             ['describe_dataset','create_chart'])
+    permission=scope(datasets=('chart_source',),operations=('inspection','chart'))
+    permission['output_limits']=[{'source_ref':'chart_source','fields':allowed_fields,'row_scope':None,
+                                  'granularities':['aggregate'] if mode in {'time_line','pairwise_heatmap','category_pie'} else ['aggregate','records','metadata']}]
+    author=authorize_existing_request(loop,permitted=('describe_dataset','create_chart'),business_scope=permission,
+        proposed=[ToolCall('first_source','describe_dataset',{'name':'chart_source','record_count':True})])
+    measured,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'chart_source','record_count':True})
+    source=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==measured)
+    claims,_=read_products(loop.context.analysis_state,source)
+    args.update(purpose='evidence',evidence_ids=claims[0]['id'],title='Actual chart')
+    rid,result=native_tool_receipt(loop,'registry','create_chart',args,result_kind='tool')
+    assert rid and not result.is_error and result.artifacts
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    meta_path=cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']
+    private=meta_path.read_bytes();meta=json.loads(private)
+    assert meta['plotted_source_fields']==expected_fields
+    if mode in {'time_line','combined_bar'}:
+        assert [g['values']['amount'] for g in meta['aggregation_audit']['groups']]==[30,30]
+    if mode=='category_pie':assert meta['figure']['data'][0]['values']==[2,1]
+    if mode=='pairwise_heatmap':assert meta['correlation_audit']['pairwise_counts']=={'a':{'a':3,'b':3},'b':{'a':3,'b':3}}
+    native_claims,artifacts,gaps,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,
+        receipt_ids={rid},_with_rows=True)
+    artifact,=artifacts
+    assert artifact['target']['chart_binding']['output_scope']['fields']==expected_fields
+    assert artifact['target']['chart_binding']['output_scope']['granularity']==(
+        'aggregate' if mode in {'combined_bar','time_line','pairwise_heatmap','category_pie'} else 'records')
+    authorized,grants=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(authorized,grants,rows,native_claims,artifacts,effects)
+    assert (artifact['id'] not in excluded) is visible
+    public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
+    assert restricted and (result.data['artifact_path'] in public['summary']) is visible
+    snapshot=component_snapshot(loop).as_dict()
+    assert any(artifact['id'] in req.get('disclosure_excluded_refs',()) for req in snapshot['requirements']) is not visible
+    if not visible:
+        assert all(name not in json.dumps(public,ensure_ascii=False) for name in ('Alice','Bob','Carol'))
+    assert meta_path.read_bytes()==private and len(author.requests)==1
+    assert [p['name'] for p in author.requests[0]['proposed_actions'].values()]==['describe_dataset']
+    pd.testing.assert_frame_equal(read_original_frame(loop,'chart_source'),original)
