@@ -437,6 +437,9 @@ def product_detail_paths(output_scope, claims, effects):
             for key in forecast['observation']:
                 if key=='duplicate_aggregation':allowed.append([*base,'observation',key]);continue
                 members.append(([*base,'observation',key],role_fields.get(key,[date,value]),'aggregate',['observation',key]))
+            if claim['basis_refs'][0]['result_path']==['forecast']:
+                members += [(['value',index,'date'],[date],'aggregate',['forecast',index,'date'])
+                    for index in range(len(claim['value']))]
             for path,fields,grain,source_path in members:
                 if output_scope is not None:
                     view=dict(claim,target=dict(claim['target'],output_scope={'fields':fields,'granularity':grain,'row_scope':None}))
@@ -665,6 +668,9 @@ def _forecast_product_rows_within(context,product,target,row,identities,scope,ch
         paths += [['observation',key] for key in method['observation']]
         paths += [['backtest_split',key] for key in ('training_points','training_range','validation_points','validation_range')]
         paths += [['interval',key] for key in ('residual_count','residual_std')]
+        if product['basis_refs'][0]['result_path']==['forecast']:
+            paths += [['forecast',index,key] for index in range(len(product['value']))
+                for key in ('date','yhat','yhat_lower','yhat_upper')]
         if path not in paths:paths.append(path)
         values=context.workspace._publication_forecast_records_within(args,identity,scope,paths)
         known.update((encode(path),value) for path,value in zip(paths,values))

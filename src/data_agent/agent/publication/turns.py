@@ -1201,6 +1201,14 @@ def _prepare_terminal_draft(loop, response):
             **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]})
     sections = preceding + sections + following
     presentation = []
+    from .answer_references import quantity_members
+    reference_owners={}
+    for section in sections:
+        for part in section['parts']:
+            if part['kind']!='text':continue
+            for member in quantity_members(part.get('host_bindings',())):
+                bound=reference_owners.setdefault(member['claim_id'],[])
+                bound.extend(rid for rid in section['requirement_ids'] if rid not in bound)
     positions = {row['slot']:row for row in view.get('presentation_slots', ())}
     duplicates = {row.get('slot') for row in raw.get('presentation', ()) if isinstance(row,dict) and isinstance(row.get('slot'),str)
         and sum(isinstance(other,dict) and other.get('slot')==row.get('slot') for other in raw.get('presentation', ()))>1}
@@ -1221,7 +1229,7 @@ def _prepare_terminal_draft(loop, response):
                 rids = ([req['id'] for req in requirements if req.get('business_context',{}).get('owner_id')==candidate['business_requirement_id']] if candidate else [])
                 refs = list(candidate['claim_refs']) if candidate else []
             else:
-                rids = list(owners.get(product, ()))
+                rids = list(owners.get(product, reference_owners.get(owner['ref'],()) if owner['kind']=='claim' else ()))
                 if not rids:
                     continue  # Text cannot select or resurrect an omitted product.
                 refs = [owner['ref']] if owner['kind']=='claim' else []

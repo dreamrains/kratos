@@ -3283,20 +3283,31 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
 
 
-@pytest.mark.parametrize('partial',[False,True])
-def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitting(engine,monkeypatch,partial):
+@pytest.mark.parametrize('partial,disclosure,retain,accept_heading,accept_value',[
+    (False,'future_only',False,True,True),(True,'future_only',False,True,True),
+    (False,'history_and_selected',False,True,True),(True,'history_and_selected',False,True,True),
+    (False,'history_and_selected',True,True,True),(False,'future_only',True,False,True),
+    (False,'history_and_selected',False,True,False)])
+def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitting(engine,monkeypatch,partial,disclosure,retain,accept_heading,accept_value):
     import json
     import numpy as np
     import pandas as pd
+    from contextvars import Context
     from data_agent.llm.client import Response,ToolCall
     from data_agent.agent.publication import runtime
     from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
     from data_agent.agent.publication.products import read_products
     from data_agent.agent.publication.answer_references import build_reference_catalog,expand_reference_tables
+    from data_agent.agent.publication.answer_source import build_view,source_page,accepted_product_detail_paths,method_context_members
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.contracts import encode,digest,SCHEMA,ContractError
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.agent.workbench_view import _basis_text
     from tests.support.publication_runtime import native_operation_request,_NativeProductModel
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
-    loop,_=engine
+    loop,cfg=engine
     dates=[date.isoformat() for date in pd.date_range('2026-09-01',periods=30)]
     persist_original_data(loop,'orders',pd.DataFrame({'day':dates+(['bad'] if partial else []),
         'amount':list(range(1,31))+([999] if partial else [])}))
@@ -3306,9 +3317,11 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
         'parameters':{'forecast_periods':3,'forecast_date_col':'day','forecast_method':'auto','forecast_output':'forecast'}}}
     declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
     permission=scope(operations=('modeling',))
-    permission['output_limits']=[{'source_ref':'orders','fields':['amount'],
-        'row_scope':{'start_date':'2026-10-02','end_date':'2026-10-02','filters':{'date_column':'day'}},
-        'granularities':['aggregate']}]
+    window=({'period_a':'2026-09-01~2026-09-30','period_b':'2026-10-02~2026-10-02','filters':{'date_column':'day'}}
+        if disclosure=='history_and_selected' else
+        {'start_date':'2026-10-02','end_date':'2026-10-02','filters':{'date_column':'day'}})
+    permission['output_limits']=[{'source_ref':'orders','fields':['day','amount'] if disclosure=='history_and_selected' else ['amount'],
+        'row_scope':window,'granularities':['aggregate','metadata']}]
     args={'name':'orders','target_col':'amount','date_col':'day','periods':3,'method':'auto'}
     author=authorize_existing_request(loop,permitted=['forecast'],business_scope=permission,
         proposed=[ToolCall('complete_private_forecast','forecast',args)])
@@ -3328,12 +3341,97 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     view=json.loads(frame.view_json)
     assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
     slot,=[slot for slot,row in expand_reference_tables(view).items() if row.get('claim_id')==parent['id'] and row.get('path')==[1,'yhat']]
+    heading,=[row for row in view['presentation_slots'] if row['owner']=={'kind':'claim','ref':parent['id']}
+        and row['path']==['target','forecast_method','reference_heading']]
+    heading_text='Recorded method for this exact future value'
     text='Second future point: 32. The original prediction band remains uncalibrated; this is not an observed value.'
-    reviewer=_NativeProductModel(text,None,None,None,[],review_original=original,review_proposals=[declaration])
-    reviewer.review_texts={text};loop.auxiliary_llm_client=reviewer
+    class Review(_NativeProductModel):
+        def review_live(self,request):
+            assert heading_text in request['rendered_candidate'] and request['current_disclosure']['output_limits']==permission['output_limits']
+            response=super().review_live(request);returned=json.loads(response.text)
+            for key,part in request['parts'].items():
+                if part['kind']=='text':
+                    returned['decisions'][key].update(disposition='accept' if accept_value else 'gap',
+                        reason='Explicit original fixture permits this value.' if accept_value else 'Original value wording is refused.')
+                    if accept_value:returned['decisions'][key]['segment_sources_only']=True
+                if part.get('purpose')=='product_presentation' and not accept_heading:
+                    returned['decisions'][key]={'disposition':'gap','reason':'Refuse this optional method heading.'}
+            return Response(text=encode(returned))
+    reviewer=Review(text,None,None,None,[],review_original=original,review_proposals=[declaration])
+    reviewer.review_texts={text}
+    reviewer.review_presentations={encode({key:heading[key] for key in ('owner','path','role')}|{'text':heading_text})}
+    loop.auxiliary_llm_client=reviewer
     content={'purpose':'interpretation','runs':[{'text':'Second future point: '},{'ref':slot,'decimals':0},
         {'text':'. The original prediction band remains uncalibrated; this is not an observed value.'}]}
-    response=Response(tool_calls=[ToolCall('only_actual_future_member','submit_answer',{'products':[],'content':[content]})]);response.request_frame=frame
+    response=Response(tool_calls=[ToolCall('only_actual_future_member','submit_answer',{'products':[],'content':[content],
+        'presentation':[{'slot':heading['slot'],'text':heading_text}]})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
-    assert error is None and text in body and len(calls)==2 and len(author.requests)==len(reviewer.audit_requests)==1
+    assert error is None and (text in body)==accept_value and len(calls)==2 and len(author.requests)==len(reviewer.audit_requests)==1
+    if retain:
+        original_candidate=deepcopy(loop._accepted_answer)
+        old_context,=[row for row in original_candidate['render_trace'] if row.get('scope_bindings')]
+        retained=runtime._publish_fallback(loop,loop._publication_runtime.snapshot,
+            {'code':'repair_capacity_refusal','reason':'Explicit component recovery stimulus; retain independent original members.'},
+            {'schema':SCHEMA,'sections':[],'issues':[]},retain_from=original_candidate,require_product=True)
+        body=retained['body']
+        new_context,=[row for row in retained['render_trace'] if row.get('scope_bindings')]
+        assert new_context['rendered_text']==old_context['rendered_text'] and new_context['scope_bindings'][0]['part_id'].startswith('retained:')
+        assert not runtime._published_product_refs(retained)['claim'] and runtime._published_quantities(retained)
     assert runtime.commit(loop,{'role':'assistant'},body) is None and len(calls)==2
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    if not accept_value:
+        assert not any(row.get('scope_bindings') for row in answer['render_trace'])
+        assert accepted_product_detail_paths(answer,'claim',parent['id'])==[]
+        assert not build_view(answer,'turn')[1] and len(calls)==2
+        return
+    context,=[row for row in answer['render_trace'] if row.get('scope_bindings')]
+    members=method_context_members(answer,context)
+    assert members==[{'kind':'quantity','claim_id':parent['id'],'path':[1,'yhat']}]
+    assert context['kind']=='limitation' and context['scope_claims']==[parent['id']]
+    assert (heading_text in body)==accept_heading
+    assert '请求未来期数' in context['rendered_text']
+    paths=accepted_product_detail_paths(answer,'claim',parent['id'],members=members)
+    assert paths==context['product_detail_paths'] and ['value',0,'date'] not in paths and ['value',2,'date'] not in paths
+    allowed=disclosure=='history_and_selected'
+    assert (['value',1,'date'] in paths)==allowed
+    assert (['target','forecast_method','backtest_split','training_points'] in paths)==allowed
+    if allowed:
+        assert '2026-10-02T00:00:00' in context['rendered_text'] and '| 回测拟合训练点数 | 27 |' in body and '| 留出验证点数 | 3 |' in body
+    else:assert '日期定位未获本轮披露资格' in body and '回测拟合训练点数' not in body
+    assert '未来不确定性已验证' in body and 'false' in body.lower()
+    public,_=build_view(answer,'turn')
+    assert public['body']==body and not public['claims']
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    if not partial and disclosure=='future_only' and not retain:
+        for fault in ('member','kind','owner','part','span','path','missing'):
+            broken=deepcopy(answer)
+            invalid=next(row for row in broken['render_trace'] if row.get('scope_bindings'))
+            if fault=='member':invalid['scope_bindings'][0]['path']=[0,'yhat']
+            elif fault=='kind':invalid['scope_bindings'][0]['kind']='coordinate'
+            elif fault=='owner':invalid['scope_bindings'][0]['claim_id']='foreign_parent'
+            elif fault=='part':invalid['scope_bindings'][0]['part_id']='foreign_part'
+            elif fault=='span':invalid['start']+=1
+            elif fault=='path':invalid['product_detail_paths'].append(['target','forecast_method','foreign_detail'])
+            else:invalid['scope_bindings']=[]
+            with pytest.raises(ContractError) as refused:build_view(broken,'turn')
+            assert refused.value.code=='answer_detail_binding'
+    offset=0;pages=[]
+    while True:
+        page=source_page(loop.context,reference['path'],expected_sha256=reference['sha256'],source_answer=reference['answer_id'],
+            scope='turn',offset=offset,max_chars=2000,limit=None);pages.append(page)
+        if page['next_offset'] is None:break
+        offset=page['next_offset']
+    assert json.loads(''.join(page['content'] for page in pages))==public
+    assert all(page['view_sha256']==digest(encode(public)) for page in pages) and len(calls)==2
+    value_trace=next(row for row in answer['render_trace'] if row['kind']=='text' and row.get('host_bindings'))
+    assert context['rendered_text'] in _basis_text(answer,[value_trace],parent['id'])
+    sibling=deepcopy(value_trace);sibling['host_bindings'][0]['proof']['path']=[0,'yhat']
+    assert context['rendered_text'] not in _basis_text(answer,[sibling],parent['id'])
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert '实际预测方法' in content and ('回测拟合训练点数' in content)==allowed
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and len(calls)==2

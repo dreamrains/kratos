@@ -905,6 +905,20 @@ def selected_inline_claim_refs(bindings):
     return list(dict.fromkeys(selected))
 
 
+def quantity_members(bindings):
+    """Exact operands already compiled by the host, including expressions."""
+    result=[]
+    for binding in bindings:
+        proof=binding.get('proof',{})
+        for operand in [proof,*proof.get('bindings',())]:
+            kind=operand.get('kind', 'quantity' if 'value_path' in operand else binding.get('kind'))
+            path=operand.get('path',operand.get('value_path'))
+            if kind not in {'quantity','coordinate'} or not isinstance(path,list) or not operand.get('claim_id'):continue
+            row={'kind':kind,'claim_id':operand['claim_id'],'path':deepcopy(path)}
+            if row not in result:result.append(row)
+    return result
+
+
 def verify_literal(run, catalog, literal, *, context_text=None):
     """Use the same compiler for an unchanged, freely authored numeric token."""
     from jsonschema import Draft7Validator

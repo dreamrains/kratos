@@ -1,5 +1,6 @@
 """Render accepted nodes in place and locate them in the single public body."""
 from decimal import Decimal
+from copy import deepcopy
 from html import escape
 import json
 from urllib.parse import quote
@@ -19,9 +20,9 @@ def _presentation_key(owner, path, role):
 
 
 @contextmanager
-def _presenting(owner, *, labels=None, collect=None, identity='', detail_paths=None):
+def _presenting(owner, *, labels=None, collect=None, identity='', detail_paths=None, shown_details=None):
     token = _presentation.set({'owner':owner, 'labels':labels or {}, 'collect':collect, 'identity':identity,
-                              'detail_paths':detail_paths})
+                              'detail_paths':detail_paths,'shown_details':shown_details})
     try:
         yield
     finally:
@@ -51,7 +52,7 @@ def _heading(path, original):
     return _present(path, original, 'column_label')
 
 
-def presentation_slots(host, products, *, identity, product_detail_paths=None):
+def presentation_slots(host, products, *, identity, product_detail_paths=None, reference_members=()):
     """Offer positions for every admitted product, before optional selection."""
     slots = {}
     available = {kind:{row['id']:row for row in host.get(name, ())}
@@ -84,6 +85,12 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None):
                 artifact_text(product)
             else:
                 effect_text(product)
+    for ref in dict.fromkeys(member['claim_id'] for member in reference_members):
+        claim=available['claim'].get(ref)
+        if claim is None:continue
+        with _presenting({'kind':'claim','ref':ref}, collect=slots, identity=identity,
+                detail_paths=product_detail_paths.get(ref,[]) if product_detail_paths is not None else None):
+            reference_context_text(claim,[member for member in reference_members if member['claim_id']==ref])
     for requirement in host.get('requirements', ()):
         if requirement.get('withdrawn'):
             continue
@@ -109,6 +116,14 @@ def _detail_allowed(path):
     current=_presentation.get()
     paths=current.get('detail_paths') if current else None
     return paths is None or list(path) in paths
+
+
+def _displayed_detail(path,value):
+    """Record a value as it is emitted, separately from permission checks."""
+    current=_presentation.get()
+    shown=current.get('shown_details') if current else None
+    if shown is not None and list(path) not in shown:shown.append(list(path))
+    return value
 
 
 def product_label(claim, *, allowed_paths=None):
@@ -594,7 +609,7 @@ def _forecast_caption(claim):
     rows=[];withheld=False
     for key,label in [('method','实际预测方法'),('status','实际方法状态'),('reason_code','方法前提状态'),
         ('requested_method','本次方法选择'),('periods','请求未来期数'),('date_column','实际时间字段'),('value_column','实际数值字段'),('date_range','完整有效历史覆盖')]:
-        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),method[key]])
+        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),_displayed_detail([*base,key],method[key])])
         else:withheld=True
     pieces.append(_table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
     audit=[]
@@ -605,7 +620,7 @@ def _forecast_caption(claim):
         'duplicate_aggregation':'同时间聚合方法','equal_intervals':'有效序列等间隔','interval':'实际历史时间步长'}
     for key,label in labels.items():
         path=[*base,'observation',key]
-        if _detail_allowed(path):audit.append([_present(path,label,'heading'),method['observation'][key]])
+        if _detail_allowed(path):audit.append([_present(path,label,'heading'),_displayed_detail(path,method['observation'][key])])
         else:withheld=True
     if audit:pieces.append(_table([_heading([*base,'observation','label'],'历史与源范围'),_heading([*base,'observation','value'],'实际值')],audit))
     if method['backtest_split']:
@@ -613,14 +628,14 @@ def _forecast_caption(claim):
         for key,label in [('training_points','回测拟合训练点数'),('training_range','回测拟合训练覆盖'),
             ('validation_points','留出验证点数'),('validation_range','留出验证覆盖')]:
             path=[*base,'backtest_split',key]
-            if _detail_allowed(path):split.append([_present(path,label,'heading'),method['backtest_split'][key]])
+            if _detail_allowed(path):split.append([_present(path,label,'heading'),_displayed_detail(path,method['backtest_split'][key])])
             else:withheld=True
         if split:pieces.append(_table([_heading([*base,'backtest_split','label'],'有序留出'),_heading([*base,'backtest_split','value'],'实际值')],split))
     interval=[]
     for key,label in [('method','区间方法'),('multiplier','残差乘数'),('residual_count','实际留出残差数'),
         ('residual_std','留出残差样本标准差'),('coverage_probability','校准覆盖概率'),('future_uncertainty_validated','未来不确定性已验证')]:
         path=[*base,'interval',key]
-        if _detail_allowed(path):interval.append([_present(path,label,'heading'),method['interval'][key]])
+        if _detail_allowed(path):interval.append([_present(path,label,'heading'),_displayed_detail(path,method['interval'][key])])
         else:withheld=True
     pieces.append(_table([_heading([*base,'interval','label'],'残差启发带'),_heading([*base,'interval','value'],'实际值')],interval))
     if withheld:pieces.append(_cell(_present([*base,'withheld'],
@@ -667,6 +682,31 @@ def _synthesis_caption(method, base):
         'None表示本次原对齐中该源没有有效日观测，不是0或业务上不存在；各源覆盖不互相授予范围。','limitation')))
     pieces.append(_cell(_present([*base,'exclusions'],
         '逐项排除原因可重叠，不能相加替代联合排除行数。','limitation')))
+    return '\n\n'.join(pieces)
+
+
+def reference_context_text(claim, members):
+    """Necessary method context for these exact operands, never a parent table."""
+    target=claim.get('target',{})
+    basis=claim.get('basis_refs') or [{}]
+    if (target.get('tool')!='forecast' or basis[0].get('result_path')!=['forecast']
+            or not target.get('forecast_method')):return ''
+    indices=sorted({row['path'][0] for row in members if row['kind']=='quantity'
+        and len(row['path'])==2 and type(row['path'][0]) is int
+        and row['path'][1] in {'yhat','yhat_lower','yhat_upper'} and 0<=row['path'][0]<len(claim['value'])})
+    if not indices:return ''
+    pieces=[_cell(_present(['target','forecast_method','reference_heading'],'所引预测点的方法与范围','heading')),
+        _forecast_caption(claim)]
+    rows=[];withheld=False
+    for index in indices:
+        path=['value',index,'date']
+        if _detail_allowed(path):rows.append([index+1,_displayed_detail(path,claim['value'][index]['date'])])
+        else:withheld=True
+    if rows:pieces.append(_table([_heading(['target','forecast_method','selected_index'],'原未来数组位置（从1起）'),
+        _heading(['target','forecast_method','selected_date'],'实际未来输出时刻')],rows))
+    if withheld:pieces.append(_cell(_present(['target','forecast_method','withheld_selected_date'],
+        '部分所引点的日期定位未获本轮披露资格，原时间定位保留，详情尚未完整交付。','limitation')))
+    if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
     return '\n\n'.join(pieces)
 
 
@@ -1387,6 +1427,33 @@ class Renderer:
                      part_id=part_id, kind="claim", ref=ref, requirement_ids=requirement_ids)
             return
         self._pending_claims.append((claim, context, part_id, ref, list(requirement_ids)))
+
+    def add_reference_context(self, claim, members, *, source_part_id, requirement_ids):
+        shown=[]
+        with _presenting({'kind':'claim','ref':claim['id']},labels=self._labels,
+                detail_paths=self._product_detail_paths.get(claim['id'],[]) if self._product_detail_paths is not None else None,
+                shown_details=shown):
+            value=reference_context_text(claim,members)
+        if not value:return
+        self.add(value,part_id=source_part_id+':method:'+claim['id'],kind='limitation',ref=claim['id'],requirement_ids=requirement_ids)
+        self.trace[-1].update(scope_claims=[claim['id']],product_detail_paths=shown,
+            scope_bindings=[dict(deepcopy(member),part_id=source_part_id) for member in members])
+
+    def add_saved_reference_context(self, context, *, source_part_id, requirement_ids):
+        """Preserve the actual accepted method words; do not regenerate them."""
+        self.add(context['rendered_text'],part_id='retained:'+context['part_id'],kind='limitation',
+            ref=context.get('ref'),requirement_ids=requirement_ids)
+        self.trace[-1].update(scope_claims=deepcopy(context['scope_claims']),
+            product_detail_paths=deepcopy(context['product_detail_paths']),
+            scope_bindings=[dict(deepcopy(row),part_id=source_part_id) for row in context['scope_bindings']])
+        location={key:self.trace[-1][key] for key in ('part_id','start','end')}
+        for original in context.get('_presentation_traces',()):
+            pid='retained:'+original['part_id']
+            previous=next((trace for trace in self.trace if trace['part_id']==pid and trace['kind']=='constraint'),None)
+            if previous is None:
+                previous=dict(deepcopy(original),part_id=pid,owner_ranges=[],requirement_ids=list(requirement_ids))
+                self.trace.append(previous)
+            if location not in previous['owner_ranges']:previous['owner_ranges'].append(dict(location))
 
     def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None):
         """One public block per canonical request; every child keeps its trace."""

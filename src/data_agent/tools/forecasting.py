@@ -118,12 +118,12 @@ def _forecast_result(frame, arguments, identity):
 
 def forecast_publication_times(method, path):
     """Exact time members of this result, never an input permission."""
-    history=[row['date'] for row in method['observation']['timestamp_aggregation']]
     if path==['parameters']:return []  # method/field configuration has no cell rows
     if path[:1]==['forecast']:
         if len(path)==1:return method['forecast_dates']
         if len(path)>1 and type(path[1]) is int and 0<=path[1]<len(method['forecast_dates']):return [method['forecast_dates'][path[1]]]
         return None
+    history=[row['date'] for row in method['observation']['timestamp_aggregation']]
     split=method['backtest_split']
     if path[:1] in (['backtest'],['interval']):
         return history[-split['validation_points']:] if split else None

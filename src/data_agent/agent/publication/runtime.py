@@ -167,8 +167,6 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
             if members and set(members) <= eligible['claim']:
                 context['product_slots']['product_'+str(len(context['product_slots'])-1)]['members'] = members
     from data_agent.agent.publication.renderer import presentation_slots
-    context['presentation_slots'] = presentation_slots(host, context['product_slots'], identity=snapshot.digest,
-        product_detail_paths=read.product_detail_paths)
     if current_request and current_request.get('business_request', {}).get('arguments', {}).get('readback'):
         context['readback_product_policy'] = ('readback.product_refs保本轮默认必答；同业务其他准确AA的获准正式成员列在product_slots，'
             '通过本次products或content.product选择才加入，accepted_answer_ids给准确原答。'
@@ -265,6 +263,10 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     qualified_quantities=set(read.quantity_refs)
     reference_catalog={key:row for key,row in reference_catalog.items()
         if row['kind'] not in {'quantity','coordinate','window_record'} or key in qualified_quantities}
+    context['presentation_slots'] = presentation_slots(host, context['product_slots'], identity=snapshot.digest,
+        product_detail_paths=read.product_detail_paths,
+        reference_members=[{key:deepcopy(row[key]) for key in ('kind','claim_id','path')}
+            for row in reference_catalog.values() if row['kind'] in {'quantity','coordinate'}])
     operands = terminal_reference_catalog(reference_catalog)
     operand_slots = reference_slots(operands)
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
@@ -619,7 +621,7 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
 
 
 def _independent_reviewed_text(answer, current, owners, rule_context, *, state, execution_texts=(), current_disclosure=None,
-                               quantity_refs=None):
+                               quantity_refs=None, product_detail_paths=None):
     """Keep exact reviewed spans whose full original support remains available."""
     if answer.get('review_context', {}).get('rule_context', {}) != rule_context:
         return []
@@ -674,7 +676,18 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
                     dict(part,text=part['rendered_text']))
             except ContractError:
                 continue
-        retained.append(part)
+        from .answer_source import method_context_members
+        contexts=[]
+        for context in accepted_render_rows(answer,{'limitation'},visible=True):
+            if not context.get('scope_bindings') or {row['part_id'] for row in context['scope_bindings']}!={part['part_id']}:continue
+            members=method_context_members(answer,context)
+            if product_detail_paths is not None and any(path not in product_detail_paths.get(member['claim_id'],())
+                    for member in members for path in context.get('product_detail_paths',())):continue
+            decisions=[deepcopy(trace) for trace in accepted_render_rows(answer,{'constraint'})
+                if trace.get('purpose')=='product_presentation'
+                and any(row['part_id']==context['part_id'] for row in trace.get('owner_ranges',()))]
+            contexts.append(dict(deepcopy(context),_presentation_traces=decisions))
+        retained.append(dict(deepcopy(part),method_contexts=contexts))
     return retained
 
 
@@ -695,7 +708,8 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
     rule_context = getattr(loop, '_publication_rule_context', {}) if prepared or retain_from else {}
     retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners, rule_context,
         state=loop.context.analysis_state, execution_texts=read.execution_texts,
-        current_disclosure=read.review_context.get('current_disclosure'), quantity_refs=read.quantity_refs) if retain_from else []
+        current_disclosure=read.review_context.get('current_disclosure'), quantity_refs=read.quantity_refs,
+        product_detail_paths=read.product_detail_paths) if retain_from else []
     service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
                                  prior_context=read.review_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
@@ -704,9 +718,12 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
     composed = service.publish(draft)
     retained = composed.as_dict()
     actual = _published_product_refs(retained) if require_product or retain_from is not None else {}
-    if require_product and not any(actual.values()):
+    quantities=_published_quantities(retained) if require_product or retain_from is not None else set()
+    if require_product and not any(actual.values()) and not quantities:
         raise ContractError('publication_snapshot', '本轮没有独立有效产品可保留。')
-    if retain_from is not None and not any(actual[k] & refs for k, refs in _published_product_refs(retain_from).items()):
+    if (retain_from is not None
+            and not any(actual[k] & refs for k, refs in _published_product_refs(retain_from).items())
+            and not quantities & _published_quantities(retain_from)):
         raise ContractError('publication_snapshot', '提交前原交付已失效，没有独立有效产品可保留。')
     loop._publication_service, loop._accepted_answer = service, retained
     if 'repair_capacity_refusal' in document.get('submission_trace', {}):
@@ -720,6 +737,14 @@ def _published_product_refs(answer):
     published = rendered_product_refs(answer)
     published['artifact'].update(row['id'] for row in answer.get('artifact_refs', ()) if row.get('id'))
     return published
+
+
+def _published_quantities(answer):
+    """Actual retained operands count as members, without selecting parents."""
+    from .answer_references import quantity_members
+    return {(row['claim_id'],row['kind'],encode(row['path']))
+        for trace in accepted_render_rows(answer,{'text'},visible=True)
+        for row in quantity_members(trace.get('host_bindings',()))}
 
 
 def retain_verified_results(loop, reason, *, frame=None):

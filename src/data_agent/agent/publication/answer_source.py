@@ -114,6 +114,11 @@ def build_view(answer, scope):
     execution_catalog = {}
     products = {kind:{row['id']:row for row in answer['source_snapshot'].get(key, ())}
                 for kind,key in (('claim','claims'),('artifact','artifacts'),('effect','effects'))}
+    context_parts=set()
+    for trace in accepted_render_rows(answer,visible=True):
+        if 'scope_bindings' in trace:
+            method_context_members(answer,trace)
+            context_parts.update(binding['part_id'] for binding in trace['scope_bindings'])
     for trace in accepted_render_rows(answer, visible=True):
         if trace['kind'] == 'claim':
             rendered.add(trace['ref'])
@@ -141,7 +146,11 @@ def build_view(answer, scope):
                 if operand.get('claim_id') in claims and path is not None:
                     kind=operand.get('kind','quantity' if 'value_path' in operand else binding.get('kind'))
                     if kind in {'quantity','coordinate'}:quantities.add((operand['claim_id'],encode(path),kind))
-        parts.append({k: deepcopy(trace[k]) for k in ('kind', 'ref', 'start', 'end','claim_refs') if k in trace})
+        part={k:deepcopy(trace[k]) for k in ('kind','ref','start','end','claim_refs') if k in trace}
+        if trace.get('scope_bindings') or trace['part_id'] in context_parts:part['part_id']=trace['part_id']
+        if trace.get('scope_bindings'):
+            part.update({key:deepcopy(trace[key]) for key in ('scope_bindings','product_detail_paths') if key in trace})
+        parts.append(part)
     ids = rendered | {cid for cid, _, _ in quantities}
     # A rendered leaf offers that exact operand, not the rest of its private
     # table/series. Whole scalar bindings already select their complete value.
@@ -593,15 +602,64 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
         cache[key] = deepcopy(products)
     return products
 
-def accepted_product_detail_paths(answer, kind, ref):
+def method_context_members(answer, trace):
+    """Bind saved context to actual accepted operands in the same answer."""
+    from .answer_references import quantity_members
+    def original_span(row):
+        start,end=row.get('start'),row.get('end')
+        return (type(start) is int and type(end) is int and 0<=start<end<=len(answer['body'])
+            and answer['body'][start:end]==row.get('rendered_text'))
+    if trace.get('kind')!='limitation' or not original_span(trace):
+        raise ContractError('answer_detail_binding','方法上下文没有准确原正文角色或区间。')
+    bindings=trace.get('scope_bindings')
+    if not isinstance(bindings,list) or not bindings:
+        raise ContractError('answer_detail_binding','方法上下文没有准确叶引用。')
+    members=[]
+    for binding in bindings:
+        if (not isinstance(binding,dict) or set(binding)!={'part_id','kind','claim_id','path'}
+                or binding.get('kind') not in {'quantity','coordinate'}):
+            raise ContractError('answer_detail_binding','方法上下文的准确引用结构无效。')
+        parents=[row for row in accepted_render_rows(answer,{'text'},visible=True) if row['part_id']==binding['part_id']]
+        if len(parents)!=1 or not original_span(parents[0]):
+            raise ContractError('answer_detail_binding','方法上下文不属于同一正式值段。')
+        member={key:deepcopy(binding[key]) for key in ('kind','claim_id','path')}
+        if member not in quantity_members(parents[0].get('host_bindings',())):
+            raise ContractError('answer_detail_binding','方法上下文的叶量未在原段实际保留。')
+        if member not in members:members.append(member)
+    claims=trace.get('scope_claims')
+    if (not isinstance(claims,list) or any(not isinstance(ref,str) or not ref for ref in claims)
+            or len(claims)!=len(set(claims)) or set(claims)!={row['claim_id'] for row in members}):
+        raise ContractError('answer_detail_binding','方法上下文父项与准确叶关联不一致。')
+    paths=trace.get('product_detail_paths',())
+    if (not isinstance(paths,list) or any(not isinstance(path,list) or not path
+            or any(type(key) not in {str,int} or type(key) is int and key<0 for key in path) for path in paths)):
+        raise ContractError('answer_detail_binding','已显示方法详情路径无效。')
+    for ref in {row['claim_id'] for row in members}:
+        products=[row for row in answer['source_snapshot']['claims'] if row['id']==ref]
+        if len(products)!=1:raise ContractError('answer_detail_binding','方法详情没有准确原事实属主。')
+        try:
+            for path in paths:
+                value=products[0]
+                for key in path:value=value[key]
+        except (KeyError,IndexError,TypeError):
+            raise ContractError('answer_detail_binding','已显示方法路径不属于准确原事实。') from None
+    return members
+
+
+def accepted_product_detail_paths(answer, kind, ref, *, members=None):
     """Read only paths actually published with this exact immutable product.
 
     An older whole-product identity never opens all its private method members.
     Missing membership leaves the old body readable without inventing details.
     """
     paths=[]
-    for trace in accepted_render_rows(answer, {kind}, visible=True):
-        if trace['ref']!=ref:continue
+    for trace in accepted_render_rows(answer, {kind,'limitation'}, visible=True):
+        context=trace['kind']=='limitation' and 'scope_bindings' in trace
+        if context:
+            actual=method_context_members(answer,trace)
+            selected=[row for row in actual if kind=='claim' and row['claim_id']==ref]
+            if not selected or members is not None and not any(row in members for row in selected):continue
+        elif trace['kind']!=kind or trace.get('ref')!=ref:continue
         if trace.get('inline'):continue  # its span contains the value, not every method member
         if answer['body'][trace['start']:trace['end']]!=trace['rendered_text']:
             raise ContractError('answer_detail_binding','正式方法详情的原正文区间不一致。')

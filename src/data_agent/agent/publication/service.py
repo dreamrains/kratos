@@ -284,6 +284,14 @@ class PublicationService:
                        source_turns=[active[rid]['source_turn'] for rid in node['requirement_ids']],
                        text_origin=origin)
             return origin
+
+        from .answer_references import quantity_members
+        def add_reference_context(target, node, bindings):
+            members=quantity_members(bindings)
+            for cid in dict.fromkeys(row['claim_id'] for row in members):
+                if cid in claims and ('claim',cid) not in product_owners:
+                    target.add_reference_context(claims[cid],[row for row in members if row['claim_id']==cid],
+                        source_part_id=node['part_id'],requirement_ids=node['requirement_ids'])
         # Input isolation is not an exemption or a knowledge/data verdict.
         # New unresolved originals use the same once review as ordinary answers.
         # Coverage belongs to the original request, independently of the
@@ -447,12 +455,19 @@ class PublicationService:
         proposed_slots = {row['slot'] for row in proposals}
         default_presentation_issues = []
         selected_slots = {str(i):{'kind':kind,'ref':ref} for i,(kind,ref) in enumerate(product_owners)}
+        reference_members=[];reference_owners={}
+        for node in open_parts:
+            for member in quantity_members(text_proofs[literal_identity(node)][0]):
+                if member not in reference_members:reference_members.append(member)
+                owners=reference_owners.setdefault(member['claim_id'],[])
+                owners.extend(rid for rid in node['requirement_ids'] if rid not in owners)
         for position in presentation_slots(host, selected_slots, identity=self.snapshot.digest,
-                product_detail_paths=self.product_detail_paths):
+                product_detail_paths=self.product_detail_paths,reference_members=reference_members):
             if not position.get('open_default') or position['slot'] in proposed_slots:
                 continue
             owner = position['owner']
-            owners = list(product_owners.get((owner['kind'],owner['ref']), ()))
+            owners = list(product_owners.get((owner['kind'],owner['ref']),
+                reference_owners.get(owner['ref'],()) if owner['kind']=='claim' else ()))
             text = position['original_text']
             if not text:
                 continue
@@ -476,7 +491,8 @@ class PublicationService:
             elif owner.get('kind')=='hypothesis':
                 owners = hypothesis_owners.get(owner['ref'], ())
             else:
-                owners = product_owners.get((owner['kind'],owner['ref']), ())
+                owners = product_owners.get((owner['kind'],owner['ref']),
+                    reference_owners.get(owner['ref'],()) if owner['kind']=='claim' else ())
             if not owners:
                 continue
             row = dict(deepcopy(row), requirement_ids=list(owners))
@@ -585,6 +601,8 @@ class PublicationService:
                     kind, pid = node['kind'], node['part_id']
                     if kind == 'text':
                         add_text(candidate, node, value=node['text'])
+                        if candidate.trace[-1]['disposition']=='accepted' and candidate.trace[-1].get('rendered_text'):
+                            add_reference_context(candidate,node,node.get('host_bindings',[]))
                     elif node['ref'] not in candidate_products[kind]:
                         add_product(candidate, kind, node['ref'], pid, selected_nodes[pid])
                         candidate_products[kind].add(node['ref'])
@@ -856,6 +874,8 @@ class PublicationService:
                     mechanical_sources=deepcopy(reviewed.get('mechanical_sources',{})))
                 if disposition == 'accepted' and reviewed.get('segment_sources_only') is True:
                     parent_trace['segment_sources_only'] = True
+                if parent_trace['disposition']=='accepted' and parent_trace.get('rendered_text'):
+                    add_reference_context(renderer,node,node.get('host_bindings',[]))
         from .deliveries import hypothesis_delivery_members
         formal_parts = [part for part in hypothesis_parts
                         if decisions[part['part_id']]['disposition']=='accept']
@@ -893,9 +913,13 @@ class PublicationService:
                  'segment_sources_only','relation','evidence_refs','limitations','delivery_ids')
                 if key in part})
             if part['kind'] == 'text':
+                parent_trace=renderer.trace[-1]
                 eligible = {cid: [rid for rid in rids if rid in product_owners.get(('claim', cid), ())]
                             for cid, rids in admit_inline(owners).items()}
-                add_inline_products(renderer.trace[-1], part.get('host_bindings', []), eligible)
+                add_inline_products(parent_trace, part.get('host_bindings', []), eligible)
+                if parent_trace['disposition']=='accepted' and parent_trace.get('rendered_text'):
+                    for context in part.get('method_contexts',()):
+                        renderer.add_saved_reference_context(context,source_part_id=parent_trace['part_id'],requirement_ids=owners)
             for rid in owners:
                 delivered_purposes[rid].add(part['purpose'])
         # Host facts remain deliverable even when the model omits or corrupts
@@ -1042,6 +1066,8 @@ class PublicationService:
                 and part['disposition']=='accepted' and (
                     part['kind']==owner.get('kind') and (part.get('ref')==owner.get('ref')
                         or part['kind']=='hypothesis' and part['part_id']==owner.get('ref'))
+                    or owner.get('kind')=='claim' and part['kind']=='limitation' and part.get('scope_bindings')
+                        and owner['ref'] in part.get('scope_claims',())
                     or 'requirement_id' in owner and part['kind']=='gap' and part.get('ref')==owner['requirement_id'])]
         payload = {"schema":SCHEMA,"session_id":host["session_id"],"turn_id":host["turn_id"],
                    "snapshot_digest":self.snapshot.digest,"draft_digest":raw_digest,"source_snapshot":host,

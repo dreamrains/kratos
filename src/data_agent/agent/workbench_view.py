@@ -8,8 +8,15 @@ from data_agent.agent.publication.renderer import STATUS_LABELS
 def _basis_text(answer, traces, claim_id):
     """Read saved product text and its saved shared boundaries without authoring."""
     text = [trace['rendered_text'] for trace in traces]
-    text.extend(trace['rendered_text'] for trace in accepted_render_rows(answer, {'limitation'}, visible=True)
-        if claim_id in trace.get('limitation_scope',{}).get('claims',()) or claim_id in trace.get('scope_claims',()))
+    from data_agent.agent.publication.answer_references import quantity_members
+    from data_agent.agent.publication.answer_source import method_context_members
+    members=quantity_members([binding for trace in traces for binding in trace.get('host_bindings',())])
+    for trace in accepted_render_rows(answer,{'limitation'},visible=True):
+        if 'scope_bindings' in trace:
+            if any(row['claim_id']==claim_id and row in members for row in method_context_members(answer,trace)):
+                text.append(trace['rendered_text'])
+        elif claim_id in trace.get('limitation_scope',{}).get('claims',()) or claim_id in trace.get('scope_claims',()):
+            text.append(trace['rendered_text'])
     return '\n\n'.join(dict.fromkeys(text))
 
 
