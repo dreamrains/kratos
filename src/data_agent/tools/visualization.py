@@ -372,6 +372,9 @@ def _normalize_funnel_rows(rows: list[dict], step_col: str = "", count_col: str 
         step, count = row.get(step_key), row.get(count_key)
         if step in (None, "") or count in (None, ""):
             return [], f"funnel row {idx + 1} must include a step/stage label and count/value"
+        from data_agent.tools.chart_contract import _plot_numbers_preserve_integer_values
+        if not _plot_numbers_preserve_integer_values([count]):
+            return [], f'funnel row {idx + 1} count/value cannot preserve its original integer precision'
         numeric_count = pd.to_numeric(pd.Series([count]), errors="coerce").iloc[0]
         if pd.isna(numeric_count):
             return [], f"funnel row {idx + 1} count/value must be numeric"

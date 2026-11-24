@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 import base64
 import binascii
 import math
@@ -183,6 +184,10 @@ def validate_chart_request(
             return result
 
     for column in y_cols:
+        if chart_type=='funnel' and not _plot_numbers_preserve_integer_values(result.dataframe[column].tolist()):
+            result.error='Funnel count values cannot preserve their original integer precision in the renderer.'
+            result.error_code='unrepresentable_integer_count'
+            return result
         count_supported = is_chart_count_aggregation(df, chart_type, x_col, aggregation)
         if count_supported:
             continue
@@ -469,12 +474,20 @@ def _plot_numbers_preserve_integer_values(value, *, categorical=False):
     for item in values:
         if isinstance(item,(list,tuple)):
             if not _plot_numbers_preserve_integer_values(item,categorical=categorical):return False
-        elif (isinstance(item,(int,np.integer)) and not isinstance(item,(bool,np.bool_))
-                or isinstance(item,str) and not categorical and re.fullmatch(r'[+-]?\d+',item)):
-            try:
-                number=int(item)
-                if float(number)!=number:return False
-            except (ValueError,OverflowError):return False
+        else:
+            number=None
+            if isinstance(item,(int,np.integer)) and not isinstance(item,(bool,np.bool_)):
+                number=Decimal(int(item))
+            elif isinstance(item,Decimal) or isinstance(item,str) and not categorical:
+                try:
+                    candidate=Decimal(item)
+                    if candidate.is_finite() and candidate==candidate.to_integral_value():number=candidate
+                except (ValueError,InvalidOperation):continue
+            if number is not None:
+                try:
+                    plotted=float(number)
+                    if not math.isfinite(plotted) or Decimal.from_float(plotted)!=number:return False
+                except (ValueError,OverflowError,InvalidOperation):return False
     return True
 
 

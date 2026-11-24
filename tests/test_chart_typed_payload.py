@@ -48,3 +48,17 @@ def test_actual_integer_precision_risk_is_independent_of_column_words(coordinate
 
 def test_exactly_representable_large_integer_is_not_rejected_by_a_magnitude_rule():
     assert not validate_figure_renderability(go.Figure(go.Scatter(x=[200000000000000000],y=[1])))
+
+
+@pytest.mark.parametrize('coordinate',['200000000000000001','2.00000000000000001e17','200000000000000001.0'])
+def test_original_integer_string_precision_is_checked_before_renderer_numeric_coercion(coordinate):
+    figure=go.Figure(go.Scatter(x=[1],y=[coordinate]))
+    assert 'integer values' in validate_figure_renderability(figure)
+    assert validate_figure_renderability(go.Figure(json.loads(figure.to_json())))==validate_figure_renderability(figure)
+    figure.update_yaxes(type='category')
+    assert not validate_figure_renderability(figure)
+
+
+@pytest.mark.parametrize('coordinate',['200000000000000000','2e17','200000000000000000.0'])
+def test_exactly_representable_integer_strings_keep_numeric_plot_qualification(coordinate):
+    assert not validate_figure_renderability(go.Figure(go.Scatter(x=[1],y=[coordinate])))

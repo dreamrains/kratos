@@ -654,3 +654,33 @@ def test_chart_text_changes_real_annotations_and_hover_without_changing_audits(e
         assert meta['correlation_audit']['pairwise_counts']=={'a':{'a':3,'b':2},'b':{'a':2,'b':2}}
         assert 'Pair n=%{customdata}' in meta['figure']['data'][0]['hovertemplate']
         assert 'Pearson' in notes and 'No causal or predictive proof.' in notes
+
+
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('source',['inline','dataset_explicit','dataset_default'])
+@pytest.mark.parametrize('count,valid',[
+    (200000000000000000,True),(200000000000000001,False),
+    ('2e17',True),('2.00000000000000001e17',False)])
+def test_funnel_preserves_original_count_precision_before_float_normalization(engine,monkeypatch,route,source,count,valid):
+    from plotly.graph_objects import Figure
+    from data_agent.tools.chart_contract import _plot_array_values
+    from tests.support.publication_runtime import native_method_result
+    loop,cfg=engine
+    def unavailable(*args,**kwargs):raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    rows=[{'stage':'曝光次数','count':count},{'stage':'有效点击','count':2}]
+    args={'chart_type':'funnel','title':'Actual counts'}
+    if source=='inline':args['data_json']=json.dumps(rows,ensure_ascii=False)
+    else:
+        persist_original_data(loop,'exact_counts',pd.DataFrame(rows))
+        args['data']='exact_counts'
+    if source!='dataset_default':args.update(x_col='stage',y_col='count')
+    result=native_method_result(loop,'create_chart',args,route=route)
+    files=list((cfg.sessions_resolved/loop.session_id/'charts').glob('*.json'))
+    if valid:
+        assert not result.is_error and result.artifacts and len(files)==1
+        metadata=json.loads(files[0].read_text(encoding='utf-8'))
+        assert _plot_array_values(metadata['figure']['data'][0]['x'])==[200000000000000000,2]
+    else:
+        assert result.is_error and not result.artifacts and not files
+        assert 'integer precision' in result.summary
