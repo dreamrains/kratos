@@ -57,7 +57,7 @@ def test_time_series_shape_projects_complete_evidence(engine):
         )
         projections.append(projection)
     payload = {}
-    _project_computed_statistics(payload, projections, [source])
+    _project_computed_statistics(payload, projections)
     _mark_statistical_detail_status(payload)
 
     assert payload["statistical_detail_status"] == "complete"
@@ -71,7 +71,7 @@ def test_time_series_shape_projects_complete_evidence(engine):
     assert len(payload["metrics"]) == 3
 
 
-def test_run_python_shape_uses_current_receipt_bound_dataset_window(engine):
+def test_run_python_shape_cannot_borrow_a_whole_dataset_date_window(engine):
     from data_agent.tools.analysis_flow import _mark_statistical_detail_status
     from data_agent.tools.evidence_statistics import _project_computed_statistics
 
@@ -94,17 +94,13 @@ def test_run_python_shape_uses_current_receipt_bound_dataset_window(engine):
         {"source": "analysis", "operation": "group_aggregate"},
     )
     payload = {}
-    _project_computed_statistics(payload, [run_projection, transform_projection], [source])
+    _project_computed_statistics(payload, [run_projection, transform_projection])
     _mark_statistical_detail_status(payload)
 
-    assert payload["statistical_detail_status"] == "complete"
-    assert payload["time_scope_source"]["type"] == "current_receipt_bound_datasets"
-    window = payload["time_scope"]["datasets"][0]
-    assert window["dataset"] == "analysis"
-    assert window["column"] == "日期"
-    assert window["start"].startswith("2020-01-16")
-    assert window["end"].startswith("2020-01-19")
-    assert window["version_id"] == source["data_identities"]["analysis"]["version_id"]
+    assert payload['statistical_detail_status']=='missing' and 'time_scope' in payload['statistical_detail_gaps']
+    assert 'time_scope' not in payload and 'time_scope_source' not in payload
+    assert payload['metrics']['run_python']=={'rows':3,'missing_rows':1,'observable_revenue':150.0}
+    assert payload['metrics']['transform_data']=={'rows':2} and source['data_identities']['analysis']['version_id']
 
 
 def test_supplemental_untyped_sandbox_output_does_not_erase_native_metrics(engine):
@@ -136,7 +132,7 @@ def test_supplemental_untyped_sandbox_output_does_not_erase_native_metrics(engin
         {"code": 'df = get_dataset("analysis")\nprint(len(df))'},
     )
     payload = {}
-    _project_computed_statistics(payload, [native, supplemental], [source])
+    _project_computed_statistics(payload, [native, supplemental])
     _mark_statistical_detail_status(payload)
 
     assert payload["statistical_detail_status"] == "complete"
@@ -194,7 +190,12 @@ def test_statistics_reader_projects_actual_dispatch_without_a_research_registrat
     assert payload['sample_size']==3
     assert payload['reported_statistical_details']=={'sample_size':999,'significance':'p<0.01'}
     assert payload['method_detail'][0]['arguments']==binding['method_parameters']
-    assert payload['statistical_detail_status']=='complete'
+    assert payload['statistical_detail_status']=='missing' and 'time_scope' in payload['statistical_detail_gaps']
+    assert 'time_scope' not in payload
+    observation=payload['observed_date_columns'][0]
+    assert observation['receipt_id']==source['id']
+    assert observation['observation']['columns']['日期']['min'].startswith('2020-01-16')
+    assert observation['observation']['columns']['日期']['max'].startswith('2020-01-19')
     assert not loop.context.analysis_state.evidence_records
 
 
@@ -233,5 +234,50 @@ def test_two_actual_ab_tests_keep_each_result_and_its_effective_units(engine):
     # An absent sample is unknown; an explicitly observed zero remains zero.
     for result, expected in [({'test': {}}, None), ({'test': {}, 'paired_sample_size': 0}, 0)]:
         unknown = {}
-        _project_computed_statistics(unknown, [_shape_result('shape-only', 'ab_test', result, {})], [])
+        _project_computed_statistics(unknown, [_shape_result('shape-only', 'ab_test', result, {})])
         assert unknown.get('sample_size') == expected
+
+
+@pytest.mark.parametrize('reversed_columns',[False,True])
+@pytest.mark.parametrize('names',[('business_day','collection_date'),('业务日','采集时间')])
+def test_actual_python_subset_never_becomes_first_date_column_scope(engine,reversed_columns,names):
+    from data_agent.tools.evidence_statistics import bind_computed_statistics
+    from data_agent.tools.analysis_flow import _mark_statistical_detail_status
+    loop,_=engine
+    business,collection=names
+    fields={business:pd.to_datetime(['2020-01-16','2020-01-17','2020-01-19']),
+        collection:pd.to_datetime(['2025-03-01','2025-03-02','2025-03-03']),
+        'amount':[100.,None,50.]}
+    if reversed_columns:fields=dict(reversed(list(fields.items())))
+    source=_bound_source(loop,pd.DataFrame(fields))
+    observed={}
+    bind_computed_statistics(observed,[source])
+    assert set(observed['observed_date_columns'][0]['observation']['columns'])=={business,collection}
+    assert 'time_scope' not in observed
+    native_operation_request(loop,'Read the exact analysis input; compute only the row for the specified business day.',['run_python'])
+    code=('df = get_dataset("analysis")\nselected = df[df['+repr(business)+'] == "2020-01-19"]\n'
+          'result = {"rows": int(len(selected)), "observable_revenue": float(selected["amount"].sum())}')
+    rid,result=native_tool_receipt(loop,'registry','run_python',{'code':code,'inputs':['analysis']})
+    assert rid and result['result_data_status']=='available',result
+    assert result['result_data']=={'rows':1,'observable_revenue':50.0}
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    payload={}
+    bind_computed_statistics(payload,[receipt]);_mark_statistical_detail_status(payload)
+    assert payload['metrics']['run_python']=={'rows':1,'observable_revenue':50.0}
+    assert 'time_scope' not in payload and 'time_scope_source' not in payload
+    assert payload['statistical_detail_status']=='missing' and 'time_scope' in payload['statistical_detail_gaps']
+
+
+def test_distinct_actual_result_windows_keep_receipt_ownership_and_do_not_read_source(engine,monkeypatch):
+    from data_agent.tools.evidence_statistics import _project_computed_statistics
+    from data_agent.session.workspace import workspace
+    def forbidden(*args,**kwargs):raise AssertionError('Projection must not scan an unrelated source for a window')
+    monkeypatch.setattr(workspace,'get',forbidden)
+    first={'start':'2021-03-01','end':'2021-03-04'}
+    second={'start':'2022-04-01','end':'2022-04-05'}
+    projections=[_shape_result(rid,'analyze_time_series',{'date_range':window,'data_points':count}, {})
+        for rid,window,count in [('first',first,4),('second',second,5)]]
+    payload={}
+    _project_computed_statistics(payload,projections)
+    assert payload['time_scope']=={'receipts':[{'receipt_id':'first','scope':first},{'receipt_id':'second','scope':second}]}
+    assert payload['time_scope_source']=={'type':'actual_result_windows','receipt_ids':['first','second']}

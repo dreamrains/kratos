@@ -26,6 +26,8 @@ RISK_CASES = [
     ('derive_field', {'field_name': 'ratio', 'expression': 'profit / amount'}, 'amount'),
     ('derive_features', {'feature_type': 'ratio_features', 'params': '{"numerator":"profit","denominator":"amount"}'}, 'amount'),
     ('create_chart', {'chart_type': 'bar', 'data': 'field_source', 'x_col': 'group', 'y_col': 'profit', 'aggregation': 'sum'}, 'group'),
+    ('create_chart', {'chart_type':'line','data':'field_source','x_col':'user_id','y_col':'profit'},'user_id'),
+    ('create_chart', {'chart_type':'scatter','data':'field_source','x_col':'user_id','y_col':'profit'},'user_id'),
 ]
 INVALID_INPUT_CASES = [
     ('curve_fitting', {'name': 'field_source', 'x_col': 'absent', 'y_col': 'profit'}, 'column_missing'),

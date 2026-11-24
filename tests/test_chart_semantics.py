@@ -2,7 +2,7 @@ import json
 
 import pandas as pd
 
-from data_agent.tools.chart_contract import ChartContractResult, infer_semantic_role
+from data_agent.tools.chart_contract import ChartContractResult, infer_chart_value_role
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -13,14 +13,14 @@ def _create_chart_in_session(engine, **kwargs):
     return result,cfg.sessions_resolved/loop.session_id/'charts'
 
 
-def test_numeric_user_identifier_is_not_a_measure():
+def test_numeric_values_remain_numeric_without_inferring_their_business_role():
     series = pd.Series([200000000000000001, 200000000000000002])
 
-    assert infer_semantic_role("user_id", series) == "identifier"
+    assert infer_chart_value_role(series)=='measure'
 
 
 def test_numeric_amount_is_a_measure():
-    assert infer_semantic_role("revenue", pd.Series([10.5, 12.0])) == "measure"
+    assert infer_chart_value_role(pd.Series([10.5, 12.0])) == "measure"
 
 
 def test_explicit_identifier_count_applies_even_to_unique_chart_groups(tmp_path,engine):
@@ -41,14 +41,26 @@ def test_explicit_identifier_count_applies_even_to_unique_chart_groups(tmp_path,
 
 
 def test_parseable_dates_are_time():
-    assert infer_semantic_role(
-        "paid_at",
+    assert infer_chart_value_role(
         pd.Series(["2026-05-01", "2026-05-02"]),
     ) == "time"
 
 
 def test_low_cardinality_text_is_category():
-    assert infer_semantic_role("segment", pd.Series(["A", "B", "A"])) == "category"
+    assert infer_chart_value_role(pd.Series(["A", "B", "A"])) == "category"
+
+
+def test_line_axis_numeric_strings_use_the_same_finite_coordinate_boundary():
+    from data_agent.tools.chart_contract import validate_chart_request
+    for values in ([1, 2, float('inf')], ['1', '2', 'inf']):
+        source = pd.DataFrame({'user_id': values, 'value': [10, 20, 30]})
+        original = source.copy(deep=True)
+        result = validate_chart_request(source, 'line', 'user_id', ['value'])
+        assert result.error_code == 'invalid_numeric_line_axis'
+        pd.testing.assert_frame_equal(source, original)
+    result = validate_chart_request(pd.DataFrame({'x': ['2', '1', '3'], 'value': [20, 10, 30]}),
+                                    'line', 'x', ['value'])
+    assert result.valid and result.dataframe.x.tolist() == [2, 1, 3]
 
 
 def test_contract_result_is_valid_only_without_error():
@@ -79,10 +91,10 @@ def test_high_cardinality_numeric_identifier_bar_is_rejected_without_artifacts(t
 
     payload = json.loads(result)
     assert payload["error_type"] == "chart_validation"
-    assert payload["error_code"] == "unreadable_identifier_axis"
+    assert payload['error_code']=='invalid_bar_axis'
     assert {item["chart_type"] for item in payload["recovery_options"]} >= {
         "scatter",
-        "box",
+        'histogram',
     }
     assert not chart_dir.exists()
 
@@ -125,8 +137,8 @@ def test_low_cardinality_numeric_identifier_bar_uses_category_axis(tmp_path,engi
     )
     assert '"x":["200000000000000001","200000000000000002"]' in html
     assert '"type":"category"' in html
-    assert metadata["semantic_roles"]["user_id"] == "identifier"
-    assert "identifier_to_category" in metadata["transformations"]
+    assert metadata['semantic_roles']['user_id']=='category'
+    assert 'low_cardinality_numeric_to_category' in metadata['transformations']
 
 
 def test_measure_vs_measure_bar_is_rejected_without_artifacts(tmp_path,engine):
@@ -287,7 +299,7 @@ def test_stacked_bar_duplicate_groups_require_explicit_aggregation(tmp_path,engi
     assert not chart_dir.exists()
 
 
-def test_line_rejects_identifier_axis_even_without_trend_words(tmp_path,engine):
+def test_line_explicit_numeric_axis_preserves_source_values_regardless_of_name(tmp_path,engine):
     rows = [{"user_id": i, "value": i * 2} for i in range(1, 8)]
 
     result, chart_dir = _create_chart_in_session(
@@ -299,8 +311,11 @@ def test_line_rejects_identifier_axis_even_without_trend_words(tmp_path,engine):
         title="User values",
     )
 
-    assert json.loads(result)["error_code"] == "invalid_line_axis"
-    assert not chart_dir.exists()
+    assert 'Chart saved:' in str(result)
+    metadata=json.loads(next(chart_dir.glob('*.json')).read_text(encoding='utf-8'))
+    from tests.support.chart_publication import _chart_aggregation_values as array_values
+    trace=metadata['figure']['data'][0]
+    assert array_values(trace['x'])==list(range(1,8)) and array_values(trace['y'])==list(range(2,15,2))
 
 
 def test_line_rejects_high_cardinality_unordered_category_axis(tmp_path,engine):
@@ -319,7 +334,7 @@ def test_line_rejects_high_cardinality_unordered_category_axis(tmp_path,engine):
     assert not chart_dir.exists()
 
 
-def test_scatter_rejects_numeric_identifier_measure(tmp_path,engine):
+def test_scatter_accepts_explicit_numeric_axis_without_business_role_guess(tmp_path,engine):
     rows = [
         {"user_id": 1001, "revenue": 10},
         {"user_id": 1002, "revenue": 20},
@@ -334,8 +349,11 @@ def test_scatter_rejects_numeric_identifier_measure(tmp_path,engine):
         title="User revenue relationship",
     )
 
-    assert json.loads(result)["error_code"] == "invalid_scatter_measure"
-    assert not chart_dir.exists()
+    assert 'Chart saved:' in str(result)
+    metadata=json.loads(next(chart_dir.glob('*.json')).read_text(encoding='utf-8'))
+    from tests.support.chart_publication import _chart_aggregation_values as array_values
+    trace=metadata['figure']['data'][0]
+    assert array_values(trace['x'])==[1001,1002] and array_values(trace['y'])==[10,20]
 
 
 def test_scatter_rejects_mostly_non_numeric_axis(tmp_path,engine):

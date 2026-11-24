@@ -681,18 +681,6 @@ class AgentLoop:
             self._knowledge_retrieval_service = KnowledgeRetrievalService()
         return self._knowledge_retrieval_service
 
-    def _infer_retrieval_domain(self, user_input: str) -> str:
-        text = f"{self.context.project_name or ''} {user_input}".lower()
-        mappings = {
-            "ecommerce": ("电商", "gmv", "订单", "退款", "转化"),
-            "game": ("游戏", "留存", "付费率", "arpu", "dau"),
-            "finance": ("金融", "授信", "逾期", "资产", "风控"),
-        }
-        for domain, markers in mappings.items():
-            if any(marker in text for marker in markers):
-                return domain
-        return ""
-
     def _build_system_prompt(self) -> str:
         from data_agent.agent.prompts import (
             build_system_prompt,
@@ -767,7 +755,6 @@ class AgentLoop:
                 service = self._get_knowledge_retrieval_service()
                 context = service.retrieve(
                     retrieval_query,
-                    domain=self._infer_retrieval_domain(user_input),
                     project_id=self.context.project_name or "",
                     include_evidence=False,
                 )
@@ -2216,6 +2203,9 @@ class AgentLoop:
                                 *turn_state.detailed_tools, *(tool['name'] for tool in data.get('details', [])),
                             ]))
             message = {"role": "tool", "tool_call_id": tc.id, "name": tc.name, "content": content}
+            if receipt:
+                message['tool_receipt_ref'] = {'receipt_id':receipt,
+                    **({'detail_ref':recorded['detail_ref']} if recorded.get('detail_ref') else {})}
             public_result = result.to_web()
             if denial_proof:
                 message['permission_refusal'] = denial_proof

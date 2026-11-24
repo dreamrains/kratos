@@ -37,9 +37,10 @@ def test_quality_results_carry_observed_dates_not_collection_cutoff(engine):
     assert results['describe_dataset']['field_statistics'][0]['datetime_range']['span_days']==61
     payload={'time_scope':'invented collection date'}
     bind_computed_statistics(payload,receipts);_mark_statistical_detail_status(payload)
-    assert payload['time_scope']==scope
+    assert payload['observed_date_columns']==[{'receipt_id':receipts[0]['id'],'observation':scope}]
+    assert 'time_scope' not in payload and 'time_scope_source' not in payload
     assert payload['reported_statistical_details']['time_scope']=='invented collection date'
-    assert payload['statistical_detail_status']=='complete'
+    assert payload['statistical_detail_status']=='missing' and 'time_scope' in payload['statistical_detail_gaps']
     assert payload['metrics']['detect_data_quality']['total_issues']==0
     assert payload['sample_size']==2
 

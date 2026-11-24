@@ -74,6 +74,22 @@ def test_registered_tool_names_keep_discovery_and_the_exact_callable_contract():
         assert len(active)==1 and active[0]['parameters']==definition.argument_schema(), name
 
 
+def test_english_discovery_uses_actual_descriptions_metadata_and_parameter_contracts():
+    from data_agent.tools.registry import _tool_search_haystack
+    cases=[('mean average','describe_dataset'),('missingness','detect_data_quality'),
+        ('pairwise correlation','correlation_analysis'),('backtest forecast','forecast'),
+        ('classification','classification'),('time series','analyze_time_series'),
+        ('sensitivity optimize','what_if_simulation')]
+    for query,name in cases:
+        assert name in _names(tool_search(query)),(query,name)
+        definition=registry.get(name)
+        exact=json.loads(tool_search(name))
+        detail=next(row for row in exact['details'] if row['name']==name)
+        assert detail['parameters']==definition.argument_schema()
+        assert detail['description']==definition.explanation()
+        assert definition.explanation().lower().replace('_',' ') in _tool_search_haystack(definition)
+
+
 def test_all_tokens_required_so_unrelated_words_do_not_flood():
     found = _names(tool_search("kitchen sink plan"))
     assert "record_analysis_plan" not in found, found

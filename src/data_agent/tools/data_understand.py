@@ -115,7 +115,7 @@ def describe_input_fields(context, arguments):
     declare=describe_deliveries,
     schema_overrides={'record_count':{'type':'boolean'}, 'sum_columns':{'type':'array','maxItems':128,'uniqueItems':True,'items':{'type':'string','minLength':1}},
         'source_unit_columns':business_scope_schema()['properties']['parameters']['properties']['source_unit_columns']},
-    description="数据集描述统计（describe dataset）：返回记录数（行数/rows）、字段类型与缺失，以及数值列合计（sum/总额）、均值、标准差和分位数。用于当前数据的基础核对；行数不证明业务实体去重，未知单位保持未知。探索概况不能代替原问要求的正式计算；name为当前真实数据名，结果持久化供原回执核验。",
+    description="数据集描述统计（describe dataset）：返回记录数（行数/rows）、字段类型与缺失，以及数值列合计（sum/总额）、均值（mean/average）、标准差（standard deviation）和分位数（quantiles）。用于当前数据的基础核对；行数不证明业务实体去重，未知单位保持未知。探索概况不能代替原问要求的正式计算；name为当前真实数据名，结果持久化供原回执核验。",
 )
 def describe_dataset(name: str, record_count: bool = False, sum_columns: list[str] = None, source_unit_columns: dict | None = None) -> str:
     df, err = get_df(name)
@@ -834,14 +834,13 @@ _ANALYSIS_STRATEGY: list[dict] = [
 
 def _classify_columns(df: pd.DataFrame) -> dict:
     """将 DataFrame 的列分类为 id/time/dimension/metric 等角色。"""
-    from data_agent.utils.column_semantics import is_identifier_name, is_monetary_name
+    from data_agent.utils.column_semantics import is_identifier_name
     rows = len(df)
     id_cols = []
     time_cols = []
     dim_cols = []
     key_metrics = []
     rate_metrics = []
-    other_numeric = []
     other_text = []
 
     for col in df.columns:
@@ -851,8 +850,7 @@ def _classify_columns(df: pd.DataFrame) -> dict:
 
         # ID 列
         if is_identifier_name(col):
-            id_cols.append({"column": col, "unique_count": nunique})
-            continue
+            id_cols.append({'column':col,'unique_count':nunique,'status':'candidate_only'})
 
         # 时间列
         if pd.api.types.is_datetime64_any_dtype(df[col]):
@@ -868,8 +866,7 @@ def _classify_columns(df: pd.DataFrame) -> dict:
         col_orig_lower = col.lower()
         if any(kw in col_orig_lower for kw in _RATE_KEYWORDS):
             if pd.api.types.is_numeric_dtype(df[col]):
-                rate_metrics.append({"column": col, "is_rate": True, "unique_count": nunique})
-                continue
+                rate_metrics.append({'column':col,'is_rate':True,'unique_count':nunique,'status':'candidate_only'})
 
         # 类别维度
         if not pd.api.types.is_numeric_dtype(df[col]) and nunique < max(rows * 0.05, 2) and nunique >= 2:
@@ -878,10 +875,7 @@ def _classify_columns(df: pd.DataFrame) -> dict:
 
         # 数值列
         if pd.api.types.is_numeric_dtype(df[col]):
-            if nunique > 2 or is_monetary_name(col):
-                key_metrics.append({"column": col, "is_rate": False, "unique_count": nunique})
-            else:
-                other_numeric.append(col)
+            key_metrics.append({'column':col,'is_rate':False,'unique_count':nunique,'status':'candidate_only'})
             continue
 
         other_text.append(col)
@@ -905,7 +899,6 @@ def _classify_columns(df: pd.DataFrame) -> dict:
         "dimensions": dim_cols,
         "key_metrics": key_metrics,
         "rate_metrics": rate_metrics,
-        "other_numeric": other_numeric,
         "other_text": other_text,
     }
 
@@ -1063,7 +1056,7 @@ def _interpret_result(df: pd.DataFrame, name: str, other_dfs: dict) -> dict:
         "has_dimensions": len(classified["dimensions"]) > 0,
         "has_rates": len(classified["rate_metrics"]) > 0,
         "has_ids": len(classified["id_columns"]) > 0,
-        "metric_count": len(classified["key_metrics"]) + len(classified["rate_metrics"]),
+        'metric_count':len({row['column'] for key in ('key_metrics','rate_metrics') for row in classified[key]}),
         "dimension_count": len(classified["dimensions"]),
     }
 

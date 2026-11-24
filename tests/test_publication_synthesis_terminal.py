@@ -86,10 +86,10 @@ def test_streaming_corrects_one_invalid_proposal_and_never_projects_rejected_nar
     loop,_=engine;content="计算当前记录数"
     class RepairClient(AppClient):
         def chat(self,*a,**k):
-            from tests.support.fixed_compaction import SUMMARY_SYSTEM
+            from data_agent.agent.compact import COMPACTION_INSTRUCTIONS
             # Delegate the exact purpose before business repair selection. The
             # original AppClient owns all-purpose counting, including failures.
-            if (k.get('system', a[1] if len(a)>1 else '') or '') == SUMMARY_SYSTEM:
+            if (k.get('system', a[1] if len(a)>1 else '') or '') == COMPACTION_INSTRUCTIONS:
                 return super().chat(*a,**k)
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(k.get('tools')):

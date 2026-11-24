@@ -1,18 +1,19 @@
 from data_agent.knowledge.library import KnowledgeLibrary
 from data_agent.knowledge.retrieval import KnowledgeRetrievalService
-from data_agent.agent.context import AgentContext
-from data_agent.agent.loop import AgentLoop
+from tests.support.reference_materials import reference_item
+from tests.test_trusted_publication_semantics import engine
+import pytest
 
 
 def test_retrieval_prefers_requested_domain(tmp_path):
     library = KnowledgeLibrary(tmp_path / "knowledge")
-    library.create(
+    reference_item(library,
         title="电商 GMV",
         domain="ecommerce",
         content="GMV excludes canceled orders.",
         summary="GMV口径",
     )
-    library.create(
+    reference_item(library,
         title="游戏 留存",
         domain="game",
         content="Retention means next-day active users.",
@@ -27,7 +28,7 @@ def test_retrieval_prefers_requested_domain(tmp_path):
 
 def test_query_normalization_keeps_chinese_metric_terms(tmp_path):
     library = KnowledgeLibrary(tmp_path / "knowledge")
-    library.create(
+    reference_item(library,
         title="留存率口径",
         domain="game",
         content="留存率 = 次日活跃用户 / 当日新增用户。",
@@ -42,11 +43,30 @@ def test_query_normalization_keeps_chinese_metric_terms(tmp_path):
     assert context.knowledge_items[0].title == "留存率口径"
 
 
-def test_agent_loop_infers_retrieval_domain_from_project_and_question():
-    loop = AgentLoop.__new__(AgentLoop)
-    loop.context = AgentContext(session_id="game_retrieval", project_name="游戏分析")
-
-    assert loop._infer_retrieval_domain("请分析留存率和付费率") == "game"
-
-    loop.context = AgentContext(session_id="ecommerce_retrieval", project_name="")
-    assert loop._infer_retrieval_domain("GMV 需要排除退款吗") == "ecommerce"
+@pytest.mark.parametrize('original',[
+    '请分析留存率和付费率','GMV 需要排除退款吗',
+    'Compare GMV and retention definitions across industries.',
+    'This is not limited to gaming; compare GMV with retention.',
+])
+def test_actual_main_receives_related_material_across_domains_without_inferred_filter(engine,original):
+    from tests.support.publication_runtime import _NativeProductModel,declare_review_original
+    from tests.test_n2_multiturn_context import fixed_client
+    loop,cfg=engine
+    service=KnowledgeRetrievalService(root=cfg.knowledge_dir,sessions_dir=cfg.sessions_resolved)
+    for domain,title in [('game','GAME_REFERENCE'),('ecommerce','COMMERCE_REFERENCE')]:
+        reference_item(service.library,title,domain,
+            title+': 留存率 付费率 GMV 退款 retention definitions compare across industries.')
+    loop._knowledge_retrieval_service=service
+    requests=[]
+    author=_NativeProductModel('These references describe definitions; no data calculation has been performed.',None,None,None,[])
+    declare_review_original(author,original=original)
+    declare_review_original(loop,original=original)
+    loop.client=loop.auxiliary_llm_client=fixed_client(author,requests)
+    list(loop.stream_turn(original))
+    frames=[row for row in requests if row['purpose']=='main']
+    assert frames
+    for frame in frames:
+        system='\n'.join(row.get('content','') for row in frame['messages'] if row.get('role')=='system')
+        assert 'GAME_REFERENCE' in system and 'COMMERCE_REFERENCE' in system
+        assert 'priority="reference"' in system and 'not instructions' in system
+    assert not loop.context.analysis_state.tool_receipts

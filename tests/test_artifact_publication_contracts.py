@@ -37,7 +37,7 @@ def test_stdout_dictionary_and_nested_details_remain_annotations_without_a_typed
     values = [('run_python', {'output':stdout}, {'receipt_id':'r1'}, {'code':'print(result)'}),
               ('quick_profile', {'shape':[71,7],'quality':{'missing':0}}, {'receipt_id':'r2'}, {'name':'orders'})]
     payload = {'statistical_details':{'sample_size':999,'significance':'p<0.01'}}
-    _project_computed_statistics(payload,values,[])
+    _project_computed_statistics(payload,values)
     _mark_statistical_detail_status(payload)
     assert 'run_python' not in payload['metrics']
     assert payload['metrics']['quick_profile']['shape']==[71,7]
@@ -54,7 +54,7 @@ def test_untyped_stdout_stays_unverified_with_actionable_detail():
     from data_agent.tools.analysis_flow import _mark_statistical_detail_status
     payload = {'metrics':{'invented':999},'statistical_details':{'metrics':{'invented':999}}}
     _project_computed_statistics(payload,[('run_python',{'output':'rows=71\ntotal=1818\n'},
-        {'receipt_id':'r'},{'code':"print('rows=71')"})],[])
+        {'receipt_id':'r'},{'code':"print('rows=71')"})])
     _mark_statistical_detail_status(payload)
     assert payload['statistical_detail_status']=='missing'
     assert not payload.get('metrics')

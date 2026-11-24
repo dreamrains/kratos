@@ -10,7 +10,7 @@ from tests.support.publication_runtime import native_method_call,native_method_r
 from data_agent.tools.registry import registry
 
 
-def test_time_trend_rejects_identifier_axis(tmp_path,engine):
+def test_numeric_named_axis_preserves_values_and_does_not_get_a_time_window_from_title(tmp_path,engine):
     loop,cfg=engine;ctx=loop.context
     persist_original_data(loop,"pay", pd.DataFrame({
         "user_id": [101, 102, 103],
@@ -18,10 +18,15 @@ def test_time_trend_rejects_identifier_axis(tmp_path,engine):
     }))
 
     with use_agent_context(ctx):
-        result = json.loads(native_method_call(loop,"create_chart","line", data="pay", x_col="user_id", y_col="revenue", title="月度收入趋势"))
+        result = native_method_call(loop,'create_chart','line',data='pay',x_col='user_id',y_col='revenue',title='月度收入趋势')
 
-    assert result["code"] == "invalid_line_axis" and result["phase"] == "admission"
-    assert "identifier" in result["error"].lower()
+    assert 'Chart saved:' in str(result)
+    metadata=json.loads(next((cfg.sessions_resolved/loop.session_id/'charts').glob('*.json')).read_text(encoding='utf-8'))
+    from tests.support.chart_publication import _chart_aggregation_values
+    trace=metadata['figure']['data'][0]
+    assert _chart_aggregation_values(trace['x'])==[101,102,103]
+    assert _chart_aggregation_values(trace['y'])==[10,20,30]
+    assert metadata['title']=='月度收入趋势' and not metadata.get('time_scope')
 
 
 def test_valid_chart_writes_metadata_artifact(tmp_path,engine):

@@ -950,13 +950,7 @@ def _tool_search_haystack(tool) -> str:
     whose descriptions are Chinese.
     """
     parts: list[str] = [tool.name, tool.explanation()]
-    for attr in ("parameters", "parameters_schema", "schema", "schema_overrides"):
-        value = getattr(tool, attr, None)
-        if isinstance(value, dict):
-            try:
-                parts.append(json.dumps(value, ensure_ascii=False))
-            except (TypeError, ValueError):
-                continue
+    parts.append(json.dumps(tool.argument_schema(),ensure_ascii=False))
     return " ".join(parts).lower().replace("_", " ")
 
 

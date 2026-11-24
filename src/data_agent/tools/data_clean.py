@@ -155,9 +155,14 @@ def infer_column_type(series: pd.Series) -> dict:
         "suggested_type": "keep",
         "confidence": "high",
         "reason": "",
+        'name_hints':{'status':'candidate_only','identifier':is_identifier_name(col_name),
+            'monetary':is_monetary_name(col_name)},
     }
 
     # 已经是 datetime
+    if isinstance(series.dtype,pd.CategoricalDtype):
+        result['reason']='已经是 category 类型'
+        return result
     if pd.api.types.is_datetime64_any_dtype(series):
         result["suggested_type"] = "datetime"
         result["reason"] = "已经是 datetime 类型"
@@ -166,10 +171,6 @@ def infer_column_type(series: pd.Series) -> dict:
     values = _sample_values(series, n=20)
     if not values:
         result["reason"] = "全为空值"
-        return result
-
-    if is_identifier_name(col_name):
-        result["reason"] = "标识字段保留原值；重复标识不等于数值指标，是否唯一须另行审计"
         return result
 
     # 1) 字符串 / object 列
@@ -223,9 +224,6 @@ def infer_column_type(series: pd.Series) -> dict:
     # 2) 数值列：检测是否实际为日期或类别
     if pd.api.types.is_numeric_dtype(series):
         nunique = series.nunique()
-        if is_monetary_name(col_name):
-            result["reason"] = "金额字段保留数值类型；取值少不代表类别编码，币种与单位仍须核对"
-            return result
         # 整数且看起来像日期（20250101）
         if _is_integer_like(values) and _looks_like_date_int(values):
             result["suggested_type"] = "date_int_to_datetime"
@@ -445,7 +443,7 @@ def _type_suggestions_result(df: pd.DataFrame, name: str) -> dict:
             "sampling": "每列非缺失唯一值不超过20个时全部使用，否则以固定随机种子42抽取20个；展示其中前8个。",
         },
         "limitations": [
-            "类型建议来自列名、原dtype、唯一值数及既有样本规则，置信度是规则标签；不表示全列转换已通过验收或业务语义已确认。",
+            '类型建议来自原dtype、唯一值数及既有样本规则；name_hints仅为候选，不决定转换。置信度是规则标签，不表示全列转换已通过验收或业务语义已确认。',
             "仅给出建议，不修改数据；低基数整数仅可能是类别编码，需确认。空建议集合只表示当前规则没有提出转换。",
         ],
     }

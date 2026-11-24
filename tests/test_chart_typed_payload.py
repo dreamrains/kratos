@@ -30,3 +30,21 @@ def test_malformed_binary_payload_does_not_bypass_finite_value_guard(payload):
     from types import SimpleNamespace
     figure = SimpleNamespace(data=[SimpleNamespace(type="scatter", y=payload)])
     assert validate_figure_renderability(figure)
+
+
+@pytest.mark.parametrize('coordinate',[200000000000000001,200000000000000002])
+@pytest.mark.parametrize('axis',['x','y'])
+def test_actual_integer_precision_risk_is_independent_of_column_words(coordinate,axis):
+    fields={'x':[1],'y':[2]};fields[axis]=[coordinate]
+    figure=go.Figure(go.Scatter(**fields))
+    error=validate_figure_renderability(figure)
+    assert 'integer values' in error
+    assert validate_figure_renderability(go.Figure(json.loads(figure.to_json())))==error
+    fields[axis]=[str(coordinate)]
+    categorical=go.Figure(go.Scatter(**fields))
+    categorical.update_layout(**{axis+'axis':{'type':'category'}})
+    assert not validate_figure_renderability(categorical)
+
+
+def test_exactly_representable_large_integer_is_not_rejected_by_a_magnitude_rule():
+    assert not validate_figure_renderability(go.Figure(go.Scatter(x=[200000000000000000],y=[1])))

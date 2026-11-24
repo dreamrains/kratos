@@ -19,6 +19,7 @@ from data_agent.tools._utils import get_df
 from data_agent.tools.chart_contract import (
     CHART_TEXT_DEFAULTS,
     chart_parameter_error,
+    infer_chart_value_role,
     is_chart_count_aggregation,
     normalize_chart_text,
     validate_chart_request,
@@ -434,15 +435,6 @@ def _chart_error(
     }, ensure_ascii=False)
 
 
-def _is_date_like(series: pd.Series) -> bool:
-    if pd.api.types.is_datetime64_any_dtype(series):
-        return True
-    if pd.api.types.is_numeric_dtype(series):
-        return False
-    parsed = pd.to_datetime(series.dropna().astype(str), errors="coerce")
-    return len(parsed) > 0 and parsed.notna().mean() >= 0.8
-
-
 def _is_numeric_column(df: pd.DataFrame, col: str) -> bool:
     if col not in df.columns:
         return False
@@ -545,7 +537,7 @@ def _prepare_chart_dataframe(
     if not x_col or not y_cols or x_col not in df.columns:
         return df
 
-    if chart_type == "line" and _is_date_like(df[x_col]):
+    if chart_type=='line' and infer_chart_value_role(df[x_col])=='time':
         parsed = pd.to_datetime(df[x_col], errors="coerce")
         plot_df = df.copy()
         plot_df[x_col] = parsed
@@ -1050,6 +1042,7 @@ def create_chart(
         df = contract.dataframe
         if metadata is not None:
             metadata["semantic_roles"] = contract.semantic_roles
+            metadata['value_role_basis']='observed_dtype_and_numeric_compatibility; business meaning is unverified'
             metadata["transformations"] = contract.transformations
             metadata["source_row_count"] = contract.source_row_count
             metadata["dropped_row_count"] = contract.dropped_row_count
@@ -1278,6 +1271,8 @@ def create_chart(
             fig.add_trace(go.Heatmap(z=corr.values, x=list(corr.columns), y=list(corr.columns),
                 customdata=counts_array, hovertemplate="%{y} / %{x}<br>Pearson=%{z}<br>" + _chart_text(metadata, 'pairwise_count_label') + "=%{customdata}<extra></extra>",
                 colorscale="RdBu_r", zmin=-1, zmax=1))
+            fig.update_xaxes(type='category')
+            fig.update_yaxes(type='category')
             from html import escape
             unknown = [f"{escape(str(row))}/{escape(str(col))}(n={pair_counts[row][col]})"
                        for i, row in enumerate(corr.index) for col in list(corr.columns)[i:]
@@ -1407,7 +1402,7 @@ def create_chart(
         fig.update_layout(title=title, template="plotly_white")
         if scale_mode in {"normalize", "index100"}:
             fig.update_yaxes(title_text=_chart_text(metadata, 'index100_axis_label') + ' (first observation=100)' if scale_mode == "index100" else _chart_text(metadata, 'normalized_axis_label') + ' (max absolute=100)')
-        if "identifier_to_category" in contract.transformations:
+        if 'low_cardinality_numeric_to_category' in contract.transformations:
             fig.update_xaxes(type="category")
         path = _save_chart(fig, title, metadata)
         return path

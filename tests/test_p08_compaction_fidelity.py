@@ -5,12 +5,12 @@ RED 素材为 Codex 批次 M03 会话 52a61396f8e6 真实回放：compact_contex
 分析执行过程、数值结论"，而该会话已加载 6 个数据集并执行多步对比——
 截断喂给摘要模型的 JSON 与宽松摘要共同造成了这条失实元主张。
 
-治理分层：摘要是否写到位是开放语义——一次摘要与确定性兜底；
-执行台账（工具名/顺序/参数锚点）是封闭类事实，由宿主确定性附加，
-保证"已执行"不可能被摘要写成"未执行"。
+治理分层：摘要保真属于开放语义；宿主保存真实调用、成对返回状态和原件。
+数字、工具名或相似措辞不证明摘要完整，也不把提议／失败升级为成功。
 """
 
 from types import SimpleNamespace
+import pytest
 
 from data_agent.agent.compact import CompactState, compact_history
 
@@ -84,8 +84,14 @@ def test_execution_ledger_survives_persistently_lying_summary(tmp_path, monkeypa
     text = _compressed_user_text(result)
     assert "[Deterministically preserved execution ledger" in text
     assert "load_data" in text and "compare_periods" in text
-    # 失实句不得原样进入压缩上下文（兜底骨架替换了撒谎摘要）
-    assert "仅包含用户提出的分析请求" not in text
+    # No keyword recognizer decides this sentence's truth. Its original remains
+    # inspectable, while the actual paired responses have their own status.
+    assert 'Generated summary is reference material' in text
+    assert text.count('"status": "response_recorded"')==3
+    from data_agent.session.history import read_canonical_prefix
+    marker=result[0]
+    exact=read_canonical_prefix('compaction_fidelity',marker['canonical_transcript'],marker)
+    assert any('"period_a": 210, "period_b": 231' in row.get('content','') for row in exact)
 
 
 def test_bad_summary_preserves_exact_archive_without_second_request(tmp_path, monkeypatch):
@@ -113,3 +119,41 @@ def test_honest_summary_is_used_without_revision(tmp_path, monkeypatch):
     assert "合计 210 与 231" in text
     assert "[Deterministically preserved execution ledger" in text
     assert len(client.calls) == 1
+
+
+@pytest.mark.parametrize('summary',[
+    '2026：仅包含用户提出的分析请求。',
+    'Only the request is summarized; original results remain archived.',
+    'The source was loaded and compared; the required limitations remain unresolved.',
+])
+def test_summary_digits_or_absent_digits_never_select_or_discard_originals(tmp_path,monkeypatch,summary):
+    client=_ScriptedClient([summary])
+    result,_=_run_compact(tmp_path,monkeypatch,client)
+    text=_compressed_user_text(result)
+    assert summary in text and 'Generated summary is reference material' in text
+    assert text.count('"status": "response_recorded"')==3 and len(client.calls)==1
+
+
+def test_call_ledger_distinguishes_proposal_failure_refusal_and_actual_receipt():
+    from data_agent.agent.compact import _execution_ledger
+    import json
+    def proposal(identity,name):
+        return {'role':'assistant','tool_calls':[{'id':identity,'function':{'name':name,'arguments':'{"name":"orders"}'}}]}
+    rows=[proposal('same','describe_dataset'),
+        {'role':'tool','tool_call_id':'same','content':'Error',
+         'tool_issue':{'code':'bad_input','phase':'execution','recoverability':'correct_proposal'}},
+        proposal('same','describe_dataset'),
+        {'role':'tool','tool_call_id':'same','content':'{"sum":120}',
+         'tool_receipt_ref':{'receipt_id':'actual_receipt','detail_ref':{'path':'tool_outputs/exact.json','sha256':'sha256:'+'1'*64}}},
+        proposal('denied','load_data'),
+        {'role':'tool','tool_call_id':'denied','content':'Not allowed','permission_refusal':{'scope':'source'}},
+        proposal('skipped','create_chart'),
+        {'role':'tool','tool_call_id':'skipped','content':json.dumps({'error':'Stopped before dispatch','error_type':'early_termination'})},
+        proposal('unknown','run_python')]
+    before=json.dumps(rows,sort_keys=True)
+    ledger=_execution_ledger(rows)
+    assert [(row['call_id'],row['status']) for row in ledger]==[
+        ('same','reported_failure'),('same','receipt_recorded'),('denied','refused'),
+        ('skipped','not_dispatched'),('unknown','no_response')]
+    assert ledger[1]['receipt_ref']==rows[3]['tool_receipt_ref'] and 'receipt_ref' not in ledger[0]
+    assert json.dumps(rows,sort_keys=True)==before

@@ -217,27 +217,15 @@ class EvidenceStore:
     def _evidence_kind_for_message(self, message: dict[str, Any]) -> EvidenceKind:
         role = str(message.get("role", "") or "")
         name = str(message.get("name", "") or "")
-        content = self._message_content(message)
-        content_lower = content.lower()
-        correction_markers = (
-            "纠正",
-            "更正",
-            "修正",
-            "不是",
-            "应为",
-            "应该是",
-            "correction",
-            "correct",
-        )
-
-        if role == "tool" or name:
+        if role == 'tool':
             if name == "record_evidence_record":
                 return EvidenceKind.ANALYSIS_RESULT
             return EvidenceKind.TOOL_CALL
-        if message.get("tool_calls"):
+        if role == 'assistant' and message.get('tool_calls'):
             return EvidenceKind.TOOL_CALL
-        if any(marker in content_lower for marker in correction_markers):
-            return EvidenceKind.USER_CORRECTION
+        # This index is a pointer to message bytes. Effective named revisions
+        # belong to request_requirements and the real confirmation transaction;
+        # neither a message's words nor an older index kind can establish one.
         return EvidenceKind.MESSAGE
 
     def _json_list(self, value: str) -> list[str]:

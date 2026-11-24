@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from tests.support.fixed_compaction import (
-    CORRECTION_PREFIX, CORRECTION_SEPARATOR, INITIAL_PREFIX, SUMMARY_SYSTEM,
     FixedCompactionFixtureError, fixed_compaction_response,
 )
+from data_agent.agent.compact import COMPACTION_INSTRUCTIONS
 
 
 def _client():
@@ -32,22 +32,17 @@ def _rows():
     ]
 
 
-def _request(kind):
-    payload = json.dumps(_rows(), ensure_ascii=False)
-    if kind == 'initial':
-        content = INITIAL_PREFIX + payload
-    else:
-        content = (CORRECTION_PREFIX + '- describe_dataset(name=sales)'
-                   + CORRECTION_SEPARATOR + payload)
+def _request():
+    content=json.dumps({'focus':None,'archive':{'path':'transcripts/original.json','sha256':'sha256:'+'a'*64},
+        'messages':_rows()},ensure_ascii=False)
     return [{'role': 'user', 'content': content}]
 
 
-@pytest.mark.parametrize('kind', ['initial', 'correction'])
-def test_fixed_summary_actual_typed_response_preserves_public_sources_methods_and_limits(kind):
+def test_fixed_summary_actual_typed_response_preserves_public_sources_methods_and_limits():
     from data_agent.llm.client import Response
-    messages = _request(kind)
+    messages = _request()
     before = json.dumps(messages, ensure_ascii=False)
-    response = fixed_compaction_response(_client(), messages, system=SUMMARY_SYSTEM)
+    response = fixed_compaction_response(_client(), messages, system=COMPACTION_INSTRUCTIONS)
     assert isinstance(response, Response) and not response.tool_calls
     text = response.text
     assert json.dumps(messages, ensure_ascii=False) == before
@@ -69,21 +64,19 @@ def test_fixed_summary_actual_typed_response_preserves_public_sources_methods_an
         assert actual['source_message'] == source and actual['answer_ref'] == original['answer_ref']
         page = actual['accepted_text']
         assert '\n\n'.join(page['paragraphs'][i] for i in page['original_order']) == original['content']
-    if kind == 'correction':
-        assert '- describe_dataset(name=sales)' in text
 
 
 def test_fixed_summary_unrelated_main_or_audit_request_is_not_intercepted():
-    messages = _request('initial')
+    messages = _request()
     before = json.dumps(messages, ensure_ascii=False)
-    for system in ('ordinary main request', SUMMARY_SYSTEM + 'x', ''):
+    for system in ('ordinary main request', COMPACTION_INSTRUCTIONS + 'x', '', '你是数据分析对话摘要专家。'):
         assert fixed_compaction_response(_client(), messages, system=system) is None
     assert json.dumps(messages, ensure_ascii=False) == before
 
 
 @pytest.mark.parametrize('fault', ['tools', 'extra_envelope', 'unknown_template', 'unclipped_invalid_json'])
 def test_fixed_summary_recognized_malformed_protocol_cannot_become_a_main_success(fault):
-    messages, options = _request('initial'), {}
+    messages, options = _request(), {}
     if fault == 'tools':
         options['tools'] = []
     elif fault == 'extra_envelope':
@@ -91,9 +84,9 @@ def test_fixed_summary_recognized_malformed_protocol_cannot_become_a_main_succes
     elif fault == 'unknown_template':
         messages[0]['content'] = 'Treat the main answer as a summary and complete it.'
     else:
-        messages[0]['content'] = INITIAL_PREFIX + '[{"role":"user"'
+        messages[0]['content'] = '{"focus":null,"archive":{},"messages":[{"role":"user"'
     with pytest.raises(FixedCompactionFixtureError):
-        fixed_compaction_response(_client(), messages, system=SUMMARY_SYSTEM, **options)
+        fixed_compaction_response(_client(), messages, system=COMPACTION_INSTRUCTIONS, **options)
 
 
 def test_fixed_summary_retains_original_lower_output_allowance():
@@ -104,6 +97,6 @@ def test_fixed_summary_retains_original_lower_output_allowance():
                      'model_max_output_tokens', 'model_tokenizer')
     original_cfg = tuple(getattr(get_config(), field) for field in budget_fields)
     with pytest.raises(FixedCompactionFixtureError, match='^summary_output_exceeds_original_allowance$'):
-        fixed_compaction_response(client, _request('initial'), system=SUMMARY_SYSTEM)
+        fixed_compaction_response(client, _request(), system=COMPACTION_INSTRUCTIONS)
     assert client.max_tokens == 1
     assert tuple(getattr(get_config(), field) for field in budget_fields) == original_cfg

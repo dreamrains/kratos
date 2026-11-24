@@ -7,62 +7,6 @@ DESCRIPTIVE_TOOLS = {"curve_fitting", "compare_periods", "cohort_analysis", "syn
 SUPPORT_TOOLS = {"create_chart", "read_file", "list_files", "preview_data", "list_data"}
 
 
-def _bound_dataset_time_scope(receipts: list[dict]) -> dict | None:
-    """Derive a date window only from current, receipt-bound datasets.
-
-    Custom sandbox calculations and transformations do not all return a
-    dedicated observation-window field.  Their receipts still carry exact
-    dataset identities.  Falling back to those bound frames closes that
-    structural gap without trusting a model-reported date or parsing prose.
-    """
-    import pandas as pd
-
-    from data_agent.session.workspace import workspace
-
-    windows = []
-    seen = set()
-    for receipt in receipts:
-        arguments = receipt.get("method_parameters") or {}
-        explicit = str(arguments.get("date_col") or "").strip()
-        identities = receipt.get("data_identities") or {}
-        for name in receipt.get("dataset_refs") or []:
-            name = str(name)
-            identity = identities.get(name)
-            if not identity or (name, str(identity.get("version_id") or "")) in seen:
-                continue
-            frame = workspace.get(name)
-            if frame is None or frame.empty:
-                continue
-            candidates = []
-            if explicit and explicit in frame.columns:
-                candidates.append(explicit)
-            candidates.extend(
-                str(column) for column in frame.columns
-                if pd.api.types.is_datetime64_any_dtype(frame[column]) and str(column) not in candidates
-            )
-            candidates.extend(
-                str(column) for column in frame.columns
-                if str(column) not in candidates
-                and any(hint in str(column).casefold() for hint in ("date", "time", "日期", "时间"))
-            )
-            for column in candidates:
-                values = pd.to_datetime(frame[column], errors="coerce").dropna()
-                if values.empty:
-                    continue
-                windows.append({
-                    "dataset": name,
-                    "version_id": identity.get("version_id", ""),
-                    "column": column,
-                    "start": pd.Timestamp(values.min()).isoformat(),
-                    "end": pd.Timestamp(values.max()).isoformat(),
-                    "non_null_rows": int(values.size),
-                    "source_rows": int(len(frame)),
-                })
-                seen.add((name, str(identity.get("version_id") or "")))
-                break
-    return {"datasets": windows} if windows else None
-
-
 def bind_computed_statistics(payload: dict, receipts: list[dict]) -> None:
     from data_agent.agent.context import get_current_context
     from data_agent.agent.publication.facts import load_receipt_result
@@ -79,20 +23,22 @@ def bind_computed_statistics(payload: dict, receipts: list[dict]) -> None:
             raise ValueError('Statistical detail does not match selected receipt')
         results.append((receipt['tool_name'], result, binding, receipt.get('method_parameters', {})))
 
-    _project_computed_statistics(payload, results, receipts)
+    _project_computed_statistics(payload, results)
 
 
-def _project_computed_statistics(payload, results, receipts):
+def _project_computed_statistics(payload, results):
     """Project values already supplied by the exact result reader.
 
     This formatting boundary grants no native fact or publication authority.
     """
     payload["computed_statistics_sources"] = [binding for _, _, binding, _ in results]
+    payload.pop('time_scope_source',None)
+    payload.pop('sample_size_source',None)
     # Model-reported nested/top-level statistics are annotations, not an
     # alternative authority when a current result receipt is available.
     reported = dict(payload.pop("statistical_details", {}) or {})
     for key in ("metrics", "sample_size", "significance", "correlation", "confidence_interval",
-                "time_scope", "calculation_method", "method_detail"):
+                "time_scope", "calculation_method", "method_detail", "observed_date_columns"):
         if key in payload:
             reported.setdefault(key, payload.pop(key))
     if reported:
@@ -103,6 +49,7 @@ def _project_computed_statistics(payload, results, receipts):
     methods = []
     details = []
     inference = False
+    windows, date_observations = [], []
     for tool, result, binding, arguments in results:
         if not isinstance(result, dict):
             gaps.append({"receipt_id": binding["receipt_id"], "reason": "unsupported_result_shape"})
@@ -112,6 +59,7 @@ def _project_computed_statistics(payload, results, receipts):
         methods.append(tool)
         details.append({"receipt_id": binding["receipt_id"], "tool": tool, "arguments": arguments})
         projected = None
+        window = None
         if tool == "ab_test" and isinstance(result.get("test"), dict):
             inference = True
             # Each real test keeps its own groups, valid/excluded units,
@@ -139,17 +87,21 @@ def _project_computed_statistics(payload, results, receipts):
                 "data_points", "date_range", "statistics", "trend", "change_points", "seasonality",
                 "claim_ceiling", "limitations", "fields", "field_statistics", "total_issues", "issues") if k in result}
             if result.get("observation_window"):
-                payload["time_scope"] = result["observation_window"]
+                observation=result['observation_window']
+                if isinstance(observation,dict) and observation.get('kind')=='observed_date_columns':
+                    date_observations.append({'receipt_id':binding['receipt_id'],'observation':observation})
+                else:
+                    window=observation
             elif tool == "compare_periods":
-                payload["time_scope"] = {p: result[p].get("range") for p in ("period_a", "period_b")}
+                window = {p: result[p].get('range') for p in ('period_a','period_b')}
             elif tool == "synthesize_time_series" and result.get("coverage"):
-                payload["time_scope"] = result["coverage"]
+                window = result['coverage']
             elif tool == "curve_fitting" and result.get("points"):
                 x = [p["x"] for p in result["points"] if "x" in p]
                 if x:
-                    payload["time_scope"] = {"observed_x_min": min(x), "observed_x_max": max(x), "extrapolation": False}
+                    window = {'observed_x_min':min(x),'observed_x_max':max(x),'extrapolation':False}
             elif tool == "analyze_time_series" and isinstance(result.get("date_range"), dict):
-                payload["time_scope"] = result["date_range"]
+                window = result['date_range']
             if tool == "analyze_time_series" and isinstance(result.get("trend"), dict):
                 trend = result["trend"]
                 if isinstance(trend.get("p_value"), (int, float)):
@@ -192,6 +144,8 @@ def _project_computed_statistics(payload, results, receipts):
                              "recovery": "Use a native analysis tool or return a literal result dictionary with metrics and scope; free-form stdout is retained as exploratory output."})
         else:
             gaps.append({"receipt_id": binding["receipt_id"], "reason": "unsupported_statistical_method"})
+        if window:
+            windows.append({'receipt_id':binding['receipt_id'],'scope':window})
         if projected == {}:
             gaps.append({'receipt_id':binding['receipt_id'],'reason':'missing_statistical_result'})
         elif projected is not None:
@@ -203,14 +157,14 @@ def _project_computed_statistics(payload, results, receipts):
     if methods:
         payload["calculation_method"] = list(dict.fromkeys(methods))
         payload["method_detail"] = details
-    if not payload.get("time_scope"):
-        time_scope = _bound_dataset_time_scope(receipts)
-        if time_scope:
-            payload["time_scope"] = time_scope
-            payload["time_scope_source"] = {
-                "type": "current_receipt_bound_datasets",
-                "receipt_ids": [str(receipt.get("id") or "") for receipt in receipts],
-            }
+    if windows:
+        unique=[]
+        for row in windows:
+            if row['scope'] not in unique:unique.append(row['scope'])
+        payload['time_scope']=unique[0] if len(unique)==1 else {'receipts':windows}
+        payload['time_scope_source']={'type':'actual_result_windows','receipt_ids':[row['receipt_id'] for row in windows]}
+    if date_observations:
+        payload['observed_date_columns']=date_observations
     payload["statistical_projection_gaps"] = gaps
     payload["statistical_detail_required_fields"] = sorted(required)
     payload["statistical_inference"] = inference

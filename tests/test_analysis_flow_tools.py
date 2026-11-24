@@ -196,7 +196,7 @@ class TestRecordEvidenceRecord:
         from data_agent.tools.evidence_statistics import _project_computed_statistics
         from data_agent.tools.analysis_flow import _mark_statistical_detail_status
         payload = _evidence(tool_calls=[], confidence='medium')
-        _project_computed_statistics(payload, [], [])
+        _project_computed_statistics(payload, [])
         _mark_statistical_detail_status(payload)
         assert payload['statistical_detail_status'] == 'missing'
         assert {'metrics', 'time_scope', 'statistical_projection'} <= set(payload['statistical_detail_gaps'])

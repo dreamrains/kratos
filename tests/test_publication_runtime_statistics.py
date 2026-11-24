@@ -108,6 +108,12 @@ def test_mixed_consultation_keeps_explicit_result_obligation(engine,monkeypatch,
     assert values==[15.0] and '15' in body and 'A mean' in body
     assert accepted['audit_status']=='reviewed' and len(client.audit_requests)==1
     assert 'record_analysis_plan' not in client.calls
+    message=next(row for row in reversed(loop.messages) if row.get('role')=='tool' and row.get('name')=='describe_dataset')
+    pinned=message['tool_receipt_ref']
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==pinned['receipt_id'])
+    assert pinned['detail_ref']==receipt['detail_ref']
+    raw=(cfg.sessions_resolved/loop.session_id/pinned['detail_ref']['path']).read_bytes()
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest()==pinned['detail_ref']['sha256']
 
 
 @pytest.mark.parametrize("choice,expected",[("coupon",96),("both",86),("skipped",None),("unconfirmed",None),("changed_data",None)])

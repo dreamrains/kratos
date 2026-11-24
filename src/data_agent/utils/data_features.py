@@ -55,6 +55,8 @@ def scan_data_quality(df: pd.DataFrame) -> dict:
             "is_constant": is_constant,
             "outlier_ratio": outlier_ratio,
             "type": col_type,
+            'name_hints':{'status':'candidate_only','identifier':is_identifier_name(col),
+                'monetary':is_monetary_name(col)},
         }
 
         if missing_rate > 0.5:
@@ -151,7 +153,7 @@ def build_data_characteristics_card(
     n_warnings = len(quality.get("warnings", []))
     n_blocks = len(quality.get("block_issues", []))
 
-    type_counts = {"numeric": 0, "categorical": 0, "date": 0, "id": 0}
+    type_counts = {'numeric':0,'categorical':0,'date':0}
     for col_info in quality.get("columns", {}).values():
         t = col_info.get("type", "categorical")
         if t in type_counts:
@@ -170,8 +172,8 @@ def build_data_characteristics_card(
     lines.append(
         f"Columns: {type_counts['numeric']} numeric, "
         f"{type_counts['categorical']} categorical, "
-        f"{type_counts['date']} date, "
-        f"{type_counts['id']} ID"
+        f"{type_counts['date']} date; "
+        f"{sum(bool(c.get('name_hints',{}).get('identifier')) for c in quality.get('columns',{}).values())} identifier-name candidates (unverified)"
     )
 
     time_info = _extract_time_info(df, quality)
@@ -200,14 +202,9 @@ def set_cached_features(name: str, card: str) -> None:
 def _classify_column_type(series: pd.Series) -> str:
     """Classify a column as numeric, date, id, or categorical."""
     dtype = series.dtype
-    if is_identifier_name(series.name):
-        return "id"
-
+    if isinstance(dtype,pd.CategoricalDtype):
+        return 'categorical'
     if pd.api.types.is_numeric_dtype(dtype):
-        if is_monetary_name(series.name):
-            return "numeric"
-        if _is_id_like(series):
-            return "id"
         return "numeric"
 
     if pd.api.types.is_datetime64_any_dtype(dtype):
@@ -216,9 +213,6 @@ def _classify_column_type(series: pd.Series) -> str:
     sample = series.dropna().head(100)
     if len(sample) > 0 and _looks_like_dates(sample):
         return "date"
-
-    if _is_id_like(series):
-        return "id"
 
     return "categorical"
 

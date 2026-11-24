@@ -10,22 +10,6 @@ import re
 
 import numpy as np
 import pandas as pd
-from data_agent.utils.column_semantics import is_identifier_name, is_measure_name
-
-
-IDENTIFIER_TOKENS = {
-    "id",
-    "uid",
-    "user",
-    "account",
-    "member",
-    "customer",
-}
-IDENTIFIER_TEXT_MARKERS = (
-    "用户",
-    "账号",
-    "会员",
-)
 
 
 @dataclass
@@ -46,19 +30,15 @@ class ChartContractResult:
         return not self.error
 
 
-def infer_semantic_role(column: str, series: pd.Series) -> str:
-    """Infer the analytical role of a column without treating IDs as measures."""
-
-    name = str(column or "").casefold()
-    unique_ratio = series.nunique(dropna=True) / max(len(series), 1)
-    name_tokens = {token for token in re.split(r"[^a-z0-9]+", name) if token}
-    identifier_name = bool(name_tokens & IDENTIFIER_TOKENS) or any(
-        marker in name for marker in IDENTIFIER_TEXT_MARKERS
-    )
-    if is_identifier_name(column) or (identifier_name and not is_measure_name(column) and unique_ratio >= 0.7):
-        return "identifier"
+def infer_chart_value_role(series: pd.Series) -> str:
+    """Observe plotting compatibility; names do not establish business roles."""
     if pd.api.types.is_datetime64_any_dtype(series):
         return "time"
+    if isinstance(series.dtype,pd.CategoricalDtype):
+        return 'category'
+    numeric = pd.to_numeric(series, errors='coerce')
+    if len(series) and numeric.notna().mean() >= 0.8:
+        return 'measure'
     if not pd.api.types.is_numeric_dtype(series):
         parsed = pd.to_datetime(
             series.dropna().astype(str),
@@ -67,9 +47,6 @@ def infer_semantic_role(column: str, series: pd.Series) -> str:
         )
         if len(parsed) and parsed.notna().mean() >= 0.8:
             return "time"
-    numeric = pd.to_numeric(series, errors="coerce")
-    if len(series) and numeric.notna().mean() >= 0.8:
-        return "measure"
     if series.nunique(dropna=True) <= max(20, len(series) // 2):
         return "category"
     return "unknown"
@@ -188,25 +165,23 @@ def validate_chart_request(
     if parameter_error:
         result.error, result.error_code = parameter_error
         return result
-    if chart_type == "line" and x_col in result.dataframe.columns and pd.api.types.is_numeric_dtype(result.dataframe[x_col]):
-        axis = result.dataframe[x_col]
-        if (axis.notna() & ~np.isfinite(axis)).any():
-            result.error = f"Numeric line x_col '{x_col}' contains nonfinite coordinates; provide finite coordinates or explicitly transform the data."
-            result.error_code = "invalid_numeric_line_axis"
-            return result
     referenced = [name for name in [x_col, *y_cols, color_col] if name]
     result.semantic_roles = {
-        name: infer_semantic_role(name, result.dataframe[name])
+        name: infer_chart_value_role(result.dataframe[name])
         for name in referenced
         if name in result.dataframe.columns
     }
+    if chart_type=='line' and x_col and result.semantic_roles.get(x_col)=='measure':
+        result.dataframe[x_col]=pd.to_numeric(result.dataframe[x_col],errors='coerce')
+    if chart_type == 'line' and x_col in result.dataframe.columns and pd.api.types.is_numeric_dtype(result.dataframe[x_col]):
+        axis = result.dataframe[x_col]
+        if (axis.notna() & ~np.isfinite(axis)).any():
+            result.error = f"Numeric line x_col '{x_col}' contains nonfinite coordinates; provide finite coordinates or explicitly transform the data."
+            result.error_code = 'invalid_numeric_line_axis'
+            return result
 
     for column in y_cols:
         count_supported = is_chart_count_aggregation(df, chart_type, x_col, aggregation)
-        if chart_type in {"bar", "stacked_bar", "line", "box", "pie"} and result.semantic_roles.get(column) == "identifier" and not count_supported:
-            result.error = f"Identifier '{column}' is not a numeric measure; select a measure or explicitly count identifiers."
-            result.error_code = "invalid_identifier_measure"
-            return result
         if count_supported:
             continue
         numeric = pd.to_numeric(result.dataframe[column], errors="coerce")
@@ -221,14 +196,11 @@ def validate_chart_request(
         chart_type == "line"
         and x_col
         and (
-            result.semantic_roles.get(x_col) == "identifier"
-            or (
-                result.semantic_roles.get(x_col) not in {"time", "measure"}
-                and result.dataframe[x_col].nunique(dropna=True) > MAX_BAR_CATEGORIES
-            )
+            result.semantic_roles.get(x_col) not in {'time','measure'}
+            and result.dataframe[x_col].nunique(dropna=True) > MAX_BAR_CATEGORIES
         )
     ):
-        result.error = "Line charts require an ordered dimension, not an identifier axis."
+        result.error = 'Line charts require an ordered numeric/time axis or a readable categorical selection.'
         result.error_code = "invalid_line_axis"
         result.recovery_options = [
             {
@@ -312,17 +284,15 @@ def validate_chart_request(
         result.error = "Histogram values must be a numeric measure."
         result.error_code = "invalid_histogram_measure"
         return result
+    if chart_type=='histogram' and histogram_col and histogram_col not in y_cols:
+        numeric=pd.to_numeric(result.dataframe[histogram_col],errors='coerce')
+        result.dataframe[histogram_col]=numeric.where(numeric.notna() & np.isfinite(numeric))
 
     if chart_type in {"bar", "stacked_bar"} and x_col:
         category_count = int(result.dataframe[x_col].nunique(dropna=True))
         if category_count > MAX_BAR_CATEGORIES:
-            is_identifier = result.semantic_roles.get(x_col) == "identifier"
             result.error = "Category axis has too many values for a readable bar chart."
-            result.error_code = (
-                "unreadable_identifier_axis"
-                if is_identifier
-                else "unreadable_category_axis"
-            )
+            result.error_code = 'unreadable_category_axis'
             result.recovery_options = [
                 {
                     "chart_type": "scatter",
@@ -370,9 +340,7 @@ def validate_chart_request(
             result.error_code = "invalid_heatmap_measures"
             return result
 
-    if chart_type == "line" and x_col and infer_semantic_role(
-        x_col, result.dataframe[x_col]
-    ) == "time":
+    if chart_type == 'line' and x_col and infer_chart_value_role(result.dataframe[x_col])=='time':
         parsed = pd.to_datetime(result.dataframe[x_col], errors="coerce")
         groups = pd.DataFrame({x_col: parsed})
         if color_col:
@@ -404,14 +372,6 @@ def validate_chart_request(
             if scale_mode == "normalize":
                 result.transformations.append("scale:normalize")
 
-    if chart_type not in {"bar", "stacked_bar"} or not x_col:
-        return result
-
-    if result.semantic_roles.get(x_col) == "identifier":
-        result.dataframe[x_col] = result.dataframe[x_col].map(
-            lambda value: "" if pd.isna(value) else str(value)
-        )
-        result.transformations.append("identifier_to_category")
     return result
 
 
@@ -461,9 +421,7 @@ def _has_divergent_scales(df: pd.DataFrame, y_cols: list[str]) -> bool:
     return bool(maxima) and max(maxima) / min(maxima) >= 50
 
 
-def _contains_finite_numeric(value) -> bool:
-    if value is None:
-        return False
+def _plot_array_values(value):
     # Plotly serializes numpy arrays as typed binary payloads. Inspect the
     # original values after reload, rather than treating that payload as a
     # nonnumeric dict and dropping a previously valid chart from exports.
@@ -471,21 +429,26 @@ def _contains_finite_numeric(value) -> bool:
         try:
             dtype = str(value.get("dtype", ""))
             if dtype not in {"i1", "u1", "i2", "u2", "i4", "u4", "f4", "f8"}:
-                return False
+                raise ValueError('Unsupported Plotly numeric dtype')
             array = np.frombuffer(base64.b64decode(value["bdata"], validate=True), dtype=dtype)
             shape = value.get("shape")
             if shape is not None:
                 dimensions = tuple(int(part.strip()) for part in str(shape).split(","))
                 if not dimensions or any(part < 0 for part in dimensions) or math.prod(dimensions) != array.size:
-                    return False
-            return bool(np.isfinite(array).any())
-        except (ValueError, TypeError, binascii.Error):
-            return False
+                    raise ValueError('Invalid Plotly array shape')
+                array=array.reshape(dimensions)
+            return array.tolist()
+        except (ValueError,TypeError,binascii.Error) as exc:
+            raise ValueError('Invalid Plotly numeric array') from exc
     if hasattr(value, "tolist"):
         value = value.tolist()
-    if not isinstance(value, (list, tuple)):
-        value = [value]
-    for item in value:
+    return value if isinstance(value,(list,tuple)) else [value]
+
+
+def _contains_finite_numeric(value) -> bool:
+    try:values=_plot_array_values(value)
+    except ValueError:return False
+    for item in values:
         if isinstance(item, (list, tuple)):
             if _contains_finite_numeric(item):
                 return True
@@ -498,13 +461,36 @@ def _contains_finite_numeric(value) -> bool:
     return False
 
 
+def _plot_numbers_preserve_integer_values(value, *, categorical=False):
+    try:values=_plot_array_values(value)
+    except ValueError:return False
+    for item in values:
+        if isinstance(item,(list,tuple)):
+            if not _plot_numbers_preserve_integer_values(item,categorical=categorical):return False
+        elif (isinstance(item,(int,np.integer)) and not isinstance(item,(bool,np.bool_))
+                or isinstance(item,str) and not categorical and re.fullmatch(r'[+-]?\d+',item)):
+            try:
+                number=int(item)
+                if float(number)!=number:return False
+            except (ValueError,OverflowError):return False
+    return True
+
+
 def validate_figure_renderability(fig) -> str:
     """Return an error when a Plotly figure has no finite measure values."""
 
     if not fig.data:
         return "Figure contains no traces."
+    finite=False
     for trace in fig.data:
         trace_type = str(getattr(trace, "type", ""))
+        for field in ('x','y','z','values'):
+            reference=getattr(trace,field+'axis',None) or field
+            layout_key=field+'axis'+reference[1:] if field in {'x','y'} else ''
+            axis=getattr(getattr(fig,'layout',None),layout_key,None) if layout_key else None
+            categorical=getattr(axis,'type',None)=='category' or trace_type=='funnel' and field=='y'
+            if not _plot_numbers_preserve_integer_values(getattr(trace,field,None),categorical=categorical):
+                return 'Numeric coordinates cannot preserve their original integer values in the renderer; use exact categorical labels or explicitly rescale the measure.'
         measure_fields = {
             "bar": ("y",),
             "box": ("y",),
@@ -518,8 +504,8 @@ def validate_figure_renderability(fig) -> str:
             _contains_finite_numeric(getattr(trace, field, None))
             for field in measure_fields
         ):
-            return ""
-    return "Figure contains no finite plottable values."
+            finite=True
+    return '' if finite else 'Figure contains no finite plottable values.'
 
 
 def validate_chart_metadata(metadata, arguments):
@@ -587,7 +573,7 @@ def validate_chart_metadata(metadata, arguments):
 
 __all__ = [
     "ChartContractResult",
-    "infer_semantic_role",
+    'infer_chart_value_role',
     "validate_chart_request",
     "validate_figure_renderability",
     "validate_chart_metadata",
