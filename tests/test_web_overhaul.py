@@ -156,7 +156,7 @@ class TestArtifactFileServing:
         rid,result=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
         assert rid and any(row['canonical_path']==str(path.resolve()) and row['sha256']==hashlib.sha256(raw).hexdigest() for row in result['entries'])
         receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
-        display,_=tool_display_projection(loop.context,receipt,{'summary':'Exact catalogue','data':result})
+        display=tool_display_projection(loop.context,receipt,{'summary':'Exact catalogue','data':result})
         query=urlencode({'session_id':loop.session_id,'receipt_id':rid})
         url='/api/files/'+prefix+reference+'?'+query
         assert url in display['summary']

@@ -874,11 +874,11 @@ def export_current_answer_deliveries(loop, _require_permission=_require_executio
             state.save()
             loop._post_commit_export_failed=True
             if turn_state is not None:turn_state.record_tool_error("export_conversation",args,result["error"])
-        loop._post_commit_export_events.append({"type":"tool_call","name":"export_conversation","tool_call_id":"post_commit_"+delivery["id"],"arguments":args,"round":0})
+        from data_agent.llm.client import ToolCall
+        loop._post_commit_export_events.append(loop._tool_progress_event(
+            ToolCall('post_commit_'+delivery['id'],'export_conversation',args),0))
         loop._post_commit_export_notice="；".join(filter(None,[getattr(loop,"_post_commit_export_notice",""),notice]))
-        from data_agent.tools.registry import ToolResult
-        web=ToolResult.from_str(encode(result)).to_web()
-        web['summary']=notice
+        web={'summary':notice,**({'status':'failed'} if result.get('error') else {})}
         loop._post_commit_export_events.append({"type":"tool_result","name":"export_conversation","tool_call_id":"post_commit_"+delivery["id"],"web":web,"duration_ms":0})
 
 

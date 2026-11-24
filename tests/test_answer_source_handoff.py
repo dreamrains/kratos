@@ -475,10 +475,11 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
     assert path.read_bytes()==raw and next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])==original_claim
 
 
-def test_exact_program_result_view_does_not_publish_its_private_execution_parameters(engine):
+@pytest.mark.parametrize('route',['automatic','registry','direct'])
+def test_exact_program_result_view_does_not_publish_its_private_execution_parameters(engine,route):
     import pandas as pd
     from data_agent.llm.client import ToolCall
-    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.products import read_products,tool_display_projection
     from data_agent.agent.publication.answer_source import build_view,source_page
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import encode,digest
@@ -503,14 +504,20 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
     declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
     author=authorize_existing_request(loop,permitted=['run_python'],business_scope=scope(operations=('python',)),
         proposed=[ToolCall('real_program','run_python',args)])
-    rid,result=native_tool_receipt(loop,'registry','run_python',args)
+    rid,result=native_tool_receipt(loop,route,'run_python',args)
     assert rid and result['result_data']['total']==150 and result['result_data']['extra']==[{'note':marker}]
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    progress=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
+    assert marker not in encode(progress) and 'code' not in progress and 'data' not in progress
+    if route=='automatic':
+        original_message=next(row for row in loop.messages if row.get('tool_receipt_ref',{}).get('receipt_id')==rid)
+        assert marker in original_message['content'] and marker not in original_message['public_summary']
     detail=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];detail_raw=detail.read_bytes()
     assert result['replay']['code']==code and marker in detail_raw.decode('utf-8')
     claims,_=read_products(loop.context.analysis_state,receipt)
     total,=[claim for claim in claims if claim['basis_refs'][0]['result_path']==['result_data','total']]
     assert total['value']==150 and total['target']['parameters']['code']==code
+    assert read_products(loop.context.analysis_state,receipt,for_display=True)[0]==[]
     method_text='The selected raw program output is retained; professional validation remains unresolved.'
     class Review(_NativeProductModel):
         def observe_host_review(self,request):
@@ -546,6 +553,13 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
     text=''.join(page['content'] for page in pages)
     assert json.loads(text)==view and pages[0]['view_sha256']==digest(text)
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==ref)
+    from data_agent.session.public_messages import public_messages
+    assert marker not in encode(public_messages(saved['messages'],loop.session_id))
+    if route=='automatic':
+        old_projection=deepcopy(saved['messages'])
+        for row in old_projection:
+            if row.get('tool_receipt_ref',{}).get('receipt_id')==rid:row.pop('public_summary',None)
+        assert marker in encode(old_projection) and marker not in encode(public_messages(old_projection,loop.session_id))
     with create_app().test_client() as http:
         response=http.get('/api/sessions/'+loop.session_id+'/replies/'+reply['reply_id']+'/evidence')
         assert response.status_code==200 and response.get_json()==view

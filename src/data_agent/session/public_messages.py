@@ -331,8 +331,13 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
         item.pop("execution_error", None)
         if item.get('role') == 'tool' and isinstance(item.get('public_summary'),str):
             item['content']=item['public_summary']
-            if isinstance(item.get('tool_receipt_ref'),dict):
-                item['tool_receipt_ref']={key:value for key,value in item['tool_receipt_ref'].items() if key=='receipt_id'}
+        elif item.get('role') == 'tool' and isinstance(item.get('tool_receipt_ref'),dict):
+            # A historical receipted call may predate the public projection.
+            # Missing public material never makes its complete private context
+            # the fallback. The canonical message and receipt remain intact.
+            item['content']='该调用没有独立公开摘要；结果以原正式答复为准。'
+        if item.get('role') == 'tool' and isinstance(item.get('tool_receipt_ref'),dict):
+            item['tool_receipt_ref']={key:value for key,value in item['tool_receipt_ref'].items() if key=='receipt_id'}
         if item.get('role') == 'tool' and item.get('tool_issue'):
             item['content'] = item.get('public_summary') or '本次工具调用未完成；相关未完成项不代表有效结论。'
             item.pop('tool_issue', None)

@@ -1135,6 +1135,10 @@ def test_original_i02_normal_export_uses_current_display_author_and_preserves_al
     assert len(owners)==1 and len(observed)==1 and observed[0]["answer"]==read_answer(sid,owners[0]["answer_ref"])
     assert observed[0]["answer_file_hex"]==(cfg.sessions_resolved/sid/owners[0]["answer_ref"]["path"]).read_bytes().hex()
     assert ends[0]["reply_id"]==owners[0]["reply_id"] and ends[0]["reply_content"]==owners[0]["content"] and "60" in owners[0]["content"]
+    report_progress=[data for event,data in events if event=='tool_call' and data.get('name')=='export_conversation']
+    assert report_progress and all('arguments' not in data for data in report_progress)
+    report_results=[data['web'] for event,data in events if event=='tool_result' and data.get('name')=='export_conversation']
+    assert report_results and all('data' not in data and 'artifacts' not in data for data in report_results)
     with use_agent_context(loop.context):
         effects=[resolve_operation_effect(session_id=sid,receipt_id=r["id"]) for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="export_conversation"]
         effects=[e for e in effects if e]

@@ -155,6 +155,25 @@ def read_products(state, receipt, *, previous=None, for_display=False):
     return public_product_view(original[0],receipt,claims,gaps) if for_display else (claims,gaps)
 
 
+def _private_execution_claims(claims):
+    """Keep unselected program/compound context out of provisional displays."""
+    from data_agent.session.artifact_paths import is_private_session_original
+    from data_agent.agent.publication.accepted_answers import is_answer_original
+    from data_agent.config import get_config
+    sessions=get_config().sessions_resolved
+    excluded=set()
+    for claim in claims:
+        tool=claim.get('target',{}).get('tool')
+        if tool=='run_python':excluded.add(claim['id'])
+        elif tool in {'read_file','list_files'}:
+            binding=claim['basis_refs'][0]['file_binding']
+            paths=([binding['canonical_path']] if tool=='read_file' else
+                   [entry['canonical_path'] for entry in claim['value']])
+            if any(is_answer_original(Path(path)) or is_private_session_original(Path(path),sessions=sessions) for path in paths):
+                excluded.add(claim['id'])
+    return excluded
+
+
 def public_product_view(context, receipt, claims, gaps):
     """Apply the same original disclosure projection to current result cards."""
     from data_agent.agent.execution_authorization import receipt_output_scope
@@ -162,6 +181,7 @@ def public_product_view(context, receipt, claims, gaps):
     from .presentation_scope import disclosure_exclusions
     scope,grants,authorization=receipt_output_scope(context,receipt)
     excluded=disclosure_exclusions(scope,grants,authorization,catalogue(claims,state=context.analysis_state),claims,[],[])
+    excluded.update(_private_execution_claims(claims))
     if not excluded:
         return claims,gaps
     # The private originals keep all diagnostics. A display cannot reintroduce
@@ -171,27 +191,40 @@ def public_product_view(context, receipt, claims, gaps):
 
 
 def tool_display_projection(context, receipt, public_result):
-    """Keep raw tool bytes private when the same C14 limits disclosure."""
+    """Project actual products; a tool's complete execution context is private."""
     from data_agent.agent.execution_authorization import receipt_output_scope
     from .presentation_scope import disclosure_exclusions
     from .renderer import Renderer
     if receipt['tool_name']=='tool_search':
-        return public_result,False  # The existing metadata-only discovery route needs no C14.
+        # Discovery metadata is owned by Registry. Its actual keyword is not
+        # another public grant for arbitrary text in a proposed tool argument.
+        from data_agent.tools.registry import registry
+        names=[]
+        data=public_result.get('data')
+        for row in data.get('tools',()) if isinstance(data,dict) else ():
+            name=row.get('name') if isinstance(row,dict) else None
+            if isinstance(name,str) and registry.get(name) is not None and name not in names:names.append(name)
+        return {'summary':'匹配工具：'+'、'.join(names) if names else '未找到匹配工具；可调整搜索关键词。'}
     scope,grants,authorization=receipt_output_scope(context,receipt)
+    # No output is selected by a program's pre-publication event. Its complete
+    # original remains available to the existing author/review consumers.
+    if receipt['tool_name']=='run_python':
+        return {'summary':'程序执行返回已保存；正式结果以本轮答复及其证据详情为准。'}
     links=[]
-    if isinstance(public_result.get('summary'),str) and isinstance(public_result.get('data'),dict):
+    if (receipt['tool_name'] in {'read_file','list_files','load_data','reload_data'}
+            and isinstance(public_result.get('summary'),str) and isinstance(public_result.get('data'),dict)):
         from data_agent.tools.file_ops import file_delivery_links
         if structured_result_digest(public_result['data'])==receipt.get('structured_result_sha256'):
             links=file_delivery_links(context,receipt,public_result['data'],scope,grants,authorization)
-    if not scope['output_limits']:
-        return (dict(public_result,summary=public_result['summary']+'\n\n'+'\n\n'.join(links)),True) if links else (public_result,False)
     claims,artifacts,gaps,_,effects,rows,_=collect_products(context.analysis_state,context.session_id,
         receipt_ids={receipt['id']},_with_rows=True)
     excluded=disclosure_exclusions(scope,grants,authorization,rows,claims,artifacts,effects)
-    # Tool transport precedes semantic publication. Open graph text stays in
-    # its original file until the once chart_presentation review accepts it;
-    # this does not remove the mechanically eligible product from model input.
-    excluded.update(artifact['id'] for artifact in artifacts if artifact.get('type')=='chart')
+    excluded.update(_private_execution_claims(claims))
+    # With disclosure limits, open graph text stays in its original file until
+    # the once chart review accepts it. Mechanically eligible model products
+    # and the existing unrestricted exploratory-artifact role are unchanged.
+    if scope['output_limits']:
+        excluded.update(artifact['id'] for artifact in artifacts if artifact.get('type')=='chart')
     excluded.update(effect['id'] for effect in effects if effect.get('action')=='propose_hypotheses')
     selected=[claim for claim in claims if claim['id'] not in excluded]
     renderer=Renderer()
@@ -199,11 +232,24 @@ def tool_display_projection(context, receipt, public_result):
     for kind,products in (('claim',selected),('artifact',artifacts),('effect',effects)):
         for product in products:
             if product['id'] not in excluded:
-                renderer.add_product(kind,product,context=selected,part_id=product['id'],requirement_ids=())
-    # Raw data, previews and diagnostic samples are intentionally not copied
-    # into this public transport projection. Their immutable receipt stays full.
-    body=renderer.body or '工具原件已保存；受限内容未公开。'
-    return {'summary':'\n\n'.join([body,*links])},True
+                if kind=='effect' and product['action'] not in {'record_data_requirement','record_analysis_spec',
+                        'record_evidence_record','start_analysis','continue_analysis','withdraw_current_analysis',
+                        'replace_current_analysis_source','export_conversation'}:
+                    renderer.add('操作返回已保存：'+product['action']+'；正式内容以本轮答复为准。',
+                        part_id=product['id'],kind='effect',ref=product['id'])
+                else:renderer.add_product(kind,product,context=selected,part_id=product['id'],requirement_ids=())
+    if not scope['output_limits']:
+        for effect in effects:
+            if effect['action']=='propose_hypotheses':
+                # The existing unrestricted pending-data contract remains;
+                # this is registration, never a verified semantic relation.
+                renderer.add('未审核候选（仅登记）：'+encode(effect['details']['candidates']),
+                    part_id=effect['id'],kind='effect',ref=effect['id'])
+    # Project actual product values/links rather than echoing the complete
+    # native response, replay program or diagnostics. Originals remain full.
+    body=renderer.body or ('工具原件已保存；受限内容未公开。' if scope['output_limits'] else
+                          '工具原件已保存；公开内容以本轮正式答复为准。')
+    return {'summary':'\n\n'.join([body,*links])}
 
 
 def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None):

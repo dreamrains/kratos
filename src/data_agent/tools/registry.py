@@ -41,9 +41,9 @@ class ArtifactRef:
 class ToolResult:
     """Structured return value for all tools.
 
-    CLI uses ``summary`` for display; Web uses the full structure
-    for rich rendering.  Existing tools that return plain strings
-    are auto-wrapped via ``ToolResult.from_str()``.
+    The provider and receipt retain the complete native structure. Public
+    CLI/Web progress uses the host product projection, not this raw context.
+    Plain string results are wrapped via ``ToolResult.from_str()``.
     """
     summary: str
     data: dict[str, Any] | None = None
@@ -75,12 +75,8 @@ class ToolResult:
 
     @staticmethod
     def from_str(s: str) -> "ToolResult":
-        # Most legacy tools return their analytic payload as JSON text.  Keep
-        # that public summary unchanged for existing LLM/CLI consumers while
-        # preserving the object on the shared ToolResult contract for Web,
-        # receipts and publication.  This avoids asking every legacy tool to
-        # grow a parallel return type and prevents result facts being lost at
-        # the registry boundary.
+        # Preserve native JSON for the provider, original receipt and product
+        # verification. Public progress is projected by its existing owner.
         try:
             parsed = json.loads(s)
         except (TypeError, ValueError, json.JSONDecodeError):

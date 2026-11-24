@@ -945,8 +945,8 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(engi
     authorized,grants,authorization=receipt_output_scope(loop.context,receipt)
     excluded=disclosure_exclusions(authorized,grants,authorization,rows,native_claims,artifacts,effects)
     assert (artifact['id'] not in excluded) is visible
-    public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
-    assert restricted and result.data['artifact_path'] not in public['summary']
+    public=tool_display_projection(loop.context,receipt,result.to_web())
+    assert result.data['artifact_path'] not in public['summary']
     snapshot=component_snapshot(loop).as_dict()
     assert any(artifact['id'] in req.get('disclosure_excluded_refs',()) for req in snapshot['requirements']) is not visible
     if not visible:
@@ -1117,9 +1117,8 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
     scope_original,grants,authorization=receipt_output_scope(loop.context,receipt)
     excluded=disclosure_exclusions(scope_original,grants,authorization,rows,claims,artifacts,effects)
     assert (artifact['id'] not in excluded) is visible
-    public,restricted=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
-    assert restricted is (mode!='unrestricted')
-    if mode!='unrestricted':assert (result['artifact_path'] in public['summary']) is visible
+    public=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
+    assert (result['artifact_path'] in public['summary']) is visible
     loop._auto_save()
     state=(root/'analysis_state.json').read_bytes()
     warm=public_artifacts(loop.session_id,context=loop.context)
@@ -1286,8 +1285,8 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(engine,m
     original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
     excluded=disclosure_exclusions(original_scope,grants,authorization,rows,claims,artifacts,effects)
     assert (artifact['id'] not in excluded) is allow_all
-    public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
-    assert restricted and result.data['artifact_path'] not in public['summary']
+    public=tool_display_projection(loop.context,receipt,result.to_web())
+    assert result.data['artifact_path'] not in public['summary']
     loop._auto_save()
     assert not any(row.get('id')==artifact['id'] for row in public_artifacts(loop.session_id,context=loop.context))
     if allow_all:_publish_scoped_chart_fixture(loop,rid,'Original result values')
@@ -1359,8 +1358,8 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     excluded=disclosure_exclusions(original_scope,grants,authorization,catalogue,claims,artifacts,effects)
     visible=window=='union'
     assert (artifact['id'] not in excluded) is visible
-    public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
-    assert restricted and result.data['artifact_path'] not in public['summary']
+    public=tool_display_projection(loop.context,receipt,result.to_web())
+    assert result.data['artifact_path'] not in public['summary']
     loop._auto_save()
     assert not any(row.get('id')==artifact['id'] for row in public_artifacts(loop.session_id,context=loop.context))
     if visible:_publish_scoped_chart_fixture(loop,rid,'Original observations')
@@ -1605,8 +1604,7 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
     excluded=disclosure_exclusions(permitted,grants,authorization,rows,claims,artifacts,effects)
     visible=(relative=='last_month') if method=='compare_periods' else (relative=='this_month')
     assert all((claim['id'] not in excluded) is visible for claim in claims)
-    public,restricted=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
-    assert restricted
+    public=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
     if not visible:assert public['summary']=='工具原件已保存；受限内容未公开。'
     chart_id=None
     if method=='compare_periods':
@@ -1746,8 +1744,8 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
     effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
     assert effect['action']==method and effect['object']['identity']['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
-    projected,limited=tool_display_projection(loop.context,receipt,result)
-    assert limited==(restriction!='none') and marker not in json.dumps(projected,ensure_ascii=False)
+    projected=tool_display_projection(loop.context,receipt,result)
+    assert marker not in json.dumps(projected,ensure_ascii=False)
     manifest=list_artifacts(loop.session_id);record=next(row for row in manifest if row['path']==result['saved'])
     assert marker in record['description']
     for records in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
@@ -1842,8 +1840,8 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     artifact,=artifacts
     original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
     assert artifact['id'] not in disclosure_exclusions(original_scope,grants,authorization,rows,[],artifacts,effects)
-    projected,limited=tool_display_projection(loop.context,receipt,result.to_web())
-    assert limited and result.data['artifact_path'] not in projected['summary'] and marker not in json.dumps(projected)
+    projected=tool_display_projection(loop.context,receipt,result.to_web())
+    assert result.data['artifact_path'] not in projected['summary'] and marker not in json.dumps(projected)
     loop._auto_save()
     files={suffix:(own/'charts'/Path(result.data['artifact_path']).with_suffix(suffix).name).read_bytes()
         for suffix in ('.html','.json','.png')}
@@ -1989,19 +1987,20 @@ def test_private_compound_file_products_keep_internal_reads_without_publishing_u
     original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
     excluded=disclosure_exclusions(original_scope,grants,authorization,rows,claims,artifacts,effects)
     assert all((claim['id'] in excluded)==restricted for claim in claims)
-    public,limited=tool_display_projection(loop.context,receipt,page)
-    assert limited==restricted
+    assert public_product_view(loop.context,receipt,claims,[])[0]==[]
+    public=tool_display_projection(loop.context,receipt,page)
     if restricted:
         assert public['summary']=='工具原件已保存；受限内容未公开。'
         assert all(marker not in json.dumps(public) for marker in ('Alice','Bob','Carol'))
-        assert public_product_view(loop.context,receipt,claims,[])[0]==[]
-    elif method=='read_file':assert 'Alice' in json.dumps(public)
+    else:
+        assert all(marker not in json.dumps(public) for marker in ('Alice','Bob','Carol'))
+        assert '公开内容以本轮正式答复为准' in public['summary']
     # An independent, exactly selected file is not a private compound product.
     legal,source=native_tool_receipt(loop,route,'read_file',{'path':str(independent),'max_chars':2000})
     assert legal and source['content']=='amount\n10\n20\n'
     source_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==legal)
-    projected,limited=tool_display_projection(loop.context,source_receipt,source)
-    assert limited==restricted and ('10' in json.dumps(projected) and '20' in json.dumps(projected))
+    projected=tool_display_projection(loop.context,source_receipt,source)
+    assert ('10' in json.dumps(projected) and '20' in json.dumps(projected))
     assert private_path.read_bytes()==raw and len(author.requests)==1
 
 
@@ -2155,7 +2154,7 @@ def test_candidate_registration_and_rejected_words_do_not_bypass_once_review_dis
     original_path=Path(reference['artifact_path']);original_raw=original_path.read_bytes()
     assert marker in original_raw.decode('utf-8')
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
-    display,_=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result),'data':result})
+    display=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result),'data':result})
     assert (marker in json.dumps(display))== (not restricted)
     loop._auto_save()
     def current_views():
