@@ -303,6 +303,10 @@ def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export
     req=answer["source_snapshot"]["requirements"][0];assert published_refs(answer,'effect') and not req["claim_ids"]
     effect=next(e for e in answer["source_snapshot"]["effects"] if e["id"]==published_refs(answer,'effect')[0])
     audit=effect["details"]["conversion_audit"][0]
+    from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+    actual=accepted_product_detail_paths(answer,'effect',effect['id'])
+    assert ['details','conversion_audit',0,'converted_values'] in actual
+    assert ['details','conversion_audit',0] not in actual and ['details','conversion_audit',0,'reason'] not in actual
     assert audit["converted_values"]==(1 if partial else 2) and audit["conversion_failures"]==(1 if partial else 0)
     assert audit["original_missing"]==0 and audit["new_missing"]==(1 if kind in {"numeric","datetime"} else 0)
     assert ("操作部分完成" if partial else "操作完成") in answer["body"] and "value" in answer["body"]
@@ -399,6 +403,11 @@ def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_ex
         claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
         table=next(c for c in claims if c["basis_refs"][0]["result_path"]==["measurement_records"])
         assert [r["amount"] for r in table["value"]]==[1.,None,None,0.] and "未知" in answer["body"]
+    if effect['id'] in published_refs(answer,'effect'):
+        from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+        actual=accepted_product_detail_paths(answer,'effect',effect['id'])
+        assert ['details','resample_audit','method','frequency'] in actual and ['details','output_rows'] in actual
+        assert ['details','resample_audit'] not in actual
     from data_agent.agent.context import use_agent_context
     with use_agent_context(manager.get(sid).context):
         child=manager.get(sid).context.workspace.get(effect["object"]["name"])

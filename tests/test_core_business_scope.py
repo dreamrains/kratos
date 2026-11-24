@@ -2365,6 +2365,14 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
     answer=read_answer(loop.session_id,reference)
     assert next(row for row in answer['source_snapshot']['effects'] if row['id']==effect['id'])['details']['missing_handling']['remaining']==1
+    from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+    actual=accepted_product_detail_paths(answer,'effect',effect['id'])
+    assert ['details','row_audit','original_rows'] in actual and ['details','row_audit'] not in actual
+    assert not any(path[-1] in {'reason','reason_state','totals'} for path in actual)
+    assert (['details','missing_handling','columns',0,'filled'] in actual)==(case!='field_limited')
+    for path in actual:
+        value=effect
+        for key in path:value=value[key]
     assert answer['review_context']['current_disclosure']==loop._publication_runtime.review_context['current_disclosure']
     public,_=build_view(answer,'turn');assert (marker in encode(public))==(case=='accept_default')
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public

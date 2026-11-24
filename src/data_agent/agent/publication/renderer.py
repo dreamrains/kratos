@@ -1055,26 +1055,31 @@ def _effect_method_details(effect):
     details, pieces, withheld = effect['details'], [], False
     def table(path, pairs):
         return _table([_heading([*path,'label'],'项目'),_heading([*path,'value'],'实际值')],pairs)
+    def item(path, value):
+        nonlocal withheld
+        if allowed(path):return _displayed_detail(path,value)
+        withheld=True
+        return _present(['details','withheld_member'],'该详情未获本轮披露资格','status_text')
     def reason(path, value):
         return _cell(_present(path,value,'limitation',open_default=True,
             fallback='原因文字未核；实际数量与状态保留。')) if value else ''
     if effect['action']=='clean_data':
         args=effect['arguments'];handling=details['missing_handling']
-        pieces.append(table(['arguments'],[['missing_strategy',args['missing_strategy']],
-            ['deduplicate',args['deduplicate']],['outlier_strategy',args['outlier_strategy']]]))
+        pieces.append(table(['arguments'],[[key,item(['arguments',key],args[key])]
+            for key in ('missing_strategy','deduplicate','outlier_strategy') if allowed(['arguments',key])]))
         path=['details','row_audit']
-        if allowed(path):
-            labels={'original_rows':'原始行数','rows_after_deduplicate':'去重后行数',
-                'duplicate_rows_removed':'去重删行','rows_after_missing_strategy':'缺失处理后行数',
-                'missing_rows_removed':'缺失删行','outlier_rows_removed':'异常处理删行',
-                'final_rows':'最终行数','rows_removed':'总删行'}
-            pieces.append(table(path,[[label,details['row_audit'][key]] for key,label in labels.items()]))
-        else:withheld=True
+        labels={'original_rows':'原始行数','rows_after_deduplicate':'去重后行数',
+            'duplicate_rows_removed':'去重删行','rows_after_missing_strategy':'缺失处理后行数',
+            'missing_rows_removed':'缺失删行','outlier_rows_removed':'异常处理删行',
+            'final_rows':'最终行数','rows_removed':'总删行'}
+        values=[[label,item([*path,key],details['row_audit'][key])] for key,label in labels.items() if allowed([*path,key])]
+        if values:pieces.append(table(path,values))
+        if len(values)!=len(labels):withheld=True
         shown=[]
         for index,row in enumerate(handling['columns']):
             path=['details','missing_handling','columns',index]
-            if not allowed(path):withheld=True;continue
-            shown.append([row[key] for key in ('column','missing_before','filled','missing_after_strategy','missing_after')])
+            if not allowed([*path,'column']):withheld=True;continue
+            shown.append([item([*path,key],row[key]) for key in ('column','missing_before','filled','missing_after_strategy','missing_after')])
             state=row['reason_state']
             fixed={'retained_missing':'按明确选择保留缺失。',
                 'unsupported_original_dtype':'所选均值／中位数填充不适用于该原列类型。',
@@ -1088,39 +1093,43 @@ def _effect_method_details(effect):
             pieces.append(_table([_heading([*base,key],label) for key,label in
                 [('column','字段'),('missing_before','处理前缺失单元格'),('filled','填充单元格'),
                  ('missing_after_strategy','缺失处理后缺失单元格'),('missing_after','最终缺失单元格')]],shown))
-        path=['details','missing_handling','totals']
-        if allowed(path):pieces.append(table(path,[['填充单元格合计',handling['filled']],['最终缺失单元格合计',handling['remaining']]]))
-        else:withheld=True
+        path=['details','missing_handling']
+        values=[[label,item([*path,key],handling[key])] for key,label in [('filled','填充单元格合计'),('remaining','最终缺失单元格合计')] if allowed([*path,key])]
+        if values:pieces.append(table(path,values))
+        if len(values)!=2:withheld=True
     elif effect['action']=='apply_type_conversion':
         for index,row in enumerate(details['conversion_audit']):
             path=['details','conversion_audit',index]
-            if not allowed(path):withheld=True;continue
+            if not allowed([*path,'column']):withheld=True;continue
             fields=['column','from_dtype','to','new_dtype','source_non_null','converted_values',
                 'conversion_failures','conversion_failure_rate','original_missing','remaining_missing','new_missing']
-            pieces.append(table(path,[[key,row[key]] for key in fields]))
+            pieces.append(table(path,[[key,item([*path,key],row[key])] for key in fields if allowed([*path,key])]))
+            if any(not allowed([*path,key]) for key in fields):withheld=True
             if details['conversion_errors'][index]:pieces.append(reason([*path,'reason'],row['reason']))
             elif row['conversion_failures']:
                 pieces.append(_cell(_present([*path,'reason'],'部分非缺失值未转换，原处理方式保持；实际失败数见表。','limitation')))
         for index,row in enumerate(details.get('skipped', ())):
             path=['details','skipped',index]
-            if not allowed(path):withheld=True;continue
-            pieces.append(_cell(row['column'])+'：'+_cell(_present([*path,'reason'],
+            if not allowed([*path,'column']):withheld=True;continue
+            pieces.append(_cell(item([*path,'column'],row['column']))+'：'+_cell(_present([*path,'reason'],
                 '本次记录为未应用转换；具体原因文字未核。','status_text')))
     else:
         path=['details','resample_audit']
-        if allowed(path):
-            labels={'source_rows':'输入行数','effective_rows':'有效日期输入行数','excluded_rows':'排除输入行数',
-                    'missing_date_rows':'日期缺失行数','invalid_date_rows':'无效日期行数'}
-            pieces.append(table(path,[[label,details['resample_audit'][key]] for key,label in labels.items()]))
-            method=details['resample_audit']['method']
-            pieces.append(table([*path,'method'],[['日期字段',method['date_column']],['实际频率',method['frequency']]]))
-        else:withheld=True
+        labels={'source_rows':'输入行数','effective_rows':'有效日期输入行数','excluded_rows':'排除输入行数',
+                'missing_date_rows':'日期缺失行数','invalid_date_rows':'无效日期行数'}
+        values=[[label,item([*path,key],details['resample_audit'][key])] for key,label in labels.items() if allowed([*path,key])]
+        if values:pieces.append(table(path,values))
+        if len(values)!=len(labels):withheld=True
+        method=details['resample_audit']['method']
+        values=[[label,item([*path,'method',key],method[key])] for key,label in [('date_column','日期字段'),('frequency','实际频率')] if allowed([*path,'method',key])]
+        if values:pieces.append(table([*path,'method'],values))
+        if len(values)!=2:withheld=True
         path=['details','output_rows']
-        if allowed(path):pieces.append(table(path,[['输出桶／行数',details['output_rows']]]))
+        if allowed(path):pieces.append(table(path,[['输出桶／行数',item(path,details['output_rows'])]]))
         else:withheld=True
         for column,method in details['resample_audit']['method']['aggregation'].items():
             path=['details','resample_audit','method','aggregation',column]
-            if allowed(path):pieces.append(table(path,[[column,method]]))
+            if allowed(path):pieces.append(table(path,[[column,item(path,method)]]))
             else:withheld=True
     if withheld:pieces.append(_cell(_present(['details'],'部分方法详情未获本轮披露资格，原完整证据保留。','limitation')))
     return '\n\n'.join(pieces)
@@ -1707,7 +1716,8 @@ class Renderer:
             self.add_claim(product, context=context, part_id=part_id, ref=ref, requirement_ids=requirement_ids)
         else:
             with _presenting({'kind':kind,'ref':ref}, labels=self._labels,
-                    detail_paths=self._product_detail_paths.get(ref, []) if self._product_detail_paths is not None else None):
+                    detail_paths=self._product_detail_paths.get(ref, []) if self._product_detail_paths is not None else None,
+                    shown_details=self._rendered_details.setdefault(ref,[]) if kind=='effect' else None):
                 value = artifact_text(product) if kind == 'artifact' else effect_text(product)
             self.add(value, part_id=part_id, kind=kind, ref=ref, requirement_ids=requirement_ids)
 

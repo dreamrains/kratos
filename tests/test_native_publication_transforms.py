@@ -193,6 +193,12 @@ def test_cleaning_dedup_then_fill_counts_and_outlier_drop_are_distinct(engine):
     for label,value in [('原始行数',9),('去重后行数',6),('去重删行',3),
         ('缺失处理后行数',6),('缺失删行',0),('异常处理删行',1),('最终行数',5),('总删行',4)]:
         assert has_record(body,{'项目':label,'实际值':value})
+    paths=next(row['product_detail_paths'] for row in loop._accepted_answer['render_trace'] if row['kind']=='effect' and row['ref']==effect['id'])
+    assert ['details','row_audit','original_rows'] in paths and ['details','missing_handling','filled'] in paths
+    assert ['details','missing_handling','totals'] not in paths
+    for path in paths:
+        value=effect
+        for key in path:value=value[key]
 
 
 @pytest.mark.parametrize("strategy",["mark","cap","drop"])

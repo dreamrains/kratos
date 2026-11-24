@@ -390,23 +390,29 @@ def product_detail_paths(output_scope, claims, effects):
         details = effect.get('details', {})
         members = []
         if effect['action']=='clean_data':
-            members.append((['details','row_audit'], []))
+            members.append(([['details','row_audit',key] for key in details['row_audit']], []))
             rows = details['missing_handling']['columns']
-            members.extend((['details','missing_handling','columns',i],[row['column']]) for i,row in enumerate(rows))
-            members.append((['details','missing_handling','totals'],[row['column'] for row in rows]))
+            members.extend(([['details','missing_handling','columns',i,key] for key in
+                ('column','missing_before','filled','missing_after_strategy','missing_after')],[row['column']]) for i,row in enumerate(rows))
+            members.append(([['details','missing_handling',key] for key in ('filled','remaining')],[row['column'] for row in rows]))
         elif effect['action']=='apply_type_conversion':
-            for key in ('conversion_audit','skipped'):
-                members.extend((['details',key,i],[row['column']]) for i,row in enumerate(details.get(key, ()))
-                    if isinstance(row,dict) and isinstance(row.get('column'),str))
+            members.extend(([['details','conversion_audit',i,key] for key in
+                ('column','from_dtype','to','new_dtype','source_non_null','converted_values','conversion_failures',
+                 'conversion_failure_rate','original_missing','remaining_missing','new_missing')],[row['column']])
+                for i,row in enumerate(details['conversion_audit']))
+            members.extend(([['details','skipped',i,'column']],[row['column']]) for i,row in enumerate(details.get('skipped',())))
         elif effect['action']=='transform_data' and effect['arguments']['operation']=='resample':
             from data_agent.tools.data_transform import _transform_parameters
             parameters = _transform_parameters(effect['arguments'])
-            members.append((['details','resample_audit'],[parameters['date_col']]))
-            members.append((['details','output_rows'],[]))
-            members.extend((['details','resample_audit','method','aggregation',column],[column])
+            members.append(([['details','resample_audit',key] for key in
+                ('source_rows','effective_rows','excluded_rows','missing_date_rows','invalid_date_rows')]
+                +[['details','resample_audit','method',key] for key in ('date_column','frequency')],[parameters['date_col']]))
+            members.append(([['details','output_rows']],[]))
+            members.extend(([['details','resample_audit','method','aggregation',column]],[column])
                 for column in details['resample_audit']['method']['aggregation'])
-        allowed = []
-        for path, fields in members:
+        allowed = ([['arguments',key] for key in ('missing_strategy','deduplicate','outlier_strategy')]
+            if effect['action']=='clean_data' else [])
+        for paths, fields in members:
             if output_scope is not None:
                 # Only input identities own the displayed audit; the new child
                 # identity is not an extra source grant or a new result value.
@@ -418,7 +424,7 @@ def product_detail_paths(output_scope, claims, effects):
                        'effect_ids':[effect['id']],'data_identities':parents,'metrics':fields,'parameters':{}}
                 if disclosure_exclusions(*output_scope,[row],[],[],[view],row_checks=row_checks):
                     continue
-            allowed.append(path)
+            allowed.extend(paths)
         if effect['action']!='synthesize_time_series':result[effect['id']] = allowed
     for claim in claims:
         forecast=claim.get('target',{}).get('forecast_method')

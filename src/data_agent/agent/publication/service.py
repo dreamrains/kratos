@@ -1057,10 +1057,8 @@ class PublicationService:
                     and trace['kind'] in {'claim','effect'} and self.product_detail_paths is not None
                     and not trace.get('inline')
                     and trace.get('ref') in self.product_detail_paths):
-                claim=claims.get(trace['ref']) if trace['kind']=='claim' else None
-                trace['product_detail_paths']=(renderer.displayed_detail_paths(claim)
-                    if claim is not None
-                    else deepcopy(self.product_detail_paths[trace['ref']]))
+                product=claims[trace['ref']] if trace['kind']=='claim' else effects[trace['ref']]
+                trace['product_detail_paths']=renderer.displayed_detail_paths(product)
             if trace.get('purpose') != 'product_presentation' or trace['disposition'] != 'accepted':
                 continue
             owner = trace['presentation_position']['owner']
