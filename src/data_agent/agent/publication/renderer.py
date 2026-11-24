@@ -714,12 +714,53 @@ def _synthesis_reference_context(claim, member):
     return '\n\n'.join(pieces)
 
 
+def _curve_reference_context(claim, member):
+    path=member['path'];method=claim['target']['curve_observation'];config=method['configuration']
+    if (len(path)!=2 or type(path[0]) is not int or not 0<=path[0]<len(claim['value'])
+            or (member['kind'],path[1]) not in {('quantity','y'),('coordinate','x')}):return ''
+    index=path[0];point=claim['value'][index];base=['value',index]
+    rows=[];withheld=False;config_base=['target','curve_observation']
+    for key,label in [('method','实际曲线方法'),('status','实际方法状态')]:
+        if _detail_allowed([*config_base,key]):rows.append([_present([*config_base,key],label,'heading'),_displayed_detail([*config_base,key],method[key])])
+        else:withheld=True
+    for key,label in [('mode','实际输入布局'),('zero_values','实际零值口径'),('value_scale','呈现尺度声明')]:
+        path=[*config_base,'configuration',key]
+        if _detail_allowed(path):rows.append([_present(path,label,'heading'),_displayed_detail(path,config[key])])
+        else:withheld=True
+    keys=[('x','该点实际x坐标')]
+    if member['kind']=='quantity':
+        keys += [('column','该点实际序列字段'),('n_observed','该点实际纳入观测数'),('n_excluded_zeros','该点排除零值数'),
+            ('n_excluded_immature','该点未成熟排除数'),('n_excluded_invalid','该点无效值排除数'),('weight_sum','该点实际权重合计')]
+    for key,label in keys:
+        if key not in point or point[key] is None:continue
+        path=[*base,key]
+        if _detail_allowed(path):rows.append([_present(path,label,'heading'),_displayed_detail(path,point[key])])
+        else:withheld=True
+    for key,label in [('weight_col','实际权重字段'),('mature_through_col','实际成熟度字段')]:
+        if not config[key]:continue
+        path=[*config_base,'configuration',key]
+        if _detail_allowed(path):rows.append([_present(path,label,'heading'),_displayed_detail(path,config[key])])
+        else:withheld=True
+    pieces=[_cell(_present([*base,'method_heading'],'所引曲线点的方法与范围','heading'))]
+    if rows:pieces.append(_table([_heading([*base,'method_label'],'方法项目'),_heading([*base,'method_value'],'实际值')],rows))
+    for index,note in enumerate(claim['limitations']):
+        if index!=method['range_limitation_index']:pieces.append(_cell(_present(['limitations',index],note,'limitation')))
+    pieces.append(_cell(_present([*base,'sample_role'],
+        '单点纳入数与各排除数属于该点的原观测选择，不是整条曲线的坐标点数；x不是日历窗或采集截止。未提供单点日历覆盖的原方法依据时保持未知。','limitation')))
+    if withheld:pieces.append(_cell(_present([*base,'method_withheld'],
+        '部分所引点的坐标、样本或权重／成熟详情未获本轮披露资格；原方法保留，必要详情尚未完整交付。','limitation')))
+    if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
+    return '\n\n'.join(pieces)
+
+
 def reference_context_text(claim, members):
     """Necessary method context for these exact operands, never a parent table."""
     target=claim.get('target',{})
     basis=claim.get('basis_refs') or [{}]
     if target.get('tool')=='synthesize_time_series' and basis[0].get('result_path')==['aligned_data'] and target.get('synthesis_method'):
         return '\n\n'.join(text for member in members if (text:=_synthesis_reference_context(claim,member)))
+    if target.get('tool')=='curve_fitting' and basis[0].get('result_path')==['points'] and target.get('curve_observation'):
+        return '\n\n'.join(text for member in members if (text:=_curve_reference_context(claim,member)))
     if (target.get('tool')!='forecast' or basis[0].get('result_path')!=['forecast']
             or not target.get('forecast_method')):return ''
     indices=sorted({row['path'][0] for row in members if row['kind']=='quantity'
@@ -1460,7 +1501,8 @@ class Renderer:
         self._pending_claims.append((claim, context, part_id, ref, list(requirement_ids)))
 
     def add_reference_context(self, claim, members, *, source_part_id, requirement_ids):
-        if claim.get('target',{}).get('tool')=='synthesize_time_series' and len(members)>1:
+        tool=claim.get('target',{}).get('tool')
+        if tool in {'synthesize_time_series','curve_fitting'} and len(members)>1:
             for member in members:
                 self.add_reference_context(claim,[member],source_part_id=source_part_id,requirement_ids=requirement_ids)
             return
@@ -1471,7 +1513,7 @@ class Renderer:
             value=reference_context_text(claim,members)
         if not value:return
         suffix=(':'+str(members[0]['path'][0])+':'+members[0]['path'][1]
-            if claim.get('target',{}).get('tool')=='synthesize_time_series' else '')
+            if tool in {'synthesize_time_series','curve_fitting'} else '')
         self.add(value,part_id=source_part_id+':method:'+claim['id']+suffix,kind='limitation',ref=claim['id'],requirement_ids=requirement_ids)
         self.trace[-1].update(scope_claims=[claim['id']],product_detail_paths=shown,
             scope_bindings=[dict(deepcopy(member),part_id=source_part_id) for member in members])

@@ -104,8 +104,15 @@ def curve_output_fields(result, arguments, path):
     series=bool(arguments.get('series_columns'))
     values=(list(dict.fromkeys(p['column'] for p in result['points'])) if series else [arguments['y_col']])
     coordinates=values if series else [arguments['x_col']]
-    if len(path)==3 and path[0]=='points' and path[-1]=='y':
-        return [result['points'][path[1]]['column']] if series else [arguments['y_col']]
+    if len(path)==3 and path[0]=='points':
+        point=result['points'][path[1]]
+        value=[point['column']] if series else [arguments['y_col']]
+        member=path[-1]
+        if member in {'y','ordinary_mean','n_observed','n_excluded_zeros','n_excluded_invalid','column'}:return value
+        if member=='x':return value if series else [arguments['x_col']]
+        if member=='weight_sum':return [arguments['weight_col']] if arguments.get('weight_col') else []
+        if member=='n_excluded_immature':return [arguments['mature_through_col']] if arguments.get('mature_through_col') else []
+        return None
     if path==['sensitivity','max_absolute_difference']:
         return values
     fields=list(dict.fromkeys([*values,*coordinates]))

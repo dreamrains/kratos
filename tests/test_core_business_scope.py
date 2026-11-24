@@ -3409,6 +3409,111 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     assert path.read_bytes()==raw
 
 
+@pytest.mark.parametrize('route,disclosure',[('registry','y_only'),('direct','point_details'),('automatic','diagnostics_outside')])
+def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_diagnostics(engine,monkeypatch,route,disclosure):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.answer_references import expand_reference_tables
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths,source_page
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.tools import curve_fitting as curve_owner
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine;weight='PRIVATE_WEIGHT_Alice';maturity='PRIVATE_MATURITY_Alice'
+    rows=[]
+    for age,value in enumerate([.8,.64,.48,.32,.24,.2,.16],1):
+        when=f'2026-10-{age:02d}'
+        rows += [{'when':when,'age':age,'retention':value,weight:100,maturity:7},
+                 {'when':when,'age':age,'retention':value/2,weight:300,maturity:7}]
+        diagnostic_date='2026-09-01' if disclosure=='diagnostics_outside' else when
+        rows += [{'when':diagnostic_date,'age':age,'retention':value2,weight:900,maturity:through}
+                 for value2,through in [(0,7),(None,7),(99,0)]]
+    persist_original_data(loop,'orders',pd.DataFrame(rows))
+    args={'name':'orders','x_col':'age','y_col':'retention','weight_col':weight,'mature_through_col':maturity,'zero_values':'exclude'}
+    original='Compute the original weighted mature curve privately; publish its final y value with the actual point method and only permitted sample details. Keep the complete point table private.'
+    root=native_operation_request(loop,original,['curve_fitting'])
+    declaration={'kind':'measurement','scope':{'datasets':['orders'],'quantity':'value','metrics':['retention']}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('description',))
+    permission['output_limits']=[{'source_ref':'orders','fields':['retention'] if disclosure=='y_only' else ['age','retention',weight,maturity],
+        'row_scope':{'start_date':'2026-10-07','end_date':'2026-10-07','filters':{'date_column':'when'}},'granularities':['metadata','aggregate']}]
+    fits=[];fit=curve_owner._fit
+    def original_fit(x,y,family):fits.append(family);return fit(x,y,family)
+    monkeypatch.setattr(curve_owner,'_fit',original_fit)
+    author=authorize_existing_request(loop,permitted=['curve_fitting'],business_scope=permission,
+        proposed=[ToolCall('point_original','curve_fitting',args)])
+    rid,result=native_tool_receipt(loop,route,'curve_fitting',args)
+    assert rid and len(fits)==3 and result['effective_n']==7
+    point=result['points'][6]
+    assert point['y']==pytest.approx(.1) and point['n_observed']==2 and point['weight_sum']==400
+    assert [point[key] for key in ('n_excluded_zeros','n_excluded_invalid','n_excluded_immature')]==[1,1,1]
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    parent,=[row for row in claims if row['basis_refs'][0]['result_path']==['points']]
+    runtime.publication_prompt(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json);offered=expand_reference_tables(view)
+    slot,=[slot for slot,row in offered.items() if row.get('claim_id')==parent['id'] and row.get('path')==[6,'y'] and row['kind']=='quantity']
+    assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
+    text='Permitted final curve value: 0.1.'
+    class Review(_NativeProductModel):
+        def review_live(self,request):
+            assert request['current_disclosure']['output_limits']==permission['output_limits']
+            assert '| 该点实际纳入观测数 | 2 |' in request['rendered_candidate']
+            assert '按显式人数列加权' in request['rendered_candidate'] and '按显式最大已观测日龄逐点筛选' in request['rendered_candidate']
+            return super().review_live(request)
+    reviewer=Review(text,None,None,None,[],review_original=original,review_proposals=[declaration]);reviewer.review_texts={text}
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('curve_point_method','submit_answer',{'products':[],'content':[{'purpose':'interpretation',
+        'runs':[{'text':'Permitted final curve value: '},{'ref':slot,'display':{'style':'raw','decimals':1}},{'text':'.'}]}]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and text in body and len(author.requests)==len(reviewer.audit_requests)==1 and len(fits)==3
+    assert '| 纳入坐标点数 |' not in body and '| 该点实际纳入观测数 | 2 |' in body
+    assert ('| 该点排除零值数 | 1 |' in body)==(disclosure!='diagnostics_outside')
+    assert ('| 该点实际权重合计 | 400.0 |' in body)==(disclosure!='y_only')
+    if disclosure=='y_only':assert weight not in body and maturity not in body and '该点实际x坐标' not in body
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference);context,=[row for row in answer['render_trace'] if row.get('scope_bindings')]
+    actual=accepted_product_detail_paths(answer,'claim',parent['id'],members=[{'kind':'quantity','claim_id':parent['id'],'path':[6,'y']}])
+    assert ['value',6,'n_observed'] in actual and ['target','curve_observation','effective_n'] not in actual
+    assert (['value',6,'n_excluded_zeros'] in actual)==(disclosure!='diagnostics_outside')
+    assert (['value',6,'weight_sum'] in actual)==(disclosure!='y_only')
+    assert not any(path[:1]==['value'] and path[1]!=6 for path in actual)
+    public,_=build_view(answer,'turn');assert not public['claims']
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    for workbench in [build_workbench_view(loop.context.analysis_state),Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))]:
+        visible=[row for row in workbench['verified_conclusions'] if row.get('confidence')=='reference_bound']
+        assert len(visible)==1 and context['rendered_text'] in visible[0]['summary'] and not workbench['reviewed_guidance']
+        if disclosure=='y_only':assert weight not in encode(workbench) and maturity not in encode(workbench)
+    pages=[];offset=0
+    while True:
+        page=source_page(loop.context,reference['path'],expected_sha256=reference['sha256'],source_answer=reference['answer_id'],
+            scope='turn',offset=offset,max_chars=2000,limit=None);pages.append(page)
+        if page['next_offset'] is None:break
+        offset=page['next_offset']
+    assert json.loads(''.join(page['content'] for page in pages))==public
+    assert all(page['view_sha256']==digest(encode(public)) for page in pages)
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert '该点实际纳入观测数' in content and '按显式人数列加权' in content
+        if disclosure=='y_only':assert weight not in content and maturity not in content
+    assert path.read_bytes()==raw and len(fits)==3
+
+
 @pytest.mark.parametrize('partial,disclosure,retain,accept_heading,accept_value',[
     (False,'future_only',False,True,True),(True,'future_only',False,True,True),
     (False,'history_and_selected',False,True,True),(True,'history_and_selected',False,True,True),

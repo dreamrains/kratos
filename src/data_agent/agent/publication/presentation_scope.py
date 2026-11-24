@@ -500,6 +500,15 @@ def product_detail_paths(output_scope, claims, effects):
             for key in ('x_col','y_col','weight_col','mature_through_col','series_columns'):
                 value=config[key]
                 if value:members.append(([*base,'configuration',key],value if isinstance(value,list) else [value],'metadata',['parameters']))
+            if claim['basis_refs'][0]['result_path']==['points']:
+                from data_agent.tools.curve_fitting import curve_output_fields
+                for index,point in enumerate(claim['value']):
+                    for key in ('x','column','n_observed','n_excluded_zeros','n_excluded_immature','n_excluded_invalid','weight_sum'):
+                        if key not in point or point[key] is None:continue
+                        source_path=['points',index,key]
+                        fields=curve_output_fields({'points':claim['value']},claim['target']['parameters'],source_path)
+                        members.append((['value',index,key],fields,'metadata' if key=='column' else 'aggregate',
+                            ['parameters'] if key=='column' else source_path))
             for path,fields,grain,source_path in members:
                 if output_scope is not None:
                     view=dict(claim,target=dict(claim['target'],output_scope={
@@ -562,7 +571,8 @@ def _curve_product_rows_within(context,product,target,row,identities,scope,check
     wanted=encode(path)
     if wanted not in known:
         paths=[['points'],['fits'],['scenarios'],['sensitivity'],['effective_n'],['observed_x_range'],['parameters'],['chart_data']]
-        paths += [['points',index,'y'] for index in range(count)]
+        paths += [['points',index,key] for index in range(count)
+            for key in ('x','y','n_observed','n_excluded_zeros','n_excluded_immature','n_excluded_invalid','weight_sum')]
         if path not in paths:paths.append(path)
         values=context.workspace._publication_curve_records_within(args,identity,scope,paths)
         known.update((encode(path),value) for path,value in zip(paths,values))
