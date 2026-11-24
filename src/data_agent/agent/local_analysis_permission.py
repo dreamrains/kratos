@@ -213,16 +213,12 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, record, grant
                 _,proof=verified_filter_scope(loop.context,source,[root['id']],request_requirement_id=root['id'])
                 if proof and proof['source_dataset']==grant['source_ref']:
                     rows.append(proof['parameters'])
-            if not rows and (date_column:=grant['row_scope'].get('filters',{}).get('date_column')):
-                import pandas as pd
+            if not rows and grant['row_scope'].get('filters',{}).get('date_column'):
+                from data_agent.agent.publication.source_scope import frame_row_scope_contains
                 frame=loop.context.workspace.get(source)
-                if frame is not None and date_column in frame:
-                    actual_rows=frame.head(actual.get('n',5)) if name=='preview_data' else frame
-                    if actual_rows.empty:continue
-                    dates=pd.to_datetime(actual_rows[date_column],errors='coerce')
-                    if dates.notna().all():
-                        rows=[{'start_date':value.isoformat(),'end_date':value.isoformat(),
-                            'filters':{'date_column':date_column}} for value in dates.drop_duplicates()]
+                actual_rows=frame.head(actual.get('n',5)) if frame is not None and name=='preview_data' else frame
+                if frame_row_scope_contains(actual_rows,grant['row_scope'],reference_date=reference_date):continue
+                deny_action()
             if not rows or not all(row_scope_contains(grant['row_scope'],row,reference_date=reference_date) for row in rows):deny_action()
 
 

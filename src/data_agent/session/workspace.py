@@ -762,6 +762,16 @@ def _create_workspace_registry(
             # It exposes neither values nor execution permission to model tools.
             frame = storage.get(args[0])
             return None if frame is None else {str(c):str(frame[c].dtype) for c in frame.columns}
+        if operation in {'publication_export_scope','publication_records_within'}:
+            name,identity=args[:2]
+            if not identity or storage.get_data_identity(name)!=identity:return None
+            frame=storage.get(name)
+            if frame is None or storage._frame_fingerprint(frame)!=identity.get('fingerprint'):return None
+            if operation=='publication_export_scope':
+                from data_agent.tools.data_io import export_output_scope
+                return export_output_scope(frame)
+            from data_agent.agent.publication.source_scope import frame_row_scope_contains
+            return frame_row_scope_contains(frame,args[2])
         if operation == "publication_catalog_result":
             # Replay the captured visibility policy; no model raw-read grant.
             binding=args[0]
@@ -1317,6 +1327,14 @@ class WorkspaceProxy:
     def _publication_conversion_audit(self, source, target, requests):
         """Host-only type effects; no frames or raw values leave storage."""
         return self.__operate("publication_conversion_audit", source, target, requests)
+
+    def _publication_export_scope(self,name,identity):
+        """Host metadata for the complete original export; grants no raw reads."""
+        return self.__operate('publication_export_scope',name,identity)
+
+    def _publication_records_within(self,name,identity,row_scope):
+        """Check a complete table's actual dated rows without returning values."""
+        return self.__operate('publication_records_within',name,identity,row_scope)
 
     def _publication_catalog_result(self, binding=None):
         """Host metadata proof for exactly the existing receipt-bound objects."""

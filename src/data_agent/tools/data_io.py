@@ -12,7 +12,7 @@ import pandas as pd
 from data_agent.config import get_config
 from data_agent.session.workspace import workspace, validate_dataset_alias
 from data_agent.tools._utils import validate_path_in_allowed, validate_sql_query, sanitize_filename
-from data_agent.tools.registry import registry
+from data_agent.tools.registry import registry, field_uses
 from data_agent.file_formats import DATA_EXTENSION_TO_FORMAT
 from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
 
@@ -954,10 +954,22 @@ def _serialize_json_export(df: pd.DataFrame) -> str:
     return json.dumps(records, ensure_ascii=False, indent=2, allow_nan=False)
 
 
+def export_input_fields(context,arguments):
+    """Every field is copied by this producer; none is an implicit empty read."""
+    name=arguments['name'];schema=context.workspace._native_input_schema(name)
+    return None if schema is None else {name:field_uses(copy=schema)}
+
+
+def export_output_scope(frame):
+    """The actual complete table serialized by export_data, without a projection."""
+    return {'granularity':'records','fields':[str(column) for column in frame.columns],'row_scope':None}
+
+
 @registry.register(
     name="export_data",
+    input_fields=export_input_fields,
     declare=lambda ctx,args:[{"kind":"artifact","scope":{"datasets":[args["name"]]}}] if args.get("name") else [],
-    description="导出csv/excel/json。JSON保留有限数值及ISO时间精度/时区，缺失为null，无法无损表达的值拒绝；Excel文本不作公式，无法无损保存的数值和时间转文本、时长用ISO文本并逐列披露；未定义类型拒绝。",
+    description="导出csv/excel/json；返回实际完整字段／记录粒度元信息和不可变下载副本SHA，披露限制不裁剪计算或导出原表。JSON保留有限数值及ISO时间精度/时区，缺失为null，无法无损表达的值拒绝；Excel文本不作公式，无法无损保存的数值和时间转文本、时长用ISO文本并逐列披露；未定义类型拒绝。",
     schema_overrides={"fmt": {"enum": ["csv", "excel", "json"]}},
 )
 def export_data(name: str, path: str, fmt: str = "csv") -> str:
@@ -1011,6 +1023,7 @@ def export_data(name: str, path: str, fmt: str = "csv") -> str:
             write_bytes_atomic(out_path, payload)
             result = {"dataset": name, "format": fmt, "destination": str(out_path),
                       "shape": {"rows": int(df.shape[0]), "columns": int(df.shape[1])},
+                      "output_scope": export_output_scope(df),
                       "message": f"数据集 '{name}' 已导出。"}
             description = name + " (" + fmt + ")"
             if format_audit is not None:

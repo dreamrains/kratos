@@ -938,3 +938,127 @@ def test_public_chart_lists_downloads_reports_and_delete_use_original_disclosure
     assert (root/'analysis_state.json').read_bytes()==state_bytes and len(author.requests)==1
     (tmp_path/'private-chart-receipt.json').write_text(json.dumps({'manifest':manifest,'public':cold,
         'original_metadata':json.loads(originals[private['id']]['.json'])},ensure_ascii=False),encoding='utf-8')
+
+
+@pytest.mark.parametrize('fmt',['csv','excel','json'])
+@pytest.mark.parametrize('mode,visible',[
+    ('unrestricted',True),('all_fields',True),('amount_only',False),
+    ('aggregate_only',False),('window_union',True),('window_excludes_last',False),('unknown_date',False)])
+def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_row(engine,monkeypatch,tmp_path,fmt,mode,visible):
+    import hashlib
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import collect_products,tool_display_projection
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.session.public_messages import public_artifacts
+    from data_agent.session.history import list_artifacts
+    from data_agent.web.app import create_app
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    original=pd.DataFrame({'when':['2026-09-01','2026-09-10','2026-09-10'],
+                           'person':['Alice','Bob','Carol'],'amount':[10,20,30]})
+    if mode=='unknown_date':original.loc[1,'when']=None
+    persist_original_data(loop,'export_source',original)
+    native_operation_request(loop,'Export the authorized original table; disclose only the selected complete output scope.',
+                             ['export_data'])
+    permission=scope(datasets=('export_source',),operations=('data_export',))
+    if mode!='unrestricted':
+        row_scope=None
+        if mode.startswith('window_') or mode=='unknown_date':
+            row_scope={'period_a':'2026-09-01~2026-09-01',
+                       'period_b':'2026-09-02~2026-09-02' if mode=='window_excludes_last' else '2026-09-10~2026-09-10',
+                       'filters':{'date_column':'when'}}
+        permission['output_limits']=[{'source_ref':'export_source',
+            'fields':['amount'] if mode=='amount_only' else list(original.columns),
+            'row_scope':row_scope,'granularities':['aggregate'] if mode=='aggregate_only' else ['records']}]
+    args={'name':'export_source','path':'output/working.'+{'excel':'xlsx'}.get(fmt,fmt),'fmt':fmt}
+    author=authorize_existing_request(loop,permitted=('export_data',),business_scope=permission,
+        proposed=[ToolCall('export_original','export_data',args)])
+    rid,result=native_tool_receipt(loop,'registry','export_data',args)
+    assert rid and result['shape']=={'rows':3,'columns':3}
+    assert result['output_scope']=={'granularity':'records','fields':list(original.columns),'row_scope':None}
+    root=cfg.sessions_resolved/loop.session_id
+    path=cfg.sessions_resolved.parent/result['artifact_path']
+    raw=path.read_bytes()
+    assert result['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+    actual=pd.read_csv(path) if fmt=='csv' else pd.read_excel(path) if fmt=='excel' else pd.read_json(path)
+    assert actual['amount'].tolist()==[10,20,30] and actual['person'].tolist()==['Alice','Bob','Carol']
+    assert len(actual)==3 and actual['when'].notna().sum()==(2 if mode=='unknown_date' else 3)
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,
+        receipt_ids={rid},_with_rows=True)
+    artifact,=artifacts
+    assert artifact['target']['output_scope']==result['output_scope']
+    scope_original,grants=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(scope_original,grants,rows,claims,artifacts,effects)
+    assert (artifact['id'] not in excluded) is visible
+    public,restricted=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
+    assert restricted is (mode!='unrestricted')
+    if mode!='unrestricted':assert (result['artifact_path'] in public['summary']) is visible
+    loop._auto_save()
+    state=(root/'analysis_state.json').read_bytes()
+    warm=public_artifacts(loop.session_id,context=loop.context)
+    cold=Context().run(lambda:public_artifacts(loop.session_id))
+    for projected in (warm,cold):
+        assert any(row.get('id')==artifact['id'] for row in projected) is visible
+    with create_app().test_client() as http:
+        for url in ('/api/artifacts/'+loop.session_id,'/api/sessions/'+loop.session_id+'/artifacts-list'):
+            response=http.get(url)
+            assert response.status_code==200
+            assert any(row.get('id')==artifact['id'] for row in response.get_json()) is visible
+        downloaded=http.get('/api/files/'+result['artifact_path'])
+        assert downloaded.status_code==(200 if visible else 403)
+        if visible:assert downloaded.data==raw
+    assert path.read_bytes()==raw and (root/'analysis_state.json').read_bytes()==state
+    assert len(author.requests)==1 and len(list_artifacts(loop.session_id))==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'export_source'),original)
+    (tmp_path/'export-disclosure-original.json').write_text(json.dumps({
+        'result':result,'public':cold,'expected_visible':visible,'original_sha256':result['sha256']},ensure_ascii=False),encoding='utf-8')
+
+
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('limit,allowed',[
+    ('all_fields',True),('amount_only',False),('window_union',True),
+    ('window_excludes_last',False),('unknown_date',False)])
+def test_export_source_acl_checks_all_copied_columns_and_each_row_before_writing(engine,limit,allowed,route):
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    original=pd.DataFrame({'when':['2026-09-01','2026-09-10','2026-09-10'],
+                           'person':['Alice','Bob','Carol'],'amount':[10,20,30]})
+    if limit=='unknown_date':original.loc[1,'when']=None
+    persist_original_data(loop,'copy_source',original)
+    native_operation_request(loop,'Export the complete original table only if all copied columns and rows are within the source ACL.',
+                             ['export_data'])
+    permission=scope(datasets=('copy_source',),operations=('data_export',))
+    grant=permission['sources'][0]
+    grant['fields']=['amount'] if limit=='amount_only' else list(original.columns)
+    if limit.startswith('window_') or limit=='unknown_date':
+        grant['row_scope']={'period_a':'2026-09-01~2026-09-01',
+            'period_b':'2026-09-02~2026-09-02' if limit=='window_excludes_last' else '2026-09-10~2026-09-10',
+            'filters':{'date_column':'when'}}
+    args={'name':'copy_source','path':'output/source_acl.csv','fmt':'csv'}
+    author=authorize_existing_request(loop,permitted=('export_data',),business_scope=permission,
+        proposed=[ToolCall('copy_all','export_data',args)])
+    entered=[]
+    rid,result=native_tool_receipt(loop,route,'export_data',args,before_execute=lambda:entered.append('actual export'))
+    assert bool(rid) is allowed and bool(entered) is allowed
+    if allowed:
+        file=cfg.sessions_resolved.parent/result['artifact_path']
+        exported=pd.read_csv(file)
+        assert exported['amount'].tolist()==[10,20,30] and exported['person'].tolist()==['Alice','Bob','Carol']
+        assert result['output_scope']['fields']==list(original.columns)
+    else:
+        assert result['error_type']=='execution_not_authorized'
+        assert not (cfg.sessions_resolved/loop.session_id/'output'/'source_acl.csv').exists()
+        assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_data']
+    assert len(author.requests)==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'copy_source'),original)

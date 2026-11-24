@@ -42,6 +42,18 @@ def row_scope_contains(container, actual, *, reference_date=None):
     except (ValueError, TypeError, KeyError, OverflowError):
         return False
 
+def frame_row_scope_contains(frame, scope, *, reference_date=None):
+    """Check every actual dated row, preserving holes in a permitted union."""
+    import pandas as pd
+    column=scope.get('filters',{}).get('date_column')
+    if frame is None or column not in frame:return False
+    if frame.empty:return True
+    dates=pd.to_datetime(frame[column],errors='coerce')
+    if not dates.notna().all():return False
+    return all(row_scope_contains(scope,{'start_date':value.isoformat(),'end_date':value.isoformat(),
+        'filters':{'date_column':column}},reference_date=reference_date) for value in dates.drop_duplicates())
+
+
 def file_parameter_schema():
     """The same pure file-range parameter types for declarations and receipts."""
     bounded = {'type': 'string', 'minLength': 1, 'maxLength': 2048, 'pattern': r'\S'}

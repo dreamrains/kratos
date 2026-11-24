@@ -251,11 +251,12 @@ def _export_pdf_from_html(session_id: str, html_artifact_path: str, title: str) 
 
 
 def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = None, *, render_instances: bool = False) -> list[dict[str, Any]]:
-    from data_agent.session.history import list_artifacts, session_charts_dir
+    from data_agent.session.history import session_charts_dir
+    from data_agent.session.public_messages import public_chart_artifacts
     from data_agent.agent.publication.facts import artifact_identity_matches, read_chart_metadata
 
     charts_dir = session_charts_dir(session_id)
-    registered = list_artifacts(session_id)
+    registered = public_chart_artifacts(session_id)
     entries: list[dict[str, Any]] = []
     for meta_path in sorted(charts_dir.glob("*.json")):
         own_path = f"sessions/{session_id}/charts/{meta_path.stem}.html"

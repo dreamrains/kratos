@@ -312,6 +312,14 @@ def disclosure_exclusions(scope, grants, rows, claims, artifacts, effects):
                     if grain=='records' and not fields or unresolved or not origins<=set(limit['fields']):
                         excluded.add(ref); break
                 if limit['row_scope'] is not None:
+                    if tool=='export_data':
+                        from data_agent.agent.context import get_current_context
+                        context=get_current_context()
+                        name=target.get('dataset')
+                        if (context is None or context.workspace._publication_records_within(
+                                name,identities.get(name),limit['row_scope']) is not True):
+                            excluded.add(ref);break
+                        continue
                     actual = {key:value for key,value in parameters.items()
                         if key in {'start_date','end_date','period_a','period_b','filters'}}
                     if output is not None: actual=output['row_scope']

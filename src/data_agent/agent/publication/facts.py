@@ -319,10 +319,17 @@ def chart_review_presentation(artifact):
 
 def _artifact_target(session_id, receipt, result, binding, *, producer_products=None):
     args = receipt.get('method_parameters', {})
+    extra=_chart_completion_binding(session_id, receipt, result, binding, producer_products=producer_products)
+    if receipt['tool_name']=='export_data':
+        context=get_current_context();name=args['name']
+        output=context.workspace._publication_export_scope(name,binding['data_identities'].get(name))
+        if output is None or result.get('output_scope')!=output:
+            raise ContractError('export_output_scope','导出实际字段与原来源及范围不一致。')
+        read_artifact_bytes(session_id,result['artifact_path'],result['sha256'])
+        extra['output_scope']=output
     return {'dataset': args.get('name') or next(iter(binding['data_identities'])),
             'tool': receipt['tool_name'], 'parameters': deepcopy(args),
-            'data_identities': deepcopy(binding['data_identities']), 'receipt_id': receipt['id'],
-            **_chart_completion_binding(session_id, receipt, result, binding, producer_products=producer_products)}
+            'data_identities': deepcopy(binding['data_identities']), 'receipt_id': receipt['id'], **extra}
 
 def _registered_artifact(session_id, reference):
     root = (get_config().sessions_resolved / session_id).resolve()

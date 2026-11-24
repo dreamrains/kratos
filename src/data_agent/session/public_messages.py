@@ -134,8 +134,8 @@ def read_accepted_reply(message: dict, session_id: str, *, answer=None) -> dict:
     return answer
 
 
-def accepted_chart_artifacts(message: dict, session_id: str, *, answer=None) -> list[dict]:
-    """Display the accepted reply's exact selected chart files."""
+def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[dict]:
+    """Read the accepted reply's exact selected artifact bytes and identities."""
     from data_agent.agent.publication.facts import artifact_identity_matches
     from data_agent.session.artifact_paths import resolve_reference
     from data_agent.session.history import list_artifacts
@@ -156,14 +156,14 @@ def accepted_chart_artifacts(message: dict, session_id: str, *, answer=None) -> 
     candidates = {}
     for artifact in selected:
         try:
-            if (not isinstance(artifact, dict) or artifact.get("type") != "chart"
-                    or artifact.get("session_id") != session_id
+            if (not isinstance(artifact, dict) or artifact.get("session_id") != session_id
                     or not all(isinstance(artifact.get(key), str) and artifact[key]
                                for key in ("id", "path", "description", "sha256"))):
                 continue
             path = resolve_reference(artifact["path"], project=cfg.project_resolved,
                                      sessions=cfg.sessions_resolved, session_id=session_id)
-            if not path.is_relative_to(charts) or path.suffix.lower() != ".html":
+            if (not path.is_relative_to(own) or artifact.get('type')=='chart'
+                    and (not path.is_relative_to(charts) or path.suffix.lower()!='.html')):
                 continue
             relative = path.relative_to(own).as_posix()
             public_path = "sessions/" + session_id + "/" + relative
@@ -183,10 +183,15 @@ def accepted_chart_artifacts(message: dict, session_id: str, *, answer=None) -> 
     return [items[0] for items in candidates.values() if len(items) == 1]
 
 
-def public_chart_artifacts(session_id: str, *, manifest=None, context=None) -> list[dict]:
-    """Project original chart files through their actual disclosure owner.
+def accepted_chart_artifacts(message: dict, session_id: str, *, answer=None) -> list[dict]:
+    """Display only the accepted reply's exact selected chart members."""
+    return [row for row in accepted_artifacts(message,session_id,answer=answer) if row['type']=='chart']
 
-    Accepted reply members remain exact historical data. Other current charts
+
+def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -> list[dict]:
+    """Project chart/data-export files through their original disclosure owner.
+
+    Accepted reply members remain exact historical data. Other current outputs
     use their original receipt/C14; this reader creates no execution permission.
     """
     from copy import deepcopy
@@ -194,17 +199,18 @@ def public_chart_artifacts(session_id: str, *, manifest=None, context=None) -> l
     from data_agent.agent.publication.runtime import is_read_only_session
     records=list_artifacts(session_id) if manifest is None else manifest
     if not isinstance(records,list):return []
-    charts=[row for row in records if isinstance(row,dict) and row.get('type')=='chart'
-            and all(isinstance(row.get(key),str) for key in ('id','path','sha256'))]
+    charts=[row for row in records if isinstance(row,dict) and row.get('type') in {'chart','file'}
+            and isinstance(row.get('path'),str)]
     stored=load_session(session_id)
     if is_read_only_session(stored):return charts  # Historical bytes, never an execution reader.
+    charts=[row for row in charts if all(isinstance(row.get(key),str) and row[key] for key in ('id','sha256'))]
     paths={row['path'] for row in charts if sum(other['path']==row['path'] for other in charts)==1}
     allowed=set()
     if stored:
         try:
             for message in _expanded_public_history(stored['messages'],session_id,strict=True):
                 if message.get('answer_ref') and message.get('reply_id'):
-                    allowed.update(row['path'] for row in accepted_chart_artifacts(message,session_id))
+                    allowed.update(row['path'] for row in accepted_artifacts(message,session_id))
         except (ValueError,OSError,KeyError,TypeError):
             pass  # Unreadable history supplies no additional published members.
     from data_agent.agent.analysis_state import load_analysis_state
@@ -219,17 +225,17 @@ def public_chart_artifacts(session_id: str, *, manifest=None, context=None) -> l
         isolated=AgentContext(session_id=session_id,project_name=state.project_name,analysis_state=state)
         with use_agent_context(isolated):
             for receipt in state.tool_receipts:
-                if receipt.get('tool_name')!='create_chart':continue
+                if receipt.get('tool_name') not in {'create_chart','export_data'}:continue
                 try:
                     path=receipt_artifact_path(isolated,receipt)
                     if path not in paths or path in allowed:continue
                     scope,_=receipt_output_scope(isolated,receipt,with_grants=False)
-                    if not scope['output_limits']:
+                    if not scope['output_limits'] and receipt['tool_name']=='create_chart':
                         allowed.add(path);continue
                     for name,identity in receipt.get('data_identities',{}).items():
                         if (not isolated.workspace._restore_persisted_snapshot(name)
                                 or not isolated.workspace._receipt_identity_matches(name,identity)):
-                            raise ValueError('Original chart source is unavailable')
+                            raise ValueError('Original output source is unavailable')
                     scope,grants=receipt_output_scope(isolated,receipt)
                     claims,artifacts,_,_,effects,rows,_=collect_products(state,session_id,
                         receipt_ids={receipt['id']},_with_rows=True)
@@ -243,14 +249,20 @@ def public_chart_artifacts(session_id: str, *, manifest=None, context=None) -> l
     return [row for row in charts if row['path'] in paths and row['path'] in allowed]
 
 
+def public_chart_artifacts(session_id: str, *, manifest=None, context=None) -> list[dict]:
+    """The chart subset for exact family downloads and report readers."""
+    return [row for row in _public_receipt_artifacts(session_id,manifest=manifest,context=context)
+            if row['type']=='chart']
+
+
 def public_artifacts(session_id: str, *, context=None) -> list[dict]:
-    """Keep chart disclosure consistent across the existing public consumers."""
+    """Project receipted chart/data files once for every existing public list."""
     from data_agent.session.history import list_artifacts
     records=list_artifacts(session_id)
     if not isinstance(records,list):return []
-    visible={row['path'] for row in public_chart_artifacts(session_id,manifest=records,context=context)}
+    visible={row['path'] for row in _public_receipt_artifacts(session_id,manifest=records,context=context)}
     return [row for row in records if isinstance(row,dict)
-            and (row.get('type')!='chart' or row.get('path') in visible)]
+            and (row.get('type') not in {'chart','file'} or row.get('path') in visible)]
 
 
 def public_messages(messages: list[dict], session_id: str = "", *, include_accepted_artifacts: bool = False) -> list[dict]:
