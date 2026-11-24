@@ -931,7 +931,7 @@ def _rewrite_candidates(session_id, headers, request, recent_requests, *, exact_
         'instruction': 'This is navigation, not selection or permission. Omitted material is not nonexistent or ambiguous; do not substitute another answer.'}
     return candidates, coverage
 
-def _review_context(root, headers, prior, read, read_sources):
+def _review_context(root, headers, prior, read, read_sources, *, readback_origins=()):
     """Use original request context and only exact accepted historical material."""
     if not root:
         return {}
@@ -943,6 +943,11 @@ def _review_context(root, headers, prior, read, read_sources):
     if transition.get('action')=='continue_analysis':
         if readback:=transition.get('arguments',{}).get('readback'):
             explicit.add(readback['answer_ref'])
+    def reviewed_scales(answer):
+        return [deepcopy(trace['source_scale_declaration']) for trace in answer['render_trace']
+            if trace.get('purpose') == 'source_scale_declaration'
+            and trace.get('disposition') == 'accepted' and trace.get('semantic_reviewed') is True
+            and trace.get('source_scale_declaration', {}).get('schema') == 'canonical_source_scale.v2']
     historical = []
     remaining = 12_000
     for aid, (original, _, message, _) in reversed(headers.items()):
@@ -965,10 +970,7 @@ def _review_context(root, headers, prior, read, read_sources):
         body = answer['body']
         row = {'answer_id': answer['answer_id'], 'answer_ref': ref,
                'request_id': source}
-        scales = [deepcopy(trace['source_scale_declaration']) for trace in answer['render_trace']
-            if trace.get('purpose') == 'source_scale_declaration'
-            and trace.get('disposition') == 'accepted' and trace.get('semantic_reviewed') is True
-            and trace.get('source_scale_declaration', {}).get('schema') == 'canonical_source_scale.v2']
+        scales = reviewed_scales(answer)
         if scales: row['accepted_source_scales'] = scales
         size = len(body.encode('utf-8'))
         # The incidental-history allowance cannot omit the exact source the
@@ -980,6 +982,24 @@ def _review_context(root, headers, prior, read, read_sources):
         else:
             row['body_omitted'] = True
         historical.append(row)
+    known = {row['answer_id'] for row in historical}
+    for record in readback_origins:
+        aid, ref = record['answer_id'], record['answer_ref']
+        if aid in known:
+            continue
+        header = headers.get(aid)
+        if not header or header[2]['answer_ref'] != ref or header[2]['reply_id'] != record['reply_id']:
+            raise ContractError('stale_answer_baseline', '累计成员的已核声明缺少准确原答出处。')
+        answer = read(ref)
+        if answer is None:
+            raise ContractError('stale_answer_baseline', '累计成员的原尺度声明当前不可读。')
+        scales = reviewed_scales(answer)
+        known.add(aid)
+        if scales:
+            # Only the exact saved semantic verdict is reused. Optional product
+            # permission does not select its facts or require a second review.
+            historical.append({'answer_id': aid, 'answer_ref': deepcopy(ref),
+                'request_id': header[0]['source_message_ref'], 'accepted_source_scales': scales, 'body_omitted': True})
     return {'prior_requests': prior, 'accepted_answers': list(reversed(historical))} if prior or historical else {}
 
 

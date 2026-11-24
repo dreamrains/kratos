@@ -323,3 +323,61 @@ def test_source_declaration_display_does_not_require_a_second_parameter_declarat
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert shown in answer['body'] and '源单位未独立核定' in answer['body']
     assert any(claim['value']==.1 and claim['unit'] is None for claim in answer['source_snapshot']['claims'])
+
+
+
+def test_optional_cumulative_curve_member_reuses_its_exact_saved_scale_verdict(engine):
+    from contextvars import Context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.renderer import accepted_render_rows
+    from tests.test_n2_multiturn_context import ReturnAuthor, run
+    loop,_,rid=declared_input(engine,'该retention列按0到1记比例，0.10就是10%。',scale='unknown')
+    state=loop.context.analysis_state
+    original=next(message['content'] for message in loop.messages if message.get('request_id'))
+    curve_ref=deepcopy(state.accepted_answers[-1])
+    curve_answer=read_answer(loop.session_id,curve_ref)
+    visible={row['ref'] for row in accepted_render_rows(curve_answer,{'claim'},visible=True)}
+    curve=next(claim for claim in curve_answer['source_snapshot']['claims']
+        if claim['id'] in visible and claim['basis_refs'][0]['result_path']==['points'])
+    assert curve['target']['source_scale_declaration']['scale']=='fraction'
+    sdk=[]
+    question='沿用原曲线业务，补充 orders 的真实记录数。'
+    counted=run(loop,ReturnAuthor(question,[('continue_analysis',{}),
+        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],
+        ('continue_analysis','describe_dataset'),[],select=original,statistic='rows'),sdk,streaming=True)
+    count_ref=deepcopy(state.accepted_answers[-1])
+    count_visible={row['ref'] for row in accepted_render_rows(counted,{'claim'},visible=True)}
+    count=next(claim for claim in counted['source_snapshot']['claims']
+        if claim['id'] in count_visible and claim['target'].get('statistic')=='rows')
+    assert count['value']==7
+    current='保留原记录数，并附上那份已发布曲线的原观测点和尺度说明；不重算。'
+    default={'answer_ref':count_ref['answer_id'],'product_refs':[count['id']]}
+    class Author(ReturnAuthor):
+        def __init__(self):
+            super().__init__(current,[('continue_analysis',{'readback':default})],
+                             ('continue_analysis',),[],select=original)
+            self.readback_permissions.append({'answer_ref':curve_ref['answer_id'],'product_refs':[curve['id']]})
+        def chat(self,messages,system='',tools=None,**kwargs):
+            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]) if '</accepted_answer_contract>\n' in system else None
+            response=super().chat(messages,system=system,tools=tools,**kwargs)
+            for call in response.tool_calls:
+                if call.name=='submit_answer':
+                    slot,=[slot for slot,row in view['product_slots'].items() if row['ref']==curve['id']]
+                    call.arguments['products']=[slot]
+                    call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
+            return response
+    before=deepcopy(state.tool_receipts)
+    author=Author()
+    answer=run(loop,author,sdk,streaming=True)
+    assert [receipt['tool_name'] for receipt in state.tool_receipts[len(before):] if receipt['tool_name']!='tool_search']==['continue_analysis']
+    assert sum(receipt['tool_name']=='curve_fitting' for receipt in state.tool_receipts)==1
+    assert '10%（原值 0.1）' in answer['body'] and '源单位未独立核定' in answer['body']
+    assert any(trace.get('purpose')=='source_scale_declaration'
+        and trace.get('source_answer_id')==curve_ref['answer_id'] and trace['disposition']=='accepted'
+        for trace in answer['render_trace'])
+    assert len(author.audit_requests)==1
+    assert not any(part.get('purpose')=='source_scale_declaration'
+                   for part in author.audit_requests[0]['parts'].values())
+    reference=deepcopy(state.accepted_answers[-1])
+    assert Context().run(read_answer,loop.session_id,reference)==answer
+    assert read_answer(loop.session_id,curve_ref)==curve_answer

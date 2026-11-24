@@ -1449,7 +1449,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         raise ContractError('stale_answer_baseline','构造期间原答元数据选择已变化。')
     loop._publication_runtime = _PublicationRead(
         delivery_projection, snapshot, history, gaps,
-        dict(_review_context(root, headers, prior_requests, read_relevant, read_sources),
+        dict(_review_context(root, headers, prior_requests, read_relevant, read_sources,
+             readback_origins=prior_deliveries.get(root['id'], ()) if selected_readback else ()),
              **({'history_coverage': history_coverage} if history_coverage else {}),
              **({'readback_unavailable_members': readback_unavailable} if readback_unavailable else {})), expanded,
         receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
