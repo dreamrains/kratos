@@ -572,3 +572,115 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
         assert exported['status']=='exported' and marker.encode() not in raw and method_text.encode() in raw
     assert original_path.read_bytes()==original_raw and detail.read_bytes()==detail_raw
     assert len(author.requests)==1 and len(reviewer.audit_requests)==1
+
+
+@pytest.mark.parametrize('accept_code',[True,False])
+def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(engine,accept_code):
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.answer_references import compile_runs,execution_text_catalog
+    from data_agent.agent.publication.answer_source import build_view,source_page
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.session.history import load_session
+    from data_agent.web.app import create_app
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.test_core_business_scope import scope
+    loop,cfg=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[40,50,60]}))
+    marker='EXACT_CODE_Alice_1000'
+    code="# "+marker+" result=999 ``` <script>unsafe()</script>\ndf=get_dataset('orders')\nresult={'total':float(df['amount'].sum()),'extra':[{'note':'unselected'}]}"
+    args={'code':code,'inputs':['orders'],'outputs':[{'key':'total','kind':'measurement'},{'key':'extra','kind':'table'}],
+          'purpose':'Compute the total from the original rows.'}
+    original=('Compute the total and show the exact complete program as recorded input; do not present other output products.' if accept_code else
+              'Compute the total and explain its method; keep program comments and other outputs private.')
+    root=native_operation_request(loop,original,['run_python'])
+    declaration={'kind':'measurement','scope':{'datasets':['orders'],'quantity':'value','parameters':{'python_output':'total'}}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    author=authorize_existing_request(loop,permitted=['run_python'],business_scope=scope(operations=('python',)),
+        proposed=[ToolCall('actual_code','run_python',args)])
+    rid,result=native_tool_receipt(loop,'registry','run_python',args)
+    assert result['result_data']['total']==150
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    total,=[row for row in claims if row['basis_refs'][0]['result_path']==['result_data','total']]
+    detail=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];private_bytes=detail.read_bytes()
+    runtime.publication_prompt(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    slot,=[slot for slot,row in view['answer_references'].items() if row['kind']=='execution_text'
+        and row['source_product']=={'kind':'claim','ref':total['id']} and row['parameter_path']==['code']]
+    product,=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==total['id']]
+    sources=loop._publication_runtime.execution_texts
+    catalog=execution_text_catalog([row for row in sources if row['origin']['product_ref']==total['id'] and row['origin']['parameter_path']==['code']])
+    exact_ref,=catalog
+    quoted=compile_runs([{'text':'Recorded program input (not evidence of branch execution):'},{'ref':exact_ref}],catalog)['text']
+    method='The sum uses the original amount rows; professional validation remains unresolved.'
+    class Review(_NativeProductModel):
+        def review_live(self,request):
+            parts=[(slot,row) for slot,row in request['parts'].items() if row['kind']=='text' and row['text']==quoted]
+            quote_slot,quote=parts[0]
+            assert len(parts)==1 and code in quote['text']
+            role,=quote['binding_roles'].values()
+            assert role['kind']=='execution_text' and role['authority']=='execution_parameter_literal_only_not_result_or_execution_coverage'
+            assert role['execution_source']['product_ref']==total['id'] and role['execution_source']['parameter_path']==['code']
+            response=super().review_live(request)
+            if not accept_code:
+                returned=json.loads(response.text);returned['decisions'][quote_slot]={'disposition':'gap','reason':'Original request keeps comments private.'}
+                response=Response(text=encode(returned))
+            return response
+    reviewer=Review('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    reviewer.review_texts={quoted,method};loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('exact_terminal','submit_answer',{'products':[product],
+        'content':[{'purpose':'interpretation','text':method},{'purpose':'interpretation','runs':[
+            {'text':'Recorded program input (not evidence of branch execution):'},{'ref':slot}]}]})])
+    response.request_frame=frame
+    prepared=prepare_terminal_draft(loop,response)
+    body,error=runtime.publish(loop,prepared)
+    assert error is None and '150' in body and (marker in body) is accept_code and method in body
+    assert len(author.authorization_requests)==len(reviewer.audit_requests)==1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    answer=read_answer(loop.session_id,reference)
+    stored=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    public,catalog=build_view(answer,'turn')
+    assert [row['value'] for row in public['claims']]==[150]
+    texts=[row for row in catalog.values() if row['kind']=='execution_text']
+    assert len(texts)==int(accept_code) and (marker in encode(public)) is accept_code
+    if accept_code:
+        assert texts[0]['text']==code and texts[0]['origin']['execution_binding_ref']==receipt['execution_binding_ref']
+        trace,=[row for row in answer['render_trace'] if row.get('rendered_text')==quoted]
+        assert trace['mechanical_sources']['products']==[{'kind':'claim','ref':total['id']}]
+        assert trace['mechanical_sources']['claims']==[]
+    cold=Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))
+    assert cold==(public,catalog)
+    pages=[];offset=0
+    while True:
+        page=source_page(loop.context,reference['path'],expected_sha256=reference['sha256'],source_answer=reference['answer_id'],
+            scope='turn',offset=offset,max_chars=2000,limit=None)
+        pages.append(page)
+        if page['next_offset'] is None:break
+        offset=page['next_offset']
+    source=''.join(page['content'] for page in pages)
+    assert json.loads(source)==public and all(page['view_sha256']==digest(source) for page in pages)
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    with create_app().test_client() as http:
+        response=http.get('/api/sessions/'+loop.session_id+'/replies/'+reply['reply_id']+'/evidence')
+        assert response.status_code==200 and response.get_json()==public
+        assert response.headers['X-Accepted-Answer-SHA256']==reference['sha256']
+        assert response.headers['X-Accepted-View-SHA256']==digest(encode(public))
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        output=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert '150' in output and (marker in output) is accept_code
+        if fmt=='html':assert '<script>unsafe()</script>' not in output
+    assert detail.read_bytes()==private_bytes and (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==stored

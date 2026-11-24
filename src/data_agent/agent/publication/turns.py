@@ -1155,6 +1155,8 @@ def _prepare_terminal_draft(loop, response):
         ids = list(dict.fromkeys(ids))
     from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context, unmeasured_knowledge_candidate
     numeric_context = None
+    execution_texts = [{key:deepcopy(row[key]) for key in ('text','origin')}
+                       for row in reference_catalog.values() if row['kind']=='execution_text']
     issues = []
     preceding, following = [], []
     literal_evidence = {}
@@ -1172,7 +1174,7 @@ def _prepare_terminal_draft(loop, response):
                                       + (compiled['claim_refs'] if compiled else [])))
             if numeric_context is None:
                 numeric_context = quantity_binding_context(snapshot, requirements=requirements,
-                    rule_context=loop._publication_rule_context)
+                    rule_context=loop._publication_rule_context, execution_texts=execution_texts)
             numeric_part={'part_id':f'content:{index}', 'kind':'text', 'purpose':item['purpose'],'text':rendered_text,
                  'requirement_ids':ids, 'claim_refs':refs,
                  'host_bindings':compiled['host_bindings'] if compiled else []}
@@ -1244,7 +1246,7 @@ def _prepare_terminal_draft(loop, response):
                     slice_host_bindings(compiled['text'],compiled['host_bindings'],span['start'],span['end'])
             if numeric_context is None:
                 numeric_context = quantity_binding_context(snapshot, requirements=requirements,
-                    rule_context=loop._publication_rule_context)
+                    rule_context=loop._publication_rule_context, execution_texts=execution_texts)
             part = {'part_id':f'presentation:{index}','kind':'text','purpose':'limitation',
                 'text':compiled['text'],'requirement_ids':rids,'claim_refs':refs,
                 'host_bindings':compiled['host_bindings']}

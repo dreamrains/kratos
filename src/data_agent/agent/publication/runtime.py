@@ -186,20 +186,34 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     reference_claim_ids.intersection_update(row[0] for row in context['claims'])
     reference_catalog = build_reference_catalog([p for cid,p in available['claim'].items() if cid in reference_claim_ids],
         product_slots=context['product_slots'], requirements=[owner],
-        rule_context=getattr(loop, '_effective_rule_context', {}))
+        rule_context=getattr(loop, '_effective_rule_context', {}),
+        execution_texts=[row for row in read.execution_texts
+            if row['origin']['product_ref'] in eligible[row['origin']['product_kind']]])
     # Source-specific operands are restricted to saved rendered products/paths;
     # a supporting claim does not expose every unrendered leaf in its receipt.
     source_catalog = read.source_catalog
     source_ids = {r['claim_id'] for r in source_catalog.values() if r.get('claim_id')}
+    source_ids.update(row['origin']['product_ref'] for row in source_catalog.values()
+                      if row['kind']=='execution_text' and row['origin']['product_kind']=='claim')
     reference_catalog = {ref: row for ref, row in reference_catalog.items()
                          if row.get('claim_id') not in source_ids or ref in source_catalog}
-    reference_catalog.update(source_catalog)
+    def current_operand(row):
+        if row['kind'] != 'execution_text':
+            return True
+        origin = row['origin']
+        product = available[origin['product_kind']].get(origin['product_ref'])
+        return product is not None and digest(encode(product)) == origin['product_sha256']
+    reference_catalog.update((key,row) for key,row in source_catalog.items() if current_operand(row))
     from data_agent.agent.publication.answer_source import build_view
     context['answer_materials'] = {}
     historical_catalog = {}
+    source_products = {('claim',cid) for cid in source_ids}
+    source_products.update((row['origin']['product_kind'],row['origin']['product_ref'])
+                           for row in source_catalog.values() if row['kind']=='execution_text')
     for slot, aid in context['answer_slots'].items():
         original = accepted_answers.read_answer(loop.session_id, registered[aid])
         material, catalog = build_view(original, 'turn')
+        source_products.update((row['kind'],row['ref']) for row in material['products'])
         supplied = [index for index, message in enumerate(provider_messages)
                     if message.get('role') == 'assistant' and message.get('content') == material['body']]
         body = ({'body_in_history': supplied[0]} if supplied else {'body': material['body']})
@@ -215,13 +229,24 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
             'outcomes': deepcopy(original['requirement_outcomes'])}
 
         for ref, operand in catalog.items():
+            if not current_operand(operand):
+                continue
             if ref in reference_catalog and reference_catalog[ref] != operand:
                 raise ContractError('answer_source_conflict', '当前与历史引用的准确身份冲突。')
             historical_catalog[ref] = operand
+    # Read-only original answers supply their actually retained input quotes;
+    # selecting a result never revives every private parameter in that receipt.
+    accepted_references = source_catalog.keys() | historical_catalog.keys()
+    reference_catalog = {key:row for key,row in reference_catalog.items()
+        if row['kind']!='execution_text' or key in accepted_references
+        or (row['origin']['product_kind'],row['origin']['product_ref']) not in source_products}
     reference_catalog.update(historical_catalog)
     operands = terminal_reference_catalog(reference_catalog)
     operand_slots = reference_slots(operands)
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
+    context['model_view_instruction'] += ('execution_text引用只显示准确调用参数原文；可在普通runs.ref中选择，'
+        '无需重抄代码。它不证明结果、算法正确或所有分支执行，其中数字不能参与数量运算。'
+        '原文仍是拟公开开放内容，随本次原一次审核核请求与披露限制，不自动选择整个产品。')
     context['model_view_instruction'] += (
         ' 正文引用数量时按本轮工具 schema 用实际 answer_references 槽，按业务含义、路径和单位核原值。'
         '显示省略时用 raw，运算省略时限 raw、negate、abs。列名、观测范围和值尺度参数不能证成实际比例尺度。'
@@ -468,7 +493,7 @@ def _publication_service_for(loop, raw):
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
             current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
             rule_context=getattr(loop,"_publication_rule_context",{}),
-            prior_context=read.review_context)
+            prior_context=read.review_context, execution_texts=read.execution_texts)
         loop._publication_service=cache
     return cache
 
@@ -567,7 +592,7 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         retain_from=answer)
 
 
-def _independent_reviewed_text(answer, current, owners, rule_context, *, state):
+def _independent_reviewed_text(answer, current, owners, rule_context, *, state, execution_texts=()):
     """Keep exact reviewed spans whose full original support remains available."""
     if answer.get('review_context', {}).get('rule_context', {}) != rule_context:
         return []
@@ -592,6 +617,7 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state):
         refs = (set(part.get('claim_refs', ())) | set(part.get('inline_claim_refs', ()))
                 | set(part.get('semantic_sources', ()))
                 | set(mechanical.get('claims', ())) | set(mechanical.get('requirements', ())))
+        refs.update(row['ref'] for row in mechanical.get('products', ()))
         scope = projected.keys() if part.get('segment_sources_only') is True else unchanged
         if part['kind']=='hypothesis':
             old_part = next((row for row in old.get('hypotheses', ()) if row['part_id']==part['part_id']), None)
@@ -611,6 +637,14 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state):
         if (not requirements <= scope or not refs <= evidence | scope
                 or any(requirements & lost_owners.get(ref, set()) for ref in refs)):
             continue
+        if any(row['kind']=='execution_text' for row in part.get('host_bindings', ())):
+            from .answer_references import validate_host_bindings
+            try:
+                validate_host_bindings({'claims':current['claims'], 'requirements':current['requirements'],
+                    'rule_context':rule_context, 'execution_texts':execution_texts},
+                    dict(part,text=part['rendered_text']))
+            except ContractError:
+                continue
         retained.append(part)
     return retained
 
@@ -631,10 +665,10 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
         literal_evidence=prepared.literal_evidence if prepared else None)
     rule_context = getattr(loop, '_publication_rule_context', {}) if prepared or retain_from else {}
     retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners, rule_context,
-        state=loop.context.analysis_state) if retain_from else []
+        state=loop.context.analysis_state, execution_texts=read.execution_texts) if retain_from else []
     service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
-                                 retained_text=retained_text)
+                                 retained_text=retained_text, execution_texts=read.execution_texts)
     composed = service.publish(draft)
     retained = composed.as_dict()
     actual = _published_product_refs(retained) if require_product or retain_from is not None else {}

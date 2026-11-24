@@ -103,19 +103,38 @@ def selected_rewrite_is_current(loop, record, selected):
 
 def build_view(answer, scope):
     """Project saved render identities, never match prose to equal numbers."""
-    from data_agent.agent.publication.answer_references import build_reference_catalog, terminal_reference_catalog, reference_slots
+    from data_agent.agent.publication.answer_references import build_reference_catalog, terminal_reference_catalog, reference_slots, execution_text_catalog, compile_runs
     if scope not in {'turn', 'session'}:
         raise ContractError('answer_source_scope', '原答读取范围须为turn或session。')
     claims = {c['id']: c for c in answer['source_snapshot']['claims']}
     rendered = set()
     quantities = set()
     parts = []
+    execution_catalog = {}
+    products = {kind:{row['id']:row for row in answer['source_snapshot'].get(key, ())}
+                for kind,key in (('claim','claims'),('artifact','artifacts'),('effect','effects'))}
     for trace in accepted_render_rows(answer, visible=True):
         if trace['kind'] == 'claim':
             rendered.add(trace['ref'])
         bindings = trace.get('host_bindings', [])
         for binding in bindings:
             proof = binding.get('proof', {})
+            if binding.get('kind') == 'execution_text':
+                origin = proof.get('origin', {})
+                product = products.get(origin.get('product_kind'), {}).get(origin.get('product_ref'))
+                if product is None or origin.get('product_sha256') != digest(encode(product)):
+                    raise ContractError('answer_source_execution_text', '已发表执行文本的准确产品原件不一致。')
+                exact = execution_text_catalog([{key:deepcopy(proof[key]) for key in ('text','origin')}])
+                compiled = compile_runs([binding['run']], exact)
+                span, text = binding['source'], trace['rendered_text']
+                if (answer['body'][trace['start']:trace['end']] != text
+                        or binding.get('text_sha256') != digest(text)
+                        or not 0 <= span['start'] < span['end'] <= len(text)
+                        or text[span['start']:span['end']] != binding['literal']
+                        or compiled['text'] != binding['literal']
+                        or compiled['host_bindings'][0]['proof'] != proof):
+                    raise ContractError('answer_source_execution_text', '执行文本不是原答实际接受的准确文字。')
+                execution_catalog.update(exact)
             for operand in [proof,*proof.get('bindings',())]:
                 if operand.get('claim_id') in claims and 'path' in operand:
                     quantities.add((operand['claim_id'], encode(operand['path'])))
@@ -127,12 +146,20 @@ def build_view(answer, scope):
     catalog = build_reference_catalog([claims[cid] for cid in sorted(ids)])
     catalog = {ref: row for ref, row in catalog.items() if row.get('claim_id') in rendered
                or (row.get('claim_id'), encode(row.get('path'))) in quantities}
+    catalog.update(execution_catalog)
     operands = terminal_reference_catalog(catalog)
+    # A selected string does not publish arbitrary keys elsewhere in its
+    # parameter tree. Exact paths remain in the private source binding and
+    # current author catalogue, not automatic public method metadata.
+    for row in operands.values():
+        if row['kind']=='execution_text':
+            row.pop('parameter_path', None)
     slots = reference_slots(operands)
     source_versions={}
     evidence_refs={ref for trace in accepted_render_rows(answer,visible=True) for ref in trace.get('evidence_refs',())}
-    selected_products={row['ref'] for row in parts if row['kind'] in {'artifact','effect'}} | evidence_refs
-    for product in [*(claims[cid] for cid in sorted(ids | (evidence_refs & claims.keys()))),
+    text_products={row['origin']['product_ref'] for row in execution_catalog.values()}
+    selected_products={row['ref'] for row in parts if row['kind'] in {'artifact','effect'}} | evidence_refs | text_products
+    for product in [*(claims[cid] for cid in sorted(ids | ((evidence_refs | text_products) & claims.keys()))),
                     *(row for key in ('artifacts','effects') for row in answer['source_snapshot'].get(key,())
                       if row['id'] in selected_products)]:
         versions={(name,identity['version_id']) for basis in product.get('basis_refs',())
@@ -430,6 +457,11 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
         if not answer_sources_current(loop, answer['source_snapshot']):
             continue  # The closed read is still historical; it offers no current operands.
         ids = {row['claim_id'] for row in catalog.values() if row.get('claim_id')}
+        text_claims = {row['origin']['product_ref']:row['origin']['product_sha256'] for row in catalog.values()
+                       if row['kind']=='execution_text' and row['origin']['product_kind']=='claim'}
+        if any(cid not in canonical_claims or digest(encode(canonical_claims[cid])) != sha
+               for cid,sha in text_claims.items()):
+            continue  # Historical text remains readable, without current execution authority.
         if selected_rewrite:
             expected = product_views(loop, refs[0], answer=answer,
                 members={('claim', cid) for cid in ids},metadata_selection=metadata_selection)['claim']
@@ -438,6 +470,7 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
             if any(cid not in expected or canonical_claims.get(cid) != expected[cid] for cid in ids):
                 continue  # Qualify the entire read before publishing any of its context.
         claims.update((cid, expected[cid]) for cid in ids)
+        claims.update((cid, canonical_claims[cid]) for cid in text_claims)
         for ref, operand in catalog.items():
             if ref in catalogs and catalogs[ref] != operand:
                 raise ContractError('answer_source_conflict', '所选原答的同一数量身份发生冲突。')

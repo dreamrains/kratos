@@ -278,7 +278,10 @@ def review_view(request):
                     **({'roles': item['proof']['roles'], 'label': item['proof']['label']}
                        if item['kind'] == 'example' else {}),
                     **({'operations':[row['op'] for row in item['proof']['calculations']]}
-                       if item['kind']=='program_arithmetic' else {})} for key, item in retained.items()}
+                        if item['kind']=='program_arithmetic' else {}),
+                     **({'execution_source':{key:deepcopy(item['proof']['origin'][key]) for key in
+                         ('product_kind','product_ref','receipt_id','method','parameter_path')}}
+                        if item['kind']=='execution_text' else {})} for key, item in retained.items()}
         parts[slot] = row
 
     by_id = {part['part_id']: slot for slot, part in decisions.items()}
@@ -562,15 +565,17 @@ def quantity_atoms(request, part, *, evidence=None):
     """Return quantities outside the current segment's validated literal spans."""
     bindings, roles = literal_evidence(request, part) if evidence is None else evidence
     spans = [row['source'] for row in bindings + roles]
-    return [atom for atom in numeric_atoms(part['text'], opaque_spans=[r['source'] for r in roles]) if not any(
+    opaque = [r['source'] for r in roles] + [r['source'] for r in bindings if r['kind']=='execution_text']
+    return [atom for atom in numeric_atoms(part['text'], opaque_spans=opaque) if not any(
         span['start'] <= atom['source']['start'] and atom['source']['end'] <= span['end']
         for span in spans)]
 
-def quantity_binding_context(host, *, requirements=None, rule_context=None):
+def quantity_binding_context(host, *, requirements=None, rule_context=None, execution_texts=()):
     """Actual snapshot inputs; generation/intent flags grant no quantity role."""
     return {'claims':host['claims'],
             'requirements':host['requirements'] if requirements is None else requirements,
             'rule_context':rule_context or {},
+            'execution_texts':execution_texts,
             '_result_context':bool(host['data_identities'] or host.get('uses_result_context'))}
 
 def unmeasured_knowledge_candidate(request, part):

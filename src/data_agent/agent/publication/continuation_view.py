@@ -203,8 +203,19 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None,
                 valid_texts = []
                 for part in texts:
                     try:
+                        execution_texts = []
+                        for binding in part.get('host_bindings', ()):
+                            if binding['kind'] != 'execution_text':
+                                continue
+                            proof = binding['proof']
+                            origin = proof['origin']
+                            product = product_maps[origin['product_kind']].get(origin['product_ref'])
+                            if product is None or digest(encode(product)) != origin['product_sha256']:
+                                raise ContractError('execution_text_current', '执行文本的原产品已变化。')
+                            execution_texts.append({key:deepcopy(proof[key]) for key in ('text','origin')})
                         validate_host_bindings({'claims':list(product_maps['claim'].values()),
-                            'requirements':list(current.values()),'rule_context':rule_context or {}},
+                            'requirements':list(current.values()),'rule_context':rule_context or {},
+                            'execution_texts':execution_texts},
                             dict(part,text=part['rendered_text']))
                         valid_texts.append(part)
                     except ContractError:

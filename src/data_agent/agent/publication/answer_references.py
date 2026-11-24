@@ -71,7 +71,39 @@ def source_version_labels(claim):
             if isinstance(identity.get('version_id'), str) and identity['version_id']}
 
 
-def build_reference_catalog(claims, product_slots=None, requirements=(), source_labels=(), rule_context=None):
+def execution_text_catalog(texts):
+    """Caller-owned exact inputs; their contents never acquire quantity rights."""
+    catalog = {}
+    for source in texts:
+        fields(source, {'text', 'origin'})
+        origin = source['origin']
+        fields(origin, {'product_kind', 'product_ref', 'product_sha256', 'session_id',
+                        'receipt_id', 'method', 'parameter_path', 'execution_binding_ref', 'result_sha256'})
+        path = origin['parameter_path']
+        if (origin['product_kind'] not in {'claim', 'artifact', 'effect'}
+                or any(not isinstance(origin[key], str) or not origin[key] for key in
+                       ('product_ref', 'product_sha256', 'session_id', 'receipt_id', 'method', 'result_sha256'))
+                or not isinstance(source['text'], str) or not source['text']
+                or not isinstance(path, list) or not 1 <= len(path) <= 16
+                or any(type(key) not in (str, int) or type(key) is int and key < 0 for key in path)
+                or not isinstance(origin['execution_binding_ref'], dict)
+                or set(origin['execution_binding_ref']) != {'path', 'sha256'}
+                or not isinstance(origin['execution_binding_ref']['path'], str)
+                or not origin['execution_binding_ref']['path']
+                or any(not isinstance(sha,str) or re.fullmatch(r'sha256:[0-9a-f]{64}',sha) is None
+                       for sha in (origin['product_sha256'],origin['result_sha256'],origin['execution_binding_ref']['sha256']))):
+            _fail('execution_text', '执行文本须绑定准确产品、派发原件及真实参数路径。')
+        row = {'kind': 'execution_text', **deepcopy(source),
+               'authority': 'execution_parameter_literal_only_not_result_or_execution_coverage'}
+        key = _handle('execution_text', [origin, digest(source['text'])])
+        if key in catalog and catalog[key] != row:
+            _fail('execution_text', '执行文本的准确来源身份冲突。')
+        catalog[key] = row
+    return catalog
+
+
+def build_reference_catalog(claims, product_slots=None, requirements=(), source_labels=(), rule_context=None,
+                            execution_texts=()):
     """Build stable handles; never infer a measurement from labels or prose.
 
     Product slots annotate existing ownership only.  Selection remains explicit,
@@ -84,7 +116,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
     if len(ids) != len(claims) or any(not isinstance(i, str) or not i for i in ids) or len(set(ids)) != len(ids):
         _fail('catalog', '产品身份须非空且唯一。')
     slots = product_slots or {}
-    catalog = {}
+    catalog = execution_text_catalog(execution_texts)
     claim_digests = {}
 
     def add_quantity(claim, path, value, *, coordinate=None, curve=False):
@@ -242,6 +274,15 @@ def public_reference_catalog(catalog):
     result = {key: {k: deepcopy(v) for k, v in row.items() if k in keys}
               for key, row in catalog.items()}
     for key, row in catalog.items():
+        if row['kind'] == 'execution_text':
+            origin = row['origin']
+            # The author selects a source, rather than copying the program into
+            # the catalogue and then into the answer again. The compiler and
+            # the original once review receive its complete literal text.
+            result[key] = {'kind': row['kind'], 'authority': row['authority'],
+                'source_product': {'kind': origin['product_kind'], 'ref': origin['product_ref']},
+                'method': origin['method'], 'parameter_path': deepcopy(origin['parameter_path']),
+                'display_styles': ['raw']}
         if row['kind'] in {'identifier', 'date', 'version', 'coordinate'}:
             result[key]['display_styles'] = ['coordinate' if row['kind'] == 'coordinate' else 'label']
         if row['kind'] != 'quantity':
@@ -275,7 +316,7 @@ def reference_slots(catalog):
     """
     prefixes = {'quantity': 'q', 'coordinate': 'x', 'date': 'd',
                 'identifier': 'i', 'window_record': 'w', 'confirmed_scope': 's', 'rule': 'r',
-                'request_literal': 'u', 'version': 'v'}
+                'request_literal': 'u', 'version': 'v', 'execution_text': 't'}
     slots = {}
     for ref, row in sorted(catalog.items()):
         prefix = prefixes[row['kind']]
@@ -320,7 +361,7 @@ def compact_terminal_reference_view(view):
               and (field != 'display_styles' or value != ['raw'])
               and (field != 'expression_operations' or value != ['raw', 'negate', 'abs'])}
         for key, row in view.items()
-        if row['kind'] in {'quantity', 'coordinate', 'date', 'identifier', 'version', 'rule', 'request_literal'}
+        if row['kind'] in {'quantity', 'coordinate', 'date', 'identifier', 'version', 'rule', 'request_literal', 'execution_text'}
     }
 
 
@@ -644,6 +685,15 @@ def _compile_run(run, catalog):
     row = _lookup(catalog, run['ref'])
     display = {'style':'raw','decimals':run['decimals']} if 'decimals' in run else run.get('display')
     style, decimals = _display(display, 'label' if row['kind'] in {'identifier', 'date', 'version'} else 'raw')
+    if row['kind'] == 'execution_text':
+        if style != 'raw' or decimals is not None:
+            _fail('kind', '执行参数文字只保准确原文，不能变换数值、精度或取得事实权威。')
+        # Preserve the exact string inside an inert Markdown code block. Even
+        # embedded fences/HTML/links remain text in Web and original exports.
+        longest = max((len(m.group()) for m in re.finditer(r'`+', row['text'])), default=0)
+        fence = '`' * max(3, longest + 1)
+        literal = '\n' + fence + '\n' + row['text'] + ('' if row['text'].endswith('\n') else '\n') + fence + '\n'
+        return literal, 'execution_text', deepcopy(row), [], []
     if row['kind'] == 'request_literal':
         if style != 'raw' or decimals is not None:
             _fail('kind', '原用户数量只能保原字面；不能授予数据尺度或改写为新规则。')
@@ -740,7 +790,8 @@ def part_reference_catalog(request, part):
     versions = {value for claim in claims
                 for value in request.get('claim_source_labels', {}).get(claim['id'], [])}
     catalog = build_reference_catalog(claims, requirements=requirements, source_labels=versions,
-                                      rule_context=request.get('rule_context', {}))
+                                      rule_context=request.get('rule_context', {}),
+                                      execution_texts=request.get('execution_texts', ()))
     # Source labels retain the host snapshot's origins across a lean semantic
     # view. Only quantity/product operands are narrowed by segment evidence;
     # dropping other label origins would change an already compiled proof.

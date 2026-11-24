@@ -170,7 +170,7 @@ def _text_trace(request, part, decision, bindings, roles):
     proofs.extend(dict(deepcopy(r), status='literal_bound', authority=r['proof']['authority']) for r in roles)
     evidence = decision['evidence_refs']
     mechanical = mechanical_source_refs(bindings) if decision['disposition'] == 'accept' else {
-        'claims': [], 'requirements': [], 'rules': []}
+        'claims': [], 'requirements': [], 'rules': [], 'products': []}
     combined = list(dict.fromkeys(evidence + mechanical['claims'] + mechanical['requirements']))
     if not set(combined).issubset(_owned_review_sources.review_evidence_refs(request, part)):
         raise ContractError('audit_evidence', '机械来源不属于当前片段。')

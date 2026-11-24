@@ -539,7 +539,7 @@ def _publication_appendix(answer):
     from data_agent.agent.publication.renderer import accepted_render_rows
     view,catalog=build_view(answer,'turn')
     selected={row['ref'] for row in view['products']}
-    selected.update(row['claim_id'] for row in catalog.values())
+    selected.update(row['claim_id'] for row in catalog.values() if row.get('claim_id'))
     for trace in accepted_render_rows(answer,visible=True):
         selected.update(trace.get('evidence_refs',()))
     host=answer['source_snapshot']
@@ -550,7 +550,11 @@ def _publication_appendix(answer):
     outcomes = "\n".join("- " + o["requirement_id"] + "：" + o["status"] + ("；" + o["reason"] if o["reason"] else "") for o in answer["requirement_outcomes"])
     versions=sorted({(row['dataset'],row['version_id']) for rows in view['source_versions'].values() for row in rows})
     version_text='\n\n### 来源版本\n\n'+'\n'.join('- '+name+' / '+version for name,version in versions) if versions else ''
-    return "### 接受答案来源\n\n" + answer["answer_id"] + "\n\n" + sources + version_text + "\n\n### 原需求交付\n\n" + outcomes
+    inputs={(row['origin']['receipt_id'],row['origin']['method'],row['origin']['execution_binding_ref']['sha256'])
+            for row in catalog.values() if row['kind']=='execution_text'}
+    input_text=('\n\n### 执行参数原文出处\n\n'+'\n'.join('- '+rid+' / '+method+' / '+sha for rid,method,sha in sorted(inputs))
+        +'\n\n仅证明原调用参数文字，不证明算法正确、逐分支执行或实际结果。') if inputs else ''
+    return "### 接受答案来源\n\n" + answer["answer_id"] + "\n\n" + sources + version_text + input_text + "\n\n### 原需求交付\n\n" + outcomes
 
 
 def _export_public_messages(session_id, title, format, messages, include_charts=True, chart_paths=None, *,

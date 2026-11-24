@@ -676,6 +676,16 @@ def test_python_without_data_is_a_program_result_not_a_dataset_measurement(engin
     effect=next(e for e in answer['source_snapshot']['effects'] if e['action']=='run_python')
     assert effect['details']['outputs']=={'calendar':{'days':29}},result
     assert not effect['data_identities'] and not answer['source_snapshot']['claims']
+    from data_agent.agent.publication.facts import execution_parameter_texts
+    from data_agent.agent.publication.answer_references import execution_text_catalog,compile_runs
+    sources=execution_parameter_texts(loop.context,answer['source_snapshot'])
+    catalog=execution_text_catalog([row for row in sources if row['origin']['product_kind']=='effect'
+        and row['origin']['product_ref']==effect['id'] and row['origin']['parameter_path']==['code']])
+    key,=catalog
+    compiled=compile_runs([{'ref':key}],catalog)
+    assert catalog[key]['text']=="result={'calendar':{'days':calendar.monthrange(2024,2)[1]}}"
+    assert compiled['claim_refs']==compiled['selected_claim_refs']==[]
+    assert catalog[key]['origin']['receipt_id']==effect['receipt_id']
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer
 
 

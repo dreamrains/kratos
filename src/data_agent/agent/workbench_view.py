@@ -23,7 +23,7 @@ def _saved_status_label(answer, requirement_id, status):
     return STATUS_LABELS.get(status,status)
 
 
-def _reviewed_guidance(answer, requirement, current_claim_ids, requirement_current):
+def _reviewed_guidance(answer, requirement, current_claim_ids, requirement_current, *, execution_text_current=None):
     """Read typed, reviewed original spans; never infer actions from prose."""
     result = []
     if not requirement_current:
@@ -38,7 +38,9 @@ def _reviewed_guidance(answer, requirement, current_claim_ids, requirement_curre
                 or not isinstance(value, str) or not value
                 or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(answer["body"])
                 or answer["body"][start:end] != value
-                or not isinstance(refs, list) or not set(refs).issubset(current_claim_ids)):
+                or not isinstance(refs, list) or not set(refs).issubset(current_claim_ids)
+                or any(execution_text_current is None or not execution_text_current(binding)
+                       for binding in trace.get('host_bindings', ()) if binding['kind']=='execution_text')):
             continue
         result.append({"answer_id": answer["answer_id"], "snapshot_digest": answer["snapshot_digest"],
                        "requirement_id": requirement["id"], "source_turn": requirement["source_turn"],
@@ -266,6 +268,27 @@ def build_workbench_view(state, *, current_request=None):
                     "summary": trace['rendered_text'], "confidence": "host_verified",
                     "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
             guidance_claims=set()
+            def execution_text_current(binding):
+                origin = binding['proof']['origin']
+                product = next((p for p in answer['source_snapshot'][
+                    {'claim':'claims','artifact':'artifacts','effect':'effects'}[origin['product_kind']]]
+                    if p['id']==origin['product_ref']), None)
+                matches = receipts.get(origin['receipt_id'], ())
+                if product is None or len(matches)!=1:
+                    return False
+                receipt = matches[0]
+                if (receipt.get('execution_binding_ref') != origin['execution_binding_ref']
+                        or receipt.get('structured_result_sha256') != origin['result_sha256']
+                        or receipt.get('tool_name') != origin['method']
+                        or not artifact_identity_matches(state.session_id, dict(
+                            origin['execution_binding_ref'],session_id=state.session_id))):
+                    return False
+                if origin['product_kind']=='claim':
+                    return claim_current(product)
+                identities = product.get('data_identities', product.get('target',{}).get('data_identities',{}))
+                detail = receipt.get('detail_ref', {})
+                return identities_current(identities) and artifact_identity_matches(state.session_id,
+                    dict(detail,session_id=state.session_id))
             texts=list(accepted_render_rows(answer,{'text'},visible=True))
             if any(row.get('purpose')=='conditional_action' and row.get('semantic_reviewed') is True for row in texts):
                 from data_agent.agent.publication.answer_source import build_view
@@ -287,7 +310,7 @@ def build_workbench_view(state, *, current_request=None):
                 seen.add(rid)
                 req = original_requirements[rid]
                 guidance = _reviewed_guidance(answer, req, guidance_claims,
-                    rid in live and outcome['status']!='withdrawn')
+                    rid in live and outcome['status']!='withdrawn', execution_text_current=execution_text_current)
                 guidance_rows.extend(row for row in guidance if row['purpose']=='conditional_action')
                 if outcome["status"] not in {"answered", "withdrawn"}:
                     # Only this requirement's accepted deliveries and explicitly

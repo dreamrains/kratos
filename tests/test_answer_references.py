@@ -11,6 +11,66 @@ from data_agent.agent.publication.answer_references import (
 from data_agent.agent.publication.contracts import ContractError, digest
 
 
+def execution_source(request, *, kind='claim'):
+    from data_agent.agent.publication.contracts import encode
+    product = request['claims'][1]
+    return {'text':'# Alice 1000 😀 ``` <script>unsafe()</script>\nresult = 999\n',
+        'origin':{'product_kind':kind,'product_ref':product['id'],
+            'product_sha256':digest(encode(product)),'session_id':'s','receipt_id':'call_a',
+            'method':'run_python','parameter_path':['code'],
+            'execution_binding_ref':{'path':'tool_outputs/original.json','sha256':digest('dispatch')},
+            'result_sha256':digest('actual result')}}
+
+
+@pytest.mark.parametrize('kind',['claim','artifact','effect'])
+def test_execution_text_is_a_source_only_literal_not_a_result_or_quantity(kind):
+    from data_agent.agent.publication.answer_references import terminal_reference_catalog,reference_slots,resolve_run_slots,compile_literal_references
+    from data_agent.agent.publication.live_review import analyze_literals
+    from data_agent.agent.publication.review_sources import mechanical_source_refs
+    request,part=context()
+    source=execution_source(request,kind=kind)
+    request['execution_texts']=[source]
+    catalog=part_reference_catalog(request,part)
+    key,= [key for key,row in catalog.items() if row['kind']=='execution_text']
+    public=terminal_reference_catalog(catalog)
+    slot=next(slot for slot,ref in reference_slots(public).items() if ref==key)
+    assert slot.startswith('t') and 'text' not in public[key] and 'Alice' not in str(public)
+    assert public[key]['source_product']=={'kind':kind,'ref':'total'}
+    result=compile_runs([{'text':'😀 Exact recorded parameter:'},
+        resolve_run_slots({'ref':slot},reference_slots(public))],catalog)
+    assert source['text'] in result['text'] and '\n````\n' in result['text']
+    assert result['claim_refs']==result['selected_claim_refs']==[]
+    part.update(text=result['text'],host_bindings=result['host_bindings'])
+    bindings,_,unbound=analyze_literals(request,part)
+    assert unbound==[] and bindings[0]['proof']['origin']==source['origin']
+    assert mechanical_source_refs(bindings)=={'claims':[],'requirements':[],'rules':[],
+        'products':[{'kind':kind,'ref':'total'}]}
+    span=bindings[0]['source']
+    declared=compile_literal_references(part['text'],[dict(span,value={'ref':key})],catalog)
+    assert declared['host_bindings']==bindings and declared['claim_refs']==[]
+    outside=compile_runs([{'ref':key},{'text':' Actual measured result: 999.'}],catalog)
+    _,_,unbound=analyze_literals(request,dict(part,text=outside['text'],host_bindings=outside['host_bindings']))
+    assert [atom['literal'] for atom in unbound]==['999']
+    for run in [{'ref':key,'decimals':0},{'ref':key,'display':{'style':'percent','decimals':0}},
+                {'expression':{'op':'negate','inputs':[{'ref':key}]},'display':{'style':'raw','decimals':0}}]:
+        with pytest.raises(ContractError):compile_runs([run],catalog)
+    with pytest.raises(ContractError):verify_literal({'ref':key},catalog,'999')
+
+
+@pytest.mark.parametrize('changed',['product_ref','receipt_id','session_id','method','parameter_path','execution_binding_ref','result_sha256','product_sha256'])
+def test_execution_text_proof_never_borrows_equal_text_from_a_different_original(changed):
+    request,part=context();source=execution_source(request)
+    request['execution_texts']=[source]
+    catalog=part_reference_catalog(request,part)
+    key,=[key for key,row in catalog.items() if row['kind']=='execution_text']
+    result=compile_runs([{'ref':key}],catalog)
+    part.update(text=result['text'],host_bindings=result['host_bindings'])
+    assert validate_host_bindings(request,part)
+    source['origin'][changed]=(['other'] if changed=='parameter_path' else
+        {'path':'tool_outputs/other.json','sha256':digest('other')} if changed=='execution_binding_ref' else 'other')
+    with pytest.raises(ContractError):validate_host_bindings(request,part)
+
+
 VALUES = [.55, .42, .31, .24, .18, .13, .10]  # Original M02 seven observations.
 ORIGINAL = '计算D1至D7原值，D30可以保持未知。分析文件: M02-retention.csv。窗口2026-09-01至2026-09-07。'
 

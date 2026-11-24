@@ -59,6 +59,58 @@ def load_execution_binding(context, receipt):
     return original
 
 
+def execution_parameter_texts(context, host):
+    """Optional literal sources from admitted products' exact dispatches.
+
+    Admission/currentness belongs to the product owner. This reads only those
+    calls' actual parameters, never arbitrary strings in the host snapshot.
+    A string records an execution input, not a result or executed branch.
+    """
+    from .contracts import digest
+    receipts = {row['id']: row for row in context.analysis_state.tool_receipts}
+    originals, result = {}, []
+
+    def strings(value, path):
+        if len(path) > 16:
+            return
+        if isinstance(value, str) and value:
+            yield path, value
+        elif isinstance(value, dict):
+            for key, child in sorted(value.items()):
+                yield from strings(child, path + [key])
+        elif isinstance(value, list):
+            for index, child in enumerate(value):
+                yield from strings(child, path + [index])
+
+    for kind, key in (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects')):
+        for product in host.get(key, ()):
+            product_sha256 = digest(encode(product))
+            bases = product.get('basis_refs', ()) if kind == 'claim' else [
+                product.get('target', {}) if kind == 'artifact' else product]
+            for basis in bases:
+                rid = basis.get('receipt_id')
+                receipt = receipts.get(rid)
+                if (not receipt or receipt.get('session_id') != context.session_id
+                        or basis.get('result_sha256') != receipt.get('structured_result_sha256')):
+                    continue
+                if rid not in originals:
+                    try:
+                        originals[rid] = load_execution_binding(context, receipt)
+                    except (OSError, ValueError, KeyError, TypeError):
+                        originals[rid] = None
+                original = originals[rid]
+                if original is None:
+                    continue
+                for path, value in strings(original['method_parameters'], []):
+                    result.append({'text': value, 'origin': {
+                        'product_kind': kind, 'product_ref': product['id'],
+                        'product_sha256': product_sha256, 'session_id': context.session_id,
+                        'receipt_id': rid, 'method': original['method'], 'parameter_path': path,
+                        'execution_binding_ref': deepcopy(receipt['execution_binding_ref']),
+                        'result_sha256': receipt['structured_result_sha256']}})
+    return result
+
+
 
 
 def _load_receipt_result_originals(*, session_id, receipt_id, operation=False, context=None):

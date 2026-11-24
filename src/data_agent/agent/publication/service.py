@@ -44,11 +44,12 @@ def _assembly_origin(node):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 prior_context=None, retained_text=(), current_request_id=None):
+                 prior_context=None, retained_text=(), current_request_id=None, execution_texts=()):
         from .contracts import HostSnapshot
         if not isinstance(snapshot, HostSnapshot):
             raise ContractError('snapshot_origin', '当前发布须消费域构造属主已核的快照。')
         self.retained_text = retained_text
+        self.execution_texts = deepcopy(execution_texts)
         self.snapshot = snapshot
         if current_request_id is not None and (not isinstance(current_request_id,str) or not current_request_id):
             raise ContractError('request_origin','规范请求身份须为实际非空字符串。')
@@ -86,7 +87,7 @@ class PublicationService:
         available_products = {'claim': claims, 'artifact': artifacts, 'effect': effects}
         # Actual empirical context, independent of needs_analysis/input routing.
         numeric_context=quantity_binding_context(host,requirements=list(active.values()),
-            rule_context=self.rule_context)
+            rule_context=self.rule_context, execution_texts=self.execution_texts)
         frozen = strict_loads(literal_evidence, max_bytes=len(literal_evidence.encode('utf-8'))) if literal_evidence else {}
         terminal_proofs = frozen.get('parts', {}) if frozen.get('rules') == self.rule_context else {}
         text_proofs = {}
@@ -565,6 +566,7 @@ class PublicationService:
                                for reference in {p['execution_context_ref'] for p in hypothesis_parts
                                                  if p.get('execution_context_ref') is not None}},
                            "claims":list(review_claims.values()),"parts":audit_parts,"rule_context":deepcopy(self.rule_context),
+                            "execution_texts":deepcopy(self.execution_texts),
                            "_presentation_proposals":{row['slot']:row['text'] for row in presentation_rows},
                            "claim_source_labels":{cid: sorted(source_version_labels(claim)) for cid,claim in claims.items()},
                            "reference_labels":labels,
