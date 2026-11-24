@@ -1161,3 +1161,74 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(engine,m
         assert any(row.get('id')==artifact['id'] for row in projected) is allow_all
     assert meta_path.read_bytes()==raw and len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'result_source'),original)
+
+
+@pytest.mark.parametrize('mode',['direct_default','direct_time','curve_result'])
+@pytest.mark.parametrize('window',['union','excludes_last','unknown_date','unknown_column'])
+def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_source_bound(engine,monkeypatch,mode,window):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from plotly.graph_objects import Figure
+    from data_agent.llm.client import ToolCall
+    from data_agent.tools.chart_contract import _plot_array_values
+    from data_agent.agent.publication.products import collect_products,tool_display_projection
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.session.public_messages import public_artifacts
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    def unavailable(*args,**kwargs):raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    dates=['2026-09-01','2026-09-10','2026-09-10']
+    original=pd.DataFrame({'when':dates,'amount':[10,20,30]})
+    if mode=='curve_result':
+        original=pd.DataFrame({'when':dates+['2026-09-10','2026-09-10'],
+                               'age':[1,2,3,4,5],'value':[10,20,40,80,160]})
+    if window=='unknown_date':original.loc[1,'when']=None
+    if mode=='direct_time':original['when']=pd.to_datetime(original['when'])
+    persist_original_data(loop,'date_source',original)
+    methods=['create_chart'] if mode!='curve_result' else ['curve_fitting','create_chart']
+    native_operation_request(loop,'Compute the original chart; disclose values only within these exact two date windows, using when as the date column.',methods)
+    permission=scope(datasets=('date_source',),operations=('description','chart'))
+    rows={'period_a':'2026-09-01~2026-09-01',
+          'period_b':'2026-09-02~2026-09-02' if window=='excludes_last' else '2026-09-10~2026-09-10',
+          'filters':{'date_column':'absent' if window=='unknown_column' else 'when'}}
+    fields=['age','value'] if mode=='curve_result' else ['amount','when'] if mode=='direct_time' else ['amount']
+    permission['output_limits']=[{'source_ref':'date_source','fields':fields,'row_scope':rows,
+        'granularities':['records'] if mode=='direct_default' else ['aggregate','records'] if mode=='direct_time' else ['aggregate']}]
+    args={'chart_type':'line','data':'date_source','purpose':'exploratory','title':'Original observations'}
+    if mode=='direct_time':args.update(x_col='when',y_col='amount')
+    first={'name':'date_source','x_col':'age','y_col':'value','zero_values':'keep'} if mode=='curve_result' else args
+    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
+        proposed=[ToolCall('actual_first',methods[0],first)])
+    if mode=='curve_result':
+        rid,curve=native_tool_receipt(loop,'registry','curve_fitting',first)
+        assert [point['y'] for point in curve['points']]==[10,20,40,80,160]
+        producer=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+        args.update(result_ref=producer['detail_ref']['path'],x_col='x',y_col='actual')
+    rid,result=native_tool_receipt(loop,'registry','create_chart',args,result_kind='tool')
+    assert rid and not result.is_error and result.artifacts
+    meta_path=cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']
+    raw=meta_path.read_bytes();metadata=json.loads(raw)
+    plotted=[_plot_array_values(trace['y']) for trace in metadata['figure']['data']]
+    if mode=='curve_result':assert plotted==[[10,20,40,80,160]]
+    elif mode=='direct_default':assert plotted==[[10,20,30]]
+    else:assert plotted==[[10,30] if window=='unknown_date' else [10,50]]
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,artifacts,_,_,effects,catalogue,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
+    artifact,=artifacts
+    assert artifact['target']['chart_binding']['output_scope']['row_scope'] is None
+    original_scope,grants=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(original_scope,grants,catalogue,claims,artifacts,effects)
+    visible=window=='union'
+    assert (artifact['id'] not in excluded) is visible
+    public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
+    assert restricted and (result.data['artifact_path'] in public['summary']) is visible
+    loop._auto_save()
+    for projected in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+        assert any(row.get('id')==artifact['id'] for row in projected) is visible
+    assert meta_path.read_bytes()==raw and len(author.requests)==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'date_source'),original)

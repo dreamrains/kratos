@@ -312,11 +312,15 @@ def disclosure_exclusions(scope, grants, rows, claims, artifacts, effects):
                     if grain=='records' and not fields or unresolved or not origins<=set(limit['fields']):
                         excluded.add(ref); break
                 if limit['row_scope'] is not None:
-                    if tool=='export_data':
+                    if (tool=='export_data' or row['kind']=='chart' and output is not None
+                            and output['row_scope'] is None):
+                        # A verified complete source is an upper bound on the
+                        # plotted rows/aggregates. Do not invent a parameter
+                        # window or pick a date column when none was selected.
                         from data_agent.agent.context import get_current_context
                         context=get_current_context()
                         name=target.get('dataset')
-                        if (context is None or context.workspace._publication_records_within(
+                        if (len(identities)!=1 or context is None or context.workspace._publication_records_within(
                                 name,identities.get(name),limit['row_scope']) is not True):
                             excluded.add(ref);break
                         continue
