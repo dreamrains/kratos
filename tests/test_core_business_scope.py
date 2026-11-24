@@ -1150,7 +1150,9 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(engine,m
         receipt_ids={rid},_with_rows=True)
     artifact,=artifacts
     output=artifact['target']['chart_binding']['output_scope']
-    assert output=={'granularity':'aggregate','fields':expected_fields,'row_scope':row_scope}
+    expected_scope={'granularity':'aggregate','fields':expected_fields,'row_scope':row_scope}
+    if mode.startswith('comparison'):expected_scope['reference_date']='2026-09-10T00:00:00'
+    assert output==expected_scope
     original_scope,grants=receipt_output_scope(loop.context,receipt)
     excluded=disclosure_exclusions(original_scope,grants,rows,claims,artifacts,effects)
     assert (artifact['id'] not in excluded) is allow_all
@@ -1415,3 +1417,86 @@ def test_python_child_and_original_receipt_preserve_exact_clock_projection(engin
         assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python']
     assert len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'python_clock_source'),original)
+
+
+@pytest.mark.parametrize('method',['compare_periods','contribute_decomposition'])
+@pytest.mark.parametrize('relative',['this_month','last_month'])
+@pytest.mark.parametrize('route',['registry','direct'])
+def test_relative_disclosure_uses_each_original_methods_actual_reference_after_exclusions(engine,monkeypatch,method,relative,route):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from plotly.graph_objects import Figure
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.context import AgentContext,use_agent_context
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.publication.products import collect_products,tool_display_projection
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.session.public_messages import public_artifacts
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    def unavailable(*args,**kwargs):raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    original=pd.DataFrame({'when':pd.to_datetime(['2026-09-01','2026-09-01','2026-09-10','2026-09-10','2026-10-01']),
+                           'region':['A','B','A','B',None],'amount':[10,20,30,40,None]})
+    persist_original_data(loop,'relative_source',original)
+    methods=[method]+(['create_chart'] if method=='compare_periods' else [])
+    native_operation_request(loop,'Compute the two selected original windows; apply disclosure only within the original methods actual relative month.', methods)
+    args={'name':'relative_source','date_col':'when','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-10~2026-09-10'}
+    if method=='compare_periods':args['metrics']='amount'
+    else:args.update(metric='amount',dimension='region',agg_func='sum')
+    permission=scope(datasets=('relative_source',),operations=('description','chart'))
+    permission['output_limits']=[{'source_ref':'relative_source','fields':['amount','region'],
+        'row_scope':{'period_a':relative,'filters':{'date_column':'when'}},'granularities':['aggregate']}]
+    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
+        proposed=[ToolCall('actual_relative_method',method,args)])
+    rid,result=native_tool_receipt(loop,route,method,args)
+    assert rid
+    reference='2026-10-01T00:00:00' if method=='compare_periods' else '2026-09-10T00:00:00'
+    assert result['reference_date']==reference
+    if method=='compare_periods':
+        values=result['metrics']['amount']['exact_aggregates']
+        assert tuple(values[key] for key in ('period_a','period_b','diff'))==(30,70,40)
+    else:
+        assert result['period_a']['value']==30 and result['period_b']['value']==70 and result['total_change']==40
+        assert result['observation']['excluded_rows']==1
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
+    assert claims
+    assert all(claim['target']['output_scope']['reference_date']==reference for claim in claims)
+    permitted,grants=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(permitted,grants,rows,claims,artifacts,effects)
+    visible=(relative=='last_month') if method=='compare_periods' else (relative=='this_month')
+    assert all((claim['id'] not in excluded) is visible for claim in claims)
+    public,restricted=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
+    assert restricted
+    if not visible:assert public['summary']=='工具原件已保存；受限内容未公开。'
+    chart_id=None
+    if method=='compare_periods':
+        chart_id,chart=native_tool_receipt(loop,'registry','create_chart',{
+            'chart_type':'line','result_ref':receipt['detail_ref']['path'],'x_col':'period','y_col':'amount',
+            'purpose':'exploratory','title':'Actual compared values'},result_kind='tool')
+        assert chart_id and not chart.is_error
+        graph_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==chart_id)
+        _,graphs,_,_,_,_,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={chart_id},_with_rows=True)
+        graph,=graphs
+        assert graph['target']['chart_binding']['output_scope']['reference_date']==reference
+    loop._auto_save()
+    def cold_read():
+        state=load_analysis_state(loop.session_id)
+        cold=AgentContext(session_id=loop.session_id,project_name=state.project_name,analysis_state=state)
+        assert cold.workspace._restore_persisted_snapshot('relative_source')
+        with use_agent_context(cold):
+            cc,aa,_,_,ee,rr,_=collect_products(state,loop.session_id,receipt_ids={rid},_with_rows=True)
+            scope_original,gg=receipt_output_scope(cold,next(row for row in state.tool_receipts if row['id']==rid))
+            return cc,disclosure_exclusions(scope_original,gg,rr,cc,aa,ee)
+    cold_claims,cold_excluded=Context().run(cold_read)
+    assert cold_claims==claims and cold_excluded==excluded
+    if chart_id:
+        for view in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+            assert any(row.get('id')==graph['id'] for row in view) is visible
+    assert len(author.requests)==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'relative_source'),original)

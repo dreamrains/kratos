@@ -239,7 +239,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         actual = context.workspace._publication_period_comparison_result(receipt["method_parameters"])
         if actual is None:
             raise ContractError("result_contract_mismatch", "时段比较的真实来源不可核。")
-        if (encode(actual.get("combined")) != encode(result.get("combined"))
+        if (actual.get('reference_date')!=result.get('reference_date')
+                or encode(actual.get("combined")) != encode(result.get("combined"))
                 or any(encode(actual[period][key]) != encode(result[period][key])
                        for period in ("period_a", "period_b") for key in ("rows", "day_count"))):
             raise ContractError("native_combined_scope", "合并范围日历并集或源记录数不匹配；不能重复计重叠窗口。")
@@ -586,6 +587,10 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             from data_agent.tools.eda import comparison_chart_output_scope
             selected=list(product.get('metrics',[]))+list(result['parameters']['dimensions']) if product else []
             claim['target']['output_scope']=comparison_chart_output_scope(result,selected)
+        elif receipt['tool_name']=='contribute_decomposition':
+            from data_agent.tools.eda import period_output_scope
+            claim['target']['output_scope']=period_output_scope(result,result['parameters']['date_col'],
+                [result['metric'],result['dimension']])
         if receipt["tool_name"]=="curve_fitting":
             if scale_binding:
                 claim["target"]["curve_scale_binding"]=deepcopy(scale_binding)

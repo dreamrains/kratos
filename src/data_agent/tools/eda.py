@@ -814,9 +814,15 @@ def comparison_chart_output_scope(result, selected_fields):
         if column==columns['x']:continue  # Actual window labels, carried in row_scope.
         formula=parameters.get('metric_formulas',{}).get(column)
         fields.update((formula['numerator'],formula['denominator']) if formula else [column])
-    return {'granularity':'aggregate','fields':sorted(fields),'row_scope':{
-        **{key:'~'.join(result[key]['range']) for key in ('period_a','period_b')},
-        'filters':{'date_column':parameters['date_col']}}}
+    return period_output_scope(result,parameters['date_col'],fields)
+
+
+def period_output_scope(result,date_column,fields):
+    # This actual method owns the original reference day and resolved windows.
+    return {'granularity':'aggregate','fields':sorted(set(fields)),
+        'reference_date':result['reference_date'],'row_scope':{
+            **{key:'~'.join(result[key]['range']) for key in ('period_a','period_b')},
+            'filters':{'date_column':date_column}}}
 
 
 def _period_comparison_result(frame,arguments,algebra=None):
@@ -922,6 +928,7 @@ def _period_comparison_result(frame,arguments,algebra=None):
         return row
 
     result = {
+        "reference_date":ref_date.isoformat(),
         "period_a": {
             "label": period_a,
             "range": [str(pa[0].date()), str(pa[1].date())],
@@ -1248,6 +1255,7 @@ def _contribution_result(df,arguments):
     top_pos = [d["value"] for d in decomposition if d["direction"] == "positive"][:3]
 
     data = {
+        "reference_date":ref_date.isoformat(),
         "metric": metric,
         "dimension": dimension,
         "agg_func": agg_func,

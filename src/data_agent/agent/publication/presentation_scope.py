@@ -328,7 +328,8 @@ def disclosure_exclusions(scope, grants, rows, claims, artifacts, effects):
                         if key in {'start_date','end_date','period_a','period_b','filters'}}
                     if output is not None: actual=output['row_scope']
                     elif parameters.get('comparison_date_col'): actual['filters']={'date_column':parameters['comparison_date_col']}
-                    if not actual or not row_scope_contains(limit['row_scope'],actual):
+                    reference=output.get('reference_date') if output is not None else None
+                    if not actual or not row_scope_contains(limit['row_scope'],actual,reference_date=reference):
                         excluded.add(ref); break
             if ref in excluded: break
     return excluded
