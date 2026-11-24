@@ -436,7 +436,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","contribution_method"})
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
@@ -486,6 +486,29 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             or not isinstance(view['row_scopes'],list)):
                         raise ContractError('sandbox_input_projection','Python输入副本身份或形状无效。')
             target=claim['target']
+            if 'contribution_method' in target:
+                method=target['contribution_method']
+                fields(method,{'aggregation','metric','dimension','date_column','reference_date','periods','observation','percentage_denominators','denominator_values'})
+                if target['tool']!='contribute_decomposition' or method['aggregation'] not in {'sum','mean'}:
+                    raise ContractError('contribution_method','贡献分解必须绑定原方法。')
+                for key in ('metric','dimension','date_column','reference_date'):text(method[key],limit=2048)
+                fields(method['periods'],{'period_a','period_b'})
+                for period in method['periods'].values():
+                    fields(period,{'range','rows','day_count','weekday_count','weekend_count'})
+                    if (not isinstance(period['range'],list) or len(period['range'])!=2
+                            or any(not isinstance(value,str) for value in period['range'])
+                            or any(type(period[key]) is not int or period[key]<0 for key in ('rows','day_count','weekday_count','weekend_count'))):
+                        raise ContractError('contribution_method','实际窗口和记录数形状无效。')
+                fields(method['observation'],{'source_rows','effective_rows','excluded_rows','missing_time','invalid_time',
+                    'missing_metric','missing_dimension','outside_period_rows','overlap_rows'})
+                if any(type(value) is not int or value<0 for value in method['observation'].values()):
+                    raise ContractError('contribution_method','贡献分解审计必须保真实计数。')
+                if method['percentage_denominators']!={'contribution_pct':'abs(total_change)','total_change_pct':'abs(period_a.value)'}:
+                    raise ContractError('contribution_method','百分比分母角色无效。')
+                fields(method['denominator_values'],set(),{'contribution_pct','total_change_pct','daily_change_pct'})
+                import math
+                if any(type(value) not in {int,float} or not math.isfinite(value) or value<0 for value in method['denominator_values'].values()):
+                    raise ContractError('contribution_method','实际百分比分母无效。')
             if 'curve_observation' in target:
                 curve=target['curve_observation']
                 fields(curve,{'method','status','effective_n','observed_x_range','configuration','value_fields','coordinate_fields','label_fields','range_limitation_index'})

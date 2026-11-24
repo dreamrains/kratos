@@ -369,6 +369,43 @@ def product_detail_paths(output_scope, claims, effects):
             allowed.append(path)
         result[effect['id']] = allowed
     for claim in claims:
+        contribution=claim.get('target',{}).get('contribution_method')
+        if contribution is not None:
+            base=['target','contribution_method']
+            actual=claim['target']['output_scope']
+            window={key:actual[key] for key in ('reference_date',) if key in actual}
+            window['row_scope']={key:'~'.join(contribution['periods'][key]['range']) for key in ('period_a','period_b')}
+            window['row_scope']['filters']={'date_column':contribution['date_column']}
+            allowed=[[*base,'aggregation'],[*base,'percentage_denominators']]
+            members=[]
+            for key in ('metric','dimension','date_column'):
+                members.append(([*base,key],[contribution[key]],'metadata',window))
+            for key in ('period_a','period_b'):
+                scope=dict(window,row_scope={'start_date':contribution['periods'][key]['range'][0],
+                    'end_date':contribution['periods'][key]['range'][1],'filters':{'date_column':contribution['date_column']}})
+                members.append(([*base,'periods',key],[contribution['metric']],'aggregate',scope))
+            fields={'source_rows':[], 'effective_rows':[contribution[key] for key in ('metric','dimension','date_column')],
+                'excluded_rows':[contribution[key] for key in ('metric','dimension','date_column')],
+                'missing_time':[contribution['date_column']],'invalid_time':[contribution['date_column']],
+                'missing_metric':[contribution['metric']],'missing_dimension':[contribution['dimension']],
+                'outside_period_rows':[contribution[key] for key in ('metric','dimension','date_column')],
+                'overlap_rows':[contribution[key] for key in ('metric','dimension','date_column')]}
+            for key,refs in fields.items():
+                members.append(([*base,'observation',key],refs,'aggregate',{'row_scope':None}))
+            members.append(([*base,'reference_date'],[contribution['date_column']],'aggregate',{'row_scope':None}))
+            output=claim['basis_refs'][0]['result_path'][0]
+            denominator={'decomposition':'contribution_pct','total_change_pct':'total_change_pct',
+                         'daily_normalized':'daily_change_pct'}.get(output)
+            if denominator in contribution['denominator_values']:
+                members.append(([*base,'denominator_values',denominator],[contribution['metric']],'aggregate',window))
+            for path,fields,grain,scope in members:
+                if output_scope is not None:
+                    view=dict(claim,target=dict(claim['target'],output_scope=dict(scope,fields=fields,granularity=grain)))
+                    row={'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
+                        'artifact_ids':[],'effect_ids':[],'data_identities':{},'metrics':fields,'parameters':{}}
+                    if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):continue
+                allowed.append(path)
+            result[claim['id']]=allowed
         curve=claim.get('target',{}).get('curve_observation')
         if curve is not None:
             base=['target','curve_observation']
@@ -527,7 +564,7 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                         excluded.add(ref); break
                 if limit['row_scope'] is not None:
                     if (output is not None and output['row_scope'] is None
-                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting'} or row['kind']=='chart')):
+                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting','contribute_decomposition'} or row['kind']=='chart')):
                         # A verified complete source is an upper bound on the
                         # plotted rows/aggregates. Do not invent a parameter
                         # window or pick a date column when none was selected.

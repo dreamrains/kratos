@@ -517,8 +517,78 @@ def _observed_date_caption(scope):
     return '；'.join((parts or [_present(['scope','time_scope','columns'],'日期列观测范围：未提供','status_text')]) + [_present(['scope','time_scope','collection_cutoff'],'采集截止：未知','limitation')])
 
 
+def _contribution_caption(claim):
+    method=claim['target'].get('contribution_method')
+    base=['target','contribution_method']
+    pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(claim['scope']['dataset'])]
+    if method is None:
+        pieces.append(_cell(_present(base,'原正式产品未保存可核贡献分解方法详情，完整方法依据尚未交付。','limitation')))
+        return '\n\n'.join(pieces)
+    rows=[[_present([*base,'aggregation'],'实际聚合方法','heading'),method['aggregation']]]
+    withheld=False
+    for key,label in [('metric','实际指标字段'),('dimension','实际分组字段'),('date_column','实际日期字段'),('reference_date','本方法有效观测参考日')]:
+        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),method[key]])
+        else:withheld=True
+    pieces.append(_table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
+    for key,label in [('period_a','前期'),('period_b','后期')]:
+        path=[*base,'periods',key]
+        if not _detail_allowed(path):withheld=True;continue
+        period=method['periods'][key]
+        pieces.append(_cell(_present(path,label,'heading'))+'：'+'—'.join(_cell(value) for value in period['range']))
+        pieces.append(_table([_heading([*path,name],text) for name,text in
+            [('rows','有效记录数'),('day_count','窗口日数'),('weekday_count','工作日数'),('weekend_count','周末日数')]],
+            [[period[name] for name in ('rows','day_count','weekday_count','weekend_count')]]))
+    audit=[]
+    for key,label in [('source_rows','原始记录数'),('effective_rows','有效记录数'),('excluded_rows','联合排除记录数'),
+        ('missing_time','时间缺失数'),('invalid_time','无效时间数'),('missing_metric','指标缺失数'),
+        ('missing_dimension','维度缺失数'),('outside_period_rows','两期外有效记录数'),('overlap_rows','两期重叠记录数')]:
+        path=[*base,'observation',key]
+        if _detail_allowed(path):audit.append([_present(path,label,'heading'),method['observation'][key]])
+        else:withheld=True
+    if audit:pieces.append(_table([_heading([*base,'observation','label'],'源整体审计'),_heading([*base,'observation','value'],'实际数量')],audit))
+    pieces.append(_cell(_present([*base,'percentage_denominators'],
+        '贡献百分比分母为总变化的绝对值；总体变化百分比分母为前期值的绝对值；实际分母保显示舍入前的原运算值，零分母保持未知。','limitation')))
+    for key,label in [('contribution_pct','本表贡献百分比分母'),('total_change_pct','本次总体变化百分比分母'),('daily_change_pct','本次日均变化百分比分母')]:
+        path=[*base,'denominator_values',key]
+        if key in method['denominator_values'] and _detail_allowed(path):
+            pieces.append(_cell(_present(path,label))+': '+_cell(method['denominator_values'][key]))
+    if withheld:pieces.append(_cell(_present([*base,'withheld'],
+        '部分方法或源整体审计详情未获本轮披露资格，原完整依据保留。','limitation')))
+    pieces.append(_cell(_present([*base,'window_role'],
+        '以上为本方法实际窗口，不证明采集截止；逐项缺失计数可能重叠，不能相加替代联合排除数。','limitation')))
+    return '\n\n'.join(pieces)
+
+
+def _contribution_value(claim):
+    key=claim['basis_refs'][0]['result_path'][0]
+    value=claim['value']
+    if key in {'total_change','total_change_pct'}:
+        return _cell(_display_label(claim))+'：'+_shown_claim_value(claim)
+    if key in {'period_a','period_b'}:
+        # The caller's relative alias is an execution parameter, not the
+        # resolved window. Keep actual values, counts and calendar members.
+        names=('range','rows','value','day_count','weekday_count','weekend_count')
+        return _cell(_present(['value'], '前期结果' if key=='period_a' else '后期结果','heading'))+'\n\n'+_structured_tables({name:value[name] for name in names})
+    if key=='comparability':
+        names=('lengths_equal','day_count_a','day_count_b','weekday_ratio_diff','daily_avg_recommended')
+        return _structured_tables({name:value[name] for name in names})
+    if key=='daily_normalized':
+        names=('daily_avg_a','daily_avg_b','daily_change','daily_change_pct')
+        return _structured_tables({name:value[name] for name in names})
+    if key=='parameters':
+        return _cell(_present(['value'],'实际配置见本产品已核方法详情。'))
+    if key=='status':
+        return _cell(_present(['value'],'实际状态：'))+_cell(value)
+    # The exact source adapter has verified the original decomposition and
+    # diagnostic result. No parameter/scope object is used as table content.
+    if key in {'decomposition','observation'}:return _structured_tables(value)
+    return _cell(_present(['value'],'本成员尚无可核公开呈现，原件保留。','limitation'))
+
+
 def _scope_caption(claim, context, *, include_time=True):
     scope = claim["scope"]
+    if claim.get('target',{}).get('tool')=='contribute_decomposition':
+        return _contribution_caption(claim)
     audit = claim.get('target', {}).get('resample_audit')
     if audit is not None:
         # This exact method metadata travels with the formal product, including
@@ -649,6 +719,13 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
     if curve_table is not None:
         return curve_table
     target=claim.get("target",{})
+    if target.get('tool')=='contribute_decomposition':
+        shown=_contribution_value(claim)
+        if include_context:
+            shown+='\n\n'+_scope_caption(claim,context)+'\n\n'+('；'.join(_cell(note) for note in _limitations(claim)))
+        if claim['unit'] is not None:shown+='\n\n'+_cell(claim['unit'])
+        elif include_context:shown+='\n\n'+_cell(_unit_unknown())
+        return shown
     source_unit=target.get("source_unit_proof",{})
     scale=_curve_display_scale(claim)
     path=claim["basis_refs"][0]["result_path"]

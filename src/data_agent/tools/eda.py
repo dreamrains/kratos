@@ -825,6 +825,24 @@ def period_output_scope(result,date_column,fields):
             'filters':{'date_column':date_column}}}
 
 
+def contribution_output_scope(result, path):
+    """Actual displayed contribution members, separate from private inputs."""
+    metric, dimension = result['metric'], result['dimension']
+    column = result['parameters']['date_col']
+    key = path[0]
+    if key == 'observation':
+        # These diagnostics include the complete input, including outside and
+        # invalid rows. The two method windows cannot qualify their disclosure.
+        return {'granularity':'aggregate','fields':sorted({metric,dimension,column}),'row_scope':None,
+                'reference_date':result['reference_date']}
+    fields = [metric,dimension] if key in {'decomposition','top_negative','top_positive'} else [metric]
+    scope = period_output_scope(result,column,fields)
+    if key in {'period_a','period_b'}:
+        scope['row_scope'] = {'start_date':result[key]['range'][0],'end_date':result[key]['range'][1],
+                              'filters':{'date_column':column}}
+    return scope
+
+
 def _period_comparison_result(frame,arguments,algebra=None):
     name=arguments["name"];date_col=arguments.get("date_col","");metrics=arguments.get("metrics","");period_a=arguments.get("period_a","");period_b=arguments.get("period_b","");dimensions=arguments.get("dimensions","");metric_formulas=arguments.get("metric_formulas")
     if frame.columns.duplicated().any():raise ValueError("重名列不能确定比较输入。")
@@ -1303,6 +1321,8 @@ def _contribution_result(df,arguments):
 
     data.update(observation=observation,parameters={"metric":metric,"dimension":dimension,"date_col":date_col,"period_a":period_a,"period_b":period_b,"agg_func":agg_func},
         percentage_denominators={"contribution_pct":"abs(total_change)","total_change_pct":"abs(period_a.value)"},
+        percentage_denominator_values={'contribution_pct':abs(total_change),'total_change_pct':abs(total_a),
+            **({'daily_change_pct':abs(daily_a)} if 'daily_normalized' in data else {})},
         limitations=["仅对当前有效记录做描述性算术分解，不识别因果归因或验证业务驱动。",
             "mean采用前期总体均值中心化的合并加权贡献；缺席组条数/权重为0、均值未知，只使用已观测加权项。sum为分组观测总和之差。",
             "贡献百分比=贡献/abs(总变化)；总体变化百分比=变化/abs(前期值)，零分母未知；下降时贡献百分比可合计为-100%。",

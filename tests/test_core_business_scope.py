@@ -1611,7 +1611,9 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
     permitted,grants,authorization=receipt_output_scope(loop.context,receipt)
     excluded=disclosure_exclusions(permitted,grants,authorization,rows,claims,artifacts,effects)
     visible=(relative=='last_month') if method=='compare_periods' else (relative=='this_month')
-    assert all((claim['id'] not in excluded) is visible for claim in claims)
+    for claim in claims:
+        global_audit=method=='contribute_decomposition' and claim['basis_refs'][0]['result_path']==['observation']
+        assert (claim['id'] not in excluded) is (visible and not global_audit)
     public=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
     if not visible:assert public['summary']=='工具原件已保存；受限内容未公开。'
     chart_id=None
@@ -2468,6 +2470,122 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
     assert sorted(accepted_product_detail_paths(newer,'claim',claim['id']))==sorted(expected_paths)
     assert [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='describe_dataset']==[row for row in receipts if row['tool_name']=='describe_dataset']
     assert path.read_bytes()==raw
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('disclosure',['amount_only','window_groups','full_source'])
+def test_contribution_total_keeps_own_method_windows_without_private_group_or_global_audit(engine,route,disclosure):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.publication.products import read_products,tool_display_projection
+    from data_agent.agent.publication.renderer import Renderer
+    from data_agent.session.history import load_session
+    from data_agent.session.public_messages import public_messages
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_numeric_literal
+    loop,cfg=engine
+    group='PRIVATE_GROUP_Alice';marker='UNSELECTED_MEMBER_Alice'
+    frame=pd.DataFrame({'day':['2026-09-01','2026-09-01','2026-10-01','2026-10-01','2026-11-09','bad'],
+        group:[marker,'B',marker,'B',marker,'B'],'amount':[10.,30.,20.,50.,999.,7.]})
+    persist_original_data(loop,'orders',frame)
+    original='Deliver the actual sum change with its exact method windows, effective counts and necessary limits. Keep other group results and whole-source diagnostics private unless permitted; do not substitute observed min/max for method windows.'
+    args={'name':'orders','date_col':'day','metric':'amount','dimension':group,'agg_func':'sum',
+        'period_a':'2026-09-01~2026-09-02','period_b':'2026-10-01~2026-10-04'}
+    root=native_operation_request(loop,original,['contribute_decomposition'])
+    declaration={'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'difference',
+        'parameters':{'decomposition_output':'total_change','decomposition_aggregation':'sum',
+            'decomposition_dimension':group,'decomposition_date_col':'day','period_a':args['period_a'],'period_b':args['period_b']}}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('description',))
+    fields=['amount'] if disclosure=='amount_only' else ['amount','day',group]
+    windows={'period_a':args['period_a'],'period_b':args['period_b'],'filters':{'date_column':'day'}}
+    permission['output_limits']=[{'source_ref':'orders','fields':fields,
+        'row_scope':None if disclosure=='full_source' else windows,
+        'granularities':['aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['contribute_decomposition'],business_scope=permission,
+        proposed=[ToolCall('actual_contribution','contribute_decomposition',args)])
+    rid,result=native_tool_receipt(loop,route,'contribute_decomposition',args)
+    assert rid and result['period_a']['value']==40 and result['period_b']['value']==70 and result['total_change']==30
+    assert result['reference_date']=='2026-11-09T00:00:00'
+    assert result['observation']==dict(source_rows=6,effective_rows=5,excluded_rows=1,missing_time=0,
+        invalid_time=1,missing_metric=0,missing_dimension=0,outside_period_rows=1,overlap_rows=0)
+    assert result['daily_normalized']==dict(daily_avg_a=20.,daily_avg_b=17.5,daily_change=-2.5,
+        daily_change_pct=-12.5,note='Daily averages account for different period lengths')
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    total=next(row for row in claims if row['basis_refs'][0]['result_path']==['total_change'])
+    assert total['target']['output_scope']['fields']==['amount']
+    assert total['target']['contribution_method']['periods']['period_a']['day_count']==2
+    public=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
+    if disclosure=='amount_only':assert marker not in encode(public) and group not in encode(public)
+    runtime.publication_prompt(loop)
+    offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
+    view=json.loads(offered.view_json)
+    selected,=[slot for slot,row in view['product_slots'].items() if row['ref']==total['id']]
+    by_path={tuple(row['basis_refs'][0]['result_path']):row['id'] for row in claims}
+    offered_refs={row['ref'] for row in view['product_slots'].values()}
+    assert (by_path[('decomposition',)] in offered_refs)==(disclosure!='amount_only')
+    assert (by_path[('observation',)] in offered_refs)==(disclosure=='full_source')
+    poisoned=deepcopy(total)
+    poisoned['scope'].update(population='PRIVATE_POPULATION_Alice',grain='PRIVATE_GRAIN_Alice',
+        time_scope=encode({'parameters':{'condition':'PRIVATE_PARAMETER_Alice'},'other':'PRIVATE_OTHER_Alice'}))
+    renderer=Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
+    renderer.add_product('claim',poisoned,context=[poisoned],part_id='scope_proof',requirement_ids=[root['id']])
+    assert all(value not in renderer.body for value in ('PRIVATE_POPULATION_Alice','PRIVATE_GRAIN_Alice','PRIVATE_PARAMETER_Alice','PRIVATE_OTHER_Alice'))
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('publish_change','submit_answer',{'products':[selected],'content':[]})]);response.request_frame=offered
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and has_numeric_literal(body,30) and marker not in body
+    assert all(value in body for value in ('2026-09-01','2026-09-02','2026-10-01','2026-10-04','有效记录数','窗口日数'))
+    assert ('2026-11-09' in body)==(disclosure=='full_source')
+    assert (group in body)==(disclosure!='amount_only')
+    assert ('源整体审计' in body)==(disclosure=='full_source')
+    assert '不证明采集截止' in body and len(author.requests)==1 and len(reviewer.audit_requests)<=1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    paths=accepted_product_detail_paths(answer,'claim',total['id'])
+    assert all(['target','contribution_method','periods',key] in paths for key in ('period_a','period_b'))
+    assert (['target','contribution_method','reference_date'] in paths)==(disclosure=='full_source')
+    public,_=build_view(answer,'turn');assert marker not in encode(public)
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    displayed=public_messages(saved['messages'],loop.session_id)
+    assert marker not in encode([row for row in displayed if row.get('answer_ref')==reference])
+    if disclosure=='amount_only':assert marker not in encode(displayed)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert has_numeric_literal(text,30) and marker not in text
+        assert ('2026-11-09' in text)==(disclosure=='full_source')
+    assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
+    if route=='registry':
+        from tests.support.publication_runtime import NativeRewriteModel
+        from tests.test_n2_multiturn_context import fixed_client
+        from tests.support.review_observation import observed_turn
+        originals=[row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='contribute_decomposition']
+        rewrite=NativeRewriteModel();sdk=[]
+        loop.client=fixed_client(rewrite,sdk);loop.auxiliary_llm_client=fixed_client(rewrite,sdk)
+        observed_turn(loop,'仅改写原正式变化量与已发表方法范围，不新增计算、分组或源整体审计。')
+        newer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        assert has_numeric_literal(newer['body'],30) and marker not in newer['body']
+        assert ('2026-11-09' in newer['body'])==(disclosure=='full_source')
+        assert sorted(accepted_product_detail_paths(newer,'claim',total['id']))==sorted(paths)
+        assert [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='contribute_decomposition']==originals
+        assert path.read_bytes()==raw
 
 
 @pytest.mark.parametrize('field_scope',['y_only','xy','complete_points'])

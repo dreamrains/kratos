@@ -731,11 +731,11 @@ def test_contribution_real_exclusion_union_and_period_counts_are_visible(engine,
     assert any("因果" in v for v in r["limitations"])
 
 
-@pytest.mark.parametrize("fault",["mean","contribution","counts","scope","parameters","denominator"])
+@pytest.mark.parametrize("fault",["mean","contribution","counts","scope","parameters","denominator","actual_window","reference_date","boolean_count"])
 def test_contribution_closed_adapter_rejects_original_measurement_range_or_method_tampering(engine,monkeypatch,tmp_path,fault):
     from copy import deepcopy
     from data_agent.agent.publication import native
-    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.contracts import ContractError,encode
     loop,_=engine;persist_original_data(loop, "orders",_contribution_frame("new"))
     rid,_=execute(loop,"contribute_decomposition",_contribution_args());original=native.load_receipt_result;mutations=[]
     def changed(**kw):
@@ -748,8 +748,11 @@ def test_contribution_closed_adapter_rejects_original_measurement_range_or_metho
         elif fault=="counts":r["decomposition"][0]["count_a"]=99
         elif fault=="scope":r.setdefault("observation",{})["effective_rows"]=999
         elif fault=="parameters":r.setdefault("parameters",{})["agg_func"]="sum"
+        elif fault=="actual_window":r['period_a']['range'][1]='2026-09-02'
+        elif fault=="reference_date":r['reference_date']='2030-01-01T00:00:00'
+        elif fault=="boolean_count":r['period_a']['rows']=True
         else:r["percentage_denominators"]={}
-        assert r!=original_result
+        assert encode(r)!=encode(original_result)
         mutations.append({"receipt_id":receipt["id"],"detail_ref":deepcopy(receipt["detail_ref"]),
             "data_identities":deepcopy(binding["data_identities"]),"result_sha256":binding["result_sha256"],
             "original_result":original_result,"mutated_result":deepcopy(r)})
@@ -804,6 +807,10 @@ def test_contribution_exact_business_window_dimension_and_aggregation_binding(en
     products=[c for c in host["claims"] if c["id"] in required and c["basis_refs"][0]["receipt_id"]==rid and c["basis_refs"][0]["result_path"]==result_path]
     assert len(products)==1
     claim=products[0];assert claim["value"]==result[result_path[0]]
+    method=claim['target']['contribution_method']
+    assert method['periods']['period_a']==dict(range=['2026-09-01','2026-09-01'],rows=2,day_count=1,weekday_count=1,weekend_count=0)
+    assert method['periods']['period_b']['rows']==2 and method['aggregation']=='mean'
+    assert method['observation']==result['observation'] and method['denominator_values']=={'contribution_pct':15.}
     assert claim["target"]["business_product"]["metrics"]==["amount"] and claim["target"]["business_product"]["parameters"]==params
     assert claim["basis_refs"][0]["data_identities"]["orders"]==source_identity
     assert set(result["limitations"]).issubset(claim["limitations"])
@@ -812,6 +819,7 @@ def test_contribution_exact_business_window_dimension_and_aggregation_binding(en
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(has_record(body,dict(value=group,**values)) for group,values in expected.items())
     assert all(limit in visible_text(body) for limit in result["limitations"])
+    assert all(text in visible_text(body) for text in ('实际聚合方法','有效记录数','窗口日数','前期','后期'))
     assert persist_component_answer(loop,{"role":"assistant"},body) is None
     saved=load_session(loop.session_id)["messages"][-1];accepted=read_answer(loop.session_id,saved["answer_ref"])
     assert accepted["body"]==body==saved["content"] and accepted["source_snapshot"]["claims"]==host["claims"]
@@ -838,6 +846,25 @@ def test_contribution_original_calendar_normalization_and_outside_scope_are_disc
     assert r["daily_normalized"]=={"daily_avg_a":20.,"daily_avg_b":17.5,"daily_change":-2.5,"daily_change_pct":-12.5,"note":"Daily averages account for different period lengths"}
     assert r["observation"]["outside_period_rows"]==1 and r["observation"]["excluded_rows"]==0 and r["status"]=="complete"
     assert r["total_change"]==30.
+
+
+def test_contribution_method_details_keep_actual_denominators_before_display_rounding(engine):
+    from data_agent.agent.publication.products import read_products
+    loop,_=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'day':['2026-09-01','2026-10-01'],
+        'group':['A','A'],'amount':[1.23456789,2.46913578]}))
+    args=_contribution_args('sum')
+    args.update(period_a='2026-09-01~2026-09-03',period_b='2026-10-01~2026-10-04')
+    rid,result=execute(loop,'contribute_decomposition',args)
+    assert result['period_a']['value']==1.2346 and result['total_change']==1.2346
+    assert result['daily_normalized']['daily_avg_a']==.4115
+    assert result['percentage_denominator_values']=={'contribution_pct':1.23456789,
+        'total_change_pct':1.23456789,'daily_change_pct':1.23456789/3}
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    for key,denominator in [('decomposition','contribution_pct'),('total_change_pct','total_change_pct'),('daily_normalized','daily_change_pct')]:
+        claim=next(row for row in claims if row['basis_refs'][0]['result_path']==[key])
+        assert claim['target']['contribution_method']['denominator_values']=={denominator:result['percentage_denominator_values'][denominator]}
 
 
 @pytest.mark.parametrize("args",[{"agg_func":"median"},{"metric":"missing"},{"dimension":"missing"},{"date_col":"missing"},{"period_a":"invalid"}])
