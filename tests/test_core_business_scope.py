@@ -35,6 +35,37 @@ def authorize(loop, business_scope):
     return author
 
 
+
+def _publish_scoped_chart_fixture(loop,receipt_id,expected_title,*,accept=True):
+    """One fixed audit fixture, real selection/service/CAS save; no model claim."""
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.runtime import commit
+    from data_agent.agent.request_context import current_request_root
+    from tests.support.component_drafts import component_snapshot,compose_component
+    from tests.support.audit_return import bind,document
+    snapshot=component_snapshot(loop)
+    artifact,=[row for row in snapshot.as_dict()['artifacts'] if row['target']['receipt_id']==receipt_id]
+    owner=current_request_root(loop.context.analysis_state,loop.messages)['id']
+    reviewed=[]
+    def review(view):
+        chart,=[part for part in view['parts'] if part.get('purpose')=='chart_presentation']
+        assert chart['text']==expected_title
+        reviewed.append(view)
+        return bind(view,document(view,[{'part_id':part['part_id'],
+            'disposition':'gap' if part is chart and not accept else 'accept',
+            'reason':'Original fixture excludes the private title.' if part is chart and not accept else
+                     'Original fixture permits this exact chart and original scope.'}
+            for part in view['parts']]))
+    service=PublicationService(snapshot,auditor=review)
+    answer=compose_component(service,sections=[{'requirement_ids':[owner],
+        'parts':[{'kind':'artifact','ref':artifact['id']}]}],selected={('artifact',artifact['id']):[owner]}).as_dict()
+    assert len(reviewed)==1
+    loop._publication_service=service;loop._accepted_answer=answer
+    from uuid import uuid4
+    assert commit(loop,{'role':'assistant','reply_id':uuid4().hex,'content':answer['body']},answer['body']) is None
+    return answer
+
+
 def test_scope_permits_later_native_method_and_technical_correction(engine):
     from data_agent.agent.execution_authorization import require_tool_permission
     loop,_=engine
@@ -888,7 +919,7 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(engi
     excluded=disclosure_exclusions(authorized,grants,rows,native_claims,artifacts,effects)
     assert (artifact['id'] not in excluded) is visible
     public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
-    assert restricted and (result.data['artifact_path'] in public['summary']) is visible
+    assert restricted and result.data['artifact_path'] not in public['summary']
     snapshot=component_snapshot(loop).as_dict()
     assert any(artifact['id'] in req.get('disclosure_excluded_refs',()) for req in snapshot['requirements']) is not visible
     if not visible:
@@ -944,6 +975,12 @@ def test_public_chart_lists_downloads_reports_and_delete_use_original_disclosure
     root=cfg.sessions_resolved/loop.session_id
     originals={record['id']:{suffix:(root/'charts'/Path(record['path']).with_suffix(suffix).name).read_bytes()
         for suffix in ('.html','.json','.png')} for record in (private,visible)}
+    assert not [row for row in public_artifacts(loop.session_id,context=loop.context) if row['type']=='chart']
+    assert not Context().run(lambda:public_artifacts(loop.session_id))
+    visible_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='create_chart'
+        and row['method_parameters']['title']=='Amount only')
+    _publish_scoped_chart_fixture(loop,visible_receipt['id'],'Amount only')
+    manifest=list_artifacts(loop.session_id)  # Includes the private AA original after real CAS save.
     state_bytes=(root/'analysis_state.json').read_bytes()
     assert [row['path'] for row in public_artifacts(loop.session_id,context=loop.context) if row['type']=='chart']==[visible['path']]
     cold=Context().run(lambda:public_artifacts(loop.session_id))
@@ -1213,8 +1250,10 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(engine,m
     excluded=disclosure_exclusions(original_scope,grants,rows,claims,artifacts,effects)
     assert (artifact['id'] not in excluded) is allow_all
     public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
-    assert restricted and (result.data['artifact_path'] in public['summary']) is allow_all
+    assert restricted and result.data['artifact_path'] not in public['summary']
     loop._auto_save()
+    assert not any(row.get('id')==artifact['id'] for row in public_artifacts(loop.session_id,context=loop.context))
+    if allow_all:_publish_scoped_chart_fixture(loop,rid,'Original result values')
     for projected in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
         assert any(row.get('id')==artifact['id'] for row in projected) is allow_all
     assert meta_path.read_bytes()==raw and len(author.requests)==1
@@ -1284,8 +1323,10 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     visible=window=='union'
     assert (artifact['id'] not in excluded) is visible
     public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
-    assert restricted and (result.data['artifact_path'] in public['summary']) is visible
+    assert restricted and result.data['artifact_path'] not in public['summary']
     loop._auto_save()
+    assert not any(row.get('id')==artifact['id'] for row in public_artifacts(loop.session_id,context=loop.context))
+    if visible:_publish_scoped_chart_fixture(loop,rid,'Original observations')
     for projected in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
         assert any(row.get('id')==artifact['id'] for row in projected) is visible
     assert meta_path.read_bytes()==raw and len(author.requests)==1
@@ -1552,6 +1593,8 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
     cold_claims,cold_excluded=Context().run(cold_read)
     assert cold_claims==claims and cold_excluded==excluded
     if chart_id:
+        assert not any(row.get('id')==graph['id'] for row in public_artifacts(loop.session_id,context=loop.context))
+        if visible:_publish_scoped_chart_fixture(loop,chart_id,'Actual compared values')
         for view in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
             assert any(row.get('id')==graph['id'] for row in view) is visible
     assert len(author.requests)==1
@@ -1693,3 +1736,81 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
             assert http.get('/api/files/'+record['path']).status_code==403
         finally:index.write_bytes(index_raw)
     assert path.read_bytes()==raw and list_artifacts(loop.session_id)==manifest and len(author.requests)==1
+
+
+@pytest.mark.parametrize('accept',[True,False])
+def test_restricted_chart_open_text_is_private_until_the_original_once_review_and_saved_aa(engine,monkeypatch,accept):
+    import json
+    import hashlib
+    import pandas as pd
+    from pathlib import Path
+    from contextvars import Context
+    from plotly.graph_objects import Figure
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import collect_products,tool_display_projection
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.session.public_messages import public_artifacts,public_messages
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.web.app import create_app
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.test_publication_runtime_chart_artifact_writes import _S3_WRITE_PNG
+    loop,cfg=engine
+    monkeypatch.setattr(Figure,'to_image',lambda *args,**kwargs:_S3_WRITE_PNG)
+    marker='PRIVATE_OPEN_TEXT_Alice'
+    title='Amount observations' if accept else marker
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20,30]}))
+    native_operation_request(loop,'Draw the exact amount observations; disclose the allowed values and preserve the original evidence boundary.',['create_chart'])
+    permission=scope(operations=('chart',))
+    permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,
+        'granularities':['records','aggregate','metadata']}]
+    arguments={'chart_type':'line','data':'orders','title':title,'purpose':'exploratory'}
+    author=authorize_existing_request(loop,permitted=['create_chart'],business_scope=permission,
+        proposed=[ToolCall('original_graph','create_chart',arguments)])
+    rid,result=native_tool_receipt(loop,'registry','create_chart',arguments,result_kind='tool')
+    assert rid and not result.is_error
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    own=cfg.sessions_resolved/loop.session_id
+    metadata=json.loads((own/result.data['chart_metadata_ref']).read_bytes())
+    from data_agent.tools.chart_contract import _plot_array_values
+    assert _plot_array_values(metadata['figure']['data'][0]['y'])==[10,20,30]
+    _,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
+    artifact,=artifacts
+    original_scope,grants=receipt_output_scope(loop.context,receipt)
+    assert artifact['id'] not in disclosure_exclusions(original_scope,grants,rows,[],artifacts,effects)
+    projected,limited=tool_display_projection(loop.context,receipt,result.to_web())
+    assert limited and result.data['artifact_path'] not in projected['summary'] and marker not in json.dumps(projected)
+    loop._auto_save()
+    files={suffix:(own/'charts'/Path(result.data['artifact_path']).with_suffix(suffix).name).read_bytes()
+        for suffix in ('.html','.json','.png')}
+    for view in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+        assert not any(row.get('id')==artifact['id'] for row in view) and marker not in json.dumps(view)
+    current=build_workbench_view(loop.context.analysis_state,current_request=next(row for row in loop.context.analysis_state.answer_requirements if row.get('request_root')))
+    assert marker not in json.dumps(current) and not any(row.get('reply_artifacts') for row in current['current_results'])
+    with create_app().test_client() as http:
+        for suffix in files:assert http.get('/api/files/'+Path(result.data['artifact_path']).with_suffix(suffix).as_posix()).status_code==403
+    answer=_publish_scoped_chart_fixture(loop,rid,title,accept=accept)
+    assert any(row.get('ref')==artifact['id'] and row.get('disposition')=='accepted' for row in answer['render_trace']) is accept
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    raw_answer=(own/reference['path']).read_bytes()
+    assert ('sha256:'+hashlib.sha256(raw_answer).hexdigest())==reference['sha256']
+    if not accept:assert marker in raw_answer.decode('utf-8') and marker not in answer['body']
+    for view in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+        assert any(row.get('id')==artifact['id'] for row in view) is accept
+        assert marker not in json.dumps(view)
+    saved=load_session(loop.session_id)
+    assert marker not in json.dumps(public_messages(saved['messages'],loop.session_id))
+    reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format='markdown')
+    assert exported['status']=='exported'
+    assert marker not in (cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+    with create_app().test_client() as http:
+        for suffix,raw in files.items():
+            response=http.get('/api/files/'+Path(result.data['artifact_path']).with_suffix(suffix).as_posix())
+            assert response.status_code==(200 if accept else 403)
+            if accept:assert response.data==raw
+    assert all((own/'charts'/Path(result.data['artifact_path']).with_suffix(suffix).name).read_bytes()==raw for suffix,raw in files.items())
+    assert (own/reference['path']).read_bytes()==raw_answer and len(author.requests)==1

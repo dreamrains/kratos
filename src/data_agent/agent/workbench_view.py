@@ -417,8 +417,12 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
             groups.append({'id': receipt['id'], 'code': code,
                 'status': 'stale' if code == 'product_source_stale' else 'unavailable',
                 'label': '当前计算产品不可用', 'rendered_content': ''})
-    for artifact in direct.values():
-        if artifact.get('type') != 'chart' or artifact['target'].get('completion_gap'):
+    from data_agent.session.public_messages import public_chart_artifacts
+    charts=[artifact for artifact in direct.values() if artifact.get('type')=='chart']
+    visible_charts={row['path'] for row in public_chart_artifacts(state.session_id,context=context)} if charts else set()
+    for artifact in charts:
+        if ('sessions/'+state.session_id+'/'+artifact['path'] not in visible_charts
+                or artifact['target'].get('completion_gap')):
             continue
         try:
             verify_publication_artifacts(state.session_id, [artifact])

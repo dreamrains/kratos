@@ -242,8 +242,13 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
                         if (effect and effect['object']['kind']=='file'
                                 and 'sessions/'+session_id+'/'+effect['object']['name']==path):allowed.add(path)
                         continue
-                    if not scope['output_limits'] and receipt['tool_name']=='create_chart':
-                        allowed.add(path);continue
+                    if receipt['tool_name']=='create_chart':
+                        # Closed field/grain proof cannot authorize open titles,
+                        # labels or annotations before the existing once review.
+                        # Exact accepted members were collected above; retain
+                        # other graphs privately for that same review to select.
+                        if not scope['output_limits']:allowed.add(path)
+                        continue
                     for name,identity in receipt.get('data_identities',{}).items():
                         if (not isolated.workspace._restore_persisted_snapshot(name)
                                 or not isolated.workspace._receipt_identity_matches(name,identity)):

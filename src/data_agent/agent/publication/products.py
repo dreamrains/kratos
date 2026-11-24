@@ -182,6 +182,10 @@ def tool_display_projection(context, receipt, public_result):
     claims,artifacts,gaps,_,effects,rows,_=collect_products(context.analysis_state,context.session_id,
         receipt_ids={receipt['id']},_with_rows=True)
     excluded=disclosure_exclusions(scope,grants,rows,claims,artifacts,effects)
+    # Tool transport precedes semantic publication. Open graph text stays in
+    # its original file until the once chart_presentation review accepts it;
+    # this does not remove the mechanically eligible product from model input.
+    excluded.update(artifact['id'] for artifact in artifacts if artifact.get('type')=='chart')
     selected=[claim for claim in claims if claim['id'] not in excluded]
     renderer=Renderer()
     renderer.bind_products(selected)
