@@ -3588,6 +3588,45 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     assert path.read_bytes()==raw and len(fits)==3
 
 
+@pytest.mark.parametrize('date_fields',[[],['day'],['day','PRIVATE_DATE_Alice']])
+def test_describe_actual_method_members_follow_the_shared_scalar_body_component(engine,date_fields):
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.renderer import Renderer
+    from data_agent.agent.publication.presentation_scope import product_detail_paths
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.rendered_text import has_numeric_literal
+    loop,_=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20],
+        'day':pd.to_datetime(['2020-07-01','2020-07-03']),
+        'PRIVATE_DATE_Alice':pd.to_datetime(['2030-01-01','2030-01-09'])}))
+    root=native_operation_request(loop,'Compute the original row count and amount total, with permitted typed date observations.',['describe_dataset'])
+    permission=scope();permission['output_limits']=[{'source_ref':'orders','fields':['amount',*date_fields],
+        'row_scope':None,'granularities':['aggregate','metadata']}]
+    arguments={'name':'orders','record_count':True,'sum_columns':['amount']}
+    author=authorize_existing_request(loop,permitted=['describe_dataset'],business_scope=permission,
+        proposed=[ToolCall('two_real_scalars','describe_dataset',arguments)])
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',arguments)
+    assert rid and result['shape']['rows']==2 and result['field_statistics'][0]['stats']['sum']==30
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    products=[next(row for row in claims if row['target'].get('statistic')==statistic) for statistic in ('rows','sum')]
+    paths=product_detail_paths(receipt_output_scope(loop.context,receipt),products,[])
+    renderer=Renderer(product_detail_paths=paths);renderer.bind_products(products)
+    for product in products:renderer.add_claim(product,part_id=product['id'],ref=product['id'],requirement_ids=[root['id']])
+    body=renderer.body
+    assert has_numeric_literal(body,2) and has_numeric_literal(body,30)
+    actual=[row for row in renderer.trace if row['kind']=='claim']
+    assert len(actual)==2 and len({(row['start'],row['end']) for row in actual})==1
+    expected=[['target','observed_date_columns','columns',name] for name in date_fields]
+    for product in products:assert sorted(renderer.displayed_detail_paths(product))==sorted(expected)
+    for name,stamp in [('day','2020-07-01'),('PRIVATE_DATE_Alice','2030-01-01')]:assert (stamp in body)==(name in date_fields)
+    assert len(author.requests)==1
+
+
 @pytest.mark.parametrize('partial,disclosure,retain,accept_heading,accept_value',[
     (False,'future_only',False,True,True),(True,'future_only',False,True,True),
     (False,'history_and_selected',False,True,True),(True,'history_and_selected',False,True,True),

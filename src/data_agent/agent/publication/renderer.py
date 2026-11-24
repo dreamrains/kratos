@@ -858,7 +858,10 @@ def _scope_caption(claim, context, *, include_time=True):
                 if paths is None or ['target','observed_date_columns','columns',name] in paths}
             projected=dict(observed,columns=columns)
             if columns:
-                pieces.append(_cell(_observed_date_caption(projected)))
+                caption=_observed_date_caption(projected)
+                pieces.append(_cell(caption))
+                if caption is not None:
+                    for name,row in columns.items():_displayed_detail(['target','observed_date_columns','columns',name],row)
             else:
                 pieces.append(_cell(_present(['target','observed_date_columns','empty'],
                     '本轮无获准公开的日期观测详情。' if observed['columns'] else '原来源没有非空的日期类型观测。','status_text')))
@@ -1203,6 +1206,7 @@ class Renderer:
         self._labels = {}
         self._label_rows = []
         self._rendered_details = {}
+        self._detail_groups = {}
 
     def bind_presentation(self, rows):
         """Bind only the current composition's accepted, exact text positions."""
@@ -1217,7 +1221,7 @@ class Renderer:
     def _claim_text(self, claim, *, context=(), **options):
         with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None,
-                shown_details=self._rendered_details.setdefault(claim['id'],[]) if claim.get('target',{}).get('tool') in {'curve_fitting','forecast','contribute_decomposition','synthesize_time_series'} else None):
+                shown_details=self._rendered_details.setdefault(claim['id'],[])):
             return claim_text(claim, context=context, **options)
 
     def _product_label(self, claim):
@@ -1236,17 +1240,18 @@ class Renderer:
     def _claim_scope(self, claim, context, **options):
         with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None,
-                shown_details=self._rendered_details.setdefault(claim['id'],[]) if claim.get('target',{}).get('tool') in {'curve_fitting','forecast','contribute_decomposition','synthesize_time_series'} else None):
+                shown_details=self._rendered_details.setdefault(claim['id'],[])):
             return _scope_caption(claim, context, **options)
 
     def displayed_detail_paths(self, claim):
         """Actual method fields emitted into this product's exact body span."""
         shown=deepcopy(self._rendered_details.get(claim['id'],[]))
-        group=self._receipt_bundles.get(claim['id'],(None,[claim]))[1]
+        group=self._detail_groups.get(claim['id'],self._receipt_bundles.get(claim['id'],(None,[claim]))[1])
         for source in group:
             for path in self._rendered_details.get(source['id'],()):
                 mapped=None
-                if path[:2]==['target','curve_observation']:
+                if (path[:2]==['target','curve_observation'] or
+                        claim.get('target',{}).get('tool')=='describe_dataset' and path[:2]==['target','observed_date_columns']):
                     try:
                         expected=claim
                         for key in path:expected=expected[key]
@@ -1715,7 +1720,9 @@ class Renderer:
 
     def _append_claim_group(self,value,pending):
         start, end = self._append_block(value)
+        group=[entry[0] for entry in pending]
         for _, _, pid, ref, rids in pending:
+            self._detail_groups[ref]=group
             self.trace.append(dict(part_id=pid, kind="claim", ref=ref, requirement_ids=rids,
                                    disposition="accepted", reason="", start=start, end=end, rendered_text=value))
 
