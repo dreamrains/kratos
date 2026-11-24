@@ -101,13 +101,19 @@ from data_agent.agent import quality_judge as qj
 
 
 class _StubClient:
-    def __init__(self, payload: str):
+    def __init__(self, payload: str, *, finish_reason='stop',tool_calls=(),error=None):
         self._payload = payload
+        self.finish_reason=finish_reason
+        self.tool_calls=tool_calls
+        self.error=error
+        self.calls=[]
 
     def chat(self, messages, tools=None, system=None):
         from data_agent.llm.client import Response
 
-        return Response(text=self._payload)
+        self.calls.append({'messages':messages,'tools':tools,'system':system})
+        if self.error is not None:raise self.error
+        return Response(text=self._payload,finish_reason=self.finish_reason,tool_calls=list(self.tool_calls))
 
 
 def test_judge_absolute_parses_scores(monkeypatch):
@@ -119,11 +125,11 @@ def test_judge_absolute_parses_scores(monkeypatch):
         dimensions=["insight_depth", "rigor"],
         client=_StubClient(payload),
     )
-    assert out["insight_depth"]["score"] == 4
-    assert out["rigor"]["score"] == 3
+    assert out["dimensions"]["insight_depth"]["score"] == 4
+    assert out["dimensions"]["rigor"]["score"] == 3
 
 
-def test_judge_absolute_returns_empty_on_garbage():
+def test_judge_absolute_preserves_garbage_as_unassessed_original():
     out = qj.judge_absolute(
         answer_text="x",
         question="q",
@@ -131,7 +137,8 @@ def test_judge_absolute_returns_empty_on_garbage():
         dimensions=["insight_depth"],
         client=_StubClient("not json at all"),
     )
-    assert out == {}
+    assert out['dimensions']=={'insight_depth':{'status':'not_evaluated','reason':'invalid_json'}}
+    assert out['response']['text']=='not json at all'
 
 
 def test_judge_pairwise_parses_verdicts():
@@ -144,11 +151,12 @@ def test_judge_pairwise_parses_verdicts():
         dimensions=["insight_depth"],
         client=_StubClient(payload),
     )
-    assert out["insight_depth"]["verdict"] == "worse"
+    assert out["dimensions"]["insight_depth"]["verdict"] == "worse"
 
 
-def test_judge_normalizes_verdict_casing_and_clamps_score():
-    # Live judges sometimes return "Better" / out-of-range scores (e.g. 9).
+def test_judge_preserves_old_malformed_score_without_clamping_or_accepting_extra_fields():
+    # Original malformed response stays as data; neither 9 nor a second mode
+    # becomes a checked score or verdict.
     payload = '{"insight_depth": {"verdict": "Better", "score": 9, "rationale": "x"}}'
     out = qj.judge_absolute(
         answer_text="ans",
@@ -157,12 +165,11 @@ def test_judge_normalizes_verdict_casing_and_clamps_score():
         dimensions=["insight_depth"],
         client=_StubClient(payload),
     )
-    assert out["insight_depth"]["verdict"] == "better"
-    assert out["insight_depth"]["score"] == 5
-    assert out["insight_depth"]["rationale"] == "x"
+    assert out['dimensions']['insight_depth']=={'status':'not_evaluated','reason':'invalid_dimension_shape'}
+    assert out['response']['text']==payload
 
 
-def test_judge_normalizes_worsen_variant_to_worse():
+def test_judge_unknown_worsen_variant_is_not_a_valid_worse_or_same():
     payload = '{"insight_depth": {"verdict": "Worsen", "rationale": "更浅"}}'
     out = qj.judge_pairwise(
         baseline_answer="深",
@@ -172,7 +179,8 @@ def test_judge_normalizes_worsen_variant_to_worse():
         dimensions=["insight_depth"],
         client=_StubClient(payload),
     )
-    assert out["insight_depth"]["verdict"] == "worse"
+    assert out['dimensions']['insight_depth']=={'status':'not_evaluated','reason':'invalid_verdict'}
+    assert out['response']['text']==payload
 
 
 from data_agent.agent import golden_answer_runner as gar
@@ -189,7 +197,7 @@ def test_evaluate_answer_separates_unassessed_evidence_and_soft():
         judge_client=_StubClient(payload),
     )
     assert out["evidence"]["status"]=="not_evaluated"
-    assert out["soft"]["absolute"]["insight_depth"]["score"] == 2
+    assert out["soft"]["absolute"]["dimensions"]["insight_depth"]["score"] == 2
     assert out["soft"]["pairwise"] is None
 
 
@@ -204,7 +212,7 @@ def test_evaluate_answer_pairwise_when_baseline_given():
         baseline_answer="旧答案",
         judge_client=_StubClient(payload),
     )
-    assert out["soft"]["pairwise"]["insight_depth"]["verdict"] == "worse"
+    assert out["soft"]["pairwise"]["dimensions"]["insight_depth"]["verdict"] == "worse"
 
 
 def test_baseline_roundtrip(tmp_path):
@@ -240,7 +248,7 @@ def test_shallow_answer_scores_low_on_insight_depth():
     out = gar.evaluate_answer(
         shallow, state, "省钱卡表现？", ["insight_depth"], judge_client=_StubClient(payload)
     )
-    assert out["soft"]["absolute"]["insight_depth"]["score"] == 1
+    assert out["soft"]["absolute"]["dimensions"]["insight_depth"]["score"] == 1
 
 
 def test_soft_preference_cannot_certify_an_unsupported_causal_claim():
@@ -260,7 +268,7 @@ def test_pairwise_detects_regression():
         baseline_answer="深答案",
         judge_client=_StubClient('{"insight_depth": {"verdict": "worse", "rationale": "新答案更浅"}}'),
     )
-    assert out["soft"]["pairwise"]["insight_depth"]["verdict"] == "worse"
+    assert out["soft"]["pairwise"]["dimensions"]["insight_depth"]["verdict"] == "worse"
 
 
 # --- Task 8: live smoke (OPT-IN, deviations from brief per controller) ---
@@ -336,13 +344,20 @@ def test_blocked_measurement_does_not_judge_an_unresolved_card_and_keeps_indepen
         return 'actual independent answer',_FakeState(evidence=[]),'fixture'
     monkeypatch.setattr(gar,'drive_agent_for_scenario',drive)
     evaluated=[]
-    def evaluate(answer,*args,**kwargs):evaluated.append(answer);return {'controlled':'independent'}
+    original_evaluate=gar.evaluate_answer
+    def evaluate(answer,*args,**kwargs):
+        evaluated.append(answer)
+        return original_evaluate(answer,*args,**kwargs)
     monkeypatch.setattr(gar,'evaluate_answer',evaluate)
-    result=gar.run_golden_manifest(manifest,data,tmp_path/'results',agent_client=object(),judge_client=object())
+    no_judge=_StubClient('Unused: no soft dimensions are requested.')
+    result=gar.run_golden_manifest(manifest,data,tmp_path/'results',agent_client=object(),judge_client=no_judge)
     payload=json.loads(result.read_bytes())
     assert reached==['blocked','independent'] and evaluated==['actual independent answer']
     assert [s['status'] for s in payload['scenarios']]==['needs_confirmation','evaluated']
     assert payload['scenarios'][0]['confirmation_id']=='original_card'
+    assert no_judge.calls==[] and payload['run']['judge_model'] is None
+    assert payload['summary']=={'checked':0,'failed':0,'not_evaluated':2}
+    assert payload['soft_summary']=={mode:{'checked':0,'not_evaluated':0} for mode in ('absolute','pairwise')}
 
 
 @pytest.mark.parametrize('status,expected',[('evaluated',0),('needs_confirmation',1),('failed',1),('missing_required_files',1)])
@@ -454,3 +469,131 @@ def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(eng
     assert path.read_bytes()==original
     assert len(model.authorization_requests)==len(model.audit_requests)==1
     assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==1
+
+
+@pytest.mark.parametrize('score',[True,None,'4',4.0,4.4,0,9,float('nan'),float('inf'),float('-inf'),{},[]])
+def test_invalid_soft_score_preserves_a_valid_sibling_and_exact_response(score):
+    payload=json.dumps({'insight_depth':{'score':score,'rationale':'invalid original score'},
+                        'rigor':{'score':4,'rationale':'checked sibling'}},ensure_ascii=False)
+    client=_StubClient(payload)
+    out=qj.judge_absolute('original answer','original question',{},['insight_depth','rigor'],client=client)
+    assert out['dimensions']['insight_depth']=={'status':'not_evaluated','reason':'invalid_score'}
+    assert out['dimensions']['rigor']=={'status':'checked','score':4,'rationale':'checked sibling'}
+    assert out['response']['text']==payload and len(client.calls)==1
+    assert out['request']=={'system':client.calls[0]['system'],'user':client.calls[0]['messages'][0]['content']}
+    json.dumps(out,allow_nan=False)  # Invalid numerals are original text, never checked/report numeric values.
+
+
+@pytest.mark.parametrize('verdict,canonical',[
+    ('Better','better'),('SAME','same'),('worse','worse'),('Worsen',None),('tie',None),
+    ('neutral',None),('good',None),('unknown',None),(None,None),(1,None),(True,None)])
+def test_pairwise_only_normalizes_the_closed_verdict_enum(verdict,canonical):
+    payload=json.dumps({'insight_depth':{'verdict':verdict,'rationale':'original rationale'},
+                        'rigor':{'verdict':'worse','rationale':'valid independent dimension'}})
+    client=_StubClient(payload)
+    out=qj.judge_pairwise('baseline','new answer','question',{},['insight_depth','rigor'],client=client)
+    row=out['dimensions']['insight_depth']
+    if canonical is None:
+        assert row=={'status':'not_evaluated','reason':'invalid_verdict'}
+    else:
+        assert row=={'status':'checked','verdict':canonical,'rationale':'original rationale'}
+    assert out['dimensions']['rigor']['verdict']=='worse' and out['dimensions']['rigor']['status']=='checked'
+    assert out['response']['text']==payload and len(client.calls)==1
+
+
+@pytest.mark.parametrize('bad_dimension',[
+    {},None,3,{'rationale':'no score'},{'score':3},{'score':3,'rationale':''},
+    {'score':3,'rationale':False},{'score':3,'rationale':'text','unexpected':'raw metadata'}])
+def test_malformed_and_missing_soft_dimensions_do_not_hide_valid_measurements(bad_dimension):
+    payload=json.dumps({'rigor':{'score':5,'rationale':'valid'},'insight_depth':bad_dimension,
+                        'unsolicited_dimension':{'score':5,'rationale':'not requested'}})
+    out=qj.judge_absolute('answer','question',{},['rigor','insight_depth','guidance'],client=_StubClient(payload))
+    assert set(out['dimensions'])=={'rigor','insight_depth','guidance'}
+    assert out['dimensions']['rigor']['status']=='checked' and out['dimensions']['rigor']['score']==5
+    assert out['dimensions']['insight_depth']['status']=='not_evaluated'
+    assert out['dimensions']['guidance']=={'status':'not_evaluated','reason':'missing_dimension'}
+    assert out['response']['text']==payload
+
+
+@pytest.mark.parametrize('payload',[
+    '{"rigor":{"score":1,"rationale":"first"},"rigor":{"score":5,"rationale":"second"}}',
+    '{"rigor":{"score":1,"score":5,"rationale":"duplicate"}}',
+    '{"rigor":{"score":5,"rationale":"ok"}} {"rigor":{"score":1,"rationale":"second JSON"}}',
+    'preface {"rigor":{"score":5,"rationale":"ok"}}',
+    '```json\n{"rigor":{"score":5,"rationale":"ok"}}\n```',
+    '{"rigor":{"score":5,"rationale":"truncated"}', '[]'])
+def test_soft_judge_requires_one_complete_unambiguous_json_object(payload):
+    client=_StubClient(payload)
+    out=qj.judge_absolute('answer','question',{},['rigor'],client=client)
+    assert out['dimensions']['rigor']['status']=='not_evaluated'
+    assert 'score' not in out['dimensions']['rigor']
+    assert out['response']['text']==payload and len(client.calls)==1
+
+
+@pytest.mark.parametrize('finish_reason',['length','content_filter',None,'tool_calls'])
+def test_nonfinal_judge_response_never_becomes_a_checked_measurement(finish_reason):
+    payload='{"rigor":{"score":5,"rationale":"Complete JSON alone is insufficient."}}'
+    client=_StubClient(payload,finish_reason=finish_reason)
+    out=qj.judge_absolute('answer','question',{},['rigor'],client=client)
+    assert out['dimensions']['rigor']=={'status':'not_evaluated','reason':'incomplete_response'}
+    assert out['response']['text']==payload and out['response']['finish_reason']==finish_reason
+    assert len(client.calls)==1
+
+
+def test_unavailable_or_tool_calling_judge_keeps_originals_without_a_retry():
+    from data_agent.llm.client import ToolCall
+    for client,reason in [(_StubClient('',error=TimeoutError('controlled fixture timeout')),'judge_unavailable'),
+            (_StubClient('{"rigor":{"score":5,"rationale":"not a final score"}}',
+                tool_calls=[ToolCall('unexpected','calculate',{},raw_arguments='{}')]),'unexpected_tool_calls')]:
+        out=qj.judge_absolute('answer','question',{},['rigor'],client=client)
+        assert out['dimensions']['rigor']=={'status':'not_evaluated','reason':reason}
+        assert len(client.calls)==1 and out['request']
+    assert out['response']['tool_calls']==[{'name':'calculate','raw_arguments':'{}'}]
+
+
+def test_empty_or_unknown_soft_dimensions_do_not_initialize_or_call_a_judge(monkeypatch):
+    def forbidden():raise AssertionError('No valid requested dimension needs a model request')
+    monkeypatch.setattr(qj,'_get_judge_client',forbidden)
+    assert qj.judge_absolute('answer','question',{},[])=={'dimensions':{},'request':None,'response':None}
+    out=qj.judge_absolute('answer','question',{},['unknown'])
+    assert out=={'dimensions':{'unknown':{'status':'not_evaluated','reason':'unknown_dimension'}},
+                'request':None,'response':None}
+
+
+def test_soft_judge_receives_original_expression_with_the_same_analysis_rubric():
+    # This checks supplied material and transport, not natural semantic scores.
+    originals=[('Margin declined by 20%; the amount unit is unknown.','Explain the observed change.'),
+               ('利润率下降20%；金额单位未知。','解释观测变化。')]
+    systems=[]
+    for answer,question in originals:
+        client=_StubClient('{"rigor":{"score":4,"rationale":"fixed transport observation"}}')
+        out=qj.judge_absolute(answer,question,{'unit':None},['rigor'],client=client)
+        assert len(client.calls)==1 and out['dimensions']['rigor']['status']=='checked'
+        actual=client.calls[0];systems.append(actual['system'])
+        assert answer in actual['messages'][0]['content'] and question in actual['messages'][0]['content']
+        assert qj._rubric_block(['rigor']) in actual['messages'][0]['content']
+    assert systems==[qj._SYSTEM,qj._SYSTEM]
+
+
+def test_golden_v2_serializes_partial_soft_measurements_and_actual_judge_originals(tmp_path,monkeypatch):
+    manifest=tmp_path/'manifest.json';data=tmp_path/'data';data.mkdir();(data/'x.csv').write_bytes(b'x\n1\n')
+    manifest.write_text(json.dumps({'schema_version':gar.GOLDEN_MANIFEST_SCHEMA,'scenarios':[
+        {'id':'partial_soft','required_files':['x.csv'],'business_question':'Assess observed values.',
+         'soft_dimension_focus':['rigor','insight_depth']}]}),encoding='utf-8')
+    monkeypatch.setattr(gar,'drive_agent_for_scenario',lambda *args,**kwargs:
+        ('Observed value, unknown source unit.',_FakeState(evidence=[]),'fixed-analysis-author'))
+    payload='{"rigor":{"score":4,"rationale":"valid original"},"insight_depth":{"score":NaN,"rationale":"invalid original"}}'
+    judge=_StubClient(payload);judge.model_id='fixed-reviewer'
+    path=gar.run_golden_manifest(manifest,data,tmp_path/'results',agent_client=object(),judge_client=judge)
+    report=json.loads(path.read_bytes())
+    assert report['schema_version']=='golden_quality_results.v2'
+    assert report['summary']=={'checked':0,'failed':0,'not_evaluated':1}
+    assert report['soft_summary']=={'absolute':{'checked':1,'not_evaluated':1},
+                                    'pairwise':{'checked':0,'not_evaluated':0}}
+    measured=report['scenarios'][0]['evaluation']['soft']['absolute']
+    assert measured['dimensions']['rigor']['score']==4
+    assert measured['dimensions']['insight_depth']=={'status':'not_evaluated','reason':'invalid_score'}
+    assert measured['response']['text']==payload and report['run']['judge_model']=='fixed-reviewer'
+    assert measured['request']=={'system':judge.calls[0]['system'],'user':judge.calls[0]['messages'][0]['content']}
+    assert len(judge.calls)==1
+    json.dumps(report,allow_nan=False)

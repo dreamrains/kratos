@@ -211,15 +211,13 @@ def run_golden_manifest(
                 "evaluation": evaluation,
             }
         )
-    if judge_client is not None:
-        judge_model_id = getattr(judge_client, "model_id", None)
-    elif any(row['status']=='evaluated' for row in scenario_results):
-        # Resolve only the judge actually used by an evaluated scenario.
-        from data_agent.agent.quality_judge import _get_judge_client
-
-        judge_model_id = getattr(_get_judge_client(), "model_id", None)
-    else:
-        judge_model_id=None
+    # Read the actual measured requests, including failures. Empty dimensions
+    # must not initialize a judge solely to populate report metadata.
+    soft_results = [measurement for row in scenario_results if row['status'] == 'evaluated'
+                    for measurement in row['evaluation']['soft'].values() if measurement is not None]
+    models = {measurement['response']['model'] for measurement in soft_results
+              if measurement['response'] is not None and measurement['response']['model'] is not None}
+    judge_model_id = next(iter(models)) if len(models) == 1 else None
     result = {
         "schema_version": "golden_quality_results.v2",
         "generated_at": generated_at.isoformat(),
@@ -237,6 +235,11 @@ def run_golden_manifest(
             (row.get('evaluation',{}).get('evidence',{}).get('status','not_evaluated')
              if row['status']=='evaluated' else 'failed' if row['status']=='failed' else 'not_evaluated')==status
             for row in scenario_results) for status in ('checked','failed','not_evaluated')},
+        "soft_summary": {mode: {status: sum(
+            dimension['status'] == status
+            for row in scenario_results if row['status'] == 'evaluated'
+            for dimension in ((row['evaluation']['soft'][mode] or {}).get('dimensions', {})).values())
+            for status in ('checked', 'not_evaluated')} for mode in ('absolute', 'pairwise')},
     }
     result_dir = output_root / generated_at.strftime("%Y%m%dT%H%M%S.%fZ")
     result_dir.mkdir(parents=True, exist_ok=False)
