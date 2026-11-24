@@ -83,7 +83,9 @@ def test_web_analysis_state_endpoint_and_reset(tmp_path):
 
         assert resp.status_code == 200
         body = resp.get_json()
-        assert body["state"]["goal"] == "分析收入下降原因"
+        assert "state" not in body and "goal" not in body["summary"]
+        from data_agent.agent.analysis_state import load_analysis_state
+        assert load_analysis_state(session_id).goal == "分析收入下降原因"
         assert body["summary"]["requirements"] == 1
         assert body["summary"]["has_spec"] is True
         assert body["summary"]["evidence_records"] == 1
@@ -93,8 +95,9 @@ def test_web_analysis_state_endpoint_and_reset(tmp_path):
         reset_resp = client.post(f"/api/sessions/{session_id}/analysis/reset")
         assert reset_resp.status_code == 200
         reset_body = reset_resp.get_json()
-        assert reset_body["state"]["goal"] == ""
-        assert reset_body["state"]["stage"] == "discover"
+        assert "state" not in reset_body and "goal" not in reset_body["summary"]
+        assert load_analysis_state(session_id).goal == ""
+        assert reset_body["summary"]["stage"] == "discover"
         assert reset_body["summary"]["evidence_records"] == 0
     finally:
         _restore_state(cfg, old_sessions)

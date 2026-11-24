@@ -1615,3 +1615,81 @@ def test_private_aa_original_does_not_become_generic_file_or_input_authority_wit
     assert exported['status']=='exported'
     assert answer['body'] in (cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
     assert len(author.requests)==1
+
+
+@pytest.mark.parametrize('method',['record_data_requirement','record_analysis_spec','record_evidence_record'])
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('restriction',['none','aggregate_only','field_subset'])
+def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes(engine,method,route,restriction):
+    import hashlib
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.publication.products import tool_display_projection
+    from data_agent.session.history import list_artifacts
+    from data_agent.session.public_messages import public_artifacts
+    from data_agent.web.app import create_app
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_records import _planning_payload,_planning_args,_evidence_record_payload
+    loop,cfg=engine
+    marker='PRIVATE_RESEARCH_Alice_Bob_Carol'
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20],'person':['Alice','Bob']}))
+    native_operation_request(loop,'Compute the exact amount total and retain research as an annotation; formal disclosure follows the original output scope.',
+        ['describe_dataset',method])
+    permission=scope(operations=('description','research'))
+    if restriction!='none':permission['output_limits']=[{'source_ref':'orders',
+        'fields':['amount'] if restriction=='field_subset' else None,'row_scope':None,'granularities':['aggregate']}]
+    author=authorize_existing_request(loop,permitted=['describe_dataset',method],business_scope=permission,
+        proposed=[ToolCall('real_total','describe_dataset',{'name':'orders'})])
+    calculated,actual=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders'})
+    assert calculated and next(field['stats']['sum'] for field in actual['field_statistics'] if field['name']=='amount')==30
+    if method=='record_evidence_record':
+        payload=_evidence_record_payload('upsert');payload.update(claim=marker,result_summary=marker)
+        arguments={'record_json':payload}
+    else:
+        payload=_planning_payload(method,'original_note');payload['goal']=marker
+        arguments=_planning_args(method,payload)
+    rid,result=native_tool_receipt(loop,route,method,arguments)
+    assert rid and result.get('saved') and 'error' not in result,result
+    own=cfg.sessions_resolved/loop.session_id
+    path=cfg.sessions_resolved.parent/result['saved'];raw=path.read_bytes()
+    assert marker in raw.decode('utf-8')
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    assert effect['action']==method and effect['object']['identity']['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    projected,limited=tool_display_projection(loop.context,receipt,result)
+    assert limited==(restriction!='none') and marker not in json.dumps(projected,ensure_ascii=False)
+    manifest=list_artifacts(loop.session_id);record=next(row for row in manifest if row['path']==result['saved'])
+    assert marker in record['description']
+    for records in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+        assert any(row['path']==result['saved'] for row in records)==(restriction=='none')
+        assert (marker in json.dumps(records,ensure_ascii=False))==(restriction=='none')
+    independent=cfg.project_resolved/'allowed_work_copy.csv'
+    independent.parent.mkdir(parents=True,exist_ok=True);independent.write_bytes(b'amount\n10\n20\n')
+    with create_app().test_client() as http:
+        for endpoint in ('/api/artifacts/'+loop.session_id,'/api/sessions/'+loop.session_id+'/artifacts-list'):
+            response=http.get(endpoint)
+            assert response.status_code==200
+            assert (marker in response.get_data(as_text=True))==(restriction=='none')
+        for reference in (result['saved'],'sessions/'+loop.session_id+'/analysis_flow/../'+result['saved'].split('sessions/'+loop.session_id+'/',1)[1]):
+            response=http.get('/api/files/'+reference)
+            assert response.status_code==(200 if restriction=='none' else 403)
+            if restriction=='none':assert response.data==raw
+            else:assert marker not in response.get_data(as_text=True)
+        public_state=http.get('/api/sessions/'+loop.session_id+'/analysis')
+        assert public_state.status_code==200 and 'state' not in public_state.get_json()
+        assert marker not in public_state.get_data(as_text=True)
+        assert public_state.get_json()['summary']['evidence_records']==(1 if method=='record_evidence_record' else 0)
+        assert http.get('/api/files/sessions/'+loop.session_id+'/analysis_state.json').status_code==403
+        assert http.get('/api/files/allowed_work_copy.csv').data==independent.read_bytes()
+        # Losing or relabelling a registry entry cannot supply a missing original
+        # research disclosure proof. All exact originals and old indices survive.
+        index=own/'artifacts.json';index_raw=index.read_bytes()
+        try:
+            index.write_text(json.dumps([row for row in manifest if row['path']!=record['path']]),encoding='utf-8')
+            assert http.get('/api/files/'+record['path']).status_code==403
+        finally:index.write_bytes(index_raw)
+    assert path.read_bytes()==raw and list_artifacts(loop.session_id)==manifest and len(author.requests)==1

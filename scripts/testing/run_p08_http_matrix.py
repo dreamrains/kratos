@@ -202,11 +202,27 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
     if (directory.parent != (run_dir / "sessions").resolve() or directory.name != session_id
             or (run_dir / "sessions" / session_id).is_symlink()):
         raise RuntimeError("session path escaped batch isolation")
-    for payload in (session, analysis.get("state",{})):
+    # Test-owned originals stay in the isolated evidence directory; the public
+    # progress API must not disclose the entire host state to supply an oracle.
+    state_path=directory/'analysis_state.json'
+    if state_path.is_symlink() or state_path.resolve().parent!=directory:
+        raise RuntimeError('analysis state escaped batch isolation')
+    state_raw=state_path.read_bytes()
+    originals=run_dir/'http-originals'
+    if originals.is_symlink() or originals.resolve().parent!=run_dir.resolve():
+        raise RuntimeError('analysis original escaped batch isolation')
+    originals.mkdir(exist_ok=True)
+    original=originals/(uuid.uuid4().hex+'.bin')
+    original.write_bytes(state_raw)
+    state_sha='sha256:'+hashlib.sha256(state_raw).hexdigest()
+    _record(run_dir/'http-matrix.jsonl',{'action':'private_analysis_original','session_id':session_id,
+        'original':original.relative_to(run_dir).as_posix(),'sha256':state_sha,'bytes':len(state_raw)})
+    state=json.loads(state_raw)
+    for payload in (session, state):
         if payload.get("session_id",session_id) != session_id:
             raise RuntimeError("API response belongs to another session")
     answers, files, projection_errors = {}, {}, []
-    for ref in analysis.get("state", {}).get("accepted_answers", []):
+    for ref in state.get("accepted_answers", []):
         path = (directory / ref["path"]).resolve()
         if not path.is_relative_to(directory) or _sha(path) != ref["sha256"]:
             raise RuntimeError("accepted answer file identity mismatch")
@@ -265,7 +281,8 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
                 continue
             source_checks.append({**row, 'current':persisted_receipt_identity_matches(
                 session_id, name, identity, sessions_root=run_dir/'sessions')})
-    return {"session":session,"analysis":analysis,"accepted_answers":answers,'source_identity_checks':source_checks,
+    return {"session":session,"analysis":analysis,"analysis_state":state,
+            "analysis_state_sha256":state_sha,"analysis_state_original":original.relative_to(run_dir).as_posix(),"accepted_answers":answers,'source_identity_checks':source_checks,
             "owned_file_digests":files,"canonical_message_count":canonical_count}
 
 
@@ -684,13 +701,13 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
         completed[number] = snapshot
         print(json.dumps({'scenario':scenario,'turn':number,'score':score},ensure_ascii=False),flush=True)
     if scenario=='M05':
-        original = completed[1]['analysis']['state']['tool_receipts']
-        if any(s['analysis']['state']['tool_receipts']!=original for s in completed.values()):
+        original = completed[1]['analysis_state']['tool_receipts']
+        if any(s['analysis_state']['tool_receipts']!=original for s in completed.values()):
             raise RuntimeError('rewrite recalculated original results')
     if scenario=='M06':
         for number, expected in ((3,'86'),(4,'86'),(5,'96')):
             current = completed[number]
-            aa = current['accepted_answers'][current['analysis']['state']['accepted_answers'][-1]['answer_id']]
+            aa = current['accepted_answers'][current['analysis_state']['accepted_answers'][-1]['answer_id']]
             refs = {t['ref'] for t in aa['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
             values = {c['value'] for c in aa['source_snapshot']['claims'] if c['id'] in refs
                       and c['target'].get('statistic')=='accounting_net' and c['target'].get('dataset')=='m06_promo'}

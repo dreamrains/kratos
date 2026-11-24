@@ -222,14 +222,24 @@ def test_publication_snapshot_reads_normal_persisted_binding_and_rejects_tamper(
     path.write_text(json.dumps(answer))
     ref={"path":"analyses/answer.json","answer_id":"a1","sha256":driver._sha(path),"content_sha256":sha,"snapshot_digest":"snap"}
     session={"messages":[{"answer_id":"a1","content":body,"answer_sha256":sha}]}
-    analysis={"state":{"accepted_answers":[ref]}}
+    state={"session_id":sid,"accepted_answers":[ref]}
+    state_path=directory/'analysis_state.json';state_path.write_text(json.dumps(state),encoding='utf-8')
+    analysis={"summary":{"evidence_records":0}}
     monkeypatch.setattr(driver,"_json",lambda m,u:analysis if u.endswith("/analysis") else session)
-    assert driver._snapshot("http://local",tmp_path,sid)["accepted_answers"]=={"a1":answer}
+    snapshot=driver._snapshot("http://local",tmp_path,sid)
+    assert snapshot["accepted_answers"]=={"a1":answer}
+    assert snapshot['analysis']==analysis and snapshot['analysis_state']==state
+    assert snapshot['analysis_state_sha256']==driver._sha(state_path)
+    assert (tmp_path/snapshot['analysis_state_original']).read_bytes()==state_path.read_bytes()
     session["messages"].append(dict(session["messages"][0]))
     with pytest.raises(driver.ScenarioFailure,match="public projection"):
         driver._snapshot("http://local",tmp_path,sid)
     records=[json.loads(line) for line in (tmp_path/"http-matrix.jsonl").read_text().splitlines()]
-    assert records[-1]["action"]=="raw_publication_response" and len(records[-1]["session"]["messages"])==2
+    public_originals=[row for row in records if row['action']=='raw_publication_response']
+    assert len(public_originals[-1]['session']['messages'])==2
+    assert all('state' not in row['analysis'] for row in public_originals)
+    private_originals=[row for row in records if row['action']=='private_analysis_original']
+    assert private_originals and all(driver._sha(tmp_path/row['original'])==row['sha256'] for row in private_originals)
     path.write_text("tampered")
     with pytest.raises(RuntimeError,match="file identity") as failure:
         driver._snapshot("http://local",tmp_path,sid)
@@ -474,7 +484,8 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
     assert any(r.get("scenario")=="M01" and r.get("code")=="scenario_integrity_failure" for r in rows)
     second=next(r for r in rows if r.get("scenario")=="M05" and r.get("terminal")=="completed")
     assert second["session_id"]!=first_sid[0]
-    state=http.get('/api/sessions/'+second['session_id']+'/analysis').get_json()['state']
+    assert 'state' not in http.get('/api/sessions/'+second['session_id']+'/analysis').get_json()
+    state=json.loads((run/'sessions'/second['session_id']/'analysis_state.json').read_text(encoding='utf-8'))
     assert any(r['tool_name']=='describe_dataset' for r in state['tool_receipts'])
     assert not any(r.get('classification')=='global_stop' for r in rows)
 

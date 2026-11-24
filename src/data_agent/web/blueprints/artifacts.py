@@ -44,6 +44,9 @@ def serve_file(filepath: str):
     sessions = cfg.sessions_resolved.resolve()
     if resolved.is_relative_to(sessions):
         relative = resolved.relative_to(sessions).parts
+        from data_agent.session.artifact_paths import ARTIFACT_DIRS
+        if len(relative)<3 or relative[1] not in ARTIFACT_DIRS:
+            return jsonify({'error':'Use the public session or accepted reply export.'}),403
         if len(relative) == 3 and relative[1] == 'charts' and resolved.suffix in {'.html','.json','.png'}:
             session_id = relative[0]
             html_ref = f'sessions/{session_id}/charts/{resolved.stem}.html'
@@ -72,8 +75,10 @@ def serve_file(filepath: str):
             session_id=relative[0]
             reference='sessions/'+resolved.relative_to(sessions).as_posix()
             records=[row for row in list_artifacts(session_id) if isinstance(row,dict)
-                     and row.get('path')==reference and row.get('type')=='file']
+                     and row.get('path')==reference]
             if len(records)>1:return jsonify({'error':'File identity is ambiguous'}),409
+            if relative[1]=='analysis_flow' and resolved.suffix=='.json' and not records:
+                return jsonify({'error':'Research original has no registered disclosure proof'}),403
             if records:
                 from data_agent.session.public_messages import public_artifacts
                 manager=current_app.config.get('agent_manager')

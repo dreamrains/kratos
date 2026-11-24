@@ -118,7 +118,9 @@ def receipt_artifact_path(context,receipt):
     payload=json.loads(raw)
     if structured_result_digest(payload)!=receipt.get('structured_result_sha256'):
         raise ContractError('result_file_digest','产物索引与原结果内容摘要不一致。')
-    return payload.get('artifact_path') if isinstance(payload,dict) else None
+    if not isinstance(payload,dict):return None
+    from data_agent.agent.operation_contracts import RECORD_OPERATIONS
+    return payload.get('saved') if receipt['tool_name'] in RECORD_OPERATIONS else payload.get('artifact_path')
 
 
 def load_receipt_result(*, session_id, receipt_id, operation=False):

@@ -299,7 +299,6 @@ function chatApp() {
 
         get analysisSummary() {
             return (this.analysisState && this.analysisState.summary) || {
-                goal: '',
                 stage: 'discover',
                 data_state: 'unknown',
                 requirements: 0,

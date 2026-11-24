@@ -197,13 +197,10 @@ def export_session(session_id: str):
     return jsonify(result), (400 if result.get("error_type") == "unsupported_export_format" else 500 if result.get("error") else 200)
 
 
-def _analysis_state_payload(state) -> dict:
-    from data_agent.web.event_bus import _json_safe
+def _analysis_summary_payload(state) -> dict:
     pending = [c for c in state.pending_confirmations if c.get("status") == "pending"]
     return {
-        "state": _json_safe(state.to_dict()),
         "summary": {
-            "goal": state.goal,
             "stage": state.stage,
             "data_state": state.data_state,
             "requirements": len(state.data_requirements),
@@ -219,11 +216,11 @@ def _analysis_state_payload(state) -> dict:
 
 @sessions_bp.get("/sessions/<session_id>/analysis")
 def get_analysis_state(session_id: str):
-    """Return the session-scoped analysis state for Web workbench panels."""
+    """Return progress counts; formal evidence is owned by the accepted reply."""
     from data_agent.agent.analysis_state import load_analysis_state
 
     state = load_analysis_state(session_id)
-    return jsonify(_analysis_state_payload(state))
+    return jsonify(_analysis_summary_payload(state))
 
 
 @sessions_bp.get("/sessions/<session_id>/trust")
@@ -273,7 +270,7 @@ def reset_session_analysis_state(session_id: str):
 
     project_name = load_analysis_state(session_id).project_name
     state = reset_analysis_state(session_id, project_name=project_name)
-    return jsonify(_analysis_state_payload(state))
+    return jsonify(_analysis_summary_payload(state))
 
 
 # ── Session Artifacts ───────────────────────────────────────

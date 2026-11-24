@@ -99,7 +99,10 @@ def test_analysis_state_endpoint_emits_strict_json_without_changing_raw_measurem
         def invalid_constant(value): raise AssertionError("nonstandard JSON constant: "+value)
         payload = json.loads(response.get_data(as_text=True), parse_constant=invalid_constant)
         assert response.status_code == 200
-        assert [m["value"] for m in payload["state"]["evidence_records"][0]["measurements"]] == [120,None,None,None]
+        assert "state" not in payload and "goal" not in payload["summary"]
+        from data_agent.web.event_bus import _json_safe
+        internal_projection=_json_safe(json.loads(before))
+        assert [m["value"] for m in internal_projection["evidence_records"][0]["measurements"]] == [120,None,None,None]
         assert payload["summary"]["evidence_records"] == 1
         assert path.read_bytes() == before
         projection = create_app().test_client().get(f"/api/sessions/{sid}/trust").get_json()

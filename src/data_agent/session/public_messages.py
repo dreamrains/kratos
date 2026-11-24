@@ -189,7 +189,7 @@ def accepted_chart_artifacts(message: dict, session_id: str, *, answer=None) -> 
 
 
 def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -> list[dict]:
-    """Project chart/data-export files through their original disclosure owner.
+    """Project chart, data-export and research files through their original owner.
 
     Accepted reply members remain exact historical data. Other current outputs
     use their original receipt/C14; this reader creates no execution permission.
@@ -197,14 +197,16 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
     from copy import deepcopy
     from data_agent.session.history import list_artifacts,load_session
     from data_agent.agent.publication.runtime import is_read_only_session
+    from data_agent.agent.operation_contracts import RECORD_OPERATIONS
+    record_types={kind for kind,_ in RECORD_OPERATIONS.values()}
     records=list_artifacts(session_id) if manifest is None else manifest
     if not isinstance(records,list):return []
-    charts=[row for row in records if isinstance(row,dict) and row.get('type') in {'chart','file'}
+    outputs=[row for row in records if isinstance(row,dict) and row.get('type') in {'chart','file'} | record_types
             and isinstance(row.get('path'),str)]
     stored=load_session(session_id)
-    if is_read_only_session(stored):return charts  # Historical bytes, never an execution reader.
-    charts=[row for row in charts if all(isinstance(row.get(key),str) and row[key] for key in ('id','sha256'))]
-    paths={row['path'] for row in charts if sum(other['path']==row['path'] for other in charts)==1}
+    if is_read_only_session(stored):return outputs  # Historical bytes, never an execution reader.
+    outputs=[row for row in outputs if all(isinstance(row.get(key),str) and row[key] for key in ('id','sha256'))]
+    paths={row['path'] for row in outputs if sum(other['path']==row['path'] for other in outputs)==1}
     allowed=set()
     if stored:
         try:
@@ -225,11 +227,21 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
         isolated=AgentContext(session_id=session_id,project_name=state.project_name,analysis_state=state)
         with use_agent_context(isolated):
             for receipt in state.tool_receipts:
-                if receipt.get('tool_name') not in {'create_chart','export_data'}:continue
+                if receipt.get('tool_name') not in {'create_chart','export_data'} | RECORD_OPERATIONS.keys():continue
                 try:
                     path=receipt_artifact_path(isolated,receipt)
                     if path not in paths or path in allowed:continue
                     scope,_=receipt_output_scope(isolated,receipt,with_grants=False)
+                    if receipt['tool_name'] in RECORD_OPERATIONS:
+                        # A free research original has no closed field/window/
+                        # grain proof. Its saved effect and accepted prose remain
+                        # visible; registration cannot disclose the entire note.
+                        if scope['output_limits']:continue
+                        from data_agent.agent.operation_effects import resolve_operation_effect
+                        effect=resolve_operation_effect(session_id=session_id,receipt_id=receipt['id'])
+                        if (effect and effect['object']['kind']=='file'
+                                and 'sessions/'+session_id+'/'+effect['object']['name']==path):allowed.add(path)
+                        continue
                     if not scope['output_limits'] and receipt['tool_name']=='create_chart':
                         allowed.add(path);continue
                     for name,identity in receipt.get('data_identities',{}).items():
@@ -246,7 +258,7 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
                     continue
     except (ValueError,OSError,KeyError,TypeError,AttributeError):
         pass
-    return [row for row in charts if row['path'] in paths and row['path'] in allowed]
+    return [row for row in outputs if row['path'] in paths and row['path'] in allowed]
 
 
 def public_chart_artifacts(session_id: str, *, manifest=None, context=None) -> list[dict]:
@@ -264,6 +276,8 @@ def public_artifacts(session_id: str, *, context=None) -> list[dict]:
     records=list_artifacts(session_id)
     if not isinstance(records,list):return []
     visible={row['path'] for row in _public_receipt_artifacts(session_id,manifest=records,context=context)}
+    from data_agent.agent.operation_contracts import RECORD_OPERATIONS
+    scoped_types={'chart','file'} | {kind for kind,_ in RECORD_OPERATIONS.values()}
     cfg=get_config();projected=[]
     for row in records:
         if not isinstance(row,dict) or row.get('type')=='accepted_answer':continue
@@ -271,7 +285,7 @@ def public_artifacts(session_id: str, *, context=None) -> list[dict]:
             path=resolve_reference(row['path'],project=cfg.project_resolved,sessions=cfg.sessions_resolved,session_id=session_id)
             if is_answer_original(path):continue
         except (ValueError,OSError,KeyError,TypeError):continue
-        if row.get('type') not in {'chart','file'} or row.get('path') in visible:projected.append(row)
+        if row.get('type') not in scoped_types or row.get('path') in visible:projected.append(row)
     return projected
 
 
