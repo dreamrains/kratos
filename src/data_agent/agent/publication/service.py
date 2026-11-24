@@ -44,12 +44,13 @@ def _assembly_origin(node):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 prior_context=None, retained_text=(), current_request_id=None, execution_texts=()):
+                 prior_context=None, retained_text=(), current_request_id=None, execution_texts=(), effect_detail_paths=None):
         from .contracts import HostSnapshot
         if not isinstance(snapshot, HostSnapshot):
             raise ContractError('snapshot_origin', '当前发布须消费域构造属主已核的快照。')
         self.retained_text = retained_text
         self.execution_texts = deepcopy(execution_texts)
+        self.effect_detail_paths = deepcopy(effect_detail_paths)
         self.snapshot = snapshot
         if current_request_id is not None and (not isinstance(current_request_id,str) or not current_request_id):
             raise ContractError('request_origin','规范请求身份须为实际非空字符串。')
@@ -229,7 +230,7 @@ class PublicationService:
                 selected_nodes[node['part_id']] = owners if set(node['requirement_ids']).intersection(owners) else ()
         render_ids = {cid for req in active.values() for cid in req['claim_ids'] + req.get('context_claim_ids', [])}
         render_context = [claim for cid, claim in claims.items() if cid in render_ids]
-        renderer = Renderer()
+        renderer = Renderer(effect_detail_paths=self.effect_detail_paths)
         renderer.bind_products(claim for cid, claim in claims.items() if ('claim', cid) in product_owners)
 
         chart_verdicts = None
@@ -437,8 +438,34 @@ class PublicationService:
             if owners:
                 hypothesis_parts.append(dict(deepcopy(candidate), requirement_ids=owners))
         presentation_rows, presentation_parts = [], []
+        from .renderer import presentation_slots
+        proposals = list(draft.get('presentation', ()))
+        proposed_slots = {row['slot'] for row in proposals}
+        default_presentation_issues = []
+        selected_slots = {str(i):{'kind':kind,'ref':ref} for i,(kind,ref) in enumerate(product_owners)}
+        for position in presentation_slots(host, selected_slots, identity=self.snapshot.digest,
+                effect_detail_paths=self.effect_detail_paths):
+            if not position.get('open_default') or position['slot'] in proposed_slots:
+                continue
+            owner = position['owner']
+            owners = list(product_owners.get((owner['kind'],owner['ref']), ()))
+            text = position['original_text']
+            if not text:
+                continue
+            try:
+                if len(text)>12000:
+                    raise ContractError('presentation_size','开放默认文字超过原单项容量。')
+                refs = [owner['ref']] if owner['kind']=='claim' else []
+                part = {'part_id':'default:'+position['slot'],'kind':'text','purpose':'limitation',
+                        'text':text,'requirement_ids':owners,'claim_refs':refs,'host_bindings':[]}
+                if analyze_literals(numeric_context,part)[2]:
+                    raise ContractError('unbound_text_quantity','开放默认文字含未绑定数量。')
+                proposals.append(dict(deepcopy(position),text=text,requirement_ids=owners,
+                                      claim_refs=refs,host_bindings=[]))
+            except ContractError as exc:
+                default_presentation_issues.append((owners,exc.code))
         hypothesis_owners = {part['part_id']:part['requirement_ids'] for part in hypothesis_parts}
-        for row in draft.get('presentation', ()):
+        for row in proposals:
             owner = row['owner']
             if 'requirement_id' in owner:
                 owners = [owner['requirement_id']] if owner['requirement_id'] in active else []
@@ -627,6 +654,8 @@ class PublicationService:
         published = {kind: set() for kind in available_products}
         delivered_purposes = {rid:set() for rid in active}
         coverage_gaps = {rid:[] for rid in active}
+        for owners,code in default_presentation_issues:
+            for rid in owners:coverage_gaps[rid].append('必要原因文字未核，保留实际数量与状态：'+code+'。')
         chart_verdicts={part['part_id'][len('chart:'):]:decisions[part['part_id']] for part in chart_parts}
         accepted_presentation = []
         for row in presentation_rows:
@@ -647,7 +676,8 @@ class PublicationService:
                     renderer.trace[-1]['presentation_text'] = row['text']
             if not accepted:
                 for rid in row['requirement_ids']:
-                    coverage_gaps[rid].append('本次呈现文字未核定，保留宿主原文字及全部事实和限制。')
+                    coverage_gaps[rid].append('本次开放默认文字未核定，保留实际数量、状态与必要限制。' if row.get('open_default') else
+                        '本次呈现文字未核定，保留宿主原文字及全部事实和限制。')
         renderer.bind_presentation(accepted_presentation)
         renderer.bind_products(claim for cid,claim in claims.items() if ('claim',cid) in product_owners)
         for part in chart_parts:

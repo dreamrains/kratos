@@ -841,6 +841,7 @@ class _PublicationRead(NamedTuple):
     metadata_selection: dict | None
     history_coverage: dict
     execution_texts: list
+    effect_detail_paths: dict
 
 @contextmanager
 def _publication_phase(loop, phase, *, draft_digest='', inclusive=False):
@@ -1453,7 +1454,9 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     if not _same_metadata_scope(metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
         raise ContractError('stale_answer_baseline','构造期间原答元数据选择已变化。')
     from .facts import execution_parameter_texts
+    from .presentation_scope import effect_detail_paths
     execution_texts = execution_parameter_texts(loop.context, snapshot.as_dict())
+    detail_paths = effect_detail_paths(output_scope, effects)
     loop._publication_runtime = _PublicationRead(
         delivery_projection, snapshot, history, gaps,
         dict(_review_context(root, headers, prior_requests, read_relevant, read_sources,
@@ -1464,7 +1467,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         admissions, formal_product_owners(admissions), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
-        None if archive_errors else tuple(archive_digests),metadata_selection,history_coverage,execution_texts)
+        None if archive_errors else tuple(archive_digests),metadata_selection,history_coverage,execution_texts,detail_paths)
     return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
                        if aid in baselines or aid in candidates]) if with_baselines else snapshot
 

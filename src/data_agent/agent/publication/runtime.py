@@ -155,7 +155,8 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
             if members and set(members) <= eligible['claim']:
                 context['product_slots']['product_'+str(len(context['product_slots'])-1)]['members'] = members
     from data_agent.agent.publication.renderer import presentation_slots
-    context['presentation_slots'] = presentation_slots(host, context['product_slots'], identity=snapshot.digest)
+    context['presentation_slots'] = presentation_slots(host, context['product_slots'], identity=snapshot.digest,
+        effect_detail_paths=read.effect_detail_paths)
     if current_request and current_request.get('business_request', {}).get('arguments', {}).get('readback'):
         context['readback_product_policy'] = ('readback.product_refs保本轮默认必答；同业务其他准确AA的获准正式成员列在product_slots，'
             '通过本次products或content.product选择才加入，accepted_answer_ids给准确原答。'
@@ -486,14 +487,15 @@ def _publication_service_for(loop, raw):
         accepted_answers._archive_candidate(loop, snapshot, raw, [{'code': exc.code, 'reason': str(exc)}])
         raise ContractError('request_terminal_draft', '宿主终稿合同错误：'+exc.code, path=exc.path)
     cache=getattr(loop,"_publication_service",None)
-    if cache is None or cache.snapshot.digest!=snapshot.digest:
+    read = loop._publication_runtime
+    if cache is None or cache.snapshot.digest!=snapshot.digest or cache.effect_detail_paths!=read.effect_detail_paths:
         # One audit budget belongs to this turn even if a late snapshot changed.
         used=getattr(loop,"_publication_audit_used",False)
-        read = loop._publication_runtime
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
             current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
             rule_context=getattr(loop,"_publication_rule_context",{}),
-            prior_context=read.review_context, execution_texts=read.execution_texts)
+            prior_context=read.review_context, execution_texts=read.execution_texts,
+            effect_detail_paths=read.effect_detail_paths)
         loop._publication_service=cache
     return cache
 
@@ -668,7 +670,8 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
         state=loop.context.analysis_state, execution_texts=read.execution_texts) if retain_from else []
     service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
-                                 retained_text=retained_text, execution_texts=read.execution_texts)
+                                 retained_text=retained_text, execution_texts=read.execution_texts,
+                                 effect_detail_paths=read.effect_detail_paths)
     composed = service.publish(draft)
     retained = composed.as_dict()
     actual = _published_product_refs(retained) if require_product or retain_from is not None else {}

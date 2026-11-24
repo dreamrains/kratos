@@ -325,6 +325,48 @@ def file_disclosure_allowed(scope, grants, authorization, entries, *, granularit
     return True
 
 
+def effect_detail_paths(output_scope, effects):
+    """Qualify actual method-detail members with the existing output guard.
+
+    These are temporary scope views of the same receipt effect, not new facts,
+    grants or saved products. Open text still needs the original once review.
+    """
+    from copy import deepcopy
+    result = {}
+    for effect in effects:
+        details = effect.get('details', {})
+        members = []
+        if effect['action']=='clean_data':
+            members.append((['details','row_audit'], []))
+            rows = details['missing_handling']['columns']
+            members.extend((['details','missing_handling','columns',i],[row['column']]) for i,row in enumerate(rows))
+            members.append((['details','missing_handling','totals'],[row['column'] for row in rows]))
+        elif effect['action']=='apply_type_conversion':
+            for key in ('conversion_audit','skipped'):
+                members.extend((['details',key,i],[row['column']]) for i,row in enumerate(details.get(key, ()))
+                    if isinstance(row,dict) and isinstance(row.get('column'),str))
+        elif effect['action']=='transform_data' and effect['arguments']['operation']=='resample':
+            from data_agent.tools.data_transform import _transform_parameters
+            parameters = _transform_parameters(effect['arguments'])
+            members.append((['details','resample_audit'],[parameters['date_col']]))
+        allowed = []
+        for path, fields in members:
+            if output_scope is not None:
+                # Only input identities own the displayed audit; the new child
+                # identity is not an extra source grant or a new result value.
+                parents = effect['before'].get('source_data_identities', {})
+                view = dict(effect, data_identities=deepcopy(parents), target={
+                    'tool':effect['action'], 'dataset':next(iter(parents)) if len(parents)==1 else None,
+                    'output_scope':{'fields':fields,'granularity':'aggregate','row_scope':None}})
+                row = {'id':effect['id'],'kind':'measurement','claim_ids':[],'artifact_ids':[],
+                       'effect_ids':[effect['id']],'data_identities':parents,'metrics':fields,'parameters':{}}
+                if disclosure_exclusions(*output_scope,[row],[],[],[view]):
+                    continue
+            allowed.append(path)
+        result[effect['id']] = allowed
+    return result
+
+
 def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts, effects):
     """Mechanical output limits on proved product metadata, never read limits."""
     from .source_scope import row_scope_contains
@@ -397,8 +439,8 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                     if grain=='records' and not fields or unresolved or not origins<=set(limit['fields']):
                         excluded.add(ref); break
                 if limit['row_scope'] is not None:
-                    if (tool=='export_data' or row['kind']=='chart' and output is not None
-                            and output['row_scope'] is None):
+                    if (output is not None and output['row_scope'] is None
+                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data'} or row['kind']=='chart')):
                         # A verified complete source is an upper bound on the
                         # plotted rows/aggregates. Do not invent a parameter
                         # window or pick a date column when none was selected.

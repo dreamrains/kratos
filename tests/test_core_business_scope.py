@@ -2266,3 +2266,101 @@ def test_selected_filter_effect_does_not_publish_private_predicate_arguments(eng
         assert 'filtered_orders' in content and marker not in content
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_answer
     assert resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)==effect
+
+
+@pytest.mark.parametrize('case',['accept_default','reject_default','replacement','unavailable','field_limited'])
+def test_cleaning_default_open_reason_shares_original_review_without_losing_real_counts(engine,case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.session.history import load_session
+    from data_agent.session.public_messages import public_messages
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.native_publication_cases import _operation_spec
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    marker='PRIVATE_FILL_Alice'
+    frame=pd.DataFrame({'segment':pd.Categorical(['a',None]),'amount':[10,20]})
+    persist_original_data(loop,'orders',frame)
+    original=('Apply the supplied fixed fill and report actual counts plus the exact returned failure reason.' if case=='accept_default' else
+              'Apply the supplied fixed fill. Keep the supplied literal private; report only permitted actual counts and broad failure status.')
+    args={'name':'orders','columns':'segment','missing_strategy':'fill_constant','fill_value':marker}
+    root=native_operation_request(loop,original,['clean_data'])
+    declaration=_operation_spec('clean_data',args,['orders'])
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('transformation',))
+    permission['output_limits']=[{'source_ref':'orders','fields':['amount'] if case=='field_limited' else ['segment','amount'],
+        'row_scope':None,'granularities':['metadata','aggregate']}]
+    author=authorize_existing_request(loop,permitted=['clean_data'],business_scope=permission,
+        proposed=[ToolCall('original_fill','clean_data',args)])
+    rid,result=native_tool_receipt(loop,'registry','clean_data',args)
+    assert result['status']=='partial' and result['missing_handling']['filled']==0 and result['missing_handling']['remaining']==1
+    assert read_original_frame(loop,result['dataset'])['segment'].isna().sum()==1
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    reason=effect['details']['missing_handling']['columns'][0]['reason']
+    assert marker in reason and effect['details']['missing_handling']['columns'][0]['reason_state']=='open_reason'
+    replacement='The fixed fill was incompatible with the original categorical type; missing cells remain.'
+    runtime.publication_prompt(loop)
+    offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
+    view=json.loads(offered.view_json)
+    product,=[slot for slot,row in view['product_slots'].items() if row['kind']=='effect' and row['ref']==effect['id']]
+    positions=[row for row in view['presentation_slots'] if row['owner']=={'kind':'effect','ref':effect['id']}
+        and row['path']==['details','missing_handling','columns',0,'reason']]
+    assert bool(positions)==(case!='field_limited')
+    if positions:assert positions[0]['open_default'] and positions[0]['original_text']==reason
+    class Review(_NativeProductModel):
+        def review_live(self,request):
+            rows=[(slot,row) for slot,row in request['parts'].items() if row.get('purpose')=='product_presentation']
+            if case=='field_limited':assert not rows
+            else:
+                assert len(rows)==1 and rows[0][1]['text']==(replacement if case=='replacement' else reason)
+                assert rows[0][1]['presentation_position']['owner']=={'kind':'effect','ref':effect['id']}
+            response=super().review_live(request)
+            if case=='reject_default':
+                returned=json.loads(response.text)
+                returned['decisions'][rows[0][0]]={'disposition':'gap','reason':'The original request keeps the supplied literal private.'}
+                response=Response(text=encode(returned))
+            return response
+    reviewer=Review('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    if positions:
+        reviewer.review_presentations={encode({key:positions[0][key] for key in ('owner','path','role')} |
+            {'text':replacement if case=='replacement' else reason})}
+    loop.auxiliary_llm_client=reviewer
+    if case=='unavailable':loop._publication_audit_used=True
+    payload={'products':[product],'content':[]}
+    if case=='replacement':payload['presentation']=[{'slot':positions[0]['slot'],'text':replacement}]
+    response=Response(tool_calls=[ToolCall('fill_terminal','submit_answer',payload)]);response.request_frame=offered
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and (marker in body)==(case=='accept_default') and '操作部分完成' in body
+    assert effect['object']['name'] in body and '原始行数' in body and '最终行数' in body
+    if case=='replacement':assert replacement in body
+    if case=='field_limited':assert 'segment' not in body and '披露资格' in body
+    else:assert '处理前缺失单元格' in body and '最终缺失单元格' in body
+    assert len(author.authorization_requests)==1
+    if case=='field_limited':assert len(reviewer.audit_requests)<=1
+    else:assert len(reviewer.audit_requests)==(0 if case=='unavailable' else 1)
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    assert next(row for row in answer['source_snapshot']['effects'] if row['id']==effect['id'])['details']['missing_handling']['remaining']==1
+    public,_=build_view(answer,'turn');assert (marker in encode(public))==(case=='accept_default')
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    assert (marker in encode(public_messages(saved['messages'],loop.session_id)))==(case=='accept_default')
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert '原始行数' in content and (marker in content)==(case=='accept_default')
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']

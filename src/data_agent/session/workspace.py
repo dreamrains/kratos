@@ -1063,7 +1063,9 @@ def _create_workspace_registry(
             if any(c not in frame.columns for c in selected): return None
             return {"original_rows":original_rows, "rows": len(frame),
                 "rows_without_selected_missing":int(frame[selected].notna().all(axis=1).sum()), "columns": [
-                {"column": c, "missing": int(frame[c].isna().sum())} for c in selected]}
+                {"column": c, "missing": int(frame[c].isna().sum()),
+                 "numeric_fill":bool(pd.api.types.is_numeric_dtype(frame[c]) and not pd.api.types.is_bool_dtype(frame[c]))}
+                for c in selected]}
         if operation == "publication_exists":
             # Host-only existence check for an exact canonical target.
             # No names, identities, columns or raw values are returned.

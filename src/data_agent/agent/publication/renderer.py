@@ -19,36 +19,39 @@ def _presentation_key(owner, path, role):
 
 
 @contextmanager
-def _presenting(owner, *, labels=None, collect=None, identity=''):
-    token = _presentation.set({'owner':owner, 'labels':labels or {}, 'collect':collect, 'identity':identity})
+def _presenting(owner, *, labels=None, collect=None, identity='', detail_paths=None):
+    token = _presentation.set({'owner':owner, 'labels':labels or {}, 'collect':collect, 'identity':identity,
+                              'detail_paths':detail_paths})
     try:
         yield
     finally:
         _presentation.reset(token)
 
 
-def _present(path, original, role='caption'):
+def _present(path, original, role='caption', *, open_default=False, fallback=''):
     """One host-owned text position. Values and source field names bypass it."""
     current = _presentation.get()
     if current is None:
-        return original
+        return fallback if open_default else original
     path = path.split('.') if isinstance(path, str) else list(path)
     key = _presentation_key(current['owner'], path, role)
     if current['collect'] is not None:
         slot = 'ps_' + digest(encode([current['identity'], key])).removeprefix('sha256:')[:24]
         row = {'slot':slot, 'owner':current['owner'], 'path':path,
                'original_text':original, 'role':role}
+        if open_default:
+            row.update(open_default=True, fallback_text=fallback)
         previous = current['collect'].setdefault(slot, row)
         if previous != row:
             raise ContractError('presentation_position', '同一事实文字位置的原文字不一致。')
-    return current['labels'].get(key, original)
+    return current['labels'].get(key, fallback if open_default else original)
 
 
 def _heading(path, original):
     return _present(path, original, 'column_label')
 
 
-def presentation_slots(host, products, *, identity):
+def presentation_slots(host, products, *, identity, effect_detail_paths=None):
     """Offer positions for every admitted product, before optional selection."""
     slots = {}
     available = {kind:{row['id']:row for row in host.get(name, ())}
@@ -56,7 +59,8 @@ def presentation_slots(host, products, *, identity):
     for selection in products.values():
         kind,ref = selection['kind'],selection['ref']
         product = available[kind][ref]
-        with _presenting({'kind':kind,'ref':ref}, collect=slots, identity=identity):
+        with _presenting({'kind':kind,'ref':ref}, collect=slots, identity=identity,
+                detail_paths=effect_detail_paths.get(ref, []) if kind=='effect' and effect_detail_paths is not None else None):
             if kind == 'claim':
                 claim_text(product, context=host['claims'])
                 if product.get('target', {}).get('tool') == 'compare_periods':
@@ -653,6 +657,76 @@ def hypothesis_text(part, decision):
     return text + '。'
 
 
+def _effect_method_details(effect):
+    """Fixed actual method values, with open reasons at original text slots."""
+    current = _presentation.get()
+    paths = current.get('detail_paths') if current else None
+    allowed = lambda path: paths is None or list(path) in paths
+    details, pieces, withheld = effect['details'], [], False
+    def table(path, pairs):
+        return _table([_heading([*path,'label'],'项目'),_heading([*path,'value'],'实际值')],pairs)
+    def reason(path, value):
+        return _cell(_present(path,value,'limitation',open_default=True,
+            fallback='原因文字未核；实际数量与状态保留。')) if value else ''
+    if effect['action']=='clean_data':
+        args=effect['arguments'];handling=details['missing_handling']
+        pieces.append(table(['arguments'],[['missing_strategy',args['missing_strategy']],
+            ['deduplicate',args['deduplicate']],['outlier_strategy',args['outlier_strategy']]]))
+        path=['details','row_audit']
+        if allowed(path):
+            labels={'original_rows':'原始行数','rows_after_deduplicate':'去重后行数',
+                'duplicate_rows_removed':'去重删行','rows_after_missing_strategy':'缺失处理后行数',
+                'missing_rows_removed':'缺失删行','outlier_rows_removed':'异常处理删行',
+                'final_rows':'最终行数','rows_removed':'总删行'}
+            pieces.append(table(path,[[label,details['row_audit'][key]] for key,label in labels.items()]))
+        else:withheld=True
+        shown=[]
+        for index,row in enumerate(handling['columns']):
+            path=['details','missing_handling','columns',index]
+            if not allowed(path):withheld=True;continue
+            shown.append([row[key] for key in ('column','missing_before','filled','missing_after_strategy','missing_after')])
+            state=row['reason_state']
+            fixed={'retained_missing':'按明确选择保留缺失。',
+                'unsupported_original_dtype':'所选均值／中位数填充不适用于该原列类型。',
+                'no_observed_value':'该原列没有可用于所选填充的非缺失观测。',
+                'missing_fill_value':'未指定固定填充值。'}
+            if state:
+                note=reason([*path,'reason'],row['reason']) if state=='open_reason' else _cell(_present([*path,'reason'],fixed[state],'limitation'))
+                pieces.append(_cell(row['column'])+'：'+note)
+        if shown:
+            base=['details','missing_handling','columns']
+            pieces.append(_table([_heading([*base,key],label) for key,label in
+                [('column','字段'),('missing_before','处理前缺失单元格'),('filled','填充单元格'),
+                 ('missing_after_strategy','缺失处理后缺失单元格'),('missing_after','最终缺失单元格')]],shown))
+        path=['details','missing_handling','totals']
+        if allowed(path):pieces.append(table(path,[['填充单元格合计',handling['filled']],['最终缺失单元格合计',handling['remaining']]]))
+        else:withheld=True
+    elif effect['action']=='apply_type_conversion':
+        for index,row in enumerate(details['conversion_audit']):
+            path=['details','conversion_audit',index]
+            if not allowed(path):withheld=True;continue
+            fields=['column','from_dtype','to','new_dtype','source_non_null','converted_values',
+                'conversion_failures','conversion_failure_rate','original_missing','remaining_missing','new_missing']
+            pieces.append(table(path,[[key,row[key]] for key in fields]))
+            if details['conversion_errors'][index]:pieces.append(reason([*path,'reason'],row['reason']))
+            elif row['conversion_failures']:
+                pieces.append(_cell(_present([*path,'reason'],'部分非缺失值未转换，原处理方式保持；实际失败数见表。','limitation')))
+        for index,row in enumerate(details.get('skipped', ())):
+            path=['details','skipped',index]
+            if not allowed(path):withheld=True;continue
+            pieces.append(_cell(row['column'])+'：'+_cell(_present([*path,'reason'],
+                '本次记录为未应用转换；具体原因文字未核。','status_text')))
+    else:
+        path=['details','resample_audit']
+        if allowed(path):
+            labels={'source_rows':'输入行数','effective_rows':'有效日期输入行数','excluded_rows':'排除输入行数',
+                    'missing_date_rows':'日期缺失行数','invalid_date_rows':'无效日期行数'}
+            pieces.append(table(path,[[label,details['resample_audit'][key]] for key,label in labels.items()]))
+        else:withheld=True
+    if withheld:pieces.append(_cell(_present(['details'],'部分方法详情未获本轮披露资格，原完整证据保留。','limitation')))
+    return '\n\n'.join(pieces)
+
+
 def effect_text(effect):
     if effect['action'] in {'record_data_requirement','record_analysis_spec','record_evidence_record'}:
         label={'record_data_requirement':'数据需求记录','record_analysis_spec':'分析说明记录',
@@ -686,6 +760,11 @@ def effect_text(effect):
         # predicate/SQL/program strings are optional execution_text sources,
         # never implicitly public because the resulting object was selected.
         result+=_cell(_present(['arguments','operation'],'；变换类型 '))+_cell(effect['arguments']['operation'])
+    if (effect['action'] in {'clean_data','apply_type_conversion'}
+            or effect['action']=='transform_data' and effect['arguments']['operation']=='resample'):
+        result+='\n\n'+_effect_method_details(effect)
+        if gap:result+='\n\n'+_cell(_present(['completion_gap'],'部分处理未完成；已保存对象及真实数量保持。','limitation'))
+        return result
     if effect.get('details'):result+=_cell(_present(['details'],'；实际处理 '))+_cell(encode(effect['details']))
     if gap:result+='；'+_cell(_present(['completion_gap','reason'],gap['reason'],'limitation'))
     return result
@@ -701,7 +780,8 @@ def _same_result_cell(value, path, expected):
 
 
 class Renderer:
-    def __init__(self):
+    def __init__(self, *, effect_detail_paths=None):
+        self._effect_detail_paths = effect_detail_paths
         self._pieces = []
         self._length = 0
         self.trace = []
@@ -1112,7 +1192,8 @@ class Renderer:
         if kind == 'claim':
             self.add_claim(product, context=context, part_id=part_id, ref=ref, requirement_ids=requirement_ids)
         else:
-            with _presenting({'kind':kind,'ref':ref}, labels=self._labels):
+            with _presenting({'kind':kind,'ref':ref}, labels=self._labels,
+                    detail_paths=self._effect_detail_paths.get(ref, []) if kind=='effect' and self._effect_detail_paths is not None else None):
                 value = artifact_text(product) if kind == 'artifact' else effect_text(product)
             self.add(value, part_id=part_id, kind=kind, ref=ref, requirement_ids=requirement_ids)
 

@@ -586,7 +586,7 @@ def _resample_effect_details(context,args,result):
         raise ContractError("native_resample_scope","重采样有效/排除范围与实际来源或完成状态不一致。")
     extra={"details":{"resample_audit":deepcopy(actual)}}
     if actual["excluded_rows"]:
-        extra["completion_gap"]={"status":"evidence_insufficient","reason":f"新表已创建；{actual['effective_rows']} 条有效日期记录已计算，{actual['excluded_rows']} 条日期缺失或无法解析的记录已排除，原请求范围未完整覆盖。"}
+        extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；部分日期记录缺失或无法解析，已从重采样排除；原请求范围未完整覆盖。"}
     return extra
 
 def _conversion_effect_details(context,args,result,target):
@@ -609,10 +609,17 @@ def _conversion_effect_details(context,args,result,target):
     if actual is None or actual!=rows:reject()
     partial=any(r["conversion_failures"] or r["reason"] for r in actual)
     if result.get("status")!=("partial" if partial else "complete"):reject()
-    extra={"details":{"conversion_audit":deepcopy(actual)}}
-    if args["auto"]:extra["details"]["skipped"]=deepcopy(result.get("skipped",[]))
+    extra={"details":{"conversion_audit":deepcopy(actual), 'conversion_errors':[bool(error) for _,_,error in requests]}}
+    if args["auto"]:
+        source=context.workspace._publication_cleaning_state(args['name'])
+        known={row['column'] for row in source['columns']} if source else set()
+        skipped=result.get('skipped',[])
+        if (not isinstance(skipped,list) or any(not isinstance(row,dict) or row.get('column') not in known
+                or row['column'] in applied for row in skipped)
+                or len({row['column'] for row in skipped})!=len(skipped)):reject()
+        extra['details']['skipped']=deepcopy(skipped)
     if partial:
-        extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；部分类型转换未完成："+"；".join(str(r["column"])+"："+str(r["conversion_failures"])+" 条无法转换（"+r["reason"]+"）" for r in actual if r["conversion_failures"] or r["reason"])}
+        extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；部分类型转换未完成，实际失败数量及必要原因按允许范围呈现。"}
     return extra
 
 def _cleaning_effect_details(context,args,result,target):
@@ -666,9 +673,18 @@ def _cleaning_effect_details(context,args,result,target):
         'duplicate_rows_removed':duplicates,'rows_after_missing_strategy':stage_rows,
         'missing_rows_removed':missing_removed,'outlier_rows_removed':outlier_removed,
         'final_rows':child['rows'],'rows_removed':source['original_rows']-child['rows']}}}
+    for row,before in zip(extra['details']['missing_handling']['columns'],source['columns']):
+        state = None
+        if row['reason']:
+            strategy=args['missing_strategy']
+            if strategy=='keep':state='retained_missing'
+            elif strategy in {'fill_mean','fill_median'} and not before['numeric_fill']:state='unsupported_original_dtype'
+            elif strategy in {'fill_mean','fill_median','fill_mode'} and before['missing']==source['rows']:state='no_observed_value'
+            elif strategy=='fill_constant' and args['fill_value'] is None:state='missing_fill_value'
+            else:state='open_reason'
+        row['reason_state']=state
     if partial:
-        unresolved=[str(r["column"])+"："+str(r["missing_after"])+" 条缺失（"+r["reason"]+"）" for r in rows if r["missing_after"]]
-        extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；所选范围仍有未解决缺失："+"；".join(unresolved)}
+        extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；所选范围仍有未解决缺失，实际数量与方法详情按允许范围呈现。"}
     return extra
 
 _EXACT_WORKSPACE_RESULTS = {

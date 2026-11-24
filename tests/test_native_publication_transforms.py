@@ -169,6 +169,7 @@ def test_cleaning_nullable_integer_fraction_does_not_round_or_change_strategy(en
 
 def test_cleaning_dedup_then_fill_counts_and_outlier_drop_are_distinct(engine):
     from data_agent.agent.operation_effects import resolve_operation_effect
+    from tests.support.rendered_text import has_record
     loop,_=engine;frame=pd.DataFrame({"amount":[1.,1.,1.,2.,3.,4.,1000.,None,None],"text":["a"]*6+[None,"b","b"]})
     persist_original_data(loop,"orders",frame)
     args={"name":"orders","deduplicate":True,"missing_strategy":"fill_mean","outlier_strategy":"drop"}
@@ -185,6 +186,13 @@ def test_cleaning_dedup_then_fill_counts_and_outlier_drop_are_distinct(engine):
         'final_rows':5,'rows_removed':4}
     assert len(actual)==5 and result['original_rows']==9 and result['missing_handling']['filled']==1
     assert effect["object"]["name"]==result["dataset"]
+    snap=component_snapshot(loop);req=snap.as_dict()['requirements'][0]
+    body,error=component_candidate(loop,snapshot=snap,sections=[{'requirement_ids':[req['id']],
+        'parts':[{'kind':'effect','ref':effect['id']}]}])
+    assert error is None
+    for label,value in [('原始行数',9),('去重后行数',6),('去重删行',3),
+        ('缺失处理后行数',6),('缺失删行',0),('异常处理删行',1),('最终行数',5),('总删行',4)]:
+        assert has_record(body,{'项目':label,'实际值':value})
 
 
 @pytest.mark.parametrize("strategy",["mark","cap","drop"])
