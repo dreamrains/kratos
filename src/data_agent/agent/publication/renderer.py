@@ -151,9 +151,10 @@ def _limitations(claim):
     for index,note in zip(positions,claim['limitations']):
         if not _limitation_visible(claim,index):continue
         curve=claim.get('target',{}).get('curve_observation')
-        if curve is not None and index==curve['range_limitation_index']:
+        displayed=_present(['limitations',index],note,'limitation')
+        if curve is not None and index==curve['range_limitation_index'] and displayed==note:
             _displayed_detail(['target','curve_observation','observed_x_range'],curve['observed_x_range'])
-        notes.append(_present(['limitations',index],note,'limitation'))
+        notes.append(displayed)
     return notes
 
 
@@ -546,10 +547,10 @@ def _contribution_caption(claim):
     if method is None:
         pieces.append(_cell(_present(base,'原正式产品未保存可核贡献分解方法详情，完整方法依据尚未交付。','limitation')))
         return '\n\n'.join(pieces)
-    rows=[[_present([*base,'aggregation'],'实际聚合方法','heading'),method['aggregation']]]
+    rows=[[_present([*base,'aggregation'],'实际聚合方法','heading'),_displayed_detail([*base,'aggregation'],method['aggregation'])]]
     withheld=False
     for key,label in [('metric','实际指标字段'),('dimension','实际分组字段'),('date_column','实际日期字段'),('reference_date','本方法有效观测参考日')]:
-        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),method[key]])
+        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),_displayed_detail([*base,key],method[key])])
         else:withheld=True
     pieces.append(_table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
     for key,label in [('period_a','前期'),('period_b','后期')]:
@@ -560,12 +561,13 @@ def _contribution_caption(claim):
         pieces.append(_table([_heading([*path,name],text) for name,text in
             [('rows','有效记录数'),('day_count','窗口日数'),('weekday_count','工作日数'),('weekend_count','周末日数')]],
             [[period[name] for name in ('rows','day_count','weekday_count','weekend_count')]]))
+        _displayed_detail(path,period)
     audit=[]
     for key,label in [('source_rows','原始记录数'),('effective_rows','有效记录数'),('excluded_rows','联合排除记录数'),
         ('missing_time','时间缺失数'),('invalid_time','无效时间数'),('missing_metric','指标缺失数'),
         ('missing_dimension','维度缺失数'),('outside_period_rows','两期外有效记录数'),('overlap_rows','两期重叠记录数')]:
         path=[*base,'observation',key]
-        if _detail_allowed(path):audit.append([_present(path,label,'heading'),method['observation'][key]])
+        if _detail_allowed(path):audit.append([_present(path,label,'heading'),_displayed_detail(path,method['observation'][key])])
         else:withheld=True
     if audit:pieces.append(_table([_heading([*base,'observation','label'],'源整体审计'),_heading([*base,'observation','value'],'实际数量')],audit))
     pieces.append(_cell(_present([*base,'percentage_denominators'],
@@ -573,7 +575,7 @@ def _contribution_caption(claim):
     for key,label in [('contribution_pct','本表贡献百分比分母'),('total_change_pct','本次总体变化百分比分母'),('daily_change_pct','本次日均变化百分比分母')]:
         path=[*base,'denominator_values',key]
         if key in method['denominator_values'] and _detail_allowed(path):
-            pieces.append(_cell(_present(path,label))+': '+_cell(method['denominator_values'][key]))
+            pieces.append(_cell(_present(path,label))+': '+_cell(_displayed_detail(path,method['denominator_values'][key])))
     if withheld:pieces.append(_cell(_present([*base,'withheld'],
         '部分方法或源整体审计详情未获本轮披露资格，原完整依据保留。','limitation')))
     pieces.append(_cell(_present([*base,'window_role'],
@@ -658,7 +660,7 @@ def _synthesis_caption(method, base):
     rows=[];withheld=False
     for key,label in [('method','实际对齐方法'),('status','实际方法状态'),('grain','实际聚合粒度'),
         ('timezone','实际共同数据时区'),('date_column','实际输入日期字段'),('aligned_rows','对齐行数')]:
-        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),method[key]])
+        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),_displayed_detail([*base,key],method[key])])
         else:withheld=True
     pieces=[_table([_heading([*base,'label'],'方法项目'),_heading([*base,'value'],'实际值')],rows)]
     coverage_labels={'start':'有效日覆盖起点','end':'有效日覆盖终点','distinct_dates':'有效自然日数'}
@@ -669,15 +671,15 @@ def _synthesis_caption(method, base):
         pieces.append(_cell(_present([*base,'source_datasets',index],'来源','heading'))+'：'+_cell(source))
         values=[]
         path=[*base,'metric_map',source]
-        if _detail_allowed(path):values.append([_present(path,'实际指标字段','heading'),method['metric_map'][source]])
+        if _detail_allowed(path):values.append([_present(path,'实际指标字段','heading'),_displayed_detail(path,method['metric_map'][source])])
         else:withheld=True
         for kind,labels in [('coverage',coverage_labels),('observation',audit_labels)]:
             for key,label in labels.items():
                 path=[*base,kind,source,key]
-                if _detail_allowed(path):values.append([_present(path,label,'heading'),method[kind][source][key]])
+                if _detail_allowed(path):values.append([_present(path,label,'heading'),_displayed_detail(path,method[kind][source][key])])
                 else:withheld=True
         path=[*base,'missing_aligned_dates',source]
-        if _detail_allowed(path):values.append([_present(path,'对齐并集中无有效观测的日数','heading'),method['missing_aligned_dates'][source]])
+        if _detail_allowed(path):values.append([_present(path,'对齐并集中无有效观测的日数','heading'),_displayed_detail(path,method['missing_aligned_dates'][source])])
         else:withheld=True
         if values:pieces.append(_table([_heading([*base,'source_datasets',index,'label'],'来源项目'),
             _heading([*base,'source_datasets',index,'value'],'实际值')],values))
@@ -943,6 +945,9 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
     target=claim.get("target",{})
     if target.get('tool') in {'contribute_decomposition','forecast','synthesize_time_series'}:
         shown=_contribution_value(claim) if target['tool']=='contribute_decomposition' else _structured_tables(claim['value'])
+        if target['tool']=='forecast' and claim['basis_refs'][0]['result_path']==['forecast']:
+            for index,row in enumerate(claim['value']):
+                if _detail_allowed(['value',index,'date']):_displayed_detail(['value',index,'date'],row['date'])
         if include_context:
             shown+='\n\n'+_scope_caption(claim,context)+'\n\n'+('；'.join(_cell(note) for note in _limitations(claim)))
         if claim['unit'] is not None:shown+='\n\n'+_cell(claim['unit'])
@@ -1212,7 +1217,7 @@ class Renderer:
     def _claim_text(self, claim, *, context=(), **options):
         with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None,
-                shown_details=self._rendered_details.setdefault(claim['id'],[]) if claim.get('target',{}).get('tool')=='curve_fitting' else None):
+                shown_details=self._rendered_details.setdefault(claim['id'],[]) if claim.get('target',{}).get('tool') in {'curve_fitting','forecast','contribute_decomposition','synthesize_time_series'} else None):
             return claim_text(claim, context=context, **options)
 
     def _product_label(self, claim):
@@ -1231,11 +1236,11 @@ class Renderer:
     def _claim_scope(self, claim, context, **options):
         with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None,
-                shown_details=self._rendered_details.setdefault(claim['id'],[]) if claim.get('target',{}).get('tool')=='curve_fitting' else None):
+                shown_details=self._rendered_details.setdefault(claim['id'],[]) if claim.get('target',{}).get('tool') in {'curve_fitting','forecast','contribute_decomposition','synthesize_time_series'} else None):
             return _scope_caption(claim, context, **options)
 
     def displayed_detail_paths(self, claim):
-        """Actual curve fields emitted into this product's exact body span."""
+        """Actual method fields emitted into this product's exact body span."""
         shown=deepcopy(self._rendered_details.get(claim['id'],[]))
         group=self._receipt_bundles.get(claim['id'],(None,[claim]))[1]
         for source in group:
@@ -1260,6 +1265,16 @@ class Renderer:
         with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
             return _limitations(claim)
+
+    def _record_emitted_limits(self, claim, notes):
+        """Record a fixed range only where its original words are emitted."""
+        curve=claim.get('target',{}).get('curve_observation')
+        if curve is None:return
+        for index,note in zip(claim.get('_limitation_positions',range(len(claim['limitations']))),claim['limitations']):
+            if index==curve['range_limitation_index'] and note in notes:
+                path=['target','curve_observation','observed_x_range']
+                shown=self._rendered_details.setdefault(claim['id'],[])
+                if path not in shown:shown.append(path)
 
     @staticmethod
     def _curve_identity(claim):
@@ -1318,6 +1333,12 @@ class Renderer:
             if method[0] is None or len(scopes)<2:
                 continue
             common = set(members[0]['limitations']).intersection(*(set(c['limitations']) for c in members[1:]))
+            # Data-bearing ranges stay in their actual product body span;
+            # only fixed policies move to the separate shared footer.
+            common.difference_update(note for claim in members
+                for index,note in zip(claim.get('_limitation_positions',range(len(claim['limitations']))),claim['limitations'])
+                if claim.get('target',{}).get('curve_observation') is not None
+                and index==claim['target']['curve_observation']['range_limitation_index'])
             shared[method] = common
             for note in members[0]['limitations']:
                 if note in common:
@@ -1468,6 +1489,7 @@ class Renderer:
             for owners, notes in applicability.items():
                 content = _cell(notes[0]) if len(notes)==1 else '\n'+'\n'.join('- '+_cell(note) for note in notes)
                 pieces.append('、'.join(_cell(label) for label in owners) + '：' + content)
+                for item in group:self._record_emitted_limits(item,notes)
             for item in group:
                 if item.get('target',{}).get('curve_point') is not None:
                     pieces.append(_cell(self._product_label(item))+'\n\n'+self._claim_scope(item,context))
@@ -1475,6 +1497,7 @@ class Renderer:
             scope_text='' if scope_first.get('target',{}).get('curve_point') is not None else self._claim_scope(scope_first,context,include_time=scope_first['id'] not in self._comparison_scopes)
             pieces += [scope_text, '' if first['id'] in self._unknown_unit_shared else _cell(self._claim_label(first, ['unit'], '未声明的单位保持未知。', 'limitation')),
                        '；'.join(_cell(note) for note in limits)]
+            for item in group:self._record_emitted_limits(item,limits)
             value = '\n\n'.join(piece for piece in pieces if piece)
             self._receipt_spans[key] = (*self._append_block(value), value)
         start,end,value = self._receipt_spans[key]
@@ -1670,6 +1693,7 @@ class Renderer:
                   if first.get("target", {}).get("tool") == "describe_dataset" else
                   [scopes, table, "；".join(_cell(v) for v in limits)])
         value = "\n\n".join(pieces)
+        for claim,*_ in pending:self._record_emitted_limits(claim,limits)
         self._append_claim_group(value,pending)
 
     def add_product(self, kind, product, *, context, part_id, requirement_ids):

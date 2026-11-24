@@ -1059,7 +1059,7 @@ class PublicationService:
                     and trace.get('ref') in self.product_detail_paths):
                 claim=claims.get(trace['ref']) if trace['kind']=='claim' else None
                 trace['product_detail_paths']=(renderer.displayed_detail_paths(claim)
-                    if claim is not None and claim.get('target',{}).get('tool')=='curve_fitting'
+                    if claim is not None and claim.get('target',{}).get('tool') in {'curve_fitting','forecast','contribute_decomposition','synthesize_time_series'}
                     else deepcopy(self.product_detail_paths[trace['ref']]))
             if trace.get('purpose') != 'product_presentation' or trace['disposition'] != 'accepted':
                 continue

@@ -2574,6 +2574,9 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     answer=read_answer(loop.session_id,reference);paths=accepted_product_detail_paths(answer,kind,product['id'])
     base=['target' if kind=='claim' else 'details','synthesis_method']
+    if kind=='claim':
+        assert [*base,'method'] in paths and [*base,'grain'] in paths
+        assert not any(path[:2]==['target','synthesis_contributions'] for path in paths)
     if case=='invalid':assert [*base,'observation','left','rows'] not in paths and [*base,'observation','left','effective_rows'] in paths
     public,_=build_view(answer,'turn');assert 'Alice' not in encode(public)
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
@@ -2703,6 +2706,9 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     answer=read_answer(loop.session_id,reference);paths=accepted_product_detail_paths(answer,'claim',product['id'])
     assert (['target','forecast_method','date_range'] in paths)==(disclosure!='future')
+    assert ['target','forecast_method','interval','future_uncertainty_validated'] in paths
+    if product['basis_refs'][0]['result_path']==['forecast']:
+        assert all(['value',i,'date'] in paths for i in range(len(result['forecast'])))
     public,_=build_view(answer,'turn');assert 'Alice' not in encode(public)
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     assert Context().run(lambda:read_products(loop.context.analysis_state,receipt))==read_products(loop.context.analysis_state,receipt)
@@ -2800,6 +2806,8 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     answer=read_answer(loop.session_id,reference)
     paths=accepted_product_detail_paths(answer,'claim',total['id'])
     assert all(['target','contribution_method','periods',key] in paths for key in ('period_a','period_b'))
+    assert ['target','contribution_method','aggregation'] in paths
+    assert ['target','contribution_method','percentage_denominators'] not in paths
     assert (['target','contribution_method','reference_date'] in paths)==(disclosure=='full_source')
     public,_=build_view(answer,'turn');assert marker not in encode(public)
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
@@ -2830,8 +2838,9 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
         assert path.read_bytes()==raw
 
 
-@pytest.mark.parametrize('field_scope,selection',[('y_only','product'),('xy','product'),('complete_points','product'),('y_only','inline')])
-def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,field_scope,selection):
+@pytest.mark.parametrize('field_scope,selection',[('y_only','product'),('xy','product'),('complete_points','product'),
+    ('y_only','inline'),('xy','pair'),('y_only','pair')])
+def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,monkeypatch,field_scope,selection):
     import json
     import pandas as pd
     from contextvars import Context
@@ -2847,6 +2856,7 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,f
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
+    from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request,_NativeProductModel
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
@@ -2868,6 +2878,9 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,f
     permission['output_limits']=[{'source_ref':'orders','fields':fields,'row_scope':None,'granularities':['aggregate','metadata']}]
     author=authorize_existing_request(loop,permitted=['curve_fitting'],business_scope=permission,
         proposed=[ToolCall('weighted_curve_original','curve_fitting',args)])
+    fits=[];original_fit=curve_owner._fit
+    def observed_fit(x,y,family):fits.append(family);return original_fit(x,y,family)
+    monkeypatch.setattr(curve_owner,'_fit',observed_fit)
     rid,result=native_tool_receipt(loop,'registry','curve_fitting',args)
     assert rid and result['points'][6]['y']==pytest.approx(.1) and result['points'][6]['weight_sum']==400
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
@@ -2886,6 +2899,10 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,f
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
     loop.auxiliary_llm_client=reviewer
     terminal={'products':[leaf_slot],'content':[]}
+    if selection=='pair':
+        second=next(row for row in claims if row['basis_refs'][0]['result_path']==['points',5,'y'])
+        second_slot,=[slot for slot,row in view['product_slots'].items() if row['ref']==second['id']]
+        terminal['products'].append(second_slot)
     if selection=='inline':
         reference,=[slot for slot,row in expand_reference_tables(view).items() if row.get('claim_id')==leaf['id'] and row.get('path')==[] and row['kind']=='quantity']
         reviewer.review_texts={'Selected curve value: 0.1.'}
@@ -2909,6 +2926,12 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,f
         assert ['target','curve_point','weight_sum'] not in actual
         assert '| 纳入坐标点数 |' not in body
     assert (['target','curve_point','weight_sum'] in actual)==(field_scope=='complete_points')
+    if selection=='pair':
+        for product in (leaf,second):
+            actual_range=accepted_product_detail_paths(answer,'claim',product['id'])
+            assert (['target','curve_observation','observed_x_range'] in actual_range)==(field_scope=='xy')
+        assert ('实际观测 x 范围' in body)==(field_scope=='xy')
+        assert whole['id'] not in {row['ref'] for row in answer['render_trace'] if row['kind']=='claim' and row['disposition']=='accepted'}
     assert any(row['status']=='partial' for row in answer['requirement_outcomes'])==(field_scope!='complete_points')
     public,_=build_view(answer,'turn')
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
@@ -2930,7 +2953,7 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,f
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert has_numeric_literal(content,.1)
         if field_scope!='complete_points':assert weight not in content and maturity not in content
-    assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
+    assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256'] and len(fits)==3
 
 
 @pytest.mark.parametrize('case',['maturity','zero','invalid','included','unknown_date','relative_old','relative_parent_clock','empty_unknown'])
