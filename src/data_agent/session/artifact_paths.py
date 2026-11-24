@@ -12,6 +12,16 @@ def is_private_session_original(path: Path, *, sessions: Path) -> bool:
     return len(parts)>=3 and parts[1].casefold() in {'tool_outputs','transcripts'}
 
 
+def is_data_download_original(path: Path, *, sessions: Path) -> bool:
+    """The existing export_data immutable-copy codec, including a lost index."""
+    import re
+    resolved=path.resolve();root=sessions.resolve()
+    if not resolved.is_relative_to(root):return False
+    parts=resolved.relative_to(root).parts
+    return (len(parts)==3 and parts[1].casefold()=='output'
+        and re.fullmatch(r'export_[0-9a-f]{32}\.(csv|xlsx|json)',parts[2].casefold()) is not None)
+
+
 def resolve_reference(reference: str, *, project: Path, sessions: Path, session_id: str = "") -> Path:
     normalized = str(reference).replace("\\", "/")
     parts = PurePosixPath(normalized).parts

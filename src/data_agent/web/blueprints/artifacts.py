@@ -78,7 +78,10 @@ def serve_file(filepath: str):
             records=[row for row in list_artifacts(session_id) if isinstance(row,dict)
                      and row.get('path')==reference]
             if len(records)>1:return jsonify({'error':'File identity is ambiguous'}),409
-            if relative[1]=='analysis_flow' and resolved.suffix=='.json' and not records:
+            from data_agent.session.artifact_paths import is_data_download_original
+            if not records and is_data_download_original(resolved,sessions=sessions):
+                return jsonify({'error':'Data download has no original registered disclosure proof'}),403
+            if relative[1].casefold()=='analysis_flow' and resolved.suffix.casefold()=='.json' and not records:
                 return jsonify({'error':'Research original has no registered disclosure proof'}),403
             if records:
                 from data_agent.session.public_messages import public_artifacts

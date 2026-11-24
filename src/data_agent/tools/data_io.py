@@ -968,44 +968,52 @@ def export_output_scope(frame):
     return {'granularity':'records','fields':[str(column) for column in frame.columns],'row_scope':None}
 
 
+def export_destination(context,path):
+    """Own the original working destination; published originals are immutable."""
+    cfg=get_config();allowed_dirs=[cfg.data_dir,cfg.project_resolved]
+    if workspace.active_project:
+        from data_agent.project_manager import get_project_manager
+        obj_data_dir=get_project_manager().get_data_dir(workspace.active_project)
+        if obj_data_dir:allowed_dirs.insert(0,obj_data_dir)
+    from data_agent.session.artifact_paths import resolve_reference,is_data_download_original
+    sid=context.session_id if context is not None else ''
+    own=(cfg.sessions_resolved/sid).resolve() if sid else None
+    if sid and path.replace('\\','/').split('/')[0] in {'sessions','output'}:
+        destination=resolve_reference(path,project=cfg.project_resolved,sessions=cfg.sessions_resolved,session_id=sid)
+    else:destination=validate_path_in_allowed(path,allowed_dirs).resolve()
+    if destination.is_relative_to(cfg.sessions_resolved.resolve()):
+        if own is None or not destination.is_relative_to(own):raise ValueError('Export belongs to another session')
+        relative=destination.relative_to(own)
+        if len(relative.parts)<2 or relative.parts[0].casefold()!='output':
+            raise ValueError('Data export cannot overwrite session proofs, answers, charts or history')
+        if is_data_download_original(destination,sessions=cfg.sessions_resolved):
+            raise ValueError('Published data downloads are immutable; choose a working filename')
+        from data_agent.session.history import list_artifacts
+        for row in list_artifacts(sid):
+            if not isinstance(row,dict) or not isinstance(row.get('path'),str):continue
+            try:original=resolve_reference(row['path'],project=cfg.project_resolved,sessions=cfg.sessions_resolved,session_id=sid)
+            except (ValueError,OSError):continue
+            if original==destination:raise ValueError('Registered artifacts are immutable; choose a working filename')
+    return destination
+
+
 @registry.register(
     name="export_data",
     input_fields=export_input_fields,
     declare=lambda ctx,args:[{"kind":"artifact","scope":{"datasets":[args["name"]]}}] if args.get("name") else [],
-    description="导出csv/excel/json；返回实际完整字段／记录粒度元信息和不可变下载副本SHA，披露限制不裁剪计算或导出原表。JSON保留有限数值及ISO时间精度/时区，缺失为null，无法无损表达的值拒绝；Excel文本不作公式，无法无损保存的数值和时间转文本、时长用ISO文本并逐列披露；未定义类型拒绝。",
+    description="导出csv/excel/json到合法工作文件；已保存证据、答复及已发布下载副本不可覆盖，修正目标文件名可沿同一有效范围继续。返回实际完整字段／记录粒度元信息和不可变下载副本SHA，披露限制不裁剪计算或导出原表。JSON保留有限数值及ISO时间精度/时区，缺失为null，无法无损表达的值拒绝；Excel文本不作公式，无法无损保存的数值和时间转文本、时长用ISO文本并逐列披露；未定义类型拒绝。",
     schema_overrides={"fmt": {"enum": ["csv", "excel", "json"]}},
 )
 def export_data(name: str, path: str, fmt: str = "csv") -> str:
-    df = workspace.get(name)
-    if df is None:
-        return f"Error: 数据集 '{name}' 不存在。可用: {list(workspace.list_datasets().keys())}"
-
-    cfg = get_config()
-
-    # 允许的输出目录：data_dir + project_resolved（放宽限制，允许导出到项目子目录）
-    allowed_dirs = [cfg.data_dir, cfg.project_resolved]
-
-    # 确定输出基础目录并校验路径安全
-    if workspace.active_project:
-        from data_agent.project_manager import get_project_manager
-        obj_data_dir = get_project_manager().get_data_dir(workspace.active_project)
-        if obj_data_dir:
-            allowed_dirs.insert(0, obj_data_dir)
-
     from data_agent.agent.context import get_current_context
-    from data_agent.session.artifact_paths import resolve_reference
-    ctx = get_current_context()
-    sid = ctx.session_id if ctx else ""
-    own = (cfg.sessions_resolved / sid).resolve() if sid else None
-    try:
-        if sid and path.replace("\\", "/").split("/")[0] in {"sessions", "output"}:
-            out_path = resolve_reference(path, project=cfg.project_resolved, sessions=cfg.sessions_resolved, session_id=sid)
-        else:
-            out_path = validate_path_in_allowed(path, allowed_dirs)
-        if out_path.is_relative_to(cfg.sessions_resolved.resolve()) and (own is None or not out_path.is_relative_to(own)):
-            raise ValueError("Export belongs to another session")
-    except ValueError:
-        return "Error: 导出路径超出当前项目或会话范围。"
+    ctx=get_current_context()
+    try:out_path=export_destination(ctx,path)
+    except (ValueError,OSError):return 'Error: 导出目标越界或属于不可变原件；请使用合法工作文件。'
+    df=workspace.get(name)
+    if df is None:return f"Error: 数据集 '{name}' 不存在。可用: {list(workspace.list_datasets().keys())}"
+    cfg=get_config()
+    sid=ctx.session_id if ctx is not None else ''
+    own=(cfg.sessions_resolved/sid).resolve() if sid else None
 
     try:
         if fmt not in {"csv", "excel", "json"}:

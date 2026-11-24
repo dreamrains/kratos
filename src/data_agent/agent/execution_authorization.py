@@ -667,6 +667,10 @@ def _create_execution_authorization_owner():
         if len(rows)!=1 or not _same_tool_contract(tool,rows[0]):
             raise ContractError('tool_contract_changed','原 C14 所见真实工具合同或执行者已变化。')
         args=tool.effective_arguments(arguments)
+        if tool.name=='export_data':
+            from data_agent.tools.data_io import export_destination
+            try:export_destination(loop.context,args['path'])
+            except (ValueError,OSError,TypeError):return False
         if args.get('task_id') not in (None, root['id']) and args['task_id'] not in scope['businesses']:
             return False
         from data_agent.tools.registry import registry

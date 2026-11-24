@@ -1837,3 +1837,72 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
             if accept:assert response.data==raw
     assert all((own/'charts'/Path(result.data['artifact_path']).with_suffix(suffix).name).read_bytes()==raw for suffix,raw in files.items())
     assert (own/reference['path']).read_bytes()==raw_answer and len(author.requests)==1
+
+
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('target',['proof','transcript','answer','registered_copy','download','lost_download'])
+def test_export_working_destination_cannot_replace_originals_and_later_legal_export_keeps_same_c14(engine,route,target):
+    import hashlib
+    import json
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.compact import write_transcript
+    from data_agent.session.history import list_artifacts,register_artifact
+    from data_agent.web.app import create_app
+    from tests.test_completed_business_continuation import completed_original
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=engine
+    original_answer=None
+    if target=='answer':
+        _,_,reference,accepted,raw=completed_original(loop,cfg)
+        original_answer=(reference,accepted,raw)
+    persist_original_data(loop,'export_source',pd.DataFrame({'amount':[10,20]}))
+    native_operation_request(loop,'Export the exact two original amount rows to a legal working file, preserving all published downloads and private proof originals.', ['export_data'])
+    permission=scope(datasets=('export_source',),operations=('data_export',))
+    arguments={'name':'export_source','path':'output/working.csv','fmt':'csv'}
+    author=authorize_existing_request(loop,permitted=['export_data'],business_scope=permission,
+        proposed=[ToolCall('first_working_copy','export_data',arguments)])
+    rid,result=native_tool_receipt(loop,'registry','export_data',arguments)
+    assert rid and result['output_scope']=={'granularity':'records','fields':['amount'],'row_scope':None}
+    own=cfg.sessions_resolved/loop.session_id
+    published=cfg.sessions_resolved.parent/result['artifact_path'];published_raw=published.read_bytes()
+    assert pd.read_csv(published)['amount'].tolist()==[10,20]
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    if target=='proof':path=own/receipt['detail_ref']['path']
+    elif target=='transcript':path=write_transcript(loop.session_id,loop.messages)
+    elif target=='answer':path=own/original_answer[0]['path']
+    elif target=='registered_copy':
+        path=own/'output'/'working.csv'
+        register_artifact(loop.session_id,'sessions/'+loop.session_id+'/output/working.csv','file','Registered original')
+    else:path=published
+    before=path.read_bytes();manifest=own/'artifacts.json';manifest_raw=manifest.read_bytes()
+    identity=loop.context.workspace._publication_data_identity('export_source')
+    try:
+        if target=='lost_download':
+            manifest.write_text(json.dumps([row for row in list_artifacts(loop.session_id) if row['path']!=result['artifact_path']]),encoding='utf-8')
+            with create_app().test_client() as http:
+                assert http.get('/api/files/'+result['artifact_path']).status_code==403
+        entered=[]
+        refused,failed=native_tool_receipt(loop,route,'export_data',{
+            'name':'export_source','path':'sessions/'+loop.session_id+'/'+path.relative_to(own).as_posix(),'fmt':'csv'},
+            before_execute=lambda:entered.append('export producer'))
+        assert not refused and not entered and failed['error_type']=='execution_not_authorized'
+        assert path.read_bytes()==before and published.read_bytes()==published_raw
+        assert loop.context.workspace._publication_data_identity('export_source')==identity
+    finally:manifest.write_bytes(manifest_raw)
+    working=cfg.project_resolved/'independent_working.csv'
+    working.parent.mkdir(parents=True,exist_ok=True);working.write_bytes(b'amount\n999\n')
+    later,exported=native_tool_receipt(loop,route,'export_data',{'name':'export_source','path':str(working),'fmt':'csv'})
+    assert later and pd.read_csv(working)['amount'].tolist()==[10,20]
+    assert exported['artifact_path']!=result['artifact_path']
+    assert published.read_bytes()==published_raw and 'sha256:'+hashlib.sha256(published_raw).hexdigest()==result['sha256']
+    assert path.read_bytes()==before
+    assert read_original_frame(loop,'export_source')['amount'].tolist()==[10,20]
+    assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='export_data'])==2
+    assert len(author.requests)==1
+    if original_answer:
+        from data_agent.agent.publication.accepted_answers import read_answer
+        reference,accepted,raw=original_answer
+        assert (own/reference['path']).read_bytes()==raw and read_answer(loop.session_id,reference)==accepted
