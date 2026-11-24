@@ -252,6 +252,7 @@ def _oversized_program_output_case(engine,tmp_path):
 def _oversized_program_review(request,original,*,professional=False):
     # Only public review fields and independently frozen original values.
     from tests.support.audit_return import document
+    from data_agent.agent.publication.contracts import digest
     expected={'first':180,'oversized_group':['detail-'+str(i)+'x'*210 for i in range(280)],
         'last_required_group':{'name':'final','amount':999}}
     reports=[c for c in request['claims'] if c['target'].get('tool')=='run_python' and c['value']==expected]
@@ -261,8 +262,16 @@ def _oversized_program_review(request,original,*,professional=False):
         and e['object']['kind']=='program_output']
     assert len(effects)==1 and effects[0]['details']['outputs']=={'report':expected}
     assert not effects[0].get('completion_gap')
-    assert len(request['parts'])==1
-    part=request['parts'][0];assert part.get('request_root') and part['text']==original
+    roots=[part for part in request['parts'] if part.get('request_root')]
+    assert len(roots)==1
+    part=roots[0];assert part['text']==original
+    data=[part for part in request['parts'] if part.get('presentation_position',{}).get('readonly')]
+    assert data and any(len(part['text'])>12000 for part in data)
+    for segment in data:
+        position=segment['presentation_position'];binding=position['source_binding']
+        assert segment['text']==position['original_text'] and binding['content_sha256']==digest(segment['text'])
+        if position['path'] in (['value'],['details','outputs']):
+            assert json.loads(segment['text'])=={'report':expected}
     assert effects[0]['id'] in part['support_refs']
     assert (report['id'] in part['support_refs']) is professional
     source={'start':0,'end':len(original)}
@@ -272,7 +281,9 @@ def _oversized_program_review(request,original,*,professional=False):
          'reason':'The actual registered program-output effect proves execution only.'},
         {'source':source,'kind':'presentation','outcome':'satisfied','support_refs':[report['id']],
          'reason':'All frozen original groups and final value are retained as program output.'}])
-    wire=document(request,[{'part_id':part['part_id'],'disposition':'accept',
+    votes=[{'part_id':segment['part_id'],'disposition':'accept' if segment['presentation_position']['path'] in (['value'],['details','outputs']) else 'gap',
+            'reason':'Accept the independently fixed complete report; input metadata is not requested.'} for segment in data]
+    wire=document(request,[*votes,{'part_id':part['part_id'],'disposition':'accept',
         'reason':'Exact program execution and complete presentation; professional proof remains separate.',
         'evidence_refs':[report['id'],effects[0]['id']]}])
     if professional:
@@ -287,7 +298,7 @@ def _oversized_program_review(request,original,*,professional=False):
             require_obligation_checks(request,root,{'disposition':'accept','obligation_checks':checks},
                                       {part['part_id']:part},{})
         assert refused.value.code=='audit_obligation_result'
-        slot, = decision_slots(request)
+        slot=next(slot for slot,row in decision_slots(request).items() if row['part_id']==part['part_id'])
         wire['decisions'][slot]['obligation_checks']=checks
     return _bind_review(request,wire)
 
@@ -353,6 +364,41 @@ def test_original_python_output_cannot_satisfy_professional_result_review(engine
     retained=next(c for c in answer['source_snapshot']['claims'] if c['id']==claim['id'])
     assert retained['value']==result['result_data']['report'] and retained['target']['completion_gap']['status']=='evidence_insufficient'
     assert all('detail-'+str(i)+'x'*210 in visible_text(answer['body']) for i in range(280))
+
+
+def test_original_large_program_output_capacity_failure_keeps_full_original_without_raw_fallback(engine,tmp_path):
+    from copy import copy
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.live_review import review_view,INSTRUCTIONS
+    from data_agent.llm.request_policy import resolve_request_budget,RequestCapacityError
+    from data_agent.config import get_config
+    loop,original,root,rid,result,host,claim,effect=_oversized_program_output_case(engine,tmp_path)
+    cfg=get_config();tiny=copy(cfg);tiny.model_max_input_tokens=1
+    requests=[]
+    def unavailable(request):
+        view=review_view(request)
+        data=[part for part in view['parts'].values() if part.get('presentation_position',{}).get('readonly')]
+        assert any(len(part['text'])>12000 and 'last_required_group' in part['text'] and '999' in part['text'] for part in data)
+        requests.append(view)
+        # The actual complete encoded audit is admitted by the existing
+        # request budget. This deliberately tiny policy refuses it unchanged.
+        try:
+            resolve_request_budget(cfg.model_id,tiny,cfg.max_tokens).admit([
+                {'role':'system','content':INSTRUCTIONS},{'role':'user','content':encode(view)}])
+        except RequestCapacityError as exc:
+            assert exc.code=='request_context_capacity'
+            raise
+        raise AssertionError('The fixture must reach the original capacity refusal')
+    answer=compose_component(PublicationService(host,auditor=unavailable),
+        selected={('effect',effect['id']):[root['id']]}).as_dict()
+    assert len(requests)==1 and answer['audit_status']!='reviewed'
+    assert next(row for row in answer['source_snapshot']['effects'] if row['id']==effect['id'])['details']['outputs']=={'report':result['result_data']['report']}
+    assert len(result['result_data']['report']['oversized_group'])==280
+    assert result['result_data']['report']['last_required_group']=={'name':'final','amount':999}
+    assert 'detail-279' not in answer['body'] and 'Python程序输出：' not in answer['body']
+    assert all(row['status']!='answered' for row in answer['requirement_outcomes'])
+    assert not any(row.get('purpose')=='product_presentation' and row['disposition']=='accepted' for row in answer['render_trace'])
+    assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python'])==1
 
 
 def test_model_metadata_overflow_preserves_host_facts_and_marks_open_work_unassessed(engine):

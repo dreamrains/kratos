@@ -29,7 +29,7 @@ def _presenting(owner, *, labels=None, collect=None, identity='', detail_paths=N
         _presentation.reset(token)
 
 
-def _present(path, original, role='caption', *, open_default=False, fallback=''):
+def _present(path, original, role='caption', *, open_default=False, fallback='', source_binding=None):
     """One host-owned text position. Values and source field names bypass it."""
     current = _presentation.get()
     if current is None:
@@ -42,10 +42,40 @@ def _present(path, original, role='caption', *, open_default=False, fallback='')
                'original_text':original, 'role':role}
         if open_default:
             row.update(open_default=True, fallback_text=fallback)
+        if source_binding is not None:
+            row.update(readonly=True,source_binding=deepcopy(source_binding))
         previous = current['collect'].setdefault(slot, row)
         if previous != row:
             raise ContractError('presentation_position', '同一事实文字位置的原文字不一致。')
-    return current['labels'].get(key, fallback if open_default else original)
+    chosen=current['labels'].get(key, fallback if open_default else original)
+    return fallback if source_binding is not None and chosen!=original else chosen
+
+
+def _execution_data(product,path,value):
+    """Offer actual execution data to the once reviewer, never to an author."""
+    effect=product.get('action')=='run_python'
+    basis=product if effect else product['basis_refs'][0]
+    original=encode(value)
+    binding={'product_kind':'effect' if effect else 'claim','product_ref':product['id'],
+        'receipt_id':basis['receipt_id'],'result_sha256':basis['result_sha256'],
+        'product_sha256':digest(encode(product)),'path':list(path),'content_sha256':digest(original)}
+    shown=_present(path,original,'execution_data',open_default=True,source_binding=binding)
+    if shown:_displayed_detail(path,value)
+    return _cell(shown) if shown else ''
+
+
+def _python_input_details(product):
+    effect=product.get('action')=='run_python'
+    views=(product['details'] if effect else product['target'])['input_views']
+    prefix=['details' if effect else 'target','input_views']
+    pieces=[]
+    for name,view in views.items():
+        for key in ('fields','rows','row_scopes'):
+            path=[*prefix,name,key]
+            if not _detail_allowed(path):continue
+            shown=_execution_data(product,path,{name:{key:view[key]}})
+            if shown:pieces.append(shown)
+    return '\n\n'.join(pieces)
 
 
 def _heading(path, original):
@@ -801,6 +831,8 @@ def reference_context_text(claim, members):
 
 def _scope_caption(claim, context, *, include_time=True):
     scope = claim["scope"]
+    if claim.get('target',{}).get('tool')=='run_python':
+        return _python_input_details(claim)
     if claim.get('target',{}).get('tool')=='contribute_decomposition':
         return _contribution_caption(claim)
     if claim.get('target',{}).get('tool')=='forecast':
@@ -942,6 +974,14 @@ def _scalar_group_key(claim, requirement_ids):
 
 
 def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=False, shared_comparison_scope=False):
+    if claim.get('target',{}).get('tool')=='run_python':
+        key=claim['basis_refs'][0]['result_path'][-1]
+        shown=_execution_data(claim,['value'],{key:claim['value']})
+        result=(_cell(_present(['label'],'探索性Python程序输出：'))+shown if shown else
+            _cell(_present(['value','unavailable'],'程序已执行；输出尚未核准公开，原件保留。','status_text')))
+        result+='\n\n'+_cell(_present(['limitations'],'仅证明该次原代码的实际输出；不证明专业业务方法，未声明的单位保持未知。','limitation'))
+        metadata=_python_input_details(claim) if include_context else ''
+        return result+('\n\n'+metadata if metadata else '')
     curve_table = _curve_product_table(claim, context, include_context=include_context)
     if curve_table is not None:
         return curve_table
@@ -1141,8 +1181,12 @@ def effect_text(effect):
                'record_evidence_record':'研究备注记录'}[effect['action']]
         return _cell(_present(['action'],'已保存'+label,'status_text'))+'；'+_cell(_present(['details','boundary'],effect['details']['boundary'],'limitation'))
     if effect['object']['kind']=='program_output':
-        return (_cell(_present(['details','outputs'],'Python程序输出：'))+_cell(encode(effect['details']['outputs']))+'；'+_cell(_present(['details','boundary'],effect['details']['boundary'],'limitation'))
-            +_cell(_present(['details','input_views'],' 输入副本：'))+_cell(encode(effect['details']['input_views'])))
+        shown=_execution_data(effect,['details','outputs'],effect['details']['outputs'])
+        result=(_cell(_present(['details','outputs'],'Python程序输出：'))+shown if shown else
+            _cell(_present(['details','outputs','unavailable'],'程序已执行；输出尚未核准公开，原件保留。','status_text')))
+        result+='；'+_cell(_present(['details','boundary'],effect['details']['boundary'],'limitation'))
+        metadata=_python_input_details(effect)
+        return result+('\n\n'+metadata if metadata else '')
     if effect['object']['kind']=='business_task':
         action=effect['action'];args=effect['arguments']
         if action=='start_analysis':return _cell(_present(['action'],'已登记本次原请求的独立业务；实际完成以交付结果为准。','status_text'))
@@ -1576,6 +1620,15 @@ class Renderer:
 
     def add_claim(self, claim, *, context=(), part_id, ref, requirement_ids=()):
         claim = self._presentation_claims.get(claim['id'], claim)
+        if claim.get('target',{}).get('tool')=='run_python':
+            value=self._claim_text(claim,context=context)
+            if ['value'] not in self._rendered_details.get(ref,()):
+                self.add(None,part_id=part_id,kind='claim',ref=ref,requirement_ids=requirement_ids,
+                    disposition='unassessed',reason='实际执行数据未核准公开。')
+                self.add(value,part_id=part_id+':output_gap',kind='limitation',requirement_ids=requirement_ids)
+                return
+            self.add(value,part_id=part_id,kind='claim',ref=ref,requirement_ids=requirement_ids)
+            return
         scope = self._comparison_scopes.get(claim['id'])
         if scope is not None and scope not in self._shown_comparison_scopes:
             self._flush_claims()

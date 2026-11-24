@@ -216,6 +216,10 @@ def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine)
     # This original goal retains an executed program result, not a professional row-count proof.
     _v2_request(loop,"保留独立Python结果",_operation_spec("run_python", arguments, ["src_1"]))
     python,result=_v2_execute(loop,"run_python",arguments)
+    from data_agent.agent.publication.contracts import encode
+    from tests.support.publication_runtime import _NativeProductModel
+    for author in (loop.client,loop.auxiliary_llm_client):
+        if isinstance(author,_NativeProductModel):author.review_execution_data.add(encode({'rows':7}))
     assert result["result_data"] == {"rows": 7} and result["inputs"] == result["dataset_reads"] == ["src_1"]
     assert result["outputs"] == arguments["outputs"] and result["replay"]["code"] == arguments["code"]
     host=component_snapshot(loop);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None

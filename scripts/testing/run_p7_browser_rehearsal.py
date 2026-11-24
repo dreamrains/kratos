@@ -806,8 +806,23 @@ class ScriptedClient:
                 'B03-PIVOT':{'日期 pivot 已完成并持久化。':'accept'},
             }
             if original in questions and marker in texts:
+                execution_data={slot:part for slot,part in request['parts'].items()
+                    if part.get('presentation_position',{}).get('readonly')}
+                execution_votes={}
+                if execution_data:
+                    assert marker in {'B05-PY','B05-PY-NOROW'}
+                    expected=({'rows':12,'amount_sum':120.0} if marker=='B05-PY' else
+                        {'order_count':12,'amount_sum':120.0,'inclusive_days':12})
+                    for slot,part in execution_data.items():
+                        position=part['presentation_position']
+                        assert position['role']=='execution_data' and part['text']==position['original_text']
+                        if position['path'] in (['details','outputs'],['value']):
+                            assert json.loads(part['text']) in [expected,*[{key:value} for key,value in expected.items()]]
+                            execution_votes[slot]={'disposition':'accept','reason':'原固定程序输出准确保留；不授专业业务方法。'}
+                        else:
+                            execution_votes[slot]={'disposition':'gap','reason':'原问未请求输入元信息，本固定作者不接受未知详情。'}
                 if any(part['kind'] not in {'request','text'} or part['kind']=='text' and part['text'] not in texts[marker]
-                       for part in request['parts'].values()):
+                       for slot,part in request['parts'].items() if slot not in execution_data):
                     raise RuntimeError('No current offline verdict author for this exact open segment.')
                 def claim(dataset,label):
                     rows=[c for c in request['claims'] if c.get('dataset')==dataset and c['label']==label]
@@ -859,7 +874,8 @@ class ScriptedClient:
                 missing=not required.issubset({p['text'] for p in request['parts'].values() if p['kind']=='text'})
                 decisions={slot:{'disposition':('gap' if missing else 'accept') if part['kind']=='request' else texts[marker][part['text']],
                     'reason':('本原问只使用当前原字段、来源与实测；不把未经单位证明的比例、错误天数或无条件扩张作为结论。')}
-                    for slot,part in request['parts'].items()}
+                    for slot,part in request['parts'].items() if slot not in execution_data}
+                decisions.update(execution_votes)
                 for decision in decisions.values():
                     if decision['disposition']=='reject':decision['disposition']='gap'
                 self.trace.append('scripted_semantic_audit',request=request,decisions=decisions)

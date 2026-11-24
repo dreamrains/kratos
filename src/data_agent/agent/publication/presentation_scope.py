@@ -382,6 +382,23 @@ def product_detail_paths(output_scope, claims, effects):
     result = {}
     row_checks = {}  # one qualification call; no saved scope index or grants
     for product in [*claims,*effects]:
+        effect=product.get('action')=='run_python'
+        target=product.get('target',{})
+        if not effect and target.get('tool')!='run_python':continue
+        views=(product.get('details',{}) if effect else target).get('input_views',{})
+        prefix=['details'] if effect else ['target']
+        allowed=[]
+        for name in views:
+            for key in ('fields','rows','row_scopes'):
+                row={'id':product['id'],'kind':'operation','claim_ids':[] if effect else [product['id']],
+                     'artifact_ids':[],'effect_ids':[product['id']] if effect else [],'data_identities':{},
+                     'metrics':[],'parameters':{},'_python_input_detail':(name,key)}
+                args=([row],[],[],[product]) if effect else ([row],[product],[],[])
+                if output_scope is None or not disclosure_exclusions(*output_scope,*args,row_checks=row_checks):
+                    allowed.append([*prefix,'input_views',name,key])
+        allowed.append(['details','outputs'] if effect else ['value'])
+        result[product['id']]=allowed
+    for product in [*claims,*effects]:
         effect=product.get('action')=='synthesize_time_series'
         method=(product.get('details',{}) if effect else product.get('target',{})).get('synthesis_method')
         if method is not None:
@@ -425,7 +442,7 @@ def product_detail_paths(output_scope, claims, effects):
                 if disclosure_exclusions(*output_scope,[row],[],[],[view],row_checks=row_checks):
                     continue
             allowed.extend(paths)
-        if effect['action']!='synthesize_time_series':result[effect['id']] = allowed
+        if effect['action'] not in {'synthesize_time_series','run_python'}:result[effect['id']] = allowed
     for claim in claims:
         forecast=claim.get('target',{}).get('forecast_method')
         if forecast is not None:
@@ -704,6 +721,46 @@ def _forecast_product_rows_within(context,product,target,row,identities,scope,ch
     return known.get(encode(path))
 
 
+def _python_input_within(product,target,row,identities,grants,limit,checks):
+    """A sufficient records upper bound, not a Python business interpreter."""
+    from data_agent.agent.context import get_current_context
+    from .contracts import encode
+    views=(product.get('details',{}) if product.get('action')=='run_python' else target).get('input_views')
+    if not isinstance(views,dict) or set(views)!=set(identities):return False
+    detail=row.get('_python_input_detail')
+    names=[name for name in views if name==limit['source_ref'] or any(
+        grant['source_ref']==limit['source_ref'] for grant in grants.get(name,()))]
+    if detail:names=[name for name in names if name==detail[0]]
+    if not names:return True
+    grain='metadata' if detail else 'records'
+    if grain not in limit['granularities']:return False
+    context=get_current_context()
+    for name in names:
+        view=views[name]
+        fields=([] if detail and detail[1]=='rows' else
+            list(dict.fromkeys(scope['date_column'] for scope in view['row_scopes']))
+                if detail and detail[1]=='row_scopes' else view['fields'])
+        if limit['fields'] is not None:
+            if not detail and not fields:return False
+            origins=set()
+            for field in fields:
+                matches=[grant['_field_origins'][field] for grant in grants.get(name,())
+                    if grant['source_ref']==limit['source_ref'] and field in grant['_field_origins']]
+                if not matches:return False
+                origins.update(origin for match in matches for origin in match)
+            if not origins<=set(limit['fields']):return False
+        if limit['row_scope'] is None:continue
+        if context is None:return False
+        identity=identities[name]
+        if not context.workspace._publication_frame_matches(name,identity):return False
+        scope_bounds=bool(detail and detail[1]=='row_scopes')
+        key=encode(['python',context.session_id,name,identity,view,limit['row_scope'],scope_bounds])
+        if key not in checks:
+            checks[key]=context.workspace._publication_python_records_within(name,identity,view,limit['row_scope'],scope_bounds=scope_bounds)
+        if checks[key] is not True:return False
+    return True
+
+
 def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts, effects, *, row_checks=None):
     """Mechanical output limits on proved product metadata, never read limits."""
     from .source_scope import row_scope_contains
@@ -746,6 +803,13 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
             excluded.add(ref); continue
         for row in descriptions:
             tool = target.get('tool', product.get('action'))
+            if tool=='run_python':
+                try:
+                    within=all(_python_input_within(product,target,row,identities,grants,limit,row_checks)
+                        for limit in applicable)
+                except (ValueError,TypeError,KeyError,OverflowError,AttributeError):within=False
+                if not within:excluded.add(ref);break
+                continue
             parameters = row.get('parameters', {})
             output=target.get('output_scope')
             grain = 'aggregate'

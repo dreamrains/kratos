@@ -263,10 +263,11 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     qualified_quantities=set(read.quantity_refs)
     reference_catalog={key:row for key,row in reference_catalog.items()
         if row['kind'] not in {'quantity','coordinate','window_record'} or key in qualified_quantities}
-    context['presentation_slots'] = presentation_slots(host, context['product_slots'], identity=snapshot.digest,
+    positions = presentation_slots(host, context['product_slots'], identity=snapshot.digest,
         product_detail_paths=read.product_detail_paths,
         reference_members=[{key:deepcopy(row[key]) for key in ('kind','claim_id','path')}
             for row in reference_catalog.values() if row['kind'] in {'quantity','coordinate'}])
+    context['presentation_slots']=[row for row in positions if not row.get('readonly')]
     operands = terminal_reference_catalog(reference_catalog)
     operand_slots = reference_slots(operands)
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
@@ -691,6 +692,35 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
     return retained
 
 
+def _retained_execution_presentations(answer,snapshot,owners,current_disclosure,detail_paths):
+    """Reuse accepted data only at the same original execution and scope."""
+    if answer.get('review_context',{}).get('current_disclosure')!=current_disclosure:return []
+    from .renderer import presentation_slots
+    host=snapshot.as_dict()
+    positions=presentation_slots(host,{str(i):{'kind':kind,'ref':ref} for i,(kind,ref) in enumerate(owners)},
+        identity=snapshot.digest,product_detail_paths=detail_paths)
+    current={encode(row['source_binding']):row for row in positions if row.get('readonly')}
+    retained=[]
+    for trace in accepted_render_rows(answer,{'constraint'}):
+        position=trace.get('presentation_position',{})
+        if (not trace.get('semantic_reviewed') or not position.get('readonly')
+                or position.get('role')!='execution_data'):continue
+        row=current.get(encode(position.get('source_binding')))
+        text=trace.get('presentation_text')
+        if row is None or text!=row['original_text'] or text!=position.get('original_text'):continue
+        if trace.get('presentation_source')!={'start':0,'end':len(text),'sha256':digest(text)}:continue
+        # An accepted vote without its actual original owner span is no public
+        # delivery and cannot seed a failed-commit recovery.
+        ranges=trace.get('owner_ranges',())
+        if not any(answer['body'][part['start']:part['end']]==part['rendered_text']
+                and position['path'] in part.get('product_detail_paths',())
+                and any(all(part.get(key)==span.get(key) for key in ('part_id','start','end')) for span in ranges)
+                for part in accepted_render_rows(answer,{position['owner']['kind']},visible=True)
+                if part.get('ref')==position['owner']['ref']):continue
+        retained.append(dict(deepcopy(row),text=text))
+    return retained
+
+
 def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_from=None, require_product=False):
     """Retain a prepared composition or previously admitted independent products."""
     from data_agent.agent.publication.deliveries import formal_product_owners
@@ -710,10 +740,13 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
         state=loop.context.analysis_state, execution_texts=read.execution_texts,
         current_disclosure=read.review_context.get('current_disclosure'), quantity_refs=read.quantity_refs,
         product_detail_paths=read.product_detail_paths) if retain_from else []
+    retained_presentation=(_retained_execution_presentations(retain_from,snapshot,owners,
+        read.review_context.get('current_disclosure'),read.product_detail_paths) if retain_from else [])
     service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
                                  prior_context=read.review_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
-                                 retained_text=retained_text, execution_texts=read.execution_texts,
+                                 retained_text=retained_text, retained_presentation=retained_presentation,
+                                 execution_texts=read.execution_texts,
                                  product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
     composed = service.publish(draft)
     retained = composed.as_dict()

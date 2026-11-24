@@ -45,11 +45,12 @@ def _assembly_origin(node):
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
                  prior_context=None, retained_text=(), current_request_id=None, execution_texts=(), product_detail_paths=None,
-                 quantity_refs=None):
+                 quantity_refs=None, retained_presentation=()):
         from .contracts import HostSnapshot
         if not isinstance(snapshot, HostSnapshot):
             raise ContractError('snapshot_origin', '当前发布须消费域构造属主已核的快照。')
         self.retained_text = retained_text
+        self.retained_presentation = deepcopy(retained_presentation)
         self.execution_texts = deepcopy(execution_texts)
         self.product_detail_paths = deepcopy(product_detail_paths)
         self.quantity_refs = quantity_refs
@@ -461,8 +462,13 @@ class PublicationService:
                 if member not in reference_members:reference_members.append(member)
                 owners=reference_owners.setdefault(member['claim_id'],[])
                 owners.extend(rid for rid in node['requirement_ids'] if rid not in owners)
-        for position in presentation_slots(host, selected_slots, identity=self.snapshot.digest,
-                product_detail_paths=self.product_detail_paths,reference_members=reference_members):
+        positions=presentation_slots(host, selected_slots, identity=self.snapshot.digest,
+            product_detail_paths=self.product_detail_paths,reference_members=reference_members)
+        readonly={position['slot'] for position in positions if position.get('readonly')}
+        if any(row.get('readonly') or row['slot'] in readonly or row.get('role')=='execution_data' for row in proposals):
+            raise ContractError('readonly_execution_data','实际执行数据只由宿主提供，终稿不能改写或拼接。')
+        retained_positions={encode(row['source_binding']):row for row in self.retained_presentation}
+        for position in positions:
             if not position.get('open_default') or position['slot'] in proposed_slots:
                 continue
             owner = position['owner']
@@ -472,15 +478,18 @@ class PublicationService:
             if not text:
                 continue
             try:
-                if len(text)>12000:
+                if not position.get('readonly') and len(text)>12000:
                     raise ContractError('presentation_size','开放默认文字超过原单项容量。')
                 refs = [owner['ref']] if owner['kind']=='claim' else []
                 part = {'part_id':'default:'+position['slot'],'kind':'text','purpose':'limitation',
                         'text':text,'requirement_ids':owners,'claim_refs':refs,'host_bindings':[]}
-                if analyze_literals(numeric_context,part)[2]:
+                if not position.get('readonly') and analyze_literals(numeric_context,part)[2]:
                     raise ContractError('unbound_text_quantity','开放默认文字含未绑定数量。')
-                proposals.append(dict(deepcopy(position),text=text,requirement_ids=owners,
-                                      claim_refs=refs,host_bindings=[]))
+                row=dict(deepcopy(position),text=text,requirement_ids=owners,claim_refs=refs,host_bindings=[])
+                if position.get('readonly'):
+                    prior=retained_positions.get(encode(position['source_binding']))
+                    if prior is not None and prior.get('text')==text:row['_retained_execution_data']=True
+                proposals.append(row)
             except ContractError as exc:
                 default_presentation_issues.append((owners,exc.code))
         hypothesis_owners = {part['part_id']:part['requirement_ids'] for part in hypothesis_parts}
@@ -506,8 +515,10 @@ class PublicationService:
                     'claim_refs':list(row['claim_refs']),
                     'support_refs':[owner['ref']] if 'ref' in owner else list(owners),
                     'presentation_position':{key:deepcopy(row[key]) for key in
-                        ('slot','owner','path','role','original_text')},
+                        ('slot','owner','path','role','original_text','readonly','source_binding') if key in row},
                     'presentation_source':dict(span,sha256=digest(row['text']))})
+                if row.get('_retained_execution_data'):
+                    presentation_parts[-1]['_retained_execution_data']=True
         for part in request_parts:
             part['support_refs'].extend(p['part_id'] for p in hypothesis_parts if set(p['requirement_ids']).intersection(part['requirement_ids']))
         from .continuation_view import remaining_request_ranges
@@ -565,7 +576,8 @@ class PublicationService:
                     'claim_refs':[ref for ref in duty.get('products',()) if ref in claims],
                     'support_refs':list(duty.get('products',())),
                     'business_obligation':{'kind':delivery['kind'],'scope':scope}})
-        audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts + chart_parts + scale_parts + presentation_parts
+        audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts + chart_parts + scale_parts + [
+            part for part in presentation_parts if not part.get('_retained_execution_data')]
         from .deliveries import catalogue
         hypothesis_catalogue = catalogue(list(claims.values())) if hypothesis_parts and not self.model_view_issue else []
         if not audit_parts:
@@ -645,6 +657,10 @@ class PublicationService:
         else:
             decisions={p['part_id']:{'disposition':'unassessed','reason':self.model_view_issue['reason']} for p in audit_parts}
             audit_status='unavailable'
+        for part in presentation_parts:
+            if part.get('_retained_execution_data'):
+                decisions[part['part_id']]={'disposition':'accept','reason':'同份披露范围与准确执行原件的原接受内容保留。',
+                    'evidence_refs':list(part['support_refs'])}
         # Host checks were never submitted for another semantic verdict.
         # They enter the same formal request trace and are fenced again by the
         # actual retained render trace below; there is no completion ledger.
@@ -701,6 +717,10 @@ class PublicationService:
                     renderer.trace[-1]['presentation_text'] = row['text']
             if not accepted:
                 for rid in row['requirement_ids']:
+                    # Execution data is an actual proposed member. The once
+                    # original-request vote decides whether its omission is a
+                    # missing duty; optional metadata adds no new obligation.
+                    if row.get('readonly'):continue
                     coverage_gaps[rid].append('本次开放默认文字未核定，保留实际数量、状态与必要限制。' if row.get('open_default') else
                         '本次呈现文字未核定，保留宿主原文字及全部事实和限制。')
         renderer.bind_presentation(accepted_presentation)
@@ -926,6 +946,13 @@ class PublicationService:
         # its draft. A withdrawn-only binding is not revived by this recovery.
         add_remaining(renderer, published, inline_delivered)
         add_prior_links(renderer)
+        for rid,req in active.items():
+            pending=set(req.get('effect_ids',())).intersection(req.get('disclosure_excluded_refs',()))
+            if any(ref in effects and effects[ref]['action']=='run_python' for ref in pending):
+                # The original verified effect proves execution. Failure of
+                # the sufficient output bound proves no blanket compute ban.
+                renderer.add('程序已实际执行，完整结果与原回执保留；输出尚缺符合本轮披露范围的证明，未公开。',
+                    part_id='host:execution_disclosure:'+rid,kind='limitation',requirement_ids=[rid])
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.
         retained_body = renderer.body

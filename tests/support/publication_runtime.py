@@ -409,6 +409,7 @@ class _NativeProductModel:
         self.review_proposals={encode(review_proposal_shape(proposal)) for proposal in [*specs,*review_proposals]}
         self.review_texts=set()
         self.review_presentations=set()
+        self.review_execution_data=set()
         self.terminal_content=deepcopy(terminal_content)
         self.product_filters=deepcopy(product_filters)
         self.necessary_scope_proposal=deepcopy(necessary_scope_proposal)
@@ -510,6 +511,13 @@ class _NativeProductModel:
                     assert part['text'] in self.review_titles, 'Unknown chart title cannot be accepted by a fixed reviewer'
                 elif part.get('purpose')=='product_presentation':
                     position=part['presentation_position']
+                    if position.get('readonly'):
+                        from data_agent.agent.publication.contracts import digest
+                        assert position['role']=='execution_data' and part['text']==position['original_text']
+                        assert position['source_binding']['content_sha256']==digest(part['text'])
+                        # Unknown originals receive a gap below. Only fixture
+                        # values declared before dispatch may receive accept.
+                        continue
                     expected={key:position[key] for key in ('owner','path','role')}
                     assert encode(dict(expected,text=part['text'])) in self.review_presentations, 'Unknown presentation position/text cannot be accepted by a fixed reviewer'
                 elif part.get('purpose')=='source_scale_declaration':
@@ -528,6 +536,8 @@ class _NativeProductModel:
         for slot, part in view['parts'].items():
             row = {'disposition': 'gap' if part['kind']=='request' and part.get('purpose')!='business_obligation' and self.expected_result_available is False else 'accept',
                    'reason': '固定作者验证开放段传输'}
+            if part.get('presentation_position',{}).get('readonly') and part['text'] not in self.review_execution_data:
+                row.update(disposition='gap',reason='该执行数据没有本固定作者预先声明的独立原值，不作公开接受。')
             if part['kind'] == 'hypothesis':
                 row.update(disposition='accept',
                     relation=getattr(self,'hypothesis_relations',{}).get(part['text'],'unresolved'),

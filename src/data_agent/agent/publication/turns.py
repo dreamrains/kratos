@@ -1219,6 +1219,8 @@ def _prepare_terminal_draft(loop, response):
             position = positions.get(item['slot'])
             if position is None:
                 raise ContractError('presentation_slot', '文字位置未在本次实际请求提供。')
+            if position.get('readonly'):
+                raise ContractError('readonly_execution_data','实际执行数据不属于可改写文字位置。')
             owner = position['owner']
             product = (owner.get('kind'), owner.get('ref'))
             if 'requirement_id' in owner:

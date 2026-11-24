@@ -772,6 +772,30 @@ def _create_workspace_registry(
                 return export_output_scope(frame)
             from data_agent.agent.publication.source_scope import frame_row_scope_contains
             return frame_row_scope_contains(frame,args[2])
+        if operation == 'publication_python_records_within':
+            name,identity,view,row_scope,scope_bounds=args
+            if not identity or storage.get_data_identity(name)!=identity:return None
+            frame=storage.get(name)
+            if frame is None or storage._frame_fingerprint(frame)!=identity.get('fingerprint'):return None
+            from data_agent.tools.sandbox import python_input_mask
+            from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_contains
+            projection={key:view[key] for key in ('fields','row_scopes')}
+            selected=python_input_mask(frame,projection)
+            if type(view.get('rows')) is not int or int(selected.sum())!=view['rows']:return None
+            # Relative limits keep the source clock used by the original grant;
+            # selecting fewer rows cannot move that clock to a different day.
+            column=row_scope.get('filters',{}).get('date_column')
+            if column not in frame:return None
+            dates=pd.to_datetime(frame[column],errors='coerce').dropna()
+            reference=None if dates.empty else dates.max().normalize()
+            if scope_bounds:
+                if not row_scope_contains(row_scope,row_scope,reference_date=reference):return None
+                # Publishing frozen grant endpoints is a different member
+                # from publishing values from its actual observed subset.
+                return all(row_scope_contains(row_scope,{'start_date':start,'end_date':end,
+                    'filters':{'date_column':scope['date_column']}},reference_date=reference)
+                    for scope in view['row_scopes'] for start,end in scope['ranges'])
+            return frame_row_scope_contains(frame.loc[selected],row_scope,reference_date=reference)
         if operation == "publication_catalog_result":
             # Replay the captured visibility policy; no model raw-read grant.
             binding=args[0]
@@ -1453,6 +1477,10 @@ class WorkspaceProxy:
     def _publication_records_within(self,name,identity,row_scope):
         """Check a complete table's actual dated rows without returning values."""
         return self.__operate('publication_records_within',name,identity,row_scope)
+
+    def _publication_python_records_within(self,name,identity,view,row_scope,*,scope_bounds=False):
+        """Check actual frozen child-input rows; never execute the program again."""
+        return self.__operate('publication_python_records_within',name,identity,view,row_scope,scope_bounds)
 
     def _publication_catalog_result(self, binding=None):
         """Host metadata proof for exactly the existing receipt-bound objects."""

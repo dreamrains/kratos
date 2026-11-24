@@ -68,8 +68,8 @@ def python_input_projections(context, inputs, grants):
     return projections
 
 
-def project_python_input(frame, projection):
-    """Apply the frozen field intersection and each granted range union."""
+def python_input_mask(frame, projection):
+    """Select the original frozen row intersection; expose no new scope DSL."""
     if set(projection)!={'fields','row_scopes'} or not set(projection['fields'])<=set(frame.columns):
         raise ContractError('sandbox_input_projection','Python字段投影与实际来源不一致。')
     selected=pd.Series(True,index=frame.index)
@@ -84,6 +84,12 @@ def project_python_input(frame, projection):
                 raise ContractError('sandbox_input_projection','Python日期范围不可核。')
             allowed|=(values>=lower)&(values<=upper)
         selected&=allowed
+    return selected
+
+
+def project_python_input(frame, projection):
+    """Apply the frozen field intersection and each granted range union."""
+    selected=python_input_mask(frame,projection)
     result=frame.loc[selected,projection['fields']].copy(deep=True).reset_index(drop=True)
     result.attrs={}
     for column in result.select_dtypes(include='category'):

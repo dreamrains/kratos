@@ -407,7 +407,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         for item in result['outputs']:
             add(['result_data',item['key']],result['result_data'][item['key']],'探索性Python程序输出：'+item['key'])
             facts[-1]['target']['input_views']=deepcopy(result['input_views'])
-            facts[-1]['scope']['population']='本轮许可内的Python输入副本：'+encode(result['input_views'])
+            facts[-1]['scope']['population']='本轮许可内的Python输入副本'
             facts[-1]['limitations']=['该值为原代码在已冻结许可输入副本上的可重放程序输出；不证明任意业务公式、推断或预测有效。']
             facts[-1]['target']['completion_gap']={'status':'evidence_insufficient','reason':'自定义程序输出尚无该专业业务量的独立方法证明。'}
     if receipt["tool_name"]=="forecast":

@@ -3831,3 +3831,176 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert '实际预测方法' in content and ('回测拟合训练点数' in content)==allowed
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and len(calls)==2
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('case',['accept','aggregate_only','gap_in_clock','wrong_field','reject','unavailable','forged_slot','two_sources','two_sources_limited','metadata','metadata_gap','correction'])
+def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_review(engine,route,case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.renderer import presentation_slots
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.native_publication_cases import _operation_spec
+    loop,cfg=engine
+    original='Execute the exact Python once and deliver its declared raw output if permitted. Keep the professional-method gap; do not publish unapproved prose or input metadata.'
+    frame_data=pd.DataFrame({'when':pd.to_datetime(['2026-09-01T08:00:00','2026-09-01T12:00:00','2026-09-01T18:00:00']),
+        'amount':[10,20,20],'secret':['private-777','private-888','private-999']})
+    persist_original_data(loop,'python_clock',frame_data)
+    window={'period_a':'2026-09-01T08:00:00~2026-09-01T09:00:00',
+        'period_b':'2026-09-01T17:00:00~2026-09-01T18:00:00','filters':{'date_column':'when'}}
+    prose='PRIVATE_EXECUTION_Alice' if case=='reject' else 'literal program output, no professional-method proof'
+    two=case.startswith('two_sources')
+    expected={'sum':330.0 if two else 30.0,'note':prose}
+    args={'code':"df=get_dataset('python_clock'); result={'report':{'sum':float(df['amount'].sum()),'note':"+repr(prose)+"}}",
+        'purpose':'original raw execution output','inputs':['python_clock'],'outputs':[{'key':'report','kind':'table'}]}
+    if two:
+        persist_original_data(loop,'other_clock',pd.DataFrame({'when':pd.to_datetime(['2026-09-01T11:00:00','2026-09-01T12:00:00']),
+            'orders':[100,200],'private':['other-private-1','other-private-2']}))
+        args['inputs'].append('other_clock')
+        args['code']="left=get_dataset('python_clock'); right=get_dataset('other_clock'); result={'report':{'sum':float(left['amount'].sum()+right['orders'].sum()),'note':"+repr(prose)+"}}"
+    root=native_operation_request(loop,original,['run_python'])
+    declaration=_operation_spec('run_python',args,args['inputs'])
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(datasets=tuple(args['inputs']),operations=('python',))
+    permission['sources'][0].update(fields=['amount'],row_scope=window)
+    expected_input={'fields':['amount'],'rows':2,'row_scopes':[{'date_column':'when','ranges':[
+        ['2026-09-01T08:00:00','2026-09-01T09:00:00'],['2026-09-01T17:00:00','2026-09-01T18:00:00']]}]}
+    disclosed=deepcopy(window)
+    if case=='metadata_gap':
+        disclosed={'period_a':'2026-09-01T08:00:00~2026-09-01T08:00:00',
+            'period_b':'2026-09-01T18:00:00~2026-09-01T18:00:00','filters':{'date_column':'when'}}
+    if case=='gap_in_clock':disclosed={'start_date':'2026-09-01T00:00:00','end_date':'2026-09-01T00:00:01','filters':{'date_column':'when'}}
+    permission['output_limits']=[{'source_ref':'python_clock','fields':['secret'] if case=='wrong_field' else ['amount'],
+        'row_scope':disclosed,'granularities':['aggregate'] if case=='aggregate_only' else ['records']}]
+    if case in {'metadata','metadata_gap'}:
+        permission['output_limits'][0].update(fields=['amount','when'],granularities=['records','metadata'])
+    if two:
+        other_window={'start_date':'2026-09-01T11:00:00','end_date':'2026-09-01T12:00:00','filters':{'date_column':'when'}}
+        permission['sources'][1].update(fields=['orders'],row_scope=other_window)
+        other_limit=deepcopy(other_window)
+        if case=='two_sources_limited':other_limit['end_date']='2026-09-01T11:00:00'
+        permission['output_limits'].append({'source_ref':'other_clock','fields':['orders'],'row_scope':other_limit,'granularities':['records']})
+    author=authorize_existing_request(loop,permitted=['run_python'],business_scope=permission,
+        proposed=[ToolCall('exact_python','run_python',args)])
+    rid,result=native_tool_receipt(loop,route,'run_python',args)
+    assert rid and result['result_data']=={'report':expected}
+    assert result['input_views']['python_clock']['rows']==2
+    assert result['input_views']['python_clock']['fields']==['amount']
+    runtime.publication_prompt(loop)
+    read=loop._publication_runtime;host=read.snapshot.as_dict()
+    effect,=[row for row in host['effects'] if row['receipt_id']==rid]
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    blocked=case in {'aggregate_only','gap_in_clock','wrong_field','two_sources_limited'}
+    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='effect' and row['ref']==effect['id']]
+    assert bool(selected) is (not blocked)
+    assert not any(row.get('readonly') or row.get('role')=='execution_data' for row in view['presentation_slots'])
+    class Review(_NativeProductModel):
+        def review_live(self,request):
+            assert request['current_disclosure']['output_limits']==permission['output_limits']
+            data=[row for row in request['parts'].values() if row.get('presentation_position',{}).get('readonly')]
+            assert len(data)==(0 if blocked else 4 if case=='metadata' else 3 if case=='metadata_gap' else 1)
+            for segment in data:
+                position=segment['presentation_position'];binding=position['source_binding']
+                assert json.loads(segment['text'])==({'report':expected} if position['path']==['details','outputs'] else
+                    {'python_clock':{position['path'][-1]:expected_input[position['path'][-1]]}})
+                assert binding['receipt_id']==rid and binding['result_sha256']==effect['result_sha256']
+                assert binding['product_sha256']==digest(encode(effect)) and binding['content_sha256']==digest(segment['text'])
+            response=super().review_live(request);document=json.loads(response.text)
+            if case=='reject':
+                for slot,part in request['parts'].items():
+                    if part.get('presentation_position',{}).get('readonly') or part['kind']=='request':
+                        document['decisions'][slot]={'disposition':'gap','reason':'The original required output contains unapproved private prose; retain the execution only.'}
+            if case=='correction':
+                for slot,part in request['parts'].items():
+                    if part.get('presentation_position',{}).get('readonly'):
+                        document['decisions'][slot]={'disposition':'accept','reason':'Malformed replacement control','fixed_text':'999'}
+            return Response(text=encode(document))
+    reviewer=Review('',None,None,None,[],review_original=original,review_proposals=[declaration],expected_result_available=not blocked)
+    reviewer.review_execution_data={encode({'report':expected})}
+    if case in {'metadata','metadata_gap'}:
+        reviewer.review_execution_data.update(encode({'python_clock':{key:value}}) for key,value in expected_input.items())
+    loop.auxiliary_llm_client=reviewer
+    if case=='unavailable':
+        def unavailable(*args,**kwargs):raise RuntimeError('fixed unavailable reviewer')
+        reviewer.chat_once=unavailable
+    raw={'products':selected,'content':[]}
+    if case=='forged_slot':
+        positions=presentation_slots(host,{'selected':{'kind':'effect','ref':effect['id']}},identity=read.snapshot.digest,
+            product_detail_paths=read.product_detail_paths)
+        position,=[row for row in positions if row.get('readonly')]
+        raw['presentation']=[{'slot':position['slot'],'text':'{"report":{"sum":999}}'}]
+    response=Response(tool_calls=[ToolCall('exact_output_only','submit_answer',raw)]);response.request_frame=frame
+    prepared=prepare_terminal_draft(loop,response)
+    if case=='forged_slot':assert any(row['code']=='presentation_slot' for row in prepared.as_dict()['issues'])
+    body,error=runtime.publish(loop,prepared)
+    assert error is None
+    accepted=not blocked and case not in {'reject','unavailable','correction'}
+    assert ('Python程序输出：' in body) is accepted
+    assert (prose in body) is accepted
+    if blocked:assert '程序已实际执行' in body and '输出尚缺符合本轮披露范围的证明' in body
+    assert 'private-777' not in body and 'private-888' not in body and 'private-999' not in body
+    assert not any(row['kind']=='claim' and row['disposition']=='accepted' for row in loop._accepted_answer['render_trace'])
+    assert len(author.requests)==1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python'])==1
+    if case=='unavailable':assert not reviewer.audit_requests
+    else:assert len(reviewer.audit_requests)==1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    original_raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    assert next(row for row in answer['source_snapshot']['effects'] if row['id']==effect['id'])['details']['outputs']=={'report':expected}
+    paths=accepted_product_detail_paths(answer,'effect',effect['id'])
+    assert (['details','outputs'] in paths) is accepted
+    metadata={path[-1] for path in paths if 'input_views' in path}
+    assert metadata==({'fields','rows','row_scopes'} if case=='metadata' else {'fields','rows'} if case=='metadata_gap' else set())
+    public,_=build_view(answer,'turn')
+    assert (prose in encode(public)) is accepted
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        export=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert export['status']=='exported' and (prose in (cfg.sessions_resolved/loop.session_id/export['path']).read_text(encoding='utf-8')) is accepted
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_raw
+    if case=='accept':
+        from data_agent.agent.publication.service import PublicationService
+        from tests.support.component_drafts import compose_component,component_draft
+        from data_agent.agent.publication.contracts import PreparedDraft,ContractError
+        owners={('effect',effect['id']):[root['id']]}
+        disclosure=read.review_context['current_disclosure']
+        kept=runtime._retained_execution_presentations(answer,read.snapshot,owners,disclosure,read.product_detail_paths)
+        assert len(kept)==1 and kept[0]['text']==encode({'report':expected})
+        changed=deepcopy(disclosure);changed['output_limits'][0]['fields']=[]
+        assert runtime._retained_execution_presentations(answer,read.snapshot,owners,changed,read.product_detail_paths)==[]
+        for fault in ('content_sha256','product_sha256','receipt_id'):
+            broken=deepcopy(answer)
+            part=next(row for row in broken['render_trace'] if row.get('presentation_position',{}).get('readonly'))
+            part['presentation_position']['source_binding'][fault]='wrong-original'
+            assert runtime._retained_execution_presentations(broken,read.snapshot,owners,disclosure,read.product_detail_paths)==[]
+        # Component recovery is separate from the normal commit-failure entry:
+        # preserve the accepted output without a second semantic call.
+        service=PublicationService(read.snapshot,prior_context=read.review_context,retained_presentation=kept,
+            product_detail_paths=read.product_detail_paths,quantity_refs=read.quantity_refs)
+        retained=compose_component(service,selected=owners).as_dict()
+        assert 'Python程序输出：' in retained['body'] and prose in retained['body']
+        assert len(reviewer.audit_requests)==1
+        assert ['details','outputs'] in accepted_product_detail_paths(retained,'effect',effect['id'])
+        # A caller-supplied flag, even with a real slot, cannot obtain the
+        # host-only literal treatment or replace the original data.
+        clean=component_draft(read.snapshot,selected=owners)
+        payload=clean.as_dict();payload['presentation']=[dict(kept[0],text='999')]
+        forged=PreparedDraft(encode(payload),read.snapshot.digest,snapshot=read.snapshot,
+            product_admissions=clean.product_admissions,product_owners=clean.product_owners)
+        with pytest.raises(ContractError) as refusal:
+            PublicationService(read.snapshot,product_detail_paths=read.product_detail_paths).publish(forged)
+        assert refusal.value.code=='readonly_execution_data'

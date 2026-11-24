@@ -186,7 +186,17 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
         def _audit_response(self,request):
             self.trace.append('program_only_review',request=request)
             self.reviewed=request
-            assert all(p['kind']=='request' and p['text']==original for p in request['parts'].values())
+            assert all(p['kind']=='request' and p['text']==original for p in request['parts'].values()
+                if not p.get('presentation_position',{}).get('readonly'))
+            expected_outputs={'order_count':12,'amount_sum':120.0,'inclusive_days':12}
+            for part in request['parts'].values():
+                position=part.get('presentation_position',{})
+                if not position.get('readonly'):continue
+                assert position['role']=='execution_data' and part['text']==position['original_text']
+                if position['path']==['details','outputs']:
+                    assert json.loads(part['text'])==expected_outputs
+                elif position['path']==['value']:
+                    assert json.loads(part['text']) in [{key:value} for key,value in expected_outputs.items()]
             proposals=[p for p in request['parts'].values() if p['purpose']=='business_obligation']
             assert len(proposals)==(1 if case=='effect_only' else 3 if proposed else 0)
             if proposals and case!='effect_only':
@@ -204,8 +214,10 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
             # Deliberately overclaim only this exact insufficient result. The
             # independent host must refuse to turn raw program output into proof.
             return self._response(text=json.dumps({'command':'submit_review','decisions':{
-                slot:{'disposition':'accept','reason':'Negative control: overclaim the exact original custom output.'}
-                for slot in request['parts']}}))
+                slot:{'disposition':'gap' if part.get('presentation_position',{}).get('readonly')
+                      and part['presentation_position']['path'] not in (['value'],['details','outputs']) else 'accept',
+                      'reason':'Negative control: overclaim the exact original custom output; optional input metadata withheld.'}
+                for slot,part in request['parts'].items()}}))
     author=ProgramOnly(RunTrace(cfg.workspace_resolved.parent))
     sdk=[]
     if anchor_mode!='explicit':
