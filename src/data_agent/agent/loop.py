@@ -2023,8 +2023,7 @@ class AgentLoop:
         from data_agent.tools.registry import ToolResult
         import time
         args = deepcopy(tc.arguments)
-        events = [{"type": "tool_call", "tool_call_id": tc.id, "name": tc.name,
-                   "arguments": args, "round": round_num}]
+        events = [self._tool_progress_event(tc, round_num)]
         started = time.monotonic()
         binding = {}
         denial_proof = None
@@ -2253,11 +2252,10 @@ class AgentLoop:
             return events
 
     def _tool_progress_event(self, call, round_num):
-        from copy import deepcopy
         definition=registry.get(call.name)
         label=(definition.description.split('。',1)[0].split('\n',1)[0] if definition else call.name)
         return {'type':'tool_call','tool_call_id':call.id,'name':call.name,
-            'arguments':deepcopy(call.arguments),'round':round_num,'progress_label':label}
+            'round':round_num,'progress_label':label}
 
     def _process_tool_calls(self, response, round_num, *, _frame_guards=_frame_guard_identity,
                             _frame_guards_code=_frame_guard_identity.__code__):

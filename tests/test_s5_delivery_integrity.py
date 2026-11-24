@@ -49,13 +49,18 @@ def test_operation_identity_binding_does_not_require_a_model_data_read_grant(eng
 
 def test_tool_round_prose_is_private_in_history_and_grouped_export():
     from data_agent.session.public_messages import public_messages, assistant_replies
+    private_arguments=json.dumps({'name':'orders','expression':'amount > 10',
+        'code':'# UNSELECTED_CALL_Alice\nresult=150','outputs':[{'key':'total','kind':'measurement'}]})
     messages = [{"role": "user", "content": "Compute the original total"},
-        {"role": "assistant", "content": "Internal plan and guard JSON", "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "transform_data", "arguments": "{}"}}], "reply_id": "r1"},
+        {"role": "assistant", "content": "Internal plan and guard JSON", "tool_calls": [{"id": "t1", "type": "function", "function": {"name": "transform_data", "arguments": private_arguments}}], "reply_id": "r1"},
         {"role": "tool", "tool_call_id": "t1", "content": "Internal receipt"},
         {"role": "assistant", "content": "This turn failed internally.", "reply_id": "r1"}]
     original = deepcopy(messages)
     public = public_messages(messages, "history")
     assert all("Internal plan" not in m.get("content", "") for m in public)
+    call,=public[1]['tool_calls']
+    assert call=={'id':'t1','type':'function','function':{'name':'transform_data'}}
+    assert 'UNSELECTED_CALL_Alice' not in json.dumps(public)
     assert [r["content"] for r in assistant_replies(messages, "history")] == ["This turn failed internally."]
     assert messages == original
 
@@ -66,14 +71,25 @@ def test_failed_turn_keeps_original_details_without_sse_history_or_export_leak(e
     from data_agent.session.public_messages import public_messages, assistant_replies
     from data_agent.session.history import load_session
     import data_agent.web.blueprints.chat as chat
+    from data_agent.llm.client import ToolCall
     loop, _ = engine
     monkeypatch.setattr(chat, "_token_usage", lambda loop: None)
     detail = '{"error_type":"delivery_business_change","error":"Internal guard details"}'
+    arguments={'code':'# UNSELECTED_CALL_Alice\nresult=150','inputs':['orders'],
+        'outputs':[{'key':'total','kind':'measurement'}]}
+    call=ToolCall('failed-private-call','run_python',arguments)
+    progress=loop._tool_progress_event(call,3)
+    assert progress['tool_call_id']==call.id and progress['name']=='run_python' and progress['round']==3
+    assert 'arguments' not in progress and call.arguments==arguments
+    # A public adapter also projects its known progress fields; an internal
+    # producer cannot turn an extra execution field into a new public contract.
+    progress=dict(progress,arguments=arguments)
     eq = EventQueue()
-    _feed_events(eq, loop, "failed_original", iter([{"type": "error", "message": detail}]))
+    _feed_events(eq, loop, "failed_original", iter([progress,{"type": "error", "message": detail}]))
     wire = "".join(eq.iter())
     saved = load_session(loop.session_id)
     assert "Internal guard details" not in wire and '"status": "failed"' in wire
+    assert 'UNSELECTED_CALL_Alice' not in wire and '"arguments"' not in wire and 'failed-private-call' in wire
     assert any(m.get("execution_error", {}).get("messages") == [detail] for m in saved["messages"])
     assert "Internal guard details" not in json.dumps(public_messages(saved["messages"], loop.session_id))
     assert "Internal guard details" not in json.dumps(assistant_replies(saved["messages"], loop.session_id))

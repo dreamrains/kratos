@@ -243,16 +243,19 @@
                                     <template x-if="turn.evidenceView">
                                       <div class="space-y-3 mt-2 text-xs">
                                         <p class="text-stone-500">以下为本答复实际保留的产品与引用量；研究原件的存在不表示其已被接受。</p>
+                                        <template x-for="source in evidenceSources(turn)" :key="JSON.stringify([source.dataset, source.version_id])">
+                                          <p class="break-words" x-text="'来源版本：' + source.dataset + ' / ' + source.version_id"></p>
+                                        </template>
+                                        <p x-show="turn.evidenceView.method_detail_status === 'partial'" class="text-stone-500">以下说明取自本答复已公开的内容；完整方法详情尚未公开，执行原件仍保留。</p>
                                         <template x-for="claim in turn.evidenceView.claims" :key="claim.id">
                                           <section class="rounded-lg border border-stone-200 dark:border-stone-700 p-3 space-y-1">
                                             <h5 class="font-medium" x-text="claim.label"></h5>
                                             <pre class="overflow-x-auto whitespace-pre-wrap break-words" x-text="evidenceValue(claim.value)"></pre>
                                             <p x-show="claim.unit != null" x-text="'单位：' + claim.unit"></p>
-                                            <p x-text="'来源：' + (claim.scope?.dataset || '原文件或目录')"></p>
+                                            <p x-text="'来源：' + (claim.target?.dataset || '原文件或目录')"></p>
                                             <p x-text="'方法：' + (claim.target?.tool || '')"></p>
-                                            <p class="break-words" x-text="'实际参数：' + evidenceValue(claim.target?.parameters || {})"></p>
-                                            <p class="break-words" x-text="'范围：' + evidenceValue(claim.scope)"></p>
-                                            <template x-for="(limit, limitIndex) in claim.limitations" :key="limitIndex"><p class="text-stone-500" x-text="limit"></p></template>
+                                            <p x-show="claim.target?.statistic" x-text="'口径：' + claim.target.statistic + (claim.target.metric ? ' / ' + claim.target.metric : '')"></p>
+                                            <pre class="overflow-x-auto whitespace-pre-wrap break-words" x-text="evidenceContext(turn, claim.id)"></pre>
                                           </section>
                                         </template>
                                         <template x-for="[slot, quantity] in evidenceQuantities(turn)" :key="slot">

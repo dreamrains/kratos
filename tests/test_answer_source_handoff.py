@@ -220,6 +220,12 @@ def test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope(en
     material=supplied_material(views[0],requests[0]['messages'],slot)
     assert material['answer_id']==old['answer_id'] and material['body']==old['body']
     assert material['outcomes']==old['requirement_outcomes']
+    from data_agent.agent.publication.contracts import public_claim_target
+    from data_agent.agent.publication.answer_source import build_view
+    public,_=build_view(old,'turn');selected={c['id'] for c in public['claims']}
+    assert material['claims']==[{key:public_claim_target(c[key]) if key=='target' else c[key]
+        for key in ('id','label','target','unit','scope','limitations')}
+        for c in old['source_snapshot']['claims'] if c['id'] in selected]
     style=[r['answer_style'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')]
     assert any(s['scope']==read_scope and s['audience']=='plain' for s in style)
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
@@ -367,6 +373,11 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
     path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     assert marker in raw.decode('utf-8') and read_answer(loop.session_id,reference)==answer
     view,original_catalog=build_view(answer,'turn')
+    expected_version=original_claim['basis_refs'][0]['data_identities']['leaf_source']['version_id']
+    assert view['source_versions'][claim['id']]==[{'dataset':'leaf_source','version_id':expected_version}]
+    assert all(row['dataset']!='orders' for rows in view['source_versions'].values() for row in rows)
+    assert view['method_detail_status']=='partial'
+    if whole_product:assert 'parameters' not in next(row for row in view['claims'] if row['id']==claim['id'])['target']
     if whole_product:
         assert next(row for row in view['claims'] if row['id']==claim['id'])['value']==original_claim['value']
         assert marker in json.dumps(view)
@@ -417,3 +428,88 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
         assert http.get(endpoint).get_json()==view  # History still displays the original published values.
         assert loop.context.analysis_state.tool_receipts==before_receipts
     assert path.read_bytes()==raw and next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])==original_claim
+
+
+def test_exact_program_result_view_does_not_publish_its_private_execution_parameters(engine):
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.answer_source import build_view,source_page
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.web.app import create_app
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
+    from tests.test_core_business_scope import scope
+    loop,cfg=engine
+    marker='UNSELECTED_PROGRAM_Alice_Bob_Carol'
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[40,50,60]}))
+    code="# "+marker+"\ndf=get_dataset('orders')\nresult={'total':float(df['amount'].sum()),'extra':[{'note':'"+marker+"'}]}"
+    args={'code':code,'inputs':['orders'],'outputs':[{'key':'total','kind':'measurement'},{'key':'extra','kind':'table'}],
+        'purpose':'Retain only the selected total raw output.'}
+    original='Execute the bounded program and retain only its total raw output; comments and other outputs are not part of this answer.'
+    root=native_operation_request(loop,original,['run_python'])
+    declaration={'kind':'measurement','scope':{'datasets':['orders'],'quantity':'value','parameters':{'python_output':'total'}}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    author=authorize_existing_request(loop,permitted=['run_python'],business_scope=scope(operations=('python',)),
+        proposed=[ToolCall('real_program','run_python',args)])
+    rid,result=native_tool_receipt(loop,'registry','run_python',args)
+    assert rid and result['result_data']['total']==150 and result['result_data']['extra']==[{'note':marker}]
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    detail=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];detail_raw=detail.read_bytes()
+    assert result['replay']['code']==code and marker in detail_raw.decode('utf-8')
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    total,=[claim for claim in claims if claim['basis_refs'][0]['result_path']==['result_data','total']]
+    assert total['value']==150 and total['target']['parameters']['code']==code
+    method_text='The selected raw program output is retained; professional validation remains unresolved.'
+    class Review(_NativeProductModel):
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            assert any(claim['id']==total['id'] and claim['target']['parameters']['code']==code for claim in request['claims'])
+    reviewer=Review('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    reviewer.review_texts={method_text}
+    loop.auxiliary_llm_client=reviewer
+    snapshot=component_snapshot(loop)
+    body,error=component_candidate(loop,snapshot=snapshot,sections=[{'requirement_ids':[root['id']],
+        'parts':[{'kind':'claim','ref':total['id']},{'kind':'text','purpose':'interpretation','claim_refs':[total['id']],'text':method_text}]}],
+        selected={('claim',total['id']):[root['id']]})
+    assert error is None and '150' in body and marker not in body and method_text in body
+    assert persist_component_answer(loop,{'role':'assistant'},body) is None
+    ref=loop.context.analysis_state.accepted_answers[-1];answer=read_answer(loop.session_id,ref)
+    original_path=cfg.sessions_resolved/loop.session_id/ref['path'];original_raw=original_path.read_bytes()
+    assert marker in original_raw.decode('utf-8')
+    private=next(claim for claim in answer['source_snapshot']['claims'] if claim['id']==total['id'])
+    assert private['target']['parameters']['code']==code
+    view,_=build_view(answer,'turn');public,=view['claims']
+    assert public['value']==150 and public['target']['tool']=='run_python' and 'parameters' not in public['target']
+    assert 'scope' not in public and 'limitations' not in public and marker not in encode(view)
+    assert view['method_detail_status']=='partial' and view['body']==body
+    assert any(part['kind']=='text' and total['id'] in part.get('claim_refs',[]) for part in view['parts'])
+    assert view['source_versions'][total['id']]==[{'dataset':'orders','version_id':private['basis_refs'][0]['data_identities']['orders']['version_id']}]
+    pages=[];offset=0
+    while True:
+        page=source_page(loop.context,ref['path'],expected_sha256=ref['sha256'],source_answer=ref['answer_id'],
+            scope='turn',offset=offset,max_chars=2000,limit=None)
+        pages.append(page)
+        if page['next_offset'] is None:break
+        offset=page['next_offset']
+    text=''.join(page['content'] for page in pages)
+    assert json.loads(text)==view and pages[0]['view_sha256']==digest(text)
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==ref)
+    with create_app().test_client() as http:
+        response=http.get('/api/sessions/'+loop.session_id+'/replies/'+reply['reply_id']+'/evidence')
+        assert response.status_code==200 and response.get_json()==view
+        assert response.headers['X-Accepted-Answer-SHA256']==ref['sha256']
+        assert response.headers['X-Accepted-View-SHA256']==digest(encode(view))
+        assert marker not in response.get_data(as_text=True)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        raw=(cfg.sessions_resolved.parent/exported['artifact_path']).read_bytes()
+        assert exported['status']=='exported' and marker.encode() not in raw and method_text.encode() in raw
+    assert original_path.read_bytes()==original_raw and detail.read_bytes()==detail_raw
+    assert len(author.requests)==1 and len(reviewer.audit_requests)==1

@@ -339,10 +339,15 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
             item.pop('resolves', None)
         if _is_compaction_ack(messages, index):
             continue
-        # Tool-round content belongs to provider execution history. Preserve
-        # its calls for existing UI progress grouping without publishing prose.
+        # Provider history retains actual calls for execution and reproduction.
+        # Public history keeps only their progress identity, never the complete
+        # program, query or arbitrary constants carried in execution arguments.
         if item.get("role") == "assistant" and item.get("tool_calls"):
             item["content"] = ""
+            item['tool_calls']=[dict({k:call[k] for k in ('id','type') if k in call},
+                function={'name':call.get('function',{}).get('name','')})
+                for call in item['tool_calls'] if isinstance(call,dict)
+                and isinstance(call.get('function',{}),dict)]
         if item.get("role") == "user":
             current_reply = None
         elif item.get("role") == "assistant":

@@ -530,6 +530,11 @@ def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engi
     assert not has_numeric_literal(body, '999') and "answer_bindings.v2" not in body
     assert terminals[0]["status"]==runs.snapshot(loop.session_id)["status"]==("failed" if fault else "completed")
     saved=load_session(loop.session_id)["messages"]
+    progress=[data for event,data in events if event=='tool_call']
+    assert progress and all('arguments' not in data and data['name'] and data['tool_call_id'] for data in progress)
+    actual=[call for message in saved for call in message.get('tool_calls',())
+        if call['function']['name']=='describe_dataset']
+    assert actual and json.loads(actual[0]['function']['arguments'])=={'name':'orders'}
     if fault:
         assert body=="" and loop.context.analysis_state.accepted_answers==[]
         assert not [m for m in saved if m.get("answer_ref")]

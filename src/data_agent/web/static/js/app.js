@@ -2220,6 +2220,30 @@ function chatApp() {
                 .filter(([, row]) => row.kind === 'quantity');
         },
 
+        evidenceSources(turn) {
+            const sources = new Map();
+            for (const rows of Object.values(turn.evidenceView?.source_versions || {})) {
+                if (!Array.isArray(rows)) continue;
+                for (const row of rows) {
+                    if (!row || typeof row.dataset !== 'string' || typeof row.version_id !== 'string') continue;
+                    sources.set(JSON.stringify([row.dataset, row.version_id]), row);
+                }
+            }
+            return [...sources.values()];
+        },
+
+        evidenceContext(turn, claimId) {
+            const view = turn.evidenceView;
+            if (!view || typeof view.body !== 'string') return '';
+            const chars = Array.from(view.body); // Saved trace offsets use Unicode code points.
+            return [...new Set((view.parts || [])
+                .filter(row => (row.kind === 'claim' && row.ref === claimId ||
+                    row.kind === 'text' && Array.isArray(row.claim_refs) && row.claim_refs.includes(claimId)) &&
+                    Number.isInteger(row.start) && Number.isInteger(row.end) &&
+                    row.start >= 0 && row.end > row.start && row.end <= chars.length)
+                .map(row => chars.slice(row.start, row.end).join('')))].join('\n\n');
+        },
+
         evidenceValue(value) {
             return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
         },
@@ -2496,7 +2520,7 @@ function chatApp() {
                     turn.thinkingText = `正在处理：${data.progress_label || data.name}`;
                     state.activeSteps.push({
                         tool_call_id: data.tool_call_id, name: data.name, progress_label: data.progress_label || data.name,
-                        arguments: data.arguments, duration_ms: 0,
+                        duration_ms: 0,
                         result_summary: '', status: 'running', _expanded: false,
                     });
                     break;

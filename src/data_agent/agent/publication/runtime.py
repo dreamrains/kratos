@@ -203,10 +203,15 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         supplied = [index for index, message in enumerate(provider_messages)
                     if message.get('role') == 'assistant' and message.get('content') == material['body']]
         body = ({'body_in_history': supplied[0]} if supplied else {'body': material['body']})
+        # The public evidence view selects members, not the internal method
+        # context. Rewrites still need the original parameters and limitations
+        # of those exact whole members; no other private products are added.
+        material_ids={claim['id'] for claim in material['claims']}
         context['answer_materials'][slot] = {'answer_id': aid, **body,
             'body_sha256': digest(material['body']), 'context_only': True,
-            'claims': [{key: deepcopy(c[key]) for key in ('id','label','target','unit','scope','limitations')}
-                       for c in material['claims']],
+            'claims': [{key: public_claim_target(c[key]) if key=='target' else deepcopy(c[key])
+                        for key in ('id','label','target','unit','scope','limitations')}
+                       for c in original['source_snapshot']['claims'] if c['id'] in material_ids],
             'outcomes': deepcopy(original['requirement_outcomes'])}
 
         for ref, operand in catalog.items():

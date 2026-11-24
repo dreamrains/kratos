@@ -341,21 +341,7 @@ def _print_resumed_conversation(messages: list[dict], session_id: str) -> None:
                 for tc in tool_calls:
                     fn = tc.get("function", {})
                     name = fn.get("name", "")
-                    args_str = fn.get("arguments", "")
-                    # 显示完整工具名和参数
-                    label = f"[tool call] {name}"
-                    if args_str:
-                        try:
-                            import json as _json
-                            args = _json.loads(args_str) if isinstance(args_str, str) else args_str
-                            parts = []
-                            for k, v in args.items():
-                                parts.append(f"{k}={v}")
-                            if parts:
-                                label += f"({', '.join(parts)})"
-                        except Exception:
-                            label += f"({args_str})"
-                    console.print(f"  [dim]{label}[/dim]")
+                    console.print(f"  [dim][tool call] {name}[/dim]")
 
             if isinstance(content, str) and content.strip():
                 console.print()

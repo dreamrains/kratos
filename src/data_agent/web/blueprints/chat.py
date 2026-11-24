@@ -131,7 +131,6 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 eq.put(SSEEvent("tool_call", {
                     "tool_call_id": event["tool_call_id"],
                     "name": event["name"],
-                    "arguments": event["arguments"],
                     "round": event["round"],
                     "progress_label": label,
                 }))

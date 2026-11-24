@@ -548,7 +548,9 @@ def _publication_appendix(answer):
         for e in host.get("effects",[]) if e['id'] in selected})
     sources = "\n".join("- " + rid + " / " + p["tool_name"] + " / " + p["result_sha256"] for rid, p in proofs.items())
     outcomes = "\n".join("- " + o["requirement_id"] + "：" + o["status"] + ("；" + o["reason"] if o["reason"] else "") for o in answer["requirement_outcomes"])
-    return "### 接受答案来源\n\n" + answer["answer_id"] + "\n\n" + sources + "\n\n### 原需求交付\n\n" + outcomes
+    versions=sorted({(row['dataset'],row['version_id']) for rows in view['source_versions'].values() for row in rows})
+    version_text='\n\n### 来源版本\n\n'+'\n'.join('- '+name+' / '+version for name,version in versions) if versions else ''
+    return "### 接受答案来源\n\n" + answer["answer_id"] + "\n\n" + sources + version_text + "\n\n### 原需求交付\n\n" + outcomes
 
 
 def _export_public_messages(session_id, title, format, messages, include_charts=True, chart_paths=None, *,

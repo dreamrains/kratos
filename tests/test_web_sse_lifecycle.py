@@ -372,7 +372,7 @@ async function executionNoticesSurviveReplayWithoutDuplication() {
 async function evidenceDetailsKeepTheExactAcceptedBodyAndRejectForeignOrLateViews() {
   const app = makeApp();
   app.currentSessionId = 'session-a';
-  const body = 'Published total: 30\n';
+  const body = '🔎 Published total: 30\nMethod: actual sum.\n';
   const turns = app._reconstructTurns([
     {role:'user',content:'compute'},
     {role:'assistant',content:'unpublished draft',reply_id:'reply-a'},
@@ -388,6 +388,10 @@ async function evidenceDetailsKeepTheExactAcceptedBodyAndRejectForeignOrLateView
   assert.strictEqual(warm.content, body);
   assert.strictEqual(warm.answerId, 'answer-a');
   const view = {schema:'accepted_answer_source_view.v1',answer_id:'answer-a',body,claims:[],
+    parts:[{kind:'claim',ref:'c_total',start:2,end:22},{kind:'text',claim_refs:['c_total'],start:22,end:42},
+      {kind:'claim',ref:'foreign',start:0,end:1},{kind:'claim',ref:'c_total',start:-1,end:999}],
+    source_versions:{c_total:[{dataset:'orders',version_id:'v1'},{dataset:'orders',version_id:'v1'}],
+      second:[{dataset:'orders',version_id:'v2'}],invalid:[null,{dataset:7,version_id:'bad'}]},
     answer_references:{q_exact:{kind:'quantity',path:[0,'amount'],value:30,unit:null}}};
   let requested = 0;
   fetchImpl = async url => {
@@ -402,6 +406,8 @@ async function evidenceDetailsKeepTheExactAcceptedBodyAndRejectForeignOrLateView
   assert.strictEqual(app.evidenceQuantities(cold)[0][1].value, 30);
   assert.strictEqual(app.evidenceValue(0), '0');
   assert.strictEqual(app.evidenceValue(null), 'null');
+  assert.strictEqual(app.evidenceContext(cold,'c_total'),'Published total: 30\n\n\nMethod: actual sum.\n');
+  assert.deepStrictEqual(app.evidenceSources(cold).map(row => [row.dataset,row.version_id]),[['orders','v1'],['orders','v2']]);
   fetchImpl = async () => jsonResponse({...view,answer_id:'foreign'});
   await app.loadReplyEvidence(cold);
   assert.strictEqual(cold.evidenceView, null);

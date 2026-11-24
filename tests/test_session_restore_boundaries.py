@@ -104,6 +104,10 @@ def test_cli_cold_history_displays_same_saved_answer_and_rejects_altered_identit
     monkeypatch.setattr(repl, 'console', Console(file=output, width=240, force_terminal=False))
     repl._print_resumed_conversation(saved['messages'], loop.session_id)
     assert '12' in output.getvalue() and '暂不可核' not in output.getvalue()
+    assert 'describe_dataset' in output.getvalue() and 'record_count=True' not in output.getvalue()
+    assert 'sum_columns=[]' not in output.getvalue()
+    assert any('record_count' in call['function']['arguments'] for row in saved['messages']
+        for call in row.get('tool_calls',()) if call['function']['name']=='describe_dataset')
     for patch in ({'content':'foreign value 999'}, {'answer_id':'foreign-answer'}, {'answer_sha256':'sha256:'+'0'*64}):
         output.seek(0);output.truncate(0)
         invalid = deepcopy(saved['messages'])
