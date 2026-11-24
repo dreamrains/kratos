@@ -234,6 +234,35 @@
                                     </div>
                                 </template>
                                 <div x-show="turn.content" class="prose prose-sm dark:prose-invert max-w-none leading-7" x-html="renderMarkdown(turn.content, turn)"></div>
+                                <template x-if="turn.replyId && turn.answerId && !turn.isResponding">
+                                  <details class="workbench-conclusion-details mt-2" data-testid="accepted-reply-evidence"
+                                           @toggle="if ($el.open) loadReplyEvidence(turn)">
+                                    <summary>查看本答复的正式证据</summary>
+                                    <p x-show="turn.evidenceLoading" role="status" class="text-xs text-stone-500 mt-2">正在读取原答复证据…</p>
+                                    <p x-show="turn.evidenceError" role="alert" class="text-xs text-red-600 mt-2" x-text="turn.evidenceError"></p>
+                                    <template x-if="turn.evidenceView">
+                                      <div class="space-y-3 mt-2 text-xs">
+                                        <p class="text-stone-500">以下为本答复实际保留的产品与引用量；研究原件的存在不表示其已被接受。</p>
+                                        <template x-for="claim in turn.evidenceView.claims" :key="claim.id">
+                                          <section class="rounded-lg border border-stone-200 dark:border-stone-700 p-3 space-y-1">
+                                            <h5 class="font-medium" x-text="claim.label"></h5>
+                                            <pre class="overflow-x-auto whitespace-pre-wrap break-words" x-text="evidenceValue(claim.value)"></pre>
+                                            <p x-show="claim.unit != null" x-text="'单位：' + claim.unit"></p>
+                                            <p x-text="'来源：' + (claim.scope?.dataset || '原文件或目录')"></p>
+                                            <p x-text="'方法：' + (claim.target?.tool || '')"></p>
+                                            <p class="break-words" x-text="'实际参数：' + evidenceValue(claim.target?.parameters || {})"></p>
+                                            <p class="break-words" x-text="'范围：' + evidenceValue(claim.scope)"></p>
+                                            <template x-for="(limit, limitIndex) in claim.limitations" :key="limitIndex"><p class="text-stone-500" x-text="limit"></p></template>
+                                          </section>
+                                        </template>
+                                        <template x-for="[slot, quantity] in evidenceQuantities(turn)" :key="slot">
+                                          <p class="break-words" x-text="'已引用原量（' + quantity.path.join('.') + '）：' + evidenceValue(quantity.value) + (quantity.unit ? ' ' + quantity.unit : '')"></p>
+                                        </template>
+                                        <p x-show="!turn.evidenceView.claims.length && !evidenceQuantities(turn).length" class="text-stone-500">此正式答复未保留独立计算产品或原量引用；请按原正文中的依据与限制理解。</p>
+                                      </div>
+                                    </template>
+                                  </details>
+                                </template>
                                 <!-- Persistent active-response status after streamed text becomes visible -->
                                 <div x-show="turn.isResponding && turn.content" role="status" aria-live="polite"
                                      class="inline-flex items-center gap-2 rounded-full border border-brand-100 dark:border-brand-900/60 bg-brand-50/70 dark:bg-brand-950/30 px-2.5 py-1 text-xs text-brand-600 dark:text-brand-300">

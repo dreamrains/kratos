@@ -369,6 +369,57 @@ async function executionNoticesSurviveReplayWithoutDuplication() {
   }
 }
 
+async function evidenceDetailsKeepTheExactAcceptedBodyAndRejectForeignOrLateViews() {
+  const app = makeApp();
+  app.currentSessionId = 'session-a';
+  const body = 'Published total: 30\n';
+  const turns = app._reconstructTurns([
+    {role:'user',content:'compute'},
+    {role:'assistant',content:'unpublished draft',reply_id:'reply-a'},
+    {role:'tool',content:'raw internal receipt'},
+    {role:'assistant',content:body,reply_id:'reply-a',answer_id:'answer-a'},
+  ]);
+  const cold = turns[turns.length - 1];
+  assert.strictEqual(cold.content, body);
+  assert.strictEqual(cold.answerId, 'answer-a');
+  const state = app._emptySessionState();
+  const warm = {role:'assistant',content:'transient',artifacts:[],isResponding:true};
+  app._handleEvent('turn_end', {reply_id:'reply-a',reply_content:body,answer_id:'answer-a',reply_artifacts:[],status:'completed'}, warm, state, 'session-a');
+  assert.strictEqual(warm.content, body);
+  assert.strictEqual(warm.answerId, 'answer-a');
+  const view = {schema:'accepted_answer_source_view.v1',answer_id:'answer-a',body,claims:[],
+    answer_references:{q_exact:{kind:'quantity',path:[0,'amount'],value:30,unit:null}}};
+  let requested = 0;
+  fetchImpl = async url => {
+    requested++;
+    assert.strictEqual(url, '/api/sessions/session-a/replies/reply-a/evidence');
+    return jsonResponse(view);
+  };
+  await app.loadReplyEvidence(cold);
+  assert.strictEqual(requested, 1);
+  assert.strictEqual(cold.evidenceView.body, body);
+  assert.strictEqual(app.evidenceQuantities(cold).length, 1);
+  assert.strictEqual(app.evidenceQuantities(cold)[0][1].value, 30);
+  assert.strictEqual(app.evidenceValue(0), '0');
+  assert.strictEqual(app.evidenceValue(null), 'null');
+  fetchImpl = async () => jsonResponse({...view,answer_id:'foreign'});
+  await app.loadReplyEvidence(cold);
+  assert.strictEqual(cold.evidenceView, null);
+  assert(cold.evidenceError.includes('不一致'));
+  fetchImpl = async () => ({ok:false,json:async () => ({error:'original unavailable'})});
+  await app.loadReplyEvidence(cold);
+  assert.strictEqual(cold.evidenceView, null);
+  assert.strictEqual(cold.evidenceError, 'original unavailable');
+  let finish;
+  fetchImpl = () => new Promise(resolve => { finish = resolve; });
+  const pending = app.loadReplyEvidence(cold);
+  app.currentSessionId = 'session-b';
+  finish(jsonResponse(view));
+  await pending;
+  assert.strictEqual(cold.evidenceView, null);
+  assert.strictEqual(cold.evidenceLoading, false);
+}
+
 async function replyExportsHaveUniqueSessionOwnedFilenames() {
   const app = makeApp();
   app.currentSessionId = 'session-a';
@@ -1094,6 +1145,7 @@ const scenarios = {
   silent_sse_recovery: silentSSEFallsBackToDurableRunState,
   sse_keepalive: keepalivePreventsFalseSilentStreamRecovery,
   reply_export_names: replyExportsHaveUniqueSessionOwnedFilenames,
+  accepted_reply_evidence: evidenceDetailsKeepTheExactAcceptedBodyAndRejectForeignOrLateViews,
   execution_notice: executionNoticesSurviveReplayWithoutDuplication,
   normal_chat: normalChatUsesOneCompletionRefresh,
   upload_file_refs: uploadedFileReferencesAreAddedExactlyOnce,
@@ -1146,6 +1198,7 @@ const scenarios = {
         "rewind_confirmation_round",
         "execution_notice",
         "reply_export_names",
+        "accepted_reply_evidence",
         "r07_identity",
         "accepted_host_chart_links",
         "saved_accepted_chart_projection",

@@ -2195,6 +2195,35 @@ function chatApp() {
             }
         },
 
+        async loadReplyEvidence(turn) {
+            const sid = this.currentSessionId;
+            if (!sid || !turn.replyId || !turn.answerId || turn.evidenceLoading) return;
+            turn.evidenceLoading = true;
+            turn.evidenceError = '';
+            turn.evidenceView = null;
+            try {
+                const response = await fetch(`/api/sessions/${encodeURIComponent(sid)}/replies/${encodeURIComponent(turn.replyId)}/evidence`);
+                const view = await response.json();
+                if (!response.ok) throw new Error(view.error || '正式证据读取失败');
+                if (view.answer_id !== turn.answerId || view.body !== turn.content)
+                    throw new Error('证据与当前显示的正式答复不一致');
+                if (this.currentSessionId === sid) turn.evidenceView = view;
+            } catch (error) {
+                if (this.currentSessionId === sid) turn.evidenceError = error.message || '正式证据不可读取';
+            } finally {
+                turn.evidenceLoading = false;
+            }
+        },
+
+        evidenceQuantities(turn) {
+            return Object.entries(turn.evidenceView?.answer_references || {})
+                .filter(([, row]) => row.kind === 'quantity');
+        },
+
+        evidenceValue(value) {
+            return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+        },
+
         async exportSingleReply(turn, format = 'markdown') {
             if (!turn.content) return;
             const sid = this.currentSessionId;
@@ -2530,6 +2559,7 @@ function chatApp() {
                     if (data.reply_id && typeof data.reply_content === 'string') {
                         turn.replyId = data.reply_id;
                         turn.content = data.reply_content;
+                        turn.answerId = data.answer_id || null;
                         if (Array.isArray(data.reply_artifacts)) {
                             turn.acceptedChartArtifacts = data.reply_artifacts;
                             for (const art of data.reply_artifacts) this._addTurnArtifact(turn, art, sessionId);
@@ -2636,7 +2666,10 @@ function chatApp() {
                             isThinking: false, isResponding: false, _copied: false,
                         };
                     }
-                    if (msg.answer_id) currentAssistant.answerId = msg.answer_id;
+                    if (msg.answer_id) {
+                        currentAssistant.answerId = msg.answer_id;
+                        currentAssistant.content = newContent;
+                    }
                     if (Array.isArray(msg.accepted_artifacts)) {
                         currentAssistant.acceptedChartArtifacts = msg.accepted_artifacts;
                         for (const art of msg.accepted_artifacts) this._addTurnArtifact(currentAssistant, art, this.currentSessionId);

@@ -113,7 +113,7 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
         eq.put(SSEEvent("turn_end", {
             "session_id": loop.session_id, "turn_id": turn_id,
             "reply_id": reply.get("reply_id"), "reply_content": reply.get("content"),
-            "reply_artifacts": reply_artifacts,
+            "reply_artifacts": reply_artifacts, "answer_id": reply.get("answer_id"),
             "status": terminal_status, "run_state": state, "execution_notice": notice, **_pct_payload(),
         }))
 

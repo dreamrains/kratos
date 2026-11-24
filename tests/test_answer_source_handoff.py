@@ -388,4 +388,32 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
     assert (marker in text) is whole_product
     assert all(page['sha256']==reference['sha256'].removeprefix('sha256:') for page in pages)
     assert pages[0]['view_sha256']=='sha256:'+hashlib.sha256(text.encode()).hexdigest()
+    from data_agent.session.history import load_session
+    from data_agent.web.app import create_app
+    from data_agent.agent.publication.contracts import digest,encode
+    saved=load_session(loop.session_id)
+    reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    endpoint='/api/sessions/'+loop.session_id+'/replies/'+reply['reply_id']+'/evidence'
+    with create_app().test_client() as http:
+        response=http.get(endpoint)
+        assert response.status_code==200 and response.get_json()==view
+        assert response.headers['X-Accepted-Answer-SHA256']==reference['sha256']
+        assert response.headers['X-Accepted-View-SHA256']==digest(encode(view))
+        assert response.headers['Cache-Control']=='no-store'
+        assert (marker in response.get_data(as_text=True)) is whole_product
+        assert http.get('/api/sessions/other/replies/'+reply['reply_id']+'/evidence').status_code==404
+        assert http.get(endpoint.replace(reply['reply_id'],'unprovided_reply')).status_code==404
+        try:
+            path.write_bytes(raw+b'\n')
+            failure=http.get(endpoint)
+            assert failure.status_code==409 and marker not in failure.get_data(as_text=True)
+        finally:path.write_bytes(raw)
+        assert http.get(endpoint).get_json()==view
+        from tests.support.source_units import external_source_write
+        from data_agent.agent.publication.accepted_answers import answer_sources_current
+        before_receipts=deepcopy(loop.context.analysis_state.tool_receipts)
+        external_source_write(loop,'leaf_source',pd.DataFrame({'amount':[999,999,999],'person':['new']*3}))
+        assert not answer_sources_current(loop,answer['source_snapshot'])
+        assert http.get(endpoint).get_json()==view  # History still displays the original published values.
+        assert loop.context.analysis_state.tool_receipts==before_receipts
     assert path.read_bytes()==raw and next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])==original_claim

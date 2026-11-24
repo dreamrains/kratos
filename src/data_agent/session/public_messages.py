@@ -134,6 +134,21 @@ def read_accepted_reply(message: dict, session_id: str, *, answer=None) -> dict:
     return answer
 
 
+
+def accepted_reply_evidence(messages: list[dict], session_id: str, reply_id: str) -> tuple[dict, str]:
+    """Read exact published membership as history, without granting current use."""
+    from data_agent.agent.publication.answer_source import build_view
+    candidates=[message for message in _expanded_public_history(messages,session_id,strict=True)
+        if message.get('role')=='assistant' and message.get('reply_id')==reply_id and message.get('answer_ref')
+        and message.get('publication_rejected') is not True and message.get('execution_internal') is not True]
+    if not candidates:raise LookupError('No accepted reply has this identity')
+    if len(candidates)!=1:raise ValueError('Accepted reply identity is ambiguous')
+    message=candidates[0]
+    answer=read_accepted_reply(message,session_id)
+    view,_=build_view(answer,'turn')
+    return view,message['answer_ref']['sha256']
+
+
 def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[dict]:
     """Read the accepted reply's exact selected artifact bytes and identities."""
     from data_agent.agent.publication.facts import artifact_identity_matches

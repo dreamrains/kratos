@@ -86,6 +86,29 @@ def get_session(session_id: str):
     return jsonify(data)
 
 
+
+@sessions_bp.get('/sessions/<session_id>/replies/<reply_id>/evidence')
+def get_reply_evidence(session_id: str, reply_id: str):
+    """The exact original reply's formal evidence, including cold history."""
+    from pathlib import Path
+    from data_agent.session.history import load_session
+    from data_agent.session.public_messages import accepted_reply_evidence
+    from data_agent.agent.publication.contracts import digest,encode
+    if session_id in {'.','..'} or Path(session_id).name!=session_id or '\\' in session_id:
+        return jsonify({'error':'Invalid session identity'}),400
+    stored=load_session(session_id)
+    if not stored:return jsonify({'error':'Session not found'}),404
+    try:view,original_sha=accepted_reply_evidence(stored['messages'],session_id,reply_id)
+    except LookupError:return jsonify({'error':'Accepted reply not found'}),404
+    except (ValueError,OSError,KeyError,TypeError):
+        return jsonify({'error':'Saved evidence identity or original bytes are unavailable'}),409
+    response=jsonify(view)
+    response.headers['X-Accepted-Answer-SHA256']=original_sha
+    response.headers['X-Accepted-View-SHA256']=digest(encode(view))
+    response.headers['Cache-Control']='no-store'
+    return response
+
+
 @sessions_bp.post("/sessions/<session_id>/export-reply")
 def export_reply(session_id: str):
     """Export only a persisted assistant reply and its own validated charts."""
