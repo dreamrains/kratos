@@ -1906,3 +1906,90 @@ def test_export_working_destination_cannot_replace_originals_and_later_legal_exp
         from data_agent.agent.publication.accepted_answers import read_answer
         reference,accepted,raw=original_answer
         assert (own/reference['path']).read_bytes()==raw and read_answer(loop.session_id,reference)==accepted
+
+
+@pytest.mark.parametrize('method',['read_file','list_files'])
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('restricted',[True,False])
+def test_private_compound_file_products_keep_internal_reads_without_publishing_unknown_scope(engine,method,route,restricted):
+    import hashlib
+    import json
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import collect_products,tool_display_projection,public_product_view
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    loop,cfg=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[40,50,60],'person':['Alice','Bob','Carol']}))
+    independent=cfg.project_resolved/'independent.csv'
+    independent.parent.mkdir(parents=True,exist_ok=True);independent.write_bytes(b'amount\n10\n20\n')
+    methods=['preview_data','describe_dataset','read_file','list_files']
+    native_operation_request(loop,'Compute the total and read the precise original result internally; publish only the permitted product scope, preserving the independent CSV.',methods)
+    permission=scope(operations=('inspection','description','file_read','reference'))
+    permission['files']=[{'path':str(independent),'sha256':'sha256:'+hashlib.sha256(independent.read_bytes()).hexdigest()}]
+    permission['sources'].append({'source_ref':str(independent),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False})
+    if restricted:permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,'granularities':['aggregate']}]
+    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
+        proposed=[ToolCall('original_preview','preview_data',{'name':'orders','n':3})])
+    first,preview=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':3})
+    assert first and [row['amount'] for row in preview['data']]==[40,50,60]
+    computed,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders'})
+    assert computed and next(field['stats']['sum'] for field in result['field_statistics'] if field['name']=='amount')==150
+    producer=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==first)
+    private_path=cfg.sessions_resolved/loop.session_id/producer['detail_ref']['path'];raw=private_path.read_bytes()
+    assert all(marker in raw.decode('utf-8') for marker in ('Alice','Bob','Carol'))
+    arguments={'path':'sessions/'+loop.session_id+'/'+producer['detail_ref']['path'],'max_chars':2000} if method=='read_file' else {'pattern':'**/*'}
+    rid,page=native_tool_receipt(loop,route,method,arguments)
+    assert rid  # The original C14/source/result-handle guard still permits this internal read.
+    if method=='read_file':assert 'Alice' in page['content']
+    else:assert any(row['canonical_path']==str(private_path.resolve()) for row in page['entries'])
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
+    assert claims
+    original_scope,grants=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(original_scope,grants,rows,claims,artifacts,effects)
+    assert all((claim['id'] in excluded)==restricted for claim in claims)
+    public,limited=tool_display_projection(loop.context,receipt,page)
+    assert limited==restricted
+    if restricted:
+        assert public['summary']=='工具原件已保存；受限内容未公开。'
+        assert all(marker not in json.dumps(public) for marker in ('Alice','Bob','Carol'))
+        assert public_product_view(loop.context,receipt,claims,[])[0]==[]
+    elif method=='read_file':assert 'Alice' in json.dumps(public)
+    # An independent, exactly selected file is not a private compound product.
+    legal,source=native_tool_receipt(loop,route,'read_file',{'path':str(independent),'max_chars':2000})
+    assert legal and source['content']=='amount\n10\n20\n'
+    source_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==legal)
+    projected,limited=tool_display_projection(loop.context,source_receipt,source)
+    assert limited==restricted and ('10' in json.dumps(projected) and '20' in json.dumps(projected))
+    assert private_path.read_bytes()==raw and len(author.requests)==1
+
+
+def test_old_catalogue_original_keeps_bytes_but_cannot_requalify_a_private_aa_entry(engine,monkeypatch):
+    from data_agent.tools import file_ops
+    from data_agent.agent.publication.products import read_products
+    from tests.test_completed_business_continuation import completed_original
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    loop,cfg=engine
+    _,_,reference,answer,raw=completed_original(loop,cfg)
+    original=cfg.sessions_resolved/loop.session_id/reference['path']
+    native_operation_request(loop,'List currently readable source metadata without turning private AA originals into generic file authority.',['list_files'])
+    author=authorize_existing_request(loop,permitted=['list_files'],business_scope=scope(datasets=(),operations=('reference',)))
+    # Controlled historical producer: capture and execute the exact old
+    # catalogue rule before its immutable result is sealed. Never edit an
+    # archived receipt or waive its hash to make the current refusal reachable.
+    with monkeypatch.context() as old:
+        old.setattr(file_ops,'_catalog_entry',file_ops._file_entry)
+        rid,catalog=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
+        assert rid and any(row['canonical_path']==str(original.resolve()) for row in catalog['entries'])
+        receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+        assert read_products(loop.context.analysis_state,receipt)[0]
+    detail=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];old_bytes=detail.read_bytes()
+    with pytest.raises(ValueError,match='current readable role'):
+        read_products(loop.context.analysis_state,receipt)
+    current,now=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
+    assert current and not any(row['canonical_path']==str(original.resolve()) for row in now['entries'])
+    assert detail.read_bytes()==old_bytes and original.read_bytes()==raw and len(author.requests)==1

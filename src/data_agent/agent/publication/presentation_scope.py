@@ -263,6 +263,17 @@ def disclosure_exclusions(scope, grants, rows, claims, artifacts, effects):
     excluded = set()
     for ref, product in products.items():
         target = product.get('target', {})
+        if target.get('tool') in {'read_file','list_files'}:
+            # A file page/catalogue authenticates exact bytes/entries; it does
+            # not supply a field/window/grain proof for a compound private
+            # result or transcript. Keep those originals available internally.
+            from pathlib import Path
+            from data_agent.session.artifact_paths import is_private_session_original
+            binding=product['basis_refs'][0]['file_binding']
+            paths=([binding['canonical_path']] if target['tool']=='read_file' else
+                   [entry['canonical_path'] for entry in product['value']])
+            if any(is_private_session_original(Path(path),sessions=Path(binding['permission_scope']['sessions_root'])) for path in paths):
+                excluded.add(ref);continue
         identities = {}
         for basis in product.get('basis_refs', ()):
             identities.update(basis['data_identities'])

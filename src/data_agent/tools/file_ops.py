@@ -136,6 +136,12 @@ def _file_entry(reference):
     return {"path":reference,"canonical_path":str(path.resolve()),"kind":"file","bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
 
 
+def _catalog_entry(reference):
+    from data_agent.agent.publication.accepted_answers import is_answer_original
+    if is_answer_original(_safe_path(reference)):return None
+    return _file_entry(reference)
+
+
 def _file_catalog(pattern):
     from pathlib import PurePosixPath
     from data_agent.agent.context import current_session_id
@@ -179,9 +185,8 @@ def _file_catalog(pattern):
         label=PurePosixPath(reference.replace("\\","/"))
         if not (label.match(pattern) or pattern.startswith('**/') and label.match(pattern[3:])):continue
         try:
-            from data_agent.agent.publication.accepted_answers import is_answer_original
-            if is_answer_original(_safe_path(reference)):continue
-            entry=_file_entry(reference)
+            entry=_catalog_entry(reference)
+            if entry is None:continue
             if expected is not None and entry['sha256']!=expected:raise ValueError('Selected source version changed')
             entries.append(entry)
         except (OSError,ValueError):skipped+=1
@@ -241,7 +246,7 @@ def _verify_file_binding(context,receipt,result):
     else:
         if binding["canonical_path"]!=str(get_config().project_resolved.resolve()):raise ValueError("File directory permission changed")
         for entry in result["entries"]:
-            if _file_entry(entry["path"])!=entry:raise ValueError("Captured file catalogue entry changed")
+            if _catalog_entry(entry["path"])!=entry:raise ValueError("Captured file catalogue entry or current readable role changed")
     return binding
 
 
