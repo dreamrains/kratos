@@ -623,9 +623,30 @@ def _cleaning_effect_details(context,args,result,target):
     def reject():raise ContractError("operation_cleaning","清洗回执计数、范围或完成状态与实际对象不一致。")
     if not source or not child or report.get("strategy")!=args["missing_strategy"] or not isinstance(rows,list):reject()
     if [r.get("column") for r in rows]!=[r["column"] for r in source["columns"]]:reject()
-    if result.get("final_rows")!=child["rows"] or result.get("rows_removed")!=result.get("original_rows",-1)-child["rows"]:reject()
+    if (any(type(result.get(key)) is not int for key in ('original_rows','final_rows','rows_removed'))
+            or result['original_rows']!=source['original_rows'] or result['final_rows']!=child['rows']
+            or result['rows_removed']!=source['original_rows']-child['rows']):reject()
     stage_rows=report.get("rows_after_strategy")
     if type(stage_rows) is not int or not child["rows"]<=stage_rows<=source["rows"]:reject()
+    expected_stage = source['rows_without_selected_missing'] if args['missing_strategy']=='drop' else source['rows']
+    if stage_rows!=expected_stage or args['outlier_strategy']!='drop' and child['rows']!=stage_rows:reject()
+    actions=result.get('actions')
+    if not isinstance(actions,list) or any(not isinstance(action,dict) for action in actions):reject()
+    duplicates=source['original_rows']-source['rows']
+    missing_removed=source['rows']-stage_rows
+    outlier_removed=stage_rows-child['rows']
+    dedup_actions=[row for row in actions if row.get('action')=='deduplicate']
+    missing_actions=[row for row in actions if row.get('action')=='missing_drop']
+    if any(type(row.get('removed')) is not int for row in dedup_actions):reject()
+    if any(type(row.get('removed_rows')) is not int for row in missing_actions):reject()
+    if dedup_actions!=([{'action':'deduplicate','removed':duplicates}] if args['deduplicate'] else []):reject()
+    if missing_actions!=([{'action':'missing_drop','removed_rows':missing_removed}] if args['missing_strategy']=='drop' else []):reject()
+    outlier_actions=[row for row in actions if row.get('action')=='outlier_drop']
+    if args['outlier_strategy']=='drop':
+        entries=[entry for action in outlier_actions for entry in action.get('details',())]
+        if (any(not isinstance(entry,dict) or type(entry.get('removed')) is not int or entry['removed']<0 for entry in entries)
+                or sum(entry['removed'] for entry in entries)!=outlier_removed):reject()
+    elif outlier_actions:reject()
     for row,before,after in zip(rows,source["columns"],child["columns"]):
         if any(type(row.get(k)) is not int or row[k]<0 for k in ("missing_before","filled","missing_after_strategy","missing_after")):reject()
         if row["missing_before"]!=before["missing"] or row["missing_after"]!=after["missing"] or not isinstance(row.get("reason"),str):reject()
@@ -636,10 +657,15 @@ def _cleaning_effect_details(context,args,result,target):
         if args["missing_strategy"]=="drop" and stage:reject()
         if args["missing_strategy"]=="keep" and stage!=row["missing_before"]:reject()
         if args["outlier_strategy"]!="drop" and row["missing_after"]!=stage:reject()
-    if report.get("filled")!=sum(r["filled"] for r in rows) or report.get("remaining")!=sum(r["missing_after"] for r in rows):reject()
+    if (any(type(report.get(key)) is not int for key in ('filled','remaining'))
+            or report['filled']!=sum(r['filled'] for r in rows) or report['remaining']!=sum(r['missing_after'] for r in rows)):reject()
     partial=args["missing_strategy"]!="keep" and bool(report["remaining"])
     if result.get("status")!=("partial" if partial else "complete"):reject()
-    extra={"details":{"missing_handling":deepcopy(report)}}
+    extra={"details":{"missing_handling":deepcopy(report), 'row_audit':{
+        'original_rows':source['original_rows'],'rows_after_deduplicate':source['rows'],
+        'duplicate_rows_removed':duplicates,'rows_after_missing_strategy':stage_rows,
+        'missing_rows_removed':missing_removed,'outlier_rows_removed':outlier_removed,
+        'final_rows':child['rows'],'rows_removed':source['original_rows']-child['rows']}}}
     if partial:
         unresolved=[str(r["column"])+"："+str(r["missing_after"])+" 条缺失（"+r["reason"]+"）" for r in rows if r["missing_after"]]
         extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；所选范围仍有未解决缺失："+"；".join(unresolved)}

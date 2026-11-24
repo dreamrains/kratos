@@ -1057,10 +1057,12 @@ def _create_workspace_registry(
             name, columns, deduplicate = args
             frame = storage.get(name)
             if frame is None: return None
+            original_rows = len(frame)
             if deduplicate: frame = frame.drop_duplicates()
             selected = columns or list(frame.columns)
             if any(c not in frame.columns for c in selected): return None
-            return {"rows": len(frame), "columns": [
+            return {"original_rows":original_rows, "rows": len(frame),
+                "rows_without_selected_missing":int(frame[selected].notna().all(axis=1).sum()), "columns": [
                 {"column": c, "missing": int(frame[c].isna().sum())} for c in selected]}
         if operation == "publication_exists":
             # Host-only existence check for an exact canonical target.

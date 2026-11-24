@@ -94,7 +94,8 @@ def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(e
     assert "操作部分完成" in body and result["dataset"] in body and "text" in body
 
 
-@pytest.mark.parametrize("fault",["filled","remaining","status","scope","before","child"])
+@pytest.mark.parametrize("fault",["filled","remaining","status","scope","before","child",
+    "original_rows","stage_rows","rows_removed","boolean_count"])
 def test_cleaning_actual_effect_rejects_mismatched_report_or_object(engine,monkeypatch,fault):
     from copy import deepcopy
     from data_agent.agent.publication import native
@@ -116,6 +117,10 @@ def test_cleaning_actual_effect_rejects_mismatched_report_or_object(engine,monke
         elif fault=="status":result["status"]="complete"
         elif fault=="scope":result["missing_handling"]["columns"].pop()
         elif fault=="before":result["missing_handling"]["columns"][0]["missing_before"]+=1
+        elif fault=='original_rows':result['original_rows']+=1
+        elif fault=='stage_rows':result['missing_handling']['rows_after_strategy']-=1
+        elif fault=='rows_removed':result['rows_removed']+=1
+        elif fault=='boolean_count':result['missing_handling']['filled']=True
         return context,receipt,result,binding
     monkeypatch.setattr(_owner_data_agent_agent_operation_effects,"load_receipt_result",changed)
     with pytest.raises(ValueError):_owner_data_agent_agent_operation_effects.resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
@@ -174,6 +179,11 @@ def test_cleaning_dedup_then_fill_counts_and_outlier_drop_are_distinct(engine):
     assert result["missing_handling"]["filled"]==1
     assert result["missing_handling"]["remaining"]==int(actual.isna().sum().sum())
     assert result["rows_removed"]==len(frame)-len(actual)
+    assert effect['details']['row_audit']=={
+        'original_rows':9,'rows_after_deduplicate':6,'duplicate_rows_removed':3,
+        'rows_after_missing_strategy':6,'missing_rows_removed':0,'outlier_rows_removed':1,
+        'final_rows':5,'rows_removed':4}
+    assert len(actual)==5 and result['original_rows']==9 and result['missing_handling']['filled']==1
     assert effect["object"]["name"]==result["dataset"]
 
 
