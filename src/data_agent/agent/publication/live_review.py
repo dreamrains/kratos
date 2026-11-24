@@ -574,12 +574,13 @@ def quantity_atoms(request, part, *, evidence=None):
         span['start'] <= atom['source']['start'] and atom['source']['end'] <= span['end']
         for span in spans)]
 
-def quantity_binding_context(host, *, requirements=None, rule_context=None, execution_texts=()):
+def quantity_binding_context(host, *, requirements=None, rule_context=None, execution_texts=(), quantity_refs=None):
     """Actual snapshot inputs; generation/intent flags grant no quantity role."""
     return {'claims':host['claims'],
             'requirements':host['requirements'] if requirements is None else requirements,
             'rule_context':rule_context or {},
             'execution_texts':execution_texts,
+            '_quantity_refs':quantity_refs,
             '_result_context':bool(host['data_identities'] or host.get('uses_result_context'))}
 
 def unmeasured_knowledge_candidate(request, part):

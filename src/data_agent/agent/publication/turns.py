@@ -1174,7 +1174,8 @@ def _prepare_terminal_draft(loop, response):
                                       + (compiled['claim_refs'] if compiled else [])))
             if numeric_context is None:
                 numeric_context = quantity_binding_context(snapshot, requirements=requirements,
-                    rule_context=loop._publication_rule_context, execution_texts=execution_texts)
+                    rule_context=loop._publication_rule_context, execution_texts=execution_texts,
+                    quantity_refs=loop._publication_runtime.quantity_refs)
             numeric_part={'part_id':f'content:{index}', 'kind':'text', 'purpose':item['purpose'],'text':rendered_text,
                  'requirement_ids':ids, 'claim_refs':refs,
                  'host_bindings':compiled['host_bindings'] if compiled else []}
@@ -1246,7 +1247,8 @@ def _prepare_terminal_draft(loop, response):
                     slice_host_bindings(compiled['text'],compiled['host_bindings'],span['start'],span['end'])
             if numeric_context is None:
                 numeric_context = quantity_binding_context(snapshot, requirements=requirements,
-                    rule_context=loop._publication_rule_context, execution_texts=execution_texts)
+                    rule_context=loop._publication_rule_context, execution_texts=execution_texts,
+                    quantity_refs=loop._publication_runtime.quantity_refs)
             part = {'part_id':f'presentation:{index}','kind':'text','purpose':'limitation',
                 'text':compiled['text'],'requirement_ids':rids,'claim_refs':refs,
                 'host_bindings':compiled['host_bindings']}
@@ -1274,7 +1276,8 @@ def _prepare_terminal_draft(loop, response):
                              'execution_progress': response.text}}),
                          fresh_snapshot.digest, snapshot=fresh_snapshot, product_admissions=admissions,
                          product_owners=owners,
-                         literal_evidence=encode({'rules':loop._publication_rule_context, 'parts':literal_evidence}))
+                         literal_evidence=encode({'rules':loop._publication_rule_context, 'parts':literal_evidence,
+                             'quantities_sha256':digest(encode(loop._publication_runtime.quantity_refs))}))
     _request_part_repair(loop, frame, raw, channel, original, diagnostics, prepared=prepared)
     return prepared
 

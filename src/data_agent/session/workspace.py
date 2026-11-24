@@ -901,7 +901,14 @@ def _create_workspace_registry(
                     root=path[0] if path else None
                     if path==['parameters']:
                         result.append(True);continue
-                    if root in {'aligned_data','aligned_rows','missing_aligned_dates'}:
+                    if root=='aligned_data' and len(path)>1:
+                        days=sorted({day for name in names for day in dates[name].loc[valid[name]].dt.normalize()})
+                        if (len(path)!=3 or type(path[1]) is not int or not 0<=path[1]<len(days)
+                                or path[2]!=source):result.append(None);continue
+                        mask=valid[source] & dates[source].dt.normalize().eq(days[path[1]])
+                        if not mask.any():result.append(None);continue
+                        rows=parent.loc[mask]
+                    elif root in {'aligned_data','aligned_rows','missing_aligned_dates'}:
                         rows=parent.loc[valid[source]]
                     elif root in {'coverage','observation'}:
                         if len(path)==1:rows=parent

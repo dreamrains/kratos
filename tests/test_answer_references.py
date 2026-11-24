@@ -110,6 +110,28 @@ def ref(catalog, claim, path, kind='quantity'):
                 if row['kind'] == kind and row.get('claim_id') == claim and row.get('path') == path)
 
 
+@pytest.mark.parametrize('expression',[False,True])
+def test_current_quantity_membership_fences_direct_bindings_and_review_corrections(expression):
+    request,part=context();catalog=build_reference_catalog(request['claims'],requirements=request['requirements'])
+    allowed=ref(catalog,'curve',[0,'y']);forbidden=ref(catalog,'curve',[1,'y'])
+    request['_quantity_refs']=[allowed]
+    scoped=part_reference_catalog(request,part)
+    assert allowed in scoped and forbidden not in scoped
+    original=deepcopy(request['claims'])
+    for selected,permitted in [(allowed,True),(forbidden,False)]:
+        run=({'expression':{'op':'negate','inputs':[{'ref':selected}]},'display':{'style':'raw','decimals':2}}
+            if expression else {'ref':selected})
+        # A real binding compiled against the complete private parent cannot
+        # acquire public membership merely because its number and SHA match.
+        compiled=compile_runs([run],catalog)
+        proposed=dict(part,text=compiled['text'],host_bindings=compiled['host_bindings'])
+        if permitted:assert validate_host_bindings(request,proposed)==compiled['host_bindings']
+        else:
+            with pytest.raises(ContractError):validate_host_bindings(request,proposed)
+            with pytest.raises(ContractError):compile_runs([run],scoped)
+    assert request['claims']==original
+
+
 def ratio(catalog):
     return {'expression': {'op': 'ratio', 'inputs': [{'ref': ref(catalog, 'curve', [6, 'y'])}, {'ref': ref(catalog, 'curve', [0, 'y'])}]},
             'display': {'style': 'percent', 'decimals': 1}}

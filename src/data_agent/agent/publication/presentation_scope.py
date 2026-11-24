@@ -325,6 +325,53 @@ def file_disclosure_allowed(scope, grants, authorization, entries, *, granularit
     return True
 
 
+def quantity_reference_ids(output_scope, claims, rows):
+    """Qualify actual typed operands; a parent product is not a leaf grant."""
+    from .answer_references import build_reference_catalog
+    from copy import deepcopy
+    catalog=build_reference_catalog(claims)
+    quantities={key:row for key,row in catalog.items() if row['kind'] in {'quantity','coordinate','window_record'}}
+    if output_scope is None or not output_scope[0]['output_limits']:return tuple(sorted(quantities))
+    checks={}
+    excluded=disclosure_exclusions(*output_scope,rows,claims,[],[],row_checks=checks)
+    originals={claim['id']:claim for claim in claims}
+    accepted=[]
+    for key,operand in quantities.items():
+        claim=originals[operand['claim_id']]
+        if claim['id'] not in excluded:
+            accepted.append(key);continue  # every displayed parent member is already proved
+        target=claim.get('target',{})
+        basis=claim.get('basis_refs',())
+        if len(basis)!=1:continue
+        path=[*basis[0]['result_path'],*operand['path']]
+        fields=None
+        if (target.get('tool')=='synthesize_time_series' and target.get('synthesis_method')
+                and len(path)==3 and path[0]=='aligned_data' and type(path[1]) is int
+                and path[2] in target['synthesis_method']['source_datasets']):
+            fields=[]  # per-source fields and raw contributing rows below
+        elif (target.get('tool')=='forecast' and target.get('forecast_method')
+                and len(path)==3 and path[0]=='forecast' and type(path[1]) is int
+                and path[2] in {'yhat','yhat_lower','yhat_upper'}):
+            fields=[target['forecast_method']['value_column']]
+        elif (target.get('tool')=='curve_fitting' and target.get('curve_observation')
+                and len(path)==3 and path[0]=='points' and type(path[1]) is int
+                and path[2] in {'x','y'} and basis[0]['result_path']==['points']
+                and 0<=path[1]<len(claim['value'])):
+            args=target['parameters'];point=claim['value'][path[1]]
+            values=[point['column']] if args.get('series_columns') else [args['y_col']]
+            coordinates=values if args.get('series_columns') else [args['x_col']]
+            # Quantity bindings/source_page remove their optional x locator;
+            # only an explicitly rendered coordinate discloses x itself.
+            fields=coordinates if operand['kind']=='coordinate' or path[2]=='x' else values
+        if fields is None:continue  # no producer proof for this narrower member yet
+        view=dict(claim,target=dict(target,output_scope={'fields':fields,'granularity':'aggregate','row_scope':None}))
+        row={'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
+            'artifact_ids':[],'effect_ids':[],'data_identities':{},'metrics':fields,'parameters':{},
+            '_source_result_path':deepcopy(path)}
+        if not disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=checks):accepted.append(key)
+    return tuple(sorted(accepted))
+
+
 def product_detail_paths(output_scope, claims, effects):
     """Qualify actual method-detail members with the existing output guard.
 
@@ -568,8 +615,11 @@ def _synthesis_limit_fields(target,row,identities,grants,limit):
     if row.get('_synthesis_source'):
         names=[name for name in names if name==row['_synthesis_source']]
         return set(target['output_scope']['fields']),names
-    if not names:return None,[]
     path=row['_source_result_path']
+    if len(path)==3 and path[0]=='aligned_data' and path[2] in method['source_datasets']:
+        names=[name for name in names if name==path[2]]
+        return ({method['metric_map'][path[2]]} if names else set()),names
+    if not names:return None,[]
     members=[synthesis_output_fields(method,path,name) for name in names]
     if any(fields is None for fields in members):return None,names
     return {field for fields in members for field in fields},names
@@ -590,6 +640,8 @@ def _synthesis_product_rows_within(context,product,target,row,identities,names,s
         if token not in known:
             paths=[['aligned_data'],['aligned_rows'],['coverage'],['observation'],['missing_aligned_dates'],['parameters']]
             paths += [[kind,source,key] for kind in ('coverage','observation') for key in method[kind][source]]
+            if product.get('basis_refs',[{}])[0].get('result_path')==['aligned_data']:
+                paths += [['aligned_data',index,source] for index,member in enumerate(product['value']) if member.get(source) is not None]
             if path not in paths:paths.append(path)
             values=context.workspace._publication_synthesis_records_within(args,inputs,source,scope,paths)
             known.update((encode([source,path]),value) for path,value in zip(paths,values))

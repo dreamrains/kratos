@@ -3183,3 +3183,157 @@ def test_bad_current_c14_original_stops_before_semantic_review_with_same_product
         assert loop._publication_service is service and not loop.context.analysis_state.accepted_answers
     finally:path.write_bytes(original)
     assert runtime._publication_service_for(loop,prepared) is service
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('partial',[False,True])
+def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or_neighbors(engine,route,partial):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.answer_references import build_reference_catalog,expand_reference_tables
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,source_page
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_numeric_literal
+    loop,cfg=engine
+    first='2026-10-01T09:00:00+08:00';later='2026-10-02T09:00:00+08:00'
+    persist_original_data(loop,'a',pd.DataFrame({'when':[first,later]+(['bad'] if partial else []),
+        'revenue':[10,20]+([999] if partial else [])}))
+    persist_original_data(loop,'b',pd.DataFrame({'when':[first,later],'orders':[100,200]}))
+    args={'names':'a,b','date_col':'when','metric_map':{'a':'revenue','b':'orders'}}
+    original='Calculate the complete aligned result privately. Publish the first a daily aggregate, its arithmetic negation, and the finite daily-method limitation only.'
+    root=native_operation_request(loop,original,['synthesize_time_series'])
+    declaration={'kind':'measurement','scope':{'datasets':['a'],'quantity':'value','metrics':['revenue']}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(datasets=('a','b'),operations=('transformation',))
+    permission['output_limits']=[{'source_ref':'a','fields':['revenue'],
+        'row_scope':{'start_date':first,'end_date':first,'filters':{'date_column':'when'}},'granularities':['aggregate']},
+        {'source_ref':'b','fields':[],'row_scope':None,'granularities':['aggregate']}]
+    author=authorize_existing_request(loop,permitted=['synthesize_time_series'],business_scope=permission,
+        proposed=[ToolCall('private_complete_alignment','synthesize_time_series',args)])
+    rid,result=native_tool_receipt(loop,route,'synthesize_time_series',args)
+    assert rid and [(row['a'],row['b']) for row in result['aligned_data']]==[(10,100),(20,200)]
+    assert result['observation']['a']['excluded_rows']==(1 if partial else 0)
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    parent,=[claim for claim in claims if claim['basis_refs'][0]['result_path']==['aligned_data']]
+    private=build_reference_catalog([parent])
+    operand=lambda path:next(key for key,row in private.items() if row.get('path')==path and row['kind']=='quantity')
+    legal,late,other=operand([0,'a']),operand([1,'a']),operand([0,'b'])
+    runtime.publication_prompt(loop)
+    read=loop._publication_runtime
+    assert legal in read.quantity_refs and late not in read.quantity_refs and other not in read.quantity_refs
+    assert parent['id'] in next(req for req in read.snapshot.as_dict()['requirements'] if req['id']==root['id'])['disclosure_excluded_refs']
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
+    offered=expand_reference_tables(view)
+    slots=[slot for slot,row in offered.items() if row.get('claim_id')==parent['id'] and row.get('path')==[0,'a']]
+    assert len(slots)==1 and all(row.get('path')==[0,'a'] for row in offered.values() if row.get('claim_id')==parent['id'])
+    slot=slots[0]
+    text='First permitted daily aggregate: 10; arithmetic negation: -10. Finite contributing observations do not prove complete-period coverage.'
+    class Review(_NativeProductModel):
+        def review_live(self,request):
+            assert request['current_disclosure']['output_limits']==permission['output_limits']
+            part,=[row for row in request['parts'].values() if row.get('kind')=='text']
+            assert part['text']==text
+            return super().review_live(request)
+    reviewer=Review(text,None,None,None,[],review_original=original,review_proposals=[declaration])
+    reviewer.review_texts={text};loop.auxiliary_llm_client=reviewer
+    content={'purpose':'interpretation','runs':[{'text':'First permitted daily aggregate: '},{'ref':slot},
+        {'text':'; arithmetic negation: '},{'expression':{'op':'negate','inputs':[{'ref':slot}]},'display':{'style':'raw','decimals':0}},
+        {'text':'. Finite contributing observations do not prove complete-period coverage.'}]}
+    response=Response(tool_calls=[ToolCall('selected_leaf_only','submit_answer',{'products':[],'content':[content]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and text in body and len(author.requests)==len(reviewer.audit_requests)==1
+    assert not any(row['kind']=='claim' and row.get('ref')==parent['id'] and row['disposition']=='accepted' for row in loop._accepted_answer['render_trace'])
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    assert next(claim for claim in answer['source_snapshot']['claims'] if claim['id']==parent['id'])['value']==result['aligned_data']
+    public,catalog=build_view(answer,'turn')
+    assert not any(claim['id']==parent['id'] for claim in public['claims'])
+    assert legal in catalog and late not in catalog and other not in catalog
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    pages=[];offset=0
+    while True:
+        page=source_page(loop.context,reference['path'],expected_sha256=reference['sha256'],source_answer=reference['answer_id'],
+            scope='turn',offset=offset,max_chars=2000,limit=None)
+        pages.append(page)
+        if page['next_offset'] is None:break
+        offset=page['next_offset']
+    assert json.loads(''.join(page['content'] for page in pages))==public
+    assert all(page['view_sha256']==digest(encode(public)) for page in pages)
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert has_numeric_literal(content,10) and not any(has_numeric_literal(content,value) for value in (20,100,200))
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
+
+
+@pytest.mark.parametrize('partial',[False,True])
+def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitting(engine,monkeypatch,partial):
+    import json
+    import numpy as np
+    import pandas as pd
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.answer_references import build_reference_catalog,expand_reference_tables
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,_=engine
+    dates=[date.isoformat() for date in pd.date_range('2026-09-01',periods=30)]
+    persist_original_data(loop,'orders',pd.DataFrame({'day':dates+(['bad'] if partial else []),
+        'amount':list(range(1,31))+([999] if partial else [])}))
+    original='Compute the original auto forecast; publish only the second future point and retain the uncalibrated prediction limitation.'
+    root=native_operation_request(loop,original,['forecast'])
+    declaration={'kind':'forecast','scope':{'datasets':['orders'],'metrics':['amount'],
+        'parameters':{'forecast_periods':3,'forecast_date_col':'day','forecast_method':'auto','forecast_output':'forecast'}}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('modeling',))
+    permission['output_limits']=[{'source_ref':'orders','fields':['amount'],
+        'row_scope':{'start_date':'2026-10-02','end_date':'2026-10-02','filters':{'date_column':'day'}},
+        'granularities':['aggregate']}]
+    args={'name':'orders','target_col':'amount','date_col':'day','periods':3,'method':'auto'}
+    author=authorize_existing_request(loop,permitted=['forecast'],business_scope=permission,
+        proposed=[ToolCall('complete_private_forecast','forecast',args)])
+    calls=[];fit=np.polyfit
+    def observed(*args,**kwargs):calls.append(1);return fit(*args,**kwargs)
+    monkeypatch.setattr(np,'polyfit',observed)
+    rid,result=native_tool_receipt(loop,'registry','forecast',args)
+    assert rid and [row['yhat'] for row in result['forecast']]==pytest.approx([31,32,33]) and len(calls)==2
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    parent,=[claim for claim in claims if claim['basis_refs'][0]['result_path']==['forecast']]
+    catalog=build_reference_catalog([parent])
+    keys={row['path'][0]:key for key,row in catalog.items() if row['kind']=='quantity' and row['path'][-1]=='yhat'}
+    runtime.publication_prompt(loop)
+    assert keys[1] in loop._publication_runtime.quantity_refs and keys[0] not in loop._publication_runtime.quantity_refs and keys[2] not in loop._publication_runtime.quantity_refs
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
+    slot,=[slot for slot,row in expand_reference_tables(view).items() if row.get('claim_id')==parent['id'] and row.get('path')==[1,'yhat']]
+    text='Second future point: 32. The original prediction band remains uncalibrated; this is not an observed value.'
+    reviewer=_NativeProductModel(text,None,None,None,[],review_original=original,review_proposals=[declaration])
+    reviewer.review_texts={text};loop.auxiliary_llm_client=reviewer
+    content={'purpose':'interpretation','runs':[{'text':'Second future point: '},{'ref':slot,'decimals':0},
+        {'text':'. The original prediction band remains uncalibrated; this is not an observed value.'}]}
+    response=Response(tool_calls=[ToolCall('only_actual_future_member','submit_answer',{'products':[],'content':[content]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and text in body and len(calls)==2 and len(author.requests)==len(reviewer.audit_requests)==1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None and len(calls)==2

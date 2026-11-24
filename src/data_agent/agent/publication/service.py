@@ -44,13 +44,15 @@ def _assembly_origin(node):
 
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
-                 prior_context=None, retained_text=(), current_request_id=None, execution_texts=(), product_detail_paths=None):
+                 prior_context=None, retained_text=(), current_request_id=None, execution_texts=(), product_detail_paths=None,
+                 quantity_refs=None):
         from .contracts import HostSnapshot
         if not isinstance(snapshot, HostSnapshot):
             raise ContractError('snapshot_origin', '当前发布须消费域构造属主已核的快照。')
         self.retained_text = retained_text
         self.execution_texts = deepcopy(execution_texts)
         self.product_detail_paths = deepcopy(product_detail_paths)
+        self.quantity_refs = quantity_refs
         self.snapshot = snapshot
         if current_request_id is not None and (not isinstance(current_request_id,str) or not current_request_id):
             raise ContractError('request_origin','规范请求身份须为实际非空字符串。')
@@ -89,9 +91,10 @@ class PublicationService:
         available_products = {'claim': claims, 'artifact': artifacts, 'effect': effects}
         # Actual empirical context, independent of needs_analysis/input routing.
         numeric_context=quantity_binding_context(host,requirements=list(active.values()),
-            rule_context=self.rule_context, execution_texts=self.execution_texts)
+            rule_context=self.rule_context, execution_texts=self.execution_texts, quantity_refs=self.quantity_refs)
         frozen = strict_loads(literal_evidence, max_bytes=len(literal_evidence.encode('utf-8'))) if literal_evidence else {}
-        terminal_proofs = frozen.get('parts', {}) if frozen.get('rules') == self.rule_context else {}
+        terminal_proofs = (frozen.get('parts', {}) if frozen.get('rules') == self.rule_context
+            and frozen.get('quantities_sha256')==digest(encode(self.quantity_refs)) else {})
         text_proofs = {}
         inline_admissions = {}
 
@@ -614,6 +617,7 @@ class PublicationService:
                 if self.current_disclosure is not None:
                     request['current_disclosure'] = deepcopy(self.current_disclosure)
                 request['_result_context'] = numeric_context['_result_context']
+                request['_quantity_refs'] = self.quantity_refs
                 request['_request_id'] = self.current_request_id
                 request['_text_evidence'] = text_proofs
                 decisions, audit_status = self._evaluate_review(request)

@@ -162,6 +162,13 @@ def literal_source_available(claim):
     if (target.get('tool')=='synthesize_time_series'
             and any(proof.get('result_path',[])[:1]==['source_identities'] for proof in claim.get('basis_refs',()))):
         return False  # archived identity metadata is readable data, not a measurement source
+    for tool,member,metadata in [('forecast','forecast','forecast_method'),
+                               ('synthesize_time_series','aligned_data','synthesis_method')]:
+        if (target.get('tool')==tool and target.get(metadata,{}).get('status') in {'supported','partial'}
+                and any(proof.get('result_path')==[member] for proof in claim.get('basis_refs',()))):
+            # The original finite cells remain operands; completion gaps,
+            # unknown cells and method strength retain their separate owners.
+            return claim.get('value') is not None
     return claim.get('value') is not None and (not target.get('completion_gap') or (
         target.get('tool')=='run_python' and
         target['completion_gap'].get('status')=='evidence_insufficient' and

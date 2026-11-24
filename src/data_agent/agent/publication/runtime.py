@@ -262,6 +262,9 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         if row['kind']!='execution_text' or key in accepted_references
         or (row['origin']['product_kind'],row['origin']['product_ref']) not in source_products}
     reference_catalog.update(historical_catalog)
+    qualified_quantities=set(read.quantity_refs)
+    reference_catalog={key:row for key,row in reference_catalog.items()
+        if row['kind'] not in {'quantity','coordinate','window_record'} or key in qualified_quantities}
     operands = terminal_reference_catalog(reference_catalog)
     operand_slots = reference_slots(operands)
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
@@ -509,14 +512,14 @@ def _publication_service_for(loop, raw):
     read = loop._publication_runtime
     _owned_snapshots._verify_publication_state(loop,snapshot.as_dict(),read)
     if (cache is None or cache.snapshot.digest!=snapshot.digest or cache.product_detail_paths!=read.product_detail_paths
-            or cache.current_disclosure!=read.review_context.get('current_disclosure')):
+            or cache.current_disclosure!=read.review_context.get('current_disclosure') or cache.quantity_refs!=read.quantity_refs):
         # One audit budget belongs to this turn even if a late snapshot changed.
         used=getattr(loop,"_publication_audit_used",False)
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
             current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
             rule_context=getattr(loop,"_publication_rule_context",{}),
             prior_context=read.review_context, execution_texts=read.execution_texts,
-            product_detail_paths=read.product_detail_paths)
+            product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
         loop._publication_service=cache
     return cache
 
@@ -615,7 +618,8 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         retain_from=answer)
 
 
-def _independent_reviewed_text(answer, current, owners, rule_context, *, state, execution_texts=(), current_disclosure=None):
+def _independent_reviewed_text(answer, current, owners, rule_context, *, state, execution_texts=(), current_disclosure=None,
+                               quantity_refs=None):
     """Keep exact reviewed spans whose full original support remains available."""
     if answer.get('review_context', {}).get('rule_context', {}) != rule_context:
         return []
@@ -662,11 +666,11 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
         if (not requirements <= scope or not refs <= evidence | scope
                 or any(requirements & lost_owners.get(ref, set()) for ref in refs)):
             continue
-        if any(row['kind']=='execution_text' for row in part.get('host_bindings', ())):
+        if part.get('host_bindings'):
             from .answer_references import validate_host_bindings
             try:
                 validate_host_bindings({'claims':current['claims'], 'requirements':current['requirements'],
-                    'rule_context':rule_context, 'execution_texts':execution_texts},
+                    'rule_context':rule_context, 'execution_texts':execution_texts, '_quantity_refs':quantity_refs},
                     dict(part,text=part['rendered_text']))
             except ContractError:
                 continue
@@ -691,12 +695,12 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
     rule_context = getattr(loop, '_publication_rule_context', {}) if prepared or retain_from else {}
     retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners, rule_context,
         state=loop.context.analysis_state, execution_texts=read.execution_texts,
-        current_disclosure=read.review_context.get('current_disclosure')) if retain_from else []
+        current_disclosure=read.review_context.get('current_disclosure'), quantity_refs=read.quantity_refs) if retain_from else []
     service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
                                  prior_context=read.review_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
                                  retained_text=retained_text, execution_texts=read.execution_texts,
-                                 product_detail_paths=read.product_detail_paths)
+                                 product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
     composed = service.publish(draft)
     retained = composed.as_dict()
     actual = _published_product_refs(retained) if require_product or retain_from is not None else {}

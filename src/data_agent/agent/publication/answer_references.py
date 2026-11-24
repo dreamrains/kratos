@@ -194,10 +194,10 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
                 date_sources.setdefault(match.group(), set()).add(claim_id)
 
     for original_claim in sorted(claims, key=lambda c: c['id']):
+        if not _owned_numeric_literals.literal_source_available(original_claim):
+            continue
         claim = _public_claim(original_claim)
         target = claim.get('target', {})
-        if not _owned_numeric_literals.literal_source_available(claim):
-            continue
         dataset = claim.get('scope', {}).get('dataset')
         if isinstance(dataset, str) and dataset:
             labels.add(('identifier', dataset))
@@ -814,6 +814,10 @@ def part_reference_catalog(request, part):
     # dropping other label origins would change an already compiled proof.
     catalog = {key:row for key,row in catalog.items()
                if 'claim_id' not in row or row['claim_id'] in allowed}
+    if request.get('_quantity_refs') is not None:
+        qualified=set(request['_quantity_refs'])
+        catalog={key:row for key,row in catalog.items()
+            if row['kind'] not in {'quantity','coordinate','window_record'} or key in qualified}
     # The lean review omits basis_refs, but the host has retained their exact
     # claim-to-version mapping. Flattening it to a label set loses provenance
     # and changes an otherwise identical binding's proof. These are the same
