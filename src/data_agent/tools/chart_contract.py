@@ -36,6 +36,8 @@ def infer_chart_value_role(series: pd.Series) -> str:
         return "time"
     if isinstance(series.dtype,pd.CategoricalDtype):
         return 'category'
+    if pd.api.types.is_numeric_dtype(series):
+        return 'measure'
     numeric = pd.to_numeric(series, errors='coerce')
     if len(series) and numeric.notna().mean() >= 0.8:
         return 'measure'

@@ -180,7 +180,12 @@ def test_actual_chart_scale_and_open_title_are_reviewed_once(engine,monkeypatch,
     def review(request):
         view=review_view(request);observed.append(view)
         title=next(part for part in request['parts'] if part.get('purpose')=='chart_presentation')
-        assert title['chart_presentation']==presentation
+        actual=title['chart_presentation']
+        assert {key:value for key,value in actual.items() if key not in {'series','axes'}}=={
+            key:value for key,value in presentation.items() if key not in {'series','axes'}}
+        assert [str(value)[:10] for value in actual['series'][0]['x']]==['2021-03-01','2021-03-02','2021-03-03']
+        assert actual['series'][0]['y']==pytest.approx([1142.,571.,2284.] if mode=='raw' else [50.,25.,100.])
+        assert title['chart_artifact']['metadata_sha256']==artifact['target']['chart_binding']['metadata_sha256']
         return bind(request,document(request,[{'part_id':part['part_id'],
             'disposition':'gap' if part.get('purpose')=='chart_presentation' else 'accept',
             'reason':'标题首日100与实际尺度矛盾' if part.get('purpose')=='chart_presentation' else '保独立结果'}
@@ -480,3 +485,62 @@ def test_current_effect_contract_rejects_retired_object_kinds_after_real_effect(
     with pytest.raises(ContractError) as rejected:
         freeze_host_snapshot(**changed)
     assert rejected.value.code == 'effect_object'
+
+
+@pytest.mark.parametrize('unknown_note,accepted',[
+    ('Unknown is not zero.',True),('Unknown coefficients equal zero.',False)])
+def test_heatmap_review_receives_actual_coefficients_hover_counts_and_sealed_identity(engine,monkeypatch,unknown_note,accepted):
+    from plotly.graph_objects import Figure
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.live_review import review_view
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.request_context import current_request_root
+    from tests.support.audit_return import bind,document
+    loop,cfg=engine
+    def unavailable(*args,**kwargs):raise OSError('Optional PNG unavailable')
+    monkeypatch.setattr(Figure,'to_image',unavailable)
+    persist_original_data(loop,'observations',pd.DataFrame({'a':[1.,2.,3.],'b':[2.,4.,6.],'c':[5.,5.,5.]}))
+    native_operation_request(loop,'Plot the actual Pearson matrix; constant-column coefficients remain unknown, not zero.',
+        ['describe_dataset','create_chart'])
+    rid,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'observations'})
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt);evidence=claims[0]['id']
+    result=native_method_result(loop,'create_chart',{'chart_type':'heatmap','data':'observations','y_col':'a,b,c',
+        'title':'Observed Pearson coefficients','purpose':'evidence','evidence_ids':evidence,
+        'chart_text':{'unknown_not_zero_note':unknown_note,'pairwise_count_label':'Valid pairs'}})
+    assert not result.is_error and result.artifacts
+    snapshot=component_snapshot(loop)
+    artifact,=[row for row in snapshot.as_dict()['artifacts'] if row['target']['tool']=='create_chart']
+    original=encode(artifact)
+    binding=artifact['target']['chart_binding']
+    meta=cfg.sessions_resolved/loop.session_id/binding['metadata_ref'];raw=meta.read_bytes()
+    observed=[]
+    def review(request):
+        view=review_view(request);observed.append(view)
+        part,=[p for p in view['parts'].values() if p.get('purpose')=='chart_presentation']
+        trace,=part['chart_presentation']['series']
+        assert trace['x']==trace['y']==['a','b','c']
+        assert trace['z'][0][:2]==pytest.approx([1.,1.]) and trace['z'][1][:2]==pytest.approx([1.,1.])
+        assert [row[2] for row in trace['z']]==[None,None,None] and trace['z'][2]==[None,None,None]
+        assert trace['customdata']==[[3,3,3],[3,3,3],[3,3,3]]
+        assert 'Pearson=%{z}' in trace['hovertemplate'] and 'Valid pairs=%{customdata}' in trace['hovertemplate']
+        assert part['chart_presentation']['axes']['xaxis']['type']=='category'
+        assert part['chart_presentation']['axes']['yaxis']['type']=='category'
+        assert part['chart_presentation']['audits']['correlation_audit']['method']=='pearson'
+        assert part['chart_presentation']['chart_text']['unknown_not_zero_note']==unknown_note
+        assert part['chart_artifact']['metadata_ref']==binding['metadata_ref']
+        assert part['chart_artifact']['metadata_sha256']==binding['metadata_sha256']
+        assert unknown_note in ''.join(p['text'].replace('<br>','') for p in part['chart_presentation']['annotations'])
+        return bind(request,document(request,[{'part_id':p['part_id'],
+            'disposition':'gap' if p.get('purpose')=='chart_presentation' and not accepted else 'accept',
+            'reason':'Unknown coefficients remain unknown; fixed original chart-text oracle.'} for p in request['parts']]))
+    owner=current_request_root(loop.context.analysis_state,loop.messages)['id']
+    answer=compose_component(PublicationService(snapshot,auditor=review),
+        sections=[{'requirement_ids':[owner],'parts':[{'kind':'artifact','ref':artifact['id']},{'kind':'claim','ref':evidence}]}],
+        selected={('artifact',artifact['id']):[owner],('claim',evidence):[owner]}).as_dict()
+    assert len(observed)==1
+    assert any(t['kind']=='artifact' and t.get('ref')==artifact['id'] and t['disposition']=='accepted'
+               for t in answer['render_trace']) is accepted
+    assert any(t['kind']=='claim' and t.get('ref')==evidence and t['disposition']=='accepted' for t in answer['render_trace'])
+    assert meta.read_bytes()==raw and encode(artifact)==original

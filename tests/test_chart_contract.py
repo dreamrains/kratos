@@ -418,7 +418,11 @@ def test_observed_vs_fitted_title_rejects_single_series_at_publication(tmp_path,
     def review(request):
         observed.append(request)
         chart=next(part for part in request['parts'] if part.get('purpose')=='chart_presentation')
-        assert chart['chart_presentation']==presentation
+        actual=chart['chart_presentation']
+        assert {key:value for key,value in actual.items() if key not in {'series','axes'}}=={
+            key:value for key,value in presentation.items() if key not in {'series','axes'}}
+        assert actual['series'][0]['x']==[1,2] and actual['series'][0]['y']==[0.20,0.12]
+        assert chart['chart_artifact']['metadata_sha256']==artifact['target']['chart_binding']['metadata_sha256']
         return bind(request,document(request,[{'part_id':part['part_id'],
             'disposition':'gap' if part.get('purpose')=='chart_presentation' else 'accept',
             'reason':'缺少独立真实拟合系列' if part.get('purpose')=='chart_presentation' else '保独立结果'}

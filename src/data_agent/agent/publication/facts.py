@@ -267,6 +267,38 @@ def _chart_completion_binding(session_id, receipt, result, binding, *, producer_
                                   'scale_mode':metadata.get('scale_mode') or 'raw',
                                   'scale_series':deepcopy(metadata.get('scale_series',[]))}}}
 
+def chart_review_presentation(artifact):
+    """Supply actual plot operands from the sealed figure to the one review.
+
+    This projection is not written into an older AcceptedAnswer or chart. Its
+    stored product identity stays unchanged when extra review material is needed.
+    """
+    import math
+    from data_agent.tools.chart_contract import _plot_array_values
+    binding=artifact['target']['chart_binding']
+    metadata,_=read_chart_metadata(artifact['session_id'],binding['metadata_ref'],binding['metadata_sha256'])
+
+    def value(item):
+        if isinstance(item,dict):
+            if 'bdata' in item:return value(_plot_array_values(item))
+            return {key:value(part) for key,part in item.items()}
+        if isinstance(item,(list,tuple)):return [value(part) for part in item]
+        if type(item) is float and not math.isfinite(item):return None
+        return deepcopy(item)
+
+    presentation=deepcopy(binding['presentation'])
+    presentation['series']=[{key:value(trace[key]) for key in (
+        'type','name','mode','meta','text','texttemplate','textposition','hovertext','hovertemplate',
+        'x','y','z','values','labels','customdata','xaxis','yaxis','orientation',
+        'histfunc','histnorm','nbinsx','xbins') if key in trace}
+        for trace in metadata['figure']['data']]
+    presentation['axes']={key:{field:value(axis[field]) for field in
+        ('title','type','tickmode','tickvals','ticktext','range') if field in axis}
+        for key,axis in metadata['figure']['layout'].items()
+        if key.startswith(('xaxis','yaxis')) and isinstance(axis,dict)}
+    return presentation
+
+
 def _artifact_target(session_id, receipt, result, binding, *, producer_products=None):
     args = receipt.get('method_parameters', {})
     return {'dataset': args.get('name') or next(iter(binding['data_identities'])),
