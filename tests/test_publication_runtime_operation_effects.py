@@ -392,7 +392,8 @@ def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_ex
     req=answer["source_snapshot"]["requirements"][0]
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="transform_data")
     effect=next(e for e in answer["source_snapshot"]["effects"] if e["receipt_id"]==receipt["id"])
-    assert effect["details"]["resample_audit"]=={"source_rows":5,"effective_rows":4,"excluded_rows":1,"missing_date_rows":0,"invalid_date_rows":1}
+    assert effect["details"]["resample_audit"]=={"source_rows":5,"effective_rows":4,"excluded_rows":1,"missing_date_rows":0,"invalid_date_rows":1,
+        "method":{"date_column":"day","frequency":"D","aggregation":{"amount":"sum"}}}
     if delivery=="operation":assert published_refs(answer,'effect') and not req["claim_ids"] and "操作部分完成" in answer["body"]
     else:
         claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]

@@ -496,6 +496,19 @@ def _observed_date_caption(scope):
 
 def _scope_caption(claim, context, *, include_time=True):
     scope = claim["scope"]
+    audit = claim.get('target', {}).get('resample_audit')
+    if audit is not None:
+        # This exact method metadata travels with the formal product, including
+        # a table-only rewrite. Never reopen a workspace or dump raw scope args.
+        base=['target','resample_audit']
+        labels={'source_rows':'输入行数','effective_rows':'有效日期输入行数','excluded_rows':'排除输入行数',
+                'missing_date_rows':'日期缺失行数','invalid_date_rows':'无效日期行数'}
+        rows=[[label,audit[key]] for key,label in labels.items()]
+        rows += [['日期字段',audit['method']['date_column']],['实际频率',audit['method']['frequency']],
+                 ['输出桶／行数',claim['target']['resample_output_rows']]]
+        rows += [[column,method] for column,method in audit['method']['aggregation'].items()]
+        return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'\n\n'+
+            _table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
     details = [scope["dataset"]]
     for label in (scope["population"], scope["grain"]):
         if label and label not in {"当前回执读取范围", "原工具计算粒度"}:
@@ -722,7 +735,16 @@ def _effect_method_details(effect):
             labels={'source_rows':'输入行数','effective_rows':'有效日期输入行数','excluded_rows':'排除输入行数',
                     'missing_date_rows':'日期缺失行数','invalid_date_rows':'无效日期行数'}
             pieces.append(table(path,[[label,details['resample_audit'][key]] for key,label in labels.items()]))
+            method=details['resample_audit']['method']
+            pieces.append(table([*path,'method'],[['日期字段',method['date_column']],['实际频率',method['frequency']]]))
         else:withheld=True
+        path=['details','output_rows']
+        if allowed(path):pieces.append(table(path,[['输出桶／行数',details['output_rows']]]))
+        else:withheld=True
+        for column,method in details['resample_audit']['method']['aggregation'].items():
+            path=['details','resample_audit','method','aggregation',column]
+            if allowed(path):pieces.append(table(path,[[column,method]]))
+            else:withheld=True
     if withheld:pieces.append(_cell(_present(['details'],'部分方法详情未获本轮披露资格，原完整证据保留。','limitation')))
     return '\n\n'.join(pieces)
 

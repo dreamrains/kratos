@@ -556,7 +556,16 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             for claim in facts:
                 if claim["basis_refs"][0]["result_path"] in (["measurement_records"],["resample_audit"]):
                     claim["limitations"].append("空日期桶或全缺失 sum 为未知；真实观测零保留为零。")
+                    excluded=result['resample_audit']['excluded_rows']
+                    if excluded:
+                        claim['limitations'].append(f"{excluded} 条日期缺失或无法解析的记录已排除，原请求范围未完整覆盖。")
                     if "completion_gap" in details:claim["target"]["completion_gap"]=deepcopy(details["completion_gap"])
+                if claim['basis_refs'][0]['result_path'] in (['measurement_records'],['resample_audit'],['columns']):
+                    method=result['resample_audit']['method']
+                    claim['target']['output_scope']={'granularity':'aggregate',
+                        'fields':list(dict.fromkeys([method['date_column'],*method['aggregation']])), 'row_scope':None}
+                    claim['target']['resample_audit']=deepcopy(result['resample_audit'])
+                    claim['target']['resample_output_rows']=result['rows']
         facts.extend(_confirmed_aggregate_claims(receipt,binding,result,aggregate_inputs))
     if receipt["tool_name"]=="curve_fitting":
         args=receipt["method_parameters"]

@@ -349,6 +349,9 @@ def effect_detail_paths(output_scope, effects):
             from data_agent.tools.data_transform import _transform_parameters
             parameters = _transform_parameters(effect['arguments'])
             members.append((['details','resample_audit'],[parameters['date_col']]))
+            members.append((['details','output_rows'],[]))
+            members.extend((['details','resample_audit','method','aggregation',column],[column])
+                for column in details['resample_audit']['method']['aggregation'])
         allowed = []
         for path, fields in members:
             if output_scope is not None:

@@ -581,10 +581,14 @@ def historical_source_operation(context, receipt, raw):
 
 def _resample_effect_details(context,args,result):
     from data_agent.tools.data_transform import _transform_parameters
-    actual=context.workspace._publication_resample_audit(args["name"],_transform_parameters(args).get("date_col",""))
+    actual=context.workspace._publication_resample_audit(args["name"],_transform_parameters(args))
     if actual is None or result.get("resample_audit")!=actual or result.get("status")!=("partial" if actual["excluded_rows"] else "complete"):
         raise ContractError("native_resample_scope","重采样有效/排除范围与实际来源或完成状态不一致。")
-    extra={"details":{"resample_audit":deepcopy(actual)}}
+    child=context.workspace._publication_cleaning_state(result['dataset'])
+    if (child is None or type(result.get('rows')) is not int or result['rows']!=child['original_rows']
+            or result.get('columns')!=[row['column'] for row in child['columns']]):
+        raise ContractError('native_resample_scope','重采样输出桶数或字段与实际新对象不一致。')
+    extra={"details":{"resample_audit":deepcopy(actual),'output_rows':child['original_rows']}}
     if actual["excluded_rows"]:
         extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；部分日期记录缺失或无法解析，已从重采样排除；原请求范围未完整覆盖。"}
     return extra

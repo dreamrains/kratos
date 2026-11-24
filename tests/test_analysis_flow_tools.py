@@ -313,6 +313,7 @@ def test_aggregate_output_rows_do_not_become_statistical_sample_size(engine,rout
             'population':'all_source_rows','source_rows':12}]
     elif operation=='resample':
         assert original['resample_audit']=={'source_rows':12,'effective_rows':12,'excluded_rows':0,
-            'missing_date_rows':0,'invalid_date_rows':0}
+            'missing_date_rows':0,'invalid_date_rows':0,
+            'method':{'date_column':'day','frequency':'ME','aggregation':{'amount':'sum'}}}
     assert saved['computed_statistics_sources'][0]['receipt_id']==receipt['id']
     assert not loop.context.analysis_state.accepted_answers

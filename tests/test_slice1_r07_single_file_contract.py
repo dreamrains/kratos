@@ -104,7 +104,8 @@ def _daily_execution(loop):
         "date_col":"支付时间", "freq":"D", "resample_agg":{"售价":["size","sum"]},
         "save_as":"d03_daily_unfilled"})
     assert aggregate["resample_audit"] == {"source_rows":71,"effective_rows":71,"excluded_rows":0,
-        "missing_date_rows":0,"invalid_date_rows":0}
+        "missing_date_rows":0,"invalid_date_rows":0,
+        "method":{"date_column":"支付时间","frequency":"D","aggregation":{"售价":["size","sum"]}}}
     assert aggregate["rows"] == 30
     cleaned = perform("clean_data", {"name":"d03_daily_unfilled", "columns":"售价_sum",
         "missing_strategy":"fill_constant", "fill_value":"0", "outlier_strategy":"mark", "deduplicate":False})

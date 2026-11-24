@@ -21,8 +21,10 @@ def _sum_preserving_missing(series):
     return series.sum(min_count=1)
 
 
-def _resample_input(frame, date_col):
+def _resample_input(frame, parameters):
     """The original date coercion, with actual exclusion counts."""
+    from copy import deepcopy
+    date_col=parameters.get('date_col','')
     ts_frame=frame.copy()
     missing=int(ts_frame[date_col].isna().sum())
     if not pd.api.types.is_datetime64_any_dtype(ts_frame[date_col]):
@@ -30,7 +32,12 @@ def _resample_input(frame, date_col):
     excluded=int(ts_frame[date_col].isna().sum())
     audit={"source_rows":len(frame),"effective_rows":len(frame)-excluded,"excluded_rows":excluded,
         "missing_date_rows":missing,"invalid_date_rows":excluded-missing}
-    return ts_frame.dropna(subset=[date_col]).set_index(date_col),audit
+    selected=ts_frame.dropna(subset=[date_col]).set_index(date_col)
+    frequency=parameters.get('freq','W')
+    frequency={'M':'ME','Y':'YE','Q':'QE'}.get(frequency,frequency)
+    aggregation=deepcopy(parameters.get('agg') or {col:'sum' for col in selected.select_dtypes(include='number').columns})
+    audit['method']={'date_column':date_col,'frequency':frequency,'aggregation':aggregation}
+    return selected,audit
 
 
 def _transform_parameters(arguments):
@@ -493,26 +500,15 @@ def transform_data(
 
         elif operation == "resample":
             date_col = p.get("date_col", "")
-            freq = p.get("freq", "W")
-            agg_spec = p.get("agg", {})
 
             if not date_col:
                 raise ContractError('invalid_parameter','resample 需要 date_col 参数',fault_scope='call',recoverability='correct_proposal')
             if date_col not in df.columns:
                 raise ContractError('invalid_parameter',f"列 '{date_col}' 不存在",fault_scope='call',recoverability='correct_proposal')
 
-            ts_df,resample_audit = _resample_input(df,date_col)
-
-            # pandas >=2.2 deprecates 'M'/'Y' in favor of 'ME'/'YE'
-            _freq_map = {"M": "ME", "Y": "YE", "Q": "QE"}
-            freq = _freq_map.get(freq, freq)
-
-
-            if not agg_spec:
-                # 默认对所有数值列求和
-                agg_spec = {}
-                for col in ts_df.select_dtypes(include="number").columns:
-                    agg_spec[col] = "sum"
+            ts_df,resample_audit = _resample_input(df,p)
+            freq=resample_audit['method']['frequency']
+            agg_spec=resample_audit['method']['aggregation']
 
             agg_spec={col:([_sum_preserving_missing if f=="sum" else f for f in funcs]
                 if isinstance(funcs,list) else _sum_preserving_missing if funcs=="sum" else funcs)

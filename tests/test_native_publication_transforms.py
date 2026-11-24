@@ -451,7 +451,8 @@ def test_transform_resample_empty_missing_zero_and_bad_dates_are_distinct(engine
     if wire=="multiple":args["params"]='{"agg":{"amount":["sum","count","size"]}}'
     result=json.loads(native_method_call(loop, 'transform_data', **args));metric="amount_sum" if wire=="multiple" else "amount"
     assert [r[metric] for r in result["measurement_records"]]==[1.,None,None,0.]
-    assert result["resample_audit"]=={"source_rows":6,"effective_rows":4,"excluded_rows":2,"missing_date_rows":1,"invalid_date_rows":1}
+    assert result["resample_audit"]=={"source_rows":6,"effective_rows":4,"excluded_rows":2,"missing_date_rows":1,"invalid_date_rows":1,
+        "method":{"date_column":"day","frequency":"D","aggregation":{"amount":["sum","count","size"] if wire=="multiple" else "sum"}}}
     assert result["status"]=="partial" and result["rows"]==4
     if wire=="multiple":
         assert [r["amount_count"] for r in result["measurement_records"]]==[1,0,0,1]
@@ -513,7 +514,8 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
         child_identity=child,metadata_current=metadata_current)
     assert metadata_current
     effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
-    assert effect['details']['resample_audit']=={'source_rows':3,'effective_rows':2,'excluded_rows':1,'missing_date_rows':0,'invalid_date_rows':1}
+    assert effect['details']['resample_audit']=={'source_rows':3,'effective_rows':2,'excluded_rows':1,'missing_date_rows':0,'invalid_date_rows':1,
+        'method':{'date_column':'day','frequency':'D','aggregation':{'amount':'sum'}}}
     assert effect['completion_gap']['status']=='evidence_insufficient'
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     table=next(c for c in claims if c['basis_refs'][0]['result_path']==['measurement_records'])
@@ -619,7 +621,7 @@ def test_resample_metadata_and_derived_reads_require_the_actual_business_scope(e
     assert any(e['receipt_id']==rid for e in effects)
 
 
-@pytest.mark.parametrize("fault",["count","status"])
+@pytest.mark.parametrize("fault",["count","status","frequency","aggregation","output_rows"])
 def test_transform_resample_tampered_scope_is_rejected_for_facts_and_effects(engine,monkeypatch,fault):
     from copy import deepcopy
     from data_agent.agent.publication import native
@@ -629,6 +631,9 @@ def test_transform_resample_tampered_scope_is_rejected_for_facts_and_effects(eng
     def changed(**kw):
         context,receipt,result,binding=original(**kw);result=deepcopy(result)
         if fault=="count":result["resample_audit"]["excluded_rows"]+=1
+        elif fault=='frequency':result['resample_audit']['method']['frequency']='D'
+        elif fault=='aggregation':result['resample_audit']['method']['aggregation']['amount']='mean'
+        elif fault=='output_rows':result['rows']+=1
         else:result["status"]="partial"
         return context,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
@@ -645,7 +650,8 @@ def test_transform_all_public_aggregations_have_independent_actual_values(engine
     assert result["measurement_records"][0]["amount_"+method]==pytest.approx(expected)
 
 
-@pytest.mark.parametrize("freq,days,values",[("D",["2026-10-01","2026-10-02"],[1.,3.]),("W",["2026-10-04"],[4.]),("ME",["2026-10-31"],[4.]),("QE",["2026-12-31"],[4.]),("YE",["2026-12-31"],[4.])])
+@pytest.mark.parametrize("freq,days,values",[("D",["2026-10-01","2026-10-02"],[1.,3.]),("W",["2026-10-04"],[4.]),("ME",["2026-10-31"],[4.]),("QE",["2026-12-31"],[4.]),("YE",["2026-12-31"],[4.]),
+    (None,["2026-10-04"],[4.]),("M",["2026-10-31"],[4.]),("Q",["2026-12-31"],[4.]),("Y",["2026-12-31"],[4.])])
 def test_transform_all_public_resample_frequencies_preserve_sum_and_bucket_identity(engine,freq,days,values):
     from data_agent.tools.data_transform import transform_data
     loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"day":["2026-10-01","2026-10-02"],"amount":[1.,3.]}))
@@ -653,6 +659,9 @@ def test_transform_all_public_resample_frequencies_preserve_sum_and_bucket_ident
     assert [r["day"][:10] for r in result["measurement_records"]]==days
     assert [r["amount"] for r in result["measurement_records"]]==values
     assert result["resample_audit"]["excluded_rows"]==0 and result["status"]=="complete"
+    assert result['resample_audit']['method']=={'date_column':'day','frequency':{None:'W','M':'ME','Q':'QE','Y':'YE'}.get(freq,freq),
+        'aggregation':{'amount':'sum'}}
+    assert result['rows']==len(days)
 
 
 class _PartialResampleViewReview:
@@ -686,7 +695,8 @@ class _PartialResampleViewReview:
         if self.current==self.original:
             audit,=[c for c in request['claims'] if c['dataset']=='orders' and c['label']=='transform_data：resample_audit']
             assert audit['value']=={'source_rows':3,'effective_rows':2,'excluded_rows':1,
-                                  'invalid_date_rows':1,'missing_date_rows':0}
+                                  'invalid_date_rows':1,'missing_date_rows':0,
+                                  'method':{'date_column':'day','frequency':'D','aggregation':{'amount':'sum'}}}
         decisions = []
         for slot,part in request['parts'].items():
             if part['kind'] == 'style':
@@ -789,7 +799,8 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         assert receipt['request_requirement_id'] == root['id'] == state.active_business_requirement_id
         assert receipt['operation_binding']['source_data_identities'] == {'orders': loop.context.workspace._publication_data_identity('orders')}
         assert result['resample_audit'] == {'source_rows': 3, 'effective_rows': 2, 'excluded_rows': 1,
-                                           'missing_date_rows': 0, 'invalid_date_rows': 1}
+                                           'missing_date_rows': 0, 'invalid_date_rows': 1,
+                                           'method':{'date_column':'day','frequency':'D','aggregation':{'amount':'sum'}}}
         assert [row['amount'] for row in result['measurement_records']] == [1., None, None]
         native_claims = resolve_native_products(session_id=loop.session_id, receipt_id=receipt_id)[0]
         table = next(c for c in native_claims if c['basis_refs'][0]['result_path'] == ['measurement_records'])
@@ -956,3 +967,41 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
                           failed=stages[len(completed)] if len(completed) < len(stages) else 'evidence-finalization',
                           blocked=stages[len(completed)+1:], error_type=type(error).__name__, error=str(error))
         raise
+
+
+@pytest.mark.parametrize('supplied,applied,bucket',[(None,'W','2026-10-04'),('M','ME','2026-10-31'),
+    ('Q','QE','2026-12-31'),('Y','YE','2026-12-31')])
+def test_resample_real_default_and_alias_method_matches_original_effect_and_visible_counts(engine,supplied,applied,bucket):
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.publication.native import resolve_native_products
+    from tests.support.rendered_text import has_record
+    loop,_=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'day':['2026-10-01','2026-10-02'],
+        'amount':[1.,3.],'count':[5,7],'label':['a','b']}))
+    args={'name':'orders','operation':'resample','date_col':'day'}
+    if supplied is not None:args['freq']=supplied
+    _s1_register(loop,'按原默认或给定频率保存真实重采样表，交付实际方法与输入及输出数量。',
+        [_operation_spec('transform_data',args,['orders'])])
+    rid,result=execute(loop,'transform_data',args)
+    expected={'date_column':'day','frequency':applied,'aggregation':{'amount':'sum','count':'sum'}}
+    assert result['resample_audit']=={'source_rows':2,'effective_rows':2,'excluded_rows':0,
+        'missing_date_rows':0,'invalid_date_rows':0,'method':expected}
+    assert result['rows']==1 and result['measurement_records']==[{'day':bucket+'T00:00:00.000','amount':4.,'count':12}]
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    assert effect['details']['output_rows']==1 and effect['details']['resample_audit']['method']==expected
+    products=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    audit,=[claim for claim in products if claim['basis_refs'][0]['result_path']==['resample_audit']]
+    assert audit['target']['output_scope']=={'granularity':'aggregate','fields':['day','amount','count'],'row_scope':None}
+    table,=[claim for claim in products if claim['basis_refs'][0]['result_path']==['measurement_records']]
+    assert table['target']['resample_audit']==result['resample_audit'] and table['target']['resample_output_rows']==1
+    snap=component_snapshot(loop);req=snap.as_dict()['requirements'][0]
+    body,error=component_candidate(loop,snapshot=snap,sections=[{'requirement_ids':[req['id']],
+        'parts':[{'kind':'effect','ref':effect['id']}]}])
+    assert error is None
+    from data_agent.agent.publication.renderer import Renderer
+    standalone=Renderer();standalone.bind_products([table])
+    standalone.add_claim(table,context=[table],part_id='original_table',ref=table['id'],requirement_ids=[req['id']])
+    for label,value in [('输入行数',2),('有效日期输入行数',2),('排除输入行数',0),('输出桶／行数',1),('实际频率',applied),
+        ('amount','sum'),('count','sum')]:
+        assert has_record(body,{'项目':label,'实际值':value})
+        assert has_record(standalone.body,{'项目':label,'实际值':value})

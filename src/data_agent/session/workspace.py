@@ -1049,10 +1049,11 @@ def _create_workspace_registry(
                 audits[column]={"observation":observation,"constant_sample":bool(len(values) and np.all(values==values[0])),"quantiles":_distribution_quantiles(values)}
             return audits
         if operation == "publication_resample_audit":
-            name,date_col=args;frame=storage.get(name)
+            name,parameters=args;frame=storage.get(name)
+            date_col=parameters.get('date_col','')
             if frame is None or date_col not in frame.columns:return None
             from data_agent.tools.data_transform import _resample_input
-            return _resample_input(frame,date_col)[1]
+            return _resample_input(frame,parameters)[1]
         if operation == "publication_cleaning_state":
             name, columns, deduplicate = args
             frame = storage.get(name)
@@ -1418,9 +1419,9 @@ class WorkspaceProxy:
         """Host-only finite observation counts; no frame or cell values."""
         return self.__operate("publication_distribution_audit", name, columns)
 
-    def _publication_resample_audit(self, name, date_col):
-        """Host-only date exclusion counts; no frame or cell values."""
-        return self.__operate("publication_resample_audit", name, date_col)
+    def _publication_resample_audit(self, name, parameters):
+        """Host-only date exclusions and applied method; no frame/cell values."""
+        return self.__operate("publication_resample_audit", name, parameters)
 
     def _publication_cleaning_state(self, name, columns=(), deduplicate=False):
         """Host-only operation counts; never returns a frame or cell values."""
