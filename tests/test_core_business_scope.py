@@ -2268,7 +2268,7 @@ def test_selected_filter_effect_does_not_publish_private_predicate_arguments(eng
     assert resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)==effect
 
 
-@pytest.mark.parametrize('case',['accept_default','reject_default','replacement','unavailable','field_limited'])
+@pytest.mark.parametrize('case',['accept_default','reject_default','replacement','unavailable','field_limited','metadata_only'])
 def test_cleaning_default_open_reason_shares_original_review_without_losing_real_counts(engine,case):
     import json
     import pandas as pd
@@ -2300,7 +2300,7 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
     permission=scope(operations=('transformation',))
     permission['output_limits']=[{'source_ref':'orders','fields':['amount'] if case=='field_limited' else ['segment','amount'],
-        'row_scope':None,'granularities':['metadata','aggregate']}]
+        'row_scope':None,'granularities':['metadata'] if case=='metadata_only' else ['metadata','aggregate']}]
     author=authorize_existing_request(loop,permitted=['clean_data'],business_scope=permission,
         proposed=[ToolCall('original_fill','clean_data',args)])
     rid,result=native_tool_receipt(loop,'registry','clean_data',args)
@@ -2326,7 +2326,7 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
                 assert len(rows)==1 and rows[0][1]['text']==(replacement if case=='replacement' else reason)
                 assert rows[0][1]['presentation_position']['owner']=={'kind':'effect','ref':effect['id']}
             response=super().review_live(request)
-            if case=='reject_default':
+            if case in {'reject_default','metadata_only'}:
                 returned=json.loads(response.text)
                 returned['decisions'][rows[0][0]]={'disposition':'gap','reason':'The original request keeps the supplied literal private.'}
                 response=Response(text=encode(returned))

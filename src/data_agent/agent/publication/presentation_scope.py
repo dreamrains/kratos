@@ -360,8 +360,8 @@ def effect_detail_paths(output_scope, effects):
                 parents = effect['before'].get('source_data_identities', {})
                 view = dict(effect, data_identities=deepcopy(parents), target={
                     'tool':effect['action'], 'dataset':next(iter(parents)) if len(parents)==1 else None,
-                    'output_scope':{'fields':fields,'granularity':'aggregate','row_scope':None}})
-                row = {'id':effect['id'],'kind':'measurement','claim_ids':[],'artifact_ids':[],
+                    'output_scope':{'fields':fields,'granularity':'metadata','row_scope':None}})
+                row = {'id':effect['id'],'kind':'operation','claim_ids':[],'artifact_ids':[],
                        'effect_ids':[effect['id']],'data_identities':parents,'metrics':fields,'parameters':{}}
                 if disclosure_exclusions(*output_scope,[row],[],[],[view]):
                     continue
