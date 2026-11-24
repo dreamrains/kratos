@@ -630,6 +630,10 @@ def register_artifact(session_id: str, path: str, artifact_type: str, descriptio
         return _register_artifact_locked(session_id, path, artifact_type, description, chart_files=chart_files)
 
 
+def _artifact_identity(path,sha256):
+    return 'artifact_'+hashlib.sha256((path+sha256).encode()).hexdigest()[:24]
+
+
 def _register_artifact_locked(session_id: str, path: str, artifact_type: str, description: str,
                               *, _return_registered_entry: bool = False, chart_files: tuple[str, ...] = ()) -> str | dict | None:
     sdir = _session_dir(session_id)
@@ -647,7 +651,7 @@ def _register_artifact_locked(session_id: str, path: str, artifact_type: str, de
     full=full.resolve()
     identity="sha256:"+hashlib.sha256(full.read_bytes()).hexdigest() if full.is_file() and full.is_relative_to(sdir.resolve()) else ""
     entry = {
-        "id":"artifact_"+hashlib.sha256((path+identity).encode()).hexdigest()[:24],
+        "id":_artifact_identity(path,identity),
         "sha256":identity,
         "path": path,
         "type": artifact_type,
@@ -688,41 +692,43 @@ def list_artifacts(session_id: str) -> list[dict]:
     return json.loads(manifest_path.read_text(encoding="utf-8"))
 
 
-def delete_artifact(session_id: str, artifact_index: int) -> bool:
-    """删除会话中指定索引的输出物（从 manifest 移除并删除物理文件）。"""
-    import shutil as _shutil
-
-    sdir = _session_dir(session_id)
-    manifest_path = sdir / "artifacts.json"
-    if not manifest_path.exists():
-        return False
-
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if artifact_index < 0 or artifact_index >= len(manifest):
-        return False
-
-    entry = manifest.pop(artifact_index)
-
-    # 尝试删除物理文件
-    artifact_path = entry.get("path", "")
-    if artifact_path:
-        # 解析相对路径：sessions/<sid>/reports/xxx.html
-        parts = Path(artifact_path).parts
-        if len(parts) >= 2 and parts[0] == "sessions":
-            physical = _sessions_dir().joinpath(*parts[1:])
-        else:
-            physical = Path(artifact_path)
-        if not physical.is_absolute():
-            physical = sdir / physical
-        if physical.exists():
-            try:
-                physical.unlink()
-            except OSError:
-                pass
-
-    manifest_path.write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
+def delete_artifact(session_id: str, artifact_id: str) -> bool:
+    """Delete the exact registered identity, independent of public list order."""
+    from data_agent.session.artifact_paths import resolve_reference
+    from data_agent.utils.atomic_files import rollback_atomic_writes,unlink_with_rollback,write_text_atomic
+    if not isinstance(artifact_id,str) or not artifact_id:return False
+    sdir=_session_dir(session_id).resolve()
+    manifest_path=sdir/'artifacts.json'
+    with _artifact_manifest_lock:
+        if not manifest_path.exists():return False
+        manifest=json.loads(manifest_path.read_text(encoding='utf-8'))
+        matches=[index for index,entry in enumerate(manifest) if entry.get('id')==artifact_id]
+        if len(matches)!=1:return False
+        index=matches[0];entry=manifest[index]
+        if entry['id']!=_artifact_identity(entry['path'],entry['sha256']):
+            raise ValueError('Artifact registration identity changed')
+        cfg=get_config()
+        physical=resolve_reference(entry['path'],project=cfg.project_resolved,
+            sessions=cfg.sessions_resolved,session_id=session_id)
+        if not physical.is_relative_to(sdir) or not physical.is_file():
+            raise ValueError('Artifact identity is unavailable')
+        reference=entry['path'].replace('\\','/')
+        canonical=(f'sessions/{session_id}/'+physical.relative_to(sdir).as_posix()
+                   if reference.startswith(f'sessions/{session_id}/') else
+                   str(physical).replace('\\','/') if Path(reference).is_absolute() else physical.relative_to(sdir).as_posix())
+        if reference!=canonical:
+            raise ValueError('Artifact path identity changed')
+        files={physical:entry['sha256']}
+        for suffix,sha in entry.get('chart_files',{}).items():
+            if entry.get('type')!='chart' or physical.suffix!='.html' or suffix not in {'.json','.png'}:
+                raise ValueError('Chart file identity is invalid')
+            files[physical.with_suffix(suffix)]=sha
+        if any(path.resolve()!=path or not path.is_file() or 'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()!=sha
+               for path,sha in files.items()):
+            raise ValueError('Artifact identity changed')
+        with rollback_atomic_writes():
+            for path in files:unlink_with_rollback(path)
+            write_text_atomic(manifest_path,json.dumps(manifest[:index]+manifest[index+1:],ensure_ascii=False,indent=2))
     return True
 
 

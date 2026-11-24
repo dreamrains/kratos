@@ -233,6 +233,7 @@ def test_generated_chart_family_pins_metadata_and_png_for_cold_readers(engine,mo
         'scatter_mode':'lines+markers','title':'Actual profit',
         'chart_text':{'exploratory_note':'Exploratory; not verified.'}})
     assert not result.is_error and result.artifacts
+    loop._auto_save()  # Cold public readers require the actual receipt to be durable.
     root=cfg.sessions_resolved/loop.session_id
     meta_path=root/result.data['chart_metadata_ref']
     meta=json.loads(meta_path.read_text(encoding='utf-8'))
@@ -544,3 +545,49 @@ def test_heatmap_review_receives_actual_coefficients_hover_counts_and_sealed_ide
                for t in answer['render_trace']) is accepted
     assert any(t['kind']=='claim' and t.get('ref')==evidence and t['disposition']=='accepted' for t in answer['render_trace'])
     assert meta.read_bytes()==raw and encode(artifact)==original
+
+
+@pytest.mark.parametrize('fault',['content_drift','manifest_alias','duplicate_id','outside_session','manifest_write'])
+def test_artifact_id_delete_preserves_other_files_and_rolls_back_partial_writes(context,monkeypatch,fault):
+    import hashlib
+    from data_agent.config import get_config
+    from data_agent.session.history import session_charts_dir,register_artifact,list_artifacts,delete_artifact
+    from tests.test_publication_runtime_chart_artifact_writes import _S3_WRITE_PNG
+    cfg=get_config();root=cfg.sessions_resolved/context.session_id
+    chart=session_charts_dir(context.session_id)/'owned.html'
+    chart.write_bytes(b'<html>Original registered output</html>')
+    chart.with_suffix('.json').write_bytes(b'{"original":"owned metadata"}')
+    chart.with_suffix('.png').write_bytes(_S3_WRITE_PNG)
+    register_artifact(context.session_id,'sessions/'+context.session_id+'/charts/owned.html','chart','Owned',
+                      chart_files=('.json','.png'))
+    entry,=list_artifacts(context.session_id)
+    manifest=root/'artifacts.json'
+    victim=root/'reports'/'different.html';victim.parent.mkdir(exist_ok=True)
+    victim.write_bytes(chart.read_bytes())
+    foreign=cfg.sessions_resolved/'other_artifact_owner'/'reports'/'original.html'
+    foreign.parent.mkdir(parents=True,exist_ok=True);foreign.write_bytes(chart.read_bytes())
+    target=entry['id']
+    if fault=='content_drift':chart.write_bytes(b'New bytes are not the requested original identity')
+    elif fault=='manifest_alias':
+        entry['path']='sessions/'+context.session_id+'/reports/different.html'
+        manifest.write_text(json.dumps([entry]),encoding='utf-8')
+    elif fault=='duplicate_id':manifest.write_text(json.dumps([entry,entry]),encoding='utf-8')
+    elif fault=='outside_session':
+        entry['path']='sessions/other_artifact_owner/reports/original.html'
+        # Independent registered identity formula; reach the actual owner-path
+        # boundary rather than failing only because an ID was left stale.
+        entry['id']='artifact_'+hashlib.sha256((entry['path']+entry['sha256']).encode()).hexdigest()[:24]
+        target=entry['id'];manifest.write_text(json.dumps([entry]),encoding='utf-8')
+    else:
+        from data_agent.utils import atomic_files
+        original_write=atomic_files.write_text_atomic
+        def fail_manifest(path,*args,**kwargs):
+            if path==manifest:raise OSError('Controlled manifest commit failure')
+            return original_write(path,*args,**kwargs)
+        monkeypatch.setattr(atomic_files,'write_text_atomic',fail_manifest)
+    files=[manifest,chart,chart.with_suffix('.json'),chart.with_suffix('.png'),victim,foreign]
+    original={path:path.read_bytes() for path in files}
+    if fault=='duplicate_id':assert delete_artifact(context.session_id,target) is False
+    else:
+        with pytest.raises((ValueError,OSError)):delete_artifact(context.session_id,target)
+    assert all(path.is_file() and path.read_bytes()==raw for path,raw in original.items())

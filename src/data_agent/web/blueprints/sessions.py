@@ -10,7 +10,6 @@ from flask import Blueprint, Response, current_app, jsonify, request, send_file
 from data_agent.session.history import (
     CanonicalHistoryConflict,
     delete_artifact,
-    list_artifacts,
     list_sessions,
     load_session,
     load_canonical_history,
@@ -283,13 +282,18 @@ def reset_session_analysis_state(session_id: str):
 @sessions_bp.get("/sessions/<session_id>/artifacts-list")
 def session_artifacts(session_id: str):
     """List artifacts for a specific session."""
-    return jsonify(list_artifacts(session_id))
+    from data_agent.session.public_messages import public_artifacts
+    loop=current_app.config['agent_manager'].get(session_id)
+    return jsonify(public_artifacts(session_id,context=loop.context if loop else None))
 
 
-@sessions_bp.delete("/sessions/<session_id>/artifacts/<int:artifact_index>")
-def remove_artifact(session_id: str, artifact_index: int):
-    """Delete an artifact by its index in the session's manifest."""
-    ok = delete_artifact(session_id, artifact_index)
+@sessions_bp.delete("/sessions/<session_id>/artifacts/<artifact_id>")
+def remove_artifact(session_id: str, artifact_id: str):
+    """Delete the selected stable identity, never a filtered list position."""
+    try:
+        ok = delete_artifact(session_id, artifact_id)
+    except (ValueError,OSError,KeyError,TypeError):
+        return jsonify({'error':'Artifact identity is unavailable or changed'}),409
     if not ok:
         return jsonify({"error": "Artifact not found"}), 404
     return jsonify({"deleted": True})

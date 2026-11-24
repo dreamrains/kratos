@@ -1435,11 +1435,12 @@ def get_chart_entries(session_id: str) -> list[dict]:
     - html: 可嵌入的 HTML 片段
     """
     import re
-    from data_agent.session.history import session_charts_dir, list_artifacts
+    from data_agent.session.history import session_charts_dir
+    from data_agent.session.public_messages import public_artifacts
     from data_agent.agent.publication.facts import artifact_identity_matches
 
     charts_dir = session_charts_dir(session_id)
-    manifest = list_artifacts(session_id)
+    manifest = public_artifacts(session_id)
     entries = []
     for f in sorted(charts_dir.glob("*.html")):
         reference = f'sessions/{session_id}/charts/{f.name}'

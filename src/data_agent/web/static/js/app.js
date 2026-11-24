@@ -761,11 +761,14 @@ function chatApp() {
             }
         },
 
-        async deleteArtifactFromModal(index) {
+        async deleteArtifactFromModal(artifact) {
+            if (!artifact.id) return;
             if (!confirm('确认删除此产出物？')) return;
             try {
-                await fetch(`/api/sessions/${this.artifactsModal.sessionId}/artifacts/${index}`, { method: 'DELETE' });
-                this.artifactsModal.items.splice(index, 1);
+                const res = await fetch(`/api/sessions/${this.artifactsModal.sessionId}/artifacts/${encodeURIComponent(artifact.id)}`, { method: 'DELETE' });
+                if (!res.ok) throw new Error((await res.json()).error || 'Artifact could not be deleted');
+                this.artifactsModal.items = this.artifactsModal.items.filter(item => item.id !== artifact.id);
+                await this.loadSessionArtifacts(this.artifactsModal.sessionId);
             } catch (e) {
                 alert('Delete failed: ' + e.message);
             }

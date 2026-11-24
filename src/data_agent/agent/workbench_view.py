@@ -346,6 +346,8 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
         host = read.snapshot.as_dict()
         refs = {ref for (kind, ref), owners in read.default_owners.items()
                 if kind in ('claim', 'artifact') and current_request['id'] in owners}
+        refs.difference_update(ref for req in host['requirements'] if req['id']==current_request['id']
+                               for ref in req.get('disclosure_excluded_refs',()))
         direct = {p['id']: p for p in host['claims'] + host['artifacts'] if p['id'] in refs}
         if direct:
             from data_agent.agent.publication.source_scope import retained_use_claims

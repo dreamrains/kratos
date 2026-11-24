@@ -71,9 +71,6 @@ def _load_receipt_result_originals(*, session_id, receipt_id, operation=False, c
         raise ContractError("result_receipt", "必须定位唯一成功工具回执。")
     receipt = matches[0]
     dispatch=load_execution_binding(context,receipt)
-    detail = receipt.get("detail_ref")
-    if not isinstance(detail,dict) or not detail.get("path") or not detail.get("sha256"):
-        raise ContractError("result_detail", "回执缺少精确结果文件及内容摘要。")
     # The caller requests an operation original, not data authority. Its exact
     # pre-dispatch binding proves this receipt's operation/session; the effect
     # owner validates the closed operation contract after the bytes are read.
@@ -92,6 +89,15 @@ def _load_receipt_result_originals(*, session_id, receipt_id, operation=False, c
     declared = receipt.get("dataset_refs")
     if not isinstance(declared,list) or not declared and not nondata or not set(declared).issubset(identities):
         raise ContractError("result_read_scope", "结果未绑定完整数据读取范围。")
+    path,raw=_read_receipt_detail(session_id,receipt)
+    return context, receipt, path, raw, dispatch
+
+
+def _read_receipt_detail(session_id,receipt):
+    """Read original result bytes; this alone provides no data/fact authority."""
+    detail=receipt.get('detail_ref')
+    if not isinstance(detail,dict) or not detail.get('path') or not detail.get('sha256'):
+        raise ContractError('result_detail','回执缺少精确结果文件及内容摘要。')
     own = (get_config().sessions_resolved / session_id).resolve()
     path = (own / detail["path"]).resolve()
     if (path.parent != own / "tool_outputs" or not detail["path"].startswith("tool_outputs/")
@@ -101,7 +107,18 @@ def _load_receipt_result_originals(*, session_id, receipt_id, operation=False, c
     byte_digest = "sha256:" + hashlib.sha256(raw).hexdigest()
     if byte_digest != detail["sha256"]:
         raise ContractError("result_file_digest", "结果文件内容与回执摘要不一致。")
-    return context, receipt, path, raw, dispatch
+    return path,raw
+
+
+def receipt_artifact_path(context,receipt):
+    """Locate an original output file without reclassifying it as a fact."""
+    import json
+    load_execution_binding(context,receipt)
+    _,raw=_read_receipt_detail(context.session_id,receipt)
+    payload=json.loads(raw)
+    if structured_result_digest(payload)!=receipt.get('structured_result_sha256'):
+        raise ContractError('result_file_digest','产物索引与原结果内容摘要不一致。')
+    return payload.get('artifact_path') if isinstance(payload,dict) else None
 
 
 def load_receipt_result(*, session_id, receipt_id, operation=False):

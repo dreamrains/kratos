@@ -1237,7 +1237,7 @@ def _create_execution_authorization_owner():
             loop.context.workspace._publication_source_identities())
         return deepcopy(record['business_scope']),grants
 
-    def receipt_output_scope(context, receipt):
+    def receipt_output_scope(context, receipt, *, with_grants=True):
         """Read a receipt's original disclosure scope; never grant new execution."""
         from data_agent.config import get_config
         from .request_context import _source
@@ -1259,7 +1259,7 @@ def _create_execution_authorization_owner():
         if (record is None or record['status']!='decided' or record['business_scope']['decision']!='allow'
                 or receipt.get('execution_authorization_ref')!=record['request_ref']):
             raise ContractError('product_disclosure_origin','当前产品没有同一原C14的披露依据。')
-        if not record['business_scope']['output_limits']:
+        if not with_grants or not record['business_scope']['output_limits']:
             return deepcopy(record['business_scope']),{}
         sources,grants=_advance_request_sources(SimpleNamespace(context=context,session_id=context.session_id),
             root,record,context.workspace._publication_source_identities())

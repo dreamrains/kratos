@@ -840,3 +840,101 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(engi
     assert meta_path.read_bytes()==private and len(author.requests)==1
     assert [p['name'] for p in author.requests[0]['proposed_actions'].values()]==['describe_dataset']
     pd.testing.assert_frame_equal(read_original_frame(loop,'chart_source'),original)
+
+
+
+@pytest.mark.parametrize('delete_via',['http','cli'])
+def test_public_chart_lists_downloads_reports_and_delete_use_original_disclosure_identity(engine,monkeypatch,tmp_path,delete_via):
+    """Controlled PNG pins bytes only; real visual/browser acceptance remains separate."""
+    import json
+    import pandas as pd
+    from pathlib import Path
+    from contextvars import Context
+    from plotly.graph_objects import Figure
+    from data_agent.llm.client import ToolCall
+    from data_agent.session.history import list_artifacts
+    from data_agent.session.public_messages import public_artifacts
+    from data_agent.agent.publication.products import read_products
+    from data_agent.tools.visualization import get_chart_entries
+    from data_agent.tools.report import _validated_chart_entries
+    from data_agent.web.app import create_app
+    from tests.test_publication_runtime_chart_artifact_writes import _S3_WRITE_PNG
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,cfg=engine
+    monkeypatch.setattr(Figure,'to_image',lambda *args,**kwargs:_S3_WRITE_PNG)
+    persist_original_data(loop,'private_chart_source',pd.DataFrame({
+        'person':['Alice','Alice','Bob'],'channel':['online','online','store'],'amount':[10,20,30]}))
+    native_operation_request(loop,'Compute charts but disclose amount only; keep person and channel values private.',
+                             ['describe_dataset','create_chart'])
+    permission=scope(datasets=('private_chart_source',),operations=('inspection','chart'))
+    permission['output_limits']=[{'source_ref':'private_chart_source','fields':['amount'],'row_scope':None,
+                                  'granularities':['aggregate','records','metadata']}]
+    author=authorize_existing_request(loop,permitted=('describe_dataset','create_chart'),business_scope=permission,
+        proposed=[ToolCall('initial_source','describe_dataset',{'name':'private_chart_source','record_count':True})])
+    rid,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'private_chart_source','record_count':True})
+    producer=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,producer)
+    results=[]
+    for arguments in [dict(chart_type='bar',label_columns='person,channel',y_col='amount',aggregation='sum',title='Private labels'),
+                      dict(chart_type='line',title='Amount only')]:
+        rid,result=native_tool_receipt(loop,'registry','create_chart',dict(arguments,data='private_chart_source',
+            purpose='evidence',evidence_ids=claims[0]['id']),result_kind='tool')
+        assert rid and not result.is_error and result.artifacts
+        results.append(result)
+    loop._auto_save()
+    manifest=list_artifacts(loop.session_id)
+    private,visible=[next(row for row in manifest if row['path']==result.data['artifact_path']) for result in results]
+    root=cfg.sessions_resolved/loop.session_id
+    originals={record['id']:{suffix:(root/'charts'/Path(record['path']).with_suffix(suffix).name).read_bytes()
+        for suffix in ('.html','.json','.png')} for record in (private,visible)}
+    state_bytes=(root/'analysis_state.json').read_bytes()
+    assert [row['path'] for row in public_artifacts(loop.session_id,context=loop.context) if row['type']=='chart']==[visible['path']]
+    cold=Context().run(lambda:public_artifacts(loop.session_id))
+    assert [row['path'] for row in cold if row['type']=='chart']==[visible['path']]
+    assert [row['filename'] for row in Context().run(lambda:get_chart_entries(loop.session_id))]==[Path(visible['path']).name]
+    assert len(Context().run(lambda:_validated_chart_entries(loop.session_id)))==1
+    with create_app().test_client() as http:
+        for url in ('/api/artifacts/','/api/sessions/'):
+            suffix='' if url=='/api/artifacts/' else '/artifacts-list'
+            response=http.get(url+loop.session_id+suffix)
+            assert response.status_code==200 and [row['id'] for row in response.get_json() if row['type']=='chart']==[visible['id']]
+        for record,expected in ((private,403),(visible,200)):
+            for suffix in ('.html','.json','.png'):
+                response=http.get('/api/files/'+Path(record['path']).with_suffix(suffix).as_posix())
+                assert response.status_code==expected
+                if expected==200:assert response.data==originals[record['id']][suffix]
+        # Filtered item zero is the second raw manifest item. The old numeric
+        # request grants no deletion; only its original stable ID selects it.
+        assert http.delete('/api/sessions/'+loop.session_id+'/artifacts/0').status_code==404
+        assert list_artifacts(loop.session_id)==manifest
+        if delete_via=='http':
+            removed=http.delete('/api/sessions/'+loop.session_id+'/artifacts/'+visible['id'])
+            assert removed.status_code==200 and removed.get_json()=={'deleted':True}
+    if delete_via=='cli':
+        import io
+        import data_agent.agent.repl as repl
+        from rich.console import Console
+        output=io.StringIO()
+        monkeypatch.setattr(repl,'console',Console(file=output,width=350,color_system=None))
+        monkeypatch.setattr(repl,'AgentLoop',lambda **kwargs:loop)
+        monkeypatch.setattr(repl,'list_sessions',lambda:[])
+        commands=iter(['/artifacts','/artifacts delete 0','/artifacts delete '+visible['id'],'exit'])
+        def command(*args,**kwargs):
+            value=next(commands)
+            if value=='/artifacts delete 0':
+                text=output.getvalue()
+                assert visible['id'] in text and private['id'] not in text
+                assert 'Private labels' not in text and 'Amount only' in text
+            if value=='/artifacts delete '+visible['id']:
+                assert list_artifacts(loop.session_id)==manifest
+            return value
+        monkeypatch.setattr(repl,'_repl_input',command)
+        repl.run_repl()
+    assert list_artifacts(loop.session_id)==[row for row in manifest if row['id']!=visible['id']]
+    for suffix,raw in originals[private['id']].items():
+        assert (root/'charts'/Path(private['path']).with_suffix(suffix).name).read_bytes()==raw
+        assert not (root/'charts'/Path(visible['path']).with_suffix(suffix).name).exists()
+    assert (root/'analysis_state.json').read_bytes()==state_bytes and len(author.requests)==1
+    (tmp_path/'private-chart-receipt.json').write_text(json.dumps({'manifest':manifest,'public':cold,
+        'original_metadata':json.loads(originals[private['id']]['.json'])},ensure_ascii=False),encoding='utf-8')

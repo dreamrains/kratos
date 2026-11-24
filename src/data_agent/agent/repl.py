@@ -212,7 +212,7 @@ def _print_help() -> None:
 - `/resume [id]` - 恢复会话（无参数显示列表选择）
 - `/history` - 查看历史分析记录
 - `/artifacts` - 查看当前会话的输出物清单
-- `/artifacts delete <index>` - 删除指定索引的输出物
+- `/artifacts delete <id>` - 删除指定身份的输出物
 - `/exit` - 退出并自动保存
 
 **快捷键：** ESC - 中断当前分析
@@ -704,37 +704,34 @@ def run_repl() -> None:
         return None
 
     def cmd_artifacts(args: str):
-        from data_agent.session.history import list_artifacts, delete_artifact
+        from data_agent.session.history import delete_artifact
+        from data_agent.session.public_messages import public_artifacts
+        artifacts = public_artifacts(loop.session_id, context=loop.context)
         stripped = args.strip()
         if stripped.startswith("delete "):
-            index_str = stripped[len("delete "):].strip()
+            artifact_id = stripped[len("delete "):].strip()
+            if not any(row.get('id') == artifact_id for row in artifacts):
+                console.print("[red]输出物身份不可用，请从当前清单选择 ID[/red]")
+                return None
             try:
-                index = int(index_str)
-            except ValueError:
-                console.print("[red]无效的索引，请输入数字[/red]")
+                deleted = delete_artifact(loop.session_id, artifact_id)
+            except (ValueError, OSError, KeyError, TypeError):
+                console.print("[red]输出物原件已变化或不可用，未完成删除[/red]")
                 return None
-            artifacts = list_artifacts(loop.session_id)
-            if index < 0 or index >= len(artifacts):
-                console.print(f"[red]索引超出范围，当前共 {len(artifacts)} 个输出物 (0-{len(artifacts)-1})[/red]")
-                return None
-            if delete_artifact(loop.session_id, index):
-                console.print(f"[green]已删除输出物 #{index}[/green]")
-            else:
-                console.print(f"[red]删除失败[/red]")
+            console.print("[green]已删除所选输出物[/green]" if deleted else "[red]删除失败[/red]")
+        elif not artifacts:
+            console.print("[dim]当前会话没有生成输出物[/dim]")
         else:
-            artifacts = list_artifacts(loop.session_id)
-            if not artifacts:
-                console.print("[dim]当前会话没有生成输出物[/dim]")
-            else:
-                table = Table(title=f"Artifacts (Session: {loop.session_id})")
-                table.add_column("#", style="cyan", width=4)
-                table.add_column("Type", style="cyan", width=10)
-                table.add_column("Path", width=55)
-                table.add_column("Description", width=25)
-                table.add_column("Time", width=20)
-                for i, a in enumerate(artifacts):
-                    table.add_row(str(i), a.get("type", ""), a.get("path", ""), a.get("description", ""), a.get("registered_at", ""))
-                console.print(table)
+            table = Table(title=f"Artifacts (Session: {loop.session_id})")
+            table.add_column("ID", style="cyan")
+            table.add_column("Type", style="cyan", width=10)
+            table.add_column("Path", width=55)
+            table.add_column("Description", width=25)
+            table.add_column("Time", width=20)
+            for artifact in artifacts:
+                table.add_row(artifact.get("id", ""), artifact.get("type", ""), artifact.get("path", ""),
+                              artifact.get("description", ""), artifact.get("registered_at", ""))
+            console.print(table)
         return None
 
     def cmd_skill(args: str):
