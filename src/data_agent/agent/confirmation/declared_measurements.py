@@ -9,7 +9,7 @@ from copy import deepcopy
 
 def bind_source_scale(loop, arguments, identities):
     """Bind an offered original span and actual curve input before dispatch."""
-    from data_agent.agent.publication.contracts import ContractError, digest
+    from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.request_context import resolve_request_source, ensure_request_root
     proposal = arguments.get('source_declaration')
     if proposal is None:
@@ -29,7 +29,7 @@ def bind_source_scale(loop, arguments, identities):
     root = ensure_request_root(loop)
     return {'schema': 'canonical_source_scale.v2', 'request_id': root['id'],
         'source_ref': {'ref': span['ref'], 'message_ref': root['source_message_ref'],
-            'start': span['start'], 'end': span['end'], 'sha256': digest(view['text']),
+            'start': span['start'], 'end': span['end'], 'sha256': view['text_sha256'],
             'revision': root['source_history_revision']},
         'dataset': name, 'column': column, 'data_identity': deepcopy(identity),
         'scale': proposal['scale'], 'origin': 'explicit_source_declaration'}
@@ -61,10 +61,11 @@ def receipt_declaration(context, receipt):
         raise ContractError('source_scale_binding', '声明与实际回执、对象、列或源版不一致。')
     original = _source(load_canonical_history(context.session_id), source['message_ref'])
     from data_agent.agent.request_context import _request_span_ref
-    if _request_span_ref(context.session_id, source['message_ref'], original, source['start'], source['end']) != source['ref']:
+    text_sha256 = digest(original)
+    if _request_span_ref(context.session_id, source['message_ref'], text_sha256, source['start'], source['end']) != source['ref']:
         raise ContractError('source_scale_origin', '源尺度声明位置身份不一致。')
     start, end = source.get('start'), source.get('end')
-    if (digest(original) != source.get('sha256') or original != roots[0].get('original_text')
+    if (text_sha256 != source.get('sha256') or original != roots[0].get('original_text')
             or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(original)
             or type(source.get('revision')) is not int or source['revision']!=roots[0]['source_history_revision']):
         raise ContractError('source_scale_origin', '声明的规范原文、偏移或修订不一致。')
@@ -85,10 +86,11 @@ def confirmed_source_scale(context, receipt, mapping, choice):
         raise ContractError('source_scale_origin','原计量卡没有唯一规范原问出处。')
     start = original.index(quote)
     end = start+len(quote)
+    text_sha256 = digest(original)
     name = receipt['method_parameters']['name']
     return {'schema':'canonical_source_scale.v2','request_id':roots[0]['id'],
-        'source_ref':{'ref':_request_span_ref(context.session_id,message_ref,original,start,end),
-            'message_ref':message_ref,'start':start,'end':end,'sha256':digest(original),
+        'source_ref':{'ref':_request_span_ref(context.session_id,message_ref,text_sha256,start,end),
+            'message_ref':message_ref,'start':start,'end':end,'sha256':text_sha256,
             'revision':roots[0]['source_history_revision']},
         'dataset':name,'column':mapping['column'],
         'data_identity':deepcopy(receipt['data_identities'][name]),

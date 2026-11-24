@@ -335,6 +335,35 @@ def parse_period_range(
     return None
 
 
+
+# These are actual method arguments, separate from cross-tool source row ACLs.
+PERIOD_PARAMETERS = {
+    'compare_periods': frozenset({'period_a', 'period_b'}),
+    'contribute_decomposition': frozenset({'period_a', 'period_b'}),
+}
+
+
+def period_parameter_bounds(value, reference_date):
+    """Normalize the same closed window forms consumed by the real methods."""
+    if (not isinstance(value, str) or not value
+            or value.count('~') != 1 and value not in {'last_week','this_week','last_month','this_month'}):
+        raise ValueError('A period constraint must name an actual supported window.')
+    parsed = parse_period_range(value, reference_date)
+    if not parsed or any(pd.isna(bound) for bound in parsed) or parsed[0] > parsed[1]:
+        raise ValueError('A period constraint needs finite ordered window boundaries.')
+    return parsed
+
+
+def method_period_reference_date(frame, date_column, *, required_columns=()):
+    """The producer's reference date after its original row exclusions."""
+    values = pd.to_datetime(frame[date_column], errors='coerce')
+    if required_columns:
+        values = values[frame[list(required_columns)].notna().all(axis=1)]
+    valid = values.dropna()
+    if valid.empty:
+        raise ValueError('No effective dated observations can resolve this method window.')
+    return valid.max().normalize()
+
 def inclusive_date_period_mask(
     values: pd.Series,
     start: pd.Timestamp,

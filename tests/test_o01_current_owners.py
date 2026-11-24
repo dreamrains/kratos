@@ -207,3 +207,29 @@ def test_public_source_contract_rejects_positional_corruption(fault):
     with pytest.raises(ContractError) as error:
         expand_request_source(source, messages)
     assert error.value.code == 'request_source_view'
+
+
+
+def test_source_refs_reuse_one_full_sha_and_preserve_original_position_identity(monkeypatch):
+    from data_agent.agent.request_context import request_source_view, public_request_source
+    from data_agent.agent.publication import contracts
+    from data_agent.agent.publication.contracts import encode
+    original = ('A，保留中间条件；A，retain the exact original scope.\n' * 120) + '结束。'
+    history = SimpleNamespace(messages=[{'role': 'user', 'request_id': 'request', 'content': original}], sha256='history')
+    original_digest = contracts.digest
+    counted = []
+    def observe(value):
+        if value == original:
+            counted.append(value)
+        return original_digest(value)
+    monkeypatch.setattr(contracts, 'digest', observe)
+    view = request_source_view(SimpleNamespace(session_id='source_identity'), history=history)
+    public = public_request_source(view, history.messages)
+    assert len(counted) == 1
+    sha = original_digest(original)
+    assert public['text_sha256'] == sha
+    for row in view['spans']:
+        expected = 'src_' + original_digest(encode([['source_identity', 'request', sha], row['start'], row['end']])).removeprefix('sha256:')[:24]
+        assert row['ref'] == expected and row['text'] == original[row['start']:row['end']]
+    duplicates = [row for row in view['spans'] if row['text'] == 'A，']
+    assert len(duplicates) > 1 and len({row['ref'] for row in duplicates}) == len(duplicates)

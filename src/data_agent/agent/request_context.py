@@ -19,10 +19,11 @@ def request_source_view(loop, history=None):
     history = history or load_canonical_history(loop.session_id)
     request = current_request_message(loop.session_id, history.messages)
     original = request.get('content', '')
+    text_sha256 = digest(original)
     # A message's identity survives tool corrections. Freshness belongs to the
     # response frame, independently of this immutable message/position identity.
     def ref(start, end):
-        return _request_span_ref(loop.session_id, request.get('request_id',''), original, start, end)
+        return _request_span_ref(loop.session_id, request.get('request_id',''), text_sha256, start, end)
     ranges = {(0, len(original))} if original else set()
     for pattern in (r'[^\r\n]+', r'[^。！？!?；;\r\n]+[。！？!?；;]*', r'[^，,。！？!?；;\r\n]+[，,。！？!?；;]*'):
         for match in re.finditer(pattern, original):
@@ -33,13 +34,13 @@ def request_source_view(loop, history=None):
             while end > start and original[end - 1].isspace(): end -= 1
             if start < end: ranges.add((start, end))
     return {'request_id': request.get('request_id', ''), 'history_digest': history.sha256,
-            'text': original, 'message_ref': ref(0, len(original)), 'spans': [
+            'text': original, 'text_sha256': text_sha256, 'message_ref': ref(0, len(original)), 'spans': [
                 {'ref': ref(start, end), 'start': start, 'end': end, 'text': original[start:end]}
                 for start, end in sorted(ranges)]}
 
-def _request_span_ref(session_id, request_id, original, start, end):
+def _request_span_ref(session_id, request_id, text_sha256, start, end):
     from data_agent.agent.publication.contracts import digest
-    return 'src_' + digest(encode([[session_id,request_id,digest(original)],start,end])).removeprefix('sha256:')[:24]
+    return 'src_' + digest(encode([[session_id,request_id,text_sha256],start,end])).removeprefix('sha256:')[:24]
 
 
 def request_source_reference_schema():
@@ -61,7 +62,7 @@ def resolve_request_source(loop, source_ref=None):
                 or type(start) is not int or type(end) is not int or not 0<=start<end<=len(source['text'])):
             raise ContractError('business_obligation_origin', '原文连续区间未绑定本次准确消息。',
                 fault_scope='call',recoverability='correct_proposal')
-        return source, {'ref':_request_span_ref(loop.session_id,source['request_id'],source['text'],start,end),
+        return source, {'ref':_request_span_ref(loop.session_id,source['request_id'],source['text_sha256'],start,end),
             'start':start,'end':end,'text':source['text'][start:end]}
     matches = [row for row in source['spans'] if row['ref']==ref]
     if len(matches)!=1:
@@ -76,13 +77,12 @@ def public_request_source(source, messages):
     This position is a transport text carrier, not request identity authority.
     The host's message_ref still belongs to the canonical current request.
     """
-    from data_agent.agent.publication.contracts import digest
     supplied = [index for index, row in enumerate(messages)
                 if row.get('role') == 'user' and row.get('content') == source['text']]
     if not supplied:
         raise ContractError('request_source_view', '实际请求历史未提供完整用户原文。')
     return {'message_ref': source['message_ref'], 'text_in_history': supplied[-1],
-            'text_sha256': digest(source['text']), 'spans': [
+            'text_sha256': source['text_sha256'], 'spans': [
                 {key: row[key] for key in ('ref', 'start', 'end')} for row in source['spans']]}
 
 def expand_request_source(source, messages):

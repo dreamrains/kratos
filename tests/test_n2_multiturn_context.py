@@ -2048,7 +2048,11 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
     elif case in {'standby-equivalent-compute', 'standby-reference-only'}:
         assert len([request for request in sdk if request['purpose'] == 'execution_authorization']) == 1
         assert not receipts and not values
-        assert not root.get('local_analysis_sources')
+        authorization=root['execution_authorization']
+        c14,=[request for request in sdk if request['purpose']=='execution_authorization']
+        public=json.loads(c14['messages'][-1]['content'])
+        assert public['current_request']['text']==question
+        assert all(row['source_ref']!='independent' for row in authorization['business_scope']['sources'])
     else:
         assert not values
         assert not any(r['tool_name'] == 'describe_dataset' or 'spare' in r['arguments'].get('datasets', [])

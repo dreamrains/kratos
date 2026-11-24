@@ -116,7 +116,7 @@ def _create_execution_authorization_owner():
         source = request_source_view(loop, history)
         cfg = get_config()
         binding = {'session_id': loop.session_id, 'request_id': source['request_id'],
-            'source_sha256': digest(source['text']), 'project_name': loop.context.project_name,
+            'source_sha256': source['text_sha256'], 'project_name': loop.context.project_name,
             'project_root': str(cfg.project_resolved.resolve()), 'sessions_root': str(cfg.sessions_resolved.resolve())}
         return history, root, source, binding
 
@@ -703,8 +703,11 @@ def _create_execution_authorization_owner():
             return False
         if sources is not None and any(not loop.context.workspace._receipt_identity_matches(n,sources.get(n)) for n in names):
             raise ContractError('stale_request_source','实际读取来源版本与本请求已核范围不一致。',fault_scope='call',recoverability='correct_proposal')
+        from data_agent.tools._utils import PERIOD_PARAMETERS
         for limit in scope['parameter_limits']:
             if limit['tool']!=tool.name:continue
+            if limit['parameter'] in PERIOD_PARAMETERS.get(tool.name, ()):
+                continue  # Same actual date adapter checks this after source/field binding below.
             value=args.get(limit['parameter'])
             if ('values' in limit and not any(encode(value)==encode(v) for v in limit['values'])
                     or 'minimum' in limit and (type(value) not in {int,float} or value<limit['minimum'])

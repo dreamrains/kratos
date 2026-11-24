@@ -228,9 +228,20 @@ def _create_authorization_contracts():
             tool=registry.get(limit['tool'])
             if tool is None or limit['parameter'] not in tool.argument_schema().get('properties',{}):
                 raise ContractError('execution_authorization_constraint','范围约束没有对应的真实工具参数。')
+            from data_agent.tools._utils import PERIOD_PARAMETERS, period_parameter_bounds
+            period_parameter=limit['parameter'] in PERIOD_PARAMETERS.get(tool.name, ())
             if limit['parameter'] in {'name','data','datasets','inputs','column','columns','metric','metrics',
-                    'x_col','y_col','date_col','start_date','end_date','period_a','period_b','filters'}:
+                    'x_col','y_col','date_col','start_date','end_date','period_a','period_b','filters'} and not period_parameter:
                 raise ContractError('execution_authorization_constraint','来源、字段与业务行范围须由sources统一表达。')
+            if period_parameter:
+                import pandas as pd
+                if set(limit)!={'tool','parameter','values'}:
+                    raise ContractError('execution_authorization_constraint','真实日期窗口的每次调用附加限制须给允许值。')
+                try:
+                    for value in limit['values']:
+                        period_parameter_bounds(value,pd.Timestamp('2000-01-01'))
+                except (ValueError,TypeError,OverflowError) as exc:
+                    raise ContractError('execution_authorization_constraint','日期参数附加限制不是该工具支持的有限窗口。') from exc
             if 'minimum' in limit and 'maximum' in limit and limit['minimum']>limit['maximum']:
                 raise ContractError('execution_authorization_constraint','范围参数下限超过上限。')
         for collection, key in (('sources','source_ref'),('answer_refs','answer_ref'),('output_limits','source_ref')):

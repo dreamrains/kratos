@@ -139,7 +139,10 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, record, grant
     if name in {'start_analysis','continue_analysis','withdraw_current_analysis','replace_current_analysis_source','ask_user_question','propose_hypotheses'}:
         return
     declarations=tool.declare(loop.context,actual) if tool.declare is not None else []
-    limited=any(grant['fields'] is not None or grant['row_scope'] is not None
+    from data_agent.tools._utils import PERIOD_PARAMETERS, period_parameter_bounds, method_period_reference_date
+    period_limits=[limit for limit in record['business_scope']['parameter_limits']
+                   if limit['tool']==name and limit['parameter'] in PERIOD_PARAMETERS.get(name, ())]
+    limited=bool(period_limits) or any(grant['fields'] is not None or grant['row_scope'] is not None
                 for source in names for grant in grants.get(source,[]))
     if not limited:return
     if name=='run_python':
@@ -166,6 +169,19 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, record, grant
                 columns=(set(uses[source]) if isinstance(uses,dict) and source in uses
                          else set(loop.context.workspace._native_input_schema(source) or {}))
                 if uses is None or not columns.issubset(grant['fields']):deny_action()
+            period_reference=None
+            if period_limits:
+                from data_agent.tools._utils import resolve_date_col
+                frame=loop.context.workspace.get(source)
+                date_column,error=resolve_date_col(frame,actual.get('date_col',''))
+                if error:deny_action()
+                required=tuple(actual[key] for key in ('metric','dimension')) if name=='contribute_decomposition' else ()
+                try:
+                    period_reference=method_period_reference_date(frame,date_column,required_columns=required)
+                    for limit in period_limits:
+                        bounds=period_parameter_bounds(actual[limit['parameter']],period_reference)
+                        if not any(bounds==period_parameter_bounds(value,period_reference) for value in limit['values']):deny_action()
+                except (ValueError,TypeError,KeyError,OverflowError):deny_action()
             if grant['row_scope'] is None:continue
             rows=[]
             reference_date=None
@@ -186,9 +202,9 @@ def check_scoped_analysis_proposal(loop, root, name, arguments, *, record, grant
                 frame=loop.context.workspace.get(source)
                 date_column,error=resolve_date_col(frame,actual.get('date_col',''))
                 if error: deny_action()
-                valid=pd.to_datetime(frame[date_column],errors='coerce').dropna()
-                if valid.empty: deny_action()
-                reference_date=valid.max().normalize()
+                required=tuple(actual[key] for key in ('metric','dimension')) if name=='contribute_decomposition' else ()
+                try:reference_date=period_reference if period_reference is not None else method_period_reference_date(frame,date_column,required_columns=required)
+                except (ValueError,TypeError,KeyError,OverflowError):deny_action()
                 row={key:actual[key] for key in ('period_a','period_b')}
                 row['filters']={'date_column':date_column}
                 rows.append(row)

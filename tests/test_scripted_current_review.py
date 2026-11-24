@@ -141,14 +141,17 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
             if not native:
                 response.tool_calls=[call for call in response.tool_calls if call.name!='describe_dataset']
             for call in response.tool_calls:
-                if call.name=='start_analysis' and proposed:
+                if call.name=='start_analysis' and (proposed or case.startswith('bound_')):
                     if case=='effect_only':
                         index,= [i for i,item in enumerate(response.tool_calls) if item.name=='run_python']
-                        call.arguments['obligations']=[{'source_ref':'$original_message','kind':'operation','action_index':index}]
+                        source=json.loads(str(system).split('</accepted_answer_contract>\n',1)[1])['request_source']['message_ref']
+                        call.arguments['obligations']=[{'source_ref':source,'kind':'operation','action_index':index}]
                     else:
-                        call.arguments['obligations']=[{'source_ref':'$original_message','kind':'measurement',
+                        source=json.loads(str(system).split('</accepted_answer_contract>\n',1)[1])['request_source']['message_ref']
+                        quantities=[('rows',[]),('sum',['amount'])] if case.startswith('bound_') else [('rows',[]),('sum',['amount']),('calendar_days',[])]
+                        call.arguments['obligations']=[{'source_ref':source,'kind':'measurement',
                             'scope':{'datasets':['f_sales'],'quantity':q,**({'metrics':metrics} if metrics else {})}}
-                            for q,metrics in [('rows',[]),('sum',['amount']),('calendar_days',[])]]
+                            for q,metrics in quantities]
                     if anchor_mode!='explicit':
                         for duty in call.arguments['obligations']:
                             duty.pop('source_ref')
@@ -232,9 +235,12 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     if case.startswith('bound_'):
         root,=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]
-        measures=root.get('local_analysis_binding',{}).get('f_sales',{}).get('measurements',[])
-        assert {(m['quantity'],tuple(m['metrics'])) for m in measures}=={
+        measures=[proposal['delivery']['scope'] for proposal in root['request_obligations']]
+        assert {(m['quantity'],tuple(m.get('metrics',()))) for m in measures}=={
             ('rows',()),('sum',('amount',))},measures
+        assert all(m['datasets']==['f_sales'] for m in measures)
+        assert all(original[proposal['source']['start']:proposal['source']['end']]==original
+            for proposal in root['request_obligations'])
         assert all(o['status']=='answered' for o in answer['requirement_outcomes'])==native,answer['requirement_outcomes']
         if native:
             assert all(value in answer['body'] for value in ('120','12'))

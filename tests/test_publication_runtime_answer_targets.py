@@ -245,7 +245,9 @@ def test_native_catalogue_exact_window_and_method_filter_preserves_independent_p
     specs=[dict(kind='table',scope=dict(datasets=['orders'],metrics=metrics,parameters=p)) for p in [good,bad]]
     model=_NativeProductModel(content,'orders',tool,args,specs,
         preparatory_calls=[('start_analysis',{'datasets':['orders'],'obligations':[
-            {'dataset':'orders','source_text':q} for q in quotes]})],
+            {'kind':'table','scope':deepcopy(spec['scope']),
+             'source_ref':{'message_ref':'$original_message','start':content.index(q),'end':content.index(q)+len(q)}}
+             for q,spec in zip(quotes,specs)]})],
         expected_result_available=False,terminal_content=[],batch_actions=False)
     sdk=[]
     loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[frame],'native_filter_'+case,sdk_requests=sdk)
@@ -287,18 +289,36 @@ def test_uploaded_open_method_keeps_original_limit_before_c14(engine,tmp_path,pu
     frame=loop.context.workspace.get('orders').copy();frame['x']=range(len(frame))
     quote='给出orders的amount与x的pearson相关矩阵'
     content='加载附件，将其命名为orders。'+quote+punctuation+limit+'。'
-    model=_NativeProductModel(content,'orders','correlation_analysis',
+    from tests.support.execution_authorization import is_authorization_request, authorization_response
+    class PendingScope(_NativeProductModel):
+        def chat(self,messages,system='',tools=None,**kwargs):
+            if is_authorization_request(tools):
+                request=json.loads(messages[-1]['content'])
+                self.authorization_requests.append(deepcopy(request))
+                assert request['current_request']['text']==content
+                # The independent scope oracle permits the original input and
+                # registration, but leaves the unresolved calculation ungranted.
+                return authorization_response(request,permitted=('load_data','start_analysis'))
+            return super().chat(messages,system=system,tools=tools,**kwargs)
+    duty={'kind':'table','scope':{'datasets':['orders'],'metrics':['amount','x'],
+        'parameters':{'correlation_method':'pearson'}},
+        'source_ref':{'message_ref':'$original_message','start':content.index(quote),'end':content.index(quote)+len(quote)}}
+    model=PendingScope(content,'orders','correlation_analysis',
         {'name':'orders','columns':'amount,x','method':'pearson'},[],
-        preparatory_calls=[('start_analysis',{'datasets':['orders'],'obligations':[{'dataset':'orders','source_text':quote}]})],
-        expected_result_available=False,batch_actions=False,terminal_content=[])
+        preparatory_calls=[('start_analysis',{'datasets':['orders'],'obligations':[duty]})],
+        review_proposals=[duty],expected_result_available=False,batch_actions=False,terminal_content=[])
     sdk=[]
     loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[frame],'open_method_date',sdk_requests=sdk)
     assert not any(r['tool_name']=='correlation_analysis' for r in loop.context.analysis_state.tool_receipts)
-    assert not any(r['purpose']=='execution_authorization' for r in sdk)
+    assert sum(r['purpose']=='execution_authorization' for r in sdk)==1
     assert not any(o['status']=='answered' for o in answer['requirement_outcomes'])
-    assert any(limit in m.get('restriction','')
-        for r in loop.context.analysis_state.answer_requirements for b in r.get('local_analysis_binding',{}).values()
-        for m in b['measurements'])
+    original,=model.authorization_requests
+    assert original['current_request']['text']==content and limit in original['current_request']['text']
+    root=next(r for r in loop.context.analysis_state.answer_requirements
+        if r.get('request_root') and r['original_text']==content)
+    assert root['original_text']==content
+    denied=[m for m in loop.messages if m.get('name')=='correlation_analysis']
+    assert denied and all(m.get('tool_issue',{}).get('code')=='execution_not_authorized' for m in denied)
 
 
 @pytest.mark.parametrize('suffix',['排除退款订单','并剔除退款订单','不含退款订单'])
@@ -309,22 +329,26 @@ def test_open_method_keeps_unresolved_scope_in_the_actual_c14_request(engine,tmp
     frame=loop.context.workspace.get('orders').copy();frame['x']=range(len(frame))
     quote='给出orders的amount与x的pearson相关矩阵'
     content='加载附件将其命名为orders。'+quote+'，'+suffix+'。'
+    duty={'kind':'table','scope':{'datasets':['orders'],'metrics':['amount','x'],
+        'parameters':{'correlation_method':'pearson'}},
+        'source_ref':{'message_ref':'$original_message','start':content.index(quote),'end':content.index(quote)+len(quote)}}
     class ScopeReview(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kwargs):
             if is_authorization_request(tools):
                 request=json.loads(messages[-1]['content']);self.authorization_requests.append(request)
                 assert request['current_request']['text']==content
-                action,=[r for r in request['proposed_actions'].values() if r['name']=='correlation_analysis']
-                assert action['action']['arguments']['name']=='orders'
-                assert action['action']['arguments']['method']=='pearson'
-                # No actual filtered predecessor satisfies the original limit.
-                return authorization_response(request,permitted=())
+                action,=request['proposed_actions'].values()
+                assert action['name']=='load_data' and action['action']['arguments']['name']=='orders'
+                assert action['action']['arguments']['source'].startswith('upload:')
+                # Preserve the original input; no actual filtered predecessor
+                # satisfies the unresolved later calculation.
+                return authorization_response(request,permitted=('load_data','start_analysis'))
             return super().chat(messages,system=system,tools=tools,**kwargs)
     args={'name':'orders','columns':'amount,x','method':'pearson'}
     model=_NativeProductModel(content,'orders','correlation_analysis',args,[],
-        preparatory_calls=[('start_analysis',{'datasets':['orders'],'obligations':[{'dataset':'orders','source_text':quote}]})],
+        preparatory_calls=[('start_analysis',{'datasets':['orders'],'obligations':[duty]})],
         expected_result_available=False,batch_actions=False,terminal_content=[])
-    review=ScopeReview('',None,None,None,[],expected_result_available=False)
+    review=ScopeReview('',None,None,None,[],review_proposals=[duty],expected_result_available=False)
     sdk=[]
     loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[frame],'open_scope_c14',
         auxiliary_client=review,sdk_requests=sdk)

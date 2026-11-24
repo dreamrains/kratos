@@ -9,7 +9,7 @@ import pandas as pd
 from scipy import stats as sp_stats
 
 from data_agent.session.workspace import workspace
-from data_agent.tools._utils import get_df, safe_jsonify, resolve_date_col, parse_period_range, inclusive_date_period_mask, analyze_period_structure, compare_period_structures
+from data_agent.tools._utils import get_df, safe_jsonify, resolve_date_col, parse_period_range, method_period_reference_date, inclusive_date_period_mask, analyze_period_structure, compare_period_structures
 from data_agent.tools.registry import ToolResult
 from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
 from data_agent.agent.delivery_contracts import business_scope_schema
@@ -806,7 +806,7 @@ def _period_comparison_result(frame,arguments,algebra=None):
     if error:raise ValueError(error)
     parsed=pd.to_datetime(frame[date_col],errors="coerce");df=frame.copy();df[date_col]=parsed;df=df.dropna(subset=[date_col])
     if df.empty:raise ValueError("没有有效日期记录，未计算时段比较。")
-    ref_date=df[date_col].max().normalize()
+    ref_date=method_period_reference_date(df,date_col)
     if not period_a or not period_b:
         raise ValueError("请指定 period_a 和 period_b 参数")
 
@@ -1139,7 +1139,7 @@ def _contribution_result(df,arguments):
     observation.update(effective_rows=len(df),excluded_rows=source_rows-len(df))
     if df.empty:raise ValueError("没有有效日期、指标和维度的记录。")
 
-    ref_date = df[date_col].max().normalize()
+    ref_date = method_period_reference_date(df,date_col)
     pa = parse_period_range(period_a, ref_date)
     pb = parse_period_range(period_b, ref_date)
     if not pa or not pb:

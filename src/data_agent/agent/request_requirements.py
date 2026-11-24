@@ -1103,18 +1103,6 @@ def validate_scope_amendment_view(entries):
 
 _ATTACHMENT = r'本轮(?:独立)?附件|本次附件|本附件|新附件|(?:本轮|新|当前)上传的|this attachment'
 # A filename qualifier belongs to the immediate operand, not a later action.
-_FILE_TOKEN = r'[^\s，,。；;！？!?`“”「」"]*\.[A-Za-z][A-Za-z0-9_-]*'
-_QUOTED_FILE_HEAD = r'[`“「"][^`”」"\n]*\.[A-Za-z0-9]+'
-
-
-_REQUEST = r'(?:更正\s*[:：]\s*)?(?:另(?:外)?\s*)?(?:请\s*|帮我\s*)?(?:先\s*)?(?:单独\s*)?'
-
-_REPORT = r'(?:[仅只]\s*)?报告'
-
-_DAY_CLAUSE = (r'(?:请\s*)?(?:仅|只)(?:统计|计算)\s*(\d{4}-\d{2}-\d{2})'
-               r'\s*(?:(?:当天|当日)\s*)?(?:的记录)?')
-
-
 def _declared_business_obligations(loop, root, arguments, proposed_calls):
     """Normalize typed proposals; complete original coverage stays with review."""
     from data_agent.agent.delivery_contracts import normalize_delivery, OPEN_KINDS

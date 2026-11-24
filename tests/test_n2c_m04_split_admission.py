@@ -81,10 +81,12 @@ HYPOTHESIS_RELATIONS = {'H1': 'refuted', 'H2': 'supported', 'H3': 'unresolved', 
 class SplitAuthor:
     """Sealed round split with the original dates, candidates and windows."""
 
-    def __init__(self, rounds, *, limited_windows=False, tested=True):
+    def __init__(self, rounds, *, limited_windows=False, tested=True, source_row_scope=None, period_limits=None):
         self.rounds = iter(rounds)
         self.limited_windows=limited_windows
         self.tested=tested
+        self.source_row_scope=deepcopy(source_row_scope)
+        self.period_limits=deepcopy(period_limits)
         self.sequence = []
         self.authorizations = []
         self.reviews = []
@@ -122,7 +124,13 @@ class SplitAuthor:
                 payload['business_scope']['parameter_limits']=[
                     {'tool':'compare_periods','parameter':'period_a','values':['2026-09-01~2026-09-01','2026-09-02~2026-09-02']},
                     {'tool':'compare_periods','parameter':'period_b','values':['2026-09-02~2026-09-02','2026-09-03~2026-09-03']}]
-                response.tool_calls[0].raw_arguments=json.dumps(payload,ensure_ascii=False)
+            payload=response.tool_calls[0].arguments
+            if self.period_limits is not None:
+                payload['business_scope']['parameter_limits']=deepcopy(self.period_limits)
+            if self.source_row_scope is not None:
+                for source in payload['business_scope']['sources']:
+                    if source['source_ref']=='M04-hyp-v1':source['row_scope']=deepcopy(self.source_row_scope)
+            response.tool_calls[0].raw_arguments=json.dumps(payload,ensure_ascii=False)
             return response
         if system.endswith('</accepted_answer_contract>\n') or '</accepted_answer_contract>\n' in system:
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
@@ -145,8 +153,9 @@ class SplitAuthor:
         return self
 
 
-def run_m04(tmp_path, rounds, *, limited_windows=False, tested=True):
-    author = SplitAuthor(rounds,limited_windows=limited_windows,tested=tested)
+def run_m04(tmp_path, rounds, *, limited_windows=False, tested=True, source_row_scope=None, period_limits=None):
+    author = SplitAuthor(rounds,limited_windows=limited_windows,tested=tested,
+                         source_row_scope=source_row_scope,period_limits=period_limits)
     client = LLMClient(model_id='private/m04-local', max_tokens=4096,
                        transport=_sdk_transport(author), request_policy=ONE_SHOT)
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
@@ -297,3 +306,43 @@ def test_m04_later_window_outside_the_explicit_same_c14_limit_stays_closed(tmp_p
     assert _issues(run['events'])=={LATE[0].id:'execution_not_authorized'}
     assert len(_receipts(run['loop'],'compare_periods'))==3
     assert run['answer'] and run['durable']['status']=='completed'
+
+
+@pytest.mark.parametrize('case', ['source_denied', 'parameter_denied', 'equivalent_window'])
+def test_real_window_parameter_limits_and_source_row_scope_must_both_hold(tmp_path, isolated_storage, case):
+    call=deepcopy(TESTS[1])
+    source={'start_date':'2026-09-01','end_date':'2026-09-03','filters':{'date_column':'date'}}
+    allowed_a='2026-09-01~2026-09-01'
+    if case=='source_denied':source['start_date']='2026-09-02'
+    elif case=='parameter_denied':allowed_a='2026-09-03~2026-09-03'
+    else:
+        call.arguments['period_a']='2026/09/01 ~ 2026/09/01'
+        call.arguments['period_b']='2026-09-02 00:00:00~2026-09-02 00:00:00'
+    limits=[{'tool':'compare_periods','parameter':'period_a','values':[allowed_a]},
+            {'tool':'compare_periods','parameter':'period_b','values':['2026-09-02~2026-09-02']}]
+    run=run_m04(tmp_path, [[call]], source_row_scope=source, period_limits=limits)
+    assert len(run['author'].authorizations)==1
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.facts import load_receipt_result
+    receipts=_receipts(run['loop'],'compare_periods')
+    if case=='equivalent_window':
+        receipt,=receipts
+        with use_agent_context(run['loop'].context):
+            result=load_receipt_result(session_id=run['loop'].session_id,receipt_id=receipt['id'])[2]
+        assert result['metrics']['amount']['exact_aggregates']=={'period_a':10,'period_b':20,'diff':10}
+        assert receipt['method_parameters']['period_a']==call.arguments['period_a']
+        assert call.id not in _issues(run['events'])
+    else:
+        assert not receipts and _issues(run['events'])[call.id]=='execution_not_authorized'
+
+
+@pytest.mark.parametrize('invalid', ['unknown_window', '2026-09-03~2026-09-01',
+                                     '2026-09-01~2026-09-02~extra', 'NaT~NaT', 3])
+def test_bad_real_period_parameter_constraints_grant_no_execution(tmp_path, isolated_storage, invalid):
+    limits=[{'tool':'compare_periods','parameter':'period_a','values':[invalid]}]
+    run=run_m04(tmp_path, [[deepcopy(TESTS[1])]], period_limits=limits)
+    assert len(run['author'].authorizations)==1
+    assert not _receipts(run['loop'],'load_data','compare_periods')
+    root=next(req for req in run['loop'].context.analysis_state.answer_requirements if req.get('request_root'))
+    assert root['execution_authorization']['status']=='rejected'
+    assert root['execution_authorization']['error_code']=='execution_authorization_constraint'

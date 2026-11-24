@@ -1465,3 +1465,42 @@ def test_answer_navigation_pins_exact_identity_and_reports_omitted_material_with
     assert set(coverage['omitted_answer_ids']) == {f'answer_{i:03}' for i in range(50) if i != 1}
     assert 'not nonexistent or ambiguous' in coverage['instruction']
     assert all('permission' not in row and 'selected' not in row for row in selected.values())
+
+
+@pytest.mark.parametrize('boundary', ['source_rows', 'method_window'])
+def test_direct_registry_requires_both_source_rows_and_real_period_parameter_limits(engine, boundary):
+    import pandas as pd
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.execution_authorization import authorize_once
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.publication.turns import bind_turn_owner
+    from data_agent.llm.client import ToolCall
+    from data_agent.tools.registry import registry
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import kernel_request_frame
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    loop, _ = engine
+    persist_original_data(loop, 'window_orders', pd.DataFrame({
+        'date': ['2026-09-01', '2026-09-02', '2026-09-03'], 'amount': [10, 20, 20]}))
+    args={'name':'window_orders','date_col':'date','metrics':['amount'],
+          'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}
+    source={'start_date':'2026-09-02' if boundary=='source_rows' else '2026-09-01',
+            'end_date':'2026-09-03','filters':{'date_column':'date'}}
+    limits=[{'tool':'compare_periods','parameter':'period_a',
+             'values':['2026-09-01~2026-09-01' if boundary=='source_rows' else '2026-09-03~2026-09-03']}]
+    scope={'decision':'allow','businesses':[], 'operations':['description'],
+        'sources':[{'source_ref':'window_orders','operations':['description'],
+                    'fields':['date','amount'],'row_scope':source,'allow_derived':False}],
+        'method_limits':[{'operation':'description','methods':['compare_periods']}],
+        'parameter_limits':limits,'files':[],'answer_refs':[],'output_limits':[]}
+    kernel_request_frame(loop, ['compare_periods'], 'Use only the permitted source rows and per-comparison windows.')
+    author=FixedAuthorizationClient(permitted=('compare_periods',),business_scope=scope)
+    loop.auxiliary_llm_client=author
+    authorize_once(loop,proposed=[ToolCall('direct_window','compare_periods',args)])
+    frame=kernel_request_frame(loop, ['compare_periods'])
+    before=deepcopy(loop.context.analysis_state.tool_receipts)
+    with use_agent_context(loop.context), bind_turn_owner(loop,frame):
+        with pytest.raises(ContractError) as denied:
+            registry.execute('compare_periods',args)
+    assert denied.value.code=='execution_not_authorized'
+    assert len(author.requests)==1 and loop.context.analysis_state.tool_receipts==before
