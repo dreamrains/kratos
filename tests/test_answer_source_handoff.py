@@ -612,8 +612,10 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     declaration=({'kind':'measurement','scope':{'datasets':['orders'],'quantity':'value','parameters':{'python_output':'total'}}}
         if product_kind=='claim' else _operation_spec('run_python',args))
     declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
-    author=authorize_existing_request(loop,permitted=['run_python'],business_scope=scope(
-        datasets=('orders',) if product_kind=='claim' else (),operations=('python',)),
+    permission=scope(datasets=('orders',) if product_kind=='claim' else (),operations=('python',))
+    if product_kind=='claim':permission['output_limits']=[{'source_ref':'orders','fields':['amount'],
+        'row_scope':None,'granularities':['aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['run_python'],business_scope=permission,
         proposed=[ToolCall('actual_code','run_python',args)])
     rid,result=native_tool_receipt(loop,'registry','run_python',args)
     assert result['result_data']['total']==150
@@ -641,6 +643,10 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
             'This is the original constant program output; it is not a dataset measurement or method validation.')
     class Review(_NativeProductModel):
         def review_live(self,request):
+            disclosure=request['current_disclosure']
+            assert disclosure['output_limits']==permission['output_limits'] and disclosure['decision']=='allow'
+            assert disclosure['authorization']['response_ref']==root['execution_authorization']['response_ref']
+            assert disclosure['request_id']==root['source_message_ref']
             parts=[(slot,row) for slot,row in request['parts'].items() if row['kind']=='text' and row['text']==quoted]
             quote_slot,quote=parts[0]
             assert len(parts)==1 and code in quote['text']

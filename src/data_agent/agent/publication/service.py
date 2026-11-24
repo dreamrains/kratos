@@ -56,7 +56,8 @@ class PublicationService:
             raise ContractError('request_origin','规范请求身份须为实际非空字符串。')
         self.current_request_id = current_request_id
         self.auditor = auditor
-        self.prior_context = prior_context or {}
+        self.prior_context = deepcopy(prior_context or {})
+        self.current_disclosure = self.prior_context.pop('current_disclosure', None)
         from .review_rules import validate_rule_context
         self.rule_context = validate_rule_context(rule_context or {})
         self.model_view_issue = model_view_issue
@@ -610,6 +611,8 @@ class PublicationService:
                                               "rendered_candidate":candidate.body,
                                               "nodes":selected}}
                 request['prior_context'] = self.prior_context
+                if self.current_disclosure is not None:
+                    request['current_disclosure'] = deepcopy(self.current_disclosure)
                 request['_result_context'] = numeric_context['_result_context']
                 request['_request_id'] = self.current_request_id
                 request['_text_evidence'] = text_proofs
@@ -1043,6 +1046,8 @@ class PublicationService:
                    "review_context":{"schema":AUDIT_REQUEST_SCHEMA,"rule_context":deepcopy(self.rule_context)}}
         from data_agent.agent.publication.review_contract import PROTOCOL
         payload['review_context']['wire_protocol'] = PROTOCOL
+        if self.current_disclosure is not None:
+            payload['review_context']['current_disclosure'] = deepcopy(self.current_disclosure)
         if 'submission_trace' in draft: payload['submission_trace'] = draft['submission_trace']
         answer = AcceptedAnswer.create(payload)
         self._answer_cache = (raw_digest,answer)

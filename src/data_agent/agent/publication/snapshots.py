@@ -1510,7 +1510,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         rows = catalogue(claims, artifacts, effects, state=state, reuse=rows, unchanged=unchanged)
     from data_agent.agent.execution_authorization import publication_output_scope
     from .presentation_scope import disclosure_exclusions
-    output_scope = publication_output_scope(loop)
+    output_scope, current_disclosure = publication_output_scope(loop, with_review_context=True)
     if output_scope is not None:
         excluded = disclosure_exclusions(*output_scope, rows, claims, artifacts, effects)
         if excluded:
@@ -1604,6 +1604,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         delivery_projection, snapshot, history, gaps,
         dict(_review_context(root, headers, prior_requests, read_relevant, read_sources,
              readback_origins=prior_deliveries.get(root['id'], ()) if selected_readback else ()),
+             current_disclosure=current_disclosure,
              **({'history_coverage': history_coverage} if history_coverage else {}),
              **({'readback_unavailable_members': readback_unavailable} if readback_unavailable else {})), expanded,
         receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
@@ -1667,6 +1668,10 @@ def _verify_publication_state(loop, host, read):
             or read.active_requirements != encode([req for req in state.answer_requirements
                                                    if req.get('lifecycle_status') == 'active'])):
         raise ContractError('publication_revision', '终局生成后原需求内容已变化。')
+    from data_agent.agent.execution_authorization import publication_output_scope
+    _, current_disclosure = publication_output_scope(loop, with_review_context=True)
+    if current_disclosure != read.review_context.get('current_disclosure'):
+        raise ContractError('publication_disclosure', '终局生成后原C14披露范围或来源映射已变化。')
     if current_confirmation_refs(loop, current_request=True,
                                  requirements=host['requirements']) != host['confirmation_refs']:
         raise ContractError('publication_confirmation', '终局生成后确认身份已变化。')

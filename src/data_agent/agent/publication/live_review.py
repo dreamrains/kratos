@@ -23,6 +23,8 @@ INSTRUCTIONS = (
     + METHOD_SCOPE_GUIDANCE +
     'rendered_candidate 是实际拟发布全文，segments 定位本轮文字。historical_delivery 仅按当前有效正式成员与本轮补交共同结算，保旧缺口。'
     'unselected_evidence 仅作反证或解释依据；prior_context 仅供消歧。区分未交付和未计算，旧审核结论不证明当前语义。'
+    'current_disclosure是宿主从本请求原C14核定的披露边界及真实来源映射；所有开放段、默认文字及执行文本引文须符合其中既定字段、窗口与粒度。'
+    '不得重新授权、扩展该边界，或从计算成功、旧答、没有当前许可记录推导无限披露；allow且output_limits为空与没有记录、未决或拒绝不同。'
     '合法叶值仍须核整句关系及产品依赖。通用知识可表达已有数字，数据或混合义务须有实际依据。'
     '仅当保留的段落可独立成立，只依赖本段 sources、原问和已列规则时，可返回 segment_sources_only:true。'
     '若这段还依赖其他产品、历史材料、缺口或全文结构，省略此字段。'
@@ -32,7 +34,7 @@ INSTRUCTIONS = (
     '允许未决的原问可accept准确的未决片段；完整原问另按全部实际交付裁覆盖。无审核或无当前测量不能完成该义务。'
     'constraint核既定完整答复约束。purpose=chart_presentation时，结合chart_artifact的准确对象／参数及chart_presentation的真实系列、样式、尺度、原值、基准和audits核标题、轴、图内annotations／hover及图注含义；文字不得把未知写成0、换方法或范围、隐去必要限制、把探索／未核升级为已验证。已核数值和实际参数由宿主提供，不由文字重证或改写；'
     'purpose=product_presentation只核presentation_position准确属主／原事实位置的表头、scope、方法、限制或状态文字；'
-    '保原字段名、用户标签、路径、ID、分母及未验证性质，不借文字选择产品、改变事实或状态。拒绝后宿主保原文字和全部事实；'
+    '保原字段名、用户标签、路径、ID、分母及未验证性质，不借文字选择产品、改变事实或状态。拒绝后宿主保机械成立的事实和固定必要限制，未经核准的开放默认原文不得回退显示；'
     '同一slot分原文单元审核时，须结合该位置原完整含义，不能漏条件或停止条件。'
     'purpose=source_scale_declaration时，核所引原文是否对实际dataset/column明确声明对应scale；引用、假设、否定、别列或仅呈现参数不能代源尺度声明。'
     '声明仅授权按原文说明呈现，原值和源单位未独立核定的性质保持，不能替代真实卡回复。'
@@ -367,6 +369,8 @@ def review_view(request):
         'text': [p['rendered_text'] for p in row.get('text_parts', ())]} for row in history]
     if request.get('prior_context'):
         result['prior_context'] = deepcopy(request['prior_context'])
+    if request.get('current_disclosure') is not None:
+        result['current_disclosure'] = deepcopy(request['current_disclosure'])
     result['current_candidate'] = {
         'segments': [slot for slot, part in decisions.items() if part['kind']=='text'],
         'products': [product_slots[ref] for ref in products if ref in selected_refs - historical_refs]}

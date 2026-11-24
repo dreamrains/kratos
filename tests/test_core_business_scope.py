@@ -2326,6 +2326,11 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     if positions:assert positions[0]['open_default'] and positions[0]['original_text']==reason
     class Review(_NativeProductModel):
         def review_live(self,request):
+            disclosure=request['current_disclosure']
+            assert disclosure['output_limits']==permission['output_limits']
+            assert disclosure['decision']=='allow' and disclosure['request_id']==root['source_message_ref']
+            assert disclosure['authorization']['response_ref']==root['execution_authorization']['response_ref']
+            assert 'current_disclosure' not in request.get('prior_context',{})
             rows=[(slot,row) for slot,row in request['parts'].items() if row.get('purpose')=='product_presentation']
             if case=='field_limited':assert not rows
             else:
@@ -2360,6 +2365,7 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
     answer=read_answer(loop.session_id,reference)
     assert next(row for row in answer['source_snapshot']['effects'] if row['id']==effect['id'])['details']['missing_handling']['remaining']==1
+    assert answer['review_context']['current_disclosure']==loop._publication_runtime.review_context['current_disclosure']
     public,_=build_view(answer,'turn');assert (marker in encode(public))==(case=='accept_default')
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
@@ -3006,3 +3012,174 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
             stale=disclosure_exclusions(*authorized,catalogue,claims,artifacts,effects,row_checks=row_checks)
             assert leaf['id'] in stale
         assert metadata.read_bytes()==raw  # old published original is unchanged
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+def test_once_review_receives_current_limits_for_filtered_source_and_real_derived_alias(engine,route):
+    import json
+    import pandas as pd
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from tests.support.publication_runtime import native_operation_request,native_terminal_draft,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine
+    times=pd.to_datetime(['2026-10-01T09:00:00+08:00','2026-10-01T11:00:00+08:00'])
+    persist_original_data(loop,'orders',pd.DataFrame({'when':times,'amount':[10,20],'person':['Alice','Bob']}))
+    persist_original_data(loop,'other',pd.DataFrame({'when':times,'amount':[700,800],'person':['Carol','Dave']}))
+    original='Calculate the renamed amount total from orders. Inspect other privately; report only the total and its non-causal limitation.'
+    note='This total describes the supplied observations and does not establish causation.'
+    rename={'name':'orders','operation':'rename','rename_mapping':{'amount':'value'},'save_as':'renamed'}
+    methods=['transform_data','describe_dataset']
+    root=native_operation_request(loop,original,methods)
+    declaration={'kind':'measurement','scope':{'datasets':['renamed'],'quantity':'sum','metrics':['value']}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(datasets=('orders','other'),operations=('transformation','inspection'))
+    for source in permission['sources']:source['allow_derived']=True
+    windows={'period_a':'2026-10-01T09:00:00+08:00~2026-10-01T09:00:00+08:00',
+        'period_b':'2026-10-01T11:00:00+08:00~2026-10-01T11:00:00+08:00','filters':{'date_column':'when'}}
+    permission['output_limits']=[{'source_ref':'orders','fields':['amount','when'],'row_scope':windows,
+        'granularities':['aggregate','metadata']},
+        {'source_ref':'other','fields':[],'row_scope':None,'granularities':['metadata']}]
+    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
+        proposed=[ToolCall('real_rename','transform_data',rename)])
+    changed,created=native_tool_receipt(loop,route,'transform_data',rename)
+    assert changed and created['operation']=='rename' and created['rows']==2 and created['columns']==['when','value','person']
+    for name,column in [('renamed','value'),('other','amount')]:
+        rid,result=native_tool_receipt(loop,route,'describe_dataset',{'name':name,'sum_columns':[column]})
+        assert rid
+        if name=='renamed':selected_receipt=rid
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==selected_receipt)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    total,=[claim for claim in claims if claim['target'].get('statistic')=='sum' and claim['target'].get('metric')=='value']
+    assert total['value']==30
+    seen=[]
+    class Review(_NativeProductModel):
+        def review_live(self,view):
+            disclosure=view['current_disclosure'];seen.append(deepcopy(disclosure))
+            assert disclosure['session_id']==loop.session_id and disclosure['request_id']==root['source_message_ref']
+            assert disclosure['output_limits']==permission['output_limits'] and disclosure['decision']=='allow'
+            assert disclosure['authorization']['response_ref']==root['execution_authorization']['response_ref']
+            sources={row['dataset']:row for row in disclosure['source_bindings']}
+            assert {'orders','other','renamed'}<=sources.keys()
+            assert sources['orders']['origins']==[{'source_ref':'orders',
+                'field_origins':{'when':['when'],'amount':['amount'],'person':['person']}}]
+            origin,=sources['renamed']['origins']
+            assert origin['source_ref']=='orders' and origin['field_origins']['value']==['amount']
+            assert sources['renamed']['identity']['parent_version_ids']==[sources['orders']['identity']['version_id']]
+            assert sources['other']['origins'][0]['source_ref']=='other'
+            assert all(value not in encode(disclosure) for value in ('Alice','Bob','Carol','Dave'))
+            assert not any(claim.get('target',{}).get('dataset')=='other' for claim in view['claims'])
+            assert 'current_disclosure' not in view.get('prior_context',{})
+            return super().review_live(view)
+    reviewer=Review(note,None,None,None,[],review_original=original,review_proposals=[declaration])
+    reviewer.review_texts={note};loop.auxiliary_llm_client=reviewer
+    body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('claim',total['id'])],
+        content=[{'purpose':'interpretation','text':note}]))
+    assert error is None and note in body and len(seen)==len(reviewer.audit_requests)==len(author.requests)==1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    assert answer['review_context']['current_disclosure']==seen[0]
+    narrowed=deepcopy(seen[0]);narrowed['output_limits'][0]['fields']=[]
+    assert runtime._independent_reviewed_text(answer,answer['source_snapshot'],{},
+        answer['review_context']['rule_context'],state=loop.context.analysis_state,current_disclosure=narrowed)==[]
+    public,_=build_view(answer,'turn')
+    assert 'current_disclosure' not in encode(public) and public['body']==body
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
+
+
+@pytest.mark.parametrize('status',['absent','allow','deny','unknown','rejected','unavailable'])
+def test_disclosure_review_material_keeps_no_record_empty_limits_and_nonpermission_distinct(engine,status):
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.execution_authorization import publication_output_scope,authorize_once
+    from tests.support.publication_runtime import native_operation_request
+    loop,_=engine
+    root=native_operation_request(loop,'Explain the method and preserve actual permission status.',['preview_data'])
+    output,absent=publication_output_scope(loop,with_review_context=True)
+    assert output is None and absent['authorization'] is None and absent['output_limits'] is None
+    assert absent['decision'] is None and absent['source_bindings']==[]
+    if status=='absent':return
+    permission=scope()
+    if status in {'deny','unknown'}:
+        permission={key:(status if key=='decision' else []) for key in permission}
+    requested=[]
+    class Observed(FixedAuthorizationClient):
+        def chat(self,*args,**kwargs):
+            pending,material=publication_output_scope(loop,with_review_context=True)
+            assert pending is None and material['authorization']['status']=='requested'
+            assert material['decision'] is None and material['output_limits'] is None
+            requested.append(material)
+            if status=='unavailable':raise OSError('Original fixed transport failure')
+            if status=='rejected':return Response(text='Original malformed authorization response')
+            return super().chat(*args,**kwargs)
+    author=Observed(permitted='all',business_scope=permission);loop.auxiliary_llm_client=author
+    if status=='unavailable':
+        with pytest.raises(OSError):authorize_once(loop,proposed=[ToolCall('scope_status','preview_data',{'name':'orders'})])
+    else:authorize_once(loop,proposed=[ToolCall('scope_status','preview_data',{'name':'orders'})])
+    output,material=publication_output_scope(loop,with_review_context=True)
+    assert len(requested)==1 and material['authorization']['status']==root['execution_authorization']['status']
+    assert material['decision']==(status if status in {'allow','deny','unknown'} else None)
+    assert material['output_limits']==([] if status=='allow' else None)
+    assert (output is not None)==(status=='allow')
+    assert material['authorization']['request_ref']==root['execution_authorization']['request_ref']
+
+
+def test_changed_disclosure_material_invalidates_service_cache_without_reopening_once_review(engine):
+    from data_agent.agent.publication import runtime,snapshots
+    from data_agent.agent.publication.contracts import ContractError
+    from tests.support.publication_runtime import native_terminal_draft
+    loop,_=engine
+    author=authorize(loop,scope())
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','sum_columns':['amount']})
+    assert rid and next(row['stats']['sum'] for row in result['field_statistics'] if row['name']=='amount')==180
+    prepared=native_terminal_draft(loop)
+    read=loop._publication_runtime
+    service=runtime._publication_service_for(loop,prepared)
+    # A cache unit stimulus, not a new permission grant: leave actual products
+    # and all real C14 originals unchanged, make only the cached context stale.
+    changed=deepcopy(read.review_context)
+    changed['current_disclosure']['output_limits']=[{'source_ref':'orders','fields':['amount'],
+        'row_scope':None,'granularities':['aggregate']}]
+    service.current_disclosure=changed['current_disclosure']
+    loop._publication_audit_used=True
+    fresh=runtime._publication_service_for(loop,prepared)
+    assert fresh is not service and fresh.snapshot.digest==service.snapshot.digest
+    assert fresh.product_detail_paths==service.product_detail_paths and fresh.current_disclosure!=service.current_disclosure
+    assert fresh.auditor is None and loop._publication_audit_used and len(author.requests)==1
+    loop._publication_runtime=read._replace(review_context=changed)
+    with pytest.raises(ContractError) as refused:
+        snapshots._verify_publication_state(loop,read.snapshot.as_dict(),loop._publication_runtime)
+    assert refused.value.code=='publication_disclosure'
+    loop._publication_runtime=read
+    snapshots._verify_publication_state(loop,read.snapshot.as_dict(),read)
+
+
+@pytest.mark.parametrize('fault',['bytes','missing'])
+def test_bad_current_c14_original_stops_before_semantic_review_with_same_products(engine,fault):
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.contracts import ContractError
+    from tests.support.publication_runtime import native_terminal_draft
+    loop,cfg=engine
+    author=authorize(loop,scope())
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','sum_columns':['amount']})
+    assert rid and next(row['stats']['sum'] for row in result['field_statistics'] if row['name']=='amount')==180
+    prepared=native_terminal_draft(loop)
+    service=runtime._publication_service_for(loop,prepared)
+    material=loop._publication_runtime.review_context['current_disclosure']
+    path=cfg.sessions_resolved/loop.session_id/material['authorization']['response_ref']['path']
+    original=path.read_bytes()
+    try:
+        if fault=='bytes':path.write_bytes(original+b' ')
+        else:path.unlink()
+        with pytest.raises((ContractError,OSError)):
+            runtime._publication_service_for(loop,prepared)
+        assert not getattr(loop,'_publication_audit_used',False) and len(author.requests)==1
+        assert loop._publication_service is service and not loop.context.analysis_state.accepted_answers
+    finally:path.write_bytes(original)
+    assert runtime._publication_service_for(loop,prepared) is service

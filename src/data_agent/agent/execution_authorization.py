@@ -1233,15 +1233,35 @@ def _create_execution_authorization_owner():
             if selected is None or not set(selected)<=set(grants[0]['product_refs']):
                 raise ContractError('execution_rewrite_scope','原答读取超出本次具名正式成员许可。')
 
-    def publication_output_scope(loop):
+    def publication_output_scope(loop, *, with_review_context=False):
         """Read the same verified C14 for disclosure, independently of compute."""
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
-        if record is None or record['status']!='decided' or record['business_scope']['decision']!='allow':
-            return None
-        sources,grants = _advance_request_sources(loop, canonical[1], record,
-            loop.context.workspace._publication_source_identities())
-        return deepcopy(record['business_scope']),grants,record
+        decision = record['business_scope']['decision'] if record and record['status']=='decided' else None
+        output = None
+        sources,grants = {},{}
+        if decision=='allow':
+            sources,grants = _advance_request_sources(loop, canonical[1], record,
+                loop.context.workspace._publication_source_identities())
+            output = deepcopy(record['business_scope']),grants,record
+        if not with_review_context:
+            return output
+        # Materials for the existing semantic review, not a second permission
+        # state. Keep every current limit, including sources with no product.
+        identity = _record_identity(record)
+        review = {'session_id':loop.session_id,'request_id':canonical[3]['request_id'],
+            'source_sha256':canonical[3]['source_sha256'],
+            'authorization':{key:deepcopy(identity[key]) for key in
+                ('schema','status','input_digest','request_ref','response_ref')} if identity is not None else None,
+            'decision':decision,
+            'output_limits':deepcopy(output[0]['output_limits']) if output is not None else None,
+            'source_bindings':[{'dataset':name,
+                'identity':{key:deepcopy(sources[name][key]) for key in
+                    ('version_id','fingerprint','parent_version_ids','ancestor_version_ids') if key in sources[name]},
+                'origins':[{'source_ref':grant['source_ref'],
+                    'field_origins':deepcopy(grant['_field_origins'])} for grant in rows]}
+                for name,rows in grants.items() if name in sources]}
+        return output,review
 
     def receipt_output_scope(context, receipt, *, with_grants=True):
         """Read a receipt's original disclosure scope; never grant new execution."""

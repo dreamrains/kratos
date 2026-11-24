@@ -507,7 +507,9 @@ def _publication_service_for(loop, raw):
         raise ContractError('request_terminal_draft', '宿主终稿合同错误：'+exc.code, path=exc.path)
     cache=getattr(loop,"_publication_service",None)
     read = loop._publication_runtime
-    if cache is None or cache.snapshot.digest!=snapshot.digest or cache.product_detail_paths!=read.product_detail_paths:
+    _owned_snapshots._verify_publication_state(loop,snapshot.as_dict(),read)
+    if (cache is None or cache.snapshot.digest!=snapshot.digest or cache.product_detail_paths!=read.product_detail_paths
+            or cache.current_disclosure!=read.review_context.get('current_disclosure')):
         # One audit budget belongs to this turn even if a late snapshot changed.
         used=getattr(loop,"_publication_audit_used",False)
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
@@ -613,9 +615,11 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         retain_from=answer)
 
 
-def _independent_reviewed_text(answer, current, owners, rule_context, *, state, execution_texts=()):
+def _independent_reviewed_text(answer, current, owners, rule_context, *, state, execution_texts=(), current_disclosure=None):
     """Keep exact reviewed spans whose full original support remains available."""
     if answer.get('review_context', {}).get('rule_context', {}) != rule_context:
+        return []
+    if answer.get('review_context', {}).get('current_disclosure') != current_disclosure:
         return []
     old = answer['source_snapshot']
     projected = {r['id']:r for r in current['requirements'] if not r['withdrawn']}
@@ -686,8 +690,10 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
         literal_evidence=prepared.literal_evidence if prepared else None)
     rule_context = getattr(loop, '_publication_rule_context', {}) if prepared or retain_from else {}
     retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners, rule_context,
-        state=loop.context.analysis_state, execution_texts=read.execution_texts) if retain_from else []
+        state=loop.context.analysis_state, execution_texts=read.execution_texts,
+        current_disclosure=read.review_context.get('current_disclosure')) if retain_from else []
     service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
+                                 prior_context=read.review_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
                                  retained_text=retained_text, execution_texts=read.execution_texts,
                                  product_detail_paths=read.product_detail_paths)

@@ -185,6 +185,8 @@ create_chart按本次真实chart_text及数据只生成并保存一次原图，_
 
 全部读取消费者包括session.public_messages._validate_reply_reference／read_accepted_reply／accepted_chart_artifacts／public_messages／assistant_replies、history展开／冷热、renderer.accepted_render_rows／rendered_product_refs、CanonicalAnswerOrigins／answer_source／runtime baseline、report._conversation_source／export_conversation／export_session_history／export_assistant_reply／_publication_appendix、review_context／rule_context的规则原件SHA核验以及workbench／Web／CLI／SSE／下载。正例为现有v4原问／原文／正式成员／原规则SHA在新运行下准确冷读与原格式导出，改写生成新AA且零重算；负例保越界、错会话／身份、坏文件／正文SHA、未知版本、非正式成员、失效源／错规则原件分别拒绝，不以历史只读放行执行。其他独立必需结构以后若确需新AA版本，须先证明现有字段不能承载并迁全writer与上述reader；当前reader按受支持历史数据版本核原身份／SHA，不调用旧运行作者／许可／wrapper，不仅改SCHEMA常量使旧答失效。
 
+原一次开放审核须收到本请求已核C14的完整output_limits与真实source_ref→数据集／版／原字段父映射；复用本次publication_output_scope的同份结果，经现有review_context送入Service和实际review_view，当前材料不混入prior_context消歧。该材料只有原许可出处及披露约束，不含数据内容或另一份有效许可状态；审稿不能重新授权、扩大字段／窗口／粒度，允许且无附加限制与无记录／未决／拒绝保持区分，不为纯咨询强制C14或增加审核。相同产品集合下材料变化仍使旧Service失效，提交与失败保留按同份原件／来源映射核；旧段落不能借保留路径跨披露边界，一次预算不重开。内部AA原review_context保同份材料而公开视图不带出，历史正式正文／原字节不重审、不改写。
+
 ### 3.4 逐项退出、保留与替代（完整用户链）
 
 | 需退出的语义决定／当前符号 | 保留职责 | 替代与必须同时迁移的消费者 | 完成反证与用户链判据 |
