@@ -56,6 +56,23 @@ def _reviewed_guidance(answer, requirement, current_claim_ids, requirement_curre
     return result
 
 
+def _quantity_text_rows(answer):
+    """Actual accepted operand spans, without granting their parent product."""
+    from data_agent.agent.publication.answer_references import quantity_members
+    formal={row['ref'] for row in accepted_render_rows(answer,{'claim'},visible=True)}
+    result=[]
+    for trace in accepted_render_rows(answer,{'text'},visible=True):
+        start,end=trace.get('start'),trace.get('end')
+        if (trace.get('semantic_reviewed') is not True or type(start) is not int or type(end) is not int
+                or not 0<=start<end<=len(answer['body']) or answer['body'][start:end]!=trace.get('rendered_text')):continue
+        members=quantity_members(trace.get('host_bindings',()))
+        for cid in dict.fromkeys(row['claim_id'] for row in members if row['claim_id'] not in formal):
+            selected=[row for row in members if row['claim_id']==cid]
+            identity='reference_'+digest(encode(sorted(selected,key=encode)))[7:31]
+            result.append((identity,cid,trace,selected))
+    return result
+
+
 def workbench_answer_scope(answer, receipt_owners):
     """The saved answer's membership, used only to avoid opening redundant originals."""
     claims = list(accepted_render_rows(answer, {'claim'}))
@@ -63,10 +80,12 @@ def workbench_answer_scope(answer, receipt_owners):
     host = answer['source_snapshot']
     completed = {req['id'] for req in host['requirements']
                  if req.get('request_root') and outcomes.get(req['id']) == 'answered'}
+    references=[row[0] for row in _quantity_text_rows(answer)]
     return {
         'visible': [row['ref'] for row in claims if row.get('rendered_text')]
                    + [row['ref'] for row in accepted_render_rows(answer,{'hypothesis'},visible=True)
-                      if row.get('semantic_reviewed') is True],
+                       if row.get('semantic_reviewed') is True]+references,
+        'references':references,
         'claims': [row['ref'] for row in claims],
         'pending': [rid for rid, status in outcomes.items() if status not in {'answered', 'withdrawn'}],
         'closed': [rid for rid, status in outcomes.items() if status in {'answered', 'withdrawn'}],
@@ -184,7 +203,7 @@ def build_workbench_view(state, *, current_request=None):
     for reference in history:
         sha = reference.get('sha256')
         scope = state.workbench_answers.get(sha)
-        keys = ('visible', 'claims', 'pending', 'closed', 'receipts','guidance')
+        keys = ('visible', 'claims', 'pending', 'closed', 'receipts','guidance','references')
         if not isinstance(scope, dict) or not all(isinstance(scope.get(k), list)
                 and all(isinstance(value, str) for value in scope[k]) for k in keys):
             # Old answers have no membership saved by the commit. Read exactly
@@ -277,6 +296,21 @@ def build_workbench_view(state, *, current_request=None):
                 conclusions.append({"id": claim["id"], "claim": label,
                     "summary": trace['rendered_text'], "confidence": "host_verified",
                     "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
+            for identity,cid,value_trace,members in _quantity_text_rows(answer):
+                if identity in seen or cid not in claims:continue
+                seen.add(identity)
+                claim=claims[cid];basis=_basis_text(answer,[value_trace],cid)
+                current=claim_current(claim)
+                trace=current_product_trace(claim,[value_trace],original_requirements) if current else None
+                if trace is None:
+                    metadata_unknown=unknown_metadata(claim['basis_refs'])
+                    pending.append({'id':identity,'claim':'历史准确结果引用','status':'unassessed' if metadata_unknown else 'stale',
+                        'status_label':'元数据当前性未核实' if metadata_unknown else '失效历史结果引用',
+                        'basis':basis,'gap':'原来源、回执或业务范围当前无法核实；原已接受字句保留。','next_step':''})
+                    continue
+                bases[cid]='\n\n'.join(dict.fromkeys([bases[cid],basis])) if cid in bases else basis
+                conclusions.append({'id':identity,'claim':'准确结果引用','summary':basis,'confidence':'reference_bound',
+                    'dataset':claim['scope']['dataset'],'answer_id':reference['answer_id']})
             guidance_claims=set()
             def execution_text_current(binding):
                 origin = binding['proof']['origin']

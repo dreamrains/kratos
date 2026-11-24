@@ -579,7 +579,7 @@
                 <template x-for="conclusion in visibleListItems('workbench-verified', verifiedConclusions())" :key="conclusion.id">
                   <div class="workbench-item">
                     <div class="text-xs font-medium text-stone-700 dark:text-stone-300" x-text="conclusion.claim"></div>
-                    <div class="text-xs text-stone-500 mt-1" x-text="conclusion.confidence === 'semantic_reviewed' ? '语义审核：' + ({supported:'支持',refuted:'反证',contested:'冲突',unresolved:'未决'}[conclusion.relation] || '未核') : '已核计算事实'"></div>
+                    <div class="text-xs text-stone-500 mt-1" x-text="conclusion.confidence === 'reference_bound' ? '准确结果引用；开放文字已审核' : conclusion.confidence === 'semantic_reviewed' ? '语义审核：' + ({supported:'支持',refuted:'反证',contested:'冲突',unresolved:'未决'}[conclusion.relation] || '未核') : '已核计算事实'"></div>
                     <details x-show="conclusion.summary" class="workbench-conclusion-details mt-1">
                       <summary>查看证据与限制</summary>
                       <div class="workbench-conclusion-summary prose prose-sm dark:prose-invert max-w-none" x-html="renderMarkdown(conclusion.summary, null, false)"></div>

@@ -590,6 +590,14 @@ def _synthesis_detail_paths(output_scope,product,method,effect,checks):
                 fields=([metric] if key in {'metric','missing_values','nonnumeric_values','nonfinite_values'} else
                         [] if key=='rows' else [date] if key in {'start','end','timezone','missing_dates','invalid_dates'} else [date,metric])
                 members.append((path,source,fields,[kind,source,key]))
+    if not effect:
+        for index,group in enumerate(product.get('target',{}).get('synthesis_contributions',())):
+            for source in group:
+                metric=method['metric_map'][source]
+                for key in ('day','date_column','metric_column','effective_rows','time_range'):
+                    fields=([metric] if key=='metric_column' else [date,metric] if key=='effective_rows' else [date])
+                    source_path=['parameters'] if key in {'date_column','metric_column'} else ['aligned_data',index,source]
+                    members.append((['target','synthesis_contributions',index,source,key],source,fields,source_path))
     for path,source,fields,source_path in members:
         if output_scope is not None:
             denied=False

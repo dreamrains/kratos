@@ -685,10 +685,41 @@ def _synthesis_caption(method, base):
     return '\n\n'.join(pieces)
 
 
+def _synthesis_reference_context(claim, member):
+    path=member['path'];target=claim['target'];method=target['synthesis_method']
+    if (member['kind']!='quantity' or len(path)!=2 or type(path[0]) is not int
+            or not 0<=path[0]<len(claim['value']) or path[1] not in method['source_datasets']
+            or claim['value'][path[0]][path[1]] is None):return ''
+    index,source=path
+    observations=target.get('synthesis_contributions',())
+    if index>=len(observations) or source not in observations[index]:return ''
+    detail=observations[index][source];base=['target','synthesis_contributions',index,source]
+    rows=[];withheld=False
+    for key,label in [('day','所引值的自然日坐标'),('date_column','本源实际时间字段'),
+            ('metric_column','本源实际指标字段'),('effective_rows','本源该日有效贡献行数'),
+            ('time_range','本源该日实际贡献时刻边界')]:
+        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),_displayed_detail([*base,key],detail[key])])
+        else:withheld=True
+    pieces=[_cell(_present([*base,'heading'],'所引日值的方法与范围','heading'))+'：'+_cell(source)]
+    config=['target','synthesis_method']
+    for key,label in [('method','实际方法'),('status','实际方法状态'),('grain','实际聚合粒度'),('timezone','实际共同业务时区')]:
+        if _detail_allowed([*config,key]):rows.append([_present([*config,key],label,'heading'),_displayed_detail([*config,key],method[key])])
+        else:withheld=True
+    if rows:pieces.append(_table([_heading([*base,'label'],'方法项目'),_heading([*base,'value'],'实际值')],rows))
+    pieces.append(_cell(_present([*base,'time_roles'],
+        '仅对本源该自然日的有限有效观测求和；贡献行数不是全源样本量。日标签是聚合坐标，贡献时刻边界不是连续覆盖、全天完整或采集截止的证明；未知不补零，真实零保留。','limitation')))
+    if withheld:pieces.append(_cell(_present([*base,'withheld'],
+        '部分所引日值的方法详情未获本轮披露资格；原件保留，详情尚未完整交付。','limitation')))
+    if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
+    return '\n\n'.join(pieces)
+
+
 def reference_context_text(claim, members):
     """Necessary method context for these exact operands, never a parent table."""
     target=claim.get('target',{})
     basis=claim.get('basis_refs') or [{}]
+    if target.get('tool')=='synthesize_time_series' and basis[0].get('result_path')==['aligned_data'] and target.get('synthesis_method'):
+        return '\n\n'.join(text for member in members if (text:=_synthesis_reference_context(claim,member)))
     if (target.get('tool')!='forecast' or basis[0].get('result_path')!=['forecast']
             or not target.get('forecast_method')):return ''
     indices=sorted({row['path'][0] for row in members if row['kind']=='quantity'
@@ -1429,13 +1460,19 @@ class Renderer:
         self._pending_claims.append((claim, context, part_id, ref, list(requirement_ids)))
 
     def add_reference_context(self, claim, members, *, source_part_id, requirement_ids):
+        if claim.get('target',{}).get('tool')=='synthesize_time_series' and len(members)>1:
+            for member in members:
+                self.add_reference_context(claim,[member],source_part_id=source_part_id,requirement_ids=requirement_ids)
+            return
         shown=[]
         with _presenting({'kind':'claim','ref':claim['id']},labels=self._labels,
                 detail_paths=self._product_detail_paths.get(claim['id'],[]) if self._product_detail_paths is not None else None,
                 shown_details=shown):
             value=reference_context_text(claim,members)
         if not value:return
-        self.add(value,part_id=source_part_id+':method:'+claim['id'],kind='limitation',ref=claim['id'],requirement_ids=requirement_ids)
+        suffix=(':'+str(members[0]['path'][0])+':'+members[0]['path'][1]
+            if claim.get('target',{}).get('tool')=='synthesize_time_series' else '')
+        self.add(value,part_id=source_part_id+':method:'+claim['id']+suffix,kind='limitation',ref=claim['id'],requirement_ids=requirement_ids)
         self.trace[-1].update(scope_claims=[claim['id']],product_detail_paths=shown,
             scope_bindings=[dict(deepcopy(member),part_id=source_part_id) for member in members])
 

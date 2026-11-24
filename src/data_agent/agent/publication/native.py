@@ -448,6 +448,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                     {method['date_column'],*method['metric_map'].values()})}
             claim["target"]["deliverable"]=key in {"aligned_data","aligned_rows","coverage","observation","missing_aligned_dates"}
             if key=="aligned_data":
+                claim['target']['synthesis_contributions']=deepcopy(result['aligned_contributions'])
                 claim["label"]="多来源自然日合计与外对齐原值"
                 gaps=[]
                 if any(row['excluded_rows'] for row in result['observation'].values()):

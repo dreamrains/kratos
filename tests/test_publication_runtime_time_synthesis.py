@@ -150,7 +150,7 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,mo
  assert expected in values,'Normal Loop marked series answered without the requested aligned numerical values'
 
 
-@pytest.mark.parametrize('fault',['aligned_rows','coverage','identity','actual_values','observation','parameters','missing','status','count_type','zero_as_bool'])
+@pytest.mark.parametrize('fault',['aligned_rows','coverage','identity','actual_values','observation','parameters','missing','status','count_type','zero_as_bool','contribution_count','contribution_time'])
 def test_original_time_synthesis_tamper_needs_closed_source_validation_s3_time_synthesis(engine,monkeypatch,fault):
  from copy import deepcopy
  from tests.test_trusted_publication_semantics import execute
@@ -171,6 +171,8 @@ def test_original_time_synthesis_tamper_needs_closed_source_validation_s3_time_s
   elif fault=='parameters':r['parameters']={'date_col':'other','metric_map':{'experiment':'other'}}
   elif fault=='missing':r['missing_aligned_dates']['experiment']=999
   elif fault=='count_type':r['missing_aligned_dates']['experiment']=False
+  elif fault=='contribution_count':r['aligned_contributions'][0]['experiment']['effective_rows']=999
+  elif fault=='contribution_time':r['aligned_contributions'][0]['experiment']['time_range']['start']='2026-10-01T23:59:00'
   elif fault=='zero_as_bool':
    assert r['aligned_data'][0]['experiment']==0 and type(r['aligned_data'][0]['experiment']) is int
    r['aligned_data'][0]['experiment']=False

@@ -74,7 +74,7 @@ def _time_synthesis_result(frames, identities, arguments):
     """One original sum/outer-alignment owner, shared with host revalidation."""
     from pandas.api.types import is_integer_dtype
     names, metric_map = _synthesis_parameters(arguments)
-    series, coverage, observation, timezones = [], {}, {}, set()
+    series, coverage, observation, timezones, contributions = [], {}, {}, set(), {}
     for name in names:
         frame = frames.get(name)
         date_col, metric = arguments['date_col'], metric_map[name]
@@ -86,6 +86,12 @@ def _time_synthesis_result(frames, identities, arguments):
         count = observation[name]['effective_rows']
         if not count:
             raise ValueError(f"数据集 '{name}' 没有可用的有限日期/数值观测。")
+        # These observations belong to the same finite contributors as the
+        # original sum. Bounds describe observed instants, never a filled span.
+        contributions[name] = {day.isoformat(): {
+            'day':day.isoformat(),'date_column':date_col,'metric_column':metric,'effective_rows':int(len(times)),
+            'time_range':{'start':times.min().isoformat(),'end':times.max().isoformat()},
+        } for day,times in dates.loc[valid].groupby(dates.loc[valid].dt.normalize())}
         working = pd.DataFrame({'date': dates.loc[valid].dt.normalize(), name: numbers.loc[valid]})
         # Integer addition must not wrap at int64; floating sums retain pandas' algorithm.
         if is_integer_dtype(working[name].dtype):
@@ -132,7 +138,9 @@ def _time_synthesis_result(frames, identities, arguments):
         'source_identities': {name: identities[name] for name in names},
         'parameters': {'date_col': arguments['date_col'], 'metric_map': metric_map, 'grain': 'calendar_day', 'timezone': next(iter(timezones))},
         'coverage': coverage, 'observation': observation, 'aligned_rows': int(len(aligned)),
-        'aligned_data': records, 'missing_aligned_dates': missing, 'completion_gaps': gaps,
+        'aligned_data': records,
+        'aligned_contributions': [{name:contributions[name][row['date']] for name in names if row[name] is not None} for row in records],
+        'missing_aligned_dates': missing, 'completion_gaps': gaps,
         'limitations': ['按各来源同一明确时区的自然日求和并外对齐；无时区输入按其自然日。',
                         '仅对有限有效观测求和；排除原因可能重叠，联合排除数独立披露。',
                         '未观测值保持未知；真实观测零保留零；不推断业务 join、跨来源可加性或因果。'],

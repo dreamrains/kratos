@@ -3283,6 +3283,132 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
 
 
+@pytest.mark.parametrize('route,disclosure',[('registry','first_day'),('direct','two_days'),('automatic','value_only')])
+def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samples(engine,route,disclosure):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.answer_references import expand_reference_tables,quantity_members
+    from data_agent.agent.publication.answer_source import build_view,source_page,accepted_product_detail_paths
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.contracts import encode,digest
+    from data_agent.agent.workbench_view import _basis_text,build_workbench_view,workbench_answer_scope
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_numeric_literal
+    loop,cfg=engine
+    times=['2026-10-01T09:00:00+08:00','2026-10-01T10:00:00+08:00',
+        '2026-10-02T11:00:00+08:00','2026-10-02T12:00:00+08:00','2026-10-02T13:00:00+08:00']
+    persist_original_data(loop,'a',pd.DataFrame({'when':times+['bad'],'revenue':[4,6,5,7,8,999],
+        'note':['Alice_private_sample']*6}))
+    persist_original_data(loop,'b',pd.DataFrame({'when':[times[0],times[2]],'orders':[100,200]}))
+    original='Compute the original complete daily alignment privately; publish the permitted a daily values with their own actual method and sample details.'
+    root=native_operation_request(loop,original,['synthesize_time_series'])
+    declaration={'kind':'measurement','scope':{'datasets':['a'],'quantity':'value','metrics':['revenue']}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(datasets=('a','b'),operations=('transformation',))
+    windows={'period_a':times[0]+'~'+times[1],'filters':{'date_column':'when'}}
+    if disclosure=='two_days':windows['period_b']=times[2]+'~'+times[4]
+    permission['output_limits']=[{'source_ref':'a','fields':['revenue'] if disclosure=='value_only' else ['when','revenue'],
+        'row_scope':windows,'granularities':['metadata','aggregate']},
+        {'source_ref':'b','fields':[],'row_scope':None,'granularities':['metadata','aggregate']}]
+    args={'names':'a,b','date_col':'when','metric_map':{'a':'revenue','b':'orders'}}
+    author=authorize_existing_request(loop,permitted=['synthesize_time_series'],business_scope=permission,
+        proposed=[ToolCall('real_daily_contributors','synthesize_time_series',args)])
+    rid,result=native_tool_receipt(loop,route,'synthesize_time_series',args)
+    assert rid and [(row['a'],row['b']) for row in result['aligned_data']]==[(10,100),(20,200)]
+    assert result['observation']['a']['rows']==6 and result['observation']['a']['effective_rows']==5
+    assert [row['a']['effective_rows'] for row in result['aligned_contributions']]==[2,3]
+    assert result['aligned_contributions'][0]['a']['time_range']=={'start':times[0],'end':times[1]}
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    parent,=[row for row in claims if row['basis_refs'][0]['result_path']==['aligned_data']]
+    assert all('synthesis_contributions' not in row['target'] for row in claims if row['id']!=parent['id'])
+    runtime.publication_prompt(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json);offered=expand_reference_tables(view)
+    assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
+    indices=[0,1] if disclosure=='two_days' else [0]
+    contents=[];texts=[]
+    for index in indices:
+        slot,= [slot for slot,row in offered.items() if row.get('claim_id')==parent['id'] and row.get('path')==[index,'a']]
+        prefix='First daily total: ' if index==0 else 'Second daily total: '
+        contents.append({'purpose':'interpretation','runs':[{'text':prefix},{'ref':slot,'display':{'style':'raw','decimals':0}},{'text':'.'}]})
+        texts.append(prefix+str(10 if index==0 else 20)+'.')
+    class Review(_NativeProductModel):
+        def review_live(self,request):
+            assert request['current_disclosure']['output_limits']==permission['output_limits']
+            for index in indices:
+                label=times[0] if index==0 else times[2]
+                if disclosure!='value_only':assert label in request['rendered_candidate']
+            return super().review_live(request)
+    reviewer=Review(original,None,None,None,[],review_original=original,review_proposals=[declaration])
+    reviewer.review_texts=set(texts);loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('daily_leaf_method','submit_answer',{'products':[],'content':contents})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and all(text in body for text in texts)
+    assert len(author.requests)==len(reviewer.audit_requests)==1
+    assert 'Alice_private_sample' not in body and not any(has_numeric_literal(body,n) for n in (100,200,999))
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference);public,_=build_view(answer,'turn')
+    contexts=[row for row in answer['render_trace'] if row.get('scope_bindings')]
+    assert len(contexts)==len(indices) and not public['claims']
+    for index in indices:
+        context,=[row for row in contexts if row['scope_bindings'][0]['path']==[index,'a']]
+        member={'kind':'quantity','claim_id':parent['id'],'path':[index,'a']}
+        actual=accepted_product_detail_paths(answer,'claim',parent['id'],members=[member])
+        base=['target','synthesis_contributions',index,'a']
+        assert ([*base,'effective_rows'] in actual)==(disclosure!='value_only')
+        assert all(path[:2]!=['target','synthesis_contributions'] or path[2:4]==[index,'a'] for path in actual)
+        if disclosure!='value_only':
+            assert has_numeric_literal(context['rendered_text'],2 if index==0 else 3)
+            assert times[0 if index==0 else 2] in context['rendered_text']
+        else:assert '详情尚未完整交付' in context['rendered_text'] and not any(time in context['rendered_text'] for time in times)
+        value_part,=[row for row in answer['render_trace'] if row['part_id']==context['scope_bindings'][0]['part_id']]
+        assert member in quantity_members(value_part['host_bindings'])
+        assert context['rendered_text'] in _basis_text(answer,[value_part],parent['id'])
+        for other_context in contexts:
+            if other_context is not context:assert other_context['rendered_text'] not in _basis_text(answer,[value_part],parent['id'])
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    scope_view=workbench_answer_scope(answer,{})
+    assert not scope_view['claims'] and len(scope_view['references'])==len(indices)
+    workbenches=[build_workbench_view(loop.context.analysis_state),
+        Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))]
+    for workbench in workbenches:
+        rows=[row for row in workbench['verified_conclusions'] if row.get('confidence')=='reference_bound']
+        assert len(rows)==len(indices) and not workbench['reviewed_guidance']
+        for context in contexts:
+            row,=[row for row in rows if context['rendered_text'] in row['summary']]
+            assert all(other['rendered_text'] not in row['summary'] for other in contexts if other is not context)
+        assert all(row['id']!=parent['id'] for row in rows)
+    pages=[];offset=0
+    while True:
+        page=source_page(loop.context,reference['path'],expected_sha256=reference['sha256'],source_answer=reference['answer_id'],
+            scope='turn',offset=offset,max_chars=2000,limit=None)
+        pages.append(page)
+        if page['next_offset'] is None:break
+        offset=page['next_offset']
+    assert json.loads(''.join(page['content'] for page in pages))==public
+    assert all(page['view_sha256']==digest(encode(public)) for page in pages)
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        if fmt=='markdown':assert all(context['rendered_text'] in content for context in contexts)
+        elif disclosure!='value_only':assert '有效贡献行数' in content
+        assert 'Alice_private_sample' not in content and not any(has_numeric_literal(content,n) for n in (100,200,999))
+    assert path.read_bytes()==raw
+
+
 @pytest.mark.parametrize('partial,disclosure,retain,accept_heading,accept_value',[
     (False,'future_only',False,True,True),(True,'future_only',False,True,True),
     (False,'history_and_selected',False,True,True),(True,'history_and_selected',False,True,True),
@@ -3303,7 +3429,8 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     from data_agent.agent.publication.contracts import encode,digest,SCHEMA,ContractError
     from data_agent.session.history import load_session
     from data_agent.tools.report import export_assistant_reply
-    from data_agent.agent.workbench_view import _basis_text
+    from data_agent.agent.workbench_view import _basis_text,build_workbench_view
+    from data_agent.agent.analysis_state import load_analysis_state
     from tests.support.publication_runtime import native_operation_request,_NativeProductModel
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
@@ -3429,6 +3556,11 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     assert context['rendered_text'] in _basis_text(answer,[value_trace],parent['id'])
     sibling=deepcopy(value_trace);sibling['host_bindings'][0]['proof']['path']=[0,'yhat']
     assert context['rendered_text'] not in _basis_text(answer,[sibling],parent['id'])
+    for workbench in [build_workbench_view(loop.context.analysis_state),
+            Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))]:
+        rows=[row for row in workbench['verified_conclusions'] if row.get('confidence')=='reference_bound']
+        assert len(rows)==1 and context['rendered_text'] in rows[0]['summary']
+        assert rows[0]['id']!=parent['id'] and not workbench['reviewed_guidance'] and len(calls)==2
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
