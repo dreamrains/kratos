@@ -2903,6 +2903,23 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,m
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
     view=json.loads(offered.view_json)
     leaf_slot,=[slot for slot,row in view['product_slots'].items() if row['ref']==leaf['id']]
+    from copy import deepcopy
+    from data_agent.agent.publication.snapshots import freeze_host_snapshot
+    from data_agent.agent.publication.contracts import ContractError
+    original_host=loop._publication_runtime.snapshot.as_dict();mechanical=deepcopy(original_host);mechanical.pop('schema')
+    assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
+    if field_scope=='y_only' and selection=='product':
+        for fault in ('missing','value','count','path','extra','target'):
+            broken=deepcopy(mechanical);row=next(row for row in broken['claims'] if row['id']==leaf['id'])
+            if fault=='missing':row['target'].pop('curve_point')
+            elif fault=='value':row['target']['curve_point']['y']=999
+            elif fault=='count':row['target']['curve_point']['n_observed']=True
+            elif fault=='path':row['basis_refs'][0]['result_path'][1]=7
+            elif fault=='extra':row['target']['curve_point']['unbound_note']='Alice'
+            else:row['target']['unbound_method_projection']={}
+            with pytest.raises(ContractError) as refused:freeze_host_snapshot(**broken)
+            assert refused.value.code in {'curve_point','invalid_fields'}
+    assert loop._publication_runtime.snapshot.as_dict()==original_host
     assert any(row['ref']==whole['id'] for row in view['product_slots'].values())==(field_scope=='complete_points')
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
     loop.auxiliary_llm_client=reviewer
@@ -3385,6 +3402,27 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     runtime.publication_prompt(loop)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json);offered=expand_reference_tables(view)
+    from copy import deepcopy
+    from data_agent.agent.publication.snapshots import freeze_host_snapshot
+    from data_agent.agent.publication.contracts import ContractError
+    original_host=loop._publication_runtime.snapshot.as_dict();mechanical=deepcopy(original_host);mechanical.pop('schema')
+    assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
+    if route=='registry':
+        for fault in ('missing','count','field','day','time','owner','total','extra'):
+            broken=deepcopy(mechanical);target=next(row['target'] for row in broken['claims'] if row['id']==parent['id'])
+            if fault=='missing':target.pop('synthesis_contributions')
+            elif fault=='owner':target['synthesis_contributions'][0]['unbound_source']=deepcopy(target['synthesis_contributions'][0]['a'])
+            elif fault=='extra':target['synthesis_contributions'][0]['a']['unbound_note']='Alice'
+            else:
+                detail=target['synthesis_contributions'][0]['a']
+                if fault=='count':detail['effective_rows']=True
+                elif fault=='field':detail['metric_column']='orders'
+                elif fault=='day':detail['day']=target['synthesis_contributions'][1]['a']['day']
+                elif fault=='time':detail['time_range']['start']='not_an_instant'
+                else:detail['effective_rows']+=1
+            with pytest.raises(ContractError) as refused:freeze_host_snapshot(**broken)
+            assert refused.value.code in {'synthesis_contributions','invalid_fields'}
+    assert loop._publication_runtime.snapshot.as_dict()==original_host
     assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
     indices=[0,1] if disclosure=='two_days' else [0]
     contents=[];texts=[]

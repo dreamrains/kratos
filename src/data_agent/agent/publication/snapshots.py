@@ -57,6 +57,65 @@ def validate_hypothesis_execution_context(part, claims, contexts):
     if set(executions) != used:
         raise ContractError('hypothesis_execution_context', '执行投影不能夹带未引用的其他回执。')
 
+def _validate_point_method_members(claim):
+    """Strict shapes/ownership of the original producer's point observations."""
+    import math
+    target=claim['target'];basis=claim['basis_refs']
+    path=basis[0].get('result_path') if isinstance(basis,list) and len(basis)==1 else None
+    scalar=(target.get('tool')=='curve_fitting' and isinstance(path,list) and len(path)==3
+        and path[0]=='points' and path[-1]=='y' and 'curve_observation' in target)
+    if 'curve_point' in target or scalar:
+        if not scalar or 'curve_point' not in target:
+            raise ContractError('curve_point','单点方法必须属于原曲线的准确y标量。')
+        point=target['curve_point'];curve=target['curve_observation'];config=curve['configuration']
+        required={'x','y','n_observed','n_excluded_zeros','n_excluded_immature','n_excluded_invalid','weight_sum'}
+        if config['compare_weights']:required.add('ordinary_mean')
+        if config['mode']=='wide_series':required.add('column')
+        fields(point,required)
+        if (type(path[1]) is not int or not 0<=path[1]<curve['effective_n']
+                or any(type(point[key]) not in {int,float} or not math.isfinite(point[key]) for key in ('x','y'))
+                or encode(claim['value'])!=encode(point['y'])
+                or any(type(point[key]) is not int or point[key]<0 for key in
+                    ('n_observed','n_excluded_zeros','n_excluded_immature','n_excluded_invalid'))
+                or point['n_observed']<1):
+            raise ContractError('curve_point','单点原值、位置或实际计数无效。')
+        if (config['weight_col'] and (type(point['weight_sum']) not in {int,float}
+                or not math.isfinite(point['weight_sum']) or point['weight_sum']<=0)
+                or not config['weight_col'] and point['weight_sum'] is not None
+                or config['compare_weights'] and (type(point['ordinary_mean']) not in {int,float} or not math.isfinite(point['ordinary_mean']))
+                or config['mode']=='wide_series' and point['column'] not in config['series_columns']):
+            raise ContractError('curve_point','单点权重、普通均值或原序列字段不属于本次方法。')
+    daily=target.get('tool')=='synthesize_time_series' and path==['aligned_data'] and 'synthesis_method' in target
+    if 'synthesis_contributions' in target or daily:
+        groups=target.get('synthesis_contributions');method=target.get('synthesis_method')
+        if (not daily or not isinstance(groups,list) or not isinstance(claim['value'],list)
+                or len(groups)!=len(claim['value']) or len(groups)!=method['aligned_rows']):
+            raise ContractError('synthesis_contributions','逐日贡献必须属于完整原对齐数组。')
+        from datetime import datetime
+        names=method['source_datasets'];counts={name:0 for name in names};days={name:0 for name in names}
+        for row,group in zip(claim['value'],groups):
+            fields(row,{'date',*names});text(row['date'],limit=128)
+            fields(group,{name for name in names if row[name] is not None})
+            for name,detail in group.items():
+                fields(detail,{'day','date_column','metric_column','effective_rows','time_range'})
+                fields(detail['time_range'],{'start','end'})
+                if (detail['day']!=row['date'] or detail['date_column']!=method['date_column']
+                        or detail['metric_column']!=method['metric_map'][name]
+                        or type(detail['effective_rows']) is not int or detail['effective_rows']<1):
+                    raise ContractError('synthesis_contributions','贡献的日期、字段或实际n不属于本源本日。')
+                try:
+                    # Format only: the original producer/result binding owns
+                    # the exact instants, timezone and contributing selection.
+                    # Never truncate/rebuild timestamps or re-prove scope here.
+                    for value in detail['time_range'].values():
+                        text(value,limit=128);datetime.fromisoformat(value)
+                except (ValueError,TypeError,OverflowError,KeyError):
+                    raise ContractError('synthesis_contributions','原贡献时刻必须为准确ISO时间文本。') from None
+                counts[name]+=detail['effective_rows'];days[name]+=1
+        if any(counts[name]!=method['observation'][name]['effective_rows'] or days[name]!=method['coverage'][name]['distinct_dates'] for name in names):
+            raise ContractError('synthesis_contributions','逐日贡献数量未覆盖本源原有效观测。')
+
+
 def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_revision,
            mode, requirements, claims, artifacts, data_identities,
            uses_result_context=False, confirmation_refs=(), effects=None, hypotheses=(), current_use_views=(),
@@ -436,7 +495,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","contribution_method","forecast_method","synthesis_method"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","curve_point","contribution_method","forecast_method","synthesis_method","synthesis_contributions"})
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
@@ -592,6 +651,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 position=curve['range_limitation_index']
                 if (position is not None and (type(position) is not int or not 0<=position<len(claim['limitations']))):
                     raise ContractError('curve_observation','坐标限制必须绑定原文字位置。')
+            _validate_point_method_members(claim)
             if 'observed_date_columns' in target:
                 observed=target['observed_date_columns']
                 fields(observed,{'kind','columns','collection_cutoff'})
