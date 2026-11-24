@@ -311,3 +311,81 @@ def test_exact_original_rewrite_excludes_a_later_unpublished_python_result(engin
     assert produced['id'] not in {b['receipt_id'] for c in latest['source_snapshot']['claims'] for b in c['basis_refs']}
     assert [r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name']!='read_file']==before
     assert (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
+
+
+@pytest.mark.parametrize('mode',['leaf','negated','whole_product'])
+def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_rows(engine,mode):
+    import pandas as pd
+    from uuid import uuid4
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.answer_source import build_view,source_page
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.runtime import commit
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.request_context import current_request_root
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.component_drafts import component_snapshot,compose_component
+    from tests.support.audit_return import bind,document
+    loop,cfg=engine
+    whole_product=mode=='whole_product'
+    marker='UNSELECTED_ROW_Alice'
+    persist_original_data(loop,'leaf_source',pd.DataFrame({'amount':[10,20,30],'person':['first',marker,'Carol']}))
+    native_operation_request(loop,'Quote only the negation of the first observed amount; retain the exact receipt without other rows.' if mode=='negated' else 'Quote the complete observed table.' if whole_product else 'Quote only the first observed amount; retain the exact receipt without other rows.', ['preview_data'])
+    rid,result=native_tool_receipt(loop,'registry','preview_data',{'name':'leaf_source','n':3})
+    assert rid and [row['amount'] for row in result['data']]==[10,20,30]
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    claim,=[row for row in claims if row['basis_refs'][0]['result_path']==['data']]
+    original_claim=deepcopy(claim)
+    catalog=build_reference_catalog([claim])
+    operand,=[key for key,row in catalog.items() if row['kind']=='quantity' and row['claim_id']==claim['id'] and row['path']==[0,'amount']]
+    assert catalog[operand]['value']==10
+    snapshot=component_snapshot(loop)
+    owner=current_request_root(loop.context.analysis_state,loop.messages)['id']
+    quantity_run=({'expression':{'op':'negate','inputs':[{'ref':operand}]},'display':{'style':'raw','decimals':0}}
+                  if mode=='negated' else {'ref':operand,'display':{'style':'raw','decimals':0}})
+    part=({'kind':'claim','ref':claim['id']} if whole_product else
+          {'kind':'text','purpose':'interpretation','claim_refs':[claim['id']],
+           'runs':[{'text':'Selected amount: '},quantity_run]})
+    reviewed=[]
+    def review(view):
+        reviewed.append(view)
+        if not whole_product:
+            assert any(part.get('text')==('Selected amount: -10' if mode=='negated' else 'Selected amount: 10') for part in view['parts'])
+        return bind(view,document(view,[{'part_id':part['part_id'],'disposition':'accept',
+            'reason':'Original fixture permits this exact selected member; a leaf does not publish other rows.'} for part in view['parts']]))
+    service=PublicationService(snapshot,auditor=review)
+    answer=compose_component(service,sections=[{'requirement_ids':[owner],'parts':[part]}],
+        selected={('claim',claim['id']):[owner]} if whole_product else {}).as_dict()
+    assert len(reviewed)==1
+    assert any(row.get('kind')=='claim' and row.get('ref')==claim['id'] and row.get('rendered_text') for row in answer['render_trace']) is whole_product
+    loop._publication_service=service;loop._accepted_answer=answer
+    assert commit(loop,{'role':'assistant','reply_id':uuid4().hex},answer['body']) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    assert marker in raw.decode('utf-8') and read_answer(loop.session_id,reference)==answer
+    view,original_catalog=build_view(answer,'turn')
+    if whole_product:
+        assert next(row for row in view['claims'] if row['id']==claim['id'])['value']==original_claim['value']
+        assert marker in json.dumps(view)
+    else:
+        assert all(row['id']!=claim['id'] for row in view['claims'])
+        assert marker not in json.dumps(view) and 'Carol' not in json.dumps(view)
+        quantities=[row for row in view['answer_references'].values() if row['kind']=='quantity']
+        assert len(quantities)==1 and quantities[0]['value']==10 and quantities[0]['path']==[0,'amount']
+        assert not any(row.get('value') in (20,30) for row in original_catalog.values())
+    pages=[];offset=0
+    while True:
+        page=source_page(loop.context,reference['path'],expected_sha256=reference['sha256'],source_answer=reference['answer_id'],
+            scope='turn',offset=offset,max_chars=2000,limit=None)
+        pages.append(page)
+        if page['next_offset'] is None:break
+        offset=page['next_offset']
+    text=''.join(page['content'] for page in pages)
+    assert json.loads(text)==view
+    assert (marker in text) is whole_product
+    assert all(page['sha256']==reference['sha256'].removeprefix('sha256:') for page in pages)
+    assert pages[0]['view_sha256']=='sha256:'+hashlib.sha256(text.encode()).hexdigest()
+    assert path.read_bytes()==raw and next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])==original_claim

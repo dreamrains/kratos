@@ -116,10 +116,14 @@ def build_view(answer, scope):
         bindings = trace.get('host_bindings', [])
         for binding in bindings:
             proof = binding.get('proof', {})
-            if proof.get('claim_id') in claims and 'path' in proof:
-                quantities.add((proof['claim_id'], encode(proof['path'])))
+            for operand in [proof,*proof.get('bindings',())]:
+                if operand.get('claim_id') in claims and 'path' in operand:
+                    quantities.add((operand['claim_id'], encode(operand['path'])))
         parts.append({k: deepcopy(trace[k]) for k in ('kind', 'ref', 'start', 'end') if k in trace})
     ids = rendered | {cid for cid, _ in quantities}
+    # A rendered leaf offers that exact operand, not the rest of its private
+    # table/series. Whole scalar bindings already select their complete value.
+    public_claims=rendered | {cid for cid,path in quantities if path==encode([])}
     catalog = build_reference_catalog([claims[cid] for cid in sorted(ids)])
     catalog = {ref: row for ref, row in catalog.items() if row.get('claim_id') in rendered
                or (row.get('claim_id'), encode(row.get('path'))) in quantities}
@@ -130,7 +134,7 @@ def build_view(answer, scope):
             'parts': parts, 'answer_references': {slot: operands[ref] for slot, ref in slots.items()},
             'claims': [{k: public_claim_target(c[k]) if k == 'target' else deepcopy(c[k])
                         for k in ('id', 'label', 'value', 'unit', 'scope', 'target', 'limitations')}
-                       for cid, c in claims.items() if cid in ids],
+                       for cid, c in claims.items() if cid in public_claims],
             'products': [{k: row[k] for k in ('kind', 'ref')} for row in parts
                          if row['kind'] in {'claim', 'artifact', 'effect'}]}
     return view, catalog
