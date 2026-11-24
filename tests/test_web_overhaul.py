@@ -2,6 +2,7 @@
 Covers: bug fixes, CLI feature parity, UI/UX, workbench redesign, visual polish.
 """
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
+from tests.test_trusted_publication_semantics import engine
 
 import json
 import pytest
@@ -124,27 +125,64 @@ class TestArtifactFileServing:
     """1.1 Fix artifact/report/export 404."""
 
     @pytest.mark.parametrize('scope', ['project', 'sessions'])
-    def test_owned_file_bytes_remain_readable_and_same_prefix_sibling_is_denied(self, tmp_path, monkeypatch, scope):
-        from data_agent import config
-        from data_agent.config import AgentConfig
+    def test_owned_file_bytes_remain_readable_and_same_prefix_sibling_is_denied(self, tmp_path, monkeypatch, scope, engine):
+        import hashlib
+        from contextvars import Context
+        from urllib.parse import urlencode
+        from data_agent.llm.client import ToolCall
+        from data_agent.agent.publication.products import tool_display_projection
         from data_agent.web.app import create_app
-        cfg = AgentConfig(PROJECT_DIR=tmp_path/'project', SESSIONS_DIR=tmp_path/'sessions')
-        monkeypatch.setattr(config, '_config', cfg)
-        base = cfg.project_resolved if scope=='project' else cfg.sessions_resolved
-        base.mkdir(parents=True, exist_ok=True)
-        sibling = base.with_name(base.name+'-sibling')
-        sibling.mkdir()
-        raw = b'owned original\r\n\x00\xff'
-        (base/'original.dat').write_bytes(raw)
+        from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+        from tests.support.execution_authorization import authorize_existing_request
+        from tests.test_core_business_scope import scope as business_scope
+        loop,cfg=engine
+        monkeypatch.setattr(cfg,'project_dir',tmp_path/'project')
+        base=cfg.project_resolved if scope=='project' else cfg.sessions_resolved
+        base.mkdir(parents=True,exist_ok=True)
+        sibling=base.with_name(base.name+'-sibling');sibling.mkdir()
+        raw=b'owned original\r\n\x00\xff'
+        path=base/'original.dat' if scope=='project' else base/loop.session_id/'output'/'original.dat'
+        path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
         (sibling/'foreign.dat').write_bytes(b'foreign original')
-        prefix = 'sessions/' if scope=='sessions' else ''
-        with create_app().test_client() as http:
-            response = http.get('/api/files/'+prefix+'original.dat')
-            assert response.status_code==200 and response.data==raw
-            denied = http.get('/api/files/'+prefix+'%2e%2e/'+sibling.name+'/foreign.dat')
-            assert denied.status_code==403 and denied.get_json()=={'error':'Access denied'}
-        assert (base/'original.dat').read_bytes()==raw
-        assert (sibling/'foreign.dat').read_bytes()==b'foreign original'
+        reference=path.relative_to(base).as_posix()
+        prefix='sessions/' if scope=='sessions' else ''
+        methods=['list_files','read_file']
+        native_operation_request(loop,'Deliver exactly the selected original file bytes; directory access grants no other source.',methods)
+        permission=business_scope(datasets=(),operations=('reference','file_read'))
+        permission['files']=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}]
+        permission['sources']=[{'source_ref':str(path),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False}]
+        author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
+            proposed=[ToolCall('source_identity','list_files',{'pattern':'**/*'})])
+        rid,result=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
+        assert rid and any(row['canonical_path']==str(path.resolve()) and row['sha256']==hashlib.sha256(raw).hexdigest() for row in result['entries'])
+        receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+        display,_=tool_display_projection(loop.context,receipt,{'summary':'Exact catalogue','data':result})
+        query=urlencode({'session_id':loop.session_id,'receipt_id':rid})
+        url='/api/files/'+prefix+reference+'?'+query
+        assert url in display['summary']
+        loop.context.analysis_state.save()
+        def download():
+            with create_app().test_client() as http:
+                response=http.get(url)
+                assert response.status_code==200 and response.data==raw
+                assert http.get('/api/files/'+prefix+reference).status_code==403
+                denied=http.get('/api/files/'+prefix+'%2e%2e/'+sibling.name+'/foreign.dat?'+query)
+                assert denied.status_code==403 and denied.get_json()=={'error':'Access denied'}
+                assert http.get('/api/files/'+prefix+reference+'?'+urlencode({'session_id':'other','receipt_id':rid})).status_code==403
+                assert http.get('/api/files/'+prefix+reference+'?'+urlencode({'session_id':loop.session_id,'receipt_id':'missing'})).status_code==403
+        download();Context().run(download)
+        path.write_bytes(b'overwritten working copy')
+        try:
+            with create_app().test_client() as http:assert http.get(url).status_code==403
+        finally:path.write_bytes(raw)
+        original=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']
+        original_raw=original.read_bytes()
+        try:
+            original.write_bytes(b'corrupted original')
+            with create_app().test_client() as http:assert http.get(url).status_code==403
+        finally:original.write_bytes(original_raw)
+        assert path.read_bytes()==raw and (sibling/'foreign.dat').read_bytes()==b'foreign original'
+        assert len(author.requests)==1
 
     def test_sessions_path_returns_404_not_403(self, client):
         """sessions/ prefixed paths should resolve to sessions_resolved, return 404 if file missing."""

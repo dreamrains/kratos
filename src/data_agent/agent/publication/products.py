@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from data_agent.agent.publication.contracts import ContractError, digest, encode
+from data_agent.tools.result_reference import structured_result_digest
 
 CONTRACT = "receipt_products.v2"
 SEALABLE_TOOLS = frozenset({"describe_dataset", "compare_periods"})
@@ -159,8 +160,8 @@ def public_product_view(context, receipt, claims, gaps):
     from data_agent.agent.execution_authorization import receipt_output_scope
     from .deliveries import catalogue
     from .presentation_scope import disclosure_exclusions
-    scope,grants=receipt_output_scope(context,receipt)
-    excluded=disclosure_exclusions(scope,grants,catalogue(claims,state=context.analysis_state),claims,[],[])
+    scope,grants,authorization=receipt_output_scope(context,receipt)
+    excluded=disclosure_exclusions(scope,grants,authorization,catalogue(claims,state=context.analysis_state),claims,[],[])
     if not excluded:
         return claims,gaps
     # The private originals keep all diagnostics. A display cannot reintroduce
@@ -176,12 +177,17 @@ def tool_display_projection(context, receipt, public_result):
     from .renderer import Renderer
     if receipt['tool_name']=='tool_search':
         return public_result,False  # The existing metadata-only discovery route needs no C14.
-    scope,grants=receipt_output_scope(context,receipt)
+    scope,grants,authorization=receipt_output_scope(context,receipt)
+    links=[]
+    if isinstance(public_result.get('summary'),str) and isinstance(public_result.get('data'),dict):
+        from data_agent.tools.file_ops import file_delivery_links
+        if structured_result_digest(public_result['data'])==receipt.get('structured_result_sha256'):
+            links=file_delivery_links(context,receipt,public_result['data'],scope,grants,authorization)
     if not scope['output_limits']:
-        return public_result,False
+        return (dict(public_result,summary=public_result['summary']+'\n\n'+'\n\n'.join(links)),True) if links else (public_result,False)
     claims,artifacts,gaps,_,effects,rows,_=collect_products(context.analysis_state,context.session_id,
         receipt_ids={receipt['id']},_with_rows=True)
-    excluded=disclosure_exclusions(scope,grants,rows,claims,artifacts,effects)
+    excluded=disclosure_exclusions(scope,grants,authorization,rows,claims,artifacts,effects)
     # Tool transport precedes semantic publication. Open graph text stays in
     # its original file until the once chart_presentation review accepts it;
     # this does not remove the mechanically eligible product from model input.
@@ -195,7 +201,8 @@ def tool_display_projection(context, receipt, public_result):
                 renderer.add_product(kind,product,context=selected,part_id=product['id'],requirement_ids=())
     # Raw data, previews and diagnostic samples are intentionally not copied
     # into this public transport projection. Their immutable receipt stays full.
-    return {'summary':renderer.body or '工具原件已保存；受限内容未公开。'},True
+    body=renderer.body or '工具原件已保存；受限内容未公开。'
+    return {'summary':'\n\n'.join([body,*links])},True
 
 
 def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None):

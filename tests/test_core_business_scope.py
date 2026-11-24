@@ -938,8 +938,8 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(engi
     assert artifact['target']['chart_binding']['output_scope']['fields']==expected_fields
     assert artifact['target']['chart_binding']['output_scope']['granularity']==(
         'aggregate' if mode in {'combined_bar','time_line','pairwise_heatmap','category_pie'} else 'records')
-    authorized,grants=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(authorized,grants,rows,native_claims,artifacts,effects)
+    authorized,grants,authorization=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(authorized,grants,authorization,rows,native_claims,artifacts,effects)
     assert (artifact['id'] not in excluded) is visible
     public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
     assert restricted and result.data['artifact_path'] not in public['summary']
@@ -1110,8 +1110,8 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
         receipt_ids={rid},_with_rows=True)
     artifact,=artifacts
     assert artifact['target']['output_scope']==result['output_scope']
-    scope_original,grants=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(scope_original,grants,rows,claims,artifacts,effects)
+    scope_original,grants,authorization=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(scope_original,grants,authorization,rows,claims,artifacts,effects)
     assert (artifact['id'] not in excluded) is visible
     public,restricted=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
     assert restricted is (mode!='unrestricted')
@@ -1130,6 +1130,16 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
         downloaded=http.get('/api/files/'+result['artifact_path'])
         assert downloaded.status_code==(200 if visible else 403)
         if visible:assert downloaded.data==raw
+        from urllib.parse import urlencode
+        query=urlencode({'session_id':loop.session_id,'receipt_id':rid})
+        from pathlib import Path
+        working_reference='sessions/'+loop.session_id+'/output/'+Path(result['destination']).name
+        for reference in (working_reference,working_reference.replace('/output/','/output/../output/')):
+            assert http.get('/api/files/'+reference).status_code==403
+            working=http.get('/api/files/'+reference+'?'+query)
+            assert working.status_code==(200 if visible else 403)
+            if visible:assert working.data==raw
+        assert http.get('/api/files/'+working_reference+'?'+urlencode({'session_id':loop.session_id,'receipt_id':'missing'})).status_code==403
     assert path.read_bytes()==raw and (root/'analysis_state.json').read_bytes()==state
     assert len(author.requests)==1 and len(list_artifacts(loop.session_id))==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'export_source'),original)
@@ -1269,8 +1279,8 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(engine,m
     expected_scope={'granularity':'aggregate','fields':expected_fields,'row_scope':row_scope}
     if mode.startswith('comparison'):expected_scope['reference_date']='2026-09-10T00:00:00'
     assert output==expected_scope
-    original_scope,grants=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(original_scope,grants,rows,claims,artifacts,effects)
+    original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(original_scope,grants,authorization,rows,claims,artifacts,effects)
     assert (artifact['id'] not in excluded) is allow_all
     public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
     assert restricted and result.data['artifact_path'] not in public['summary']
@@ -1341,8 +1351,8 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     claims,artifacts,_,_,effects,catalogue,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
     artifact,=artifacts
     assert artifact['target']['chart_binding']['output_scope']['row_scope'] is None
-    original_scope,grants=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(original_scope,grants,catalogue,claims,artifacts,effects)
+    original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(original_scope,grants,authorization,catalogue,claims,artifacts,effects)
     visible=window=='union'
     assert (artifact['id'] not in excluded) is visible
     public,restricted=tool_display_projection(loop.context,receipt,result.to_web())
@@ -1405,8 +1415,8 @@ def test_source_and_disclosure_clock_unions_preserve_gaps_and_calendar_end_days(
         receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
         claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
         artifact,=artifacts
-        granted,grants=receipt_output_scope(loop.context,receipt)
-        excluded=disclosure_exclusions(granted,grants,rows,claims,artifacts,effects)
+        granted,grants,authorization=receipt_output_scope(loop.context,receipt)
+        excluded=disclosure_exclusions(granted,grants,authorization,rows,claims,artifacts,effects)
         assert (artifact['id'] not in excluded) is visible
         loop._auto_save()
         for view in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
@@ -1587,8 +1597,8 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
     claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
     assert claims
     assert all(claim['target']['output_scope']['reference_date']==reference for claim in claims)
-    permitted,grants=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(permitted,grants,rows,claims,artifacts,effects)
+    permitted,grants,authorization=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(permitted,grants,authorization,rows,claims,artifacts,effects)
     visible=(relative=='last_month') if method=='compare_periods' else (relative=='this_month')
     assert all((claim['id'] not in excluded) is visible for claim in claims)
     public,restricted=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
@@ -1611,8 +1621,8 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
         assert cold.workspace._restore_persisted_snapshot('relative_source')
         with use_agent_context(cold):
             cc,aa,_,_,ee,rr,_=collect_products(state,loop.session_id,receipt_ids={rid},_with_rows=True)
-            scope_original,gg=receipt_output_scope(cold,next(row for row in state.tool_receipts if row['id']==rid))
-            return cc,disclosure_exclusions(scope_original,gg,rr,cc,aa,ee)
+            scope_original,gg,authorization=receipt_output_scope(cold,next(row for row in state.tool_receipts if row['id']==rid))
+            return cc,disclosure_exclusions(scope_original,gg,authorization,rr,cc,aa,ee)
     cold_claims,cold_excluded=Context().run(cold_read)
     assert cold_claims==claims and cold_excluded==excluded
     if chart_id:
@@ -1689,6 +1699,7 @@ def test_private_aa_original_does_not_become_generic_file_or_input_authority_wit
 def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes(engine,method,route,restriction):
     import hashlib
     import json
+    from urllib.parse import urlencode
     import pandas as pd
     from contextvars import Context
     from data_agent.llm.client import ToolCall
@@ -1702,13 +1713,18 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
     from tests.support.publication_records import _planning_payload,_planning_args,_evidence_record_payload
     loop,cfg=engine
     marker='PRIVATE_RESEARCH_Alice_Bob_Carol'
+    independent=cfg.project_resolved/'allowed_work_copy.csv'
+    independent.parent.mkdir(parents=True,exist_ok=True);independent.write_bytes(b'amount\n10\n20\n')
+    methods=['describe_dataset',method,'read_file','list_files']
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20],'person':['Alice','Bob']}))
     native_operation_request(loop,'Compute the exact amount total and retain research as an annotation; formal disclosure follows the original output scope.',
-        ['describe_dataset',method])
-    permission=scope(operations=('description','research'))
+        methods)
+    permission=scope(operations=('description','research','reference','file_read'))
+    permission['files']=[{'path':str(independent),'sha256':'sha256:'+hashlib.sha256(independent.read_bytes()).hexdigest()}]
+    permission['sources'].append({'source_ref':str(independent),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False})
     if restriction!='none':permission['output_limits']=[{'source_ref':'orders',
         'fields':['amount'] if restriction=='field_subset' else None,'row_scope':None,'granularities':['aggregate']}]
-    author=authorize_existing_request(loop,permitted=['describe_dataset',method],business_scope=permission,
+    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
         proposed=[ToolCall('real_total','describe_dataset',{'name':'orders'})])
     calculated,actual=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders'})
     assert calculated and next(field['stats']['sum'] for field in actual['field_statistics'] if field['name']=='amount')==30
@@ -1733,8 +1749,13 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
     for records in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
         assert any(row['path']==result['saved'] for row in records)==(restriction=='none')
         assert (marker in json.dumps(records,ensure_ascii=False))==(restriction=='none')
-    independent=cfg.project_resolved/'allowed_work_copy.csv'
-    independent.parent.mkdir(parents=True,exist_ok=True);independent.write_bytes(b'amount\n10\n20\n')
+    listed,catalog=native_tool_receipt(loop,route,'list_files',{'pattern':'**/*'})
+    assert listed and any(row['canonical_path']==str(independent.resolve()) for row in catalog['entries'])
+    full,whole=native_tool_receipt(loop,route,'read_file',{'path':str(independent),'max_chars':2000})
+    partial,part=native_tool_receipt(loop,route,'read_file',{'path':str(independent),'max_chars':5})
+    assert full and whole['content']=='amount\n10\n20\n' and partial and part['next_offset'] is not None
+    loop._auto_save()
+    query=urlencode({'session_id':loop.session_id,'receipt_id':listed})
     with create_app().test_client() as http:
         for endpoint in ('/api/artifacts/'+loop.session_id,'/api/sessions/'+loop.session_id+'/artifacts-list'):
             response=http.get(endpoint)
@@ -1750,7 +1771,13 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
         assert marker not in public_state.get_data(as_text=True)
         assert public_state.get_json()['summary']['evidence_records']==(1 if method=='record_evidence_record' else 0)
         assert http.get('/api/files/sessions/'+loop.session_id+'/analysis_state.json').status_code==403
-        assert http.get('/api/files/allowed_work_copy.csv').data==independent.read_bytes()
+        assert http.get('/api/files/allowed_work_copy.csv').status_code==403
+        source=http.get('/api/files/allowed_work_copy.csv?'+query)
+        assert source.status_code==200 and source.data==b'amount\n10\n20\n'
+        read_query=urlencode({'session_id':loop.session_id,'receipt_id':full})
+        read_source=http.get('/api/files/allowed_work_copy.csv?'+read_query)
+        assert read_source.status_code==200 and read_source.data==source.data
+        assert http.get('/api/files/allowed_work_copy.csv?'+urlencode({'session_id':loop.session_id,'receipt_id':partial})).status_code==403
         # Losing or relabelling a registry entry cannot supply a missing original
         # research disclosure proof. All exact originals and old indices survive.
         index=own/'artifacts.json';index_raw=index.read_bytes()
@@ -1802,8 +1829,8 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     assert _plot_array_values(metadata['figure']['data'][0]['y'])==[10,20,30]
     _,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
     artifact,=artifacts
-    original_scope,grants=receipt_output_scope(loop.context,receipt)
-    assert artifact['id'] not in disclosure_exclusions(original_scope,grants,rows,[],artifacts,effects)
+    original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
+    assert artifact['id'] not in disclosure_exclusions(original_scope,grants,authorization,rows,[],artifacts,effects)
     projected,limited=tool_display_projection(loop.context,receipt,result.to_web())
     assert limited and result.data['artifact_path'] not in projected['summary'] and marker not in json.dumps(projected)
     loop._auto_save()
@@ -1948,8 +1975,8 @@ def test_private_compound_file_products_keep_internal_reads_without_publishing_u
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
     assert claims
-    original_scope,grants=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(original_scope,grants,rows,claims,artifacts,effects)
+    original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(original_scope,grants,authorization,rows,claims,artifacts,effects)
     assert all((claim['id'] in excluded)==restricted for claim in claims)
     public,limited=tool_display_projection(loop.context,receipt,page)
     assert limited==restricted
@@ -1993,3 +2020,81 @@ def test_old_catalogue_original_keeps_bytes_but_cannot_requalify_a_private_aa_en
     current,now=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
     assert current and not any(row['canonical_path']==str(original.resolve()) for row in now['entries'])
     assert detail.read_bytes()==old_bytes and original.read_bytes()==raw and len(author.requests)==1
+
+
+@pytest.mark.parametrize('route',['registry','direct'])
+def test_shared_project_working_copies_require_their_exact_receipt_and_original_scope(engine,route):
+    import hashlib
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from types import SimpleNamespace
+    from urllib.parse import urlencode
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import ToolCall
+    from data_agent.session.workspace import Workspace
+    from data_agent.session.history import list_artifacts
+    from data_agent.web.app import create_app
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    first,cfg=engine
+    destination=cfg.project_resolved/'shared_export.csv'
+    destination.parent.mkdir(parents=True,exist_ok=True)
+    other=AgentLoop(client=object(),session_id='independent_export_session')
+    other.context.workspace=Workspace()
+    outputs=[];authors=[]
+    for loop,restricted in ((first,True),(other,False)):
+        with use_agent_context(loop.context):
+            persist_original_data(loop,'export_source',pd.DataFrame({'amount':[10,20]}))
+            args={'name':'export_source','path':str(destination),'fmt':'csv'}
+            native_operation_request(loop,'Export this selected original table; preserve its independent disclosure scope.', ['export_data'])
+            permission=scope(datasets=('export_source',),operations=('data_export',))
+            if restricted:permission['output_limits']=[{'source_ref':'export_source','fields':None,'row_scope':None,'granularities':['aggregate']}]
+            author=authorize_existing_request(loop,permitted=['export_data'],business_scope=permission,
+                proposed=[ToolCall('shared_working_copy','export_data',args)])
+            rid,result=native_tool_receipt(loop,route,'export_data',args)
+            assert rid and result['shape']=={'rows':2,'columns':1}
+            assert pd.read_csv(destination)['amount'].tolist()==[10,20]
+            loop._auto_save();outputs.append((loop,rid,result));authors.append(author)
+    raw=destination.read_bytes();assert outputs[0][2]['sha256']==outputs[1][2]['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+    unrelated=cfg.project_resolved/'same_bytes_other_source.csv';unrelated.write_bytes(raw)
+    original_manifest=list_artifacts(other.session_id)
+    def check(warm):
+        app=create_app()
+        if warm:app.config['agent_manager']=SimpleNamespace(get=lambda sid:next((loop for loop in (first,other) if loop.session_id==sid),None))
+        with app.test_client() as http:
+            for loop,rid,result in outputs:
+                query=urlencode({'session_id':loop.session_id,'receipt_id':rid})
+                for name in ('shared_export.csv','./shared_export.csv','folder/../shared_export.csv'):
+                    bare='/api/files/'+name
+                    assert http.get(bare).status_code==403
+                    response=http.get(bare+'?'+query)
+                    assert response.status_code==(403 if loop is first else 200)
+                    if loop is other:assert response.data==raw
+                assert http.get('/api/files/same_bytes_other_source.csv?'+query).status_code==403
+                other_rid=outputs[1 if loop is first else 0][1]
+                assert http.get('/api/files/shared_export.csv?'+urlencode({'session_id':loop.session_id,'receipt_id':other_rid})).status_code==403
+                formal=http.get('/api/files/'+result['artifact_path'])
+                assert formal.status_code==(403 if loop is first else 200)
+                if loop is other:assert formal.data==raw
+            destination.write_bytes(b'amount\n999\n')
+            try:
+                second_query=urlencode({'session_id':other.session_id,'receipt_id':outputs[1][1]})
+                assert http.get('/api/files/shared_export.csv?'+second_query).status_code==403
+                formal=http.get('/api/files/'+outputs[1][2]['artifact_path'])
+                assert formal.status_code==200 and formal.data==raw
+            finally:destination.write_bytes(raw)
+    check(True);Context().run(lambda:check(False))
+    # Losing the exact formal registration never falls back to the mutable copy.
+    index=cfg.sessions_resolved/other.session_id/'artifacts.json';index_raw=index.read_bytes()
+    try:
+        index.write_text('[]',encoding='utf-8')
+        with create_app().test_client() as http:
+            query=urlencode({'session_id':other.session_id,'receipt_id':outputs[1][1]})
+            assert http.get('/api/files/shared_export.csv?'+query).status_code==403
+            assert http.get('/api/files/'+outputs[1][2]['artifact_path']).status_code==403
+    finally:index.write_bytes(index_raw)
+    assert list_artifacts(other.session_id)==original_manifest and destination.read_bytes()==raw and unrelated.read_bytes()==raw
+    assert all(len(author.requests)==1 for author in authors)
+    assert all(len(loop.context.analysis_state.tool_receipts)==1 for loop in (first,other))

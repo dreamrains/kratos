@@ -250,6 +250,88 @@ def _verify_file_binding(context,receipt,result):
     return binding
 
 
+def file_delivery_bytes(context,receipt,result,path,scope,grants,authorization):
+    """Deliver one exact selected file, not an unscoped project directory."""
+    from data_agent.agent.publication.contracts import digest
+    from data_agent.agent.publication.presentation_scope import file_disclosure_sources,file_disclosure_allowed
+    from data_agent.agent.publication.accepted_answers import is_answer_original
+    from data_agent.session.artifact_paths import is_private_session_original
+    path=path.resolve();action=receipt['tool_name']
+    if is_answer_original(path) or is_private_session_original(path,sessions=get_config().sessions_resolved):
+        raise ValueError('Use the exact accepted reply or evidence view')
+    if action=='read_file':
+        binding=receipt['file_binding']
+        if (receipt['method_parameters'].get('view','raw')!='raw'
+                or Path(binding['canonical_path']).resolve()!=path
+                or result['offset']!=0 or result['next_offset'] is not None
+                or result['end_offset']!=result['total_chars']):
+            raise ValueError('The receipt is not a complete original file read')
+        expected=result['sha256']
+        operation='file_read'
+    elif action=='list_files':
+        entries=[row for row in result['entries'] if row['kind']=='file'
+                 and Path(row['canonical_path']).resolve()==path]
+        if len(entries)!=1:raise ValueError('The file has no exact catalogue identity')
+        expected=entries[0]['sha256'];operation='file_read'
+        # An enumeration grants metadata only. Explicit full file-read scope
+        # is still required; page-constrained methods cannot become downloads.
+        if any(row['tool']=='read_file' for row in scope['parameter_limits']):
+            raise ValueError('The original scope permits only constrained reads')
+    elif action in {'load_data','reload_data'}:
+        from data_agent.tools.data_io import _resolve_source
+        before=receipt['operation_binding'];original=before['input_file']
+        if (_resolve_source(receipt['method_parameters']['source']).resolve()!=path
+                or original['source_id']!=digest(str(path))):
+            raise ValueError('The original input source differs')
+        expected=original['sha256'];operation='data_input'
+    else:raise ValueError('The receipt is not an original file source')
+    if operation not in scope['operations'] or any(
+            row['operation']==operation and ('read_file' if operation=='file_read' else action) not in row['methods']
+            for row in scope['method_limits']):
+        raise ValueError('The original scope does not permit this whole file')
+    files=[row for row in scope['files'] if _safe_path(row['path']).resolve()==path]
+    if len(files)!=1 or files[0]['sha256'].removeprefix('sha256:')!=expected.removeprefix('sha256:'):
+        raise ValueError('The file has no exact selected source identity')
+    refs,unknown=file_disclosure_sources(scope,grants,authorization,path,expected)
+    if unknown or not any(row['source_ref'] in refs and operation in row['operations']
+            and row['fields'] is None and row['row_scope'] is None for row in scope['sources']):
+        raise ValueError('The original scope does not permit full source bytes')
+    if not file_disclosure_allowed(scope,grants,authorization,[(path,expected)],granularity='records'):
+        raise ValueError('The original disclosure scope does not permit full source bytes')
+    raw=path.read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=expected.removeprefix('sha256:'):
+        raise ValueError('The selected source bytes have changed')
+    return raw
+
+
+def file_delivery_links(context,receipt,result,scope,grants,authorization):
+    """Links locate the existing exact receipt; the route rechecks its owner."""
+    from urllib.parse import quote,urlencode
+    action=receipt['tool_name'];cfg=get_config()
+    if action=='read_file':
+        if receipt['method_parameters'].get('view','raw')!='raw':return []
+        candidates=[Path(receipt['file_binding']['canonical_path'])]
+    elif action=='list_files':
+        candidates=[Path(row['canonical_path']) for row in result['entries'] if row['kind']=='file']
+    elif action in {'load_data','reload_data'}:
+        from data_agent.tools.data_io import _resolve_source
+        candidates=[_resolve_source(receipt['method_parameters']['source'])]
+    else:return []
+    links=[]
+    for path in candidates:
+        try:
+            path=path.resolve()
+            if path.is_relative_to(cfg.sessions_resolved.resolve()):
+                reference='sessions/'+path.relative_to(cfg.sessions_resolved.resolve()).as_posix()
+            else:reference=path.relative_to(cfg.project_resolved.resolve()).as_posix()
+            file_delivery_bytes(context,receipt,result,path,scope,grants,authorization)
+        except (ValueError,OSError,KeyError,TypeError):continue
+        url='/api/files/'+quote(reference,safe='/')+'?'+urlencode({'session_id':context.session_id,'receipt_id':receipt['id']})
+        label=path.name.replace('\\','\\\\').replace('[','\\[').replace(']','\\]')
+        links.append('['+label+']('+url+')')
+    return links
+
+
 @registry.register(
     name="list_files",
     declare=lambda context, arguments:file_deliveries(context,'list_files',arguments),

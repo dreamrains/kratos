@@ -250,7 +250,82 @@ def current_presentation_style(requirements, current_request_id):
     return (current or styles)[-1]['presentation_style'] if styles else None
 
 
-def disclosure_exclusions(scope, grants, rows, claims, artifacts, effects):
+
+def file_disclosure_sources(scope, grants, authorization, path, sha256):
+    """Closed file aliases and actual output lineage; never infer from names/values."""
+    from pathlib import Path
+    from data_agent.agent.context import get_current_context
+    from data_agent.tools.file_ops import _safe_path
+    from data_agent.tools.data_io import _resolve_source,resolve_export_destination
+    from .contracts import digest
+    path=Path(path).resolve();sha256=sha256.removeprefix('sha256:') if isinstance(sha256,str) else ''
+    original=authorization['request_original'];refs=set();unknown=not bool(sha256)
+    for file in scope['files']:
+        try:same=_safe_path(file['path']).resolve()==path
+        except (ValueError,OSError):continue
+        if same:
+            refs.add(file['path'])
+            if file['sha256'].removeprefix('sha256:')!=sha256:unknown=True
+    for ticket in original['input'].get('current_uploads',{}).get('uploads',[]):
+        try:same=_resolve_source('upload:'+ticket['upload_id']).resolve()==path
+        except (ValueError,OSError,KeyError):continue
+        if same:
+            refs.add(ticket['dataset'])
+            if ticket['sha256'].removeprefix('sha256:')!=sha256:unknown=True
+    source_id=digest(str(path))
+    identities=original['source_identities_original']
+    for name,identity in identities.items():
+        matched=[origin for origin in identity.get('source_origins',()) if origin.get('source_id')==source_id]
+        if matched:
+            refs.add(name)
+            if not all(origin.get('file_sha256','').removeprefix('sha256:')==sha256 for origin in matched):unknown=True
+    context=get_current_context()
+    if context is not None:
+        from .facts import read_receipt_payload
+        for producer in context.analysis_state.tool_receipts:
+            if producer.get('tool_name')!='export_data':continue
+            try:destination=resolve_export_destination(context,producer['method_parameters']['path'])
+            except (ValueError,OSError,KeyError,TypeError):continue
+            if destination!=path:continue
+            try:
+                payload=read_receipt_payload(context,producer)
+                if not isinstance(payload,dict) or payload.get('error_type') or payload.get('error'):continue
+                if (not isinstance(payload.get('destination'),str) or Path(payload['destination']).resolve()!=destination):
+                    unknown=True;continue
+                if payload.get('sha256','').removeprefix('sha256:')!=sha256:continue
+                for dataset,identity in producer.get('data_identities',{}).items():
+                    for name,parent in identities.items():
+                        if identity==parent or parent['version_id'] in identity.get('ancestor_version_ids',()):refs.add(name)
+                    for grant in grants.get(dataset,()):refs.add(grant['source_ref'])
+            except (ValueError,OSError,KeyError,TypeError):unknown=True
+    return refs,unknown
+
+
+def file_disclosure_allowed(scope, grants, authorization, entries, *, granularity):
+    """A raw file has no proved tabular field/row projection; metadata is exact."""
+    from pathlib import Path
+    from data_agent.config import get_config
+    from data_agent.session.artifact_paths import is_private_session_original
+    limits={row['source_ref']:row for row in scope['output_limits']}
+    if not limits:return True
+    sessions=get_config().sessions_resolved.resolve()
+    for path,sha in entries:
+        path=Path(path).resolve()
+        if is_private_session_original(path,sessions=sessions):return False
+        refs,unknown=file_disclosure_sources(scope,grants,authorization,path,sha)
+        if unknown:return False
+        # Unbound controlled outputs are not independent sources merely because
+        # no matching output receipt could be read. Explicit selected sources
+        # and exact original aliases above remain separate positive proofs.
+        if path.is_relative_to(sessions) and not refs:return False
+        for ref in refs & limits.keys():
+            limit=limits[ref]
+            if (granularity not in limit['granularities'] or limit['row_scope'] is not None
+                    or granularity=='records' and limit['fields'] is not None):return False
+    return True
+
+
+def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts, effects):
     """Mechanical output limits on proved product metadata, never read limits."""
     from .source_scope import row_scope_contains
     limits = {row['source_ref']:row for row in scope['output_limits']}
@@ -267,13 +342,12 @@ def disclosure_exclusions(scope, grants, rows, claims, artifacts, effects):
             # A file page/catalogue authenticates exact bytes/entries; it does
             # not supply a field/window/grain proof for a compound private
             # result or transcript. Keep those originals available internally.
-            from pathlib import Path
-            from data_agent.session.artifact_paths import is_private_session_original
             binding=product['basis_refs'][0]['file_binding']
-            paths=([binding['canonical_path']] if target['tool']=='read_file' else
-                   [entry['canonical_path'] for entry in product['value']])
-            if any(is_private_session_original(Path(path),sessions=Path(binding['permission_scope']['sessions_root'])) for path in paths):
-                excluded.add(ref);continue
+            entries=([(binding['canonical_path'],binding['parameters']['file_sha256'])] if target['tool']=='read_file' else
+                     [(entry['canonical_path'],entry['sha256']) for entry in product['value']])
+            if not file_disclosure_allowed(scope,grants,authorization,entries,
+                    granularity='records' if target['tool']=='read_file' else 'metadata'):excluded.add(ref)
+            continue
         identities = {}
         for basis in product.get('basis_refs', ()):
             identities.update(basis['data_identities'])

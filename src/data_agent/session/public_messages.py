@@ -246,7 +246,7 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
                 try:
                     path=receipt_artifact_path(isolated,receipt)
                     if path not in paths or path in allowed:continue
-                    scope,_=receipt_output_scope(isolated,receipt,with_grants=False)
+                    scope,_,_=receipt_output_scope(isolated,receipt,with_grants=False)
                     if receipt['tool_name'] in RECORD_OPERATIONS:
                         # A free research original has no closed field/window/
                         # grain proof. Its saved effect and accepted prose remain
@@ -268,10 +268,10 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
                         if (not isolated.workspace._restore_persisted_snapshot(name)
                                 or not isolated.workspace._receipt_identity_matches(name,identity)):
                             raise ValueError('Original output source is unavailable')
-                    scope,grants=receipt_output_scope(isolated,receipt)
+                    scope,grants,authorization=receipt_output_scope(isolated,receipt)
                     claims,artifacts,_,_,effects,rows,_=collect_products(state,session_id,
                         receipt_ids={receipt['id']},_with_rows=True)
-                    excluded=disclosure_exclusions(scope,grants,rows,claims,artifacts,effects)
+                    excluded=disclosure_exclusions(scope,grants,authorization,rows,claims,artifacts,effects)
                     if any('sessions/'+session_id+'/'+artifact['path']==path and artifact['id'] not in excluded
                            for artifact in artifacts):allowed.add(path)
                 except (ValueError,OSError,KeyError,TypeError,OverflowError):

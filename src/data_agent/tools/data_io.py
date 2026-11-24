@@ -968,12 +968,13 @@ def export_output_scope(frame):
     return {'granularity':'records','fields':[str(column) for column in frame.columns],'row_scope':None}
 
 
-def export_destination(context,path):
-    """Own the original working destination; published originals are immutable."""
+def resolve_export_destination(context,path):
+    """The producer-owned canonical working path, also used by exact readers."""
     cfg=get_config();allowed_dirs=[cfg.data_dir,cfg.project_resolved]
-    if workspace.active_project:
+    project_name=context.project_name if context is not None else workspace.active_project
+    if project_name:
         from data_agent.project_manager import get_project_manager
-        obj_data_dir=get_project_manager().get_data_dir(workspace.active_project)
+        obj_data_dir=get_project_manager().get_data_dir(project_name)
         if obj_data_dir:allowed_dirs.insert(0,obj_data_dir)
     from data_agent.session.artifact_paths import resolve_reference,is_data_download_original
     sid=context.session_id if context is not None else ''
@@ -988,6 +989,15 @@ def export_destination(context,path):
             raise ValueError('Data export cannot overwrite session proofs, answers, charts or history')
         if is_data_download_original(destination,sessions=cfg.sessions_resolved):
             raise ValueError('Published data downloads are immutable; choose a working filename')
+    return destination
+
+
+def export_destination(context,path):
+    """Write protection supplements the same original canonical path owner."""
+    destination=resolve_export_destination(context,path)
+    cfg=get_config();sid=context.session_id if context is not None else ''
+    if sid and destination.is_relative_to(cfg.sessions_resolved.resolve()):
+        from data_agent.session.artifact_paths import resolve_reference
         from data_agent.session.history import list_artifacts
         for row in list_artifacts(sid):
             if not isinstance(row,dict) or not isinstance(row.get('path'),str):continue

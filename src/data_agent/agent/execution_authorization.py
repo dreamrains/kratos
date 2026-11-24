@@ -1241,7 +1241,7 @@ def _create_execution_authorization_owner():
             return None
         sources,grants = _advance_request_sources(loop, canonical[1], record,
             loop.context.workspace._publication_source_identities())
-        return deepcopy(record['business_scope']),grants
+        return deepcopy(record['business_scope']),grants,record
 
     def receipt_output_scope(context, receipt, *, with_grants=True):
         """Read a receipt's original disclosure scope; never grant new execution."""
@@ -1266,10 +1266,10 @@ def _create_execution_authorization_owner():
                 or receipt.get('execution_authorization_ref')!=record['request_ref']):
             raise ContractError('product_disclosure_origin','当前产品没有同一原C14的披露依据。')
         if not with_grants or not record['business_scope']['output_limits']:
-            return deepcopy(record['business_scope']),{}
+            return deepcopy(record['business_scope']),{},record
         sources,grants=_advance_request_sources(SimpleNamespace(context=context,session_id=context.session_id),
             root,record,context.workspace._publication_source_identities())
-        return deepcopy(record['business_scope']),grants
+        return deepcopy(record['business_scope']),grants,record
 
 
     def rejected_publication_boundary(loop):

@@ -2,13 +2,68 @@
 
 from pathlib import Path
 import hashlib
+from io import BytesIO
 
-from flask import Blueprint, current_app, jsonify, send_from_directory
+from flask import Blueprint, current_app, jsonify, request, send_file
 
 from data_agent.config import get_config
 from data_agent.session.history import list_artifacts
 
 artifacts_bp = Blueprint("artifacts", __name__)
+
+
+def _receipt_file_bytes(session_id,receipt_id,path):
+    """Use one persisted request/receipt, without searching other sessions."""
+    from copy import deepcopy
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.context import AgentContext,use_agent_context
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.operation_contracts import operation_requested
+    from data_agent.agent.publication.facts import load_receipt_result,read_artifact_bytes
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.tools.file_ops import file_delivery_bytes
+    from data_agent.tools.data_io import resolve_export_destination
+    cfg=get_config();root=cfg.sessions_resolved.resolve();own=(root/session_id).resolve()
+    if own.parent!=root or own.name!=session_id:raise ValueError('Invalid session identity')
+    if path.is_relative_to(root) and not path.is_relative_to(own):raise ValueError('Foreign session file')
+    manager=current_app.config.get('agent_manager')
+    loop=manager.get(session_id) if manager is not None else None
+    state=deepcopy(loop.context.analysis_state) if loop is not None else load_analysis_state(session_id)
+    matches=[row for row in state.tool_receipts if row.get('id')==receipt_id]
+    if len(matches)!=1:raise ValueError('The file has no exact receipt')
+    receipt=matches[0];action=receipt['tool_name']
+    if action not in {'export_data','read_file','list_files','load_data','reload_data'}:
+        raise ValueError('The receipt does not own a file delivery')
+    context=AgentContext(session_id=session_id,project_name=state.project_name,analysis_state=state)
+    with use_agent_context(context):
+        for name,identity in receipt.get('data_identities',{}).items():
+            if (not context.workspace._restore_persisted_snapshot(name)
+                    or not context.workspace._receipt_identity_matches(name,identity)):
+                raise ValueError('The original file source is unavailable')
+        original=load_receipt_result(session_id=session_id,receipt_id=receipt_id,
+            operation=operation_requested(action,receipt['method_parameters']))
+        result=original[2]
+        scope,grants,authorization=receipt_output_scope(context,receipt)
+        if action!='export_data':
+            if action in {'load_data','reload_data'}:
+                from data_agent.agent.operation_effects import _operation_effect
+                if _operation_effect(*original) is None:raise ValueError('No original input effect')
+            return file_delivery_bytes(context,receipt,result,path,scope,grants,authorization)
+        if (resolve_export_destination(context,receipt['method_parameters']['path'])!=path
+                or Path(result['destination']).resolve()!=path):
+            raise ValueError('The file is not this receipt working copy')
+        claims,artifacts,_,_,effects,rows,_=collect_products(state,session_id,
+            receipt_ids={receipt_id},receipt_originals={receipt_id:original},_with_rows=True)
+        excluded=disclosure_exclusions(scope,grants,authorization,rows,claims,artifacts,effects)
+        if not any(artifact['target']['receipt_id']==receipt_id and artifact['id'] not in excluded
+                   for artifact in artifacts):raise ValueError('The working copy disclosure is not permitted')
+        raw=path.read_bytes()
+        if 'sha256:'+hashlib.sha256(raw).hexdigest()!=result['sha256']:
+            raise ValueError('The original working copy bytes have changed')
+        if raw!=read_artifact_bytes(session_id,result['artifact_path'],result['sha256']):
+            raise ValueError('The original immutable copy differs')
+        return raw
 
 
 @artifacts_bp.get("/artifacts/<session_id>")
@@ -42,7 +97,19 @@ def serve_file(filepath: str):
     if is_answer_original(resolved) or is_private_session_original(resolved,sessions=cfg.sessions_resolved):
         return jsonify({'error':'Use the accepted reply, evidence detail or exact reply export.'}),403
 
+    if request.args:
+        if (set(request.args)!={'session_id','receipt_id'}
+                or any(len(request.args.getlist(key))!=1 or not request.args[key]
+                       for key in ('session_id','receipt_id'))):
+            return jsonify({'error':'Use an exact source or output receipt.'}),403
+        try:raw=_receipt_file_bytes(request.args['session_id'],request.args['receipt_id'],resolved)
+        except (ValueError,OSError,KeyError,TypeError,AttributeError,OverflowError):
+            return jsonify({'error':'The exact file identity or disclosure scope could not be verified.'}),403
+        return send_file(BytesIO(raw),download_name=resolved.name,
+                         etag=hashlib.sha256(raw).hexdigest())
+
     sessions = cfg.sessions_resolved.resolve()
+    raw=None
     if resolved.is_relative_to(sessions):
         relative = resolved.relative_to(sessions).parts
         from data_agent.session.artifact_paths import ARTIFACT_DIRS
@@ -65,7 +132,8 @@ def serve_file(filepath: str):
                 expected = record.get('sha256') if resolved.suffix == '.html' else record.get('chart_files', {}).get(resolved.suffix)
                 if resolved.suffix != '.html' and record.get('chart_files') and not expected:
                     return jsonify({'error':'Chart format was not produced'}), 404
-                if expected and 'sha256:' + hashlib.sha256(resolved.read_bytes()).hexdigest() != expected:
+                raw=resolved.read_bytes()
+                if expected and 'sha256:' + hashlib.sha256(raw).hexdigest() != expected:
                     return jsonify({'error':'Chart file no longer matches its generated bytes'}), 409
             else:
                 from data_agent.session.history import load_session
@@ -96,7 +164,14 @@ def serve_file(filepath: str):
                     from data_agent.agent.publication.runtime import is_read_only_session
                     if not is_read_only_session(load_session(session_id)):
                         return jsonify({'error':'File has no original byte identity'}),409
-                elif 'sha256:'+hashlib.sha256(resolved.read_bytes()).hexdigest()!=expected:
-                    return jsonify({'error':'File no longer matches its generated bytes'}),409
+                else:
+                    raw=resolved.read_bytes()
+                    if 'sha256:'+hashlib.sha256(raw).hexdigest()!=expected:
+                        return jsonify({'error':'File no longer matches its generated bytes'}),409
+            else:
+                return jsonify({'error':'Use an exact source or output receipt.'}),403
+    else:
+        return jsonify({'error':'Use an exact source or output receipt.'}),403
 
-    return send_from_directory(str(resolved.parent), resolved.name)
+    raw=resolved.read_bytes() if raw is None else raw
+    return send_file(BytesIO(raw),download_name=resolved.name,etag=hashlib.sha256(raw).hexdigest())

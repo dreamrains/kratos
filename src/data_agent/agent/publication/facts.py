@@ -6,6 +6,7 @@ must supply those method contracts before application cutover.
 """
 import data_agent.agent.operation_contracts as _owner_data_agent_agent_operation_contracts
 from copy import deepcopy
+from pathlib import Path
 import hashlib
 
 from data_agent.agent.context import get_current_context
@@ -110,14 +111,20 @@ def _read_receipt_detail(session_id,receipt):
     return path,raw
 
 
-def receipt_artifact_path(context,receipt):
-    """Locate an original output file without reclassifying it as a fact."""
+def read_receipt_payload(context,receipt):
+    """Read an original dispatch/result pair; this alone grants no facts."""
     import json
     load_execution_binding(context,receipt)
     _,raw=_read_receipt_detail(context.session_id,receipt)
     payload=json.loads(raw)
     if structured_result_digest(payload)!=receipt.get('structured_result_sha256'):
         raise ContractError('result_file_digest','产物索引与原结果内容摘要不一致。')
+    return payload
+
+
+def receipt_artifact_path(context,receipt):
+    """Locate an original output file without reclassifying it as a fact."""
+    payload=read_receipt_payload(context,receipt)
     if not isinstance(payload,dict):return None
     from data_agent.agent.operation_contracts import RECORD_OPERATIONS
     return payload.get('saved') if receipt['tool_name'] in RECORD_OPERATIONS else payload.get('artifact_path')
@@ -322,6 +329,10 @@ def _artifact_target(session_id, receipt, result, binding, *, producer_products=
     extra=_chart_completion_binding(session_id, receipt, result, binding, producer_products=producer_products)
     if receipt['tool_name']=='export_data':
         context=get_current_context();name=args['name']
+        from data_agent.tools.data_io import resolve_export_destination
+        if (not isinstance(result.get('destination'),str)
+                or Path(result['destination']).resolve()!=resolve_export_destination(context,args['path'])):
+            raise ContractError('export_destination','导出工作副本与原实际目标不一致。')
         output=context.workspace._publication_export_scope(name,binding['data_identities'].get(name))
         if output is None or result.get('output_scope')!=output:
             raise ContractError('export_output_scope','导出实际字段与原来源及范围不一致。')
