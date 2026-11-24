@@ -54,6 +54,7 @@ def test_operation_effect_closes_original_target_without_data_fact_claim(engine,
     assert answer["requirement_outcomes"][0]["status"]=="answered"
     assert any(t["kind"]=="effect" and t["disposition"]=="accepted" for t in answer["render_trace"])
     assert "操作完成" in body and "单位未知" not in body
+    assert encode(effect['arguments']) not in body and effect['permission_scope'] not in body
 
 
 

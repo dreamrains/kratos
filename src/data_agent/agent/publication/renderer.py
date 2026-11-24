@@ -680,7 +680,12 @@ def effect_text(effect):
         return result+_cell(_present(['permission_scope'],'；范围为调用前已保存的公开会话快照；导出不验证正文中的数据结论。','limitation'))
     shown=identity.get("version_id") if obj["kind"]=="dataset" else identity.get("sha256")
     gap=effect.get("completion_gap")
-    result=_cell(_present(['action'],'操作部分完成：' if gap else '操作完成：','status_text'))+_cell(effect['action'])+_cell(_present(['object','name'],'；对象 '))+_cell(obj['name'])+_cell(_present(['object','identity'],'；已核身份 '))+_cell(str(shown))+_cell(_present(['arguments'],'；参数 '))+_cell(encode(effect['arguments']))+_cell(_present(['permission_scope'],'；权限范围 '))+_cell(effect['permission_scope'])
+    result=_cell(_present(['action'],'操作部分完成：' if gap else '操作完成：','status_text'))+_cell(effect['action'])+_cell(_present(['object','name'],'；对象 '))+_cell(obj['name'])+_cell(_present(['object','identity'],'；已核身份 '))+_cell(str(shown))
+    if effect['action']=='transform_data':
+        # The verified native operation enum is a method fact. Its arbitrary
+        # predicate/SQL/program strings are optional execution_text sources,
+        # never implicitly public because the resulting object was selected.
+        result+=_cell(_present(['arguments','operation'],'；变换类型 '))+_cell(effect['arguments']['operation'])
     if effect.get('details'):result+=_cell(_present(['details'],'；实际处理 '))+_cell(encode(effect['details']))
     if gap:result+='；'+_cell(_present(['completion_gap','reason'],gap['reason'],'limitation'))
     return result

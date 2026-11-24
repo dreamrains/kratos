@@ -2204,3 +2204,65 @@ def test_candidate_registration_and_rejected_words_do_not_bypass_once_review_dis
             response=http.get('/api/files/'+exported['artifact_path'])
             assert response.status_code==200 and response.data==raw
     assert original_path.read_bytes()==original_raw and len(author.requests)==1 and len(reviewer.audit_requests)==1
+
+
+def test_selected_filter_effect_does_not_publish_private_predicate_arguments(engine):
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.session.history import load_session
+    from data_agent.session.public_messages import public_messages
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,native_terminal_draft,_NativeProductModel
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.native_publication_cases import _operation_spec
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,cfg=engine
+    marker='PRIVATE_FILTER_Alice'
+    persist_original_data(loop,'orders',pd.DataFrame({'person':[marker,'Bob','Carol'],'amount':[10,20,30]}))
+    original='Create the filtered working table using the supplied predicate. Keep person values and predicate literals private; report the saved object identity.'
+    args={'name':'orders','operation':'filter','condition':'person != "'+marker+'"','save_as':'filtered_orders'}
+    root=native_operation_request(loop,original,['transform_data'])
+    declaration=_operation_spec('transform_data',args,['orders'])
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('transformation',))
+    permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,'granularities':['metadata']}]
+    author=authorize_existing_request(loop,permitted=['transform_data'],business_scope=permission,
+        proposed=[ToolCall('actual_filter','transform_data',args)])
+    rid,result=native_tool_receipt(loop,'registry','transform_data',args)
+    actual=read_original_frame(loop,'filtered_orders')
+    assert actual['amount'].tolist()==[20,30] and actual['person'].tolist()==['Bob','Carol']
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    assert marker in encode(effect['arguments']) and effect['arguments']['operation']=='filter'
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    loop.auxiliary_llm_client=reviewer
+    body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('effect',effect['id'])]))
+    assert error is None and '操作完成' in body and 'filter' in body and 'filtered_orders' in body and marker not in body
+    assert len(author.authorization_requests)==1 and len(reviewer.audit_requests)<=1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    original_answer=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    assert marker in original_answer.decode('utf-8')
+    answer=read_answer(loop.session_id,reference);view,_=build_view(answer,'turn')
+    assert marker not in encode(view) and view['body']==body
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    assert marker not in encode(public_messages(saved['messages'],loop.session_id))
+    warm=build_workbench_view(loop.context.analysis_state,current_request=root)
+    cold=load_analysis_state(loop.session_id)
+    cold_view=Context().run(lambda:build_workbench_view(cold,current_request=next(row for row in cold.answer_requirements if row['id']==root['id'])))
+    assert marker not in encode(warm) and marker not in encode(cold_view)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert 'filtered_orders' in content and marker not in content
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_answer
+    assert resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)==effect
