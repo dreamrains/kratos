@@ -3151,9 +3151,9 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
         assert exact==[True,False,None]
     batches=[];workspace_type=type(loop.context.workspace)
     original_batch=workspace_type._publication_curve_records_within
-    def counted_batch(self,arguments,identity,row_scope,paths):
+    def counted_batch(self,arguments,identity,row_scope,paths,*,originals=None):
         batches.append(encode(paths))
-        return original_batch(self,arguments,identity,row_scope,paths)
+        return original_batch(self,arguments,identity,row_scope,paths,originals=originals)
     with monkeypatch.context() as patch:
         patch.setattr(workspace_type,'_publication_curve_records_within',counted_batch)
         details=product_detail_paths(authorized,claims,[])[leaf['id']]
@@ -5444,3 +5444,228 @@ def test_group_source_calendar_days_keeps_its_own_field_endpoints_and_same_answe
         text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert ('2026-09-05' in text)==allowed and 'PRIVATE_DATE_Alice' not in text and '2030-' not in text
     assert file.read_bytes()==raw
+
+
+@pytest.mark.parametrize('operation,route,gap',[(operation,'registry',gap)
+    for operation in ('select','rename','sort','filter','group_aggregate','resample','merge','pivot','melt') for gap in (False,True)]
+    + [('filter',route,gap) for route in ('direct','automatic') for gap in (False,True)])
+def test_derived_curve_members_bind_native_parent_positions_and_original_clock(engine,monkeypatch,operation,route,gap):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products,collect_products
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.tools import curve_fitting as curve_owner
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.rendered_text import has_numeric_literal
+    loop,cfg=engine;values=[10,20,40,80,160]
+    stamps=[pd.Timestamp('2026-09-10T09:00:00+08:00')+pd.Timedelta(days=i) for i in range(5)]
+    original=pd.DataFrame([{'when':stamp if inside else pd.Timestamp('2026-08-01T11:00:00+08:00'),
+        'age':i+1,'value':value if inside else value*2,'people':1,'through':5 if inside else 0,'series':'original'}
+        for i,(stamp,value) in enumerate(zip(stamps,values)) for inside in (True,False)],index=[i//2 for i in range(10)])
+    persist_original_data(loop,'parent',original)
+    names=('parent','aux') if operation=='merge' else ('parent',)
+    if operation=='merge':persist_original_data(loop,'aux',pd.DataFrame({'age':range(1,6),'flag':['same']*5}))
+    transform={'name':'parent','operation':operation,'save_as':'child'}
+    curve={'name':'child','x_col':'age','y_col':'value','weight_col':'people','mature_through_col':'through','zero_values':'keep'}
+    if operation=='select':transform['columns']=list(original.columns)
+    elif operation=='sort':transform.update(sort_by=['age'],ascending=False)
+    elif operation=='rename':
+        transform['rename_mapping']={'when':'child_clock','age':'coordinate','value':'metric','people':'weights','through':'mature'}
+        curve.update(x_col='coordinate',y_col='metric',weight_col='weights',mature_through_col='mature')
+    elif operation=='filter':transform['condition']='through >= 5'
+    elif operation=='group_aggregate':
+        transform.update(group_by=['when','age'],aggregations=[{'column':'value','functions':['sum']},
+            {'column':'people','functions':['sum']},{'column':'through','functions':['max']}])
+        curve.update(y_col='value_sum',weight_col='people_sum',mature_through_col='through_max')
+    elif operation=='resample':
+        transform.update(date_col='when',freq='D',resample_agg={'age':'max','value':'sum','people':'sum','through':'max'})
+    elif operation=='merge':transform.update(other_name='aux',merge_on='age',merge_how='inner')
+    elif operation=='pivot':
+        transform['params']=encode({'index':['when','age','people','through'],'columns':'series','values':'value'})
+        curve['y_col']='original'
+    else:
+        transform.update(operation='pivot',melt_id_vars=['when','age','people','through'],melt_value_vars=['value'])
+    original_question='Create the native child and fit its original weighted mature curve. Publish only the permitted middle value, retain an independent last value if the middle is excluded, and keep the actual original source date scope. Do not publish other curve members.'
+    root=native_operation_request(loop,original_question,['transform_data','curve_fitting','create_chart'])
+    declaration={'kind':'measurement','scope':{'datasets':['child'],'metrics':[curve['y_col']],'quantity':'value',
+        'parameters':{'zero_values':'keep','curve_weight_col':curve['weight_col'],'curve_mature_through_col':curve['mature_through_col']}}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(datasets=names,operations=('transformation','description','chart'))
+    for source in permission['sources']:source['allow_derived']=True
+    window=({'period_a':'2026-09-10T09:00:00+08:00~2026-09-11T10:00:00+08:00',
+        'period_b':'2026-09-13T09:00:00+08:00~2026-09-14T10:00:00+08:00','filters':{'date_column':'when'}} if gap else
+        {'start_date':'2026-09-10T09:00:00+08:00','end_date':'2026-09-14T10:00:00+08:00','filters':{'date_column':'when'}})
+    permission['output_limits']=[{'source_ref':'parent','fields':None,'row_scope':window,'granularities':['aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['transform_data','curve_fitting','create_chart'],business_scope=permission,
+        proposed=[ToolCall('real_native_child','transform_data',transform)])
+    transform_id,transformed=native_tool_receipt(loop,route,'transform_data',transform)
+    assert transform_id and transformed['dataset']=='child'
+    fits=[];fit=curve_owner._fit
+    def observed_fit(x,y,family):fits.append(family);return fit(x,y,family)
+    monkeypatch.setattr(curve_owner,'_fit',observed_fit)
+    rid,result=native_tool_receipt(loop,route,'curve_fitting',curve)
+    assert rid and result['effective_n']==5 and [row['y'] for row in result['points']]==values and len(fits)==3
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    identity=receipt['data_identities']['child']
+    assert loop.context.workspace._publication_records_within('parent',
+        next(row for row in loop.context.analysis_state.tool_receipts if row['id']==transform_id)['operation_binding']['source_data_identities']['parent'],window) is not True
+    child=read_original_frame(loop,'child')
+    if operation=='rename':assert 'when' not in child and 'child_clock' in child
+    if operation=='resample':assert all(value.hour==0 for value in child['when'])
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    middle,=[row for row in claims if row['basis_refs'][0]['result_path']==['points',2,'y']]
+    last,=[row for row in claims if row['basis_refs'][0]['result_path']==['points',4,'y']]
+    if operation in {'resample','rename'}:
+        from plotly.graph_objects import Figure
+        def unavailable(self,**kwargs):raise RuntimeError('Fixed image renderer unavailable; preserve original interactive arrays.')
+        monkeypatch.setattr(Figure,'to_image',unavailable)
+        chart_id,chart=native_tool_receipt(loop,'registry','create_chart',
+            {'chart_type':'line','result_ref':receipt['detail_ref']['path'],'x_col':'x','y_col':'actual',
+             'purpose':'exploratory','title':'Original native derived curve'},result_kind='tool')
+        assert chart_id and not chart.is_error
+        _,graphs,_,_,_,descriptions,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={chart_id},_with_rows=True)
+        graph,=graphs;chart_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==chart_id)
+        excluded=disclosure_exclusions(*receipt_output_scope(loop.context,chart_receipt),descriptions,[],graphs,[])
+        assert (graph['id'] not in excluded)==(not gap) and len(fits)==3
+        assert graph['target']['chart_binding']['output_scope']['row_scope'] is None
+    runtime.publication_prompt(loop);read=loop._publication_runtime
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json);slots={row['ref']:slot for slot,row in view['product_slots'].items() if row['kind']=='claim'}
+    assert (middle['id'] in slots)==(not gap) and last['id'] in slots
+    selected=last if gap else middle
+    review=_NativeProductModel('',None,None,None,[],expected_result_available=not gap,review_original=original_question,review_proposals=[declaration]);loop.auxiliary_llm_client=review
+    response=Response(tool_calls=[ToolCall('native_parent_member','submit_answer',{'products':[slots[selected['id']]],'content':[]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and has_numeric_literal(body,160 if gap else 40) and len(fits)==3
+    assert len(author.requests)==1 and len(review.audit_requests)<=1
+    if gap:assert any(row['status']!='answered' for row in loop._accepted_answer['requirement_outcomes'])
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];file=cfg.sessions_resolved/loop.session_id/reference['path'];raw=file.read_bytes()
+    answer=read_answer(loop.session_id,reference);public,_=build_view(answer,'turn')
+    assert public['body']==body and Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    assert accepted_product_detail_paths(answer,'claim',selected['id'])
+    assert selected['id'] in encode(build_workbench_view(loop.context.analysis_state))
+    assert selected['id'] in encode(Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id))))
+    if operation=='rename' and not gap:
+        # Actual ancestor bytes changing cannot reuse a previously true batch.
+        from tests.support.source_units import changed_original_data
+        current=receipt_output_scope(loop.context,receipt)
+        changed=read_original_frame(loop,'parent').copy();changed.iloc[0,changed.columns.get_loc('when')]=pd.Timestamp('2020-01-01T00:00:00+08:00')
+        rows=[{'id':middle['id'],'kind':'measurement','claim_ids':[middle['id']],'artifact_ids':[],
+            'effect_ids':[],'data_identities':{},'metrics':[],'parameters':{}}]
+        checks={}
+        assert middle['id'] not in disclosure_exclusions(*current,rows,[middle],[],[],row_checks=checks)
+        with changed_original_data(loop,'parent',changed):
+            assert middle['id'] in disclosure_exclusions(*current,rows,[middle],[],[],row_checks=checks)
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt);assert exported['status']=='exported'
+        text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert has_numeric_literal(text,160 if gap else 40)
+    assert file.read_bytes()==raw and len(fits)==3
+
+
+@pytest.mark.parametrize('consumer',['forecast','synthesize_time_series','run_python','create_chart'])
+@pytest.mark.parametrize('operation',['filter','rename','resample'])
+@pytest.mark.parametrize('gap',[False,True])
+def test_native_derived_publication_readers_keep_parent_instants_and_future_coordinates(engine,monkeypatch,consumer,operation,gap):
+    import json
+    import numpy as np
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.products import read_products,collect_products
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.publication.turns import RequestFrame
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.native_publication_cases import _operation_spec
+    loop,_=engine
+    dates=pd.date_range('2026-09-01T09:00:00',periods=30)
+    parent=pd.DataFrame({'when':[pd.Timestamp('2026-08-01T09:00:00'),*dates],'amount':[999,*range(1,31)]},index=[0]*31)
+    persist_original_data(loop,'parent',parent)
+    if consumer=='synthesize_time_series':
+        persist_original_data(loop,'other',pd.DataFrame({'when':dates,'orders':range(101,131)}))
+    first={'name':'parent','operation':'filter','condition':"when >= '2026-09-01'",'save_as':'child' if operation=='filter' else 'selected'}
+    second=({'name':'selected','operation':'rename','rename_mapping':{'when':'child_clock'},'save_as':'child'} if operation=='rename' else
+        {'name':'selected','operation':'resample','date_col':'when','freq':'D','resample_agg':{'amount':'sum'},'save_as':'child'})
+    column='child_clock' if operation=='rename' else 'when'
+    args=({'name':'child','date_col':column,'target_col':'amount','periods':3,'method':'auto'} if consumer=='forecast' else
+        {'datasets':'child,other','date_col':column,'metrics':'child:amount,other:orders'} if consumer=='synthesize_time_series' else
+        {'inputs':['child'],'code':"df=get_dataset('child'); result={'total':int(df['amount'].sum())}",'outputs':[{'key':'total','kind':'measurement'}],'purpose':'original raw output'} if consumer=='run_python' else
+        {'name':'child','chart_type':'line','x_col':column,'y_col':'amount','purpose':'exploratory','title':'Native child original values'})
+    if consumer=='synthesize_time_series' and operation=='rename':
+        # Both explicitly selected inputs use the same actual date-role name;
+        # each still resolves to its own original source identity and clock.
+        other={'name':'other','operation':'rename','rename_mapping':{'when':'child_clock'},'save_as':'other_child'}
+        args['datasets']='child,other_child';args['metrics']='child:amount,other_child:orders'
+    original='Use the native child and deliver only permitted actual members. Keep original parent instants distinct from child day labels and future forecast coordinates.'
+    root=native_operation_request(loop,original,['transform_data',consumer])
+    names=('parent','other') if consumer=='synthesize_time_series' else ('parent',)
+    permission=scope(datasets=names,operations=('transformation','modeling','python','chart'))
+    for source in permission['sources']:source['allow_derived']=True
+    window=({'period_a':'2026-09-01T09:00:00~2026-09-14T09:00:00','period_b':'2026-09-16T09:00:00~2026-10-03T23:59:59','filters':{'date_column':'when'}} if gap else
+        {'start_date':'2026-09-01T09:00:00','end_date':'2026-10-03T23:59:59','filters':{'date_column':'when'}})
+    permission['output_limits']=[{'source_ref':'parent','fields':None,'row_scope':window,'granularities':['records','aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['transform_data',consumer],business_scope=permission,
+        proposed=[ToolCall('actual_filter','transform_data',first)])
+    first_id,filtered=native_tool_receipt(loop,'registry','transform_data',first);assert first_id and filtered['rows']==30
+    if operation!='filter':assert native_tool_receipt(loop,'registry','transform_data',second)[0]
+    if consumer=='synthesize_time_series' and operation=='rename':assert native_tool_receipt(loop,'registry','transform_data',other)[0]
+    declaration=({'kind':'forecast','scope':{'datasets':['child'],'metrics':['amount'],'parameters':{'forecast_periods':3,'forecast_date_col':column,'forecast_method':'auto','forecast_output':'forecast'}}} if consumer=='forecast' else
+        {'kind':'series','scope':{'datasets':args['datasets'].split(','),'metrics':['amount','orders'],'parameters':{'synthesis_date_col':column,'synthesis_metrics':dict(part.split(':') for part in args['metrics'].split(',')),'synthesis_output':'aligned_data'}}} if consumer=='synthesize_time_series' else
+        {'kind':'chart','scope':{'datasets':['child'],'metrics':['amount'],'parameters':{'chart_type':'line'}}} if consumer=='create_chart' else
+        _operation_spec(consumer,args,['child']))
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    fits=[];fit=np.polyfit
+    def observed_fit(*values,**kwargs):fits.append(1);return fit(*values,**kwargs)
+    monkeypatch.setattr(np,'polyfit',observed_fit)
+    if consumer=='create_chart':
+        from plotly.graph_objects import Figure
+        def unavailable(self,**kwargs):raise RuntimeError('Fixed renderer unavailable; interactive original arrays retained.')
+        monkeypatch.setattr(Figure,'to_image',unavailable)
+    rid,result=native_tool_receipt(loop,'registry',consumer,args,result_kind='tool' if consumer=='create_chart' else 'data')
+    assert rid and len(author.requests)==1
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    current=receipt_output_scope(loop.context,receipt)
+    if consumer=='create_chart':
+        assert not result.is_error
+        _,graphs,_,_,_,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
+        graph,=graphs
+        assert (graph['id'] not in disclosure_exclusions(*current,rows,[],graphs,[]))==(not gap)
+    else:
+        if consumer=='forecast':
+            assert [row['yhat'] for row in result['forecast']]==[31.,32.,33.] and len(fits)==2
+            assert result['backtest_split']['training_points']==27 and result['backtest_split']['validation_points']==3
+        elif consumer=='synthesize_time_series':assert len(result['aligned_data'])==30 and result['aligned_data'][14]['child']==15
+        else:assert result['result_data']=={'total':465} and result['input_views']['child']['rows']==30
+        runtime.publication_prompt(loop)
+        frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+        offered={row['ref'] for row in json.loads(frame.view_json)['product_slots'].values()}
+        if consumer=='run_python':
+            effect,=[row for row in loop._publication_runtime.snapshot.as_dict()['effects'] if row['receipt_id']==rid]
+            assert (effect['id'] in offered)==(not gap)
+        else:
+            claims,_=read_products(loop.context.analysis_state,receipt)
+            by_path={tuple(row['basis_refs'][0]['result_path']):row for row in claims}
+            path=('date_range',) if consumer=='forecast' else ('aligned_data',)
+            assert (by_path[path]['id'] in offered)==(not gap)
+            if consumer=='forecast':assert by_path[('forecast',)]['id'] in offered and len(fits)==2
+    assert len(fits)==(2 if consumer=='forecast' else 0)

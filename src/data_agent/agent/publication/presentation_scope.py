@@ -624,7 +624,33 @@ def product_detail_paths(output_scope, claims, effects):
     return result
 
 
-def _curve_product_rows_within(context,product,target,row,identities,scope,checks):
+def _native_record_dependencies(context, inputs, originals):
+    """Only existing named native creators used by the row inclusion reader."""
+    if not originals or any(not value for value in originals.values()):return None
+    dependencies={**inputs,**originals};pending=list(inputs.items());visited=set();receipts=[]
+    while pending:
+        dataset,expected=pending.pop()
+        if dataset in visited:continue
+        visited.add(dataset)
+        if not expected:return None
+        if originals.get(dataset)==expected or not expected.get('parent_version_ids'):continue
+        creators=[receipt for receipt in context.analysis_state.tool_receipts
+            if receipt['tool_name']=='transform_data' and receipt.get('data_identities',{}).get(dataset)==expected
+            and receipt.get('operation_binding',{}).get('session_id')==context.session_id
+            and dataset not in receipt['operation_binding'].get('source_data_identities',{})
+            and dataset not in receipt['operation_binding'].get('existing_objects',())]
+        if not creators:continue  # no native narrow proof; the reader stays unknown
+        if len(creators)!=1:return None
+        creator=creators[0];parents=creator['operation_binding']['source_data_identities']
+        receipts.append([creator['id'],creator.get('detail_ref'),creator.get('execution_binding_ref'),creator['method_parameters']])
+        for source,value in parents.items():
+            if source in dependencies and dependencies[source]!=value:return None
+            dependencies[source]=value;pending.append((source,value))
+    if any(not context.workspace._publication_frame_matches(source,value) for source,value in dependencies.items()):return None
+    return dependencies,receipts
+
+
+def _curve_product_rows_within(context,product,target,row,identities,scope,checks,*,originals=None):
     """The original curve's exact member footprint, including chart_data.
 
     Only already-verified producer/graph identities arrive here. Scratch proof
@@ -651,9 +677,10 @@ def _curve_product_rows_within(context,product,target,row,identities,scope,check
         args=original['method_parameters'];path=['chart_data'];count=0
     else:return None
     if args.get('name')!=name:return None
-    key=encode([context.session_id,args,identity,scope])
-    if not context.workspace._publication_frame_matches(name,identity):
-        checks.pop(key,None);return None
+    originals=originals or {name:identity}
+    dependencies=_native_record_dependencies(context,{name:identity},originals)
+    if dependencies is None:return None
+    key=encode([context.session_id,args,identity,scope,originals,dependencies])
     known=checks.setdefault(key,{})
     wanted=encode(path)
     if wanted not in known:
@@ -661,7 +688,7 @@ def _curve_product_rows_within(context,product,target,row,identities,scope,check
         paths += [['points',index,key] for index in range(count)
             for key in ('x','y','n_observed','n_excluded_zeros','n_excluded_immature','n_excluded_invalid','weight_sum')]
         if path not in paths:paths.append(path)
-        values=context.workspace._publication_curve_records_within(args,identity,scope,paths)
+        values=context.workspace._publication_curve_records_within(args,identity,scope,paths,originals=originals)
         known.update((encode(path),value) for path,value in zip(paths,values))
     return known.get(wanted)
 
@@ -723,14 +750,18 @@ def _synthesis_limit_fields(target,row,identities,grants,limit):
     return {field for fields in members for field in fields},names
 
 
-def _synthesis_product_rows_within(context,product,target,row,identities,names,scope,checks):
+def _synthesis_product_rows_within(context,product,target,row,identities,names,scope,checks,*,grants=None,source_ref=None):
     from .contracts import encode
     method=target['synthesis_method'];args=target['parameters']
     inputs={name:identities.get(name) for name in method['source_datasets']}
     if context is None or not all(inputs.values()):return None
-    key=encode(['synthesis',context.session_id,args,inputs,scope])
-    if not all(context.workspace._publication_frame_matches(name,identity) for name,identity in inputs.items()):
-        checks.pop(key,None);return None
+    originals={source:_source_originals(grants,source,source_ref) for source in names}
+    dependencies=[]
+    for source in names:
+        proof=_native_record_dependencies(context,inputs,originals[source])
+        if proof is None:return None
+        dependencies.append(proof)
+    key=encode(['synthesis',context.session_id,args,inputs,scope,originals,dependencies])
     known=checks.setdefault(key,{})
     path=row.get('_source_result_path',_synthesis_default_path(product))
     for source in names:
@@ -741,22 +772,26 @@ def _synthesis_product_rows_within(context,product,target,row,identities,names,s
             if product.get('basis_refs',[{}])[0].get('result_path')==['aligned_data']:
                 paths += [['aligned_data',index,source] for index,member in enumerate(product['value']) if member.get(source) is not None]
             if path not in paths:paths.append(path)
-            values=context.workspace._publication_synthesis_records_within(args,inputs,source,scope,paths)
+            values=context.workspace._publication_synthesis_records_within(args,inputs,source,scope,paths,originals=originals[source])
             known.update((encode([source,path]),value) for path,value in zip(paths,values))
         if known.get(token) is not True:return None
     return True
 
 
-def _forecast_product_rows_within(context,product,target,row,identities,scope,checks):
+def _forecast_product_rows_within(context,product,target,row,identities,scope,checks,*,grants=None,source_ref=None):
     """Use the verified producer's actual time members, never a bounding union."""
     from .contracts import encode
     method=target.get('forecast_method')
     name=target.get('dataset');identity=identities.get(name)
     if method is None or context is None or not identity:return None
     path=row.get('_source_result_path',product['basis_refs'][0]['result_path'])
-    args=target['parameters'];key=encode(['forecast',context.session_id,args,identity,scope])
-    if not context.workspace._publication_frame_matches(name,identity):
-        checks.pop(key,None);return None
+    originals=_source_originals(grants,name,source_ref)
+    dependencies=_native_record_dependencies(context,{name:identity},originals)
+    if dependencies is None:return None
+    date_column=scope.get('filters',{}).get('date_column')
+    role=[grant['_field_origins'].get(method['date_column'],[]) for grant in grants.get(name,()) if grant['source_ref']==source_ref]
+    output_column=date_column if role and all(set(value)=={date_column} for value in role) else None
+    args=target['parameters'];key=encode(['forecast',context.session_id,args,identity,scope,originals,dependencies,output_column])
     known=checks.setdefault(key,{})
     if encode(path) not in known:
         paths=[['forecast'],['backtest'],['interval'],['observation'],['date_range'],['parameters']]
@@ -767,7 +802,7 @@ def _forecast_product_rows_within(context,product,target,row,identities,scope,ch
             paths += [['forecast',index,key] for index in range(len(product['value']))
                 for key in ('date','yhat','yhat_lower','yhat_upper')]
         if path not in paths:paths.append(path)
-        values=context.workspace._publication_forecast_records_within(args,identity,scope,paths)
+        values=context.workspace._publication_forecast_records_within(args,identity,scope,paths,originals=originals,output_column=output_column)
         known.update((encode(path),value) for path,value in zip(paths,values))
     return known.get(encode(path))
 
@@ -843,20 +878,24 @@ def _python_input_within(product,target,row,identities,grants,limit,checks):
         origins=_source_originals(grants,name,limit['source_ref'])
         if not origins:return False
         direct=origins=={name:identity}
-        if not direct and any(not original or not context.workspace._publication_frame_matches(source,original)
-                for source,original in origins.items()):return False
-        key=encode(['python',context.session_id,name,identity,view,origins,limit['row_scope'],scope_bounds])
+        dependencies=_native_record_dependencies(context,{name:identity},origins)
+        if dependencies is None:return False
+        key=encode(['python',context.session_id,name,identity,view,origins,dependencies,limit['row_scope'],scope_bounds])
         if key not in checks:
-            if direct:
-                checks[key]=context.workspace._publication_python_records_within(name,identity,view,limit['row_scope'],scope_bounds=scope_bounds)
+            if not scope_bounds:
+                checks[key]=context.workspace._publication_python_records_within(name,identity,view,limit['row_scope'],originals=origins)
+            elif direct:
+                checks[key]=context.workspace._publication_python_records_within(name,identity,view,limit['row_scope'],scope_bounds=True)
+            elif not view['row_scopes']:
+                # An empty endpoint list contains no child coordinate claim.
+                checks[key]=context.workspace._publication_records_within(name,identity,limit['row_scope'],originals=origins)
             else:
-                # Child buckets/renamed coordinates do not locate original
-                # source rows. The complete original is a sufficient bound;
-                # a failed coarse bound leaves the finer footprint unproved.
+                # Child scope endpoints are not original record timestamps.
+                # Retain the existing complete-input sufficient bound; no
+                # native row proof silently relabels those endpoint literals.
                 checks[key]=all(context.workspace._publication_records_within(source,original,limit['row_scope']) is True
                     for source,original in origins.items())
-                if checks[key] and scope_bounds:
-                    checks[key]=context.workspace._publication_python_records_within(name,identity,view,limit['row_scope'],scope_bounds=True)
+                if checks[key]:checks[key]=context.workspace._publication_python_records_within(name,identity,view,limit['row_scope'],scope_bounds=True)
         if checks[key] is not True:return False
     return True
 
@@ -960,13 +999,13 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                 if limit['row_scope'] is not None:
                     if source_names is not None:
                         from data_agent.agent.context import get_current_context
-                        try:within=_synthesis_product_rows_within(get_current_context(),product,target,row,identities,source_names,limit['row_scope'],row_checks)
+                        try:within=_synthesis_product_rows_within(get_current_context(),product,target,row,identities,source_names,limit['row_scope'],row_checks,grants=grants,source_ref=limit['source_ref'])
                         except (ValueError,TypeError,KeyError,OverflowError,AttributeError):within=None
                         if within is not True:excluded.add(ref);break
                         continue
                     if tool=='forecast' and target.get('forecast_method'):
                         from data_agent.agent.context import get_current_context
-                        try:within=_forecast_product_rows_within(get_current_context(),product,target,row,identities,limit['row_scope'],row_checks)
+                        try:within=_forecast_product_rows_within(get_current_context(),product,target,row,identities,limit['row_scope'],row_checks,grants=grants,source_ref=limit['source_ref'])
                         except (ValueError,TypeError,KeyError,OverflowError,AttributeError):within=None
                         if within is not True:excluded.add(ref);break
                         continue
@@ -981,14 +1020,25 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                         try:
                             within=_source_records_upper_bound(context,identities,grants,limit,row_checks)
                         except (ValueError,TypeError,KeyError,OverflowError,AttributeError):within=None
-                        # The narrow curve reader selects this frame's real
-                        # rows. It cannot replace an ancestor's clock with a
-                        # derived coordinate; that finer lineage stays unproved.
-                        direct=(len(identities)==1 and name in identities
-                            and _source_originals(grants,name,limit['source_ref'])=={name:identities[name]})
-                        if within is not True and direct:
-                            try:within=_curve_product_rows_within(context,product,target,row,identities,limit['row_scope'],row_checks)
+                        # The original curve selector and each real native
+                        # transform resolve parent positions. Inclusion is
+                        # checked on the original source clock, not child labels.
+                        originals=_source_originals(grants,name,limit['source_ref'])
+                        if within is not True and originals:
+                            try:within=_curve_product_rows_within(context,product,target,row,identities,limit['row_scope'],row_checks,originals=originals)
                             except (ValueError,TypeError,KeyError,OverflowError,AttributeError):within=None
+                        if within is not True and row['kind']=='chart':
+                            # Every actual plotted record is a subset of the
+                            # verified full child frame. Its native parent
+                            # rows give a sufficient bound without treating
+                            # derived date labels as original instants.
+                            try:
+                                relevant={dataset:value for dataset,value in identities.items()
+                                    if any(grant['source_ref']==limit['source_ref'] for grant in grants.get(dataset,()))}
+                                origins={dataset:_source_originals(grants,dataset,limit['source_ref']) for dataset in relevant}
+                                within=bool(relevant) and all(origins.values()) and all(context.workspace._publication_records_within(dataset,value,limit['row_scope'],
+                                    originals=origins[dataset]) is True for dataset,value in relevant.items())
+                            except (AssertionError,ValueError,TypeError,KeyError,OverflowError,AttributeError,OSError):within=None
                         if within is not True:excluded.add(ref);break
                         continue
                     actual = {key:value for key,value in parameters.items()

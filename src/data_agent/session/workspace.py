@@ -77,6 +77,77 @@ def _validate_persistence_alias(name, existing_names):
         raise ValueError("dataset persistence path conflicts with an existing object")
 
 
+def _publication_record_check(storage, owner, originals, row_scope):
+    """Existing original-record inclusion, shared by native publication readers.
+
+    Transform masks remain private to their actual producer and this read.
+    Neither a row ledger nor another permission/fact owner is persisted.
+    """
+    import numpy as np
+    from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_intervals
+    from data_agent.tools.data_transform import transform_publication_row_groups,_transform_parameters
+    from data_agent.agent.publication.facts import read_receipt_payload
+    links={}
+    def actual(dataset,expected):
+        frame=storage.get(dataset)
+        if (frame is None or not expected or storage.get_data_identity(dataset)!=expected
+                or storage._frame_fingerprint(frame)!=expected.get('fingerprint')):
+            raise ValueError('Actual source version or bytes changed')
+        return frame
+    if not originals:raise ValueError('No exact original source identity')
+    for source,value in originals.items():actual(source,value)
+    def trace(dataset,expected,positions,visiting):
+        frame=actual(dataset,expected)
+        if dataset in originals and originals[dataset]==expected:
+            reference=None
+            if row_scope_intervals(row_scope) is None:
+                column=row_scope.get('filters',{}).get('date_column')
+                if column not in frame or not len(frame):return True,None
+                dates=pd.to_datetime(frame[column],errors='coerce')
+                if not dates.notna().all():return True,None
+                reference=dates.max().normalize()
+            return True,frame_row_scope_contains(frame.iloc[positions],row_scope,reference_date=reference)
+        # Equal version hashes on differently named original inputs do not
+        # establish source identity. Only the named creator chain can do so.
+        if not expected.get('parent_version_ids'):return False,True
+        if dataset in visiting or owner is None:return True,None
+        if dataset not in links:
+            candidates=[receipt for receipt in owner.analysis_state.tool_receipts
+                if receipt['tool_name']=='transform_data' and receipt.get('data_identities',{}).get(dataset)==expected
+                and receipt.get('operation_binding',{}).get('session_id')==owner.session_id
+                and dataset not in receipt['operation_binding'].get('source_data_identities',{})
+                and dataset not in receipt['operation_binding'].get('existing_objects',())]
+            matches=[]
+            for receipt in candidates:
+                result=read_receipt_payload(owner,receipt)
+                if result.get('dataset')==dataset:matches.append((receipt,result))
+            if len(matches)!=1:return True,None
+            receipt,result=matches[0];before=receipt['operation_binding'];parents=before['source_data_identities']
+            if (set(expected.get('parent_version_ids',()))!={value['version_id'] for value in parents.values()}
+                    or result.get('parameters')!=_transform_parameters(receipt['method_parameters'])):return True,None
+            parent_frames={parent:actual(parent,value) for parent,value in parents.items()}
+            params=receipt['method_parameters'];source=params['name']
+            other=next((value for parent,value in parent_frames.items() if parent!=source),parent_frames[source]) if params['operation']=='merge' else None
+            groups=transform_publication_row_groups(parent_frames[source],params,frame,other=other)
+            if set(groups)!=set(parents):return True,None
+            links[dataset]=(parents,groups)
+        parents,groups=links[dataset];results=[]
+        wanted={value['version_id'] for value in originals.values()}
+        for parent,value in parents.items():
+            if not wanted.intersection({value['version_id'],*value.get('ancestor_version_ids',())}):continue
+            selected=np.unique(np.concatenate([groups[parent][int(i)] for i in positions])) if len(positions) else np.array([],dtype=int)
+            relevant,within=trace(parent,value,selected,visiting|{dataset})
+            if relevant:results.append(None if not len(selected) and len(positions) else within)
+        if not results:return False,True
+        return True,None if any(value is None for value in results) else all(results)
+    def within(dataset,expected,positions=None):
+        frame=actual(dataset,expected)
+        if positions is None:positions=np.arange(len(frame),dtype=int)
+        relevant,result=trace(dataset,expected,positions,set())
+        return result if relevant else None
+    return within
+
+
 class Workspace:
     """管理工作空间中的数据集快照，支持分析项目绑定和变换血缘。"""
 
@@ -770,10 +841,10 @@ def _create_workspace_registry(
             if operation=='publication_export_scope':
                 from data_agent.tools.data_io import export_output_scope
                 return export_output_scope(frame)
-            from data_agent.agent.publication.source_scope import frame_row_scope_contains
-            return frame_row_scope_contains(frame,args[2])
+            try:return _publication_record_check(storage,owner,args[3],args[2])(name,identity)
+            except (AssertionError,ValueError,TypeError,KeyError,OverflowError,AttributeError,OSError):return None
         if operation == 'publication_python_records_within':
-            name,identity,view,row_scope,scope_bounds=args
+            name,identity,view,row_scope,scope_bounds,originals=args
             if not identity or storage.get_data_identity(name)!=identity:return None
             frame=storage.get(name)
             if frame is None or storage._frame_fingerprint(frame)!=identity.get('fingerprint'):return None
@@ -784,6 +855,10 @@ def _create_workspace_registry(
             if type(view.get('rows')) is not int or int(selected.sum())!=view['rows']:return None
             # Relative limits keep the source clock used by the original grant;
             # selecting fewer rows cannot move that clock to a different day.
+            if not scope_bounds:
+                import numpy as np
+                try:return _publication_record_check(storage,owner,originals,row_scope)(name,identity,np.flatnonzero(selected.to_numpy()))
+                except (AssertionError,ValueError,TypeError,KeyError,OverflowError,AttributeError,OSError):return None
             column=row_scope.get('filters',{}).get('date_column')
             if column not in frame:return None
             dates=pd.to_datetime(frame[column],errors='coerce').dropna()
@@ -795,7 +870,6 @@ def _create_workspace_registry(
                 return all(row_scope_contains(row_scope,{'start_date':start,'end_date':end,
                     'filters':{'date_column':scope['date_column']}},reference_date=reference)
                     for scope in view['row_scopes'] for start,end in scope['ranges'])
-            return frame_row_scope_contains(frame.loc[selected],row_scope,reference_date=reference)
         if operation == "publication_catalog_result":
             # Replay the captured visibility policy; no model raw-read grant.
             binding=args[0]
@@ -874,29 +948,49 @@ def _create_workspace_registry(
             try:
                 actual=_forecast_observations(frame,arguments)
                 if operation=='publication_forecast_observations':return actual
-                from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_contains
-                scope,paths=args[2:];result=[]
-                column=scope.get('filters',{}).get('date_column')
-                if column is not None and column not in frame:return [None]*len(paths)
-                reference=actual['date_range']['end'] if actual['date_range'] else None
+                from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_intervals
+                from data_agent.tools.forecasting import _forecast_selection
+                import numpy as np
+                scope,paths,originals,output_column=args[2:];result=[]
+                within=_publication_record_check(storage,owner,originals,scope)
                 actual['forecast_dates']=actual['future_dates']
                 column=actual['parameters']['date_col']
+                dates,_,valid=_forecast_selection(frame,arguments['target_col'],column)
                 global_keys={'source_rows','excluded_rows','missing_date','invalid_date','missing_value','non_numeric_value','nonfinite_value'}
                 for path in paths:
                     if path==['observation'] or path[:1]==['observation'] and len(path)==2 and path[1] in global_keys:
-                        result.append(frame_row_scope_contains(frame,scope));continue
+                        result.append(within(arguments['name'],identity));continue
                     times=forecast_publication_times(actual,path)
-                    if path==['parameters']:result.append(row_scope_contains(scope,scope,reference_date=reference))
+                    if path==['parameters']:result.append(within(arguments['name'],identity,np.array([],dtype=int)))
                     elif not times:result.append(None)
-                    else:result.append(frame_row_scope_contains(pd.DataFrame({column:pd.to_datetime(times)}),scope,reference_date=reference))
+                    elif path[:1]==['forecast']:
+                        # Forecast dates are real output coordinates, not
+                        # training rows. Only the already-bound source date
+                        # role may map an output alias to the original column.
+                        expected_column=scope.get('filters',{}).get('date_column')
+                        if output_column is None and originals=={arguments['name']:identity} and column==expected_column:output_column=column
+                        if not expected_column or output_column!=expected_column:result.append(None);continue
+                        values=[]
+                        for source,original in originals.items():
+                            parent=storage.get(source)
+                            reference=None
+                            if row_scope_intervals(scope) is None:
+                                if expected_column not in parent:values.append(None);continue
+                                clock=pd.to_datetime(parent[expected_column],errors='coerce')
+                                if not len(clock) or not clock.notna().all():values.append(None);continue
+                                reference=clock.max().normalize()
+                            values.append(frame_row_scope_contains(pd.DataFrame({expected_column:pd.to_datetime(times)}),scope,reference_date=reference))
+                        result.append(all(value is True for value in values))
+                    else:
+                        selected=valid & dates.isin(pd.to_datetime(times))
+                        result.append(within(arguments['name'],identity,np.flatnonzero(selected.to_numpy())) if selected.any() else None)
                 return result
-            except (ValueError,TypeError,KeyError,OverflowError):
+            except (AssertionError,ValueError,TypeError,KeyError,OverflowError,AttributeError,OSError):
                 return None if operation=='publication_forecast_observations' else [None]*len(args[3])
         if operation == 'publication_synthesis_records_within':
-            arguments,identities,source,scope,paths=args
+            arguments,identities,source,scope,paths,originals=args
             unknown=[None]*len(paths)
             from data_agent.tools.multifile import _synthesis_parameters,_synthesis_dates,_synthesis_valid
-            from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_intervals,row_scope_contains
             try:
                 names,metrics=_synthesis_parameters(arguments)
                 if source not in names:return unknown
@@ -910,43 +1004,36 @@ def _create_workspace_registry(
                     _,valid[name],audit=_synthesis_valid(frame,dates[name],arguments['date_col'],metrics[name])
                     if not audit['effective_rows']:return unknown
                 if len(zones)!=1:return unknown
-                parent=frames[source];reference=None
-                column=scope.get('filters',{}).get('date_column')
-                if column is not None and column not in parent:return unknown
-                if row_scope_intervals(scope) is None:
-                    column=scope.get('filters',{}).get('date_column')
-                    if column not in parent:return unknown
-                    clock=pd.to_datetime(parent[column],errors='coerce')
-                    if not clock.notna().all() or clock.empty:return unknown
-                    reference=clock.max().normalize()
-                if not row_scope_contains(scope,scope,reference_date=reference):return unknown
+                parent=frames[source]
+                import numpy as np
+                within=_publication_record_check(storage,owner,originals,scope)
                 result=[]
                 for path in paths:
                     root=path[0] if path else None
                     if path==['parameters']:
-                        result.append(True);continue
+                        result.append(within(source,identities[source],np.array([],dtype=int)));continue
                     if root=='aligned_data' and len(path)>1:
                         days=sorted({day for name in names for day in dates[name].loc[valid[name]].dt.normalize()})
                         if (len(path)!=3 or type(path[1]) is not int or not 0<=path[1]<len(days)
                                 or path[2]!=source):result.append(None);continue
                         mask=valid[source] & dates[source].dt.normalize().eq(days[path[1]])
                         if not mask.any():result.append(None);continue
-                        rows=parent.loc[mask]
+                        positions=np.flatnonzero(mask.to_numpy())
                     elif root in {'aligned_data','aligned_rows','missing_aligned_dates'}:
-                        rows=parent.loc[valid[source]]
+                        positions=np.flatnonzero(valid[source].to_numpy())
                     elif root in {'coverage','observation'}:
-                        if len(path)==1:rows=parent
+                        if len(path)==1:positions=np.arange(len(parent),dtype=int)
                         elif len(path)==3 and path[1]==source:
                             key=path[2]
-                            if key in {'metric','timezone','reason_counts_may_overlap'}:result.append(True);continue
-                            rows=(parent.loc[valid[source]] if key in {'effective_rows','start','end','distinct_dates'} else parent)
+                            if key in {'metric','timezone','reason_counts_may_overlap'}:result.append(within(source,identities[source],np.array([],dtype=int)));continue
+                            positions=(np.flatnonzero(valid[source].to_numpy()) if key in {'effective_rows','start','end','distinct_dates'} else np.arange(len(parent),dtype=int))
                         else:result.append(None);continue
                     else:result.append(None);continue
                     # Check original contributing timestamps in the explicitly
                     # selected permission column, never normalized day labels.
-                    result.append(frame_row_scope_contains(rows,scope,reference_date=reference))
+                    result.append(within(source,identities[source],positions))
                 return result
-            except (ValueError,TypeError,KeyError,OverflowError,AttributeError):return unknown
+            except (AssertionError,ValueError,TypeError,KeyError,OverflowError,AttributeError,OSError):return unknown
         if operation == "publication_time_synthesis_result":
             from data_agent.tools.multifile import _synthesis_parameters, _time_synthesis_result
             arguments=args[0]
@@ -1153,31 +1240,19 @@ def _create_workspace_registry(
                 audits[column]={"observation":observation,"constant_sample":bool(len(values) and np.all(values==values[0])),"quantiles":_distribution_quantiles(values)}
             return audits
         if operation == 'publication_curve_records_within':
-            arguments,identity,row_scope,paths=args
-            name=arguments['name'];frame=storage.get(name)
-            unknown=[None for _ in paths]
-            if (frame is None or storage.get_data_identity(name)!=identity
-                    or storage._frame_fingerprint(frame)!=identity.get('fingerprint')):return unknown
-            from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_intervals
-            from data_agent.tools.curve_fitting import _curve_publication_row_groups,curve_publication_rows
+            arguments,identity,row_scope,paths,originals=args
+            name=arguments['name'];unknown=[None for _ in paths]
+            from data_agent.tools.curve_fitting import _curve_publication_row_groups,curve_publication_positions
             try:
-                reference=None
-                if row_scope_intervals(row_scope) is None:
-                    # Preserve the existing complete-source clock, never shift
-                    # a relative window to the retained subset's last row.
-                    column=row_scope.get('filters',{}).get('date_column')
-                    if column not in frame or frame.empty:return unknown
-                    dates=pd.to_datetime(frame[column],errors='coerce')
-                    if not dates.notna().all():return unknown
-                    reference=dates.max().normalize()
-                groups=_curve_publication_row_groups(frame,arguments)
+                within=_publication_record_check(storage,owner,originals,row_scope)
+                frame=storage.get(name);groups=_curve_publication_row_groups(frame,arguments)
                 result=[]
                 for path in paths:
-                    rows=curve_publication_rows(frame,arguments,path,groups=groups)
-                    if rows is None or rows.empty and path!=['parameters']:result.append(None)
-                    else:result.append(frame_row_scope_contains(rows,row_scope,reference_date=reference))
+                    positions=curve_publication_positions(frame,arguments,path,groups=groups)
+                    if positions is None or not len(positions) and path!=['parameters']:result.append(None)
+                    else:result.append(within(name,identity,positions))
                 return result
-            except (ValueError,TypeError,KeyError,OverflowError,AttributeError):return unknown
+            except (AssertionError,ValueError,TypeError,KeyError,OverflowError,AttributeError,OSError):return unknown
         if operation == "publication_observed_date_scope":
             name,identity=args
             frame=storage.get(name)
@@ -1474,13 +1549,13 @@ class WorkspaceProxy:
         """Host metadata for the complete original export; grants no raw reads."""
         return self.__operate('publication_export_scope',name,identity)
 
-    def _publication_records_within(self,name,identity,row_scope):
+    def _publication_records_within(self,name,identity,row_scope,*,originals=None):
         """Check a complete table's actual dated rows without returning values."""
-        return self.__operate('publication_records_within',name,identity,row_scope)
+        return self.__operate('publication_records_within',name,identity,row_scope,originals or {name:identity})
 
-    def _publication_python_records_within(self,name,identity,view,row_scope,*,scope_bounds=False):
+    def _publication_python_records_within(self,name,identity,view,row_scope,*,scope_bounds=False,originals=None):
         """Check actual frozen child-input rows; never execute the program again."""
-        return self.__operate('publication_python_records_within',name,identity,view,row_scope,scope_bounds)
+        return self.__operate('publication_python_records_within',name,identity,view,row_scope,scope_bounds,originals or {name:identity})
 
     def _publication_catalog_result(self, binding=None):
         """Host metadata proof for exactly the existing receipt-bound objects."""
@@ -1504,17 +1579,17 @@ class WorkspaceProxy:
         """Original source observations and split; never refit an old forecast."""
         return self.__operate("publication_forecast_observations", arguments, identity)
 
-    def _publication_forecast_records_within(self, arguments, identity, row_scope, result_paths):
+    def _publication_forecast_records_within(self, arguments, identity, row_scope, result_paths, *, originals=None, output_column=None):
         """Batched exact forecast members; no fitted model or private row list."""
-        return self.__operate('publication_forecast_records_within',arguments,identity,row_scope,result_paths)
+        return self.__operate('publication_forecast_records_within',arguments,identity,row_scope,result_paths,originals or {arguments['name']:identity},output_column)
 
     def _publication_time_synthesis_result(self, arguments):
         """Host-only original multi-parent daily result; no model raw-read grant."""
         return self.__operate("publication_time_synthesis_result", arguments)
 
-    def _publication_synthesis_records_within(self, arguments, identities, source, row_scope, result_paths):
+    def _publication_synthesis_records_within(self, arguments, identities, source, row_scope, result_paths, *, originals=None):
         """Original per-source contributions/diagnostics; only booleans leave."""
-        return self.__operate('publication_synthesis_records_within',arguments,identities,source,row_scope,result_paths)
+        return self.__operate('publication_synthesis_records_within',arguments,identities,source,row_scope,result_paths,originals or {source:identities[source]})
 
     def _publication_time_series_result(self, arguments):
         """Storage-owned original time-series arithmetic, without frame exposure."""
@@ -1568,9 +1643,9 @@ class WorkspaceProxy:
         """Host-only finite observation counts; no frame or cell values."""
         return self.__operate("publication_distribution_audit", name, columns)
 
-    def _publication_curve_records_within(self, arguments, identity, row_scope, result_paths):
+    def _publication_curve_records_within(self, arguments, identity, row_scope, result_paths, *, originals=None):
         """Batched exact member rows; private masks never leave the source owner."""
-        return self.__operate('publication_curve_records_within',arguments,identity,row_scope,result_paths)
+        return self.__operate('publication_curve_records_within',arguments,identity,row_scope,result_paths,originals or {arguments['name']:identity})
 
     def _publication_observed_date_scope(self, name, identity):
         """Exact typed date observations; never an execution window or a grant."""

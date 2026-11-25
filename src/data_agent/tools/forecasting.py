@@ -5,14 +5,21 @@ import pandas as pd
 from data_agent.tools.method_contract import method_receipt
 
 
+def _forecast_selection(frame, target_col, date_col):
+    """The producer's original finite row selection, before timestamp sums."""
+    dates=pd.to_datetime(frame[date_col],errors="coerce");values=pd.to_numeric(frame[target_col],errors="coerce")
+    numeric=values.to_numpy(dtype=float,na_value=np.nan);finite=np.isfinite(numeric)
+    valid=dates.notna() & values.notna() & finite
+    return dates,numeric,valid
+
+
 def _forecast_input(frame, target_col, date_col):
     """The original finite selection and same-timestamp sum; never fit models."""
     if frame.columns.duplicated().any():raise ValueError("重名列不能确定预测输入。")
     if target_col not in frame.columns or date_col not in frame.columns:raise ValueError(f"列不存在。可用: {list(frame.columns)}")
     if date_col==target_col:raise ValueError("预测时间列与数值列必须不同。")
-    dates=pd.to_datetime(frame[date_col],errors="coerce");values=pd.to_numeric(frame[target_col],errors="coerce")
-    numeric=values.to_numpy(dtype=float,na_value=np.nan);finite=np.isfinite(numeric)
-    valid=dates.notna() & values.notna() & finite
+    dates,numeric,valid=_forecast_selection(frame,target_col,date_col)
+    values=pd.to_numeric(frame[target_col],errors="coerce");finite=np.isfinite(numeric)
     data=pd.DataFrame({"date":dates[valid],"value":numeric[valid]}).sort_values("date")
     effective=len(data);group_counts=data.groupby("date").size()
     data=data.groupby("date",as_index=False)["value"].sum()

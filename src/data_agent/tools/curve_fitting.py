@@ -318,11 +318,11 @@ def _curve_publication_row_groups(frame,arguments):
     return rows
 
 
-def curve_publication_rows(frame,arguments,result_path,*,groups=None):
+def curve_publication_positions(frame,arguments,result_path,*,groups=None):
     from data_agent.agent.delivery_contracts import RESULT_FIELDS
     if (not isinstance(result_path,list) or not result_path
             or result_path[0] not in {*RESULT_FIELDS['curve_fitting'],'observed_x_range','chart_data'}):return None
-    if result_path==['parameters']:return frame.iloc[[]]
+    if result_path==['parameters']:return np.array([],dtype=int)
     rows=_curve_publication_row_groups(frame,arguments) if groups is None else groups
     if len(result_path)>1 and result_path[0]=='points':
         if len(result_path)!=3 or type(result_path[1]) is not int:return None
@@ -334,7 +334,7 @@ def curve_publication_rows(frame,arguments,result_path,*,groups=None):
     else:
         column=1 if result_path==['points'] else 0
         positions=np.unique(np.concatenate([row[column] for row in rows])) if rows else np.array([],dtype=int)
-    return frame.iloc[positions]
+    return np.asarray(positions,dtype=int)
 
 
 def _weight_sensitivity(points):

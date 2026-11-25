@@ -394,6 +394,169 @@ def transform_input_fields(context, arguments):
         return {}
 
 
+def _transform_result(df, operation, p, other_df=None):
+    """The unchanged native transformation; shared with source-owned row proof."""
+    aggregate_measurements=resample_audit=None
+    if operation == "merge":
+        on = p.get("on")
+        left_on = p.get("left_on")
+        right_on = p.get("right_on")
+        how = p.get("how", "inner")
+        result = pd.merge(df, other_df, on=on, left_on=left_on, right_on=right_on, how=how)
+
+    elif operation == "pivot":
+        # 判断是 melt 还是 pivot
+        if "id_vars" in p:
+            result = df.melt(
+                id_vars=p["id_vars"] if isinstance(p["id_vars"], list) else [p["id_vars"]],
+                value_vars=p.get("value_vars"),
+                var_name=p.get("var_name", "variable"),
+                value_name=p.get("value_name", "value"),
+            )
+        else:
+            result = df.pivot(
+                index=p.get("index"),
+                columns=p.get("columns"),
+                values=p.get("values"),
+            ).reset_index()
+            # Datetime pivot values become Timestamp column labels, which
+            # cannot cross the workspace/receipt JSON boundary. Column
+            # names are schema identifiers here, so normalize all labels.
+            result.columns = [str(column) for column in result.columns]
+
+    elif operation == "filter":
+        condition = p.get("condition", "")
+        if not condition:
+            raise ContractError('invalid_parameter','filter 需要 condition 参数',fault_scope='call',recoverability='correct_proposal')
+        err = validate_pandas_expr(condition)
+        if err:
+            raise ContractError('invalid_parameter',f"条件不安全 — {err}",fault_scope='call',recoverability='correct_proposal')
+        result = df.query(condition)
+
+    elif operation == "select":
+        columns = p.get("columns", "")
+        if isinstance(columns, str):
+            columns = [c.strip() for c in columns.split(",") if c.strip()]
+        missing = [c for c in columns if c not in df.columns]
+        if missing:
+            raise ContractError('invalid_parameter',f"列不存在: {missing}",fault_scope='call',recoverability='correct_proposal')
+        result = df[columns]
+
+    elif operation == "rename":
+        rename_map = _rename_mapping(p.get("mapping", ""))
+        result = df.rename(columns=rename_map)
+
+    elif operation == "group_aggregate":
+        if not p.get("agg") and p.get("agg_func", "count") == "count" and not p.get("agg_col"):
+            raise ContractError('invalid_parameter','count 需要指定 agg_col 列；计算行数请使用 size',fault_scope='call',recoverability='correct_proposal')
+        if not p.get("agg") and p.get("agg_func", "count") not in {"size", "count", "sum", "mean", "min", "max"}:
+            raise ContractError('invalid_parameter',f"不支持的聚合函数: {p['agg_func']}",fault_scope='call',recoverability='correct_proposal')
+        result, aggregate_measurements = _group_aggregate_result(df, p)
+
+    elif operation == "resample":
+        date_col = p.get("date_col", "")
+
+        if not date_col:
+            raise ContractError('invalid_parameter','resample 需要 date_col 参数',fault_scope='call',recoverability='correct_proposal')
+        if date_col not in df.columns:
+            raise ContractError('invalid_parameter',f"列 '{date_col}' 不存在",fault_scope='call',recoverability='correct_proposal')
+
+        ts_df,resample_audit = _resample_input(df,p)
+        freq=resample_audit['method']['frequency']
+        agg_spec=resample_audit['method']['aggregation']
+
+        agg_spec={col:([_sum_preserving_missing if f=="sum" else f for f in funcs]
+            if isinstance(funcs,list) else _sum_preserving_missing if funcs=="sum" else funcs)
+            for col,funcs in agg_spec.items()}
+        resampled = ts_df.resample(freq).agg(agg_spec)
+        result = resampled.reset_index()
+
+        # 扁平化多级列名
+        if isinstance(result.columns, pd.MultiIndex):
+            result.columns = [
+                f"{col}_{'sum' if func == '_sum_preserving_missing' else func}" if func else col
+                for col, func in result.columns
+            ]
+
+    elif operation == "sort":
+        by = p.get("by", "")
+        ascending_raw = p.get("ascending", "true")
+        ascending = str(ascending_raw).lower() == "true"
+        if isinstance(by, str):
+            by = [b.strip() for b in by.split(",") if b.strip()]
+        result = df.sort_values(by=by, ascending=ascending)
+
+    else:
+        raise ContractError('invalid_parameter',f"不支持的 operation: {operation}；宽转长请使用 operation=pivot、melt_id_vars 和 melt_value_vars，无需重新加载数据。",
+            fault_scope='call',recoverability='correct_proposal')
+    return result,aggregate_measurements,resample_audit
+
+
+def transform_publication_row_groups(frame, arguments, child, *, other=None):
+    """Actual native parent positions per child row, private to storage proof.
+
+    This shares the original transformation owner. No persisted row ledger,
+    business expression interpreter or new grant is created.
+    """
+    import numpy as np
+    operation=arguments['operation'];p=_transform_parameters(arguments)
+    expected,_,_=_transform_result(frame,operation,p,other)
+    pd.testing.assert_frame_equal(expected,child,check_exact=True)
+    source=arguments['name'];indices=np.arange(len(frame),dtype=int)
+    if not len(child):return {name:[] for name in _transform_sources(arguments)}
+    labels=lambda value:([value] if isinstance(value,str) else list(value or []))
+    if operation in {'select','rename'}:return {source:[np.array([i],dtype=int) for i in indices]}
+    marker='__host_original_row_position'
+    while marker in frame or other is not None and marker in other:marker+='_'
+    if operation in {'filter','sort'}:
+        result,_,_=_transform_result(frame.assign(**{marker:indices}),operation,p)
+        pd.testing.assert_frame_equal(result.drop(columns=[marker]),child,check_exact=True)
+        return {source:[np.array([i],dtype=int) for i in result[marker]]}
+    if operation=='merge':
+        right_marker=marker+'_right'
+        while right_marker in frame or right_marker in other:right_marker+='_'
+        left_keys,right_keys=_merge_keys(p,list(frame.columns),list(other.columns))
+        marked=dict(p)
+        if p.get('how','inner')!='cross':
+            marked.pop('on',None);marked['left_on']=left_keys;marked['right_on']=right_keys
+        result,_,_=_transform_result(frame.assign(**{marker:indices}),operation,marked,
+            other.assign(**{right_marker:np.arange(len(other),dtype=int)}))
+        pd.testing.assert_frame_equal(result.drop(columns=[marker,right_marker]),child,check_exact=True)
+        rows={name:[] for name in {source,p['other_name']}}
+        for left,right in result[[marker,right_marker]].itertuples(index=False,name=None):
+            members={name:[] for name in rows}
+            if pd.notna(left):members[source].append(int(left))
+            if pd.notna(right):members[p['other_name']].append(int(right))
+            for name,positions in members.items():rows[name].append(np.unique(np.asarray(positions,dtype=int)))
+        return rows
+    if operation=='pivot' and 'id_vars' in p:
+        marked=dict(p);marked['id_vars']=[*labels(p['id_vars']),marker]
+        marked['value_vars']=p.get('value_vars') or [column for column in frame if column not in labels(p['id_vars'])]
+        result,_,_=_transform_result(frame.assign(**{marker:indices}),operation,marked)
+        pd.testing.assert_frame_equal(result.drop(columns=[marker]),child,check_exact=True)
+        return {source:[np.array([i],dtype=int) for i in result[marker]]}
+    if operation in {'group_aggregate','pivot'}:
+        value=p.get('group_by') if operation=='group_aggregate' else p.get('index')
+        columns=([c.strip() for c in value.split(',') if c.strip()] if isinstance(value,str) else labels(value)) if operation=='group_aggregate' else labels(value)
+        if not columns:raise ValueError('No explicit original row group')
+        grouped=frame.groupby(columns,dropna=False)
+        def token(values):return tuple(None if pd.isna(value) else value for value in values)
+        groups={token(key if isinstance(key,tuple) else (key,)):value for key,value in grouped.indices.items()}
+        child_columns=columns
+        if operation=='pivot':
+            # The producer stringifies MultiIndex labels after reset_index.
+            pivot=frame.pivot(index=p.get('index'),columns=p.get('columns'),values=p.get('values')).reset_index()
+            child_columns=[str(column) for column in list(pivot.columns)[:len(columns)]]
+        return {source:[np.asarray(groups[token(row)],dtype=int) for row in child[child_columns].itertuples(index=False,name=None)]}
+    if operation=='resample':
+        _,audit=_resample_input(frame,p)
+        prepared,_=_resample_input(frame.assign(**{marker:indices}),dict(p,agg=audit['method']['aggregation']))
+        resampler=prepared.resample(audit['method']['frequency']);groups=resampler.indices
+        return {source:[resampler.obj.iloc[groups.get(pd.Timestamp(value),[])][marker].to_numpy(dtype=int)
+            for value in child[audit['method']['date_column']]]}
+    raise ValueError('No original native transform row proof')
+
+
 @registry.register(
     name="transform_data",
     input_fields=transform_input_fields,
@@ -554,103 +717,13 @@ def transform_data(
         raise ContractError('invalid_parameter',str(exc),fault_scope='call',recoverability='correct_proposal') from exc
 
     try:
-        if operation == "merge":
-            other_name = p.get("other_name", "")
-            other_df = workspace.get(other_name)
+        other_df=None
+        if operation=='merge':
+            other_name=p.get('other_name','');other_df=workspace.get(other_name)
             if other_df is None:
                 raise ContractError('dataset_unavailable',f"数据集 '{other_name}' 不存在",
                     fault_scope='call',recoverability='correct_proposal')
-            on = p.get("on")
-            left_on = p.get("left_on")
-            right_on = p.get("right_on")
-            how = p.get("how", "inner")
-            result = pd.merge(df, other_df, on=on, left_on=left_on, right_on=right_on, how=how)
-
-        elif operation == "pivot":
-            # 判断是 melt 还是 pivot
-            if "id_vars" in p:
-                result = df.melt(
-                    id_vars=p["id_vars"] if isinstance(p["id_vars"], list) else [p["id_vars"]],
-                    value_vars=p.get("value_vars"),
-                    var_name=p.get("var_name", "variable"),
-                    value_name=p.get("value_name", "value"),
-                )
-            else:
-                result = df.pivot(
-                    index=p.get("index"),
-                    columns=p.get("columns"),
-                    values=p.get("values"),
-                ).reset_index()
-                # Datetime pivot values become Timestamp column labels, which
-                # cannot cross the workspace/receipt JSON boundary. Column
-                # names are schema identifiers here, so normalize all labels.
-                result.columns = [str(column) for column in result.columns]
-
-        elif operation == "filter":
-            condition = p.get("condition", "")
-            if not condition:
-                raise ContractError('invalid_parameter','filter 需要 condition 参数',fault_scope='call',recoverability='correct_proposal')
-            err = validate_pandas_expr(condition)
-            if err:
-                raise ContractError('invalid_parameter',f"条件不安全 — {err}",fault_scope='call',recoverability='correct_proposal')
-            result = df.query(condition)
-
-        elif operation == "select":
-            columns = p.get("columns", "")
-            if isinstance(columns, str):
-                columns = [c.strip() for c in columns.split(",") if c.strip()]
-            missing = [c for c in columns if c not in df.columns]
-            if missing:
-                raise ContractError('invalid_parameter',f"列不存在: {missing}",fault_scope='call',recoverability='correct_proposal')
-            result = df[columns]
-
-        elif operation == "rename":
-            rename_map = _rename_mapping(p.get("mapping", ""))
-            result = df.rename(columns=rename_map)
-
-        elif operation == "group_aggregate":
-            if not p.get("agg") and p.get("agg_func", "count") == "count" and not p.get("agg_col"):
-                raise ContractError('invalid_parameter','count 需要指定 agg_col 列；计算行数请使用 size',fault_scope='call',recoverability='correct_proposal')
-            if not p.get("agg") and p.get("agg_func", "count") not in {"size", "count", "sum", "mean", "min", "max"}:
-                raise ContractError('invalid_parameter',f"不支持的聚合函数: {p['agg_func']}",fault_scope='call',recoverability='correct_proposal')
-            result, aggregate_measurements = _group_aggregate_result(df, p)
-
-        elif operation == "resample":
-            date_col = p.get("date_col", "")
-
-            if not date_col:
-                raise ContractError('invalid_parameter','resample 需要 date_col 参数',fault_scope='call',recoverability='correct_proposal')
-            if date_col not in df.columns:
-                raise ContractError('invalid_parameter',f"列 '{date_col}' 不存在",fault_scope='call',recoverability='correct_proposal')
-
-            ts_df,resample_audit = _resample_input(df,p)
-            freq=resample_audit['method']['frequency']
-            agg_spec=resample_audit['method']['aggregation']
-
-            agg_spec={col:([_sum_preserving_missing if f=="sum" else f for f in funcs]
-                if isinstance(funcs,list) else _sum_preserving_missing if funcs=="sum" else funcs)
-                for col,funcs in agg_spec.items()}
-            resampled = ts_df.resample(freq).agg(agg_spec)
-            result = resampled.reset_index()
-
-            # 扁平化多级列名
-            if isinstance(result.columns, pd.MultiIndex):
-                result.columns = [
-                    f"{col}_{'sum' if func == '_sum_preserving_missing' else func}" if func else col
-                    for col, func in result.columns
-                ]
-
-        elif operation == "sort":
-            by = p.get("by", "")
-            ascending_raw = p.get("ascending", "true")
-            ascending = str(ascending_raw).lower() == "true"
-            if isinstance(by, str):
-                by = [b.strip() for b in by.split(",") if b.strip()]
-            result = df.sort_values(by=by, ascending=ascending)
-
-        else:
-            raise ContractError('invalid_parameter',f"不支持的 operation: {operation}；宽转长请使用 operation=pivot、melt_id_vars 和 melt_value_vars，无需重新加载数据。",
-                fault_scope='call',recoverability='correct_proposal')
+        result,aggregate_measurements,resample_audit=_transform_result(df,operation,p,other_df)
 
     except ContractError:
         raise
