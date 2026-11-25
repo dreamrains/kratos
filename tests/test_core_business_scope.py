@@ -3458,6 +3458,7 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     assert next(claim for claim in answer['source_snapshot']['claims'] if claim['id']==parent['id'])['value']==result['aligned_data']
     public,catalog=build_view(answer,'turn')
     assert not any(claim['id']==parent['id'] for claim in public['claims'])
+    assert public['method_detail_status']=='partial'  # value/expression allowed; necessary date metadata is withheld
     assert legal in catalog and late not in catalog and other not in catalog
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     pages=[];offset=0
@@ -3788,6 +3789,7 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     assert (['value',6,'weight_sum'] in actual)==(disclosure!='y_only' and selection!='coordinate')
     assert not any(path[:1]==['value'] and path[1]!=6 for path in actual)
     public,_=build_view(answer,'turn');assert not public['claims']
+    assert public['method_detail_status']==('complete' if disclosure=='point_details' else 'partial')
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     for workbench in [build_workbench_view(loop.context.analysis_state),Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))]:
         visible=[row for row in workbench['verified_conclusions'] if row.get('confidence')=='reference_bound']
