@@ -89,14 +89,14 @@ def _publication_record_check(storage, owner, originals, row_scope):
     from data_agent.agent.publication.facts import read_receipt_payload
     links={};checked_frames={}
     def actual(dataset,expected):
-        frame=storage.get(dataset)
-        if frame is None or not expected or storage.get_data_identity(dataset)!=expected:
+        if not expected or storage.get_data_identity(dataset)!=expected:
             raise ValueError('Actual source version or bytes changed')
         previous=checked_frames.get(dataset)
-        if previous is None or previous[0] is not frame or previous[1]!=expected:
-            if storage._frame_fingerprint(frame)!=expected.get('fingerprint'):
-                raise ValueError('Actual source version or bytes changed')
-            checked_frames[dataset]=(frame,dict(expected))
+        if previous is not None and previous[1]==expected:return previous[0]
+        frame=storage.get(dataset)
+        if frame is None or storage._frame_fingerprint(frame)!=expected.get('fingerprint'):
+            raise ValueError('Actual source version or bytes changed')
+        checked_frames[dataset]=(frame,dict(expected))
         return frame
     if not originals:raise ValueError('No exact original source identity')
     for source,value in originals.items():actual(source,value)

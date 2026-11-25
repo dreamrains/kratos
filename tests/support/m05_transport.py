@@ -335,10 +335,13 @@ class M05Transport:
                     from copy import deepcopy
                     row_ref=next(row['ref'] for row in context['product_slots'].values()
                         if row.get('target',{}).get('statistic')=='rows')
-                    self.original_presentation=[{'slot':next(row['slot'] for row in context['presentation_slots']
-                        if row['owner'].get('ref') in displayed and row['role']==role
-                        and (role!='column_label' or row['owner']['ref']==row_ref)),'text':text}
-                        for role,text in [('column_label','Verified metric'),('caption','Verified method'),('limitation','Verified limitation')]]
+                    self.original_presentation=[]
+                    for role,label in [('column_label','Verified metric'),('caption','Verified method'),('limitation','Verified limitation')]:
+                        candidates=[row for row in context['presentation_slots'] if row['owner'].get('ref') in displayed
+                            and row['role']==role and (role!='column_label' or row['owner']['ref']==row_ref)]
+                        assert candidates, {'missing_role':role,'selected':sorted(displayed),
+                            'offered':[(row['owner'],row['role'],row['path']) for row in context['presentation_slots']]}
+                        self.original_presentation.append({'slot':candidates[0]['slot'],'text':label})
                     calls[0][2]['content']=deepcopy(content)
                     calls[0][2]['presentation']=deepcopy(self.original_presentation)
                     if self.fault=='presentation_body':calls[0][2]['content'][0]['text']='Unbound 999999'

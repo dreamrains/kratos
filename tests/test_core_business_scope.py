@@ -2276,6 +2276,7 @@ def test_selected_filter_effect_does_not_publish_private_predicate_arguments(eng
 
 @pytest.mark.parametrize('case',['accept_default','reject_default','replacement','unavailable','field_limited','metadata_only'])
 def test_cleaning_default_open_reason_shares_original_review_without_losing_real_counts(engine,case):
+    from tests.support.rendered_text import visible_text
     import json
     import pandas as pd
     from contextvars import Context
@@ -2352,8 +2353,7 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     if case=='replacement':payload['presentation']=[{'slot':positions[0]['slot'],'text':replacement}]
     response=Response(tool_calls=[ToolCall('fill_terminal','submit_answer',payload)]);response.request_frame=offered
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
-    assert error is None and (marker in body)==(case=='accept_default') and '操作部分完成' in body
-    from tests.support.rendered_text import visible_text
+    assert error is None and (marker in visible_text(body))==(case=='accept_default') and '操作部分完成' in body
     assert effect['object']['name'] in visible_text(body) and '原始行数' in body and '最终行数' in body
     if case=='replacement':assert replacement in body
     if case=='field_limited':assert 'segment' not in body and '披露资格' in body
@@ -2375,16 +2375,18 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
         value=effect
         for key in path:value=value[key]
     assert answer['review_context']['current_disclosure']==loop._publication_runtime.review_context['current_disclosure']
-    public,_=build_view(answer,'turn');assert (marker in encode(public))==(case=='accept_default')
+    public,_=build_view(answer,'turn');assert (marker in visible_text(public['body']))==(case=='accept_default')
     assert public['method_detail_status']==('partial' if case=='field_limited' else 'complete')
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
-    assert (marker in encode(public_messages(saved['messages'],loop.session_id)))==(case=='accept_default')
+    messages=public_messages(saved['messages'],loop.session_id)
+    assert any(marker in visible_text(row.get('content','')) for row in messages)==(case=='accept_default')
+    if case!='accept_default':assert marker not in encode(public) and marker not in encode(messages)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
-        assert '原始行数' in content and (marker in content)==(case=='accept_default')
+        assert '原始行数' in content and (marker in visible_text(content))==(case=='accept_default')
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
 
 
