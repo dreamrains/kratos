@@ -821,6 +821,22 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         original_outcome = next(o for o in first['requirement_outcomes'] if o['requirement_id'] == root['id'])
         assert original_outcome['status'] == 'partial'
         assert [row['amount'] for row in next(c for c in first['source_snapshot']['claims'] if c['id'] == table['id'])['value']] == [1., None, None]
+        from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+        shown=accepted_product_detail_paths(first,'claim',table['id'])
+        assert ['target','resample_audit','excluded_rows'] in shown
+        assert ['target','resample_audit','method','frequency'] in shown
+        assert ['target','resample_output_rows'] in shown
+        assert ['target','resample_audit'] not in shown
+        for path in shown:
+            item=table
+            for key in path:item=item[key]
+        from data_agent.agent.publication.renderer import Renderer
+        allowed=[['target','resample_audit','method','frequency']]
+        scoped=Renderer(product_detail_paths={table['id']:allowed});scoped.bind_products([table])
+        scoped.add_claim(table,context=[table],part_id='method_metadata_component',ref=table['id'],requirement_ids=[root['id']])
+        assert '1 条日期缺失或无法解析的记录已排除' not in scoped.body
+        assert '部分日期记录已排除' in scoped.body
+        assert ['target','resample_audit','excluded_rows'] not in scoped.displayed_detail_paths(table)
         # Qualify the independent author against its real public input, without
         # an extra production review or any hidden source counters.
         bad_requests = []
@@ -997,8 +1013,9 @@ def test_resample_real_default_and_alias_method_matches_original_effect_and_visi
     assert effect['details']['output_rows']==1 and effect['details']['resample_audit']['method']==expected
     products=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     audit,=[claim for claim in products if claim['basis_refs'][0]['result_path']==['resample_audit']]
-    assert audit['target']['output_scope']=={'granularity':'aggregate','fields':['day','amount','count'],'row_scope':None}
+    assert audit['target']['output_scope']=={'granularity':'metadata','fields':['day','amount','count'],'row_scope':None}
     table,=[claim for claim in products if claim['basis_refs'][0]['result_path']==['measurement_records']]
+    assert table['target']['output_scope']=={'granularity':'aggregate','fields':['day','amount','count'],'row_scope':None}
     assert table['target']['resample_audit']==result['resample_audit'] and table['target']['resample_output_rows']==1
     snap=component_snapshot(loop);req=snap.as_dict()['requirements'][0]
     body,error=component_candidate(loop,snapshot=snap,sections=[{'requirement_ids':[req['id']],
@@ -1011,3 +1028,19 @@ def test_resample_real_default_and_alias_method_matches_original_effect_and_visi
         ('amount','sum'),('count','sum')]:
         assert has_record(body,{'项目':label,'实际值':value})
         assert has_record(standalone.body,{'项目':label,'实际值':value})
+    actual=standalone.displayed_detail_paths(table)
+    expected_paths=[['target','resample_audit',key] for key in
+        ('source_rows','effective_rows','excluded_rows','missing_date_rows','invalid_date_rows')]
+    expected_paths += [['target','resample_audit','method',key] for key in ('date_column','frequency')]
+    expected_paths += [['target','resample_audit','method','aggregation',column] for column in ('amount','count')]
+    expected_paths += [['target','resample_output_rows']]
+    assert sorted(actual,key=str)==sorted(expected_paths,key=str)
+    # Component presentation qualification, not an alternate source/row ACL:
+    # a method member never gains the rest of the original audit as baggage.
+    allowed=[['target','resample_audit','method','aggregation','amount']]
+    restricted=Renderer(product_detail_paths={table['id']:allowed});restricted.bind_products([table])
+    restricted.add_claim(table,context=[table],part_id='qualified_method_only',ref=table['id'],requirement_ids=[req['id']])
+    assert has_record(restricted.body,{'项目':'amount','实际值':'sum'})
+    assert not has_record(restricted.body,{'项目':'输入行数','实际值':2})
+    assert not has_record(restricted.body,{'项目':'实际频率','实际值':applied})
+    assert restricted.displayed_detail_paths(table)==allowed

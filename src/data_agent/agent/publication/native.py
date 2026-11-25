@@ -627,7 +627,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                     if "completion_gap" in details:claim["target"]["completion_gap"]=deepcopy(details["completion_gap"])
                 if claim['basis_refs'][0]['result_path'] in (['measurement_records'],['resample_audit'],['columns']):
                     method=result['resample_audit']['method']
-                    claim['target']['output_scope']={'granularity':'aggregate',
+                    claim['target']['output_scope']={'granularity':
+                        'aggregate' if claim['basis_refs'][0]['result_path']==['measurement_records'] else 'metadata',
                         'fields':list(dict.fromkeys([method['date_column'],*method['aggregation']])), 'row_scope':None}
                     claim['target']['resample_audit']=deepcopy(result['resample_audit'])
                     claim['target']['resample_output_rows']=result['rows']

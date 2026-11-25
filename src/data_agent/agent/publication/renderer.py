@@ -181,11 +181,22 @@ def _limitations(claim):
     for index,note in zip(positions,claim['limitations']):
         if not _limitation_visible(claim,index):continue
         curve=claim.get('target',{}).get('curve_observation')
+        resample=note==_resample_exclusion_note(claim)
+        if resample and not _detail_allowed(['target','resample_audit','excluded_rows']):
+            note='部分日期记录已排除，原请求范围未完整覆盖；具体数量尚未获准公开。'
         displayed=_present(['limitations',index],note,'limitation')
         if curve is not None and index==curve['range_limitation_index'] and displayed==note:
             _displayed_detail(['target','curve_observation','observed_x_range'],curve['observed_x_range'])
+        if resample and displayed==_resample_exclusion_note(claim):
+            _displayed_detail(['target','resample_audit','excluded_rows'],claim['target']['resample_audit']['excluded_rows'])
         notes.append(displayed)
     return notes
+
+
+def _resample_exclusion_note(claim):
+    audit=claim.get('target',{}).get('resample_audit')
+    return (f"{audit['excluded_rows']} 条日期缺失或无法解析的记录已排除，原请求范围未完整覆盖。"
+        if audit is not None and audit['excluded_rows'] else None)
 
 
 def _unit_unknown():
@@ -846,12 +857,17 @@ def _scope_caption(claim, context, *, include_time=True):
         base=['target','resample_audit']
         labels={'source_rows':'输入行数','effective_rows':'有效日期输入行数','excluded_rows':'排除输入行数',
                 'missing_date_rows':'日期缺失行数','invalid_date_rows':'无效日期行数'}
-        rows=[[label,audit[key]] for key,label in labels.items()]
-        rows += [['日期字段',audit['method']['date_column']],['实际频率',audit['method']['frequency']],
-                 ['输出桶／行数',claim['target']['resample_output_rows']]]
-        rows += [[column,method] for column,method in audit['method']['aggregation'].items()]
-        return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'\n\n'+
-            _table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
+        members=[([*base,key],label,audit[key]) for key,label in labels.items()]
+        members += [([*base,'method','date_column'],'日期字段',audit['method']['date_column']),
+            ([*base,'method','frequency'],'实际频率',audit['method']['frequency']),
+            (['target','resample_output_rows'],'输出桶／行数',claim['target']['resample_output_rows'])]
+        members += [([*base,'method','aggregation',column],column,method) for column,method in audit['method']['aggregation'].items()]
+        rows=[[label,_displayed_detail(path,value)] for path,label,value in members if _detail_allowed(path)]
+        result=_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])
+        if rows:result+='\n\n'+_table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows)
+        if len(rows)!=len(members):result+='\n\n'+_cell(_present([*base,'withheld'],
+            '部分重采样方法详情未获本轮披露资格，原完整方法与实际排除状态保留。','limitation'))
+        return result
     if claim.get('target',{}).get('tool')=='curve_fitting':
         if claim['target'].get('curve_point') is not None:
             return _curve_point_context(claim,claim['target']['curve_point'],['target','curve_point'],'quantity',include_limits=False)
@@ -1224,8 +1240,7 @@ def effect_text(effect):
         result+='\n\n'+_effect_method_details(effect)
         if gap:result+='\n\n'+_cell(_present(['completion_gap'],'部分处理未完成；已保存对象及真实数量保持。','limitation'))
         return result
-    if effect.get('details'):result+=_cell(_present(['details'],'；实际处理 '))+_cell(encode(effect['details']))
-    if gap:result+='；'+_cell(_present(['completion_gap','reason'],gap['reason'],'limitation'))
+    if gap:result+='；'+_cell(_present(['completion_gap'],'部分处理未完成；已核效果保留，未核详情不公开。','limitation'))
     return result
 
 
@@ -1304,6 +1319,8 @@ class Renderer:
             for path in self._rendered_details.get(source['id'],()):
                 mapped=None
                 if (path[:2]==['target','curve_observation'] or
+                        claim.get('target',{}).get('resample_audit') is not None and
+                            (path[:2]==['target','resample_audit'] or path==['target','resample_output_rows']) or
                         claim.get('target',{}).get('tool')=='describe_dataset' and path[:2]==['target','observed_date_columns']):
                     try:
                         expected=claim
@@ -1327,6 +1344,11 @@ class Renderer:
     def _record_emitted_limits(self, claim, notes):
         """Record a fixed range only where its original words are emitted."""
         curve=claim.get('target',{}).get('curve_observation')
+        note=_resample_exclusion_note(claim)
+        if note is not None and note in notes:
+            path=['target','resample_audit','excluded_rows']
+            shown=self._rendered_details.setdefault(claim['id'],[])
+            if path not in shown:shown.append(path)
         if curve is None:return
         for index,note in zip(claim.get('_limitation_positions',range(len(claim['limitations']))),claim['limitations']):
             if index==curve['range_limitation_index'] and note in notes:
@@ -1395,8 +1417,9 @@ class Renderer:
             # only fixed policies move to the separate shared footer.
             common.difference_update(note for claim in members
                 for index,note in zip(claim.get('_limitation_positions',range(len(claim['limitations']))),claim['limitations'])
-                if claim.get('target',{}).get('curve_observation') is not None
-                and index==claim['target']['curve_observation']['range_limitation_index'])
+                if (claim.get('target',{}).get('curve_observation') is not None
+                    and index==claim['target']['curve_observation']['range_limitation_index'])
+                    or note==_resample_exclusion_note(claim))
             shared[method] = common
             for note in members[0]['limitations']:
                 if note in common:

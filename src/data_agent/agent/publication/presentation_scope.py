@@ -444,6 +444,28 @@ def product_detail_paths(output_scope, claims, effects):
             allowed.extend(paths)
         if effect['action'] not in {'synthesize_time_series','run_python'}:result[effect['id']] = allowed
     for claim in claims:
+        audit=claim.get('target',{}).get('resample_audit')
+        if audit is not None:
+            target=claim['target'];name=target['dataset'];base=['target','resample_audit']
+            members=[([[*base,key] for key in ('source_rows','effective_rows','excluded_rows','missing_date_rows','invalid_date_rows')]
+                +[[*base,'method',key] for key in ('date_column','frequency')],[audit['method']['date_column']]),
+                ([['target','resample_output_rows']],[])]
+            members += [([[*base,'method','aggregation',column]],[column]) for column in audit['method']['aggregation']]
+            allowed=[]
+            for paths,fields in members:
+                if output_scope is not None:
+                    # These details describe the original input or method,
+                    # not the derived child's date labels or a second source.
+                    basis=[dict(row,data_identities={name:row['data_identities'][name]}) for row in claim['basis_refs']
+                        if name in row['data_identities']]
+                    if not basis:continue
+                    view=dict(claim,basis_refs=basis,target=dict(target,output_scope={
+                        'fields':fields,'granularity':'metadata','row_scope':None}))
+                    row={'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
+                        'artifact_ids':[],'effect_ids':[],'data_identities':{},'metrics':fields,'parameters':{}}
+                    if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):continue
+                allowed.extend(paths)
+            result[claim['id']]=allowed
         forecast=claim.get('target',{}).get('forecast_method')
         if forecast is not None:
             base=['target','forecast_method'];date=forecast['date_column'];value=forecast['value_column']

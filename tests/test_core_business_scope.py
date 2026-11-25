@@ -4031,3 +4031,82 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
             assert withheld['source_snapshot']==answer['source_snapshot']
         finally:loop._publication_rule_context=rules
         assert len(reviewer.audit_requests)==1
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('metadata',[False,True])
+def test_resampled_table_method_members_follow_their_own_actual_metadata_qualification(engine,route,metadata):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'day':['2026-10-01','2026-10-03','invalid'],
+        'amount':[1.0,None,999.0]}))
+    original='Resample the original input daily and deliver its original table. Keep unknown buckets and the truthful partial state; method diagnostics may be withheld by the given output scope.'
+    root=native_operation_request(loop,original,['transform_data'])
+    declaration={'kind':'table','scope':{'datasets':['orders']}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('transformation',))
+    permission['output_limits']=[{'source_ref':'orders','fields':['day','amount'],'row_scope':None,
+        'granularities':['aggregate','metadata'] if metadata else ['aggregate']}]
+    args={'name':'orders','operation':'resample','date_col':'day','freq':'D','agg':{'amount':'sum'}}
+    author=authorize_existing_request(loop,permitted=['transform_data'],business_scope=permission,
+        proposed=[ToolCall('original_resample','transform_data',args)])
+    rid,result=native_tool_receipt(loop,route,'transform_data',args)
+    assert rid and result['status']=='partial' and result['resample_audit']['source_rows']==3
+    assert result['resample_audit']['effective_rows']==2 and result['resample_audit']['excluded_rows']==1
+    assert [row['amount'] for row in result['measurement_records']]==[1.0,None,None]
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    table,=[row for row in claims if row['basis_refs'][0]['result_path']==['measurement_records']]
+    audit,=[row for row in claims if row['basis_refs'][0]['result_path']==['resample_audit']]
+    assert table['target']['output_scope']['granularity']=='aggregate' and audit['target']['output_scope']['granularity']=='metadata'
+    runtime.publication_prompt(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    selected,=[slot for slot,row in view['product_slots'].items() if row['ref']==table['id'] and row['kind']=='claim']
+    if not metadata:assert not any(row['ref']==audit['id'] for row in view['product_slots'].values())
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration],expected_result_available=False)
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('original_table_only','submit_answer',{'products':[selected],'content':[]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and all(row['status']!='answered' for row in loop._accepted_answer['requirement_outcomes'])
+    assert ('输入行数' in body) is metadata
+    assert ('实际频率' in body) is metadata
+    assert ('1 条日期缺失或无法解析的记录已排除' in body) is metadata
+    assert ('部分日期记录已排除' in body) is (not metadata)
+    assert len(author.requests)==len(reviewer.audit_requests)==1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    answer=read_answer(loop.session_id,reference)
+    actual=accepted_product_detail_paths(answer,'claim',table['id'])
+    assert (['target','resample_audit','excluded_rows'] in actual) is metadata
+    assert (['target','resample_audit','method','frequency'] in actual) is metadata
+    assert (['target','resample_output_rows'] in actual) is metadata
+    assert ['target','resample_audit'] not in actual
+    original=next(row for row in answer['source_snapshot']['claims'] if row['id']==table['id'])
+    assert [row['amount'] for row in original['value']]==[1.0,None,None]
+    assert original['target']['resample_audit']['excluded_rows']==1
+    public,_=build_view(answer,'turn')
+    assert ('输入行数' in public['body']) is metadata
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        export=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert export['status']=='exported'
+        text=(cfg.sessions_resolved/loop.session_id/export['path']).read_text(encoding='utf-8')
+        assert ('输入行数' in text) is metadata
+        assert ('1 条日期缺失或无法解析的记录已排除' in text) is metadata
+    assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='transform_data'])==1
