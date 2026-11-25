@@ -4251,7 +4251,7 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
 
 
 @pytest.mark.parametrize('route',['registry','direct','automatic'])
-@pytest.mark.parametrize('case',['select','sort','rename','group_aggregate','merge','pivot','melt'])
+@pytest.mark.parametrize('case',['select','sort','rename','group_aggregate','single_group_dates','merge','pivot','melt'])
 @pytest.mark.parametrize('metadata',[False,True])
 def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_parameter_json(engine,monkeypatch,route,case,metadata):
     import json
@@ -4275,6 +4275,8 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     loop,cfg=engine;marker='PRIVATE_UNUSED_TRANSFORM_Alice'
     original_frame=pd.DataFrame({'id':[1,2,3],'kind':['L','R','L'],'group':['A','A','B'],
         'amount':[10,20,30],'secret':['PRIVATE_RECORD_Alice','PRIVATE_RECORD_Bob','PRIVATE_RECORD_Carol']})
+    if case=='single_group_dates':
+        original_frame['group']='A';original_frame['when']=pd.date_range('2026-09-01',periods=3)
     persist_original_data(loop,'orders',original_frame)
     p={'unused_note':marker+' 2099-01-01'};args={'name':'orders','operation':case,'save_as':'actual_child'}
     expected_rows=3
@@ -4286,10 +4288,10 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     elif case=='rename':
         args['rename_mapping']={'amount':'net'}
         expected={'operation':'rename','configuration':{'renames':[{'source':'amount','target':'net'}]}}
-    elif case=='group_aggregate':
-        args.update(group_by=['group'],aggregations=[{'column':'amount','functions':['sum','count']}])
-        expected={'operation':case,'configuration':{'group_by':['group'],
-            'aggregations':[{'column':'amount','methods':['sum','count']}]}};expected_rows=2
+    elif case in {'group_aggregate','single_group_dates'}:
+        args.update(operation='group_aggregate',group_by=['group'],aggregations=[{'column':'amount','functions':['sum','count']}])
+        expected={'operation':'group_aggregate','configuration':{'group_by':['group'],
+            'aggregations':[{'column':'amount','methods':['sum','count']}]}};expected_rows=1 if case=='single_group_dates' else 2
     elif case=='merge':
         persist_original_data(loop,'other',pd.DataFrame({'key':[1,3],'orders':[100,300]}))
         p.update(other_name='other',left_on='id',right_on='key',how='inner')
@@ -4324,6 +4326,7 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     elif case=='rename':assert child['net'].tolist()==[10,20,30] and 'amount' not in child
     elif case=='group_aggregate':assert result['measurement_records']==[
         {'group':'A','amount_sum':30,'amount_count':2},{'group':'B','amount_sum':30,'amount_count':1}]
+    elif case=='single_group_dates':assert result['measurement_records']==[{'group':'A','amount_sum':60,'amount_count':3}]
     elif case=='merge':assert child['amount'].tolist()==[10,30] and child['orders'].tolist()==[100,300]
     elif case=='pivot':assert result['measurement_records']==[
         {'id':1,'L':10.0,'R':None},{'id':2,'L':None,'R':20.0},{'id':3,'L':30.0,'R':None}]
@@ -4332,6 +4335,11 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     claims,_=read_products(loop.context.analysis_state,receipt)
     count,=[row for row in claims if row['basis_refs'][0]['result_path']==['rows']]
     assert count['value']==expected_rows and count['target']['transform_method']==expected
+    if case=='single_group_dates':
+        scalars=[row for row in claims if row['basis_refs'][0]['result_path'][:1]==['aggregate_measurements']]
+        observed=[row for row in claims if row['basis_refs'][0]['result_path']==['source_observation','observation_window','columns','when']]
+        assert sorted(row['value'] for row in scalars)==[3,60] and len(observed)==1 and observed[0]['value']==3
+        assert all(row['target']['transform_method']==expected for row in [*scalars,*observed])
     assert marker in count['scope']['time_scope']
     from data_agent.agent.publication.products import tool_display_projection
     progress=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})

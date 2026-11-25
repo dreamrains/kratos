@@ -638,19 +638,18 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 claim["target"]["deliverable"]=True
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"总量为零且目标非零，等比例反推及比例未知；基线、目标和缺口仍可计算。"}
     if receipt["tool_name"]=="transform_data":
-        method=None
+        transform_config=None
         if receipt['method_parameters']['operation'] not in {'filter','resample'}:
             from data_agent.tools.data_transform import transform_method,_transform_sources
-            method=transform_method(receipt['method_parameters'],{name:list(context.workspace._native_input_schema(name) or {})
+            transform_config=transform_method(receipt['method_parameters'],{name:list(context.workspace._native_input_schema(name) or {})
                 for name in _transform_sources(receipt['method_parameters'])})
-        if method is not None and result.get('transform_method')!=method:
+        if transform_config is not None and result.get('transform_method')!=transform_config:
             raise ContractError('native_transform_method','原变换配置与准确参数及实际输入字段不一致。')
         if result.get("source_dataset")!=receipt["method_parameters"]["name"] or result.get("dataset") not in binding["data_identities"]:
             raise ContractError("native_transform_scope", "派生结果未绑定原执行来源和派生身份。")
         # The produced table and the read sources are different subjects.
         # Receipt ancestry proves provenance, never an equal row count.
         for claim in facts:
-            if method is not None:claim['target']['transform_method']=deepcopy(method)
             if claim["basis_refs"][0]["result_path"] == ["rows"]:
                 claim["label"] = "派生表 " + result["dataset"] + " 记录数"
                 claim["unit"] = "条"
@@ -706,6 +705,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                     claim['target']['resample_audit']=deepcopy(result['resample_audit'])
                     claim['target']['resample_output_rows']=result['rows']
         facts.extend(_confirmed_aggregate_claims(receipt,binding,result,aggregate_inputs))
+        if transform_config is not None:
+            for claim in facts:claim['target']['transform_method']=deepcopy(transform_config)
     if receipt["tool_name"]=="curve_fitting":
         args=receipt["method_parameters"]
         expected=context.workspace._publication_curve_observations(args)
