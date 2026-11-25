@@ -43,7 +43,7 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
     # A new, explicitly configured author input, not proof that v5 had this
     # rule origin. Historical bytes remain unchanged and never execute.
     rules=ProjectRules(tmp_path/'current-rules.md')
-    rules.update('- 显著性阈值: 0.05\n')
+    rules.path.write_text('- significance_alpha: 0.05\n',encoding='utf-8')
     request=deepcopy(frozen_request);request['schema']=AUDIT_REQUEST_SCHEMA
     request['rule_context']=rules.prompt_snapshot()
     catalog=build_reference_catalog([],requirements=request['requirements'],rule_context=request['rule_context'])

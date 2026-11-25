@@ -75,7 +75,7 @@ def test_diag10_exact_historical_decisions_remain_data_and_raw_is_not_executable
 def test_actual_audit_sdk_schema_exposes_limits_and_host_binds_identity():
     from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
     from data_agent.agent.publication.audit import review_frame
-    from tests.support.audit_return import admit_review, review_parts
+    from tests.support.audit_return import admit_review, review_parts, bind
     from data_agent.agent.publication.live_review import review_view, INSTRUCTIONS
     from data_agent.llm.client import LLMClient, bind_request_frame, bind_request_purpose
     from data_agent.llm.request_policy import ONE_SHOT

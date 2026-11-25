@@ -1,6 +1,5 @@
 """Request-local rule origins, not business confirmations or a fact store."""
 from copy import deepcopy
-import re
 
 from .contracts import ContractError, digest, encode
 
@@ -25,14 +24,8 @@ def validate_rule_context(context):
 def rule_catalog(request):
     from data_agent.tools.eda import review_method_preconditions
     context=validate_rule_context(request.get('rule_context', {}))
-    rules={}
-    for layer in context.get('layers', []):
-        matches=list(re.finditer(r'(?m)^- 显著性阈值:\s*(0(?:\.\d+)?|1(?:\.0+)?)\s*$',layer['text']))
-        if matches:
-            match=matches[-1]
-            rules['project_alpha']={'kind':'project_rule','value':float(match.group(1)),
-                'unit':'alpha','source':deepcopy(layer),'source_span':{'start':match.start(),'end':match.end()},
-                'authority':'project_statistical_convention_only'}
+    from data_agent.knowledge.rules import statistical_conventions
+    rules=statistical_conventions(context.get('layers', []))
     for name, condition in review_method_preconditions().items():
         rules[name]={'kind':'method_condition',**condition,
             'definition_sha256':digest(encode(condition)),

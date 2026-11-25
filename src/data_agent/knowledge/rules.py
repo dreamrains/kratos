@@ -8,6 +8,34 @@ from typing import Optional
 from data_agent.config import get_config
 
 
+def statistical_conventions(layers):
+    """Finite read-only configuration from the actual ordered rule layers.
+
+    An explicitly malformed override removes this numeric convention; it
+    never revives a lower layer or silently substitutes the default.
+    Free rules remain in the original prompt, outside this finite key reader.
+    """
+    from copy import deepcopy
+    from decimal import Decimal, InvalidOperation
+    conventions={}
+    for layer in layers:
+        offset=0
+        for line in layer['text'].splitlines(keepends=True):
+            literal=line.rstrip('\r\n');entry=literal.strip()
+            key,separator,value=entry[2:].partition(':') if entry.startswith('- ') else ('','','')
+            if separator and key.strip()=='significance_alpha':
+                conventions.pop('project_alpha',None)
+                try:
+                    alpha=Decimal(value.strip())
+                    if alpha.is_finite() and 0<=alpha<=1:
+                        conventions['project_alpha']={'kind':'project_rule','value':float(alpha),'unit':'alpha',
+                            'source':deepcopy(layer),'source_span':{'start':offset,'end':offset+len(literal)},
+                            'authority':'project_statistical_convention_only'}
+                except InvalidOperation:pass
+            offset+=len(line)
+    return conventions
+
+
 class ProjectRules:
     """管理 project_rules.md 项目规则文件，支持全局 + 对象 + 会话三层。"""
 
@@ -95,7 +123,7 @@ class ProjectRules:
 <!-- 在此定义字段的业务含义、取值范围、单位、特殊值 -->
 
 ## 分析规范
-- 显著性阈值: 0.05
+- significance_alpha: 0.05
 - 相关性方法偏好: pearson
 - 输出风格: 结论 + 方法说明
 

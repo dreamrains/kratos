@@ -164,13 +164,13 @@ def rule_context(*layers):
 def test_effective_rule_layers_are_identical_to_prompt_and_override_in_order(tmp_path):
     from data_agent.knowledge.rules import ProjectRules
     from data_agent.agent.publication.review_rules import rule_catalog
-    rules=ProjectRules(tmp_path/'rules.md');rules.update('- 显著性阈值: 0.05\n')
+    rules=ProjectRules(tmp_path/'rules.md');rules.path.write_text('- significance_alpha: 0.05\n',encoding='utf-8')
     snapshot=rules.prompt_snapshot()
     assert snapshot['prompt']==rules.get_rules_for_prompt()
     # The live owner's rule catalog carries the effective (session-overriding)
     # value in declared layer order; a global-only value never overrides it.
     q=scoped('项目统计约定的显著性水平为0.01。',curve=False)
-    q['rule_context']=rule_context(('global','global.md','- 显著性阈值: 0.05'),('session','session.md','- 显著性阈值: 0.01'))
+    q['rule_context']=rule_context(('global','global.md','- significance_alpha: 0.05'),('session','session.md','- significance_alpha: 0.01'))
     catalog=rule_catalog(q)
     assert catalog['project_alpha']['value']==0.01 and catalog['project_alpha']['source']['scope']=='session'
     from data_agent.agent.publication.answer_references import compile_runs
@@ -182,18 +182,18 @@ def test_effective_rule_layers_are_identical_to_prompt_and_override_in_order(tmp
     result,status=live_evaluate(q,{'p':'accept'})
     assert result['p']['disposition']=='accept' and status=='reviewed', result
     q2=scoped('项目统计约定的显著性水平为0.05。',curve=False)
-    q2['rule_context']=rule_context(('global','global.md','- 显著性阈值: 0.05'),('session','session.md','- 显著性阈值: 0.01'))
+    q2['rule_context']=rule_context(('global','global.md','- significance_alpha: 0.05'),('session','session.md','- significance_alpha: 0.01'))
     assert rule_catalog(q2)['project_alpha']['value']==0.01  # order, not value match, decides
     result2,_=live_evaluate(q2,{'p':'accept'})
     assert result2['p']['issue']['code']=='audit_numeric_coverage'
-    assert snapshot['layers'][0]['sha256']==digest('- 显著性阈值: 0.05\n')
+    assert snapshot['layers'][0]['sha256']==digest('- significance_alpha: 0.05\n')
 
 
 def test_rules_never_grant_source_unit_or_invented_reliability():
     # A statistical alpha cannot grant an observed series a factual scale:
     # the host leaves 55% unbound without a verified scale and rejects accept.
     q=scoped('原观测为55%。')
-    q['rule_context']=rule_context(('global','rules.md','- 显著性阈值: 0.05'))
+    q['rule_context']=rule_context(('global','rules.md','- significance_alpha: 0.05'))
     result,status=live_evaluate(q,{'p':'accept'})
     assert status!='reviewed' and result['p']['issue']['code']=='audit_numeric_coverage'
     # An invented reliability reading stays the semantic judge's call: the
@@ -287,8 +287,9 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
         from data_agent.knowledge.rules import ProjectRules
         from data_agent.tools import knowledge_tools
         rules=ProjectRules(tmp_path/'actual-project-rules.md')
-        rules.path.write_text('- 显著性阈值: 0.05\n',encoding='utf-8')
-        rules._session_knowledge_path(sid).write_text('- 显著性阈值: 0.01\n',encoding='utf-8')
+        rules.path.write_text('- significance_alpha: 0.05\n',encoding='utf-8')
+        rules._session_knowledge_path(sid).parent.mkdir(parents=True,exist_ok=True)
+        rules._session_knowledge_path(sid).write_text('- significance_alpha: 0.01\n',encoding='utf-8')
         monkeypatch.setattr('data_agent.knowledge.rules.get_project_rules',lambda:rules)
     class Main(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kw):
@@ -321,9 +322,52 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
             bound=[binding for trace in answer['render_trace'] for binding in trace.get('host_bindings',[])
                    if binding['kind']=='rule']
             assert len(bound)==1 and bound[0]['proof']['rule']['source']['scope']=='session'
-            assert bound[0]['proof']['rule']['source']['sha256']==digest('- 显著性阈值: 0.01')
+            assert bound[0]['proof']['rule']['source']['sha256']==digest('- significance_alpha: 0.01')
     _cold_refresh_export(cfg,sid,saved,answer)
     if numeric_rule:
         path=cfg.sessions_resolved/sid/saved['answer_ref']['path']; before=path.read_bytes()
-        rules.update_session_rules(sid,'- 显著性阈值: 0.02\n')
+        rules._session_knowledge_path(sid).write_text('- significance_alpha: 0.02\n',encoding='utf-8')
         assert read_answer(sid,saved['answer_ref'])==answer and path.read_bytes()==before
+
+
+@pytest.mark.parametrize('object_value,session_value,expected,scope_name',[
+    (None,None,.08,'global'),('.03',None,.03,'object'),('.03','.01',.01,'session'),
+    ('.03','0',0.,'session'),('.03','1',1.,'session'),('.03','1e-2',.01,'session'),
+    ('.03','NaN',None,None),('.03','true',None,None),('.03','-0.01',None,None),('.03','1.1',None,None)])
+def test_significance_alpha_keeps_actual_layers_priority_and_invalid_override_without_default(tmp_path,monkeypatch,object_value,session_value,expected,scope_name):
+    from data_agent.knowledge.rules import ProjectRules
+    from data_agent.agent.publication.review_rules import rule_catalog,validate_rule_context
+    from data_agent.agent.publication.contracts import ContractError
+    rules=ProjectRules(tmp_path/'global.md')
+    rules.path.write_text('- significance_alpha: 0.08\n',encoding='utf-8')
+    obj=tmp_path/'object.md';session=tmp_path/'session.md'
+    monkeypatch.setattr(rules,'_object_knowledge_path',lambda name:obj)
+    monkeypatch.setattr(rules,'_session_knowledge_path',lambda sid:session)
+    if object_value is not None:obj.write_text('- significance_alpha: '+object_value+'\n',encoding='utf-8')
+    if session_value is not None:session.write_text('- significance_alpha: '+session_value+'\n',encoding='utf-8')
+    originals={p:p.read_bytes() for p in (rules.path,obj,session) if p.exists()}
+    snapshot=rules.prompt_snapshot(object_name='actual-object',session_id='actual-session')
+    assert validate_rule_context(snapshot)==snapshot
+    assert snapshot['prompt']==rules.get_rules_for_prompt(object_name='actual-object',session_id='actual-session')
+    catalog=rule_catalog({'rule_context':snapshot})
+    if expected is None:assert 'project_alpha' not in catalog
+    else:
+        rule=catalog['project_alpha'];assert rule['value']==expected and rule['source']['scope']==scope_name
+        origin=rule['source'];start,end=rule['source_span'].values()
+        assert origin['sha256']==digest(origin['text']) and origin['text'][start:end].startswith('- significance_alpha:')
+    changed=deepcopy(snapshot);changed['layers'][-1]['text']+='changed'
+    with pytest.raises(ContractError):validate_rule_context(changed)
+    assert all(p.read_bytes()==raw for p,raw in originals.items())
+
+
+def test_significance_alpha_unknown_keys_do_not_become_a_numeric_convention(tmp_path):
+    from data_agent.knowledge.rules import ProjectRules
+    from data_agent.agent.publication.review_rules import rule_catalog
+    rules=ProjectRules(tmp_path/'rules.md')
+    rules.path.write_text('- significance_alpha: .07\n- significance_alpha_typo: .01\n',encoding='utf-8')
+    assert rule_catalog({'rule_context':rules.prompt_snapshot()})['project_alpha']['value']==.07
+    rules.path.write_text('- unrelated: .01\n',encoding='utf-8');rules.load()
+    assert 'project_alpha' not in rule_catalog({'rule_context':rules.prompt_snapshot()})
+    missing=ProjectRules(tmp_path/'missing.md')
+    assert rule_catalog({'rule_context':missing.prompt_snapshot()})['project_alpha']['value']==.05
+    assert not missing.path.exists()
