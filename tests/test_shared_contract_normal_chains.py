@@ -622,10 +622,9 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
     dataset = "orders-v1"
     prompt = "分析 orders-v1.csv。统计 orders-v1.csv 的记录数和 amount 均值。说明统计范围。"
     note = "这些统计量的范围为当前上传的原表。"
-    # Request a profile, then select exactly the original row/mean members.
-    # Explicit sum_columns would additionally request sum and record_count
-    # would request the original date count; those are different duties.
-    arguments = {'name':dataset}
+    # Request the row/profile intent emitted by this author, with exact
+    # original obligations below; do not additionally request amount sum.
+    arguments = {'name':dataset,'record_count':True}
     obligations = [{'kind':'measurement','scope':{'datasets':[dataset],**scope}}
         for scope in ({'quantity':'rows'}, {'metrics':['amount'],'quantity':'mean'})]
     main = ReceiptAuthor([("start_analysis", {"datasets":[dataset],'obligations':obligations}), ("describe_dataset", arguments)],

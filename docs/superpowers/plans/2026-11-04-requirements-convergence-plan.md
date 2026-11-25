@@ -434,9 +434,9 @@
 
 ## 7. 唯一当前状态与下一出口
 
-更新基准：`952d36a5`的regression04已闭合：6项失败，35.64秒；174成员原件ZIP SHA `48c4a4e4a057f9b25491ded0a2ec118357bc2832d3b972559e966055abe1f1c0`，候选无漂移。01–03原失败证据保留，不能拼为整包通过。当前写入已释放；SaaS草稿保留，无测试在途。
+更新基准：`4646e849`的regression05已闭合：6项中4过／2失败，47.94秒；174成员04原件及05独立ZIP／manifest保留，候选无漂移。01–04原失败证据不覆盖、不拼通过。当前写入已释放；SaaS草稿保留，无测试在途。
 
-**阶段结论。** 已进入原§5.3本地验证，整包验收仍0。04的diag12同步／stream已实际保存第二AA、保12／120与partial并拒升级、一次原C14／review计数均满足；最后失败是固定transport仅在首提交分支观察准确材料，repair分支漏记，现补实际SDK同份原文／SHA观察，原两份材料断言不减。上传独立两产品wire已满足，reviewer尚未登记新增的原问rows／mean明确义务，现同步固定审稿作者的相同独立proposal并保错误原件。presentation回归三项在进入repair前暴露作者未发现top_n却直接调用且没有assistant原调用消息，现走原tool_search＋正常_process_tool_calls并同时断言无tool_issue，不放宽生产call_gap身份核。上述作者修正待运行；02已过四重复来源负例、SSE两项、M05正常／split四项不外推。完整合同／方法／全库、实际浏览器及Provider／judge仍未验。
+**阶段结论。** 已进入原§5.3本地验证，整包验收仍0。05的diag12同步／stream已完整通过原12／120、第二AA partial／拒升级、一次C14／review、两份准确材料、零新计算判据；presentation原位置正反两项通过。剩两失败均在作者：上传已通过独立review与正式AA两产品12／15，后续原件检查仍期待name-only而实际作者明确发record_count=true，现将同一实际意图在作者与回执oracle明示；新增来源漂移负例误选未纳入的可选产品槽，没有触发repair，现改选真实默认产品原槽。原生产守卫保持，两个修正待运行。02已过重复来源／SSE／正常和split M05不外推；完整合同／方法／全库、实际浏览器与Provider／judge仍未验。
 
 **已结清实施子项，勿重开调查。**
 
@@ -476,4 +476,4 @@
 
 **缺原件单列。** 已恢复real-originals.zip的391成员／53,133,923字节，ZIP SHA `6062e5862103ac4f83b16e8b0899a9db1a63320313912dd4e143bb389d9e6cbd`，manifest SHA `fde35a78445ee608a7695bca70520f92c9d98448dbb8a6daae52435ab54c0876`。仍缺diag19的closed-run-manifest.json／closed-run-originals.zip及原chart writer preimage；原访问点保缺件／未到／skip，不造PASS，不阻断独立实施。历史r3已结束，r4标签／freeze未创建。
 
-**下一动作。** 保存04暴露的三处固定作者／观察器迁移，冻结后回归上述6项；repair主修复保持，再原quick及合同／方法→完整离线／全库→HTTP／实际浏览器。每批结束核退出／候选漂移并封存原件；不改原oracle，不恢复旧parser或伪许可。AA v4／C14 v5／声明v2／golden v2及三处修复保持。
+**下一动作。** 保存05两处作者精确意图／槽选择修正为新候选，冻结后运行原完整quick及presentation三项，再合同／方法→完整离线／全库→HTTP／实际浏览器。每批结束核退出／候选漂移并封存原件；不改原oracle，不恢复旧parser或伪许可。AA v4／C14 v5／声明v2／golden v2及三处修复保持。

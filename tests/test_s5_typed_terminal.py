@@ -447,7 +447,9 @@ def test_local_repair_checkpoint_rejects_real_source_change_between_requests(eng
     loop,_=engine
     frame,_=_presentation_products(loop)
     view=json.loads(frame.view_json)
-    position=next(row for row in view['presentation_slots'] if row['role']=='column_label')
+    defaults={row['ref'] for row in view['product_slots'].values() if row['included_by_default']}
+    position=next(row for row in view['presentation_slots'] if row['role']=='column_label'
+                  and row['owner'].get('ref') in defaults)
     with pytest.raises(ContractError) as error:
         prepare_terminal_draft(loop,_submission(frame,{'content':[],
             'presentation':[{'slot':position['slot'],'text':'Amount 999999'}]}))
