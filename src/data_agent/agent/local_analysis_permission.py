@@ -48,6 +48,7 @@ def source_scope_grants(context, root, record, sources, *, input_writes=()):
     for name, rows in resolved.items():
         columns=context.workspace._native_input_schema(name) or {}
         resolved[name]=[{**deepcopy(grant),'_original_fields':deepcopy(grant['fields']),
+            '_source_data_identities':{name:deepcopy(sources[name])},
             '_field_origins':{column:[column] for column in columns}} for grant in rows]
     return resolved
 
@@ -102,7 +103,13 @@ def derived_source_grants(context, receipt, effect, grants):
     for name,rows in ((name,grants[name]) for name in parents):
         for grant in rows:
             key=grant['source_ref']
-            selected=projected.setdefault(key,{**deepcopy(grant),'_field_origins':{},'row_scope':None})
+            selected=projected.setdefault(key,{**deepcopy(grant),'_field_origins':{},
+                '_source_data_identities':{},'row_scope':None})
+            for source,identity in grant['_source_data_identities'].items():
+                originals=selected['_source_data_identities']
+                # A reused name with different bytes cannot become a single
+                # original-row proof. Retain the unresolved identity instead.
+                originals[source]=(deepcopy(identity) if source not in originals or originals[source]==identity else None)
             for column,origins in lineage.items():
                 original=set(selected['_field_origins'].get(column,()))
                 for parent,field in origins:

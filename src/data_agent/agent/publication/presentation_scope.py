@@ -444,6 +444,24 @@ def product_detail_paths(output_scope, claims, effects):
             allowed.extend(paths)
         if effect['action'] not in {'synthesize_time_series','run_python'}:result[effect['id']] = allowed
     for claim in claims:
+        proof=claim.get('target',{}).get('source_scope')
+        if proof is not None:
+            from .source_scope import validate_filter_source_scope
+            proof=validate_filter_source_scope(claim)
+            name=claim['target']['dataset']
+            identity=proof['source_data_identity'] if name==proof['source_dataset'] else proof['child_data_identity']
+            allowed=True
+            if output_scope is not None:
+                # The existing validated parent-window/child-self selector
+                # owns this metadata subject; the old producer is no new read.
+                view=dict(claim,basis_refs=[],data_identities={name:identity},target=dict(claim['target'],output_scope={
+                    'fields':[proof['date_column']],'granularity':'metadata','row_scope':proof['parameters']}))
+                row={'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
+                    'artifact_ids':[],'effect_ids':[],'data_identities':{},'metrics':[proof['date_column']],'parameters':{}}
+                allowed=not disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks)
+            result.setdefault(claim['id'],[]).extend([
+                ['target','source_scope','parameters','start_date'],['target','source_scope','parameters','end_date'],
+                ['target','source_scope','parameters','filters','date_column']] if allowed else [])
         audit=claim.get('target',{}).get('resample_audit')
         if audit is not None:
             target=claim['target'];name=target['dataset'];base=['target','resample_audit']
@@ -582,7 +600,7 @@ def product_detail_paths(output_scope, claims, effects):
                 if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):
                     continue
             allowed.append(path)
-        result[claim['id']] = allowed
+        result.setdefault(claim['id'],[]).extend(allowed)
     return result
 
 
@@ -776,9 +794,28 @@ def _python_input_within(product,target,row,identities,grants,limit,checks):
         identity=identities[name]
         if not context.workspace._publication_frame_matches(name,identity):return False
         scope_bounds=bool(detail and detail[1]=='row_scopes')
-        key=encode(['python',context.session_id,name,identity,view,limit['row_scope'],scope_bounds])
+        origins={}
+        for grant in grants.get(name,()):
+            if grant['source_ref']!=limit['source_ref']:continue
+            for source,original in grant['_source_data_identities'].items():
+                if source in origins and origins[source]!=original:return False
+                origins[source]=original
+        if not origins:return False
+        direct=origins=={name:identity}
+        if not direct and any(not original or not context.workspace._publication_frame_matches(source,original)
+                for source,original in origins.items()):return False
+        key=encode(['python',context.session_id,name,identity,view,origins,limit['row_scope'],scope_bounds])
         if key not in checks:
-            checks[key]=context.workspace._publication_python_records_within(name,identity,view,limit['row_scope'],scope_bounds=scope_bounds)
+            if direct:
+                checks[key]=context.workspace._publication_python_records_within(name,identity,view,limit['row_scope'],scope_bounds=scope_bounds)
+            else:
+                # Child buckets/renamed coordinates do not locate original
+                # source rows. The complete original is a sufficient bound;
+                # a failed coarse bound leaves the finer footprint unproved.
+                checks[key]=all(context.workspace._publication_records_within(source,original,limit['row_scope']) is True
+                    for source,original in origins.items())
+                if checks[key] and scope_bounds:
+                    checks[key]=context.workspace._publication_python_records_within(name,identity,view,limit['row_scope'],scope_bounds=True)
         if checks[key] is not True:return False
     return True
 

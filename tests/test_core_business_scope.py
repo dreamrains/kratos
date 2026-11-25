@@ -4110,3 +4110,133 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
         assert ('输入行数' in text) is metadata
         assert ('1 条日期缺失或无法解析的记录已排除' in text) is metadata
     assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='transform_data'])==1
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_scope(engine,route):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_number
+    loop,cfg=engine;marker='PRIVATE_COUNT_SCOPE_Alice'
+    persist_original_data(loop,'orders',pd.DataFrame({'person':[marker,'Bob','Carol'],'amount':[10,20,30]}))
+    original='Create the filtered child and report its actual row count. Keep person values and predicate literals private; the child count is not the whole source count.'
+    root=native_operation_request(loop,original,['transform_data'])
+    declaration={'kind':'measurement','scope':{'datasets':['filtered_orders'],'quantity':'rows'}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    args={'name':'orders','operation':'filter','condition':'person != "'+marker+'"','save_as':'filtered_orders'}
+    permission=scope(operations=('transformation',));permission['sources'][0]['allow_derived']=True
+    permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,'granularities':['aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['transform_data'],business_scope=permission,
+        proposed=[ToolCall('private_predicate_child','transform_data',args)])
+    rid,result=native_tool_receipt(loop,route,'transform_data',args)
+    assert rid and result['rows']==2
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    products,_=read_products(loop.context.analysis_state,receipt)
+    rows,=[row for row in products if row['basis_refs'][0]['result_path']==['rows']]
+    assert rows['value']==2 and rows['target']['dataset']=='filtered_orders'
+    assert marker in rows['scope']['time_scope']  # Complete private method remains.
+    runtime.publication_prompt(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    slot,=[slot for slot,row in view['product_slots'].items() if row['ref']==rows['id'] and row['kind']=='claim']
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('actual_child_count','submit_answer',{'products':[slot],'content':[]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and has_number(body,rows['label'],2)
+    assert marker not in body and 'Bob' not in body and 'Carol' not in body and '表达式保留在原执行依据' in body
+    assert len(author.requests)==len(reviewer.audit_requests)==1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    ref=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
+    answer=read_answer(loop.session_id,ref)
+    assert marker in encode(next(row for row in answer['source_snapshot']['claims'] if row['id']==rows['id'])['target']['parameters'])
+    public,_=build_view(answer,'turn');assert marker not in encode(public)
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,ref),'turn'))[0]==public
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==ref)
+    for fmt in ('markdown','html'):
+        output=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert output['status']=='exported'
+        text=(cfg.sessions_resolved/loop.session_id/output['path']).read_text(encoding='utf-8')
+        assert marker not in text and 'Bob' not in text and 'Carol' not in text
+    assert (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('case',['original_instants','midnight_only','one_contributor'])
+def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnight(engine,route,case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.native_publication_cases import _operation_spec
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'when':pd.to_datetime([
+        '2026-09-01T09:00:00','2026-09-01T10:00:00']),'amount':[10,20]}))
+    original='Resample the authorized source daily, then execute Python once on that child and deliver only its permitted raw output. A midnight bucket must not replace original contributing timestamps.'
+    root=native_operation_request(loop,original,['transform_data','run_python'])
+    transform={'name':'orders','operation':'resample','date_col':'when','freq':'D','agg':{'amount':'sum'},'save_as':'daily'}
+    args={'code':"result={'total':float(get_dataset('daily')['amount'].sum())}",
+        'purpose':'exact child execution output','inputs':['daily'],'outputs':[{'key':'total','kind':'measurement'}]}
+    declaration=_operation_spec('run_python',args,['daily'])
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('transformation','python'))
+    permission['sources'][0]['allow_derived']=True
+    window={'start_date':'2026-09-01T09:00:00','end_date':'2026-09-01T10:00:00','filters':{'date_column':'when'}}
+    if case=='midnight_only':window.update(start_date='2026-09-01T00:00:00',end_date='2026-09-01T00:00:01')
+    if case=='one_contributor':window['end_date']='2026-09-01T09:00:00'
+    permission['output_limits']=[{'source_ref':'orders','fields':['when','amount'],
+        'row_scope':window,'granularities':['records']}]
+    author=authorize_existing_request(loop,permitted=['transform_data','run_python'],business_scope=permission,
+        proposed=[ToolCall('actual_daily','transform_data',transform)])
+    _,daily=native_tool_receipt(loop,route,'transform_data',transform)
+    assert daily['dataset']=='daily' and daily['measurement_records']==[{'when':'2026-09-01T00:00:00.000','amount':30}]
+    rid,result=native_tool_receipt(loop,route,'run_python',args)
+    assert rid and result['result_data']=={'total':30.0} and result['input_views']['daily']['rows']==1
+    runtime.publication_prompt(loop)
+    read=loop._publication_runtime
+    effect,=[row for row in read.snapshot.as_dict()['effects'] if row['receipt_id']==rid]
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='effect' and row['ref']==effect['id']]
+    allowed=case=='original_instants'
+    assert bool(selected) is allowed
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,
+        review_proposals=[declaration],expected_result_available=allowed)
+    reviewer.review_execution_data={encode({'total':30.0})}
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('exact_child_output','submit_answer',{'products':selected,'content':[]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and ('Python程序输出：' in body) is allowed
+    if not allowed:assert '输出尚缺符合本轮披露范围的证明' in body
+    assert len(author.requests)==1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python'])==1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    assert next(row for row in answer['source_snapshot']['effects'] if row['id']==effect['id'])['details']['outputs']=={'total':30.0}
+    public,_=build_view(answer,'turn')
+    assert ('Python程序输出：' in encode(public)) is allowed
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw

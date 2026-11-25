@@ -743,6 +743,14 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
         source = mean['target']['source_scope']
         assert source['source_dataset'] == 'original' and source['child_dataset'] == 'native_child'
         assert source['parameters'] == WINDOW and source['inclusive_lower'] and source['inclusive_upper']
+        from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+        actual=accepted_product_detail_paths(answer,'claim',mean['id'])
+        for path in (['target','source_scope','parameters','start_date'],
+                     ['target','source_scope','parameters','end_date'],
+                     ['target','source_scope','parameters','filters','date_column']):
+            assert path in actual
+        assert '原筛选方法闭区间' in answer['body']
+        assert '2026-09-07' in answer['body'] and '2026-09-12' in answer['body']
     if not commit_now:
         return answer, prepared
     from uuid import uuid4
@@ -1251,3 +1259,36 @@ def _assert_selected_metadata_cleanup(events, *, require_proof=True):
             assert event['selection']==pending[event['proof_id']]
             if event['stage']=='proof-close':pending.pop(event['proof_id'])
     assert not pending
+
+
+def test_existing_literal_filter_method_window_is_not_replaced_by_observed_endpoints(engine):
+    from tests.support.publication_runtime import native_tool_receipt
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.publication.presentation_scope import product_detail_paths
+    from data_agent.agent.publication.renderer import Renderer
+    frame=pd.DataFrame({'day':pd.to_datetime(['2026-09-01','2026-09-08','2026-09-10','2026-10-01']),
+        'amount':[10,40,60,100]})
+    _storage_filter(engine,frame)
+    rid,result=native_tool_receipt(engine[0],'registry','describe_dataset',{'name':'actual_child','record_count':True,'sum_columns':['amount']})
+    assert rid and result['shape']['rows']==2
+    mean,=[row for row in resolve_native_products(session_id=engine[0].session_id,receipt_id=rid)[0]
+        if row['target'].get('statistic')=='mean' and row['target'].get('metric')=='amount']
+    assert mean['value']==50 and mean['target']['source_scope']['parameters']==WINDOW
+    paths=product_detail_paths(None,[mean],[])
+    render=Renderer(product_detail_paths=paths);render.bind_products([mean])
+    render.add_claim(mean,context=[mean],part_id='actual_filter_window',ref=mean['id'])
+    assert all(value in render.body for value in ('原筛选方法闭区间','2026-09-07','2026-09-12','2026-09-08','2026-09-10'))
+    actual=render.displayed_detail_paths(mean)
+    window=[['target','source_scope','parameters','start_date'],['target','source_scope','parameters','end_date'],
+        ['target','source_scope','parameters','filters','date_column']]
+    assert all(path in actual for path in window)
+    # Only display qualification changes; the original value/window/observed
+    # dates stay intact. This component is not a replacement permission oracle.
+    limited={mean['id']:[path for path in paths[mean['id']] if path not in window]}
+    withheld=Renderer(product_detail_paths=limited);withheld.bind_products([mean])
+    withheld.add_claim(mean,context=[mean],part_id='withheld_method_window',ref=mean['id'])
+    assert '窗口详情未获本轮披露资格' in withheld.body
+    assert '2026-09-07' not in withheld.body and '2026-09-12' not in withheld.body
+    assert '2026-09-08' in withheld.body and '2026-09-10' in withheld.body
+    assert not any(path in withheld.displayed_detail_paths(mean) for path in window)
+    assert mean['value']==50 and mean['target']['source_scope']['parameters']==WINDOW

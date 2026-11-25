@@ -897,6 +897,18 @@ def _scope_caption(claim, context, *, include_time=True):
     if claim.get('target', {}).get('tool')=='describe_dataset':
         observed=claim['target'].get('observed_date_columns')
         pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])]
+        proof=claim['target'].get('source_scope')
+        if proof is not None:
+            base=['target','source_scope','parameters']
+            members=[([*base,'filters','date_column'],proof['date_column']),
+                ([*base,'start_date'],proof['parameters']['start_date']),
+                ([*base,'end_date'],proof['parameters']['end_date'])]
+            if all(_detail_allowed(path) for path,_ in members):
+                column,start,end=[_cell(_displayed_detail(path,value)) for path,value in members]
+                pieces.append(_cell(_present(base,'原筛选方法闭区间（含两端；不等同观测覆盖）：'))+column+'：'+start+' ~ '+end)
+            else:
+                pieces.append(_cell(_present([*base,'withheld'],
+                    '原筛选方法窗口详情未获本轮披露资格；观测日期不代替方法窗口。','limitation')))
         if observed is None:
             pieces.append(_cell(_present(['target','observed_date_columns'],'原正式产品未保存可核日期观测详情。','limitation')))
         else:
@@ -918,6 +930,12 @@ def _scope_caption(claim, context, *, include_time=True):
                 pieces.append(_cell(_present(['target','observed_date_columns','withheld'],
                     '部分日期观测详情未获本轮披露资格，原完整证据保留。','limitation')))
         return '；'.join(pieces)
+    if (claim.get('target',{}).get('tool')=='transform_data'
+            and claim['target']['parameters']['operation']=='filter'):
+        # A count or saved child does not publish the predicate's private
+        # constants. Exact requested text uses the existing execution_text ref.
+        return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'；'+
+            _cell(_present(['target','parameters','operation'],'实际方法：filter；筛选表达式保留在原执行依据中，未在此公开。','limitation')))
     details = [scope["dataset"]]
     for label in (scope["population"], scope["grain"]):
         if label and label not in {"当前回执读取范围", "原工具计算粒度"}:
