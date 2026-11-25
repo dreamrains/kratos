@@ -3404,7 +3404,7 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     persist_original_data(loop,'a',pd.DataFrame({'when':[first,later]+(['bad'] if partial else []),
         'revenue':[10,20]+([999] if partial else [])}))
     persist_original_data(loop,'b',pd.DataFrame({'when':[first,later],'orders':[100,200]}))
-    args={'names':'a,b','date_col':'when','metric_map':{'a':'revenue','b':'orders'}}
+    args={'datasets':'a,b','date_col':'when','metrics':'a:revenue,b:orders'}
     original='Calculate the complete aligned result privately. Publish the first a daily aggregate, its arithmetic negation, and the finite daily-method limitation only.'
     root=native_operation_request(loop,original,['synthesize_time_series'])
     declaration={'kind':'measurement','scope':{'datasets':['a'],'quantity':'value','metrics':['revenue']}}
@@ -3516,7 +3516,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     permission['output_limits']=[{'source_ref':'a','fields':['revenue'] if disclosure=='value_only' else ['when','revenue'],
         'row_scope':windows,'granularities':['metadata','aggregate']},
         {'source_ref':'b','fields':[],'row_scope':None,'granularities':['metadata','aggregate']}]
-    args={'names':'a,b','date_col':'when','metric_map':{'a':'revenue','b':'orders'}}
+    args={'datasets':'a,b','date_col':'when','metrics':'a:revenue,b:orders'}
     author=authorize_existing_request(loop,permitted=['synthesize_time_series'],business_scope=permission,
         proposed=[ToolCall('real_daily_contributors','synthesize_time_series',args)])
     rid,result=native_tool_receipt(loop,route,'synthesize_time_series',args)
@@ -3788,7 +3788,10 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     assert (['value',6,'n_excluded_zeros'] in actual)==(disclosure!='diagnostics_outside' and selection!='coordinate')
     assert (['value',6,'weight_sum'] in actual)==(disclosure!='y_only' and selection!='coordinate')
     assert not any(path[:1]==['value'] and path[1]!=6 for path in actual)
-    public,_=build_view(answer,'turn');assert not public['claims']
+    public,_=build_view(answer,'turn')
+    scalar_ids={row['id'] for row in claims if row['basis_refs'][0]['result_path']==['points',6,'y']}
+    assert all(row['id'] in scalar_ids and row['value']==pytest.approx(.1) for row in public['claims'])
+    assert not any(row['id']==parent['id'] for row in public['claims'])
     assert public['method_detail_status']==('complete' if disclosure=='point_details' else 'partial')
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     for workbench in [build_workbench_view(loop.context.analysis_state),Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))]:
