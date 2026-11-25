@@ -751,7 +751,7 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
         retained_titles=[{'binding':deepcopy(part['report_title_binding']),'context_sha256':part['report_context_sha256']}
             for part in accepted_render_rows(retain_from,{'constraint'})
             if part.get('purpose')=='report_title' and part.get('semantic_reviewed')
-            and part.get('report_title_binding') in read.review_context.get('deferred_report_titles',[])
+            and part.get('report_title_binding') in [row['binding'] for row in read.review_context.get('deferred_report_titles',[])]
             and part.get('report_context_sha256')
             and part.get('proposed_text')==part['report_title_binding']['title']]
     service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
@@ -988,7 +988,7 @@ def export_report_deliveries(loop, _require_permission=_require_execution_permis
         turn_state=getattr(loop.context,"turn_state",None)
         try:
             from .facts import deferred_report_titles
-            title=next((row for row in deferred_report_titles(loop.context,req['id']) if row['receipt_id']==accepted['id']),None)
+            title=next((row['binding'] for row in deferred_report_titles(loop.context,req['id']) if row['binding']['receipt_id']==accepted['id']),None)
             if title is None or not any(part.get('purpose')=='report_title' and part.get('semantic_reviewed')
                     and part.get('report_title_binding')==title and part.get('proposed_text')==args['title']
                     for part in accepted_render_rows(answer,{'constraint'})):

@@ -112,9 +112,6 @@ def _operation_effect(context, receipt, result, binding):
                 or args.get('reply_target','conversation')=='current_answer' and before.get('source_reply') is not None
                 or args.get('reply_target','conversation')=='conversation' and not isinstance(before.get('source_snapshot'),dict)):
             raise ContractError("operation_reply","Deferred report has an invalid original binding.")
-        if args.get('reply_target','conversation')=='conversation':
-            from data_agent.tools.report import _conversation_source
-            _conversation_source(context.session_id,args['include_charts'],before['source_snapshot'])
         return None
     if action in _owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS:
         import json

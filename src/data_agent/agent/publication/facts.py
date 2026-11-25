@@ -581,13 +581,22 @@ def deferred_report_titles(context, requirement_id):
             spec=_owner_data_agent_agent_operation_contracts.operation_spec('export_conversation',receipt['method_parameters'])
             from data_agent.agent.operation_effects import _operation_effect
             _operation_effect(context,receipt,result,binding)
+            target=spec['arguments'].get('reply_target','conversation')
+            if target=='conversation':
+                from data_agent.tools.report import _conversation_source
+                messages,source=_conversation_source(context.session_id,spec['arguments']['include_charts'],
+                    receipt['operation_binding']['source_snapshot'])
+                material={'target':target,'source_binding':source,'public_messages':messages}
+            else:
+                material={'target':target,'content_ref':'rendered_candidate'}
         except (ValueError,OSError,KeyError,TypeError):
             # Product collection owns the named original-file/binding gap.
             # It cannot become a title candidate or discard unrelated facts.
             continue
-        rows.append({'receipt_id':receipt['id'],'requirement_id':requirement_id,
+        rows.append({'binding':{'receipt_id':receipt['id'],'requirement_id':requirement_id,
             'parameters_sha256':digest(encode(spec['arguments'])),'result_sha256':binding['result_sha256'],
-            'title':spec['arguments']['title']})
+            'title':spec['arguments']['title'],'reply_target':target,'source_sha256':digest(encode(material))},
+            'source':material})
     return rows
 
 def historical_source_operation(context, receipt, raw):

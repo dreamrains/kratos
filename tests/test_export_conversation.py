@@ -463,6 +463,12 @@ def test_report_title_is_the_exact_once_reviewed_text_before_any_export(engine,r
     from tests.support.native_publication_cases import _operation_spec
     from tests.test_core_business_scope import scope
     loop,cfg=engine
+    historical=None
+    if route=='registry' and target=='conversation' and verdict=='accept':
+        warm=_NativeProductModel('Historical report: conversion remained limited; extrapolation was not validated.',None,None,None,[])
+        loop.client=loop.auxiliary_llm_client=warm
+        loop.run_turn_structured('Save the original historical method report for later export.')
+        historical=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])['body']
     title='Original <report> & 🧪' if verdict=='accept' else 'PRIVATE_REPORT_Alice'
     if verdict=='capacity':title='Original capacity title '+('x'*13000)+' END_TITLE'
     args={'title':title,'format':'html','include_charts':False,'reply_target':target}
@@ -477,7 +483,19 @@ def test_report_title_is_the_exact_once_reviewed_text_before_any_export(engine,r
     class Review(_NativeProductModel):
         def review_live(self,view):
             parts=[part for part in view['parts'].values() if part.get('purpose')=='report_title']
-            assert len(parts)==1 and parts[0]['text']==title and parts[0]['execution_context_ref']==rid
+            assert len(parts)==1 and parts[0]['text']==title
+            assert 'execution_context_ref' not in parts[0]
+            report=parts[0]['report_source'];bound=parts[0]['report_title_binding']
+            assert bound['receipt_id']==rid and bound['reply_target']==target and report['target']==target
+            from data_agent.agent.publication.contracts import digest
+            assert bound['source_sha256']==digest(encode(report))
+            if target=='current_answer':assert report['content_ref']=='rendered_candidate'
+            else:
+                receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+                assert report['source_binding']==receipt['operation_binding']['source_snapshot']
+                if historical is not None:
+                    assert any(row.get('role')=='assistant' and row.get('content')==historical for row in report['public_messages'])
+                    assert historical not in view['rendered_candidate']
             assert view['current_disclosure']['decision']=='allow'
             if verdict=='capacity':
                 from copy import copy

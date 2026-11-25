@@ -63,7 +63,8 @@ class PublicationService:
         self.current_disclosure = self.prior_context.pop('current_disclosure', None)
         self.report_titles = self.prior_context.pop('deferred_report_titles', [])
         self._accepted_report_titles = {encode(row['binding']):row['context_sha256']
-            for row in retained_report_titles if row.get('binding') in self.report_titles and row.get('context_sha256')}
+            for row in retained_report_titles if row.get('binding') in [item['binding'] for item in self.report_titles]
+                and row.get('context_sha256')}
         from .review_rules import validate_rule_context
         self.rule_context = validate_rule_context(rule_context or {})
         self.model_view_issue = model_view_issue
@@ -582,10 +583,11 @@ class PublicationService:
         title_context=digest(encode([self.snapshot.digest,
             [node for node in nodes if 'error' not in node and selected_nodes.get(node['part_id'],True)],
             open_parts,presentation_rows]))
-        report_parts=[{'part_id':'report-title:'+row['receipt_id'],'kind':'constraint','purpose':'report_title',
-            'text':row['title'],'requirement_ids':[row['requirement_id']],'claim_refs':[],
-            'support_refs':[row['requirement_id']],'execution_context_ref':row['receipt_id'],
-            'report_title_binding':deepcopy(row)} for row in self.report_titles if row['requirement_id'] in active]
+        report_parts=[{'part_id':'report-title:'+row['binding']['receipt_id'],'kind':'constraint','purpose':'report_title',
+            'text':row['binding']['title'],'requirement_ids':[row['binding']['requirement_id']],'claim_refs':[],
+            'support_refs':[row['binding']['requirement_id']],
+            'report_title_binding':deepcopy(row['binding']),'report_source':deepcopy(row['source'])}
+            for row in self.report_titles if row['binding']['requirement_id'] in active]
         audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts + chart_parts + scale_parts + [
             part for part in presentation_parts if not part.get('_retained_execution_data')]
         audit_parts += [part for part in report_parts
