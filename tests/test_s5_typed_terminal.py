@@ -293,18 +293,22 @@ def test_terminal_prose_placement_preserves_products_source_and_original_obligat
 
 def _presentation_products(loop):
     """Original M05 input, actual source and independent declared count/total."""
-    from data_agent.llm.client import ToolCall
+    from data_agent.llm.client import ToolCall, Response
+    from tests.test_s5_method_parameters import _dispatch
     _original_business(loop)
     calls=[('start_analysis',{'datasets':['M01-sales'],'obligations':[
         {'kind':'measurement','scope':{'datasets':['M01-sales'],'quantity':'rows'}},
         {'kind':'measurement','scope':{'datasets':['M01-sales'],'metrics':['amount'],'quantity':'sum'}}]}),
         ('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']}),
+        ('tool_search',{'keyword':'top_n'}),
         ('top_n',{'name':'M01-sales','sort_by':'amount','n':3})]
     frames=[]
     for index,(name,arguments) in enumerate(calls):
         frame=_actual_frame(loop)
-        events=loop._invoke_tool(ToolCall('presentation_'+str(index),name,arguments),index+1,frame)
-        assert not [event for event in events if event['type']=='error'],events
+        response=Response(tool_calls=[ToolCall('presentation_'+str(index),name,arguments)])
+        response.request_frame=frame
+        events=_dispatch(loop,response,index+1)
+        assert not [event for event in events if event['type'] in {'error','tool_issue'}],events
         frames.append(frame)
     return _actual_frame(loop),frames[-1]
 

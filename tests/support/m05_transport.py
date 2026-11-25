@@ -246,6 +246,19 @@ class M05Transport:
                     part='content:3'
                 calls=[('m05_repair','submit_answer',{'repair_of':repair,'replacements':[{'part_id':part,'content':replacement}]})]
             elif repair is not None and self.rewrite_replacement is not None:
+                # A local repair still consumes the same accurate source from
+                # this actual SDK request; keep observing it on this branch.
+                prior = self.rewrite_materials[-1]
+                material = context.get('rewrite_material') or next(row
+                    for row in context.get('answer_materials', {}).values()
+                    if row['answer_id'] == prior['answer_id'])
+                body = material.get('body')
+                if body is None:
+                    from data_agent.agent.publication.contracts import digest
+                    body = messages[material['body_in_history'] + 1]['content']
+                    assert digest(body) == material['body_sha256']
+                assert body == prior['body']
+                self.rewrite_materials.append(dict(material,body=body))
                 self.rewrite_repairs += 1
                 calls = [('m05_repair', 'submit_answer', {'repair_of': repair, 'replacements': [
                     {'part_id': 'content:0', 'content': self.rewrite_replacement},

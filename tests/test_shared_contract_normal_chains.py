@@ -644,7 +644,8 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
         assert {row["label"]:row["value"] for row in claims} == {"记录数":12, "amount：mean":15}, claims
 
     class Review(RemainingReview):
-        def chat(self, messages, system="", **kwargs):
+        @_record_author_checks('review')
+        def chat(self, messages, system="", tools=None, **kwargs):
             from data_agent.agent.publication.live_review import INSTRUCTIONS
             if system == INSTRUCTIONS:
                 request=json.loads(messages[-1]['content'])
@@ -653,9 +654,9 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
                     self.qualification_errors=getattr(self,'qualification_errors',[])+[{
                         'check':'normal_actual_review_material','actual':request}]
                     raise
-            return super().chat(messages, system=system, **kwargs)
+            return super().chat(messages, system=system, tools=tools, **kwargs)
 
-    reviewer = Review(originals=[prompt],texts=[note])
+    reviewer = Review(originals=[prompt],texts=[note],proposals=obligations)
     app, manager = _app(main, reviewer)
     sid = "shared_normal_count"
     with app.test_client() as http:
