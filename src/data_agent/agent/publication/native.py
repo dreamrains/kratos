@@ -577,8 +577,19 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if key=="cohorts" and result["status"]=="partial":
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"原范围有 "+str(result["observation"]["excluded_rows"])+" 条缺失用户/缺失或无效时间记录被排除；已计算的有效观测留存矩阵仍保留。"}
     if receipt["tool_name"]=="funnel_analysis":
+        from data_agent.tools.eda import funnel_method,funnel_method_items
+        if 'overall_operands' not in result:raise ContractError('native_funnel_method','原漏斗结果缺少同次真实比率操作数。')
+        method=funnel_method(result);funnel_method_items(method)
+        c=method['configuration'];mode=method['mode']
+        quantities=([c['user_col']] if mode=='steps' else [c['count_col']] if mode=='aggregate' else c['rate_cols'])
+        labels=([c['event_col']] if mode=='steps' else [c['step_col']] if mode=='aggregate' else [])
         for claim in facts:
+            claim['target']['funnel_method']=deepcopy(method)
             key=claim["basis_refs"][0]["result_path"][0]
+            public_fields=(list(dict.fromkeys([quantities[0],quantities[-1]])) if key=='overall_conversion' and mode=='rates'
+                else list(quantities) if key=='overall_conversion' else [*quantities,*labels])
+            if key=='dimension_funnels' and c['dimension']:public_fields.append(c['dimension'])
+            claim['target']['output_scope']={'fields':list(dict.fromkeys(public_fields)),'granularity':'aggregate','row_scope':None}
             claim["target"]["deliverable"]=key in {"steps","overall_conversion","dimension_funnels","biggest_drop"} and (key!="dimension_funnels" or result[key] is not None)
             if key=="overall_conversion":claim["unit"]="无量纲"
             if result["status"]=="partial" and claim["target"]["deliverable"]:

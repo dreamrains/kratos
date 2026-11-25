@@ -4968,3 +4968,109 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
         assert marker not in text
         if member!='diagnostic':assert private_time not in text and private_unit not in text
     assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('case',['events','sets','aggregate','inferred','rates','rates_table'])
+@pytest.mark.parametrize('metadata',[True,False])
+def test_funnel_actual_branch_and_original_operands_follow_formal_member(engine,route,case,metadata):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from copy import deepcopy
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.publication.contracts import ContractError,encode
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.session.history import load_session
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel,expand_answer_references
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine;marker='PRIVATE_UNUSED_FUNNEL_ARGS_Alice'
+    args={'name':'orders'}
+    if case in {'events','sets'}:
+        data=pd.DataFrame({'uid':['u1','u1','u2','u2'],'event':['A','B','A','B'],
+            'when':pd.to_datetime(['2026-09-01T09:00:00','2026-09-01T10:00:00','2026-09-01T09:00:00','2026-09-01T12:00:00'])})
+        args.update(mode='steps',user_col='uid',event_col='event',steps='A,B')
+        if case=='events':args.update(time_col='when',window_hours=1)
+        expected=.5 if case=='events' else 1.;operands={'numerator':1 if case=='events' else 2,'denominator':2}
+    elif case in {'aggregate','inferred'}:
+        data=pd.DataFrame({'stage':['A','B'],'count':[20,5]})
+        args.update(mode='aggregate',step_col='stage',count_col='count',user_col=marker,steps='A,B' if case=='aggregate' else '')
+        expected=.25;operands={'numerator':5,'denominator':20}
+    else:
+        data=pd.DataFrame({'A':[.5],'B':[.33335]})
+        args.update(mode='rates',rate_cols='A,B',user_col=marker)
+        expected=.6667;operands={'numerator':.33335,'denominator':.5}
+    persist_original_data(loop,'orders',data)
+    original='Deliver the original funnel result with permitted exact method and numerator/denominator details. Preserve the actual event/set/count/rate unit; do not publish ignored arguments or reconstruct operands from rounded displays.'
+    root=native_operation_request(loop,original,['funnel_analysis']);table=case=='rates_table'
+    declaration={'kind':'table' if table else 'measurement','scope':{'datasets':['orders'],
+        'parameters':{'funnel_mode':args['mode'],'funnel_output':'steps' if table else 'overall_conversion'},
+        **({} if table else {'quantity':'value'})}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('description',));permission['output_limits']=[{
+        'source_ref':'orders','fields':None,'row_scope':None,'granularities':['aggregate','metadata'] if metadata else ['aggregate']}]
+    author=authorize_existing_request(loop,permitted=['funnel_analysis'],business_scope=permission,
+        proposed=[ToolCall('original_funnel_branch','funnel_analysis',args)])
+    rid,result=native_tool_receipt(loop,route,'funnel_analysis',args)
+    assert result['overall_conversion']==expected and result['overall_operands']==operands
+    assert [row['step'] for row in result['steps']]==['A','B']
+    if case=='rates_table':assert result['steps'][1]['cumulative_rate']==.3334 and result['overall_operands']['numerator']==.33335
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    claim,=[row for row in claims if row['basis_refs'][0]['result_path']==(['steps'] if table else ['overall_conversion'])]
+    method=claim['target']['funnel_method'];assert method['overall_operands']==operands and marker not in encode(method)
+    assert method['temporal_order_verified'] is (case=='events')
+    assert method['step_order']==('inferred_from_aggregate_counts' if case=='inferred' else 'explicit')
+    runtime.publication_prompt(loop);read=loop._publication_runtime
+    if route=='registry' and metadata:
+        from data_agent.agent.publication.snapshots import freeze_host_snapshot
+        host=read.snapshot.as_dict();mechanical=deepcopy(host);mechanical.pop('schema')
+        assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
+        for fault in ('missing','boolean_operand','extra','wrong_temporal'):
+            broken=deepcopy(mechanical);target=next(row for row in broken['claims'] if row['id']==claim['id'])['target']
+            if fault=='missing':target.pop('funnel_method')
+            elif fault=='boolean_operand':target['funnel_method']['overall_operands']['denominator']=True
+            elif fault=='extra':target['funnel_method']['configuration']['unused_note']=marker
+            else:target['funnel_method']['temporal_order_verified']=not method['temporal_order_verified']
+            with pytest.raises(ContractError):freeze_host_snapshot(**broken)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+    allowed=metadata or not table;assert bool(selected) is allowed;content=[]
+    statement='The actual overall ratio is '+format(expected,'.4f')+'.'
+    if not table:
+        slot,=[slot for slot,row in expand_answer_references(view).items() if row.get('kind')=='quantity'
+            and row.get('claim_id')==claim['id'] and row.get('path')==[]]
+        selected=[];content=[{'purpose':'interpretation','runs':[{'text':'The actual overall ratio is '},
+            {'ref':slot,'display':{'style':'raw','decimals':4}},{'text':'.'}]}]
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration],expected_result_available=allowed)
+    if not table:reviewer.review_texts={statement}
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('formal_funnel_method','submit_answer',{'products':selected,'content':content})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and marker not in body and ('部分方法详情未获' in body) is (allowed and not metadata)
+    if not table:assert statement in body
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    actual=accepted_product_detail_paths(answer,'claim',claim['id']);base=['target','funnel_method']
+    assert ([*base,'overall_operands','denominator'] in actual) is allowed
+    config_key='user_col' if case in {'events','sets'} else 'count_col' if case in {'aggregate','inferred'} else 'rate_cols'
+    config_path=[*base,'configuration',config_key]+([0] if config_key=='rate_cols' else [])
+    assert (config_path in actual) is (allowed and metadata)
+    if not table:assert next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])['value']==expected
+    public=build_view(answer,'turn')[0]
+    assert marker not in encode(public) and Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    reply=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        assert marker not in text and ('部分方法详情未获' in text) is (allowed and not metadata)
+    assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1

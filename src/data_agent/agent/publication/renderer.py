@@ -831,6 +831,7 @@ def reference_context_text(claim, members):
     if any(row['kind']=='quantity' and row['path']==[] for row in members):
         if target.get('tool')=='analyze_time_series':return _time_series_caption(target['time_series_method'])
         if target.get('tool')=='attribution_analysis':return _attribution_caption(target['attribution_method'])
+        if target.get('tool')=='funnel_analysis':return _funnel_caption(target['funnel_method'])
     if (target.get('tool')!='forecast' or basis[0].get('result_path')!=['forecast']
             or not target.get('forecast_method')):return ''
     indices=sorted({row['path'][0] for row in members if row['kind']=='quantity'
@@ -886,6 +887,19 @@ def _attribution_caption(method):
         '实际方法：原按行标准化OLS＋HC3、Holm多重校正与VIF；仅为调整关联，不识别因果。声明单位／时间列不表示已聚类或校正时间相关。')
 
 
+def _funnel_caption(method):
+    from data_agent.tools.eda import funnel_method_items
+    if method['mode']=='steps':
+        policy=('实际方法：逐用户最早有效顺序路径；时间窗口限制相邻已选事件。' if method['temporal_order_verified']
+            else '实际方法：逐用户步骤集合包含；未验证时间顺序。')
+    elif method['mode']=='aggregate':
+        policy='实际方法：同一步骤的原预聚合计数求和；不证明用户去重或时间顺序。'
+        if method['step_order']=='inferred_from_aggregate_counts':policy+='步骤顺序由原全范围聚合计数降序推断。'
+    else:policy='实际方法：各累积率列的有效记录等权均值之比；人数未知，不代表真实用户转化或加权总体。'
+    members=[item[:4] for item in funnel_method_items(method)]
+    return _method_table(['target','funnel_method'],members,policy)
+
+
 def _ranking_caption(method):
     from data_agent.tools.eda import top_n_method_items
     path=['target','ranking_method'];members=top_n_method_items(method)
@@ -934,6 +948,8 @@ def _scope_caption(claim, context, *, include_time=True):
         return _time_series_caption(claim['target']['time_series_method'])
     if claim.get('target',{}).get('tool')=='attribution_analysis':
         return _attribution_caption(claim['target']['attribution_method'])
+    if claim.get('target',{}).get('tool')=='funnel_analysis':
+        return _funnel_caption(claim['target']['funnel_method'])
     if claim.get('target',{}).get('tool')=='run_python':
         return _python_input_details(claim)
     if claim.get('target',{}).get('tool')=='contribute_decomposition':
@@ -1035,29 +1051,25 @@ def _scope_caption(claim, context, *, include_time=True):
         if label and label not in {"当前回执读取范围", "原工具计算粒度"}:
             details.append(label)
     time_scope = scope["time_scope"]
+    parameters = ""
     formatted_time = None
     if claim.get("target", {}).get("tool") == "compare_periods":
         formatted_time = _period_heading(claim, context, dates_only=True)
-    else:
+        if not formatted_time and time_scope:time_scope=_present(['scope','time_scope'],'实际比较日期范围尚不可核。','limitation')
+    elif claim.get('target',{}).get('tool')=='read_file' and time_scope:
+        # Only the existing file-page producer owns this finite byte/character
+        # extent. Other JSON shapes do not become method/scope authority here.
         try:
             structured = json.loads(time_scope)
         except (ValueError, TypeError):
             structured = None
-        observed = _observed_date_caption(structured)
-        if observed is not None:
-            time_scope, parameters = observed, ""
-        elif isinstance(structured, dict) and structured:
-            time_scope = ""
-            details.append(_present(['scope','time_scope'], '计算范围与参数见下表'))
-            parameters = _structured_tables(structured["parameters"], labels={**(_CURVE_LABELS if claim.get("target", {}).get("tool") == "curve_fitting" else {}),
-                "group_by": "分组字段", "agg": "聚合方法", "agg_col": "聚合字段", "agg_func": "聚合方法", "condition": "筛选条件"}, path=('scope','time_scope','parameters')) if "parameters" in structured else ""
-            other = {key: value for key, value in structured.items() if key != "parameters"}
-            if other:
-                parameters += '\n\n' + _structured_tables(other, path=('scope','time_scope'))
-        else:
-            parameters = ""
-    if claim.get("target", {}).get("tool") == "compare_periods":
-        parameters = ""
+        if isinstance(structured,dict) and set(structured)=={'sha256','offset','end_offset','next_offset','total_chars','total_bytes'}:
+            parameters=_structured_tables(structured,path=('scope','time_scope'))
+            details.append(_present(['scope','time_scope'],'文件原字节摘要与实际片段位置'))
+            time_scope=''
+        else:time_scope=_present(['scope','time_scope'],'原文件片段位置详情尚不可核，原件保留。','limitation')
+    elif time_scope:
+        time_scope=_present(['scope','time_scope'],'原方法范围详情尚未接到准确呈现位置；原执行依据保留。','limitation')
     shown = [_cell(v) for v in details if v]
     if include_time and (formatted_time or time_scope):
         shown.append(formatted_time or _cell(time_scope))
@@ -1433,7 +1445,7 @@ class Renderer:
             for path in self._rendered_details.get(source['id'],()):
                 mapped=None
                 if (path[:2]==['target','curve_observation'] or
-                        path[:2] in (['target','segmentation_method'],['target','cohort_method'],['target','time_series_method'],['target','attribution_method'])
+                        path[:2] in (['target','segmentation_method'],['target','cohort_method'],['target','time_series_method'],['target','attribution_method'],['target','funnel_method'])
                             and claim.get('target',{}).get(path[1])==source.get('target',{}).get(path[1])
                             and claim['target']['parameters']==source['target']['parameters'] or
                         path[:2]==['target','ranking_method']

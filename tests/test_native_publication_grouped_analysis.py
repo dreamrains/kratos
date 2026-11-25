@@ -109,7 +109,7 @@ def test_funnel_without_time_only_delivers_set_containment(engine):
     assert "集合包含" in " ".join(r["limitations"])
 
 
-@pytest.mark.parametrize("fault",["steps","overall","dimension","parameters","temporal"])
+@pytest.mark.parametrize("fault",["steps","overall","dimension","parameters","temporal","operands"])
 def test_funnel_closed_adapter_rejects_original_receipt_tampering(engine,monkeypatch,tmp_path,fault):
     from copy import deepcopy
     from data_agent.agent.publication import native
@@ -124,6 +124,7 @@ def test_funnel_closed_adapter_rejects_original_receipt_tampering(engine,monkeyp
         elif fault=="overall":r["overall_conversion"]=1.
         elif fault=="dimension":r["dimension_funnels"]={}
         elif fault=="parameters":r["parameters"]={}
+        elif fault=="operands":r['overall_operands']['denominator']=999
         else:r["temporal_order_verified"]=True
         assert r!=original_result
         mutations.append({"receipt_id":receipt["id"],"detail_ref":dict(receipt["detail_ref"]),"data_identities":dict(binding["data_identities"]),
@@ -141,6 +142,7 @@ def test_funnel_rates_ratio_uses_original_means_before_display_rounding(engine):
     loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"A":[.5],"B":[.33335]}))
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"rates","rate_cols":"A,B"})
     assert r["steps"][1]["step_conversion"]==r["overall_conversion"]==.6667
+    assert r['overall_operands']=={'numerator':.33335,'denominator':.5}
 
 
 @pytest.mark.parametrize("fault",[None,"mode","steps","column","dimension","window"])

@@ -383,22 +383,24 @@ def product_detail_paths(output_scope, claims, effects):
     row_checks = {}  # one qualification call; no saved scope index or grants
     for product in claims:
         target=product.get('target',{});tool=target.get('tool')
-        from data_agent.tools.eda import top_n_method_items,segmentation_method_items,cohort_method_items,time_series_method_items
+        from data_agent.tools.eda import top_n_method_items,segmentation_method_items,cohort_method_items,time_series_method_items,funnel_method_items
         if tool=='top_n':key,items='ranking_method',top_n_method_items
         elif tool=='segmentation_analysis':key,items='segmentation_method',segmentation_method_items
         elif tool=='cohort_analysis':key,items='cohort_method',cohort_method_items
         elif tool=='analyze_time_series':key,items='time_series_method',time_series_method_items
+        elif tool=='funnel_analysis':key,items='funnel_method',funnel_method_items
         elif tool=='attribution_analysis':
             from data_agent.tools.factor_analysis import attribution_method_items
             key,items='attribution_method',attribution_method_items
         else:continue
         method=target[key]
         allowed=[];identities=product['basis_refs'][0]['data_identities']
-        for path,_,_,columns in items(method):
+        for item in items(method):
+            path,_,_,columns=item[:4];grain=item[4] if len(item)==5 else 'metadata'
             if output_scope is not None:
                 view=dict(product,basis_refs=[],data_identities=deepcopy(identities),target={
                     'dataset':target['dataset'],'tool':tool,'parameters':target['parameters'],
-                    'output_scope':{'fields':columns,'granularity':'metadata','row_scope':None}})
+                    'output_scope':{'fields':columns,'granularity':grain,'row_scope':None}})
                 row={'id':product['id'],'kind':'measurement','claim_ids':[product['id']],'artifact_ids':[],
                     'data_identities':identities,'metrics':columns,'parameters':{}}
                 if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):continue
@@ -967,6 +969,13 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
             # Group labels are disclosed alongside the aggregate.
             fields.update(parameters.get('comparison_dimensions', ()))
             for limit in applicable:
+                if (tool=='funnel_analysis' and target.get('funnel_method',{}).get('mode')=='rates'
+                        and product.get('basis_refs',[{}])[0].get('result_path') in (['steps'],['dimension_funnels'])
+                        and 'metadata' not in limit['granularities']):
+                    # The original complete rate table also contains per-column
+                    # effective/missing/source counts. Keep the complete table;
+                    # do not silently crop its diagnostics or call them rates.
+                    excluded.add(ref);break
                 source_names=None;limit_fields=fields
                 if tool=='synthesize_time_series' and target.get('synthesis_method'):
                     scoped_row=dict(row,_source_result_path=row.get('_source_result_path',_synthesis_default_path(product)))
@@ -1003,7 +1012,7 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                         if within is not True:excluded.add(ref);break
                         continue
                     if (output is not None and output['row_scope'] is None
-                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting','contribute_decomposition','top_n','segmentation_analysis','cohort_analysis','analyze_time_series','attribution_analysis'} or row['kind']=='chart')):
+                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting','contribute_decomposition','top_n','segmentation_analysis','cohort_analysis','analyze_time_series','attribution_analysis','funnel_analysis'} or row['kind']=='chart')):
                         # A verified complete source is an upper bound on the
                         # plotted rows/aggregates. Do not invent a parameter
                         # window or pick a date column when none was selected.

@@ -1591,19 +1591,85 @@ def _funnel_result(df,arguments):
             if i:row["step_conversion"]=_funnel_ratio(values[i],values[i-1])
         overall=_funnel_ratio(values[-1],values[0]) if values else None
         drops=[{"from":a["step"],"to":b["step"],"drop_rate":round(1-b["step_conversion"],4)} for a,b in zip(rows,rows[1:]) if b.get("step_conversion") is not None]
-        return {"steps":rows,"overall_conversion":overall,"biggest_drop":max(drops,key=lambda x:x["drop_rate"]) if drops else None}
-    data=finish(df);groups=None
+        return ({"steps":rows,"overall_conversion":overall,"biggest_drop":max(drops,key=lambda x:x["drop_rate"]) if drops else None},
+            {'numerator':values[-1] if values else None,'denominator':values[0] if values else None})
+    data,overall_operands=finish(df);groups=None
     if dimension:
         groups={}
         for value,frame in df.groupby(dimension,dropna=False,sort=False,observed=True):
             label="(缺失)" if pd.isna(value) else str(value)
             if label in groups:raise ValueError("维度字符串身份有歧义。")
-            groups[label]=finish(frame)
+            groups[label],_=finish(frame)
     data.update(mode=mode,parameters=args,dimension_funnels=groups,analysis_unit=unit,
-        temporal_order_verified=temporal,step_order=order,limitations=limitations)
+        temporal_order_verified=temporal,step_order=order,limitations=limitations,overall_operands=overall_operands)
     unknown=any(row.get("cumulative_rate" if mode=="rates" else "count") is None or (i>0 and row.get("step_conversion") is None) for part in [data]+list((groups or {}).values()) for i,row in enumerate(part["steps"]))
     data["status"]="partial" if unknown or data["overall_conversion"] is None or (mode=="steps" and df[args["user_col"]].isna().any()) else "complete"
     return data
+
+
+def funnel_method(result):
+    """Only this actual funnel branch's used configuration and exact operands."""
+    from copy import deepcopy
+    p=result['parameters'];mode=result['mode']
+    keys={'steps':('user_col','event_col','time_col','window_hours'),
+        'aggregate':('step_col','count_col'),'rates':('rate_cols',)}[mode]
+    config={key:deepcopy(p[key]) for key in (*keys,'dimension')}
+    if mode=='rates':config['rate_cols']=[c.strip() for c in p['rate_cols'].split(',') if c.strip()]
+    return {'mode':mode,'configuration':config,'analysis_unit':result['analysis_unit'],
+        'temporal_order_verified':result['temporal_order_verified'],'step_order':result['step_order'],
+        'steps':[row['step'] for row in result['steps']],'overall_operands':deepcopy(result['overall_operands'])}
+
+
+def funnel_method_items(method):
+    """Original funnel roles: field/config metadata and actual aggregate members."""
+    from data_agent.agent.publication.contracts import fields
+    import math
+    fields(method,{'mode','configuration','analysis_unit','temporal_order_verified','step_order','steps','overall_operands'})
+    mode=method['mode'];c=method['configuration'];steps=method['steps'];rows=[]
+    if mode not in {'steps','aggregate','rates'}:raise ValueError('Unknown actual funnel mode')
+    keys={'steps':{'user_col','event_col','time_col','window_hours'},'aggregate':{'step_col','count_col'},'rates':{'rate_cols'}}[mode]
+    fields(c,keys|{'dimension'})
+    if not isinstance(c['dimension'],str):raise ValueError('Invalid actual funnel dimension')
+    if (not isinstance(steps,list) or any(not isinstance(s,str) or not s for s in steps) or len(set(steps))!=len(steps)
+            or type(method['temporal_order_verified']) is not bool
+            or method['step_order'] not in {'explicit','inferred_from_aggregate_counts'}):
+        raise ValueError('Invalid actual funnel order')
+    def add(path,title,value,columns,grain='metadata'):rows.append((path,title,value,columns,grain))
+    def column(key,title,optional=False):
+        value=c[key]
+        if not isinstance(value,str) or not value and not optional:raise ValueError('Invalid actual funnel field')
+        if value:add(['configuration',key],title,value,[value])
+    if mode=='steps':
+        column('user_col','实际用户标识字段');column('event_col','实际事件字段');column('time_col','实际时间字段',True)
+        if type(c['window_hours']) is not int or c['window_hours']<0 or c['window_hours'] and not c['time_col']:
+            raise ValueError('Invalid original adjacent-event window')
+        if len(steps)<2 or method['step_order']!='explicit' or method['analysis_unit']!='distinct_users':raise ValueError('Invalid actual event funnel unit')
+        temporal=bool(c['time_col']);label_fields=[c['event_col']];quantity_fields=[c['user_col']]
+        add(['configuration','window_hours'],'相邻已选事件最大间隔（小时；0表示未限制）',c['window_hours'],[c['time_col']] if temporal else [])
+    elif mode=='aggregate':
+        column('step_col','实际步骤字段');column('count_col','实际计数字段')
+        if method['analysis_unit']!='reported_counts':raise ValueError('Invalid aggregate funnel unit')
+        temporal=False;label_fields=[c['step_col']];quantity_fields=[c['count_col']]
+    else:
+        rates=c['rate_cols']
+        if (not isinstance(rates,list) or not rates or any(not isinstance(v,str) or not v for v in rates)
+                or steps!=rates or method['analysis_unit']!='equal_weight_column_means' or method['step_order']!='explicit'):
+            raise ValueError('Invalid actual rate-column funnel')
+        for i,value in enumerate(rates):add(['configuration','rate_cols',i],'实际累积率字段',value,[value])
+        temporal=False;label_fields=rates;quantity_fields=[]
+    if method['temporal_order_verified']!=temporal:raise ValueError('Inconsistent actual funnel time-order status')
+    if c['dimension']:add(['configuration','dimension'],'实际分组字段',c['dimension'],[c['dimension']])
+    for key,title in (('mode','实际模式'),('analysis_unit','实际分析单位'),('step_order','实际顺序依据'),('temporal_order_verified','已按时间验证路径顺序')):
+        add([key],title,method[key],[])
+    for i,value in enumerate(steps):add(['steps',i],'实际步骤位置 '+str(i+1),value,[value] if mode=='rates' else label_fields,'aggregate')
+    operands=method['overall_operands'];fields(operands,{'numerator','denominator'})
+    for key,title,index in (('numerator','总体比率原分子',-1),('denominator','总体比率原分母',0)):
+        value=operands[key]
+        if (value is not None and (type(value) not in {int,float} or not math.isfinite(value) or value<0
+                or mode!='rates' and type(value) is not int or mode=='rates' and value>1)):
+            raise ValueError('Invalid original funnel ratio operand')
+        add(['overall_operands',key],title,value,[steps[index]] if mode=='rates' else quantity_fields,'aggregate')
+    return rows
 
 
 def _funnel_ratio(numerator,denominator):
