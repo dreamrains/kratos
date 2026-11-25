@@ -151,7 +151,7 @@ def accepted_reply_evidence(messages: list[dict], session_id: str, reply_id: str
 
 def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[dict]:
     """Read the accepted reply's exact selected artifact bytes and identities."""
-    from data_agent.agent.publication.facts import artifact_identity_matches
+    from data_agent.agent.publication.facts import artifact_identity_matches,registered_artifact_description
     from data_agent.session.artifact_paths import resolve_reference
     from data_agent.session.history import list_artifacts
     from data_agent.config import get_config
@@ -177,9 +177,8 @@ def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[d
     for artifact in selected:
         try:
             if (not isinstance(artifact, dict) or artifact.get("session_id") != session_id
-                    or not isinstance(artifact.get("description"), str)
                     or not all(isinstance(artifact.get(key), str) and artifact[key]
-                               for key in ("id", "path", "sha256"))):
+                               for key in ("id", "path", "description", "sha256"))):
                 continue
             path = resolve_reference(artifact["path"], project=cfg.project_resolved,
                                      sessions=cfg.sessions_resolved, session_id=session_id)
@@ -191,7 +190,8 @@ def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[d
             records = [record for record in manifest if isinstance(record, dict)
                        and record.get("path") == public_path
                        and all(record.get(key) == artifact[key]
-                               for key in ("id", "type", "description", "sha256"))]
+                               for key in ("id", "type", "sha256"))
+                       and registered_artifact_description(record)==artifact["description"]]
             if len(records) != 1 or not artifact_identity_matches(session_id, dict(artifact, path=relative)):
                 continue
             # The manifest verifies a selected identity; it never supplies extra

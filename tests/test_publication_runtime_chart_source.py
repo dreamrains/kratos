@@ -1,3 +1,4 @@
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 """Original chart sources, actual artifacts, and saved publication."""
 from tests.support.publication_runtime import native_method_result
 from tests.support.publication_inputs import persist_original_data
@@ -49,7 +50,7 @@ def test_original_chart_source_contract_s3_chart_source(engine,monkeypatch,route
 
 
 @pytest.mark.parametrize('case',['explicit','omitted','main','largest','missing'])
-def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_chart_source(engine,monkeypatch,case):
+def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_chart_source(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -62,7 +63,7 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
  from tests.test_n2_multiturn_context import fixed_client
  from tests.test_n2_publication_simplification import ReceiptAuthor
  from tests.test_shared_contract_normal_chains import _app
- _,cfg=engine;
+ _,cfg=detached_engine;
  def png_unavailable(*args,**kw):raise RuntimeError('controlled static renderer unavailable; actual HTML remains the requested artifact')
  monkeypatch.setattr(go.Figure,'to_image',png_unavailable)
  inputs={'experiment':b'day,amount\n2026-10-01,10\n2026-10-02,20\n'}

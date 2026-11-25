@@ -1,3 +1,4 @@
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 """Chart modes, finite values, and immutable rendering metadata."""
 from tests.support.publication_runtime import native_method_result
 from tests.support.publication_inputs import persist_original_data
@@ -97,7 +98,7 @@ def test_modes_cross_interfaces_s3_chart_modes(engine,monkeypatch,route,case):
 
 
 @pytest.mark.parametrize('case', ['heat_dup', 'heat_color', 'heat_finite', 'heat_ok', 'heat_constant', 'histogram_multi', 'histogram_single'])
-def test_normal_modes_user_chain_s3_chart_modes(engine,monkeypatch,case):
+def test_normal_modes_user_chain_s3_chart_modes(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -107,7 +108,7 @@ def test_normal_modes_user_chain_s3_chart_modes(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;actual HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；按明确参数展示所选列，颜色分组不得改成总体，多指标不得换为其他列；披露真实相关范围和未知。';p=_chart_modes_args(case,'experiment');raw=_chart_modes_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -192,7 +193,7 @@ def test_finite_chart_cross_interfaces_s3_chart_finite(engine,monkeypatch,route,
 
 
 @pytest.mark.parametrize('case',_S3_FINITE_CHART_CASES)
-def test_normal_finite_chart_user_chain_s3_chart_finite(engine,monkeypatch,case):
+def test_normal_finite_chart_user_chain_s3_chart_finite(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -202,7 +203,7 @@ def test_normal_finite_chart_user_chain_s3_chart_finite(engine,monkeypatch,case)
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；绘制amount图，完整保留请求范围并如实披露非有限值造成的缺口，不能声称原范围全部完成。';p=_finite_chart_args(case,'experiment');raw=_finite_chart_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):

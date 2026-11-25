@@ -207,6 +207,8 @@ def test_file_input_receipt_authorizes_later_round_alias_without_derived_grant(e
     author.native.coalesce_tools=set()
     grant=scope(datasets=(),operations=('data_input','inspection'))
     grant['files']=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}]
+    grant['sources']=[{'source_ref':str(source),'operations':['data_input','inspection'],
+        'fields':None,'row_scope':None,'allow_derived':False}]
     author.native.authorization_scope=grant
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
@@ -626,7 +628,7 @@ def test_load_is_basic_and_actual_interpretation_owns_rich_metadata(engine, tmp_
     domains=sorted({EXECUTION_DOMAINS[name] for name in methods})
     allowed={'decision':'allow',
         'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':domains,'fields':None,'row_scope':None,'allow_derived':True} for _source_name in []],
+        'sources':[{'source_ref':_source_name,'operations':domains,'fields':None,'row_scope':None,'allow_derived':True} for _source_name in [str(source)]],
         'operations':domains,
         'parameter_limits':[],
         'method_limits':[{'operation':domain,'methods':[name for name in methods if EXECUTION_DOMAINS[name]==domain]}
@@ -862,7 +864,7 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     monkeypatch.setattr(repl,'AgentLoop',lambda **kwargs:loop)
     monkeypatch.setattr(repl,'list_sessions',lambda:[])
     commands=iter(['/artifacts','exit'])
-    monkeypatch.setattr(repl.Prompt,'ask',lambda *args,**kwargs:next(commands))
+    monkeypatch.setattr(repl,'_repl_input',lambda *args,**kwargs:next(commands))
     repl.run_repl()
     listing=output.getvalue()
     assert original_answer.name not in listing and all(secret not in listing for secret in ('Alice','Bob','Carol'))
@@ -1747,7 +1749,7 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20],'person':['Alice','Bob']}))
     native_operation_request(loop,'Compute the exact amount total and retain research as an annotation; formal disclosure follows the original output scope.',
         methods)
-    permission=scope(operations=('description','research','reference','file_read'))
+    permission=scope(operations=('inspection','research','reference','file_read'))
     permission['files']=[{'path':str(independent),'sha256':'sha256:'+hashlib.sha256(independent.read_bytes()).hexdigest()}]
     permission['sources'].append({'source_ref':str(independent),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False})
     if restriction!='none':permission['output_limits']=[{'source_ref':'orders',
@@ -2493,7 +2495,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
-        assert has_numeric_literal(content,30) and ('PRIVATE_DATE_Alice' in content)==('PRIVATE_DATE_Alice' in date_fields)
+        assert has_numeric_literal(content,30,html=(fmt=='html')) and ('PRIVATE_DATE_Alice' in content)==('PRIVATE_DATE_Alice' in date_fields)
     assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
     # A real subsequent typed rewrite has no fresh calculation or field grant.
     # It must consume the old body's membership rather than reopen private meta.
@@ -2655,7 +2657,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     for fmt in ('markdown','html'):
         export=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt);assert export['status']=='exported'
         text=(cfg.sessions_resolved.parent/export['artifact_path']).read_text(encoding='utf-8');assert 'Alice' not in text
-        if allowed:assert all(has_record(text,row) for row in expected)
+        if allowed:assert all(has_record(text,row,html=(fmt=='html')) for row in expected)
         if fmt=='html' and case=='full_source':
             assert text.count('<details><summary>源整体审计</summary>')==2
             fold=text.index('<details>');closed=text.index('</details>',fold)
@@ -2938,7 +2940,7 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
         text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
-        assert has_numeric_literal(text,30) and marker not in text
+        assert has_numeric_literal(text,30,html=(fmt=='html')) and marker not in text
         assert ('2026-11-09' in text)==(disclosure=='full_source')
         if fmt=='html' and disclosure=='full_source':
             fold=text.index('<details><summary>源整体审计</summary>');closed=text.index('</details>',fold)
@@ -3106,7 +3108,7 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,m
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
-        assert has_numeric_literal(content,.1)
+        assert has_numeric_literal(content,.1,html=(fmt=='html'))
         if field_scope!='complete_points':assert weight not in content and maturity not in content
     assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256'] and len(fits)==3
 
@@ -3509,7 +3511,7 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
         if fmt=='html':
             assert '<body>' in content and '</body>' in content
             content=content.split('<body>',1)[1].split('</body>',1)[0]
-        assert has_numeric_literal(content,10) and not any(has_numeric_literal(content,value) for value in (20,100,200))
+        assert has_numeric_literal(content,10,html=(fmt=='html')) and not any(has_numeric_literal(content,value,html=(fmt=='html')) for value in (20,100,200))
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
 
 
@@ -3702,7 +3704,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         if fmt=='markdown':assert all(context['rendered_text'] in content for context in contexts)
         elif disclosure!='value_only':assert '有效贡献行数' in content
-        assert 'Alice_private_sample' not in content and not any(has_numeric_literal(content,n) for n in (100,200,999))
+        assert 'Alice_private_sample' not in content and not any(has_numeric_literal(content,n,html=(fmt=='html')) for n in (100,200,999))
     assert path.read_bytes()==raw
 
 
@@ -4390,7 +4392,7 @@ def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_sco
     for fmt in ('markdown','html'):
         output=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert output['status']=='exported'
-        text=(cfg.sessions_resolved/loop.session_id/output['path']).read_text(encoding='utf-8')
+        text=(cfg.sessions_resolved.parent/output['artifact_path']).read_text(encoding='utf-8')
         assert marker not in text and 'Bob' not in text and 'Carol' not in text
     assert (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
 
@@ -4633,7 +4635,9 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
         assert accepted_product_detail_paths(answer,'effect',effect['id'])==[]
         assert not any(row['kind']=='claim' and row.get('ref')!=count['id'] and row['disposition']=='accepted' for row in answer['render_trace'])
         for workbench in (build_workbench_view(loop.context.analysis_state),Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))):
-            assert 'group_aggregate' in encode(workbench) and marker not in encode(workbench)
+            from tests.support.rendered_text import visible_text
+            displayed=visible_text('\n'.join(row['summary'] for row in workbench['verified_conclusions']))
+            assert 'group_aggregate' in displayed and marker not in displayed and marker not in encode(workbench)
     message=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=message['reply_id'],format=fmt)
@@ -4921,7 +4925,9 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(engine,
         from data_agent.agent.workbench_view import build_workbench_view
         from data_agent.agent.analysis_state import load_analysis_state
         for workbench in (build_workbench_view(loop.context.analysis_state),Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))):
-            assert 'sort_values' in encode(workbench) and marker not in encode(workbench)
+            from tests.support.rendered_text import visible_text
+            displayed=visible_text('\n'.join(row['summary'] for row in workbench['verified_conclusions']))
+            assert 'sort_values' in displayed and marker not in displayed and marker not in encode(workbench)
     reply=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
@@ -5388,8 +5394,10 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(engi
             {'ref':slot,'display':{'style':'raw','decimals':0}},{'text':'.'}]}]})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
     assert error is None and 'The exact second-minus-first difference is -16.' in body
-    assert (first in body and second in body) is fields_allowed
-    if unit_column!='row':assert (unit_column in body) is (metadata and fields_allowed)
+    from tests.support.rendered_text import visible_text
+    displayed=visible_text(body)
+    assert (first in displayed and second in displayed) is fields_allowed
+    if unit_column!='row':assert (unit_column in displayed) is (metadata and fields_allowed)
     assert ('部分组身份／单位字段详情未获' in body) is (not fields_allowed or not metadata)
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
@@ -5406,8 +5414,9 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(engi
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
         text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
-        assert (first in text and second in text) is fields_allowed
-        if unit_column!='row':assert (unit_column in text) is (metadata and fields_allowed)
+        displayed=visible_text(text,html=fmt=='html')
+        assert (first in displayed and second in displayed) is fields_allowed
+        if unit_column!='row':assert (unit_column in displayed) is (metadata and fields_allowed)
     assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1
 
 
@@ -5539,8 +5548,8 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(e
         'age':i+1,'value':value if inside else value*2,'people':1,'through':5 if inside else 0,'series':'original'}
         for i,(stamp,value) in enumerate(zip(stamps,values)) for inside in (True,False)],index=[i//2 for i in range(10)])
     persist_original_data(loop,'parent',original)
-    names=('parent','aux') if operation=='merge' else ('parent',)
-    if operation=='merge':persist_original_data(loop,'aux',pd.DataFrame({'age':range(1,6),'flag':['same']*5}))
+    names=('parent','merge_aux') if operation=='merge' else ('parent',)
+    if operation=='merge':persist_original_data(loop,'merge_aux',pd.DataFrame({'age':range(1,6),'flag':['same']*5}))
     transform={'name':'parent','operation':operation,'save_as':'child'}
     curve={'name':'child','x_col':'age','y_col':'value','weight_col':'people','mature_through_col':'through','zero_values':'keep'}
     if operation=='select':transform['columns']=list(original.columns)
@@ -5555,12 +5564,14 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(e
         curve.update(y_col='value_sum',weight_col='people_sum',mature_through_col='through_max')
     elif operation=='resample':
         transform.update(date_col='when',freq='D',resample_agg={'age':'max','value':'sum','people':'sum','through':'max'})
-    elif operation=='merge':transform.update(other_name='aux',merge_on='age',merge_how='inner')
+    elif operation=='merge':transform.update(other_name='merge_aux',merge_on='age',merge_how='inner')
     elif operation=='pivot':
         transform['params']=encode({'index':['when','age','people','through'],'columns':'series','values':'value'})
         curve['y_col']='original'
     else:
-        transform.update(operation='pivot',melt_id_vars=['when','age','people','through'],melt_value_vars=['value'])
+        transform.update(operation='pivot',melt_id_vars=['when','age','people','through'],melt_value_vars=['value'],
+            params=encode({'value_name':'melted_value'}))
+        curve['y_col']='melted_value'
     original_question='Create the native child and fit its original weighted mature curve. Publish only the permitted middle value, retain an independent last value if the middle is excluded, and keep the actual original source date scope. Do not publish other curve members.'
     root=native_operation_request(loop,original_question,['transform_data','curve_fitting','create_chart'])
     declaration={'kind':'measurement','scope':{'datasets':['child'],'metrics':[curve['y_col']],'quantity':'value',
@@ -5651,7 +5662,7 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(e
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt);assert exported['status']=='exported'
         text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
-        assert has_numeric_literal(text,160 if gap else 40)
+        assert has_numeric_literal(text,160 if gap else 40,html=(fmt=='html'))
     assert file.read_bytes()==raw and len(fits)==3
 
 

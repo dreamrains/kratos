@@ -90,8 +90,11 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     assert started and selection['status']=='started'
     rid,result=native_tool_receipt(loop,'automatic','run_python',args)
     assert rid and result['result_data_status']=='available'
-    snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop)
-    claim=next(c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["receipt_id"]==rid)
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    claim=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+        if c['basis_refs'][0]['result_path']==['result_data','calculation'])
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
     assert claim["value"]["users"]==22400 and claim["value"]["rate"]==rate
     assert claim["value"]["product"]==pytest.approx(expected,abs=1e-10)
     assert claim["unit"] is None
@@ -110,8 +113,10 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     for author in (loop.client,loop.auxiliary_llm_client):
         if isinstance(author,_NativeProductModel):
             author.review_execution_data.add(encode({'calculation':{'users':22400,'rate':rate,'product':22400*rate}}))
-    body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('claim',claim['id'])]));assert error is None
-    assert loop._accepted_answer["source_snapshot"]["claims"][0]["value"]["product"]==pytest.approx(expected,abs=1e-10)
+    body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('effect',effect['id'])]));assert error is None
+    retained=next(e for e in loop._accepted_answer['source_snapshot']['effects'] if e['id']==effect['id'])
+    assert retained['details']['outputs']['calculation']['product']==pytest.approx(expected,abs=1e-10)
+    assert all(c['id']!=claim['id'] for c in loop._accepted_answer['source_snapshot']['claims'])
     shown=visible_text(body);data,_=json.JSONDecoder().raw_decode(shown[shown.index('{'):])
     assert data['calculation']['users']==22400 and data['calculation']['rate']==rate
     assert data['calculation']['product']==pytest.approx(expected,abs=1e-10)
@@ -470,7 +475,7 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
     assert total['value']==30 and any('会话生成文件' in limit for limit in total['limitations'])
     from data_agent.agent.publication.deliveries import catalogue,matches
     row=next(r for r in catalogue(claims) if r['id']==total['id'])
-    assert not matches(goal['necessary_deliveries'][0],row,goal['source_data_identities'],explicit=True)
+    assert not matches(goal['request_obligations'][0]['delivery'],row,goal['source_data_identities'],explicit=True)
     assert total['basis_refs'][0]['data_identities']['copy']['source_origins']==copied['source_origins']
     assert original_goal==goal
     from data_agent.session.workspace_metadata import workspace_metadata_datasets
@@ -514,10 +519,11 @@ def test_actual_calculation_does_not_close_the_original_open_explanation(engine)
     _s1_register(loop,original,[
         {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},
         {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}}])
+    from tests.support.plan_inputs import declare_goal_deliveries
+    declare_goal_deliveries(loop,[(loop.context.turn_requirement_ids[0],explanation['kind'],explanation['scope'])])
     reviewer=_NativeProductModel('',None,None,None,[explanation],review_original=original,expected_result_available=False)
     loop.auxiliary_llm_client=reviewer
-    rid,started=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['orders'],
-        'obligations':[dict(explanation,source_text=original)]})
+    rid,started=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['orders']})
     assert rid and started['status']=='started'
     _,count=execute(loop,'describe_dataset',{'name':'orders'})
     assert count['shape']['rows']==12
@@ -542,9 +548,10 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
     _s1_register(loop,"交付未来三期amount",[spec])
     if fault=="post_dispatch":
         args={"name":"orders","date_col":"day","target_col":"amount","periods":3}
-        output=registry.execute("forecast",args)
-        loop._record_turn_tool_result("forecast",output.summary,args,"without-prebinding",output.data)
-        assert loop.context.analysis_state.tool_receipts[-1]["required_delivery_ids"]==[]
+        before=deepcopy(loop.context.analysis_state.tool_receipts)
+        with pytest.raises(ContractError) as rejected:registry.execute("forecast",args)
+        assert rejected.value.code=='request_frame'
+        assert loop.context.analysis_state.tool_receipts==before
     else:
         rid,result=execute(loop,"forecast",{"name":"orders","date_col":"day","target_col":"amount","periods":2 if fault=="parameter" else 3})
     native_calls=[]
@@ -615,7 +622,8 @@ def test_explanation_context_keeps_nonowned_source_claims_and_all_limits(engine)
     claims=collect_products(loop.context.analysis_state,loop.session_id)[0]
     state=loop.context.analysis_state
     rows,projection=project_deliveries(state.answer_requirements,claims)
-    binding={'claim_ids':list(dict.fromkeys(cid for delivery in state.answer_requirements[0]['necessary_deliveries']
+    binding={'claim_ids':list(dict.fromkeys(cid for origin in state.answer_requirements[0]['request_obligations']
+        for delivery in [origin['delivery']]
         for cid in projection[delivery['id']]['claim_ids'])),'context_claim_ids':[c['id'] for c in claims],
         'open_purposes':['interpretation']}
     # This is a pure packing component, separate from the canonical runtime

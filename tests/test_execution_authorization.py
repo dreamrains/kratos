@@ -122,7 +122,7 @@ def test_prior_business_after_compaction_rejects_unverified_original_before_auth
     import hashlib
     author.authorization_scope={'decision':'allow',
         'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':['data_input','business_change','inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in []],
+        'sources':[{'source_ref':_source_name,'operations':['data_input','business_change','inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in [str(source)]],
         'operations':['data_input','business_change','inspection'],
         'parameter_limits':[],
         'files':[{'path':str(source),
@@ -1445,7 +1445,9 @@ def test_exact_task_proposal_keeps_the_whole_original_before_unrelated_history(e
         run(loop, other, [('start_analysis', {'datasets': ['orders']}),
                           ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []})])
     current = 'Please continue task ' + target['id'] + '; retain its full original scope.'
-    frame = kernel_request_frame(loop, ['continue_analysis'], current)
+    from tests.support.publication_runtime import native_operation_request
+    native_operation_request(loop,current,['continue_analysis'])
+    frame=loop._active_request_frame
     author = FixedAuthorizationClient(permitted=('continue_analysis',))
     loop.auxiliary_llm_client = author
     before = deepcopy(loop.context.analysis_state.tool_receipts)
@@ -1516,10 +1518,8 @@ def test_direct_registry_requires_both_source_rows_and_real_period_parameter_lim
     author=FixedAuthorizationClient(permitted=('compare_periods',),business_scope=scope)
     loop.auxiliary_llm_client=author
     authorize_once(loop,proposed=[ToolCall('direct_window','compare_periods',args)])
-    frame=kernel_request_frame(loop, ['compare_periods'])
+    from tests.support.publication_runtime import native_tool_receipt
     before=deepcopy(loop.context.analysis_state.tool_receipts)
-    with use_agent_context(loop.context), bind_turn_owner(loop,frame):
-        with pytest.raises(ContractError) as denied:
-            registry.execute('compare_periods',args)
-    assert denied.value.code=='execution_not_authorized'
+    rid,denied=native_tool_receipt(loop,'registry','compare_periods',args)
+    assert not rid and denied['code']=='execution_not_authorized'
     assert len(author.requests)==1 and loop.context.analysis_state.tool_receipts==before

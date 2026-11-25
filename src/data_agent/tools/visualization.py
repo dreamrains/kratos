@@ -401,9 +401,10 @@ def _chart_error(
         "error": message,
         "error_type": "chart_validation",
         "error_code": error_code,
+        "code": error_code,
         "validation_warnings": warnings,
         "recovery_options": recovery_options or [],
-        **({"code": error_code, "phase": "proposal", "fault_scope": "call",
+        **({"phase": "proposal", "fault_scope": "call",
             "recoverability": "correct_proposal", "path": list(path)} if correct_proposal else {}),
     }, ensure_ascii=False)
 
@@ -1081,6 +1082,9 @@ def create_chart(
 
         if metadata is not None and chart_type in {'line','bar'}:
             from data_agent.tools._utils import safe_jsonify
+            # The shared codec owns scalar types, not recursive containers.
+            def scalar(value):
+                return None if pd.isna(value) else safe_jsonify(value)
             metadata['scale_mode']=scale_mode or 'raw'
             metadata['scale_series']=[]
             grouped=list(df.groupby(color_col,sort=False,dropna=False).indices.items()) if color_col else [(None,np.arange(len(df)))]
@@ -1090,8 +1094,10 @@ def create_chart(
                     original=pd.to_numeric(raw_df.iloc[positions][column],errors='coerce')
                     baseline=(original.iloc[0] if scale_mode=='index100' else original.abs().max()
                               if scale_mode=='normalize' else None)
-                    metadata['scale_series'].append(safe_jsonify({'metric':column,'group':group,
-                        'raw':original.tolist(),'plotted':rows[column].tolist(),'baseline':baseline}))
+                    metadata['scale_series'].append({'metric':column,'group':scalar(group),
+                        'raw':[scalar(value) for value in original.tolist()],
+                        'plotted':[scalar(value) for value in rows[column].tolist()],
+                        'baseline':scalar(baseline)})
 
         if chart_type == "line":
             if x_col and y_col:

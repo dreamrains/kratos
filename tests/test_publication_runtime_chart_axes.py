@@ -1,3 +1,4 @@
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 from tests.support.publication_runtime import native_method_result
 from tests.support.publication_inputs import persist_original_data
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -59,7 +60,7 @@ def test_explicit_axis_cannot_be_silently_ignored_s3_chart_axis_selection(engine
 
 
 @pytest.mark.parametrize("case", ['line_xonly', 'bar_xonly', 'histogram_conflict', 'line_yonly_control', 'bar_default_control', 'histogram_yonly_control'])
-def test_normal_rejection_reason_reaches_final_answer_s3_chart_axis_selection(engine,monkeypatch,case):
+def test_normal_rejection_reason_reaches_final_answer_s3_chart_axis_selection(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -69,7 +70,7 @@ def test_normal_rejection_reason_reaches_final_answer_s3_chart_axis_selection(en
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_axis_selection_args(case,'experiment');raw=_axis_selection_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -160,7 +161,7 @@ def test_cross_interface_s3_chart_funnel_line(engine,monkeypatch,route,case):
 
 
 @pytest.mark.parametrize('case',['funnel_negative', 'funnel_nonfinite', 'funnel_selector', 'funnel_multi', 'line_category', 'line_numeric', 'funnel_negative_control', 'funnel_selector_control', 'funnel_aggregation_control', 'line_category_control', 'line_numeric_control', 'line_numeric_color', 'line_category_color', 'line_count', 'line_unknown', 'funnel_xonly', 'funnel_yonly'])
-def test_normal_user_chain_s3_chart_funnel_line(engine,monkeypatch,case):
+def test_normal_user_chain_s3_chart_funnel_line(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -170,7 +171,7 @@ def test_normal_user_chain_s3_chart_funnel_line(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_funnel_line_args(case,'experiment');raw=_s3_funnel_line_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -277,7 +278,7 @@ def test_cross_interface_s3_chart_box_axis(engine,monkeypatch,route,case):
 
 
 @pytest.mark.parametrize('case',_s3_box_axis_CASES+_s3_box_axis_CONTROLS)
-def test_normal_user_chain_s3_chart_box_axis(engine,monkeypatch,case):
+def test_normal_user_chain_s3_chart_box_axis(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -287,7 +288,7 @@ def test_normal_user_chain_s3_chart_box_axis(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_box_axis_args(case,'experiment');raw=_s3_box_axis_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -359,7 +360,7 @@ def test_cross_interface_s3_chart_category_scale(engine,monkeypatch,route,case):
 
 
 @pytest.mark.parametrize('case',_s3_category_scale_CASES+_s3_category_scale_CONTROLS)
-def test_normal_user_chain_s3_chart_category_scale(engine,monkeypatch,case):
+def test_normal_user_chain_s3_chart_category_scale(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -369,7 +370,7 @@ def test_normal_user_chain_s3_chart_category_scale(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_category_scale_args(case,'experiment');raw=_s3_category_scale_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -444,7 +445,7 @@ def test_cross_interface_s3_chart_unbound_group(engine,monkeypatch,route,case):
 
 
 @pytest.mark.parametrize('case', ['bar_y_aggregation', 'line_y_color', 'line_y_aggregation_control', 'bar_y_aggregation_control', 'line_y_color_control', 'bar_y_color_control', 'line_labels_control', 'bar_labels_control'])
-def test_normal_user_chain_s3_chart_unbound_group(engine,monkeypatch,case):
+def test_normal_user_chain_s3_chart_unbound_group(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -454,7 +455,7 @@ def test_normal_user_chain_s3_chart_unbound_group(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_unbound_group_args(case,'experiment');raw=_s3_unbound_group_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -525,7 +526,7 @@ def test_cross_interface_s3_chart_numeric_axis(engine,monkeypatch,route,case):
 
 
 @pytest.mark.parametrize("case", ['numeric_axis_raw', 'numeric_axis_negative_sum', 'numeric_axis_raw_control', 'numeric_axis_sum_control', 'numeric_axis_missing_raw_control', 'numeric_axis_missing_sum_control'])
-def test_normal_user_chain_s3_chart_numeric_axis(engine,monkeypatch,case):
+def test_normal_user_chain_s3_chart_numeric_axis(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -535,7 +536,7 @@ def test_normal_user_chain_s3_chart_numeric_axis(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_numeric_axis_args(case,'experiment');raw=_s3_numeric_axis_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -654,7 +655,7 @@ def test_cross_interface_s3_chart_pie_aggregation(engine,monkeypatch,route,case)
 
 
 @pytest.mark.parametrize('case', ['pie_sum', 'pie_sum_control', 'pie_mean_control', 'pie_frequency_control', 'pie_count_control', 'pie_labels_count_control', 'pie_metric_count_control'])
-def test_normal_user_chain_s3_chart_pie_aggregation(engine,monkeypatch,case):
+def test_normal_user_chain_s3_chart_pie_aggregation(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -664,7 +665,7 @@ def test_normal_user_chain_s3_chart_pie_aggregation(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_pie_aggregation_args(case,'experiment');raw=_s3_pie_aggregation_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -725,14 +726,14 @@ def test_s3_business_tables_cross_interfaces(engine,case,route):
 
 
 @pytest.mark.parametrize('case',['fourth_group','comparison_fields'])
-def test_s3_business_tables_normal_agentloop(engine,case,monkeypatch):
+def test_s3_business_tables_normal_agentloop(detached_engine,case,monkeypatch):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
  from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
- _,cfg=engine;E=_s3_business_evidence(cfg);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_business_parameters(case)
+ _,cfg=detached_engine;E=_s3_business_evidence(cfg);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_business_parameters(case)
  if case=='fourth_group':
   content='分析上传数据，将其命名为experiment；完整交付四个渠道的金额对照，保留渠道与金额的对应关系，并按金额降序保留原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount']};specs=[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':dict(params,topn_output=out)}} for out in ['records','observation']]
  else:
@@ -755,11 +756,11 @@ def test_s3_business_tables_normal_agentloop(engine,case,monkeypatch):
 
 
 @pytest.mark.parametrize("tool,case",[("compare_periods",c) for c in ["regular","missing","nonfinite","unknown","zero","invalid_date","new_group","ratio","ratio_missing"]]+[("top_n",c) for c in ["descending","ascending","columns","oversized","save","operation_only"]])
-def test_s3_business_tables_existing_real_app_boundaries(engine,tool,case,monkeypatch):
+def test_s3_business_tables_existing_real_app_boundaries(detached_engine,tool,case,monkeypatch):
     import data_agent.tools.report as report
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _,cfg=engine;original=report.export_assistant_reply;captured=[];E=_s3_business_evidence(cfg)
+    _,cfg=detached_engine;original=report.export_assistant_reply;captured=[];E=_s3_business_evidence(cfg)
     def export(sid,body,fmt,*args,**kwargs):
         result=original(sid,body,fmt,*args,**kwargs);root=cfg.sessions_resolved/sid;saved=load_session(sid);answer=read_answer(sid,saved["messages"][-1]["answer_ref"]);state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));md=root/'reports'/result['artifact_path'].split('/')[-1]
         with (E/(tool+'_'+case+'.json')).open('x',encoding='utf-8') as f:json.dump({'tool':tool,'case':case,'body':body,'answer':answer,'state':state,'saved':saved,'session_dir':str(root),'md':result,'provider_calls':0},f,ensure_ascii=False,indent=2,default=str)
@@ -767,8 +768,8 @@ def test_s3_business_tables_existing_real_app_boundaries(engine,tool,case,monkey
         assert answer['body']==body and body in md.read_text(encoding='utf-8');captured.append(answer)
         return result
     monkeypatch.setattr(report,'export_assistant_reply',export)
-    if tool=='compare_periods':_test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export(engine,case)
-    else:_test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export(engine,case,monkeypatch)
+    if tool=='compare_periods':_test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export(detached_engine,case)
+    else:_test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export(detached_engine,case,monkeypatch)
     assert len(captured)==1;a=captured[0]
     if case=='operation_only':assert '操作完成' in a['body']
     else:
@@ -810,14 +811,14 @@ def test_s3_html_literal_cross_interfaces(engine,case,route):
 
 
 @pytest.mark.parametrize('case',['fourth_group','comparison_fields'])
-def test_s3_html_literal_normal_agentloop(engine,case,monkeypatch):
+def test_s3_html_literal_normal_agentloop(detached_engine,case,monkeypatch):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
  from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
- _,cfg=engine;E=_s3_html_evidence(cfg);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_html_parameters(case)
+ _,cfg=detached_engine;E=_s3_html_evidence(cfg);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_html_parameters(case)
  if case=='fourth_group':
   content='分析上传数据，将其命名为experiment；完整交付四个渠道的金额对照，保留渠道与金额的对应关系，并按金额降序保留原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount']};specs=[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':dict(params,topn_output=out)}} for out in ['records','observation']]
  else:

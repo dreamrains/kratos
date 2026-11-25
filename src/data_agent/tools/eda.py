@@ -1650,7 +1650,7 @@ def _funnel_result(df,arguments):
             if any(b>a for a,b in zip(observed,observed[1:])):raise ValueError("后一步累积率不能高于前一步。")
         limitations.append("逐列对有效记录等权求均值；步骤比值为累积率列均值之比；人数未知，不代表真实用户转化或加权总体。")
         limitations.append("普通缺失逐列披露有效数；各列有效范围可能不同，不推断缺失的业务含义。")
-        make=lambda frame:[{"step":c,"count":None,"cumulative_rate":round(float(frame[c].mean()),4) if frame[c].notna().any() else None,
+        make=lambda frame:[{"step":c,"count":None,"cumulative_rate":_funnel_round(float(frame[c].mean())) if frame[c].notna().any() else None,
             "effective_n":int(frame[c].notna().sum()),"missing_count":int(frame[c].isna().sum()),"source_rows":len(frame)} for c in cols]
         unit="equal_weight_column_means"
     def finish(frame):
@@ -1742,8 +1742,13 @@ def funnel_method_items(method):
     return rows
 
 
+def _funnel_round(value):
+    from decimal import Decimal, ROUND_HALF_EVEN
+    return float(Decimal(str(value)).quantize(Decimal('0.0001'), rounding=ROUND_HALF_EVEN))
+
+
 def _funnel_ratio(numerator,denominator):
-    return round(numerator/denominator,4) if numerator is not None and denominator is not None and denominator>0 else None
+    return _funnel_round(numerator/denominator) if numerator is not None and denominator is not None and denominator>0 else None
 
 
 def _funnel_aggregate_counts(frame,args):

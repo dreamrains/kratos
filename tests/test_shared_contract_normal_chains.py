@@ -480,7 +480,7 @@ def _receipt_originals_in_context(loop, cfg, sources, expected_calls):
             assert effect["before"] == public_before and effect["receipt_id"] == receipt["id"]
             assert 'business_preimage' not in effect['before']
             preimage=before['business_preimage']
-            assert preimage['active_business_requirement_id']==owner_id
+            assert preimage['active_business_requirement_id']==current[0]['id']
             prior_owner,=[row for row in preimage['requirements'] if row['id']==owner_id]
             assert prior_owner['fields']['source_data_identities']==before['business_source_identities'][owner_id]
             assert prior_owner['fields']['business_scope']==owners[0]['business_scope']

@@ -1,19 +1,23 @@
 """Read visible Markdown text/tables for presentation assertions only."""
 from html.parser import HTMLParser
 from decimal import Decimal, InvalidOperation
-import mistune
 
 class _Visible(HTMLParser):
     def __init__(self):
-        super().__init__(); self.parts=[]; self.tables=[]; self.table=None; self.row=None; self.cell=None
+        super().__init__(); self.parts=[]; self.tables=[]; self.table=None; self.row=None; self.cell=None; self.hidden=0
     def handle_starttag(self,tag,attrs):
+        if tag in {'head','script','style'}:self.hidden+=1;return
+        if self.hidden:return
         if tag=='table':self.table=[];self.tables.append(self.table)
         elif tag=='tr':self.row=[]
         elif tag in {'td','th'}:self.cell=[]
     def handle_data(self,data):
+        if self.hidden:return
         self.parts.append(data)
         if self.cell is not None:self.cell.append(data)
     def handle_endtag(self,tag):
+        if tag in {'head','script','style'}:self.hidden-=1;return
+        if self.hidden:return
         if tag in {'td','th'} and self.cell is not None:
             if self.row is not None:self.row.append(''.join(self.cell))
             self.cell=None
@@ -22,11 +26,14 @@ class _Visible(HTMLParser):
             self.row=None
         elif tag=='table':self.table=None
 
-def _read(markdown):
-    result=_Visible();result.feed(mistune.create_markdown(plugins=['table'])(markdown));return result
+def _read(markdown,*,html=False):
+    # The actual conversion is the observed product, not a numeric oracle.
+    # Parse its visible HTML independently; preserve fixed expected values.
+    from data_agent.tools.report import _markdown_to_html
+    result=_Visible();result.feed(markdown if html else _markdown_to_html(markdown));return result
 
-def visible_text(markdown):return ''.join(_read(markdown).parts)
-def table_rows(markdown):return _read(markdown).tables
+def visible_text(markdown,*,html=False):return ''.join(_read(markdown,html=html).parts)
+def table_rows(markdown,*,html=False):return _read(markdown,html=html).tables
 
 def has_pair(markdown,label,value):
     return any(row==[label,value] for table in table_rows(markdown) for row in table)
@@ -48,10 +55,10 @@ def has_number(markdown,label,value):
     return any(Decimal(m)==Decimal(str(value)) for m in re.findall(pattern,visible_text(markdown)))
 
 
-def has_numeric_literal(markdown, value):
+def has_numeric_literal(markdown, value,*,html=False):
     """Find a visible numeric value without treating opaque IDs as numbers."""
     import re
-    text = ' '.join(_read(markdown).parts)
+    text = ' '.join(_read(markdown,html=html).parts)
     pattern = (r'(?<![A-Za-z0-9_.])'
                r'[+-]?(?:\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)'
                r'(?:[eE][+-]?\d+)?(?![A-Za-z0-9_.])')
@@ -60,12 +67,12 @@ def has_numeric_literal(markdown, value):
                for token in re.findall(pattern, text))
 
 
-def has_record(markdown,expected):
+def has_record(markdown,expected,*,html=False):
     def equal(cell,value):
         if type(value) in {int,float}:return _same_number(cell,value)
         shown='未知' if value is None else 'true' if value is True else 'false' if value is False else str(value)
         return cell==shown
-    for table in table_rows(markdown):
+    for table in table_rows(markdown,html=html):
         if not table or not all(key in table[0] for key in expected):continue
         columns={key:table[0].index(key) for key in expected}
         if any(all(len(row)>col and equal(row[col],expected[key]) for key,col in columns.items()) for row in table[1:]):return True

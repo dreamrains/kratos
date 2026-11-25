@@ -1,3 +1,4 @@
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 """Chart aggregation, grouped values, count modes, and group labels."""
 from tests.support.publication_runtime import native_method_result
 from tests.support.publication_inputs import persist_original_data
@@ -48,7 +49,7 @@ def test_cross_interface_aggregation_s3_chart_aggregation(engine,monkeypatch,rou
 
 
 @pytest.mark.parametrize('case',['bar','line','pie','stacked_bar','count_text','count_numeric','count_empty','count_mixed'])
-def test_normal_aggregation_user_chain_s3_chart_aggregation(engine,monkeypatch,case):
+def test_normal_aggregation_user_chain_s3_chart_aggregation(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -58,7 +59,7 @@ def test_normal_aggregation_user_chain_s3_chart_aggregation(engine,monkeypatch,c
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled static renderer unavailable; actual HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png)
  content='加载上传文件，将其命名为experiment；按明确指定的聚合方式绘图，保留真实零、未知值和原始来源。';p=_chart_aggregation_args(case,'experiment');f=_chart_aggregation_frame(case);raw=f.to_csv(index=False).encode('utf-8')
@@ -182,7 +183,7 @@ def test_stacked_groups_cross_interfaces_s3_stacked_groups(engine,monkeypatch,ro
 
 
 @pytest.mark.parametrize('case',_S3_STACKED_GROUPS_CASES)
-def test_normal_stacked_groups_user_chain_s3_stacked_groups(engine,monkeypatch,case):
+def test_normal_stacked_groups_user_chain_s3_stacked_groups(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -192,7 +193,7 @@ def test_normal_stacked_groups_user_chain_s3_stacked_groups(engine,monkeypatch,c
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；按category绘制amount堆叠柱图，按segment分组求和，完整保留所有分组，包括缺失segment的记录。';p=_stacked_groups_args(case,'experiment');raw=_stacked_groups_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):

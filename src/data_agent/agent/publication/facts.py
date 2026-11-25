@@ -394,6 +394,11 @@ def _artifact_target(session_id, receipt, result, binding, *, producer_products=
             'tool': receipt['tool_name'], 'parameters': deepcopy(args),
             'data_identities': deepcopy(binding['data_identities']), 'receipt_id': receipt['id'], **extra}
 
+def registered_artifact_description(reference):
+    # Preserve the existing producer's untitled-file label for every reader.
+    return reference.get('description') or Path(reference['path'].replace('\\','/')).name
+
+
 def _registered_artifact(session_id, reference):
     root = (get_config().sessions_resolved / session_id).resolve()
     path = reference['path']
@@ -401,7 +406,7 @@ def _registered_artifact(session_id, reference):
     full = root.joinpath(*parts[2:]) if parts[:2] == ('sessions', session_id) else get_config().sessions_resolved.parent / path
     relative = full.resolve().relative_to(root).as_posix()
     return resolve_artifact(session_id=session_id, artifact_id=reference['id'], path=relative,
-        kind=reference.get('type', 'artifact'), description=reference.get('description') or full.name,
+        kind=reference.get('type', 'artifact'), description=registered_artifact_description(reference),
         expected_sha256=reference['sha256'])
 
 

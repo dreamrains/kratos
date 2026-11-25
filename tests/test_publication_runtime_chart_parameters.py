@@ -1,3 +1,4 @@
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 """Chart selectors and handling of explicit parameters."""
 from tests.support.publication_runtime import native_method_result
 from tests.support.publication_inputs import persist_original_data
@@ -67,7 +68,7 @@ def test_partial_selectors_cross_interfaces_s3_chart_selectors(engine,monkeypatc
 
 
 @pytest.mark.parametrize('case', ['line_yonly', 'bar_default', 'box_yonly', 'scatter_xonly', 'scatter_yonly', 'scatter_explicit'])
-def test_normal_partial_selectors_user_chain_s3_chart_selectors(engine,monkeypatch,case):
+def test_normal_partial_selectors_user_chain_s3_chart_selectors(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -77,7 +78,7 @@ def test_normal_partial_selectors_user_chain_s3_chart_selectors(engine,monkeypat
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_partial_selectors_args(case,'experiment');raw=_partial_selectors_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -136,7 +137,7 @@ def test_explicit_chart_parameter_cannot_be_silently_ignored_s3_chart_parameters
 
 
 @pytest.mark.parametrize('case',['box_color','box_color_control','histogram_color_control','pie_color_control','scatter_aggregation_control'])
-def test_normal_rejection_reason_reaches_final_answer_s3_chart_parameters(engine,monkeypatch,case):
+def test_normal_rejection_reason_reaches_final_answer_s3_chart_parameters(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -146,7 +147,7 @@ def test_normal_rejection_reason_reaches_final_answer_s3_chart_parameters(engine
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_chart_parameters_args(case,'experiment');raw=_chart_parameters_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):

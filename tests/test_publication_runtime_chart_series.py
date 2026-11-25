@@ -1,3 +1,4 @@
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 """Chart series identity, temporal axes, and exact timestamp precision."""
 from tests.support.publication_runtime import native_method_result
 from tests.support.publication_inputs import persist_original_data
@@ -72,7 +73,7 @@ def test_series_cross_interfaces_s3_chart_series(engine,monkeypatch,route,case):
 
 
 @pytest.mark.parametrize('case', ['color_raw', 'color_normalize', 'raw_warning', 'single_color', 'line_color', 'count_color', 'unknown_color', 'single_normalize'])
-def test_normal_series_user_chain_s3_chart_series(engine,monkeypatch,case):
+def test_normal_series_user_chain_s3_chart_series(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -82,7 +83,7 @@ def test_normal_series_user_chain_s3_chart_series(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure; actual HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；按显式参数绘图，color_col指定时按segment区分各指标，raw保留原值，normalize显示归一化值及原值。';p=_chart_series_args(case,'experiment');raw=_chart_series_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):
@@ -166,7 +167,7 @@ def test_time_axis_cross_interfaces_s3_line_time(engine,monkeypatch,route,case):
 
 
 @pytest.mark.parametrize('case',_S3_LINE_TIME_CASES)
-def test_normal_time_axis_user_chain_s3_line_time(engine,monkeypatch,case):
+def test_normal_time_axis_user_chain_s3_line_time(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -176,7 +177,7 @@ def test_normal_time_axis_user_chain_s3_line_time(engine,monkeypatch,case):
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；按event_time的完整时间戳顺序绘制amount趋势，仅对相同时间戳的重复记录按明确参数聚合，不改成每日总量。';p=_line_time_args(case,'experiment');raw=_line_time_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):

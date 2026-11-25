@@ -125,7 +125,13 @@ def test_primary_json_return_has_no_recovery_or_secondary_channel(fault):
 
 @pytest.mark.parametrize('text',['D7/D1约为18.2%。','D7/D1约为0.182。'])
 def test_unknown_source_unit_keeps_dimensionless_ratio_and_literal_precision(text):
-    q=scoped(text); result,status=live_evaluate(q,{'p':'accept'})
+    from data_agent.agent.publication.answer_references import compile_literal_references
+    from data_agent.agent.publication.live_review import scoped_request
+    q=request(text); refs=operands(q); start=text.index('约为')+2
+    q['parts'][0].update(compile_literal_references(text,[{'start':start,'end':len(text)-1,
+        'value':{'expression':{'op':'ratio','inputs':[{'ref':refs[7]},{'ref':refs[1]}]}}}],
+        part_reference_catalog(q,q['parts'][0])))
+    q=scoped_request(q); result,status=live_evaluate(q,{'p':'accept'})
     assert status=='reviewed' and result['p']['disposition']=='accept'
     proof=result['p']['host_bindings'][-1]['proof']
     assert proof['operation']=='ratio' and proof['actual_scale_verified'] is False

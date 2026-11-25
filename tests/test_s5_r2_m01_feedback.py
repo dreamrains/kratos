@@ -172,12 +172,19 @@ def test_synthesis_hidden_raw_view_does_not_claim_sources_are_absent(engine):
     from tests.test_s5_typed_terminal import _computed
     loop, _ = engine
     frame = _computed(loop)
-    assert loop.context.workspace_scope.phase == 'synthesis'
+    # The retired synthesis phase grants no rights. Exercise the original
+    # reader under a contraction of the current raw-data view instead.
+    from dataclasses import replace
+    prior=loop.context.workspace_scope
+    loop._AgentLoop__context_operation('bind_dispatch',replace(prior,allowed_datasets=frozenset()))
+    assert loop.context.workspace._publication_dataset_exists('M01-sales')
     assert loop.context.workspace.list_datasets() == {}
     receipts = deepcopy(loop.context.analysis_state.tool_receipts)
     prompt = loop._get_system_prompt()
     assert '<no_data_recovery>' not in prompt
-    assert json.loads(frame.view_json)['product_slots']
+    actual=json.loads(prompt.split('</accepted_answer_contract>\n',1)[1])
+    expected={row['ref'] for row in json.loads(frame.view_json)['product_slots'].values()}
+    assert expected and expected<={row['ref'] for row in actual['product_slots'].values()}
     assert loop.context.workspace.list_datasets() == {}
     assert loop.context.workspace.get('M01-sales') is None
     assert loop.context.analysis_state.tool_receipts == receipts

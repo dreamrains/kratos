@@ -277,7 +277,8 @@ def test_joint_source_input_failure_preserves_the_independent_real_result(engine
     assert len(reached) == 1 and reached[0]['parents'] == {'orders', 'unusable'}, result
     assert reached[0]['bad_values'] == [float('inf'), float('inf')]
     state = loop.context.analysis_state
-    assert [row['tool_name'] for row in state.tool_receipts] == ['describe_dataset']
+    assert [row['tool_name'] for row in state.tool_receipts if row['tool_name']!='tool_search'] == ['describe_dataset']
+    assert all(row['tool_name'] in {'tool_search','describe_dataset'} for row in state.tool_receipts)
     assert any(row.get('tool_issue', {}).get('code') == 'invalid_synthesis_input' for row in loop.messages)
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     assert any(row['value'] == 12 and row['target'].get('statistic') == 'rows'

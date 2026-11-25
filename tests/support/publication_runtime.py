@@ -115,7 +115,10 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
     from data_agent.agent.publication.contracts import ContractError
     from uuid import uuid4
     call=ToolCall(call_id or 'cross_interface_'+uuid4().hex,name,arguments)
-    frame=kernel_request_frame(loop,[name], proposed=[call])
+    try:
+        frame=kernel_request_frame(loop,[name], proposed=[call])
+    except ContractError as error:
+        return '',error.as_tool_error(phase='admission')
     before={r['id'] for r in loop.context.analysis_state.tool_receipts}
     if route=='automatic':
         if before_execute is not None:raise ValueError('Use the explicit direct/registry entry observer for component transactions')

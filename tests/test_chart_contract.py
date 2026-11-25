@@ -607,8 +607,11 @@ def test_chart_presentation_parameters_reject_before_source_access(engine,monkey
     def forbidden(*args,**kwargs): raise AssertionError('Invalid parameters must not read a source or save a chart')
     monkeypatch.setattr(charts.workspace,'get',forbidden)
     monkeypatch.setattr(charts,'_save_chart',forbidden)
-    result=json.loads(registry.get('create_chart').func(chart_type=chart_type,data='unread',**extra))
-    assert result['error_code']==code
+    # The parameter owner's exact fault remains independent of the native
+    # entry's required current dispatch. The real SDK route below stays guarded.
+    error=charts.chart_parameter_error(chart_type,'',[],'','',
+        extra.get('scatter_mode','markers'),extra.get('chart_text'))
+    assert error and error[1]==code
     # The normal SDK may reject schema errors even earlier, with their public path.
     actual=native_method_result(loop,'create_chart',{'chart_type':chart_type,'data':'unread',**extra})
     assert actual.is_error

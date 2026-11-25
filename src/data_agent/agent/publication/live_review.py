@@ -117,6 +117,13 @@ def _decision_fields(part, disposition):
     return required, optional
 
 
+def _readonly_product_member(part, root):
+    position = part.get('presentation_position', {})
+    return (part.get('kind') == 'constraint' and part.get('purpose') == 'product_presentation'
+            and position.get('readonly') and position.get('owner', {}).get('ref') in root.get('support_refs', ())
+            and bool(set(part['requirement_ids']).intersection(root['requirement_ids'])))
+
+
 def scoped_request(request):
     """Freeze actual request membership; no words or labels classify duties."""
     from data_agent.agent.publication.review_sources import mechanical_source_refs
@@ -151,10 +158,7 @@ def scoped_request(request):
             continue
         members = [ref for ref in part.get('support_refs', ()) if ref in by_id
                    and by_id[ref]['kind'] in {'text', 'hypothesis'}]
-        members += [row['part_id'] for row in active['parts']
-            if row.get('purpose')=='product_presentation' and row.get('presentation_position',{}).get('readonly')
-            and row['presentation_position']['owner'].get('ref') in part.get('support_refs',())
-            and set(row['requirement_ids']).intersection(part['requirement_ids'])]
+        members += [row['part_id'] for row in active['parts'] if _readonly_product_member(row, part)]
         active['_request_units'].append({'part_id': part['part_id'], 'members': members,
             'root_sha256': digest(encode(part)),
             'members_sha256': digest(encode([by_id[ref] for ref in members]))})
@@ -655,7 +659,7 @@ def require_obligation_checks(request, part, decision, parts, decisions):
         if check['outcome'] == 'missing' or not support:
             code={'result':'audit_obligation_result','operation':'audit_obligation_operation'}.get(check['kind'],'audit_obligation_missing')
             raise ContractError(code, '原必要义务仍有缺失或没有保留交付支持。')
-        if any(ref in parts and (parts[ref]['kind'] not in {'text', 'hypothesis'}
+        if any(ref in parts and (parts[ref]['kind'] not in {'text', 'hypothesis'} and not _readonly_product_member(parts[ref], part)
                 or decisions[ref]['disposition'] != 'accept') for ref in support):
             raise ContractError('audit_obligation_support', '原义务引用了被拒或未核内容。')
         from data_agent.agent.publication.answer_references import selected_inline_claim_refs

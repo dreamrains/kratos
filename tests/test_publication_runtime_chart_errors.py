@@ -1,3 +1,4 @@
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 """Chart failure evidence, original request bindings, and visible reasons."""
 from data_agent.agent import operation_effects
 
@@ -63,7 +64,7 @@ def test_s3_chart_error_actual_method_and_native_field_admission_agree(engine,ro
 
 
 @pytest.mark.parametrize('case',_S3_CHART_ERROR_CASES+['scatter_independent'])
-def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(engine,monkeypatch,case):
+def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_engine,monkeypatch,case):
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -73,7 +74,7 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(engine,monk
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_chart_error_args(case,'experiment');p.update({'y_col':'b'} if case=='scatter_independent' else {});raw=_chart_error_frame(case).to_csv(index=False).encode()
  class Model(_NativeProductModel):

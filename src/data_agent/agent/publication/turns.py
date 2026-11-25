@@ -1174,9 +1174,14 @@ def _prepare_terminal_draft(loop, response):
             sections.append({'requirement_ids': retained, 'parts': [{'kind': kind, 'ref': ref}]})
     owner = answer_owner(requirements, frame.request_id)
     offered_owner = answer_owner(previous, frame.request_id)
+    # Historical answer materials can carry completed claims without offering
+    # them as current answer context. Match the actual current claim projection.
+    context_refs={row['id'] if isinstance(row,dict) else row[0] for row in view.get('claims',[])}
+    if view.get('model_view_issue'):
+        context_refs.update(row['ref'] for row in view.get('product_slots',{}).values() if row['kind']=='claim')
     offered_context = {'text':offered_owner['source_request'],
                        'claim_refs':[ref for ref in offered_owner.get('context_claim_ids',offered_owner['claim_ids'])
-                                     if ref in frame.visible_refs()['claim']]}
+                                     if ref in context_refs]}
     actual_context = {'text': _owned_request_context.answer_request_text(view, loop._provider_messages() or []), 'claim_refs': view['answer_request']['claim_refs']}
     if actual_context != offered_context:
         raise ContractError('request_context_view', '实际投递的原请求回答范围与宿主冻结绑定不一致。')
