@@ -457,20 +457,46 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                     gaps.append('来源在部分对齐日期没有有效观测；对应值未知，不补零。')
                 if gaps:claim['target']['completion_gap']={'status':'evidence_insufficient','reason':' '.join(gaps)}
     if receipt["tool_name"]=="analyze_time_series":
+        from data_agent.tools.eda import time_series_method_items
+        method=dict(deepcopy(result['parameters']),date_range=deepcopy(result['date_range']),**deepcopy(result['observation']))
+        time_series_method_items(method)
         for claim in facts:
+            claim['target']['time_series_method']=deepcopy(method)
             key=claim["basis_refs"][0]["result_path"][0];claim["target"].update(metric=result["parameters"]["value_col"],deliverable=True)
+            claim['target']['output_scope']={'fields':([method['date_col'],method['value_col']]
+                if key in {'observation','date_range','window_comparisons','change_points'} else [method['value_col']]),
+                'granularity':'metadata' if key=='observation' else 'aggregate','row_scope':None}
             gaps=list(result["completion_gaps"]) if key!="observation" else []
             if key=="trend" and result["trend"]["inference_limitation"]:gaps.append(result["trend"]["inference_limitation"])
             if key in {"window_comparisons","change_points"} and (result["data_points"]<10 or any(r["change_pct"] is None for r in result["window_comparisons"])):gaps.append("滑窗未计算或存在零前均值；部分百分比/阈值判定未知，绝对差保留。")
             if key in {"autocorrelation","seasonality"} and result["seasonality"]["autocorrelation"] is None:gaps.append("有效点不足或序列退化，自相关候选未知；未验证季节性。")
             if gaps:claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(gaps)}
     if receipt["tool_name"]=="attribution_analysis":
+        from data_agent.tools.factor_analysis import attribution_method_items
+        method=dict(deepcopy(result['parameters']),method=result['method'],status=result['status'],reason_code=result['reason_code'],claim_ceiling=result['claim_ceiling'],
+            effective_n=result['effective_n'],source_rows=result['observation']['source_rows'],excluded_rows=result['observation']['excluded_rows'],
+            excluded_features=deepcopy(result['excluded_features']),unstable_features=deepcopy(result['unstable_features']),
+            filter_fields=[column for column,audit in result['observation']['columns'].items() if audit['used_for_filter']])
+        attribution_method_items(method)
         for claim in facts:
+            claim['target']['attribution_method']=deepcopy(method)
             key=claim["basis_refs"][0]["result_path"][0]
+            public_fields=[method['target']];grain='aggregate'
+            if key=='observation':public_fields=[method['target'],*method['features']];grain='metadata'
+            elif key in {'unit_observation','time_observation'}:
+                column=method['analysis_unit' if key=='unit_observation' else 'time_col']
+                public_fields=[column] if column else [];grain='metadata'
+            elif key in {'estimates','bivariate_associations'}:public_fields+=[row['feature'] for row in result[key]]
+            elif key=='vif':public_fields+=list(result[key])
+            elif key in {'excluded_features','unstable_features'}:
+                public_fields=list(result[key]);grain='metadata'
+                if key=='excluded_features' and 'mathematical_identity_with_target' in result[key].values():
+                    public_fields=[method['target'],*method['features']]
+            claim['target']['output_scope']={'fields':list(dict.fromkeys(public_fields)),'granularity':grain,'row_scope':None}
             claim["target"].update(metric=result["parameters"]["target"],deliverable=True)
             claim["label"]="因素调整关联（非因果）："+key
             if key in {"estimates","bivariate_associations","vif"} and result["completion_gaps"]:
-                claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(result["completion_gaps"])}
+                claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"原因素方法有排除、未估计或未知推断；已核结果保留，具体数量及原因按本轮获准方法详情交付。"}
     if receipt["tool_name"]=="contribute_decomposition":
         counts=[value for period in ('period_a','period_b') for key,value in result[period].items()
             if key in {'rows','day_count','weekday_count','weekend_count'}]+list(result['observation'].values())

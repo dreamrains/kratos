@@ -383,10 +383,14 @@ def product_detail_paths(output_scope, claims, effects):
     row_checks = {}  # one qualification call; no saved scope index or grants
     for product in claims:
         target=product.get('target',{});tool=target.get('tool')
-        from data_agent.tools.eda import top_n_method_items,segmentation_method_items,cohort_method_items
+        from data_agent.tools.eda import top_n_method_items,segmentation_method_items,cohort_method_items,time_series_method_items
         if tool=='top_n':key,items='ranking_method',top_n_method_items
         elif tool=='segmentation_analysis':key,items='segmentation_method',segmentation_method_items
         elif tool=='cohort_analysis':key,items='cohort_method',cohort_method_items
+        elif tool=='analyze_time_series':key,items='time_series_method',time_series_method_items
+        elif tool=='attribution_analysis':
+            from data_agent.tools.factor_analysis import attribution_method_items
+            key,items='attribution_method',attribution_method_items
         else:continue
         method=target[key]
         allowed=[];identities=product['basis_refs'][0]['data_identities']
@@ -999,7 +1003,7 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                         if within is not True:excluded.add(ref);break
                         continue
                     if (output is not None and output['row_scope'] is None
-                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting','contribute_decomposition','top_n','segmentation_analysis','cohort_analysis'} or row['kind']=='chart')):
+                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting','contribute_decomposition','top_n','segmentation_analysis','cohort_analysis','analyze_time_series','attribution_analysis'} or row['kind']=='chart')):
                         # A verified complete source is an upper bound on the
                         # plotted rows/aggregates. Do not invent a parameter
                         # window or pick a date column when none was selected.

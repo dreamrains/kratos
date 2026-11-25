@@ -828,6 +828,9 @@ def reference_context_text(claim, members):
     if target.get('tool')=='segmentation_analysis' and target.get('segmentation_method') is not None and any(
             row['kind']=='quantity' and row['path']==[] for row in members):
         return _segmentation_caption(target['segmentation_method'])
+    if any(row['kind']=='quantity' and row['path']==[] for row in members):
+        if target.get('tool')=='analyze_time_series':return _time_series_caption(target['time_series_method'])
+        if target.get('tool')=='attribution_analysis':return _attribution_caption(target['attribution_method'])
     if (target.get('tool')!='forecast' or basis[0].get('result_path')!=['forecast']
             or not target.get('forecast_method')):return ''
     indices=sorted({row['path'][0] for row in members if row['kind']=='quantity'
@@ -869,6 +872,18 @@ def _cohort_caption(method):
     from data_agent.tools.eda import cohort_method_items
     return _method_table(['target','cohort_method'],cohort_method_items(method),
         '实际方法：首次观测月分cohort，逐月去重用户；未到达月份未知，不补零。原观测日期不证明采集完整或授权窗口。')
+
+
+def _time_series_caption(method):
+    from data_agent.tools.eda import time_series_method_items
+    return _method_table(['target','time_series_method'],time_series_method_items(method),
+        '实际方法：有限数值与有效日期筛样后按日期排序，保留重复日期。趋势斜率及自相关滞后以排序观测为单位，不是每个自然日；不授预测或因果验证。')
+
+
+def _attribution_caption(method):
+    from data_agent.tools.factor_analysis import attribution_method_items
+    return _method_table(['target','attribution_method'],attribution_method_items(method),
+        '实际方法：原按行标准化OLS＋HC3、Holm多重校正与VIF；仅为调整关联，不识别因果。声明单位／时间列不表示已聚类或校正时间相关。')
 
 
 def _ranking_caption(method):
@@ -915,6 +930,10 @@ def _scope_caption(claim, context, *, include_time=True):
         return _segmentation_caption(claim['target']['segmentation_method'])
     if claim.get('target',{}).get('tool')=='cohort_analysis':
         return _cohort_caption(claim['target']['cohort_method'])
+    if claim.get('target',{}).get('tool')=='analyze_time_series':
+        return _time_series_caption(claim['target']['time_series_method'])
+    if claim.get('target',{}).get('tool')=='attribution_analysis':
+        return _attribution_caption(claim['target']['attribution_method'])
     if claim.get('target',{}).get('tool')=='run_python':
         return _python_input_details(claim)
     if claim.get('target',{}).get('tool')=='contribute_decomposition':
@@ -1414,7 +1433,7 @@ class Renderer:
             for path in self._rendered_details.get(source['id'],()):
                 mapped=None
                 if (path[:2]==['target','curve_observation'] or
-                        path[:2] in (['target','segmentation_method'],['target','cohort_method'])
+                        path[:2] in (['target','segmentation_method'],['target','cohort_method'],['target','time_series_method'],['target','attribution_method'])
                             and claim.get('target',{}).get(path[1])==source.get('target',{}).get(path[1])
                             and claim['target']['parameters']==source['target']['parameters'] or
                         path[:2]==['target','ranking_method']

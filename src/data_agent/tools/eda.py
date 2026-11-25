@@ -758,6 +758,37 @@ def segmentation_method_items(method):
     return rows
 
 
+def time_series_method_items(method):
+    """Original sorted-record axis and finite-observation method members."""
+    from data_agent.agent.publication.contracts import fields
+    counts=('source_rows','effective_rows','excluded_rows','missing_date','invalid_date','missing_value',
+        'nonfinite_value','duplicate_date_rows','unique_dates')
+    fields(method,{'date_col','value_col','date_range','equal_intervals',*counts})
+    if any(not isinstance(method[key],str) or not method[key] for key in ('date_col','value_col')):
+        raise ValueError('Invalid actual time-series columns')
+    if (any(type(method[key]) is not int or method[key]<0 for key in counts)
+            or method['source_rows']!=method['effective_rows']+method['excluded_rows']
+            or any(method[key]>method['source_rows'] for key in counts[3:])
+            or method['unique_dates']+method['duplicate_date_rows']!=method['effective_rows']
+            or method['equal_intervals'] is not None and type(method['equal_intervals']) is not bool):
+        raise ValueError('Invalid actual time-series observation counts')
+    observed=method['date_range'];fields(observed,{'start','end'})
+    if method['effective_rows']==0:
+        if any(value is not None for value in observed.values()):raise ValueError('Empty time series has no observed date range')
+    else:
+        from datetime import datetime
+        if any(not isinstance(value,str) for value in observed.values()):raise ValueError('Invalid actual observation time')
+        if datetime.fromisoformat(observed['start'])>datetime.fromisoformat(observed['end']):raise ValueError('Inverted actual observation time')
+    date=method['date_col'];value=method['value_col'];both=[date,value]
+    rows=[(['date_col'],'实际日期字段',date,[date]),(['value_col'],'实际数值字段',value,[value]),
+        (['date_range'],'有效排序观测覆盖（非执行许可窗）',observed,both),
+        (['equal_intervals'],'有效相邻观测间隔相同',method['equal_intervals'],both)]
+    titles=('来源记录数','有限有效观测数','联合排除记录数','缺失日期数','无效日期数','缺失数值数','非有限数值数','重复日期记录数','唯一日期数')
+    roles=([],both,both,[date],[date],[value],[value],both,both)
+    rows.extend(([key],title,method[key],columns) for key,title,columns in zip(counts,titles,roles))
+    return rows
+
+
 def _recommend_statistical_test(n_a: int, n_b: int, metric_cols: list, result: dict) -> dict | None:
     """Recommend a statistical test based on the comparison context."""
     if n_a < 2 or n_b < 2 or not metric_cols:

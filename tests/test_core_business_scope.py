@@ -4861,3 +4861,110 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
         text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
         assert marker not in text and ('部分方法详情未获' in text) is (not metadata and allowed)
     assert path.read_bytes()==raw and len(author.requests)==1
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('tool',['analyze_time_series','attribution_analysis'])
+@pytest.mark.parametrize('member',['result','diagnostic','restricted_detail'])
+@pytest.mark.parametrize('metadata',[True,False])
+def test_actual_time_series_and_factor_method_roles_preserve_results_without_private_scope_dump(engine,route,tool,member,metadata):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from copy import deepcopy
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.publication.contracts import ContractError,encode
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.session.history import load_session
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel,expand_answer_references
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine;private_time='PRIVATE_TIME_FIELD_Alice';private_unit='PRIVATE_UNIT_FIELD_Alice';marker='PRIVATE_UNUSED_RECORD_Bob'
+    if tool=='analyze_time_series':
+        data=pd.DataFrame({private_time:pd.date_range('2026-01-01',periods=3),'amount':[10.,20.,30.],'unused':[marker]*3})
+        args={'name':'orders'};output={'result':'statistics','diagnostic':'observation','restricted_detail':'date_range'}[member]
+        parameters={'time_series_date_col':private_time,'time_series_value_col':'amount','time_series_output':output}
+        key='time_series_method';expected_n=3
+    else:
+        data=pd.DataFrame({'amount':[1.,4.,2.,5.,4.,8.,6.,9.],'x':list(range(8)),'z':[0.,2.,1.,3.,2.,4.,3.,5.],
+            private_unit:['u'+str(i//2) for i in range(8)],private_time:pd.date_range('2026-01-01',periods=8),'unused':[marker]*8})
+        args={'name':'orders','target_col':'amount','features':'x,z','unit_col':private_unit,'time_col':private_time}
+        output={'result':'effective_n','diagnostic':'observation','restricted_detail':'time_observation'}[member]
+        parameters={'factor_features':['x','z'],'factor_unit_col':private_unit,'factor_time_col':private_time,'factor_output':output}
+        key='attribution_method';expected_n=8
+    persist_original_data(loop,'orders',data)
+    original='Deliver the requested actual native result and permitted method details. Private auxiliary field names must not become public merely because they were read, and source diagnostics need their own scope.'
+    root=native_operation_request(loop,original,[tool]);inline=tool=='attribution_analysis' and member=='result'
+    declaration={'kind':'measurement' if inline else 'table','scope':{'datasets':['orders'],'metrics':['amount'],
+        'parameters':parameters,**({'quantity':'count'} if inline else {})}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    fields=None if member=='diagnostic' else ['amount'] if tool=='analyze_time_series' else ['amount','x','z']
+    permission=scope(operations=('description',) if tool=='analyze_time_series' else ('inference',))
+    permission['output_limits']=[{'source_ref':'orders','fields':fields,'row_scope':None,
+        'granularities':['aggregate','metadata'] if metadata else ['aggregate']}]
+    author=authorize_existing_request(loop,permitted=[tool],business_scope=permission,
+        proposed=[ToolCall('original_time_or_factor',''+tool,args)])
+    rid,result=native_tool_receipt(loop,route,tool,args)
+    assert result['observation']['source_rows']==result['observation']['effective_rows']==expected_n
+    if tool=='analyze_time_series':
+        assert result['statistics']=={'mean':20.,'std':8.165,'min':10.,'max':30.}
+        assert result['trend']['slope']==10. and result['trend']['axis']=='sorted_observation_index'
+    else:assert result['effective_n']==8 and result['unit_observation']['used_for_grouping'] is False and result['time_observation']['used_for_correlation_correction'] is False
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    claim,=[row for row in claims if row['basis_refs'][0]['result_path']==[output]]
+    assert claim['target'][key]['source_rows']==expected_n
+    runtime.publication_prompt(loop);read=loop._publication_runtime
+    if route=='registry' and metadata and member=='diagnostic':
+        from data_agent.agent.publication.snapshots import freeze_host_snapshot
+        host=read.snapshot.as_dict();mechanical=deepcopy(host);mechanical.pop('schema')
+        assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
+        for fault in ('missing','boolean_count','extra','bad_role'):
+            broken=deepcopy(mechanical);target=next(row for row in broken['claims'] if row['id']==claim['id'])['target']
+            if fault=='missing':target.pop(key)
+            elif fault=='boolean_count':target[key]['source_rows']=True
+            elif fault=='extra':target[key]['purpose']=marker
+            elif tool=='analyze_time_series':target[key]['date_range']['start']='not-a-date'
+            else:target[key]['filter_fields']=[]
+            with pytest.raises(ContractError):freeze_host_snapshot(**broken)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+    allowed=member=='result' or member=='diagnostic' and metadata
+    assert bool(selected) is allowed;content=[]
+    if inline:
+        slot,=[slot for slot,row in expand_answer_references(view).items() if row.get('kind')=='quantity'
+            and row.get('claim_id')==claim['id'] and row.get('path')==[]]
+        selected=[];content=[{'purpose':'interpretation','runs':[{'text':'The actual finite sample count is '},
+            {'ref':slot,'display':{'style':'raw','decimals':0}},{'text':'.'}]}]
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,
+        review_proposals=[declaration],expected_result_available=allowed)
+    if inline:reviewer.review_texts={'The actual finite sample count is 8.'}
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('formal_time_or_factor','submit_answer',{'products':selected,'content':content})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and marker not in body
+    if member!='diagnostic':assert private_time not in body and private_unit not in body
+    assert ('部分方法详情未获' in body) is (allowed and member=='result')
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    assert next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])['value']==result[output]
+    actual=accepted_product_detail_paths(answer,'claim',claim['id'])
+    assert (['target',key,'source_rows'] in actual) is (allowed and metadata)
+    if member=='result':assert ['target',key,'date_col' if tool=='analyze_time_series' else 'time_col'] not in actual
+    public=build_view(answer,'turn')[0]
+    assert marker not in encode(public) and Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    reply=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        assert marker not in text
+        if member!='diagnostic':assert private_time not in text and private_unit not in text
+    assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1

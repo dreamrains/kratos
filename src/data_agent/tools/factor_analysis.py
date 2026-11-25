@@ -25,6 +25,48 @@ def _attribution_result(frame, arguments, identity):
     return _factor_result(frame, arguments["name"], arguments["target_col"], features, arguments.get("unit_col", ""), arguments.get("time_col", ""), identity)
 
 
+def attribution_method_items(method):
+    """Finite original association settings, not an arbitrary parameter dump."""
+    from data_agent.agent.publication.contracts import fields
+    fields(method,{'target','features','analysis_unit','time_col','filter_fields','method','status','reason_code',
+        'effective_n','source_rows','excluded_rows','claim_ceiling','excluded_features','unstable_features'})
+    if (not isinstance(method['target'],str) or not method['target']
+            or any(not isinstance(method[key],str) for key in ('analysis_unit','time_col'))):
+        raise ValueError('Invalid actual association field identity')
+    for key in ('features','filter_fields'):
+        value=method[key]
+        if not isinstance(value,list) or any(not isinstance(c,str) or not c for c in value) or len(set(value))!=len(value):
+            raise ValueError('Invalid actual association field roles')
+    if (method['target'] not in method['filter_fields']
+            or not set(method['filter_fields'])<=set([method['target'],*method['features']])):
+        raise ValueError('Unknown association filtering field')
+    if (method['method']!='adjusted_factor_relationships' or method['status'] not in {'supported','limited'}
+            or method['reason_code'] not in {'insufficient_identifiable_data','constant_target','multicollinearity_prevents_attribution',
+                'adjusted_associations_found','no_adjusted_association'}
+            or method['claim_ceiling']!='associational'
+            or any(type(method[key]) is not int or method[key]<0 for key in ('effective_n','source_rows','excluded_rows'))
+            or method['source_rows']!=method['effective_n']+method['excluded_rows']):
+        raise ValueError('Invalid original association method or sample counts')
+    excluded=method['excluded_features'];unstable=method['unstable_features']
+    if (not isinstance(excluded,dict) or not set(excluded)<=set(method['features'])
+            or any(reason not in {'constant_or_non_numeric','mathematical_identity_with_target','constant_after_complete_case_filter'} for reason in excluded.values())
+            or not isinstance(unstable,list) or any(not isinstance(c,str) for c in unstable)
+            or not set(unstable)<=set(method['features']) or len(set(unstable))!=len(unstable)):
+        raise ValueError('Invalid original association feature diagnostics')
+    rows=[(['target'],'实际目标字段',method['target'],[method['target']])]
+    rows.extend((['features',i],'请求特征（未估计项另保原缺口）',column,[column]) for i,column in enumerate(method['features']))
+    for key,title in (('analysis_unit','声明单位字段（未按单位聚类）'),('time_col','声明时间字段（未校正时间相关）')):
+        if method[key]:rows.append(([key],title,method[key],[method[key]]))
+    rows.extend(([key],title,method[key],[]) for key,title in
+        (('method','实际方法标识'),('status','实际方法状态'),('reason_code','原方法状态原因'),('claim_ceiling','原关联强度上限'),('source_rows','来源记录数')))
+    rows.extend(([key],title,method[key],method['filter_fields']) for key,title in
+        (('effective_n','实际完整有限观测数'),('excluded_rows','联合排除记录数')))
+    rows.extend((['excluded_features',column],'原未估计特征原因：'+column,reason,
+        [method['target'],*method['features']] if reason=='mathematical_identity_with_target' else [column]) for column,reason in excluded.items())
+    rows.extend((['unstable_features',i],'原不稳定特征（VIF过高或未知）',column,[column]) for i,column in enumerate(unstable))
+    return rows
+
+
 def _factor_result(frame, name, target, features, unit_col, time_col, identity):
     if not target or target not in frame.columns:
         raise ValueError("目标列不存在。")
