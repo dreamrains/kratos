@@ -2375,6 +2375,7 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
         for key in path:value=value[key]
     assert answer['review_context']['current_disclosure']==loop._publication_runtime.review_context['current_disclosure']
     public,_=build_view(answer,'turn');assert (marker in encode(public))==(case=='accept_default')
+    assert public['method_detail_status']==('partial' if case=='field_limited' else 'complete')
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
     assert (marker in encode(public_messages(saved['messages'],loop.session_id)))==(case=='accept_default')
@@ -3133,6 +3134,17 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
     claims,artifacts,_,_,effects,catalogue,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
     authorized=receipt_output_scope(loop.context,receipt)
     row_checks={}
+    if case=='maturity':
+        from data_agent.session.workspace import Workspace
+        from data_agent.agent.publication.presentation_scope import product_detail_paths
+        fingerprint=Workspace._frame_fingerprint;scans=[]
+        def observed_fingerprint(frame):
+            scans.append(frame.shape)
+            return fingerprint(frame)
+        with monkeypatch.context() as scan_probe:
+            scan_probe.setattr(Workspace,'_frame_fingerprint',staticmethod(observed_fingerprint))
+            product_detail_paths(authorized,claims,effects)
+        assert 0<len(scans)<=6,scans  # one source, many point/diagnostic paths
     excluded=disclosure_exclusions(*authorized,catalogue,claims,artifacts,effects,row_checks=row_checks)
     allowed=case in {'maturity','zero','invalid','relative_old'}
     if case=='empty_unknown':
@@ -5530,6 +5542,17 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(e
     claims,_=read_products(loop.context.analysis_state,receipt)
     middle,=[row for row in claims if row['basis_refs'][0]['result_path']==['points',2,'y']]
     last,=[row for row in claims if row['basis_refs'][0]['result_path']==['points',4,'y']]
+    if operation=='rename' and not gap:
+        from data_agent.session.workspace import Workspace
+        from data_agent.agent.publication.presentation_scope import product_detail_paths
+        fingerprint=Workspace._frame_fingerprint;scans=[]
+        def observed_fingerprint(frame):
+            scans.append(frame.shape)
+            return fingerprint(frame)
+        with monkeypatch.context() as scan_probe:
+            scan_probe.setattr(Workspace,'_frame_fingerprint',staticmethod(observed_fingerprint))
+            product_detail_paths(receipt_output_scope(loop.context,receipt),claims,[])
+        assert 0<len(scans)<=12,scans  # child plus exact parent, not per point/field
     if operation in {'resample','rename'}:
         from plotly.graph_objects import Figure
         def unavailable(self,**kwargs):raise RuntimeError('Fixed image renderer unavailable; preserve original interactive arrays.')

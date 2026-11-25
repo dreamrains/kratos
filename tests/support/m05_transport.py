@@ -188,6 +188,8 @@ class M05Transport:
             decisions = {}
             for slot, part in parts.items():
                 keep = supported and part.get('text') in known
+                if self.fault in {'presentation_header','presentation_body','presentation_move'}:
+                    keep = supported and part.get('text') in known | {'Verified metric','Verified method','Verified limitation'}
                 if part['kind'] == 'style':
                     keep = (supported and part['style']['style'] == audience
                         and bool(part['style']['source_requirement_ids'])
@@ -225,7 +227,14 @@ class M05Transport:
             if not context.get('reusable_answers'):
                 self.displayed_values = {c['value'] for c in context.get('claims', [])
                     if c['id'] in displayed and type(c['value']) in (int, float)}
-            if repair is not None and self.fault in {'retained_optional','unsupported_open'}:
+            if repair is not None and self.fault in {'presentation_header','presentation_body','presentation_move'}:
+                if callback:=getattr(self,'before_repair',None):callback()
+                body=self.fault=='presentation_body'
+                replacement=deepcopy(FIRST_CONTENT[0]) if body else dict(self.original_presentation[0],text='Verified metric')
+                if self.fault=='presentation_move':replacement['slot']=self.original_presentation[1]['slot']
+                calls=[('presentation_repair','submit_answer',{'repair_of':repair,'replacements':[{
+                    'part_id':'content:0' if body else 'presentation:0','content':replacement}]})]
+            elif repair is not None and self.fault in {'retained_optional','unsupported_open'}:
                 self.rewrite_repairs += 1
                 if self.fault=='unsupported_open':
                     replacement={'purpose':'interpretation','text':'开放结论仍未核实，当前只保留可核事实。'}
@@ -322,6 +331,17 @@ class M05Transport:
                 if self.fault == 'unsupported_open':
                     content = [{'purpose':'interpretation','text':'amount总额为1200，建议立即上线。'}]
                 calls = [('terminal','submit_answer',{'content':content,'products':[slot for slot,p in context.get('product_slots',{}).items() if p.get('target',{}).get('statistic') in {'rows','sum'}]})]
+                if self.fault in {'presentation_header','presentation_body','presentation_move'}:
+                    from copy import deepcopy
+                    row_ref=next(row['ref'] for row in context['product_slots'].values()
+                        if row.get('target',{}).get('statistic')=='rows')
+                    self.original_presentation=[{'slot':next(row['slot'] for row in context['presentation_slots']
+                        if row['owner'].get('ref')==row_ref and row['role']==role),'text':text}
+                        for role,text in [('column_label','Verified metric'),('caption','Verified method'),('limitation','Verified limitation')]]
+                    calls[0][2]['content']=deepcopy(content)
+                    calls[0][2]['presentation']=deepcopy(self.original_presentation)
+                    if self.fault=='presentation_body':calls[0][2]['content'][0]['text']='Unbound 999999'
+                    else:calls[0][2]['presentation'][0]['text']='Metric 999999'
         # A wiring replay must obey the actual SDK request, including its schema.
         # It cannot grant tools that were merely named in a product catalogue.
         from jsonschema import Draft7Validator

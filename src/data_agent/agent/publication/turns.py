@@ -251,6 +251,7 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
     token = digest(encode({'frame': frozen, 'arguments': raw}))
     loop._terminal_repair = {'token': token, 'parts': parts, 'arguments': deepcopy(raw),
         'channel': channel, 'frame': frozen, 'prepared': prepared, 'runtime': loop._publication_runtime,
+        'presentation_positions': deepcopy(__import__('json').loads(frame.view_json).get('presentation_slots', [])),
         'raw_arguments': original if isinstance(original, str) else encode(raw),
         'issues': deepcopy(issues)}
     if loop._terminal_rewrite_staged:
@@ -830,7 +831,7 @@ def terminal_state_transaction(loop):
             # rewrite is not. Pin the normal view of this restored state,
             # rather than the pre-authorization or staged request view.
             from .runtime import publication_prompt
-            publication_prompt(loop)
+            publication_prompt(loop, rebind_repair=False)
             checkpoint = RequestFrame.capture(loop)
             pending = loop._terminal_repair
             pending['frame'] = {key: getattr(checkpoint, key) for key in pending['frame']}
@@ -840,6 +841,34 @@ def terminal_state_transaction(loop):
     finally:
         loop._terminal_origin_state = None
         loop._terminal_rewrite_staged = False
+
+
+def repair_presentation_positions(loop, positions):
+    """Keep this draft's positions through its sole feedback history append."""
+    pending = getattr(loop, '_terminal_repair', None)
+    if pending is None:
+        return positions
+    checkpoint = RequestFrame.capture(loop)
+    changed = [key for key, value in pending['frame'].items() if getattr(checkpoint, key) != value]
+    if changed:
+        raise ContractError('stale_terminal_repair', '修复期间原来源、范围、产品或合同身份发生变化。', path=changed)
+    from data_agent.session.public_messages import _expanded_public_history
+    history = load_canonical_history(loop.session_id)
+    previous = pending['runtime'].history
+    if history.messages != previous.messages:
+        current = _expanded_public_history(history.messages, loop.session_id, strict=True)
+        feedback = current[-1] if current else {}
+        if ((history.messages[:-1] != previous.messages
+                and current[:-1] != _expanded_public_history(previous.messages, loop.session_id, strict=True))
+                or feedback.get('role') != 'system' or feedback.get('context_kind') != 'terminal_feedback'
+                or feedback.get('feedback_request_id') != pending['frame']['request_id']
+                or feedback.get('feedback_turn_id') != pending['frame']['turn_id']
+                or strict_loads(feedback['content']).get('repair', {}).get('repair_of') != pending['token']):
+            raise ContractError('stale_terminal_repair', '修复期间规范历史发生原反馈之外的变化。')
+    def identity(row):
+        return encode({key: value for key, value in row.items() if key != 'slot'})
+    originals = {identity(row): row['slot'] for row in pending.get('presentation_positions', ())}
+    return [{**row, 'slot': originals.get(identity(row), row['slot'])} for row in positions]
 
 
 def _terminal_submission(loop, response):

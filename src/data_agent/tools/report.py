@@ -562,7 +562,9 @@ def _publication_appendix(answer):
             for row in catalog.values() if row['kind']=='execution_text'}
     input_text=('\n\n### 执行参数原文出处\n\n'+'\n'.join('- '+rid+' / '+method+' / '+sha for rid,method,sha in sorted(inputs))
         +'\n\n仅证明原调用参数文字，不证明算法正确、逐分支执行或实际结果。') if inputs else ''
-    return "### 接受答案来源\n\n" + answer["answer_id"] + "\n\n" + sources + version_text + input_text + "\n\n### 原需求交付\n\n" + outcomes
+    status_text={'complete':'当前正式结果的必要方法详情已公开。','partial':'当前正式结果的必要方法详情部分未公开。',
+        'unknown':'现有正式记录不足以核定必要方法详情的覆盖。','not_applicable':'本答复无适用的方法详情。'}[view['method_detail_status']]
+    return "### 接受答案来源\n\n" + answer["answer_id"] + "\n\n" + sources + version_text + input_text + '\n\n方法详情：'+status_text + "\n\n### 原需求交付\n\n" + outcomes
 
 
 def _export_public_messages(session_id, title, format, messages, include_charts=True, chart_paths=None, *,

@@ -29,12 +29,12 @@ def _model_target(target):
     return value
 
 
-def publication_prompt(loop, *, base_prompt=""):
+def publication_prompt(loop, *, base_prompt="", rebind_repair=True):
     snapshot, baselines = _owned_snapshots.snapshot_for_turn(loop, with_baselines=True, offer_rewrites=True)
-    return _publication_prompt(loop, snapshot, baselines, base_prompt)
+    return _publication_prompt(loop, snapshot, baselines, base_prompt, rebind_repair=rebind_repair)
 
 
-def _publication_prompt(loop, snapshot, baselines, base_prompt):
+def _publication_prompt(loop, snapshot, baselines, base_prompt, *, rebind_repair=True):
     instruction = """<accepted_answer_contract>
 登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。
 完成计算后调用submit_answer提交终稿，解释、限制及建议放入content的原purpose/text项；下一步分析与条件性业务行动均用conditional_action，保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行；直接散文不会进入审核、保存或正式答案。改写在同一次submit_answer中提交source_answer、scope、audience及content；使用本次answer_materials中的准确正文。确有多解时用source_answers列全部候选并提交空content，沿原卡选择。
@@ -338,6 +338,9 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         'terminal_references': {slot: {'ref': ref, 'operand': reference_catalog[ref]}
                                 for slot, ref in operand_slots.items()
                                 if slot in offered_references}}
+    if rebind_repair:
+        from .turns import repair_presentation_positions
+        context['presentation_slots'] = repair_presentation_positions(loop, context['presentation_slots'])
     return instruction+encode(context)
 
 

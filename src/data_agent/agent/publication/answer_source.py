@@ -101,6 +101,87 @@ def selected_rewrite_is_current(loop, record, selected):
 
 
 
+def _required_method_paths(product, kind, members):
+    """Finite producer method members for this published value, not its proof."""
+    from .presentation_scope import product_detail_paths
+    target=product.get('target',{})
+    tool=target.get('tool',product.get('action'))
+    effect=kind=='effect'
+    prefix=['details' if effect else 'target']
+    if kind=='artifact':return None
+    if tool=='run_python':return None  # execution output is no professional method proof
+    if effect and tool in {'start_analysis','continue_analysis','record_analysis_spec',
+            'record_data_requirement','record_evidence_record','withdraw_current_analysis',
+            'replace_current_analysis_source','export_conversation','export_data'}:return []
+    paths=product_detail_paths(None,[] if effect else [product],[product] if effect else []).get(product['id'])
+    if paths is None:return None  # legacy/unsupported method evidence is unknown
+    paths=[path for path in paths if path!=['label'] and path[1:2]!=['input_views']]
+    methods=product.get('details',{}) if effect else target
+    if tool=='curve_fitting' and methods.get('curve_observation'):
+        from data_agent.tools.curve_fitting import curve_method_items,curve_point_method_items
+        method=methods['curve_observation'];point=target.get('curve_point')
+        if point is not None or members:
+            paths=[['target','curve_observation',*row[0]] for row in curve_method_items(method) if row[6]]
+            selected=members or [{'kind':'quantity','path':[]}]
+            for member in selected:
+                path=member['path'];actual=point
+                if actual is None:
+                    if len(path)!=2 or type(path[0]) is not int:return None
+                    actual=product['value'][path[0]]
+                base=['target','curve_point'] if point is not None else ['value',path[0]]
+                paths.extend([*base,*row[0]] for row in curve_point_method_items(actual,target['parameters'],member['kind']))
+    elif tool=='synthesize_time_series' and methods.get('synthesis_method'):
+        from data_agent.tools.multifile import synthesis_method_items,synthesis_contribution_items
+        base=[*prefix,'synthesis_method'];items=synthesis_method_items(methods['synthesis_method'])
+        if members:
+            paths=[[*base,*row[0]] for row in items if row[5] is None]
+            for member in members:
+                path=member['path']
+                if len(path)!=2 or member['kind']!='quantity':return None
+                detail=target.get('synthesis_contributions',())[path[0]][path[1]]
+                paths.extend(['target','synthesis_contributions',*path,*row[0]] for row in synthesis_contribution_items(detail))
+        else:paths=[[*base,*row[0]] for row in items if row[6]]
+    elif tool in {'forecast','contribute_decomposition'}:
+        if tool=='forecast':
+            from data_agent.tools.forecasting import forecast_method_items as items
+            key='forecast_method'
+        else:
+            from data_agent.tools.eda import contribution_method_items as items
+            key='contribution_method'
+        if key not in methods:return None
+        paths=[[*prefix,key,*row[0]] for row in items(methods[key]) if row[6]]
+        if tool=='forecast':
+            indices=sorted({row['path'][0] for row in members if len(row['path'])==2}) if members else range(len(product['value'])) if product['basis_refs'][0]['result_path']==['forecast'] else ()
+            paths.extend(['value',index,'date'] for index in indices)
+    return paths
+
+
+def _method_detail_status(answer, products, rendered, quantities, parts):
+    statuses=[]
+    selected={(row['kind'],row['ref']) for row in parts if row['kind'] in products}
+    selected.update(('claim',cid) for cid,_,_ in quantities)
+    for kind,ref in sorted(selected):
+        product=products[kind][ref]
+        members=[{'kind':role,'claim_id':cid,'path':strict_loads(path)}
+                 for cid,path,role in sorted(quantities) if cid==ref] if kind=='claim' and ref not in rendered else []
+        try:
+            expected=_required_method_paths(product,kind,members)
+        except (KeyError,IndexError,TypeError,ValueError,AssertionError):
+            expected=None  # old producer metadata cannot certify new coverage
+        if expected is None:
+            statuses.append('unknown');continue
+        if not expected:
+            statuses.append('not_applicable' if kind=='effect' else 'complete');continue
+        actual=accepted_product_detail_paths(answer,kind,ref,members=members or None)
+        traces=list(accepted_render_rows(answer,{kind,'limitation'},visible=True))
+        recorded=any('product_detail_paths' in row and (row.get('ref')==ref
+            or kind=='claim' and any(member['claim_id']==ref for member in method_context_members(answer,row)))
+            for row in traces if row.get('ref')==ref or row.get('scope_bindings'))
+        statuses.append('complete' if all(path in actual for path in expected) else 'partial' if recorded else 'unknown')
+    if any(row['kind']=='hypothesis' for row in parts):statuses.append('unknown')
+    return next((status for status in ('partial','unknown','complete') if status in statuses),'not_applicable')
+
+
 def build_view(answer, scope):
     """Project saved render identities, never match prose to equal numbers."""
     from data_agent.agent.publication.answer_references import build_reference_catalog, terminal_reference_catalog, reference_slots, execution_text_catalog, compile_runs
@@ -203,8 +284,7 @@ def build_view(answer, scope):
                            target={k:deepcopy(c['target'][k]) for k in ('dataset','tool','statistic','metric') if k in c['target']})
                        for cid, c in claims.items() if cid in public_claims],
             'source_versions':source_versions,
-            'method_detail_status':'partial' if ids or source_versions or any(
-                row['kind'] in {'artifact','effect','hypothesis'} for row in parts) else 'not_applicable',
+            'method_detail_status':_method_detail_status(answer,products,rendered,quantities,parts),
             'products': [{k: row[k] for k in ('kind', 'ref')} for row in parts
                          if row['kind'] in {'claim', 'artifact', 'effect'}]}
     return view, catalog

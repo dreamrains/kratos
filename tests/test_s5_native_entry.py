@@ -453,3 +453,122 @@ def test_new_native_call_keeps_prior_failure_without_borrowing_its_step(engine,m
     assert original['id'] not in receipt['requirement_ids']
     assert next(r for r in state.answer_requirements if r['id']==original['id'])==before_original
     assert all(path.read_bytes()==raw for path,raw in dispatches.items())
+
+
+@pytest.mark.parametrize('streaming',[False,True])
+@pytest.mark.parametrize('fault',['presentation_header','presentation_body'])
+def test_real_feedback_repair_keeps_original_header_method_and_limit_positions(engine,streaming,fault):
+    import pandas as pd
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.tools.report import _publication_appendix
+    from tests.support.m05_transport import M05Transport
+    loop,cfg=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
+    original='请先计算当前记录数和amount总额，说明证据限制。'
+    transport=M05Transport(fault=fault,original_calculation=original)
+    loop.client=LLMClient(model_id='private/native-offline',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client=loop.client.for_purpose()
+    declare_review_original(loop,original=original)
+    if streaming:list(loop.stream_turn(original))
+    else:loop.run_turn_structured(original)
+    state=loop.context.analysis_state
+    assert len(state.accepted_answers)==1,loop.messages[-2:]
+    ref=state.accepted_answers[0];answer=read_answer(loop.session_id,ref)
+    assert all(text in answer['body'] for text in ('Verified metric','Verified method','Verified limitation','12','120'))
+    assert '999999' not in answer['body'] and all(row['status']=='answered' for row in answer['requirement_outcomes'])
+    feedback=[m for m in loop.messages if m.get('context_kind')=='terminal_feedback']
+    assert len(feedback)==1 and json.loads(feedback[0]['content'])['code']=='terminal_parts_repair'
+    before,after=[view for view in transport.main_views if view.get('presentation_slots')][-2:]
+    assert {row['slot'] for row in transport.original_presentation}<={row['slot'] for row in after['presentation_slots']}
+    assert len(transport.authorization_requests)==len(transport.audit_requests)==1
+    assert sum(row['tool_name']=='describe_dataset' for row in state.tool_receipts)==1
+    raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
+    view,_=build_view(answer,'turn');assert view['method_detail_status']=='complete'
+    assert '必要方法详情已公开' in _publication_appendix(answer)
+    assert build_view(read_answer(loop.session_id,ref),'turn')[0]==view
+    assert (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
+
+
+@pytest.mark.parametrize('streaming',[False,True])
+@pytest.mark.parametrize('drift',['move','source','rules'])
+def test_real_feedback_repair_cannot_move_position_or_reuse_changed_source_or_rules(engine,streaming,drift):
+    import pandas as pd
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.support.m05_transport import M05Transport
+    loop,_=engine
+    original_data=pd.DataFrame({'amount':[10]*12})
+    persist_original_data(loop,'orders',original_data)
+    original='请先计算当前记录数和amount总额，说明证据限制。'
+    transport=M05Transport(fault='presentation_move' if drift=='move' else 'presentation_header',original_calculation=original)
+    if drift=='source':
+        from tests.support.source_units import external_source_write
+        transport.before_repair=lambda:external_source_write(loop,'orders',original_data.iloc[:-1].copy())
+    elif drift=='rules':
+        def change_rules():
+            from data_agent.knowledge.rules import get_project_rules
+            from data_agent.agent.publication.review_rules import validate_rule_context
+            rules=get_project_rules();path=rules._session_knowledge_path(loop.session_id)
+            path.parent.mkdir(parents=True,exist_ok=True);path.write_text('Use exact original field identities.\n- significance_alpha: 0.03',encoding='utf-8')
+            loop._effective_rule_context=rules.prompt_snapshot(session_id=loop.session_id)
+            validate_rule_context(loop._effective_rule_context)
+        transport.before_repair=change_rules
+    loop.client=LLMClient(model_id='private/native-offline',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client=loop.client.for_purpose()
+    declare_review_original(loop,original=original)
+    if streaming:list(loop.stream_turn(original))
+    else:loop.run_turn_structured(original)
+    assert len([m for m in loop.messages if m.get('context_kind')=='terminal_feedback'])==1
+    assert len(transport.authorization_requests)==1 and sum(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)==1
+    if drift=='move':
+        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        assert 'Verified metric' not in answer['body'] and '999999' not in answer['body']
+        assert answer['submission_trace']['recovery_failure']['code']=='terminal_repair_parts'
+    else:assert not loop.context.analysis_state.accepted_answers
+
+
+def test_formal_method_status_distinguishes_coverage_gaps_and_old_unproved_records(engine):
+    import pandas as pd
+    from copy import deepcopy
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.tools.report import _publication_appendix
+    from tests.support.m05_transport import M05Transport
+    loop,cfg=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[10]*12}))
+    original='请先计算当前记录数和amount总额，说明证据限制。'
+    transport=M05Transport(original_calculation=original)
+    loop.client=LLMClient(model_id='private/native-offline',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client=loop.client.for_purpose()
+    declare_review_original(loop,original=original);loop.run_turn_structured(original)
+    reference=loop.context.analysis_state.accepted_answers[-1];answer=read_answer(loop.session_id,reference)
+    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    complete,_=build_view(answer,'turn');assert complete['method_detail_status']=='complete'
+    limited=deepcopy(answer)
+    for row in limited['render_trace']:
+        row['product_detail_paths']=[]
+    assert build_view(limited,'turn')[0]['method_detail_status']=='partial'
+    assert '必要方法详情部分未公开' in _publication_appendix(limited)
+    legacy=deepcopy(answer)
+    for row in legacy['render_trace']:row.pop('product_detail_paths',None)
+    assert build_view(legacy,'turn')[0]['method_detail_status']=='unknown'
+    assert '不足以核定' in _publication_appendix(legacy)
+    assert all(build_view(candidate,'turn')[0]['body']==answer['body'] for candidate in (limited,legacy))
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
+
+
+def test_pure_consultation_method_details_are_not_applicable(engine):
+    from tests.test_n2_consultation_review_boundary import FixedAuthor,turn
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    loop,_=engine
+    author=FixedAuthor('均值是合计除以非缺失数量。')
+    turn(loop,'解释均值的含义，不计算当前数据。',author,False)
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert build_view(answer,'turn')[0]['method_detail_status']=='not_applicable'

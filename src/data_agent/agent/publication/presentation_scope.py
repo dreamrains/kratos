@@ -332,7 +332,7 @@ def quantity_reference_ids(output_scope, claims, rows):
     catalog=build_reference_catalog(claims)
     quantities={key:row for key,row in catalog.items() if row['kind'] in {'quantity','coordinate','window_record'}}
     if output_scope is None or not output_scope[0]['output_limits']:return tuple(sorted(quantities))
-    checks={}
+    checks={'frame_identity_checks':{}}
     excluded=disclosure_exclusions(*output_scope,rows,claims,[],[],row_checks=checks)
     originals={claim['id']:claim for claim in claims}
     accepted=[]
@@ -380,7 +380,7 @@ def product_detail_paths(output_scope, claims, effects):
     """
     from copy import deepcopy
     result = {}
-    row_checks = {}  # one qualification call; no saved scope index or grants
+    row_checks = {'frame_identity_checks':{}}  # this complete qualification only
     for product in claims:
         target=product.get('target',{});tool=target.get('tool')
         from data_agent.tools.eda import top_n_method_items,segmentation_method_items,cohort_method_items,time_series_method_items,funnel_method_items
@@ -624,7 +624,17 @@ def product_detail_paths(output_scope, claims, effects):
     return result
 
 
-def _native_record_dependencies(context, inputs, originals):
+def _checked_frame_matches(context, name, identity, checks):
+    """One physical identity check per source in this guard invocation only."""
+    from .contracts import encode
+    key=encode(['frame_identity',context.session_id,name,identity])
+    frames=checks.get('frame_identity_checks',{})
+    if key not in frames:
+        frames[key]=context.workspace._publication_frame_matches(name,identity)
+    return frames[key]
+
+
+def _native_record_dependencies(context, inputs, originals, checks):
     """Only existing named native creators used by the row inclusion reader."""
     if not originals or any(not value for value in originals.values()):return None
     dependencies={**inputs,**originals};pending=list(inputs.items());visited=set();receipts=[]
@@ -646,7 +656,7 @@ def _native_record_dependencies(context, inputs, originals):
         for source,value in parents.items():
             if source in dependencies and dependencies[source]!=value:return None
             dependencies[source]=value;pending.append((source,value))
-    if any(not context.workspace._publication_frame_matches(source,value) for source,value in dependencies.items()):return None
+    if any(not _checked_frame_matches(context,source,value,checks) for source,value in dependencies.items()):return None
     return dependencies,receipts
 
 
@@ -678,7 +688,7 @@ def _curve_product_rows_within(context,product,target,row,identities,scope,check
     else:return None
     if args.get('name')!=name:return None
     originals=originals or {name:identity}
-    dependencies=_native_record_dependencies(context,{name:identity},originals)
+    dependencies=_native_record_dependencies(context,{name:identity},originals,checks)
     if dependencies is None:return None
     key=encode([context.session_id,args,identity,scope,originals,dependencies])
     known=checks.setdefault(key,{})
@@ -758,7 +768,7 @@ def _synthesis_product_rows_within(context,product,target,row,identities,names,s
     originals={source:_source_originals(grants,source,source_ref) for source in names}
     dependencies=[]
     for source in names:
-        proof=_native_record_dependencies(context,inputs,originals[source])
+        proof=_native_record_dependencies(context,inputs,originals[source],checks)
         if proof is None:return None
         dependencies.append(proof)
     key=encode(['synthesis',context.session_id,args,inputs,scope,originals,dependencies])
@@ -786,7 +796,7 @@ def _forecast_product_rows_within(context,product,target,row,identities,scope,ch
     if method is None or context is None or not identity:return None
     path=row.get('_source_result_path',product['basis_refs'][0]['result_path'])
     originals=_source_originals(grants,name,source_ref)
-    dependencies=_native_record_dependencies(context,{name:identity},originals)
+    dependencies=_native_record_dependencies(context,{name:identity},originals,checks)
     if dependencies is None:return None
     date_column=scope.get('filters',{}).get('date_column')
     role=[grant['_field_origins'].get(method['date_column'],[]) for grant in grants.get(name,()) if grant['source_ref']==source_ref]
@@ -830,9 +840,9 @@ def _source_records_upper_bound(context,identities,grants,limit,checks):
     for name,identity in identities.items():
         if not any(grant['source_ref']==limit['source_ref'] for grant in grants.get(name,())):continue
         matched=True
-        if not context.workspace._publication_frame_matches(name,identity):return None
+        if not _checked_frame_matches(context,name,identity,checks):return None
         origins=_source_originals(grants,name,limit['source_ref'])
-        if not origins or any(not original or not context.workspace._publication_frame_matches(source,original)
+        if not origins or any(not original or not _checked_frame_matches(context,source,original,checks)
                 for source,original in origins.items()):return None
         key=encode(['source_upper_bound',context.session_id,name,identity,origins,limit['row_scope']])
         if key not in checks:
@@ -873,12 +883,12 @@ def _python_input_within(product,target,row,identities,grants,limit,checks):
         if limit['row_scope'] is None:continue
         if context is None:return False
         identity=identities[name]
-        if not context.workspace._publication_frame_matches(name,identity):return False
+        if not _checked_frame_matches(context,name,identity,checks):return False
         scope_bounds=bool(detail and detail[1]=='row_scopes')
         origins=_source_originals(grants,name,limit['source_ref'])
         if not origins:return False
         direct=origins=={name:identity}
-        dependencies=_native_record_dependencies(context,{name:identity},origins)
+        dependencies=_native_record_dependencies(context,{name:identity},origins,checks)
         if dependencies is None:return False
         key=encode(['python',context.session_id,name,identity,view,origins,dependencies,limit['row_scope'],scope_bounds])
         if key not in checks:
@@ -901,6 +911,19 @@ def _python_input_within(product,target,row,identities,grants,limit,checks):
 
 
 def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts, effects, *, row_checks=None):
+    # A stand-alone guard rechecks physical identities even when a caller
+    # reuses its path results. Composite qualification owns one local frame
+    # map across its method members; neither map survives that invocation.
+    row_checks={} if row_checks is None else row_checks
+    own_frames='frame_identity_checks' not in row_checks
+    if own_frames:row_checks['frame_identity_checks']={}
+    try:
+        return _disclosure_exclusions(scope,grants,authorization,rows,claims,artifacts,effects,row_checks=row_checks)
+    finally:
+        if own_frames:row_checks.pop('frame_identity_checks')
+
+
+def _disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts, effects, *, row_checks):
     """Mechanical output limits on proved product metadata, never read limits."""
     from .source_scope import row_scope_contains
     limits = {row['source_ref']:row for row in scope['output_limits']}
