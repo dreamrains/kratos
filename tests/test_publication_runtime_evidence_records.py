@@ -26,9 +26,11 @@ from tests.support.publication_records import (
 from tests.support.publication_runtime import _NativeProductModel, request
 from tests.support.rendered_text import has_numeric_literal
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.test_shared_contract_normal_chains import engine as detached_engine
+import os
 
 
-_evidence_record_out=Path('tmp/s3-evidence-record-20261013-r1')
+_evidence_record_out=Path(os.environ.get('DATA_AGENT_S3_EVIDENCE_RECORD_EVIDENCE','tmp/s3-evidence-record-20261013-r1'))
 
 
 _evidence_record_modes=['ok','state_after','artifact_after','manifest_after','artifact_readback','state_readback']
@@ -88,7 +90,7 @@ def test_evidence_record_single_write_is_coherent_s3_evidence_record(engine,tmp_
 
 
 @pytest.mark.parametrize('form,mode', [('append', 'ok'), ('upsert', 'ok'), ('append', 'state_after'), ('upsert', 'artifact_after'), ('append', 'manifest_after'), ('upsert', 'artifact_readback'), ('append', 'state_readback')])
-def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_record(engine,tmp_path,monkeypatch,form,mode):
+def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_record(detached_engine,tmp_path,monkeypatch,form,mode):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
@@ -96,7 +98,7 @@ def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_recor
  from data_agent.tools.report import export_assistant_reply
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response,ToolCall
- _,cfg=engine;content='加载上传数据并将其命名为experiment；计算真实记录数，登记研究备注作为分析上下文；登记失败时仍交付真实记录数，不将备注作为数据事实。'
+ _,cfg=detached_engine;content='加载上传数据并将其命名为experiment；计算真实记录数，登记研究备注作为分析上下文；登记失败时仍交付真实记录数，不将备注作为数据事实。'
  actions=[('start_analysis',{'datasets':['experiment']}),('describe_dataset',{'name':'experiment','record_count':True})]
  actions.extend(('record_evidence_record',{'record_json':_evidence_record_payload(form,new,'experiment')})
                 for new in (False, True))

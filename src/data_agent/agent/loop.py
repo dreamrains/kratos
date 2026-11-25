@@ -2372,10 +2372,9 @@ class AgentLoop:
                     if not summary_requested:
                         continue
                     from data_agent.tools.analysis_flow import _analysis_summary
-                    from data_agent.agent.publication.facts import load_receipt_result
+                    from data_agent.agent.publication.facts import read_receipt_payload
                     try:
-                        _, _, previous, _ = load_receipt_result(
-                            session_id=self.session_id, receipt_id=receipt['id'])
+                        previous = read_receipt_payload(self.context, receipt)
                     except (ValueError, OSError, KeyError, TypeError):
                         continue  # An unreadable original cannot prove a duplicate.
                     if previous != _analysis_summary(state):

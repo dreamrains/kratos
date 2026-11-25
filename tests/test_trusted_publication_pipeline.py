@@ -37,7 +37,7 @@ def snapshot(*, requirements=(), claims=(), mode="analysis", uses_result_context
     return freeze_host_snapshot(session_id="s1", turn_id=turn, history_revision=4,
         requirement_revision=1, mode=mode, requirements=list(requirements), claims=list(claims),
         artifacts=list(artifacts), data_identities=deepcopy(IDENTITY if data_identities is None else data_identities),
-        plan_id="" if mode == "consultation" else "plan1", uses_result_context=uses_result_context)
+        uses_result_context=uses_result_context)
 
 
 def draft(snap, parts, refs=("r1",)):

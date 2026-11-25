@@ -468,6 +468,8 @@ def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop
     loop = AgentLoop(client=client, auxiliary_llm_client=client, session_id="loop_synthesis_policy")
     loop.context = ctx
     client.loop=loop
+    declare_review_original(client.native,original='analyze retention formula')
+    if not bad_proposal:client.native.review_texts.add(client.native.content)
 
     with use_agent_context(ctx):
         result = loop.run_turn("analyze retention formula")
@@ -606,6 +608,8 @@ def test_streaming_loop_enforces_tool_budget_and_stops_execution(tmp_path, monke
     model=BurstModel('', 'budget_sales','transform_data',{'name':'budget_sales','operation':'group_aggregate',
         'group_by':['channel'],'aggregations':[{'column':'amount','functions':['sum']}],'save_as':'budget_1'},[],
         preparatory_calls=[('load_data',{'source':'F-SALES.csv','name':'budget_sales'})],expected_result_available=False)
+    import hashlib
+    model.authorization_files=[{'path':str(fixture.resolve()),'sha256':'sha256:'+hashlib.sha256(fixture.read_bytes()).hexdigest()}]
     loop=AgentLoop(client=model,session_id='budget_stream')
     from data_agent.agent import loop as loop_module
     from data_agent.agent.execution_control import ToolExecutionBudget

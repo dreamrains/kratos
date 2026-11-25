@@ -23,7 +23,8 @@ from tests.test_shared_contract_normal_chains import engine as detached_engine
 from tests.test_trusted_publication_semantics import engine, execute
 
 
-_analysis_summary_out=Path('tmp/s3-analysis-summary-20261013-r1')
+import os
+_analysis_summary_out=Path(os.environ.get('DATA_AGENT_S3_ANALYSIS_SUMMARY_EVIDENCE','tmp/s3-analysis-summary-20261013-r1'))
 
 
 _analysis_summary_cases=['no_context','empty','zero','positive','many','unknown','without_sample','plan_insights_history','session_isolation']
@@ -162,7 +163,7 @@ def test_normal_six_record_entries_then_cold_summary_preserve_same_answer(detach
     for field in ['data_requirements','analysis_spec','evidence_records','tool_receipts','answer_requirements','accepted_answers']:assert restored.context.analysis_state.to_dict()[field]==state[field]
     assert all(p.read_bytes()==raw for p,raw in originals.items()) and summary['evidence_count']==1
     calls=[n for n in model.calls if n!='tool_search']
-    assert calls==['load_data','start_analysis','record_data_requirement','record_analysis_spec','describe_dataset','record_evidence_record','record_evidence_record','get_analysis_summary']
+    assert calls==['load_data','record_data_requirement','record_analysis_spec','describe_dataset','record_evidence_record','record_evidence_record','get_analysis_summary']
     assert registry.get('record_analysis_plan') is None and registry.get('record_answer_targets') is None
     assert answer['requirement_outcomes'][0]['status']=='answered' and any(c['value']==3 for c in answer['source_snapshot']['claims'])
     assert all(b['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] for b in c['basis_refs'])
