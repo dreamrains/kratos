@@ -925,8 +925,10 @@ def _prepare_terminal_draft(loop, response):
     repair = getattr(loop, '_terminal_repair', None)
     channel = call.name
     repair_failure = None
-    if repair is not None and any(getattr(frame, key) != value for key, value in repair['frame'].items()):
-        raise ContractError('stale_terminal_repair', '修复期间原来源、范围、产品或合同身份发生变化。')
+    changed_repair_fields=([key for key,value in repair['frame'].items() if getattr(frame,key)!=value]
+        if repair is not None else [])
+    if changed_repair_fields:
+        raise ContractError('stale_terminal_repair', '修复期间原来源、范围、产品或合同身份发生变化。',path=changed_repair_fields)
     try:
         raw = _terminal_arguments(call)
         if repair is not None:
