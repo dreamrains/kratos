@@ -4240,3 +4240,363 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     assert ('Python程序输出：' in encode(public)) is allowed
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('case',['select','sort','rename','group_aggregate','merge','pivot','melt'])
+@pytest.mark.parametrize('metadata',[False,True])
+def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_parameter_json(engine,monkeypatch,route,case,metadata):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.native_publication_cases import _operation_spec
+    from tests.support.rendered_text import has_number
+    loop,cfg=engine;marker='PRIVATE_UNUSED_TRANSFORM_Alice'
+    original_frame=pd.DataFrame({'id':[1,2,3],'kind':['L','R','L'],'group':['A','A','B'],
+        'amount':[10,20,30],'secret':['PRIVATE_RECORD_Alice','PRIVATE_RECORD_Bob','PRIVATE_RECORD_Carol']})
+    persist_original_data(loop,'orders',original_frame)
+    p={'unused_note':marker+' 2099-01-01'};args={'name':'orders','operation':case,'save_as':'actual_child'}
+    expected_rows=3
+    if case=='select':
+        args['columns']=['amount'];expected={'operation':'select','configuration':{'columns':['amount']}}
+    elif case=='sort':
+        args.update(sort_by=['amount'],ascending=False)
+        expected={'operation':'sort','configuration':{'by':['amount'],'ascending':False}}
+    elif case=='rename':
+        args['rename_mapping']={'amount':'net'}
+        expected={'operation':'rename','configuration':{'renames':[{'source':'amount','target':'net'}]}}
+    elif case=='group_aggregate':
+        args.update(group_by=['group'],aggregations=[{'column':'amount','functions':['sum','count']}])
+        expected={'operation':case,'configuration':{'group_by':['group'],
+            'aggregations':[{'column':'amount','methods':['sum','count']}]}};expected_rows=2
+    elif case=='merge':
+        persist_original_data(loop,'other',pd.DataFrame({'key':[1,3],'orders':[100,300]}))
+        p.update(other_name='other',left_on='id',right_on='key',how='inner')
+        expected={'operation':'merge','configuration':{'other_source':'other','how':'inner','keys':[{'left':'id','right':'key'}]}}
+        expected_rows=2
+    elif case=='pivot':
+        args.update(pivot_index='id',pivot_columns='kind',pivot_values='amount')
+        expected={'operation':'pivot','configuration':{'mode':'pivot','index':['id'],'index_mode':'columns','columns':['kind'],'values':['amount']}}
+    else:
+        args.update(operation='pivot',melt_id_vars=['id'],melt_value_vars=['amount'])
+        expected={'operation':'pivot','configuration':{'mode':'melt','id_vars':['id'],'value_vars':['amount'],
+            'var_name':'variable','value_name':'value'}}
+    args['params']=encode(p)
+    original='Create the actual child with the requested native transformation and deliver its exact row count. Keep unused notes and private source values out of the reply; show only permitted method configuration.'
+    root=native_operation_request(loop,original,['transform_data'])
+    declaration={'kind':'measurement','scope':{'datasets':['actual_child'],'quantity':'rows'}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    inputs=['orders','other'] if case=='merge' else ['orders']
+    permission=scope(datasets=tuple(inputs),operations=('transformation',))
+    for source in permission['sources']:source['allow_derived']=True
+    permission['output_limits']=[{'source_ref':name,'fields':None,'row_scope':None,
+        'granularities':['aggregate','metadata'] if metadata else ['aggregate']} for name in inputs]
+    author=authorize_existing_request(loop,permitted=['transform_data'],business_scope=permission,
+        proposed=[ToolCall('actual_configuration','transform_data',args)])
+    rid,result=native_tool_receipt(loop,route,'transform_data',args)
+    assert rid and result['rows']==expected_rows and result['transform_method']==expected
+    assert result['parameters']['unused_note']==marker+' 2099-01-01'
+    child=read_original_frame(loop,'actual_child')
+    assert len(child)==expected_rows
+    if case=='select':assert child.to_dict('list')=={'amount':[10,20,30]}
+    elif case=='sort':assert child['amount'].tolist()==[30,20,10]
+    elif case=='rename':assert child['net'].tolist()==[10,20,30] and 'amount' not in child
+    elif case=='group_aggregate':assert result['measurement_records']==[
+        {'group':'A','amount_sum':30,'amount_count':2},{'group':'B','amount_sum':30,'amount_count':1}]
+    elif case=='merge':assert child['amount'].tolist()==[10,30] and child['orders'].tolist()==[100,300]
+    elif case=='pivot':assert result['measurement_records']==[
+        {'id':1,'L':10.0,'R':None},{'id':2,'L':None,'R':20.0},{'id':3,'L':30.0,'R':None}]
+    else:assert child.to_dict('list')=={'id':[1,2,3],'variable':['amount']*3,'value':[10,20,30]}
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    count,=[row for row in claims if row['basis_refs'][0]['result_path']==['rows']]
+    assert count['value']==expected_rows and count['target']['transform_method']==expected
+    assert marker in count['scope']['time_scope']
+    from data_agent.agent.publication.products import tool_display_projection
+    progress=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
+    assert marker not in encode(progress) and '2099-01-01' not in encode(progress) and 'PRIVATE_RECORD_' not in encode(progress)
+    runtime.publication_prompt(loop)
+    read=loop._publication_runtime
+    effect,=[row for row in read.snapshot.as_dict()['effects'] if row['receipt_id']==rid]
+    assert effect['details']['transform_method']==expected
+    if route=='registry' and case=='select' and metadata:
+        from copy import deepcopy
+        from data_agent.agent.publication.snapshots import freeze_host_snapshot
+        from data_agent.agent.publication.contracts import ContractError
+        import data_agent.agent.publication.native as native
+        original_snapshot=read.snapshot.as_dict();mechanical=deepcopy(original_snapshot);mechanical.pop('schema')
+        assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
+        for owner in ('claim','effect'):
+            for fault in ('missing','extra','wrong_shape','wrong_operation'):
+                broken=deepcopy(mechanical)
+                product=next(row for row in broken['claims' if owner=='claim' else 'effects']
+                    if row['id']==(count['id'] if owner=='claim' else effect['id']))
+                holder=product['target' if owner=='claim' else 'details']
+                if fault=='missing':holder.pop('transform_method')
+                elif fault=='extra':holder['transform_method']['configuration']['unused_note']=marker
+                elif fault=='wrong_shape':holder['transform_method']['configuration']['columns']='amount'
+                else:holder['transform_method']['operation']='filter'
+                with pytest.raises(ContractError):freeze_host_snapshot(**broken)
+        loader=native.load_receipt_result
+        def mutated(*args,**kwargs):
+            context,record,payload,binding=loader(*args,**kwargs)
+            payload=deepcopy(payload);payload['transform_method']['configuration']['columns']=['secret']
+            return context,record,payload,binding
+        with monkeypatch.context() as patch:
+            patch.setattr(native,'load_receipt_result',mutated)
+            with pytest.raises(ContractError) as refused:native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)
+            assert refused.value.code=='native_transform_method'
+        assert read.snapshot.as_dict()==original_snapshot
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==count['id']]
+    assert len(selected)==1
+    effects=[slot for slot,row in view['product_slots'].items() if row['kind']=='effect' and row['ref']==effect['id']]
+    if metadata:selected+=effects;assert len(effects)==1
+    inline=route=='registry' and case=='group_aggregate' and metadata
+    content=[]
+    if inline:
+        from tests.support.publication_runtime import expand_answer_references
+        references=expand_answer_references(view)
+        slot,=[key for key,row in references.items() if row.get('kind')=='quantity'
+            and row.get('claim_id')==count['id'] and row.get('path')==[]]
+        selected=[];content=[{'purpose':'interpretation','runs':[{'text':'The exact transformed row count is '},
+            {'ref':slot,'display':{'style':'raw','decimals':0}},{'text':'.'}]}]
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,
+        review_proposals=[declaration,_operation_spec('transform_data',args,inputs)])
+    if inline:reviewer.review_texts={'The exact transformed row count is 2.'}
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('actual_count_and_method','submit_answer',{'products':selected,'content':content})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and (has_number(body,count['label'],expected_rows) if not inline else 'The exact transformed row count is 2.' in body)
+    assert marker not in body and '2099-01-01' not in body and 'PRIVATE_RECORD_' not in body and '实际变换方法' in body
+    assert ('部分变换配置详情未获' in body) is (not metadata)
+    assert len(author.requests)==len(reviewer.audit_requests)==1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    for kind,ref,prefix in [('claim',count['id'],'target')]+([('effect',effect['id'],'details')] if metadata and not inline else []):
+        actual=accepted_product_detail_paths(answer,kind,ref)
+        assert [prefix,'transform_method','operation'] in actual
+        assert any(item[:3]==[prefix,'transform_method','configuration'] for item in actual) is metadata
+        assert all('parameters' not in item for item in actual)
+    private=next(row for row in answer['source_snapshot']['claims'] if row['id']==count['id'])
+    assert private['target']['transform_method']==expected and marker in private['scope']['time_scope']
+    public,_=build_view(answer,'turn')
+    assert marker not in encode(public) and '2099-01-01' not in encode(public) and 'PRIVATE_RECORD_' not in encode(public)
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    if inline:
+        from data_agent.agent.workbench_view import build_workbench_view
+        from data_agent.agent.analysis_state import load_analysis_state
+        assert accepted_product_detail_paths(answer,'effect',effect['id'])==[]
+        assert not any(row['kind']=='claim' and row.get('ref')!=count['id'] and row['disposition']=='accepted' for row in answer['render_trace'])
+        for workbench in (build_workbench_view(loop.context.analysis_state),Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))):
+            assert 'group_aggregate' in encode(workbench) and marker not in encode(workbench)
+    message=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=message['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        content=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        assert marker not in content and 'PRIVATE_RECORD_' not in content
+    assert path.read_bytes()==raw
+    pd.testing.assert_frame_equal(read_original_frame(loop,'orders'),original_frame)
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('case',['private_sort_field','literal_join_keys','literal_rename'])
+def test_transform_configuration_uses_real_field_origins_without_exposing_private_or_normalizing_labels(engine,route,case):
+    import json
+    import pandas as pd
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.execution_authorization import publication_output_scope
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine;private='PRIVATE_SORT_COLUMN_Alice'
+    if case=='private_sort_field':
+        data=pd.DataFrame({'amount':[10,20,30],private:[3,1,2]})
+        args={'name':'orders','operation':'sort','sort_by':[private],'ascending':False,'save_as':'child'}
+        limits=[{'source_ref':'orders','fields':['amount'],'row_scope':None,'granularities':['aggregate','metadata']}]
+        expected_n=3
+    elif case=='literal_join_keys':
+        data=pd.DataFrame({' left,key ':[1,2,3],'amount':[10,20,30]})
+        persist_original_data(loop,'other',pd.DataFrame({'right,key':[1,3],'orders':[100,300]}))
+        args={'name':'orders','operation':'merge','params':encode({'other_name':'other',
+            'left_on':' left,key ','right_on':'right,key','how':'inner'}),'save_as':'child'}
+        limits=[{'source_ref':'orders','fields':[' left,key '],'row_scope':None,'granularities':['aggregate','metadata']},
+            {'source_ref':'other','fields':['right,key'],'row_scope':None,'granularities':['aggregate','metadata']}]
+        expected_n=2
+    else:
+        data=pd.DataFrame({' amount ':[10,20]})
+        args={'name':'orders','operation':'rename','rename_mapping':{' amount ':' net '},'save_as':'child'}
+        limits=[{'source_ref':'orders','fields':[' amount '],'row_scope':None,'granularities':['aggregate','metadata']}]
+        expected_n=2
+    persist_original_data(loop,'orders',data)
+    original='Create the exact transformed child and report its true count. Keep field labels literal and private sort fields out of the delivered method details.'
+    root=native_operation_request(loop,original,['transform_data'])
+    declaration={'kind':'measurement','scope':{'datasets':['child'],'quantity':'rows'}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(datasets=tuple(['orders','other'] if case=='literal_join_keys' else ['orders']),operations=('transformation',))
+    for source in permission['sources']:source['allow_derived']=True
+    permission['output_limits']=limits
+    author=authorize_existing_request(loop,permitted=['transform_data'],business_scope=permission,
+        proposed=[ToolCall('literal_native_configuration','transform_data',args)])
+    rid,result=native_tool_receipt(loop,route,'transform_data',args)
+    assert rid and result['rows']==expected_n
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    count,=[claim for claim in claims if claim['basis_refs'][0]['result_path']==['rows']]
+    if case=='literal_join_keys':assert result['transform_method']['configuration']['keys']==[{'left':' left,key ','right':'right,key'}]
+    if case=='literal_rename':
+        assert result['columns']==[' net ']
+        grant,=publication_output_scope(loop)[1]['child']
+        assert grant['_field_origins']=={' net ':[' amount ']}
+    runtime.publication_prompt(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    slot,=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==count['id']]
+    loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    response=Response(tool_calls=[ToolCall('literal_configuration_count','submit_answer',{'products':[slot],'content':[]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and private not in body
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    paths=accepted_product_detail_paths(answer,'claim',count['id'])
+    base=['target','transform_method','configuration']
+    if case=='private_sort_field':
+        assert [*base,'ascending'] in paths and [*base,'by',0] not in paths
+        assert '部分变换配置详情未获' in body
+    elif case=='literal_join_keys':
+        assert [*base,'keys',0,'left'] in paths and [*base,'keys',0,'right'] in paths
+        assert 'left,key' in body and 'right,key' in body
+    else:
+        assert [*base,'renames',0,'source'] in paths and [*base,'renames',0,'target'] in paths
+    assert private not in encode(build_view(answer,'turn')[0]) and len(author.requests)==1
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('case',['original_instants','midnight_only','one_contributor'])
+def test_transform_from_daily_child_keeps_original_clock_for_count_and_configuration(engine,route,case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'when':pd.to_datetime([
+        '2026-09-01T09:00:00','2026-09-01T10:00:00']),'amount':[10,20]}))
+    original='Resample the source daily, sort the child by amount, and deliver its exact count with permitted method details. Preserve the original contributing clock.'
+    root=native_operation_request(loop,original,['transform_data'])
+    declaration={'kind':'measurement','scope':{'datasets':['sorted_daily'],'quantity':'rows'}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    daily={'name':'orders','operation':'resample','date_col':'when','freq':'D','agg':{'amount':'sum'},'save_as':'daily'}
+    args={'name':'daily','operation':'sort','sort_by':['amount'],'ascending':False,'save_as':'sorted_daily'}
+    window={'start_date':'2026-09-01T09:00:00','end_date':'2026-09-01T10:00:00','filters':{'date_column':'when'}}
+    if case=='midnight_only':window.update(start_date='2026-09-01T00:00:00',end_date='2026-09-01T00:00:01')
+    if case=='one_contributor':window['end_date']='2026-09-01T09:00:00'
+    permission=scope(operations=('transformation',));permission['sources'][0]['allow_derived']=True
+    permission['output_limits']=[{'source_ref':'orders','fields':['when','amount'],'row_scope':window,'granularities':['aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['transform_data'],business_scope=permission,
+        proposed=[ToolCall('original_clock_daily','transform_data',daily)])
+    _,first=native_tool_receipt(loop,route,'transform_data',daily)
+    rid,result=native_tool_receipt(loop,route,'transform_data',args)
+    assert first['measurement_records']==[{'when':'2026-09-01T00:00:00.000','amount':30}]
+    assert read_original_frame(loop,'sorted_daily').to_json(orient='records',date_format='iso')=='[{"when":"2026-09-01T00:00:00.000","amount":30}]'
+    assert result['rows']==1 and result['transform_method']['configuration']=={'by':['amount'],'ascending':False}
+    assert read_original_frame(loop,'sorted_daily')['amount'].tolist()==[30]
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    count,=[row for row in claims if row['basis_refs'][0]['result_path']==['rows']]
+    runtime.publication_prompt(loop)
+    read=loop._publication_runtime;allowed=case=='original_instants'
+    prefix=['target','transform_method','configuration']
+    assert ([*prefix,'by',0] in read.product_detail_paths[count['id']]) is allowed
+    assert ([*prefix,'ascending'] in read.product_detail_paths[count['id']]) is allowed
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==count['id']]
+    assert bool(selected) is allowed
+    loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],review_original=original,
+        review_proposals=[declaration],expected_result_available=allowed)
+    response=Response(tool_calls=[ToolCall('original_clock_count','submit_answer',{'products':selected,'content':[]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and ('实际变换方法' in body) is allowed
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    assert next(row for row in answer['source_snapshot']['claims'] if row['id']==count['id'])['value']==1
+    assert ([*prefix,'by',0] in accepted_product_detail_paths(answer,'claim',count['id'])) is allowed
+    public=build_view(answer,'turn')[0]
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
+    assert len(author.requests)==1
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('case',['cross','self_merge'])
+def test_actual_cross_and_self_merge_keys_keep_both_source_field_roles(engine,route,case):
+    import json
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.execution_authorization import publication_output_scope
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,cfg=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'id':[1,2],'right_id':[2,1],'amount':[10,20]}))
+    p={'other_name':'orders','left_on':'id','right_on':'right_id','how':'inner'}
+    inputs=['orders']
+    if case=='cross':
+        persist_original_data(loop,'other',pd.DataFrame({'id':[8,9],'amount':[100,200]}))
+        p={'other_name':'other','how':'cross'};inputs.append('other')
+    args={'name':'orders','operation':'merge','params':json.dumps(p),'save_as':'joined'}
+    native_operation_request(loop,'Perform the exact authorized join; preserve literal keys, both input roles, and actual row values.',['transform_data'])
+    permission=scope(datasets=tuple(inputs),operations=('transformation',))
+    for source in permission['sources']:source['allow_derived']=True
+    authorize_existing_request(loop,permitted=['transform_data'],business_scope=permission,
+        proposed=[ToolCall('actual_cross_or_self_merge','transform_data',args)])
+    rid,result=native_tool_receipt(loop,route,'transform_data',args)
+    child=read_original_frame(loop,'joined')
+    assert result['rows']==(4 if case=='cross' else 2)
+    assert child['amount_x'].tolist()==([10,10,20,20] if case=='cross' else [10,20])
+    assert child['amount_y'].tolist()==([100,200,100,200] if case=='cross' else [20,10])
+    assert result['transform_method']['configuration']['keys']==([] if case=='cross' else [{'left':'id','right':'right_id'}])
+    grants=publication_output_scope(loop)[1]['joined']
+    left,=[grant for grant in grants if grant['source_ref']=='orders']
+    assert left['_field_origins']['id_x']==['id'] and left['_field_origins']['amount_x']==['amount']
+    right=left if case=='self_merge' else next(grant for grant in grants if grant['source_ref']=='other')
+    assert right['_field_origins']['id_y']==['id'] and right['_field_origins']['amount_y']==['amount']
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    count,=[claim for claim in claims if claim['basis_refs'][0]['result_path']==['rows']]
+    assert count['value']==len(child) and count['target']['transform_method']==result['transform_method']

@@ -819,6 +819,9 @@ def reference_context_text(claim, members):
     if target.get('tool')=='curve_fitting' and target.get('curve_point') is not None and any(
             row['kind']=='quantity' and row['path']==[] for row in members):
         return _curve_point_context(claim,target['curve_point'],['target','curve_point'],'quantity')
+    if target.get('tool')=='transform_data' and target.get('transform_method') is not None and any(
+            row['kind']=='quantity' and row['path']==[] for row in members):
+        return _transform_caption(target['transform_method'],['target','transform_method'],target['parameters']['name'])
     if (target.get('tool')!='forecast' or basis[0].get('result_path')!=['forecast']
             or not target.get('forecast_method')):return ''
     indices=sorted({row['path'][0] for row in members if row['kind']=='quantity'
@@ -838,6 +841,20 @@ def reference_context_text(claim, members):
         '部分所引点的日期定位未获本轮披露资格，原时间定位保留，详情尚未完整交付。','limitation')))
     if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
     return '\n\n'.join(pieces)
+
+
+def _transform_caption(method,path,name):
+    if method is None:
+        return _cell(_present(path,'原变换的必要配置详情尚不可核，原执行依据保留。','limitation'))
+    from data_agent.tools.data_transform import transform_method_items
+    members=transform_method_items(method,name)
+    values=[[_present([*path,*member],label,'heading'),_displayed_detail([*path,*member],value)] for member,label,value,_ in members
+        if _detail_allowed([*path,*member])]
+    result=_cell(_present([*path,'operation'],'实际变换方法：'))+_cell(_displayed_detail([*path,'operation'],method['operation']))
+    if values:result+='\n\n'+_table([_heading([*path,'label'],'配置项'),_heading([*path,'value'],'实际值')],values)
+    if len(values)!=len(members):result+='\n\n'+_cell(_present([*path,'withheld'],
+        '部分变换配置详情未获本轮披露资格；原完整实参与实际结果保留。','limitation'))
+    return result
 
 
 def _scope_caption(claim, context, *, include_time=True):
@@ -930,12 +947,14 @@ def _scope_caption(claim, context, *, include_time=True):
                 pieces.append(_cell(_present(['target','observed_date_columns','withheld'],
                     '部分日期观测详情未获本轮披露资格，原完整证据保留。','limitation')))
         return '；'.join(pieces)
-    if (claim.get('target',{}).get('tool')=='transform_data'
-            and claim['target']['parameters']['operation']=='filter'):
+    if claim.get('target',{}).get('tool')=='transform_data':
         # A count or saved child does not publish the predicate's private
         # constants. Exact requested text uses the existing execution_text ref.
-        return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'；'+
-            _cell(_present(['target','parameters','operation'],'实际方法：filter；筛选表达式保留在原执行依据中，未在此公开。','limitation')))
+        if claim['target']['parameters']['operation']=='filter':
+            return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'；'+
+                _cell(_present(['target','parameters','operation'],'实际方法：filter；筛选表达式保留在原执行依据中，未在此公开。','limitation')))
+        return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'\n\n'+
+            _transform_caption(claim['target'].get('transform_method'),['target','transform_method'],claim['target']['parameters']['name']))
     details = [scope["dataset"]]
     for label in (scope["population"], scope["grain"]):
         if label and label not in {"当前回执读取范围", "原工具计算粒度"}:
@@ -1258,6 +1277,8 @@ def effect_text(effect):
         result+='\n\n'+_effect_method_details(effect)
         if gap:result+='\n\n'+_cell(_present(['completion_gap'],'部分处理未完成；已保存对象及真实数量保持。','limitation'))
         return result
+    if effect['action']=='transform_data' and effect.get('details',{}).get('transform_method') is not None:
+        result+='\n\n'+_transform_caption(effect['details']['transform_method'],['details','transform_method'],effect['arguments']['name'])
     if gap:result+='；'+_cell(_present(['completion_gap'],'部分处理未完成；已核效果保留，未核详情不公开。','limitation'))
     return result
 
@@ -1337,6 +1358,9 @@ class Renderer:
             for path in self._rendered_details.get(source['id'],()):
                 mapped=None
                 if (path[:2]==['target','curve_observation'] or
+                        path[:2]==['target','transform_method']
+                            and claim.get('target',{}).get('transform_method')==source.get('target',{}).get('transform_method')
+                            and claim['target']['parameters']==source['target']['parameters'] or
                         claim.get('target',{}).get('resample_audit') is not None and
                             (path[:2]==['target','resample_audit'] or path==['target','resample_output_rows']) or
                         claim.get('target',{}).get('tool')=='describe_dataset' and (

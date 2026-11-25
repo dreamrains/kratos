@@ -41,7 +41,7 @@ def _resample_input(frame, parameters):
 
 
 def _transform_parameters(arguments):
-    """One interpretation for public structured fields and legacy JSON."""
+    """One interpretation of the tool's structured fields and parameter JSON."""
     raw=arguments.get("params") or ""
     try:p=json.loads(raw) if raw else {}
     except (TypeError,json.JSONDecodeError) as exc:
@@ -65,6 +65,131 @@ def _transform_sources(arguments):
     names=[arguments["name"]]
     if arguments.get("operation")=="merge":names.append(_transform_parameters(arguments).get("other_name",""))
     return list(dict.fromkeys(names))
+
+
+def _rename_mapping(value):
+    if not isinstance(value,str):return value
+    result={}
+    for pair in value.split(','):
+        if ':' in pair:
+            old,new=pair.split(':',1);result[old.strip()]=new.strip()
+    return result
+
+
+def _merge_keys(parameters,left_columns,right_columns):
+    """Labels passed to the native merge, preserving literal comma/space names."""
+    identifiers=lambda value:([value] if isinstance(value,str) else list(value) if value is not None else [])
+    if parameters.get('how','inner')=='cross':return [],[]
+    if parameters.get('on') is not None:
+        selected=identifiers(parameters['on']);return selected,selected
+    left=identifiers(parameters.get('left_on'));right=identifiers(parameters.get('right_on'))
+    if not left and not right:left=right=[column for column in left_columns if column in right_columns]
+    return left,right
+
+
+def transform_method(arguments,schemas):
+    """The existing transform's actual configuration, without unused JSON.
+
+    Schemas come from this execution's exact input versions. This describes
+    the native operation; it neither grants fields nor interprets predicates.
+    """
+    from copy import deepcopy
+    p=_transform_parameters(arguments);op=arguments['operation'];name=arguments['name']
+    columns=lambda value:([item.strip() for item in value.split(',') if item.strip()]
+        if isinstance(value,str) else list(value) if value is not None else [])
+    identifiers=lambda value:([value] if isinstance(value,str) else list(value) if value is not None else [])
+    source=list(schemas[name])
+    if op in {'filter','resample'}:return None  # Their existing precise owners remain separate.
+    if op=='select':config={'columns':columns(p.get('columns',''))}
+    elif op=='sort':config={'by':columns(p.get('by','')),'ascending':str(p.get('ascending','true')).lower()=='true'}
+    elif op=='rename':
+        mapping=_rename_mapping(p.get('mapping','')) or {}
+        config={'renames':[{'source':column,'target':mapping[column]} for column in source if column in mapping]}
+    elif op=='group_aggregate':
+        agg=p.get('agg')
+        methods=([{'column':column,'methods':([functions] if isinstance(functions,str) else deepcopy(functions))}
+            for column,functions in agg.items()] if isinstance(agg,dict) and agg else
+            [{'column':None if p.get('agg_func','count')=='size' else p.get('agg_col',''),
+                'methods':[p.get('agg_func','count')]}])
+        config={'group_by':columns(p.get('group_by','')),'aggregations':methods}
+    elif op=='merge':
+        other=p['other_name'];left,right=_merge_keys(p,source,schemas[other])
+        config={'other_source':other,'how':p.get('how','inner'),
+            'keys':[{'left':a,'right':b} for a,b in zip(left,right)]}
+    elif op=='pivot':
+        if 'id_vars' in p:
+            ids=identifiers(p['id_vars']);values=identifiers(p.get('value_vars')) if p.get('value_vars') is not None else [c for c in source if c not in ids]
+            config={'mode':'melt','id_vars':ids,'value_vars':values,
+                'var_name':p.get('var_name','variable'),'value_name':p.get('value_name','value')}
+        else:
+            index=identifiers(p.get('index'));pivot=identifiers(p.get('columns'))
+            values=identifiers(p.get('values')) if p.get('values') is not None else [c for c in source if c not in [*index,*pivot]]
+            config={'mode':'pivot','index':index,'index_mode':'existing_index' if p.get('index') is None else 'columns',
+                'columns':pivot,'values':values}
+    else:raise ValueError('Unknown native transformation')
+    return {'operation':op,'configuration':config}
+
+
+def transform_method_items(method,name):
+    """Finite native configuration positions and their real input-field roles."""
+    from data_agent.agent.publication.contracts import fields
+    fields(method,{'operation','configuration'});op=method['operation'];c=method['configuration']
+    def label(value):
+        if not isinstance(value,str) or not value:raise ValueError('Invalid transform field or method identifier')
+        return value
+    def names(value):
+        if not isinstance(value,list):raise ValueError('Transform identifiers must be a list')
+        for item in value:label(item)
+        return value
+    rows=[]
+    def add(path,title,value,roles=None):rows.append((['configuration',*path],title,value,roles if roles is not None else {name:[]}))
+    def columns(key,title):
+        for i,column in enumerate(names(c[key])):add([key,i],title,column,{name:[column]})
+    if op=='select':
+        fields(c,{'columns'});columns('columns','实际选取字段')
+    elif op=='sort':
+        fields(c,{'by','ascending'});columns('by','实际排序字段')
+        if type(c['ascending']) is not bool:raise ValueError('Actual sort direction must be boolean')
+        add(['ascending'],'实际升序配置',c['ascending'])
+    elif op=='rename':
+        fields(c,{'renames'})
+        if not isinstance(c['renames'],list):raise ValueError('Actual renames must be a list')
+        for i,row in enumerate(c['renames']):
+            fields(row,{'source','target'});source=label(row['source']);label(row['target'])
+            for key,title in (('source','重命名原字段'),('target','重命名后字段')):
+                add(['renames',i,key],str(i+1)+'组'+title,row[key],{name:[source]})
+    elif op=='group_aggregate':
+        fields(c,{'group_by','aggregations'});columns('group_by','实际分组字段')
+        if not isinstance(c['aggregations'],list):raise ValueError('Actual aggregations must be a list')
+        for i,row in enumerate(c['aggregations']):
+            fields(row,{'column','methods'});column=row['column'];methods=names(row['methods'])
+            if column is not None:label(column)
+            elif methods!=['size']:raise ValueError('Only size has no value column')
+            roles={name:[] if column is None else [column]}
+            if column is not None:add(['aggregations',i,'column'],str(i+1)+'项实际聚合字段',column,roles)
+            for j,method_name in enumerate(methods):add(['aggregations',i,'methods',j],str(i+1)+'项实际聚合方法',method_name,roles)
+    elif op=='merge':
+        fields(c,{'other_source','how','keys'});other=label(c['other_source']);label(c['how'])
+        add(['other_source'],'实际合并来源',other,{other:[]});add(['how'],'实际连接方式',c['how'],{name:[],other:[]})
+        if not isinstance(c['keys'],list):raise ValueError('Actual join keys must be a list')
+        for i,row in enumerate(c['keys']):
+            fields(row,{'left','right'})
+            for key,title,source in (('left','左侧实际连接键',name),('right','右侧实际连接键',other)):
+                column=label(row[key]);add(['keys',i,key],str(i+1)+'组'+title,column,{source:[column]})
+    elif op=='pivot':
+        if c.get('mode')=='melt':
+            fields(c,{'mode','id_vars','value_vars','var_name','value_name'})
+            for key,title in (('id_vars','实际标识字段'),('value_vars','实际展开字段')):columns(key,title)
+            for key,title in (('var_name','变量字段名称'),('value_name','数值字段名称')):add([key],title,label(c[key]))
+        elif c.get('mode')=='pivot':
+            fields(c,{'mode','index','index_mode','columns','values'})
+            for key,title in (('index','实际索引字段'),('columns','实际列分组字段'),('values','实际数值字段')):columns(key,title)
+            if c['index_mode'] not in {'existing_index','columns'}:raise ValueError('Unknown pivot index role')
+            add(['index_mode'],'实际索引角色',c['index_mode'])
+        else:raise ValueError('Unknown pivot mode')
+        add(['mode'],'实际变换布局',c['mode'])
+    else:raise ValueError('Unknown native transform configuration')
+    return rows
 
 
 def literal_date_filter_scope(arguments):
@@ -213,11 +338,11 @@ def transform_input_fields(context, arguments):
             other = context.workspace.get(other_name)
             if other is None:
                 return {}
-            on = parameters.get('on')
-            left, right = parameters.get('left_on'), parameters.get('right_on')
-            common = [column for column in frame if column in other]
-            return {name: field_uses(identifier=pandas_labels(on or left) if on or left else common),
-                    other_name: field_uses(identifier=pandas_labels(on or right) if on or right else common)}
+            left,right=_merge_keys(parameters,list(frame.columns),list(other.columns))
+            uses={name:field_uses(identifier=left)}
+            for column,roles in field_uses(identifier=right).items():
+                uses.setdefault(other_name,{}).setdefault(column,set()).update(roles)
+            return uses
         if operation == 'filter':
             from data_agent.tools.data_understand import expression_field_uses
             return {name: expression_field_uses(parameters.get('condition', ''), frame)}
@@ -480,15 +605,7 @@ def transform_data(
             result = df[columns]
 
         elif operation == "rename":
-            mapping = p.get("mapping", "")
-            if isinstance(mapping, str):
-                rename_map = {}
-                for pair in mapping.split(","):
-                    if ":" in pair:
-                        old, new = pair.split(":", 1)
-                        rename_map[old.strip()] = new.strip()
-            else:
-                rename_map = mapping
+            rename_map = _rename_mapping(p.get("mapping", ""))
             result = df.rename(columns=rename_map)
 
         elif operation == "group_aggregate":
@@ -545,6 +662,8 @@ def transform_data(
         ensure_ascii=False,
     ) if p else ""
     sources=list(dict.fromkeys([name,other_name])) if operation=="merge" else [name]
+    method=(transform_method(locals(),{name:list(df.columns),**({other_name:list(other_df.columns)} if operation=='merge' else {})})
+        if operation not in {'filter','resample'} else None)
     derive_result = (workspace.derive_multi(sources,target_name,result,expression=f"{operation}: {expression}")
         if operation=="merge" else workspace.derive(name,target_name,result,expression=f"{operation}: {expression}"))
     if derive_result.startswith("Error:"):
@@ -555,6 +674,7 @@ def transform_data(
         "source_dataset": name,
         "source_datasets": sources,
         "parameters": p,
+        **({'transform_method':method} if method is not None else {}),
         **({"source_observation": {"rows": len(df), "observation_window": _observed_date_scope(df)}, "aggregate_measurements": aggregate_measurements}
            if operation == "group_aggregate" else {}),
         "operation": operation,

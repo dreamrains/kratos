@@ -495,14 +495,28 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","curve_point","contribution_method","forecast_method","synthesis_method","synthesis_contributions"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","curve_point","contribution_method","forecast_method","synthesis_method","synthesis_contributions","transform_method"})
+            if claim["target"]["dataset"] != claim["scope"]["dataset"] or not isinstance(claim["target"]["parameters"],dict):
+                raise ContractError("invalid_target", "原生事实目标与范围不一致。")
+            if (claim['target']['tool']=='transform_data'
+                    and claim['target']['parameters'].get('operation') not in {'filter','resample'}
+                    and 'transform_method' not in claim['target']):
+                raise ContractError('transform_method','原生变换缺少原生产者配置。')
+            if 'transform_method' in claim['target']:
+                target=claim['target'];method=target['transform_method']
+                if (target['tool']!='transform_data' or not isinstance(method,dict)
+                        or method.get('operation')!=target['parameters'].get('operation')):
+                    raise ContractError('transform_method','变换方法不属于原工具或操作。')
+                from data_agent.tools.data_transform import transform_method_items
+                try:transform_method_items(method,target['parameters']['name'])
+                except ContractError:raise
+                except (ValueError,TypeError,KeyError) as exc:
+                    raise ContractError('transform_method','原生变换配置结构无效。') from exc
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
             from data_agent.agent.publication.source_units import validate_source_unit_target
             validate_source_unit_target(claim)
-            if claim["target"]["dataset"] != claim["scope"]["dataset"] or not isinstance(claim["target"]["parameters"],dict):
-                raise ContractError("invalid_target", "原生事实目标与范围不一致。")
             if "subject_data_identities" in claim["target"]:
                 subject = claim["target"]["subject_data_identities"]
                 if (not isinstance(subject, dict) or set(subject) != {claim["scope"]["dataset"]}
@@ -783,6 +797,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             proofs[rid] = signature
     for effect in effects:
         fields(effect,{"id","session_id","action","arguments","object","before","permission_scope","receipt_id","result_sha256","data_identities"},{"details","completion_gap","source_writes"})
+        if not isinstance(effect['arguments'],dict):raise ContractError('effect_object','操作对象结构无效。')
         if 'source_writes' in effect:
             from data_agent.agent.operation_contracts import INPUT_OPERATIONS
             writes=effect['source_writes']
@@ -792,13 +807,26 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     or writes.get(effect['object']['name'])!=effect['object']['identity']):
                 raise ContractError('effect_source_writes','载入效果必须绑定原始、分析及可选归档的实际身份。')
         if "details" in effect and not isinstance(effect["details"],dict):raise ContractError("effect_details","操作详情必须为对象。")
+        if (effect['action']=='transform_data' and effect['arguments'].get('operation') not in {'filter','resample'}
+                and 'transform_method' not in effect.get('details',{})):
+            raise ContractError('transform_method','原生变换效果缺少原生产者配置。')
+        if 'transform_method' in effect.get('details',{}):
+            method=effect['details']['transform_method']
+            if (effect['action']!='transform_data' or not isinstance(method,dict)
+                    or method.get('operation')!=effect['arguments'].get('operation')):
+                raise ContractError('transform_method','变换效果的方法不属于原操作。')
+            from data_agent.tools.data_transform import transform_method_items
+            try:transform_method_items(method,effect['arguments']['name'])
+            except ContractError:raise
+            except (ValueError,TypeError,KeyError) as exc:
+                raise ContractError('transform_method','原生变换效果配置结构无效。') from exc
         if "completion_gap" in effect:
             _validate_gap(effect['completion_gap'], '操作缺口状态未知。', code='effect_gap')
         from data_agent.agent.operation_contracts import OPERATION_TOOLS
         if effect["session_id"]!=session_id or effect["action"] not in OPERATION_TOOLS or not effect["receipt_id"] or effect["before"].get("session_id")!=session_id:
             raise ContractError("effect_scope","操作效果不属于当前会话和已知操作。")
         if any(data_identities.get(n)!=i for n,i in effect["data_identities"].items()):raise ContractError("effect_identity","操作对象来源身份变化。")
-        if effect["object"].get("kind") not in {"dataset","file","business_task","program_output"} or not effect["object"].get("name") or not isinstance(effect["arguments"],dict):raise ContractError("effect_object","操作对象结构无效。")
+        if effect["object"].get("kind") not in {"dataset","file","business_task","program_output"} or not effect["object"].get("name"):raise ContractError("effect_object","操作对象结构无效。")
         text(effect["permission_scope"]);text(effect["result_sha256"])
     for artifact in artifacts:
         fields(artifact,{"id","session_id","path","type","description","sha256"},{"target"})

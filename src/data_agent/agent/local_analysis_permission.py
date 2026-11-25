@@ -72,22 +72,18 @@ def derived_source_grants(context, receipt, effect, grants):
         operation=args['operation']
     else:parameters={};operation=None
     if operation=='rename':
-        mapping=parameters.get('mapping',{})
-        if isinstance(mapping,str):mapping=dict(pair.split(':',1) for pair in mapping.split(',') if ':' in pair)
-        mapping={str(key).strip():str(value).strip() for key,value in mapping.items()}
+        from data_agent.tools.data_transform import _rename_mapping
+        mapping=_rename_mapping(parameters.get('mapping',{})) or {}
         for name,schema in schemas.items():
             for column in schema:
                 target=mapping.get(column,column)
                 if target in lineage:lineage[target].append((name,column))
     elif operation=='merge':
+        from data_agent.tools.data_transform import _merge_keys
         left=args['name'];right=parameters['other_name']
         common=set(schemas[left])&set(schemas[right])
-        on=parameters.get('on') or []
-        if isinstance(on,str):on=[part.strip() for part in on.split(',') if part.strip()]
-        if not on and parameters.get('left_on')==parameters.get('right_on') and parameters.get('left_on'):
-            on=parameters['left_on']
-            if isinstance(on,str):on=[part.strip() for part in on.split(',') if part.strip()]
-        if not on and not parameters.get('left_on') and not parameters.get('right_on'):on=list(common)
+        left_keys,right_keys=_merge_keys(parameters,list(schemas[left]),list(schemas[right]))
+        on={key for key,other in zip(left_keys,right_keys) if key==other}
         for name,suffix in ((left,'_x'),(right,'_y')):
             for column in schemas[name]:
                 target=column+suffix if column in common and column not in on else column
