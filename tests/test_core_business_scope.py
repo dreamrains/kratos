@@ -4762,7 +4762,8 @@ def test_topn_observation_uses_metadata_and_original_source_range(engine,route,c
 @pytest.mark.parametrize('route',['registry','direct','automatic'])
 @pytest.mark.parametrize('tool',['segmentation_analysis','cohort_analysis'])
 @pytest.mark.parametrize('metadata',[True,False])
-def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_product(engine,route,tool,metadata):
+@pytest.mark.parametrize('diagnostic',[True,False])
+def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_product(engine,route,tool,metadata,diagnostic):
     import json
     import pandas as pd
     from contextvars import Context
@@ -4791,6 +4792,9 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
         args={'name':'orders','user_col':'user','time_col':'when','event_col':'event'};key='cohort_method';output='cohorts'
         parameters={'cohort_user_col':'user','cohort_time_col':'when','cohort_event_col':'event','cohort_output':output}
         metrics=[];expected_n=4
+    if diagnostic:
+        parameters['segmentation_output' if tool=='segmentation_analysis' else 'cohort_output']='observation'
+        output='observation'
     persist_original_data(loop,'orders',data)
     original='Deliver the complete original method result, with only permitted actual method settings and observation details. Preserve original numbers, sample roles and unknown boundaries.'
     root=native_operation_request(loop,original,[tool])
@@ -4828,14 +4832,23 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
             else:target[key]['observed_dates']=['2026-02-02','2026-01-01']
             with pytest.raises(ContractError):freeze_host_snapshot(**broken)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
-    slot,=[slot for slot,row in json.loads(frame.view_json)['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
-    loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
-    response=Response(tool_calls=[ToolCall('formal_cluster_or_cohort','submit_answer',{'products':[slot],'content':[]})]);response.request_frame=frame
+    selected=[slot for slot,row in json.loads(frame.view_json)['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+    allowed=metadata or not diagnostic
+    assert bool(selected) is allowed
+    if diagnostic:assert claim['target']['output_scope']=={'fields':['x','y'] if tool=='segmentation_analysis' else ['user','when'],
+        'granularity':'metadata','row_scope':None}
+    loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],review_original=original,
+        review_proposals=[declaration],expected_result_available=allowed)
+    response=Response(tool_calls=[ToolCall('formal_cluster_or_cohort','submit_answer',{'products':selected,'content':[]})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
-    assert error is None and marker not in body and ('部分方法详情未获' in body) is (not metadata)
+    assert error is None and marker not in body and ('部分方法详情未获' in body) is (not metadata and allowed)
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     answer=read_answer(loop.session_id,reference)
+    if diagnostic:
+        assert next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])['value']==result['observation']
+        assert any(row['kind']=='claim' and row.get('ref')==claim['id'] and row['disposition']=='accepted'
+            for row in answer['render_trace']) is allowed
     paths=accepted_product_detail_paths(answer,'claim',claim['id'])
     assert (['target',key,'source_rows'] in paths) is metadata and (['target',key,'effective_rows'] in paths) is metadata
     assert not any('parameters' in p for p in paths)
@@ -4846,5 +4859,5 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
         text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
-        assert marker not in text and ('部分方法详情未获' in text) is (not metadata)
+        assert marker not in text and ('部分方法详情未获' in text) is (not metadata and allowed)
     assert path.read_bytes()==raw and len(author.requests)==1

@@ -529,6 +529,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             # the fixed policy footer must not bypass those positions.
             claim['limitations'][0]='请求簇数与实际非空簇数分别保留；簇编号只是当前模型标签，不代表业务等级。'
             key=claim["basis_refs"][0]["result_path"][0]
+            if key=='observation':
+                claim['target']['output_scope']={'fields':list(method['features']),'granularity':'metadata','row_scope':None}
             claim["target"]["deliverable"]=key in {"clusters","observation","requested_n_clusters","n_clusters","total_samples"}
             if key in {"requested_n_clusters","n_clusters"}:claim["unit"]="簇"
             elif key=="total_samples":claim["unit"]="条"
@@ -542,6 +544,9 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         for claim in facts:
             claim['target']['cohort_method']=deepcopy(method)
             key=claim["basis_refs"][0]["result_path"][0]
+            if key=='observation':
+                claim['target']['output_scope']={'fields':[method['user_col'],method['time_col']],
+                    'granularity':'metadata','row_scope':None}
             claim["target"]["deliverable"]=key in {"cohorts","observation"}
             if key=="cohorts" and result["status"]=="partial":
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"原范围有 "+str(result["observation"]["excluded_rows"])+" 条缺失用户/缺失或无效时间记录被排除；已计算的有效观测留存矩阵仍保留。"}
