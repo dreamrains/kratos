@@ -24,7 +24,7 @@ def _model_target(target):
     value=public_claim_target(target)
     # Exact parameters stay in the author context. Host-only frozen rendering
     # projections are not repeated on every point in the model's target table.
-    for key in ('observed_date_columns','resample_audit','resample_output_rows','curve_observation','curve_point','contribution_method','forecast_method','synthesis_method','synthesis_contributions','transform_method','ranking_method'):
+    for key in ('observed_date_columns','resample_audit','resample_output_rows','curve_observation','curve_point','contribution_method','forecast_method','synthesis_method','synthesis_contributions','transform_method','ranking_method','segmentation_method','cohort_method'):
         value.pop(key,None)
     return value
 

@@ -825,6 +825,9 @@ def reference_context_text(claim, members):
     if target.get('tool')=='top_n' and target.get('ranking_method') is not None and any(
             row['kind']=='quantity' and row['path']==[] for row in members):
         return _ranking_caption(target['ranking_method'])
+    if target.get('tool')=='segmentation_analysis' and target.get('segmentation_method') is not None and any(
+            row['kind']=='quantity' and row['path']==[] for row in members):
+        return _segmentation_caption(target['segmentation_method'])
     if (target.get('tool')!='forecast' or basis[0].get('result_path')!=['forecast']
             or not target.get('forecast_method')):return ''
     indices=sorted({row['path'][0] for row in members if row['kind']=='quantity'
@@ -844,6 +847,28 @@ def reference_context_text(claim, members):
         '部分所引点的日期定位未获本轮披露资格，原时间定位保留，详情尚未完整交付。','limitation')))
     if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
     return '\n\n'.join(pieces)
+
+
+def _method_table(path,members,policy):
+    values=[[_present([*path,*member],label,'heading'),_displayed_detail([*path,*member],value)]
+        for member,label,value,_ in members if _detail_allowed([*path,*member])]
+    pieces=[_cell(_present([*path,'method'],policy))]
+    if values:pieces.append(_table([_heading([*path,'label'],'方法项'),_heading([*path,'value'],'实际值')],values))
+    if len(values)!=len(members):pieces.append(_cell(_present([*path,'withheld'],
+        '部分方法详情未获本轮披露资格；完整实际配置、数量与原结果保留。','limitation')))
+    return '\n\n'.join(pieces)
+
+
+def _segmentation_caption(method):
+    from data_agent.tools.eda import segmentation_method_items
+    return _method_table(['target','segmentation_method'],segmentation_method_items(method),
+        '实际方法：StandardScaler后按原KMeans聚类；profile保原尺度，记录数不冒独立用户数。')
+
+
+def _cohort_caption(method):
+    from data_agent.tools.eda import cohort_method_items
+    return _method_table(['target','cohort_method'],cohort_method_items(method),
+        '实际方法：首次观测月分cohort，逐月去重用户；未到达月份未知，不补零。原观测日期不证明采集完整或授权窗口。')
 
 
 def _ranking_caption(method):
@@ -886,6 +911,10 @@ def _scope_caption(claim, context, *, include_time=True):
     scope = claim["scope"]
     if claim.get('target',{}).get('tool')=='top_n':
         return _ranking_caption(claim['target']['ranking_method'])
+    if claim.get('target',{}).get('tool')=='segmentation_analysis':
+        return _segmentation_caption(claim['target']['segmentation_method'])
+    if claim.get('target',{}).get('tool')=='cohort_analysis':
+        return _cohort_caption(claim['target']['cohort_method'])
     if claim.get('target',{}).get('tool')=='run_python':
         return _python_input_details(claim)
     if claim.get('target',{}).get('tool')=='contribute_decomposition':
@@ -1385,6 +1414,9 @@ class Renderer:
             for path in self._rendered_details.get(source['id'],()):
                 mapped=None
                 if (path[:2]==['target','curve_observation'] or
+                        path[:2] in (['target','segmentation_method'],['target','cohort_method'])
+                            and claim.get('target',{}).get(path[1])==source.get('target',{}).get(path[1])
+                            and claim['target']['parameters']==source['target']['parameters'] or
                         path[:2]==['target','ranking_method']
                             and claim.get('target',{}).get('ranking_method')==source.get('target',{}).get('ranking_method')
                             and claim['target']['parameters']==source['target']['parameters'] or

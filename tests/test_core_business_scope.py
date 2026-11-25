@@ -4700,3 +4700,151 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(engine,
         text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
         assert marker not in text and private not in text and ('请求前 '+str(n)+' 条记录' in text) is metadata
     assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('case',['metadata_full','records_only','metadata_returned_only'])
+def test_topn_observation_uses_metadata_and_original_source_range(engine,route,case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'when':pd.to_datetime([
+        '2026-09-01T09:00:00','2026-09-01T10:00:00','2026-09-01T11:00:00']),'amount':[10,20,30]}))
+    original='Deliver the true original-source and returned row diagnostic for this ranking, only where permitted. Its source count must not borrow the single returned record window.'
+    root=native_operation_request(loop,original,['top_n'])
+    args={'name':'orders','sort_by':'amount','n':1,'columns':'amount'}
+    declaration={'kind':'table','scope':{'datasets':['orders'],'metrics':['amount'],'parameters':{
+        'topn_sort_by':'amount','topn_ascending':False,'topn_n':1,'topn_columns':['amount'],'topn_output':'observation'}}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    window=None if case=='records_only' else {'start_date':'2026-09-01T09:00:00',
+        'end_date':'2026-09-01T11:00:00','filters':{'date_column':'when'}}
+    if case=='metadata_returned_only':window['start_date']='2026-09-01T11:00:00'
+    permission=scope(operations=('description',));permission['output_limits']=[{
+        'source_ref':'orders','fields':None,'row_scope':window,
+        'granularities':['records'] if case=='records_only' else ['metadata']}]
+    author=authorize_existing_request(loop,permitted=['top_n'],business_scope=permission,
+        proposed=[ToolCall('ranking_source_diagnostic','top_n',args)])
+    rid,result=native_tool_receipt(loop,route,'top_n',args)
+    assert result['records']==[{'amount':30}] and result['observation']=={'source_rows':3,'returned_rows':1}
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    observation,=[row for row in claims if row['basis_refs'][0]['result_path']==['observation']]
+    assert observation['target']['output_scope']=={'fields':[],'granularity':'metadata','row_scope':None}
+    runtime.publication_prompt(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==observation['id']]
+    allowed=case=='metadata_full';assert bool(selected) is allowed
+    loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],review_original=original,
+        review_proposals=[declaration],expected_result_available=allowed)
+    response=Response(tool_calls=[ToolCall('formal_source_diagnostic','submit_answer',{'products':selected,'content':[]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and ('源表记录数' in body) is allowed
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];answer=read_answer(loop.session_id,reference)
+    assert next(row for row in answer['source_snapshot']['claims'] if row['id']==observation['id'])['value']=={'source_rows':3,'returned_rows':1}
+    public=build_view(answer,'turn')[0]
+    assert ('源表记录数' in public['body']) is allowed
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    assert len(author.requests)==1
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('tool',['segmentation_analysis','cohort_analysis'])
+@pytest.mark.parametrize('metadata',[True,False])
+def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_product(engine,route,tool,metadata):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from copy import deepcopy
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.publication.contracts import ContractError,encode
+    from data_agent.tools.report import export_assistant_reply
+    from data_agent.session.history import load_session
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine;marker='PRIVATE_UNUSED_SOURCE_Alice'
+    if tool=='segmentation_analysis':
+        data=pd.DataFrame({'x':[0.,0.,10.,10.],'y':[1.,3.,11.,13.],'private':[marker]*4})
+        args={'name':'orders','features':'x,y','n_clusters':2};key='segmentation_method';output='clusters'
+        parameters={'segmentation_features':['x','y'],'segmentation_n_clusters':2,'segmentation_output':output}
+        metrics=['x','y'];expected_n=4
+    else:
+        data=pd.DataFrame({'user':['A','B','A','C'],'when':pd.to_datetime(['2026-01-01','2026-01-02','2026-02-01','2026-02-02']),
+            'event':['purchase']*4,'private':[marker]*4})
+        args={'name':'orders','user_col':'user','time_col':'when','event_col':'event'};key='cohort_method';output='cohorts'
+        parameters={'cohort_user_col':'user','cohort_time_col':'when','cohort_event_col':'event','cohort_output':output}
+        metrics=[];expected_n=4
+    persist_original_data(loop,'orders',data)
+    original='Deliver the complete original method result, with only permitted actual method settings and observation details. Preserve original numbers, sample roles and unknown boundaries.'
+    root=native_operation_request(loop,original,[tool])
+    declaration={'kind':'table','scope':{'datasets':['orders'],'metrics':metrics,'parameters':parameters}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    permission=scope(operations=('description',))
+    permission['output_limits']=[{'source_ref':'orders','fields':None,'row_scope':None,
+        'granularities':['aggregate','metadata'] if metadata else ['aggregate']}]
+    author=authorize_existing_request(loop,permitted=[tool],business_scope=permission,
+        proposed=[ToolCall('original_cluster_or_cohort',tool,args)])
+    rid,result=native_tool_receipt(loop,route,tool,args)
+    assert result['observation']['source_rows']==result['observation']['effective_rows']==expected_n
+    if tool=='segmentation_analysis':
+        profiles=sorted(result['clusters'],key=lambda row:row['profile']['x']['mean'])
+        assert [(row['size'],row['percentage'],row['profile']['x']['mean'],row['profile']['y']['mean']) for row in profiles]==[(2,50.,0.,2.),(2,50.,10.,12.)]
+    else:
+        assert result['cohorts']==[
+            {'cohort':'2026-01','size':2,'retention':{'month_0':100.,'month_1':50.},'user_counts':{'month_0':2,'month_1':1}},
+            {'cohort':'2026-02','size':1,'retention':{'month_0':100.,'month_1':None},'user_counts':{'month_0':1,'month_1':None}}]
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    claim,=[row for row in claims if row['basis_refs'][0]['result_path']==[output]]
+    assert claim['target'][key]['effective_rows']==4
+    runtime.publication_prompt(loop);read=loop._publication_runtime
+    if route=='registry' and metadata:
+        from data_agent.agent.publication.snapshots import freeze_host_snapshot
+        host=read.snapshot.as_dict();mechanical=deepcopy(host);mechanical.pop('schema')
+        assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
+        for fault in ('missing','boolean_count','extra','bad_method'):
+            broken=deepcopy(mechanical);target=next(row for row in broken['claims'] if row['id']==claim['id'])['target']
+            if fault=='missing':target.pop(key)
+            elif fault=='boolean_count':target[key]['effective_rows']=True
+            elif fault=='extra':target[key]['purpose']=marker
+            elif tool=='segmentation_analysis':target[key]['random_state']=43
+            else:target[key]['observed_dates']=['2026-02-02','2026-01-01']
+            with pytest.raises(ContractError):freeze_host_snapshot(**broken)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    slot,=[slot for slot,row in json.loads(frame.view_json)['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+    loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    response=Response(tool_calls=[ToolCall('formal_cluster_or_cohort','submit_answer',{'products':[slot],'content':[]})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and marker not in body and ('部分方法详情未获' in body) is (not metadata)
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    paths=accepted_product_detail_paths(answer,'claim',claim['id'])
+    assert (['target',key,'source_rows'] in paths) is metadata and (['target',key,'effective_rows'] in paths) is metadata
+    assert not any('parameters' in p for p in paths)
+    public=build_view(answer,'turn')[0]
+    assert marker not in encode(public) and Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    reply=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        assert marker not in text and ('部分方法详情未获' in text) is (not metadata)
+    assert path.read_bytes()==raw and len(author.requests)==1

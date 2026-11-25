@@ -700,6 +700,64 @@ def _cohort_result(frame,arguments):
             "排除原因可能重叠，excluded_rows为联合排除记录数；缺失的业务含义未知。"]}
 
 
+def cohort_method_items(method):
+    """Actual cohort fields and observation facts; dates do not grant rows."""
+    from data_agent.agent.publication.contracts import fields
+    counts=('source_rows','effective_rows','excluded_rows','missing_user_rows','missing_time_rows','invalid_time_rows')
+    fields(method,{'user_col','time_col','event_col','observed_dates','final_month_incomplete',*counts})
+    if (any(not isinstance(method[key],str) or not method[key] for key in ('user_col','time_col'))
+            or not isinstance(method['event_col'],str) or type(method['final_month_incomplete']) is not bool):
+        raise ValueError('Invalid cohort field identity or final-month state')
+    if (any(type(method[key]) is not int or method[key]<0 for key in counts)
+            or method['source_rows']!=method['effective_rows']+method['excluded_rows']
+            or any(method[key]>method['excluded_rows'] for key in counts[3:])):
+        raise ValueError('Invalid actual cohort counts')
+    dates=method['observed_dates']
+    from datetime import date
+    if not isinstance(dates,list) or len(dates)!=2 or any(not isinstance(v,str) for v in dates):
+        raise ValueError('Invalid original cohort observation dates')
+    if date.fromisoformat(dates[0])>date.fromisoformat(dates[1]):raise ValueError('Inverted cohort observation dates')
+    user=method['user_col'];time=method['time_col'];rows=[]
+    for key,title in (('user_col','实际用户标识字段'),('time_col','实际事件时间字段'),('event_col','声明事件字段（不筛选事件值）')):
+        if method[key]:rows.append(([key],title,method[key],[method[key]]))
+    rows.extend([(['observed_dates'],'原方法实际观测日期',dates,[time]),
+        (['final_month_incomplete'],'实际末月不完整',method['final_month_incomplete'],[time])])
+    titles=('来源记录数','有效事件记录数','联合排除记录数','缺失用户记录数','缺失时间记录数','无效时间记录数')
+    roles=([],[user,time],[user,time],[user],[time],[time])
+    rows.extend(([key],title,method[key],columns) for key,title,columns in zip(counts,titles,roles))
+    return rows
+
+
+def segmentation_method_items(method):
+    """Original StandardScaler/KMeans settings and actual sample/count roles."""
+    from data_agent.agent.publication.contracts import fields
+    counts=('n_clusters','actual_n_clusters','source_rows','effective_rows','excluded_rows')
+    fields(method,{'features','scaler','algorithm','random_state','n_init','missing_by_feature',*counts})
+    features=method['features']
+    if (not isinstance(features,list) or not features or any(not isinstance(c,str) or not c for c in features)
+            or len(set(features))!=len(features)):
+        raise ValueError('Invalid actual segmentation features')
+    if (method['scaler']!='StandardScaler' or method['algorithm']!='KMeans'
+            or type(method['random_state']) is not int or method['random_state']!=42
+            or type(method['n_init']) is not int or method['n_init']!=10):
+        raise ValueError('Changed original segmentation method')
+    missing=method['missing_by_feature']
+    if (any(type(method[key]) is not int or method[key]<0 for key in counts)
+            or not 1<=method['actual_n_clusters']<=method['n_clusters']<=method['effective_rows']
+            or method['source_rows']!=method['effective_rows']+method['excluded_rows']
+            or not isinstance(missing,dict) or set(missing)!=set(features)
+            or any(type(n) is not int or not 0<=n<=method['excluded_rows'] for n in missing.values())):
+        raise ValueError('Invalid actual segmentation counts')
+    rows=[(['features',i],'实际聚类特征',column,[column]) for i,column in enumerate(features)]
+    rows.extend(([key],title,method[key],[]) for key,title in
+        (('scaler','实际标准化方法'),('algorithm','实际聚类方法'),('random_state','原固定随机种子'),('n_init','原初始化次数'),('n_clusters','请求簇数')))
+    rows.extend(([key],title,method[key],features) for key,title in
+        (('actual_n_clusters','实际非空簇数'),('effective_rows','有效完整特征记录数'),('excluded_rows','联合排除记录数')))
+    rows.append((['source_rows'],'来源记录数',method['source_rows'],[]))
+    rows.extend((['missing_by_feature',column],'特征缺失记录数：'+column,n,[column]) for column,n in missing.items())
+    return rows
+
+
 def _recommend_statistical_test(n_a: int, n_b: int, metric_cols: list, result: dict) -> dict | None:
     """Recommend a statistical test based on the comparison context."""
     if n_a < 2 or n_b < 2 or not metric_cols:

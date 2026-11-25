@@ -513,10 +513,21 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         for claim in facts:
             claim['target']['ranking_method']=deepcopy(ranking)
             key=claim["basis_refs"][0]["result_path"][0]
+            if key=='observation':
+                claim['target']['output_scope']={'fields':[],'granularity':'metadata','row_scope':None}
             claim["target"]["deliverable"]=key in {"records","observation","n"}
             if key=='n':claim['unit']='条'
     if receipt["tool_name"]=="segmentation_analysis":
+        from data_agent.tools.eda import segmentation_method_items
+        method=dict(deepcopy(result['parameters']),actual_n_clusters=result['n_clusters'],
+            source_rows=result['observation']['source_rows'],effective_rows=result['observation']['effective_rows'],
+            excluded_rows=result['observation']['excluded_rows'],missing_by_feature=deepcopy(result['observation']['missing_by_feature']))
+        segmentation_method_items(method)
         for claim in facts:
+            claim['target']['segmentation_method']=deepcopy(method)
+            # Counts now occupy their qualified actual method positions;
+            # the fixed policy footer must not bypass those positions.
+            claim['limitations'][0]='请求簇数与实际非空簇数分别保留；簇编号只是当前模型标签，不代表业务等级。'
             key=claim["basis_refs"][0]["result_path"][0]
             claim["target"]["deliverable"]=key in {"clusters","observation","requested_n_clusters","n_clusters","total_samples"}
             if key in {"requested_n_clusters","n_clusters"}:claim["unit"]="簇"
@@ -524,7 +535,12 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if key=="clusters" and result["completion_gaps"]:
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(result["completion_gaps"])}
     if receipt["tool_name"]=="cohort_analysis":
+        from data_agent.tools.eda import cohort_method_items
+        method=dict(deepcopy(result['parameters']),observed_dates=deepcopy(result['observation_window']),
+            final_month_incomplete=result['final_month_incomplete'],**deepcopy(result['observation']))
+        cohort_method_items(method)
         for claim in facts:
+            claim['target']['cohort_method']=deepcopy(method)
             key=claim["basis_refs"][0]["result_path"][0]
             claim["target"]["deliverable"]=key in {"cohorts","observation"}
             if key=="cohorts" and result["status"]=="partial":

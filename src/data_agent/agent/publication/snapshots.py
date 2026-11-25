@@ -495,7 +495,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","curve_point","contribution_method","forecast_method","synthesis_method","synthesis_contributions","transform_method","ranking_method"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","curve_point","contribution_method","forecast_method","synthesis_method","synthesis_contributions","transform_method","ranking_method","segmentation_method","cohort_method"})
             if claim["target"]["dataset"] != claim["scope"]["dataset"] or not isinstance(claim["target"]["parameters"],dict):
                 raise ContractError("invalid_target", "原生事实目标与范围不一致。")
             if (claim['target']['tool']=='transform_data'
@@ -520,6 +520,16 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 except ContractError:raise
                 except (ValueError,TypeError,KeyError) as exc:
                     raise ContractError('ranking_method','原排序配置或计数结构无效。') from exc
+            for method_tool,method_key in (('segmentation_analysis','segmentation_method'),('cohort_analysis','cohort_method')):
+                if claim['target']['tool']!=method_tool and method_key not in claim['target']:continue
+                if claim['target']['tool']!=method_tool or method_key not in claim['target']:
+                    raise ContractError(method_key,'原方法详情缺失或不属于本生产者。')
+                from data_agent.tools.eda import segmentation_method_items,cohort_method_items
+                items=segmentation_method_items if method_tool=='segmentation_analysis' else cohort_method_items
+                try:items(claim['target'][method_key])
+                except ContractError:raise
+                except (ValueError,TypeError,KeyError) as exc:
+                    raise ContractError(method_key,'原方法配置或观察数量结构无效。') from exc
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
