@@ -107,7 +107,10 @@ def test_actual_native_parameters_are_not_filled_from_an_old_plan(engine,monkeyp
         assert seen==[('describe_dataset',supplied)]
         receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
         assert receipt['arguments']==supplied
-        data=next(e['web']['data'] for e in events if e['type']=='tool_result')
+        from data_agent.agent.publication.facts import load_receipt_result
+        loop._auto_save()
+        _,_,data,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
+        assert any(e['type']=='tool_result' for e in events)
         assert data['shape']['rows']==12
         stats=next(f['stats'] for f in data['field_statistics'] if f['name']=='amount')
         if supplied.get('record_count'):
@@ -167,7 +170,10 @@ def test_explicit_native_parameters_keep_defaults_and_actual_topn_result(engine)
     assert not loop.client.transport.authorization_requests
     assert [r['execution_authorization'] for r in loop.context.analysis_state.answer_requirements if r.get('execution_authorization')]==[grant]
     assert sum(bool(r.get('execution_authorization')) for r in loop.context.analysis_state.answer_requirements)==1
-    result=next(e['web']['data'] for e in events if e['type']=='tool_result')
-    assert len(result['records'])==2 and result['parameters']['n']==2
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='top_n')
+    from data_agent.agent.publication.facts import load_receipt_result
+    loop._auto_save()
+    _,_,result,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
+    assert any(e['type']=='tool_result' for e in events)
+    assert len(result['records'])==2 and result['parameters']['n']==2
     assert receipt['arguments']==args

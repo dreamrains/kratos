@@ -784,7 +784,8 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     if key not in {'presentation','output_scope'}:text(value)
                 if 'output_scope' in proof:
                     output = proof['output_scope']
-                    fields(output,{'granularity','fields','row_scope'})
+                    fields(output,{'granularity','fields','row_scope'},{'reference_date'})
+                    if output.get('reference_date') is not None:text(output['reference_date'],limit=128)
                     if output['granularity'] not in {'aggregate','records','metadata'} or not isinstance(output['fields'],list):
                         raise ContractError('chart_output_scope','图表披露元信息无效。')
                 if 'presentation' in proof:

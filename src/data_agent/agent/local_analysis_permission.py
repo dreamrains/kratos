@@ -283,6 +283,8 @@ def project_analysis_tools(loop, tools, sources):
             parameters['metric_formulas']['description'] = '可选独立比率定义，别名仍须选入 metrics 数组。'
         if unit_columns:
             units = parameters['source_unit_columns']
+            if 'anyOf' in units:
+                units = next(branch for branch in units['anyOf'] if branch.get('type')=='object')
             units['description'] = ('只有明确知道实际文本列承载所选指标的单位时才填写。'
                                     '不能把数值列或普通维度当单位，未声明单位就省略本项。')
             units['additionalProperties']['enum'] = unit_columns

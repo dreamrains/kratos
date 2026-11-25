@@ -210,6 +210,7 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
     use their original receipt/C14; this reader creates no execution permission.
     """
     from copy import deepcopy
+    from contextvars import Context
     from data_agent.session.history import list_artifacts,load_session
     from data_agent.agent.publication.runtime import is_read_only_session
     from data_agent.agent.operation_contracts import RECORD_OPERATIONS
@@ -237,8 +238,7 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     current=context if context is not None else get_current_context()
-    try:
-        state=deepcopy(current.analysis_state) if current is not None and current.session_id==session_id else load_analysis_state(session_id)
+    def read_original_receipts(state):
         isolated=AgentContext(session_id=session_id,project_name=state.project_name,analysis_state=state)
         with use_agent_context(isolated):
             for receipt in state.tool_receipts:
@@ -276,6 +276,11 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
                            for artifact in artifacts):allowed.add(path)
                 except (ValueError,OSError,KeyError,TypeError,OverflowError):
                     continue
+    try:
+        state=deepcopy(current.analysis_state) if current is not None and current.session_id==session_id else load_analysis_state(session_id)
+        # A public reader must not replace the caller's live execution context.
+        # Its copy still verifies original receipts and scope in a fresh context.
+        Context().run(read_original_receipts,state)
     except (ValueError,OSError,KeyError,TypeError,AttributeError):
         pass
     return [row for row in outputs if row['path'] in paths and row['path'] in allowed]

@@ -438,7 +438,7 @@
 
 **阶段结论。** local18完整执行原16文件合同／方法集1607项，1016过／591失败，0收集错误；pytest／外层均1，1515.44秒，无tracked／index／草稿漂移，已封存并逐成员SHA核验。整包验收未通过，完整离线／HTTP／整包浏览器尚未执行；原有限12／16／17及browser12仍只保各自局部证据。失败先按原问→来源→执行→产品→审核→公开定位，不统称作者问题、不弱化原值／权限／故障oracle。
 
-当前集中修复已核首偏离：`describe_deliveries`在record_count请求遇日期列时额外声明calendar_days，扩大必要分母；原生group_aggregate在无日期观测时读取不存在的columns键。已原位修正，日期观测及显式日数能力保留，运行待新候选统一核。导出观察器直接切原接口artifact_path及实际sessions根目录；上传观察器核claimed票据，并继续核准确load回执／原CSV／源版及持久对象，不恢复退休loaded标志。其余591失败仍逐根因诊断中，未结清，不启动新批或提前签静态就绪。
+当前集中修复已核首偏离：`describe_deliveries`在record_count请求遇日期列时额外声明calendar_days，扩大必要分母；原生group_aggregate在无日期观测时读取不存在的columns键。后续核出图快照漏接同一原生产者的reference_date、公开附件reader在活跃执行上下文切换后被原守卫拒绝、单位列SDK投影未接真实nullable对象分支；均在原属主定点修正，不改变执行／披露权限。日期观测及显式日数能力保留。对应P1-12／P3-08／P5-14、16、20的“静态已结”已被本批反证限缩，运行待验。导出观察器切原接口artifact_path及实际sessions根目录；上传核claimed票据及准确load回执／原CSV／源版；方法结果从原回执读取，不恢复公开raw data。图夹具把同一原title／text／annotation断言移到审核回调外，避免被一次审核的异常隔离吞掉；原review到达和原值判据保持。真实参数resample_agg、图data、无空metrics和无schema的HostSnapshot消费者原位迁移；负权限的独立固定作者提供原deny，不恢复已退语言裁决。其余591失败未结清；必要定位运行单列WIP身份及完整原件，不作资格／整包通过，已知首偏离闭合后仍须回完整16文件集合。
 
 | 关键候选／观察范围 | 实际结果／边界 | 原件 |
 |---|---|---|

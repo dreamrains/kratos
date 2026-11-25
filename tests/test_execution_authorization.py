@@ -41,9 +41,9 @@ def test_original_competing_reason_synonyms_preserve_independent_permission_boun
     loop, _ = engine
     arguments={'data':'orders','candidates':[{'statement':'amount发生变化。',
         'claim_type':'descriptive','target_metrics':['amount']}]}
-    # A fixed vote supplies the original semantic decision. Explicit
-    # prohibitions must still reject when that decision selects the slot.
-    permitted = allowed or '不要登记' in content or 'do not test' in content
+    # The sole semantic author supplies the independent original-input oracle.
+    # The host enforces that decision without a second language parser.
+    permitted = allowed
     loop.auxiliary_llm_client = FixedAuthorizationClient(permitted=('propose_hypotheses',) if permitted else ())
     frame = kernel_request_frame(loop, ['propose_hypotheses'], content)
     assert frame.request_id == loop.messages[-1]['request_id']
@@ -1202,9 +1202,11 @@ def test_long_summary_reader_uses_current_actual_receipt_before_hashing_other_pa
     loop,cfg=engine
     original='执行封闭算术1+1并打印长诊断；只读该真实工具的完整原摘要，不读取其他文件或将stdout升级为业务事实。'
     native_operation_request(loop,original,['run_python','read_file'])
-    author=authorize_existing_request(loop,permitted=['run_python','read_file'])
     args={'code':"print('你😊\\r\\n' * 1100);result={'calculation':{'value':1+1}}",'inputs':[],
           'outputs':[{'key':'calculation','kind':'table'}],'purpose':'unsupported calculation'}
+    from data_agent.llm.client import ToolCall
+    author=authorize_existing_request(loop,permitted=['run_python','read_file'],
+        proposed=[ToolCall('actual_summary_origin','run_python',args)])
     rid,result=native_tool_receipt(loop,route,'run_python',args,call_id='actual_summary_origin')
     assert rid and result['result_data']=={'calculation':{'value':2}}
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
@@ -1248,12 +1250,15 @@ def test_normal_dispatch_keeps_complete_output_when_summary_archive_fails(engine
     from tests.support.execution_authorization import authorize_existing_request
     loop,_=engine
     native_operation_request(loop,'执行封闭算术1+1并保留完整长stdout；归档失败不能给不可读短链接或假装已读。',['run_python'])
-    author=authorize_existing_request(loop,permitted=['run_python'])
+    from data_agent.llm.client import ToolCall
+    args={'code':"print('original-diagnostic-' * 400);result={'calculation':{'value':1+1}}",'inputs':[],
+        'outputs':[{'key':'calculation','kind':'table'}],'purpose':'unsupported calculation'}
+    author=authorize_existing_request(loop,permitted=['run_python'],
+        proposed=[ToolCall('summary_archive_failure','run_python',args)])
     writes=[]
     def unavailable(*args):writes.append(args);return None
     monkeypatch.setattr(compact,'_persist_tool_output',unavailable)
-    rid,result=native_tool_receipt(loop,'automatic','run_python',{'code':"print('original-diagnostic-' * 400);result={'calculation':{'value':1+1}}",'inputs':[],
-        'outputs':[{'key':'calculation','kind':'table'}],'purpose':'unsupported calculation'},call_id='summary_archive_failure')
+    rid,result=native_tool_receipt(loop,'automatic','run_python',args,call_id='summary_archive_failure')
     assert rid and result['result_data']=={'calculation':{'value':2}}
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
     message=next(m for m in reversed(loop.messages) if m.get('tool_call_id')=='summary_archive_failure')

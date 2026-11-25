@@ -48,13 +48,8 @@ def _publish_scoped_chart_fixture(loop,receipt_id,expected_title,*,accept=True,e
     owner=current_request_root(loop.context.analysis_state,loop.messages)['id']
     reviewed=[]
     def review(view):
+        reviewed.append(deepcopy(view))
         chart,=[part for part in view['parts'] if part.get('purpose')=='chart_presentation']
-        assert chart['chart_presentation']['title']==expected_title
-        assert chart['text']==(expected_title or '图内文字与数据（未设置标题）')
-        if expected_annotation is not None:
-            assert any(expected_annotation in row['text'].replace('<br>','')
-                for row in chart['chart_presentation']['annotations'])
-        reviewed.append(view)
         return bind(view,document(view,[{'part_id':part['part_id'],
             'disposition':'gap' if part is chart and not accept else 'accept',
             'reason':'Original fixture excludes the private title.' if part is chart and not accept else
@@ -64,6 +59,12 @@ def _publish_scoped_chart_fixture(loop,receipt_id,expected_title,*,accept=True,e
     answer=compose_component(service,sections=[{'requirement_ids':[owner],
         'parts':[{'kind':'artifact','ref':artifact['id']}]}],selected={('artifact',artifact['id']):[owner]}).as_dict()
     assert len(reviewed)==1
+    chart,=[part for part in reviewed[0]['parts'] if part.get('purpose')=='chart_presentation']
+    assert chart['chart_presentation']['title']==expected_title
+    assert chart['text']==(expected_title or '图内文字与数据（未设置标题）')
+    if expected_annotation is not None:
+        assert any(expected_annotation in row['text'].replace('<br>','')
+            for row in chart['chart_presentation']['annotations'])
     loop._publication_service=service;loop._accepted_answer=answer
     from uuid import uuid4
     assert commit(loop,{'role':'assistant','reply_id':uuid4().hex,'content':answer['body']},answer['body']) is None
@@ -1127,8 +1128,8 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
     state=(root/'analysis_state.json').read_bytes()
     warm=public_artifacts(loop.session_id,context=loop.context)
     cold=Context().run(lambda:public_artifacts(loop.session_id))
-    for projected in (warm,cold):
-        assert any(row.get('id')==artifact['id'] for row in projected) is visible
+    for reader,projected in (('warm',warm),('cold',cold)):
+        assert any(row.get('id')==artifact['id'] for row in projected) is visible,(reader,projected)
     with create_app().test_client() as http:
         for url in ('/api/artifacts/'+loop.session_id,'/api/sessions/'+loop.session_id+'/artifacts-list'):
             response=http.get(url)
@@ -2028,7 +2029,9 @@ def test_old_catalogue_original_keeps_bytes_but_cannot_requalify_a_private_aa_en
     _,_,reference,answer,raw=completed_original(loop,cfg)
     original=cfg.sessions_resolved/loop.session_id/reference['path']
     native_operation_request(loop,'List currently readable source metadata without turning private AA originals into generic file authority.',['list_files'])
-    author=authorize_existing_request(loop,permitted=['list_files'],business_scope=scope(datasets=(),operations=('reference',)))
+    from data_agent.llm.client import ToolCall
+    author=authorize_existing_request(loop,permitted=['list_files'],business_scope=scope(datasets=(),operations=('reference',)),
+        proposed=[ToolCall('original_catalogue','list_files',{'pattern':'**/*'})])
     # Controlled historical producer: capture and execute the exact old
     # catalogue rule before its immutable result is sealed. Never edit an
     # archived receipt or waive its hash to make the current refusal reachable.
@@ -2566,7 +2569,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     if route=='registry' and case=='full_source':
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
         from data_agent.agent.publication.contracts import ContractError
-        host=loop._publication_runtime.snapshot.as_dict();mechanical=deepcopy(host);mechanical.pop('schema')
+        host=loop._publication_runtime.snapshot.as_dict();mechanical=deepcopy(host)
         assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
         for product_kind in ('claim','effect'):
             for fault in ('owner','bool_count','timezone','extra'):
@@ -2730,7 +2733,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     product=by_path[('backtest',) if disclosure=='history' else ('forecast',)]
     from data_agent.agent.publication.snapshots import freeze_host_snapshot
     from data_agent.agent.publication.contracts import ContractError
-    mechanical=loop._publication_runtime.snapshot.as_dict();mechanical.pop('schema')
+    mechanical=loop._publication_runtime.snapshot.as_dict()
     assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
     for fault in ('wrong_owner','bool_count','extra_field'):
         changed=deepcopy(mechanical)
@@ -2893,7 +2896,7 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     if route=='registry':
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
         from data_agent.agent.publication.contracts import ContractError
-        mechanical=loop._publication_runtime.snapshot.as_dict();mechanical.pop('schema')
+        mechanical=loop._publication_runtime.snapshot.as_dict()
         assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
         for fault in ('missing','wrong_owner','bool_count','denominator','extra'):
             changed=deepcopy(mechanical);target=next(row['target'] for row in changed['claims'] if row['id']==total['id'])
@@ -2995,7 +2998,7 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,m
     from copy import deepcopy
     from data_agent.agent.publication.snapshots import freeze_host_snapshot
     from data_agent.agent.publication.contracts import ContractError
-    original_host=loop._publication_runtime.snapshot.as_dict();mechanical=deepcopy(original_host);mechanical.pop('schema')
+    original_host=loop._publication_runtime.snapshot.as_dict();mechanical=deepcopy(original_host)
     assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
     method=leaf['target']['curve_observation']
     assert method['effective_n']==7 and method['observed_x_range']==[1.,7.]
@@ -3544,7 +3547,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     from copy import deepcopy
     from data_agent.agent.publication.snapshots import freeze_host_snapshot
     from data_agent.agent.publication.contracts import ContractError
-    original_host=loop._publication_runtime.snapshot.as_dict();mechanical=deepcopy(original_host);mechanical.pop('schema')
+    original_host=loop._publication_runtime.snapshot.as_dict();mechanical=deepcopy(original_host)
     assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
     if route=='registry':
         for fault in ('missing','count','field','day','time','owner','total','extra'):
@@ -4256,7 +4259,7 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     permission=scope(operations=('transformation',))
     permission['output_limits']=[{'source_ref':'orders','fields':['day','amount'],'row_scope':None,
         'granularities':['aggregate','metadata'] if metadata else ['aggregate']}]
-    args={'name':'orders','operation':'resample','date_col':'day','freq':'D','agg':{'amount':'sum'}}
+    args={'name':'orders','operation':'resample','date_col':'day','freq':'D','resample_agg':{'amount':'sum'}}
     author=authorize_existing_request(loop,permitted=['transform_data'],business_scope=permission,
         proposed=[ToolCall('original_resample','transform_data',args)])
     rid,result=native_tool_receipt(loop,route,'transform_data',args)
@@ -4391,7 +4394,7 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
         '2026-09-01T09:00:00','2026-09-01T10:00:00']),'amount':[10,20]}))
     original='Resample the authorized source daily, then execute Python once on that child and deliver only its permitted raw output. A midnight bucket must not replace original contributing timestamps.'
     root=native_operation_request(loop,original,['transform_data','run_python'])
-    transform={'name':'orders','operation':'resample','date_col':'when','freq':'D','agg':{'amount':'sum'},'save_as':'daily'}
+    transform={'name':'orders','operation':'resample','date_col':'when','freq':'D','resample_agg':{'amount':'sum'},'save_as':'daily'}
     args={'code':"result={'total':float(get_dataset('daily')['amount'].sum())}",
         'purpose':'exact child execution output','inputs':['daily'],'outputs':[{'key':'total','kind':'measurement'}]}
     declaration=_operation_spec('run_python',args,['daily'])
@@ -4540,7 +4543,7 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
         from data_agent.agent.publication.contracts import ContractError
         import data_agent.agent.publication.native as native
-        original_snapshot=read.snapshot.as_dict();mechanical=deepcopy(original_snapshot);mechanical.pop('schema')
+        original_snapshot=read.snapshot.as_dict();mechanical=deepcopy(original_snapshot)
         assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
         for owner in ('claim','effect'):
             for fault in ('missing','extra','wrong_shape','wrong_operation'):
@@ -4720,7 +4723,7 @@ def test_transform_from_daily_child_keeps_original_clock_for_count_and_configura
     root=native_operation_request(loop,original,['transform_data'])
     declaration={'kind':'measurement','scope':{'datasets':['sorted_daily'],'quantity':'rows'}}
     declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
-    daily={'name':'orders','operation':'resample','date_col':'when','freq':'D','agg':{'amount':'sum'},'save_as':'daily'}
+    daily={'name':'orders','operation':'resample','date_col':'when','freq':'D','resample_agg':{'amount':'sum'},'save_as':'daily'}
     args={'name':'daily','operation':'sort','sort_by':['amount'],'ascending':False,'save_as':'sorted_daily'}
     window={'start_date':'2026-09-01T09:00:00','end_date':'2026-09-01T10:00:00','filters':{'date_column':'when'}}
     if case=='midnight_only':window.update(start_date='2026-09-01T00:00:00',end_date='2026-09-01T00:00:01')
@@ -4855,7 +4858,7 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(engine,
     runtime.publication_prompt(loop);read=loop._publication_runtime
     if route=='registry' and case=='default_sort':
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
-        original_host=read.snapshot.as_dict();mechanical=deepcopy(original_host);mechanical.pop('schema')
+        original_host=read.snapshot.as_dict();mechanical=deepcopy(original_host)
         assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
         for fault in ('missing','boolean_count','extra','return_above_request'):
             broken=deepcopy(mechanical);target=next(row for row in broken['claims'] if row['id']==claim['id'])['target']
@@ -4879,7 +4882,8 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(engine,
     response=Response(tool_calls=[ToolCall('formal_ranking_method','submit_answer',{'products':selected,'content':content})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
     assert error is None and marker not in body and private not in body
-    assert 'sort_values' in body and ('请求前 '+str(n)+' 条记录' in body) is metadata
+    from tests.support.rendered_text import visible_text
+    assert 'sort_values' in visible_text(body) and ('请求前 '+str(n)+' 条记录' in body) is metadata
     assert ('部分排序方法详情未获' in body) is (case in {'hidden_sort','records_only'})
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
@@ -5001,7 +5005,8 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     persist_original_data(loop,'orders',data)
     original='Deliver the complete original method result, with only permitted actual method settings and observation details. Preserve original numbers, sample roles and unknown boundaries.'
     root=native_operation_request(loop,original,[tool])
-    declaration={'kind':'table','scope':{'datasets':['orders'],'metrics':metrics,'parameters':parameters}}
+    declaration={'kind':'table','scope':{'datasets':['orders'],'parameters':parameters}}
+    if metrics:declaration['scope']['metrics']=metrics
     declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
     permission=scope(operations=('description',))
     permission['output_limits']=[{'source_ref':'orders','fields':None,'row_scope':None,
@@ -5024,7 +5029,7 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     runtime.publication_prompt(loop);read=loop._publication_runtime
     if route=='registry' and metadata:
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
-        host=read.snapshot.as_dict();mechanical=deepcopy(host);mechanical.pop('schema')
+        host=read.snapshot.as_dict();mechanical=deepcopy(host)
         assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
         for fault in ('missing','boolean_count','extra','bad_method'):
             broken=deepcopy(mechanical);target=next(row for row in broken['claims'] if row['id']==claim['id'])['target']
@@ -5125,7 +5130,7 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     runtime.publication_prompt(loop);read=loop._publication_runtime
     if route=='registry' and metadata and member=='diagnostic':
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
-        host=read.snapshot.as_dict();mechanical=deepcopy(host);mechanical.pop('schema')
+        host=read.snapshot.as_dict();mechanical=deepcopy(host)
         assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
         for fault in ('missing','boolean_count','extra','bad_role'):
             broken=deepcopy(mechanical);target=next(row for row in broken['claims'] if row['id']==claim['id'])['target']
@@ -5233,7 +5238,7 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member(engine,
     runtime.publication_prompt(loop);read=loop._publication_runtime
     if route=='registry' and metadata:
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
-        host=read.snapshot.as_dict();mechanical=deepcopy(host);mechanical.pop('schema')
+        host=read.snapshot.as_dict();mechanical=deepcopy(host)
         assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
         for fault in ('missing','boolean_operand','extra','wrong_temporal'):
             broken=deepcopy(mechanical);target=next(row for row in broken['claims'] if row['id']==claim['id'])['target']
@@ -5333,7 +5338,7 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(engi
     runtime.publication_prompt(loop);read=loop._publication_runtime
     if route=='registry' and fields_allowed and metadata:
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
-        host=read.snapshot.as_dict();mechanical=deepcopy(host);mechanical.pop('schema')
+        host=read.snapshot.as_dict();mechanical=deepcopy(host)
         assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
         for fault in ('missing','extra','bad_order','wrong_owner','bad_tool'):
             broken=deepcopy(mechanical);target=next(row for row in broken['claims'] if row['id']==claim['id'])['target']
@@ -5437,7 +5442,7 @@ def test_group_source_calendar_days_keeps_its_own_field_endpoints_and_same_answe
     progress=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
     assert 'PRIVATE_DATE_Alice' not in encode(progress) and '2030-' not in encode(progress)
     runtime.publication_prompt(loop);read=loop._publication_runtime
-    mechanical=read.snapshot.as_dict();mechanical.pop('schema')
+    mechanical=read.snapshot.as_dict()
     assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
     if mode=='product' and route=='registry':
         broken=deepcopy(mechanical);target=next(row['target'] for row in broken['claims'] if row['id']==days['id'])
@@ -5658,7 +5663,7 @@ def test_native_derived_publication_readers_keep_parent_instants_and_future_coor
     args=({'name':'child','date_col':column,'target_col':'amount','periods':3,'method':'auto'} if consumer=='forecast' else
         {'datasets':'child,other','date_col':column,'metrics':'child:amount,other:orders'} if consumer=='synthesize_time_series' else
         {'inputs':['child'],'code':"df=get_dataset('child'); result={'total':int(df['amount'].sum())}",'outputs':[{'key':'total','kind':'measurement'}],'purpose':'original raw output'} if consumer=='run_python' else
-        {'name':'child','chart_type':'line','x_col':column,'y_col':'amount','purpose':'exploratory','title':'Native child original values'})
+        {'data':'child','chart_type':'line','x_col':column,'y_col':'amount','purpose':'exploratory','title':'Native child original values'})
     if consumer=='synthesize_time_series' and operation=='rename':
         # Both explicitly selected inputs use the same actual date-role name;
         # each still resolves to its own original source identity and clock.

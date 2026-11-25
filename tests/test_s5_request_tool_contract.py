@@ -76,8 +76,13 @@ def test_original_accepted_diag02_method_is_in_next_actual_sdk_request(engine):
     assert definitions['describe_dataset'] == offered
     expected = registry.get('describe_dataset').to_llm_schema()
     units = expected['parameters']['properties']['source_unit_columns']
+    if 'anyOf' in units:
+        units = next(branch for branch in units['anyOf'] if branch.get('type')=='object')
+    offered_units = offered['parameters']['properties']['source_unit_columns']
+    if 'anyOf' in offered_units:
+        offered_units = next(branch for branch in offered_units['anyOf'] if branch.get('type')=='object')
     units['additionalProperties']['enum'] = ['channel', 'order_id']
-    units['description'] = offered['parameters']['properties']['source_unit_columns']['description']
+    units['description'] = offered_units['description']
     assert offered == expected
     assert 'eda' not in loop.context.active_tool_groups
 

@@ -234,7 +234,8 @@ def test_multiple_native_proofs_preserve_values_and_honor_explicit_internal_bind
     loop,_=engine
     # Existing isolated native fixture owns these two independently persisted
     # receipts. Normal main registration/execution is covered by the app test.
-    loop.context.workspace.add('independent',pd.DataFrame({'amount':[1,2,3]}))
+    from tests.support.publication_inputs import persist_original_data
+    persist_original_data(loop,'independent',pd.DataFrame({'amount':[1,2,3]}))
     request(loop,'计算orders的amount均值及independent的记录数',[
         {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}},
         {'kind':'measurement','scope':{'datasets':['independent'],'quantity':'rows'}}])
