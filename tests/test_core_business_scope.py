@@ -3,6 +3,8 @@ from copy import deepcopy
 from tests.support.publication_inputs import persist_original_data
 from tests.support.source_units import external_source_write
 from tests.support.publication_runtime import native_tool_receipt
+from tests.support.rendered_text import table_rows,visible_text
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 
 import pytest
 
@@ -320,6 +322,9 @@ def test_sql_scope_allows_later_query_correction_and_keeps_explicit_query_limit(
     limits=[{'tool':'load_sql','parameter':'connection_string','values':[connection]}]
     if constrained:limits.append({'tool':'load_sql','parameter':'query','values':[first['query']]})
     permission=scope(datasets=(),operations=('data_input','inspection'),limits=limits)
+    from data_agent.agent.publication.contracts import digest
+    permission['sources']=[{'source_ref':'sql:'+digest(connection),'operations':['data_input','inspection'],
+        'fields':None,'row_scope':None,'allow_derived':False}]
     author=FixedAuthorizationClient(permitted='all',business_scope=permission)
     kernel_request_frame(loop,['load_sql'],'只读查询该 SQLite 的 orders；允许调整查询条件。')
     loop.auxiliary_llm_client=author
@@ -337,6 +342,79 @@ def test_sql_scope_allows_later_query_correction_and_keeps_explicit_query_limit(
             assert loop.context.workspace.get(args['name']) is not None,events
             assert loop.context.workspace.get(args['name'])['amount'].tolist()==expected
         assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_sql'])==2
+    assert len(author.requests)==1
+
+
+@pytest.mark.parametrize('case',['omitted_source','fields_amount','fields_empty','rows_within','rows_outside','foreign_connection'])
+def test_sql_explicit_source_keeps_real_query_alias_fields_rows_and_connection_limits(engine,monkeypatch,case):
+    import sqlite3
+    import sqlalchemy
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.execution_authorization import authorize_once
+    from data_agent.agent.publication.contracts import digest
+    from tests.support.publication_runtime import native_operation_request
+    loop,cfg=engine
+    database=cfg.workspace_resolved/'explicit-source.sqlite'
+    database.parent.mkdir(parents=True,exist_ok=True)
+    with sqlite3.connect(database) as db:
+        db.execute('create table facts(day text, amount real, note text)')
+        db.executemany('insert into facts values(?,?,?)',[
+            ('2026-09-01',10.,'SQL_PRIVATE_FIRST'),('2026-09-02',20.,'SQL_PRIVATE_SECOND')])
+    connection='sqlite:///'+database.as_posix()
+    other_connection='sqlite:///'+(database.parent/'unselected.sqlite').as_posix()
+    reference='sql:'+digest(connection)
+    args={'connection_string':connection,'query':'select day,amount,note from facts order by day','name':'first_sql'}
+    native_operation_request(loop,'Read this exact SQLite source within its explicit fields and rows; a later query correction may use the same source, never another connection.',
+        ['load_sql','describe_dataset','preview_data'])
+    bounds={'allow_derived':False}
+    if case.startswith('fields_'):bounds['fields']=['amount'] if case=='fields_amount' else []
+    if case.startswith('rows_'):bounds['row_scope']={'start_date':'2026-09-01',
+        'end_date':'2026-09-01' if case=='rows_outside' else '2026-09-02','filters':{'date_column':'day'}}
+    author=FixedAuthorizationClient(permitted=('load_sql','describe_dataset','preview_data'),
+        sql_connections=(connection,other_connection) if case=='foreign_connection' else (connection,),
+        source_refs=() if case=='omitted_source' else (reference,),source_limits={reference:bounds})
+    loop.auxiliary_llm_client=author
+    authorize_once(loop,proposed=[ToolCall('exact_sql_source','load_sql',args)])
+    assert author.requests[0]['sql_sources']=={reference:{'connection_string':connection,'source_id':digest(connection)}}
+    opened=[];create=sqlalchemy.create_engine
+    def observe(url,*a,**kw):
+        opened.append(str(url));return create(url,*a,**kw)
+    monkeypatch.setattr(sqlalchemy,'create_engine',observe)
+    rid,loaded=native_tool_receipt(loop,'registry','load_sql',args)
+    if case=='omitted_source':
+        assert not rid and loaded['code']=='execution_not_authorized' and not opened
+        assert not loop.context.workspace._publication_dataset_exists('first_sql')
+        assert not any(r['tool_name']=='load_sql' for r in loop.context.analysis_state.tool_receipts)
+        assert len(author.requests)==1
+        return
+    assert rid and loaded['status']=='loaded' and opened==[connection]
+    count_before=len(loop.context.analysis_state.tool_receipts)
+    result_id,result=native_tool_receipt(loop,'registry','describe_dataset',
+        {'name':'first_sql','record_count':False,'sum_columns':['amount']})
+    if case in {'fields_empty','rows_outside'}:
+        assert not result_id and result['code']=='execution_not_authorized'
+        assert len(loop.context.analysis_state.tool_receipts)==count_before
+    else:
+        assert result_id and next(r['stats']['sum'] for r in result['field_statistics'] if r['name']=='amount')==30
+    if case=='fields_amount':
+        before=deepcopy(loop.context.analysis_state.tool_receipts)
+        denied,error=native_tool_receipt(loop,'registry','preview_data',{'name':'first_sql','n':2})
+        assert not denied and error['code']=='execution_not_authorized'
+        assert loop.context.analysis_state.tool_receipts==before
+    if case=='rows_outside':
+        corrected={**args,'query':"select day,amount,note from facts where day='2026-09-01'",'name':'corrected_sql'}
+        corrected_id,corrected_result=native_tool_receipt(loop,'registry','load_sql',corrected)
+        assert corrected_id and corrected_result['status']=='loaded'
+        total_id,total=native_tool_receipt(loop,'registry','describe_dataset',
+            {'name':'corrected_sql','record_count':False,'sum_columns':['amount']})
+        assert total_id and next(r['stats']['sum'] for r in total['field_statistics'] if r['name']=='amount')==10
+        assert opened==[connection,connection]
+    if case=='foreign_connection':
+        before=deepcopy(loop.context.analysis_state.tool_receipts)
+        denied,error=native_tool_receipt(loop,'registry','load_sql',{**args,'connection_string':other_connection,'name':'foreign_sql'})
+        assert not denied and error['code']=='execution_not_authorized' and opened==[connection]
+        assert loop.context.analysis_state.tool_receipts==before
+        assert not (database.parent/'unselected.sqlite').exists()
     assert len(author.requests)==1
 
 
@@ -1630,15 +1708,18 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
     excluded=disclosure_exclusions(permitted,grants,authorization,rows,claims,artifacts,effects)
     visible=(relative=='last_month') if method=='compare_periods' else (relative=='this_month')
     for claim in claims:
-        global_audit=method=='contribute_decomposition' and claim['basis_refs'][0]['result_path']==['observation']
+        global_audit=method=='contribute_decomposition' and claim['basis_refs'][0]['result_path'] in (['observation'],['parameters'],['status'])
         assert (claim['id'] not in excluded) is (visible and not global_audit)
     public=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
     if not visible:assert public['summary']=='工具原件已保存；受限内容未公开。'
     chart_id=None
     if method=='compare_periods':
+        from data_agent.agent.publication import runtime
+        runtime.publication_prompt(loop)
+        proof=next((claim for claim in claims if claim['id'] not in excluded and claim['value'] is not None),None)
         chart_id,chart=native_tool_receipt(loop,'registry','create_chart',{
             'chart_type':'line','result_ref':receipt['detail_ref']['path'],'x_col':'period','y_col':'amount',
-            'purpose':'exploratory','title':'Actual compared values'},result_kind='tool')
+            'purpose':'evidence' if visible else 'exploratory','evidence_ids':proof['id'] if visible else '', 'title':'Actual compared values'},result_kind='tool')
         assert chart_id and not chart.is_error
         graph_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==chart_id)
         _,graphs,_,_,_,_,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={chart_id},_with_rows=True)
@@ -2074,7 +2155,7 @@ def test_old_catalogue_original_keeps_bytes_but_cannot_requalify_a_private_aa_en
 
 
 @pytest.mark.parametrize('route',['registry','direct'])
-def test_shared_project_working_copies_require_their_exact_receipt_and_original_scope(engine,route):
+def test_shared_project_working_copies_require_their_exact_receipt_and_original_scope(detached_engine,route):
     import hashlib
     import json
     import pandas as pd
@@ -2089,7 +2170,7 @@ def test_shared_project_working_copies_require_their_exact_receipt_and_original_
     from data_agent.web.app import create_app
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
-    first,cfg=engine
+    first,cfg=detached_engine
     destination=cfg.project_resolved/'shared_export.csv'
     destination.parent.mkdir(parents=True,exist_ok=True)
     other=AgentLoop(client=object(),session_id='independent_export_session')
@@ -2780,7 +2861,9 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     assert ('2026-10-01T00:00:00' in body)==(disclosure!='history')
     assert ('2026-09-28T00:00:00' in body)==(disclosure!='future')
     if disclosure!='history':assert all(has_record(body,row) for row in result['forecast'])
-    if disclosure=='future':assert '完整有效历史覆盖' not in body and '原始源行数' not in body and '留出残差样本标准差' not in body
+    if disclosure=='future':
+        assert not any(row and row[0] in {'完整有效历史覆盖','原始源行数','留出残差样本标准差'}
+            for table in table_rows(body) for row in table)
     assert len(author.requests)==1 and len(reviewer.audit_requests)<=1 and len(fits)==2
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
@@ -2898,8 +2981,8 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     assert error is None and has_numeric_literal(body,30) and marker not in body
     assert all(value in body for value in ('2026-09-01','2026-09-02','2026-10-01','2026-10-04','有效记录数','窗口日数'))
     assert ('2026-11-09' in body)==(disclosure=='full_source')
-    assert (group in body)==(disclosure!='amount_only')
-    assert ('源整体审计' in body)==(disclosure=='full_source')
+    assert (group in visible_text(body))==(disclosure!='amount_only')
+    assert ('<details><summary>源整体审计</summary>' in body)==(disclosure=='full_source')
     assert '不证明采集截止' in body and len(author.requests)==1 and len(reviewer.audit_requests)<=1
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
@@ -3209,6 +3292,10 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
     monkeypatch.setattr(Figure,'to_image',unavailable)
     chart_args={'chart_type':'line','result_ref':receipt['detail_ref']['path'],'x_col':'x','y_col':'actual',
         'purpose':'exploratory','title':'Original result values'}
+    if allowed:
+        from data_agent.agent.publication import runtime
+        runtime.publication_prompt(loop)
+        chart_args.update(purpose='evidence',evidence_ids=leaf['id'])
     chart_id,chart=native_tool_receipt(loop,'registry','create_chart',chart_args,result_kind='tool')
     assert chart_id and not chart.is_error
     _,charts,_,_,_,chart_rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={chart_id},_with_rows=True)
@@ -5408,7 +5495,9 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(engi
     public=build_view(answer,'turn')[0]
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     if not fields_allowed:assert first not in encode(public) and second not in encode(public)
-    if unit_column!='row':assert (unit_column in encode(public)) is (metadata and fields_allowed)
+    if unit_column!='row':
+        assert (unit_column in visible_text(public['body'])) is (metadata and fields_allowed)
+        if not (metadata and fields_allowed):assert unit_column not in encode(public)
     reply=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)

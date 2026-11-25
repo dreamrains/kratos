@@ -649,6 +649,11 @@ class _NativeProductModel:
             if name=='curve_fitting' and (args.get('source_declaration') or {}).get('source_ref')=='$original_message':
                 args=deepcopy(args)
                 args['source_declaration']['source_ref']=view['request_source']['message_ref']
+            if name=='create_chart' and args.get('evidence_ids')=='$source_count':
+                selected=public_product_slots(view,[{'kind':'claim','tool':'describe_dataset',
+                    'dataset':args['data'],'statistic':'rows'}])
+                assert len(selected)==1,'The explicitly authored source count must be actually offered before the chart.'
+                args={**args,'evidence_ids':view['product_slots'][selected[0]]['ref']}
             if name!='ask_user_question':return args
             authored=self.necessary_scope_proposal
             if args.get('necessary_scope'):
@@ -781,8 +786,12 @@ def assert_native_call_refusal(loop,events,tool,answer,*,code,arguments,original
     cannot accept execution/permission/storage failures or arbitrary errors.
     """
     calls=[value for kind,value in events if kind=='tool_call' and value['name']==tool]
-    assert len(calls)==1 and calls[0]['arguments']==arguments,events
+    assert len(calls)==1 and 'arguments' not in calls[0],events
     call_id=calls[0]['tool_call_id']
+    originals=[call for message in loop.messages if message.get('role')=='assistant'
+        for call in message.get('tool_calls',[]) if call.get('id')==call_id]
+    assert len(originals)==1 and originals[0]['function']['name']==tool
+    assert json.loads(originals[0]['function']['arguments'])==arguments
     messages=[m for m in loop.messages if m.get('role')=='tool'
         and m.get('tool_call_id')==call_id and m.get('name')==tool]
     assert len(messages)==1

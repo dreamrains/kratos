@@ -1606,6 +1606,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                         if {'candidate','selected','declared'}<=roles:
                             roles.add('default')
             for declaration in receipt.get('execution_deliveries',()):
+                if receipt['tool_name']=='run_python' and declaration['kind']!='operation':
+                    continue  # Execution owns the default; output labels remain explicit optional products.
                 action=declaration['scope'].get('operation',{}).get('action')
                 from data_agent.agent.delivery_contracts import is_catalog_scope,is_file_scope
                 metadata=is_catalog_scope(declaration['scope']) or is_file_scope(declaration['scope'])

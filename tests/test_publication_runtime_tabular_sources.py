@@ -424,7 +424,8 @@ def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine
     author=FixedAuthorizationClient(permitted=('load_sql',),sql_connections=('postgresql://unused/db','sqlite://'))
     loop.auxiliary_llm_client=author
     authorize_once(loop,proposed=[ToolCall('sql-first','load_sql',
-        {'name':'sql_retry','connection_string':'postgresql://unused/db','query':'SELECT 1'})])
+        {'name':'sql_retry','connection_string':'postgresql://unused/db','query':'SELECT 1'}),
+        ToolCall('known-sql-correction','load_sql',{'name':'sql_retry','connection_string':'sqlite://','query':'SELECT 7 AS amount'})])
     def run(name, connection, query):
         return native_tool_receipt(loop,'registry','load_sql',
             {'name':name,'connection_string':connection,'query':query})[0]

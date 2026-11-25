@@ -791,9 +791,15 @@ def _create_execution_authorization_owner():
             except (ValueError,OSError):return False
         if tool.name=='reload_data' and args['name'] in original['source_identities_original'] and args['name'] not in {row['source_ref'] for row in scope['sources']}:
             return False
-        if tool.name=='load_sql' and not any(v['parameter']=='connection_string' and 'values' in v
-                for v in scope['parameter_limits'] if v['tool']==tool.name):
-            return False
+        if tool.name=='load_sql':
+            if not any(v['parameter']=='connection_string' and 'values' in v
+                    for v in scope['parameter_limits'] if v['tool']==tool.name):
+                return False
+            refs={ref for ref,source in original['input'].get('sql_sources',{}).items()
+                  if source['connection_string']==args['connection_string']}
+            if len(refs)!=1 or not any(row['source_ref'] in refs and tool.execution_domain in row['operations']
+                                      for row in scope['sources']):
+                return False
         return True
 
     def _authorization_history(loop, history):
@@ -956,6 +962,13 @@ def _create_execution_authorization_owner():
             # re-checked below and at dispatch.
             request['cross_round_proposals'] = True
         request['proposed_actions'] = actions
+        sql_sources={}
+        for row in actions.values():
+            if row['name']=='load_sql':
+                connection=row['action']['arguments']['connection_string']
+                source_id=digest(connection)
+                sql_sources['sql:'+source_id]={'connection_string':connection,'source_id':source_id}
+        if sql_sources:request['sql_sources']=sql_sources
         if rewrite:
             request['proposed_rewrite'] = rewrite
         if confirmation:

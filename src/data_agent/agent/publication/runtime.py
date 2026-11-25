@@ -1009,7 +1009,7 @@ def export_report_deliveries(loop, _require_permission=_require_execution_permis
                     result=export_assistant_reply(loop.session_id,format=args['format'],reply_id=source['reply_id'],title=args['title'],include_charts=args['include_charts'],_in_transaction=True)
                 else:
                     result=export_session_history(loop.session_id,format=args['format'],title=args['title'],include_charts=args['include_charts'],
-                        _source_binding=accepted['operation_binding']['source_snapshot'])
+                        _source_binding=accepted['operation_binding']['source_snapshot'],_in_transaction=True)
                 if result.get("error"):raise ValueError(result["error"])
                 result.update(parameters=args)
                 if args.get('reply_target','conversation')=='current_answer':result['source_reply']=deepcopy(source)

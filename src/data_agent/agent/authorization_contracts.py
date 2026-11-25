@@ -44,7 +44,8 @@ def _create_authorization_contracts():
                         'businesses 从 prior_business 选择本次原问允许继续或变更的原业务ID；当前新请求由宿主绑定，不需列入。历史同源不代表同一业务，消歧选择不能扩大该范围。'
                         'proposed_actions 仅说明当前提议，不是封闭动作清单；不预测后继参数、顺序或产物ID。'
                         '只授权原问明确的业务范围；未知/拒绝不授任何操作。sources逐来源写operations、fields、row_scope及allow_derived。'
-                        'source_ref选择本次source_identities或current_uploads中的准确来源名，身份由宿主绑定原票据、版本与SHA。'
+                        'source_ref选择本次source_identities、current_uploads或sql_sources中的准确引用，身份由宿主绑定原票据、版本与SHA。'
+                        'SQL来源fields/row_scope约束实际查询结果；还须用parameter_limits明确连接及原问的query限制，未选择的SQL来源不授读取权。'
                         'fields和row_scope必须显式填写；null仅表示原问明确未限制，未知限制不得填null放权。'
                         '字段/业务窗口放sources，不复制到parameter_limits；后者只放真实工具附加参数限制（例如preview_data的n）。'
                         '尚未读入文件不要求预知schema；只授权明确允许的读入/有界发现，出现真实字段后核范围。'
@@ -134,7 +135,7 @@ def _create_authorization_contracts():
         from data_agent.tools.registry import EXECUTION_DOMAINS
         names = sorted(row['name'] for row in request['tool_catalog'].values())
         source_ref = {'type':'string','minLength':1,
-            'description':'准确source_identities名称、current_uploads.dataset，或同一许可files中的准确path。'}
+            'description':'准确source_identities名称、current_uploads.dataset、sql_sources引用，或同一许可files中的准确path。'}
         operations = {'type':'array','uniqueItems':True,'items':{'enum':sorted(set(EXECUTION_DOMAINS.values()))}}
         columns = {'type':['array','null'],'minItems':0,'uniqueItems':True,
                    'items':{'type':'string','minLength':1}}
@@ -216,7 +217,7 @@ def _create_authorization_contracts():
         from data_agent.tools.registry import registry
         offered_sources=set(request['source_identities']) | {
             row['dataset'] for row in request.get('current_uploads',{}).get('uploads',[])} | {
-            row['path'] for row in scope['files']}
+            row['path'] for row in scope['files']} | set(request.get('sql_sources',{}))
         if any(row['source_ref'] not in offered_sources for row in scope['sources']):
             raise ContractError('execution_authorization_scope','来源引用没有本次准确目录、票据或有界文件身份。')
         domains=set()

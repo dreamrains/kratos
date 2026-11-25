@@ -979,7 +979,7 @@ class PublicationService:
         add_remaining(renderer, published, inline_delivered)
         add_prior_links(renderer)
         for rid,req in active.items():
-            pending=set(req.get('effect_ids',())).intersection(req.get('disclosure_excluded_refs',()))
+            pending=set([*req.get('effect_ids',()),*req.get('product_effect_ids',())]).intersection(req.get('disclosure_excluded_refs',()))
             if any(ref in effects and effects[ref]['action']=='run_python' for ref in pending):
                 # The original verified effect proves execution. Failure of
                 # the sufficient output bound proves no blanket compute ban.

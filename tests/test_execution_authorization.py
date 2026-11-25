@@ -169,7 +169,18 @@ def test_prior_business_after_compaction_rejects_unverified_original_before_auth
     loop.messages = load_canonical_history(loop.session_id).messages
     before = deepcopy(state.tool_receipts)
     requests = []
-    loop.client = loop.auxiliary_llm_client = fixed_client(NativeRewriteModel('analyst'), requests)
+    class OriginalGuardProbe(NativeRewriteModel):
+        def chat(self,messages,system='',tools=None,**kwargs):
+            from tests.support.execution_authorization import is_authorization_request
+            from tests.support.publication_runtime import is_publication_review
+            from data_agent.llm.client import Response,ToolCall
+            if is_authorization_request(tools) or is_publication_review(system):
+                return super().chat(messages,system=system,tools=tools,**kwargs)
+            # The host must reject the bad original before C14 or dispatch.
+            # The fixed main author does not read or repair the corrupt archive.
+            return Response(tool_calls=[ToolCall('unverified_original_probe','describe_dataset',
+                {'name':dataset,'record_count':True,'sum_columns':[]})])
+    loop.client = loop.auxiliary_llm_client = fixed_client(OriginalGuardProbe('analyst'), requests)
     declare_review_original(loop,original='只调整刚才答案的表达，不重新计算。')
     events = list(loop.stream_turn('只调整刚才答案的表达，不重新计算。'))
     assert any(e['type'] == 'error' and 'requirement_archive_digest' in e.get('message', '') for e in events), events

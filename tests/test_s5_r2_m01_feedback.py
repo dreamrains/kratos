@@ -223,7 +223,8 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
     from data_agent.agent.workbench_view import build_workbench_view
     loop, cfg = engine
     data = pd.read_csv(FIXTURE / 'M01-action.csv', parse_dates=['date'])
-    loop.context.workspace.add('M01-action', data)
+    from tests.support.publication_inputs import persist_original_data
+    persist_original_data(loop,'M01-action',data)
     metrics = ['amount', 'campaign_cost', 'net_contribution', 'orders']
     periods = ['2026-09-07~2026-09-13', '2026-09-14~2026-09-20']
     request(loop, '比较M01-action两个七日窗口的金额、活动成本、净贡献和订单数',

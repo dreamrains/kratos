@@ -964,7 +964,9 @@ class ScriptedClient:
         offered={(t['function'] if 'function' in t else t)['name'] for t in tools or []}
         queues=getattr(self,'_s2_actions',{});self._s2_actions=queues
         if key not in queues:
-            actions=[]
+            actions=[('load_data',{'source':'upload:'+row['upload_id'],'name':row['dataset']})
+                for row in view.get('current_uploads',{}).get('uploads',[])]
+            if scenario=='M04' and number==2:actions.insert(0,('continue_analysis',{}))
             if scenario=='M01' and number==3 or scenario=='M05' and number==1:
                 actions.append(('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']}))
             elif scenario=='M01' and number==4:
@@ -1001,7 +1003,8 @@ class ScriptedClient:
             elif scenario=='M03' and number==1:new_sources=[f'M03-source-{i}' for i in range(1,7)]
             elif scenario=='M04' and number==1:new_sources=['M04-hyp-v1']
             if new_sources:
-                index=1 if actions and actions[0][0] in {'load_data','reload_data'} else 0
+                index=0
+                while index<len(actions) and actions[index][0] in {'load_data','reload_data'}:index+=1
                 arguments = {'datasets':new_sources}
                 if scenario == 'M03' and number == 1:
                     from tests.test_n2_publication_simplification import comparison_registration
@@ -1017,16 +1020,22 @@ class ScriptedClient:
         marker=f'S2-{scenario}-{number}';self._rounds[marker]+=1
         self.trace.append('s2_native_decision',scenario=scenario,number=number,step=self._rounds[marker])
         if queues[key]:
+            if queues[key][0][0] in {'load_data','reload_data'}:
+                name,args=queues[key][0]
+                if name not in offered:return self._response(calls=[('tool_search',{'keyword':self._discovery_keyword(name)})])
+                queues[key].pop(0)
+                return self._response(calls=[(name,args)])
             if key == ('M04', 1):
                 if [name for name, _ in queues[key][:2]] == ['start_analysis', 'preview_data']:
                     calls, queues[key] = queues[key][:2], queues[key][2:]
                     return self._response(calls=calls)
-                import re
-                preview = next(m['content'] for m in reversed(messages)
-                    if m.get('role') == 'tool' and m.get('name') == 'preview_data'
-                    and '2026-09-03' in m['content'])
-                for day,amount in ((1,10),(2,20),(3,20)):
-                    assert re.search(rf'2026-09-0{day}\s+{amount}\b',preview),preview
+                if queues[key][0][0] not in {'load_data','reload_data'}:
+                    import re
+                    preview = next(m['content'] for m in reversed(messages)
+                        if m.get('role') == 'tool' and m.get('name') == 'preview_data'
+                        and '2026-09-03' in m['content'])
+                    for day,amount in ((1,10),(2,20),(3,20)):
+                        assert re.search(rf'2026-09-0{day}\s+{amount}\b',preview),preview
             if scenario == 'M04' and all(name in offered for name, _ in queues[key]):
                 calls = queues[key]
                 queues[key] = []

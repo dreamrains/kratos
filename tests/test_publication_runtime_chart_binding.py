@@ -105,6 +105,9 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine,mon
   if case=='result_same':args['data']='experiment'
   if case=='result_mismatch':args['data']='not_loaded'
   if case=='result_json':args['data_json']='[{"x":1,"actual":999},{"x":2,"actual":888}]'
+ if case in {'funnel_conflict','line_conflict'}:
+  prep=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})]
+  args.update(purpose='evidence',evidence_ids='$source_count')
  class Model(_NativeProductModel):
   def __init__(self,*args,**kwargs):super().__init__(*args,batch_actions=False,**kwargs)
   def chat(self,messages,system='',**kw):
@@ -117,7 +120,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine,mon
        return super().chat(messages,system=system,**kw)
    if case.startswith('result_') and self.actions and self.actions[0][0]=='create_chart' and not self.args.get('result_ref'):
     last=next(m['content'] for m in reversed(messages) if m.get('role')=='tool' and m.get('name')=='curve_fitting');match=re.search(r'\[detail: (tool_outputs/[^\] ]+_detail\.json)\]',last);assert match,last;self.args['result_ref']=match.group(1)
-   if case in {'dataset_funnel','result_omitted','result_same'} and self.actions and self.actions[0][0]=='create_chart':
+   if (case=='dataset_funnel' or case.startswith('result_') and case!='result_mismatch') and self.actions and self.actions[0][0]=='create_chart':
     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
     producer='funnel_analysis' if case=='dataset_funnel' else 'curve_fitting'
     candidates=[p for p in view.get('product_slots',{}).values() if p['kind']=='claim'

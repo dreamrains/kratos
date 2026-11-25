@@ -283,7 +283,7 @@ class _AmendMain(_Main):
             assert len(means)==1,'Exactly one actual offered window product must be selected'
             target=means[0]['target']
             assert target['dataset']=='orders' and target['statistic']=='mean' and target['metric']=='amount'
-            assert target['business_product']['parameters']==_AFTER_WINDOW['parameters']
+            assert view['catalog_context']['parameters'][target['business_product']['parameters_ref']]==_AFTER_WINDOW['parameters']
         return super().chat(messages,system,tools,**kwargs)
 
 
@@ -1120,6 +1120,11 @@ def test_normal_rewind_resend_preserves_scope_and_same_answer_chain(engine, tmp_
         if compacted:
             from data_agent.agent.compact import compact_history
             from data_agent.session.history import save_session
+            for index in range(12):
+                loop.messages.extend([{'role':'user','content':'独立归档备注 '+str(index),
+                    'request_id':'rewind_archive_tail_'+str(index)},
+                    {'role':'assistant','content':'原问、来源、权限和已存答复均未改变。'}])
+            loop._auto_save()
             snapshot = load_canonical_history(sid)
             shorter = compact_history(sid,loop.client,loop.messages,loop._compact_state,token_threshold=0)
             assert len(shorter)<len(loop.messages) and any(m.get('canonical_transcript') for m in shorter)

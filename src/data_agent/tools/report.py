@@ -393,7 +393,7 @@ def export_conversation(
         return _json_result({"error": str(exc), "error_type": "unsupported_export_format" if isinstance(exc, _UnsupportedConversationFormat) else "conversation_export_failed"})
 
 
-def export_session_history(session_id: str, *, title: str = "Conversation Export", format: str = "html", include_charts: bool = True, _source_binding=None) -> dict:
+def export_session_history(session_id: str, *, title: str = "Conversation Export", format: str = "html", include_charts: bool = True, _source_binding=None, _in_transaction=False) -> dict:
     """Export an exact persisted session through its storage owner.
 
     A UI download selects the session directly. It does not execute a model
@@ -405,7 +405,8 @@ def export_session_history(session_id: str, *, title: str = "Conversation Export
             raise ValueError("Expected a string title and boolean include_charts")
         messages, source = _conversation_source(session_id, include_charts, _source_binding)
         from data_agent.utils.atomic_files import rollback_atomic_writes
-        with rollback_atomic_writes():
+        from contextlib import nullcontext
+        with nullcontext() if _in_transaction else rollback_atomic_writes():
             paths=[f"sessions/{session_id}/charts/"+row['name'] for row in source['charts'] if row['name'].endswith('.html')]
             result = json.loads(_render_public_messages(session_id, title, normalized, messages, include_charts,paths))
             if result.get("error"):

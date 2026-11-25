@@ -39,12 +39,19 @@ def test_original_chart_source_contract_s3_chart_source(engine,monkeypatch,route
  monkeypatch.setattr(module,'_save_chart',stop);p={'chart_type':'line','x_col':'day','y_col':'amount'}
  if case in {'missing','missing_json'}:p['data']='not_loaded'
  elif case in {'unavailable','explicit'}:p['data']='orders'
+ elif case in {'main','largest'}:p['data']='main' if case=='main' else 'alternative'
  if case=='missing_json':p['data_json']='[{"day":"2026-10-01","amount":999}]'
  result=native_method_result(loop,'create_chart',p,route=route).summary;after={n:owner._publication_data_identity(n) for n in names}
  (_s3chart_out/(case+'_'+route+'.json')).write_text(json.dumps({'case':case,'route':route,'input':p,'reads':reads,'save_called':saved,'result':result,'before':before,'after':after,'actual_chart_writes':0,'provider_calls':0},ensure_ascii=False,indent=2,default=str),encoding='utf-8');assert before==after
  if case in {'missing','missing_json','unavailable'}:
   assert not saved,'Explicit unavailable source reached chart save through fallback'
-  d=json.loads(result);assert d['error_type']=='chart_validation' and d['error_code']==('chart_source_conflict' if case=='missing_json' else 'chart_dataset_unavailable' if case=='unavailable' else 'chart_dataset_not_found');assert reads==(['orders'] if case=='unavailable' else [])
+  d=json.loads(result)
+  if case=='unavailable':
+   assert d['error_type']=='chart_validation' and d['error_code']=='chart_dataset_unavailable' and reads==['orders']
+  else:
+   # Unknown input identities are refused by actual C14 admission before a
+   # renderer can select data_json or fall back to another registered source.
+   assert d['code']=='execution_not_authorized' and d['phase']=='admission' and reads==[]
  else:
   expected='main' if case=='main' else 'alternative' if case=='largest' else 'orders';assert len(saved)==1 and saved[0]['metadata']['dataset']==expected and reads==[expected]
 
@@ -71,7 +78,9 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
  if case=='main':inputs={'main':inputs['experiment'],'alternative':inputs['alternative']}
  selected='main' if case=='main' else 'alternative' if case=='largest' else 'experiment';content='加载上传文件，'+ '；'.join('将其命名为'+n for n in inputs)+'；'+('针对指定来源not_loaded绘制amount折线图，不能改用别的数据。' if case=='missing' else '按指定来源绘制day与amount折线图。' if case=='explicit' else '保留工具原默认来源选择，绘制day与amount折线图。')
  args={'chart_type':'line','x_col':'day','y_col':'amount','title':'Source selection check'}
- if case in {'explicit','missing'}:args['data']='not_loaded' if case=='missing' else selected
+ # The existing fixed semantic author selects the original intended source;
+ # the retired host main/largest fallback has no new-request authority.
+ args['data']='not_loaded' if case=='missing' else selected
  args['purpose']='evidence'
  start=('start_analysis',{'datasets':list(inputs)})
  actions=[start]

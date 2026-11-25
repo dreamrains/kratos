@@ -135,7 +135,8 @@ def test_unknown_source_unit_keeps_dimensionless_ratio_and_literal_precision(tex
     assert status=='reviewed' and result['p']['disposition']=='accept'
     proof=result['p']['host_bindings'][-1]['proof']
     assert proof['operation']=='ratio' and proof['actual_scale_verified'] is False
-    assert proof['bindings'][0]['coordinate']['x']==7
+    assert proof['bindings'][0]['value_path']==[6,'y'] and proof['bindings'][0]['claim_id']=='curve'
+    assert part_reference_catalog(q,q['parts'][0])[refs[7]]['coordinate']=={'x':7}
     assert q['claims'][0]['unit'] is None and q['parts'][0]['text']==text
 
 

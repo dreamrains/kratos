@@ -787,7 +787,8 @@ def _source_operation_effect(context, receipt, result, binding):
         elif action=="transform_data" and args["operation"]=="resample":extra=_resample_effect_details(context,args,result)
         elif action=='transform_data' and args['operation']!='filter':
             from data_agent.tools.data_transform import transform_method,_transform_sources
-            method=transform_method(args,{name:list(context.workspace._native_input_schema(name) or {}) for name in _transform_sources(args)})
+            actual_args=receipt['method_parameters']
+            method=transform_method(actual_args,{name:list(context.workspace._native_input_schema(name) or {}) for name in _transform_sources(actual_args)})
             if result.get('transform_method')!=method:
                 raise ContractError('native_transform_method','原变换配置与实际输入字段不一致。')
             extra={'details':{'transform_method':deepcopy(method)}}

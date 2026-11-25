@@ -645,6 +645,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 claim["target"]["dataset"] = result["dataset"]
                 claim["target"]["subject_data_identities"] = {
                     result["dataset"]: deepcopy(binding["data_identities"][result["dataset"]])}
+                claim['target']['output_scope']={'fields':[],'granularity':'aggregate','row_scope':None}
         observed=result.get("source_observation")
         if "aggregate_measurements" in result:
             actual = context.workspace._publication_group_aggregate_result(receipt["method_parameters"])
@@ -678,6 +679,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 path=["source_observation","observation_window","columns",column]
                 add(path,_days(window["min"],window["max"]),"源观测日期含首尾日数","天",window["min"]+"/"+window["max"],
                     {"operator":"inclusive_calendar_days","operand_paths":[path+["min"],path+["max"]]})
+                facts[-1]['limitations'].append('仅为源观测日期含首尾日数，不证明采集截止或完整期间覆盖。')
                 facts[-1]['target'].update(metric=column,
                     output_scope={'fields':[column],'granularity':'aggregate','row_scope':None},
                     observed_date_columns=dict(deepcopy(observed['observation_window']),columns={column:deepcopy(window)}))

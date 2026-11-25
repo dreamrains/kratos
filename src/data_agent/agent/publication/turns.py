@@ -711,6 +711,9 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
             if not owners:_bind_business_request(loop,root,root)
             owners=request_business_owners(state,root)
         business_id=root.get('business_requirement_id',root['id'])
+        if (identities and tool.name!='replace_current_analysis_source' and len(owners)==1
+                and names.intersection(next(iter(owners.values())).get('source_binding',{}).get('stale_source_dependencies',{}).get('datasets',[]))):
+            raise ContractError('source_replacement_pending','旧派生对象依赖已替换来源，须基于新源重建。',recoverability='correct_proposal')
         if root.get('business_continuation') and identities:
             applicable=[owner for owner in owners.values() if all(business_input_current(state,owner,n,i) for n,i in identities.items())]
             if len(applicable)!=1:
@@ -720,8 +723,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
             business=next((r for r in state.answer_requirements if r['id']==business_id),None)
             if business is None or any(not business_input_current(state,business,n,i) for n,i in identities.items()):
                 raise ContractError('business_source_binding','实际计算来源不属于当前业务版本。',recoverability='correct_proposal')
-            if names.intersection(business.get('source_binding',{}).get('stale_source_dependencies',{}).get('datasets',[])):
-                raise ContractError('source_replacement_pending','旧派生对象依赖已替换来源，须基于新源重建。',recoverability='correct_proposal')
         outputs=[normalize_delivery(dict(d,requirement_id=business_id,label=tool.name+':'+str(i))) for i,d in enumerate(declarations)]
         root['uses_data']=root.get('uses_data',False) or bool(identities)
         state.requirement_revision+=1

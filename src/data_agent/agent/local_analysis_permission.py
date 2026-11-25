@@ -31,6 +31,15 @@ def source_scope_grants(context, root, record, sources, *, input_writes=()):
                     and o.get('source_id')==source_id and o.get('file_sha256','').removeprefix('sha256:')==sha for o in origins)
                     and identity!=original['source_identities_original'].get(name)):
                 if grant not in resolved.setdefault(name,[]):resolved[name].append(grant)
+    for ref,source in original['input'].get('sql_sources',{}).items():
+        grant=grants.get(ref)
+        if grant is None:continue
+        for name,identity in sources.items():
+            origins=identity.get('source_origins',[])
+            if (name in input_writes and identity!=original['source_identities_original'].get(name) and origins
+                    and all(o.get('kind')=='sql_query' and o.get('source_id')==source['source_id']
+                            and o.get('read_only_mode')=='sqlite_query_only_verified' for o in origins)):
+                if grant not in resolved.setdefault(name,[]):resolved[name].append(grant)
     from data_agent.tools.data_io import _resolve_source
     for file in scope['files']:
         grant=grants.get(file['path'])

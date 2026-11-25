@@ -478,21 +478,50 @@ def test_histogram_rejects_non_numeric_metric(tmp_path,engine):
 
 
 def test_rate_title_warns_when_metric_is_count_column(tmp_path,engine):
-    loop,cfg=engine;ctx=loop.context
-
-    with use_agent_context(ctx):
-        result = native_method_call(loop,"create_chart",
-            "bar",
-            data_json='[{"day":"2026-05-01","clicks":10},{"day":"2026-05-02","clicks":20}]',
-            x_col="day",
-            y_col="clicks",
-            title="CTR trend",
-        )
-
-    assert "Chart saved:" in str(result)
-    metadata = json.loads(next((cfg.sessions_resolved / loop.session_id / "charts").glob("*.json")).read_text(encoding="utf-8"))
-    assert metadata["validation_status"] == "warning"
-    assert any("rate" in w.lower() for w in metadata["validation_warnings"])
+    """The original count/rate oracle now belongs to the once semantic audit."""
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.tools.chart_contract import _plot_array_values
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.component_drafts import component_snapshot,compose_component
+    from tests.support.audit_return import bind,document
+    loop,cfg=engine
+    rows=json.loads('[{"day":"2026-05-01","clicks":10},{"day":"2026-05-02","clicks":20}]')
+    persist_original_data(loop,'count_source',pd.DataFrame(rows))
+    native_operation_request(loop,'clicks contains counts 10 and 20, not a click-through rate. Draw the original observations; do not publish a misleading rate title.',
+        ['describe_dataset','create_chart'])
+    producer_id,description=native_tool_receipt(loop,'registry','describe_dataset',{'name':'count_source','record_count':True})
+    assert producer_id and description['shape']['rows']==2
+    producer=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==producer_id)
+    proof=read_products(loop.context.analysis_state,producer)[0][0]
+    runtime.publication_prompt(loop)
+    rid,result=native_tool_receipt(loop,'registry','create_chart',{'chart_type':'bar','data':'count_source',
+        'x_col':'day','y_col':'clicks','title':'CTR trend','purpose':'evidence','evidence_ids':proof['id']},result_kind='tool')
+    assert rid and not result.is_error
+    metadata_path=cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']
+    raw=metadata_path.read_bytes();metadata=json.loads(raw)
+    assert metadata['title']=='CTR trend'
+    assert _plot_array_values(metadata['figure']['data'][0]['y'])==[10,20]
+    assert not any('rate' in w.lower() for w in metadata['validation_warnings'])
+    snapshot=component_snapshot(loop)
+    artifact,=[row for row in snapshot.as_dict()['artifacts'] if row['target']['receipt_id']==rid]
+    owner=current_request_root(loop.context.analysis_state,loop.messages)['id'];audits=[]
+    def review(view):
+        audits.append(view)
+        chart,=[part for part in view['parts'] if part.get('purpose')=='chart_presentation']
+        assert chart['chart_presentation']['title']=='CTR trend'
+        return bind(view,document(view,[{'part_id':part['part_id'],
+            'disposition':'gap' if part is chart else 'accept',
+            'reason':'Original clicks values are counts 10 and 20, not CTR; this title is misleading.'
+                if part is chart else 'The original independent input and request remain valid.'}
+            for part in view['parts']]))
+    answer=compose_component(PublicationService(snapshot,auditor=review),sections=[{'requirement_ids':[owner],
+        'parts':[{'kind':'artifact','ref':artifact['id']}]}],selected={('artifact',artifact['id']):[owner]}).as_dict()
+    assert len(audits)==1 and not answer['artifact_refs'] and 'CTR trend' not in answer['body']
+    assert not any(row.get('ref')==artifact['id'] and row.get('disposition')=='accepted' for row in answer['render_trace'])
+    assert metadata_path.read_bytes()==raw
 
 
 def test_pie_rejects_when_category_cardinality_is_high(tmp_path,engine):
@@ -509,7 +538,7 @@ def test_pie_rejects_when_category_cardinality_is_high(tmp_path,engine):
 
     payload = json.loads(result)
     assert payload["error_code"] == "unreadable_pie_cardinality"
-    assert not (cfg.sessions_resolved / loop.session_id / "charts").exists()
+    assert not list((cfg.sessions_resolved / loop.session_id / "charts").rglob("*"))
 
 
 def test_create_chart_recovery_hint_does_not_suggest_mermaid_for_data_charts():
@@ -519,14 +548,14 @@ def test_create_chart_recovery_hint_does_not_suggest_mermaid_for_data_charts():
     assert "Mermaid" not in tool.recovery_hint
 
 
-def test_chart_session_comes_from_each_real_call_context(engine):
+def test_chart_session_comes_from_each_real_call_context(detached_engine):
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import current_session_id,use_agent_context
     from data_agent.tools.visualization import _save_chart
     import data_agent.tools.visualization as charts
     import plotly.graph_objects as go
     import pytest
-    loop,cfg=engine
+    loop,cfg=detached_engine
     other=AgentLoop(client=object(),session_id='other_chart_owner')
     assert not hasattr(charts,'set_chart_session') and not hasattr(charts,'_current_session_id')
     with use_agent_context(loop.context):
@@ -616,7 +645,7 @@ def test_chart_presentation_parameters_reject_before_source_access(engine,monkey
     actual=native_method_result(loop,'create_chart',{'chart_type':chart_type,'data':'unread',**extra})
     assert actual.is_error
     assert actual.data['code'] in {code,'invalid_tool_arguments'}
-    assert not (cfg.sessions_resolved/loop.session_id/'charts').exists()
+    assert not list((cfg.sessions_resolved/loop.session_id/'charts').rglob('*'))
 
 
 @pytest.mark.parametrize('chart_type',['bar','heatmap'])
@@ -687,3 +716,4 @@ def test_funnel_preserves_original_count_precision_before_float_normalization(en
     else:
         assert result.is_error and not result.artifacts and not files
         assert 'integer precision' in result.summary
+from tests.test_shared_contract_normal_chains import engine as detached_engine

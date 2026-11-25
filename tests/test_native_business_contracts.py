@@ -495,7 +495,8 @@ def test_explicit_hypotheses_keep_actual_candidate_and_causal_relation_unresolve
     loop,_=engine
     if flat:
         frame=loop.context.workspace.get('orders').copy();frame['amount']=15
-        loop.context.workspace.add('orders',frame)
+        from tests.support.publication_inputs import persist_original_data
+        persist_original_data(loop,'orders',frame)
     seed(loop)
     candidates=[{'statement':'本样本amount发生变化。','claim_type':'descriptive','target_metrics':['amount'],
                  'decision_rule':{'predicate':'changed'}},
@@ -1002,8 +1003,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                 permission_path = authorization['execution_authorization']['request_ref']['path']
                 original_request = json.loads((engine[1].sessions_resolved / session_id / permission_path)
                                               .read_text('utf-8'))['input']
-                expected_proposals=(['start_analysis','preview_data'] if bad_replacement!='preview-boundaries' else
-                    ['start_analysis','preview_data','preview_data','preview_data','preview_data'])
+                expected_proposals=['load_data']
                 assert [p['name'] for p in original_request['proposed_actions'].values()]==expected_proposals
                 assert authorization['execution_authorization']['business_scope']['decision']=='allow'
                 assert all(r['execution_authorization_ref']==authorization['execution_authorization']['request_ref']
@@ -1219,9 +1219,8 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
 
         other = loop.context.workspace.get('orders').copy()
         other['amount'] *= 2
-        loop.context.workspace.add(other_name, other)
-        loop.context.workspace.persist_dataset(loop.session_id, other_name)
-        loop.context.workspace.save_meta(loop.session_id)
+        from tests.support.publication_inputs import persist_original_data
+        persist_original_data(loop,other_name,other)
         _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
             dataset=other_name, df=other, applied=[], needs_confirm=[], quality={},
             interpretation_data={}, detail_path='')

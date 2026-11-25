@@ -49,6 +49,10 @@ def authorization_response(request, *, permitted, budget_profile=None, answer_id
         assert business_scope is None, 'Author one explicit scope, without merging competing scope oracles'
         payload['business_scope']['parameter_limits'].append({'tool':'load_sql',
             'parameter':'connection_string','values':list(sql_connections)})
+        payload['business_scope']['sources'].extend({'source_ref':ref,'operations':operations,
+            'fields':None,'row_scope':None,'allow_derived':True}
+            for ref,source in request.get('sql_sources',{}).items()
+            if source['connection_string'] in sql_connections)
     if files:
         assert business_scope is None, 'Use the explicitly authored file scope without merging other scope oracles'
         payload['business_scope']['files'].extend(files)

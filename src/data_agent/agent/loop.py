@@ -740,7 +740,10 @@ class AgentLoop:
         from data_agent.agent.publication.snapshots import current_request_uses_data
         scope = self.context.workspace_scope or self.__context_operation("refresh")
         no_data_recovery = ""
-        if not datasets and scope.phase != "error" and current_request_uses_data(self):
+        uploads=getattr(self,'_current_uploads',{})
+        current_uploads=bool(root and uploads.get('request_id')==root.get('source_message_ref') and uploads.get('uploads'))
+        if (not datasets and scope.phase != "error" and current_request_uses_data(self)
+                and not current_uploads and not workspace._publication_source_identities()):
             no_data_recovery = ("<no_data_recovery>\n"
                 "当前没有可分析的数据。说明缺少数据并给一个具体上传或选择数据集入口。"
                 "避免推测业务答案或列举未来分析路线。\n</no_data_recovery>\n\n")
