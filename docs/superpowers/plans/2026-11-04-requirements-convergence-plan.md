@@ -447,6 +447,7 @@
 | contracts18 `5594880b` | 1607／1607完成：1016过／591失败；0收集错误，pytest／外层1，1515.44秒；当前批无漂移，未通过。 | `local18-outcome.json`／`contracts18-originals.zip`，23839成员，SHA `ecc36baabe3037e6ac6c9b80aa9fbbca1fe4936f991d92d17951569ceb53d6b0` |
 | 定位19 `957caeeb` WIP | 192／192完成：130过／62失败，382.18秒，pytest／外层1，0收集错误、无漂移；前三合同文件／正常链及具名附件、图、重采样、分群／队列、派生源、摘要原程序。非整包资格。 | `local19-outcome.json`／`diagnostic19-originals.zip`，4218成员，SHA `2bdde3b0ebcf26f5b6b0fdbde4b7c1ed3cb81ad9f1122812f6afaac3ac9bff68` |
 | 首偏离观察20 `957caeeb` 同WIP | 仅补19每类首失败一个原节点的局部变量：14／14失败，37.98秒，pytest／外层1、0收集错误、无漂移；不是新增通过或第二完整集合，不与19相加。 | `local20-outcome.json`／`observation20-originals.zip`，353成员，SHA `ed27c7509a4966d2256f5818916dcab21171a5b9ce07c0467d1622760f605de5` |
+| contracts21 `8ec2fd2b` WIP止损 | 27文件实际2489收集，448完成：368过／80失败；1开始中断、2040未启动。因拒绝图仍进入公开附件的反证停止；outer1，pytest未知、无result／JUnit；PID13712已确认退出，无漂移。不算完整集合执行完。 | `local21-outcome.json`／`local21-interruption.json`／`contracts21-originals.zip`，8370成员，SHA `1d1ac003cb9b6c8becc6be77891aa5e252fcddd3b182fde910438b8b6bbd34e0` |
 | quick06 `06595e06` | 86完成：84过／2失败；外层／pytest1。后续作者已迁，不倒改旧结果。 | `local06-outcome.json`／`quick06-originals.zip` |
 | contracts07 `74cebd49` | 1607收集、54完成：39过／15失败；1开始中断、1552未开始；外层1／pytest未知。因新P1反证撤回就绪并停止原runner，未全归因。 | `local07-outcome.json`／`contracts07-originals.zip` |
 | 有限12 `d8dc6937` | 15／15过，runner34.41秒，外层／pytest0；真实Loop同步stream合法4＋漂移负例6、方法覆盖／咨询／清洗effect／派生源计数。 | `local12-outcome.json`／`quick12-originals.zip` |
@@ -489,6 +490,8 @@
 | 6 材料／配置／软测量与最终映射（P1-04/06、P5-04/10/11/12/13/28、全96和§4） | `answer_quality.measure_evidence／build_judge_context`、`golden_answer_runner.evaluate_answer`及`run_golden_answer_quality.py`当前v2写／读／summary、真实配置／catalog／README／PRD／两设计／TESTING／acceptance-control-routes；对照原180／77／96首五格、3.8闭包及§4逐模块。 | 静态已结：原规则owner保实际层及SHA，坏覆盖无default；soft实际材料沿准确public view，不以摘要代成员，v2 writer／reader／summary未评估不造分。README／当前模板及三PRD／两设计／规程与§4／96映射一致，无新语言状态／模型层。缺diag19／chart前像单列；保存本笔完整待验候选后直接启动§5.3。 |
 
 **当前真实剩余与交接出口。** 原三项有限修复的历史子集保持已结，原任务整包验收未完成；当前以contracts18及19／20原件和以上WIP为准，07的15失败未被清零。上传claimed观察器已迁；图review已实际到达，20证明对应探索级图没有正式成员，回调旧断言先前被审核异常隔离吞掉。剩余正常换源／可选产品及其余方法、故障、冷热公开链仍须按第一处偏离闭合。直接源五点4次指纹只保原局部计数断言；派生两源五点8次完整原程序历史通过，均不宣称耗时SLO或整包达标。
+
+21止损反证回P4-10／P5-17、20、24：原拒绝标题／注释的正式图在render_trace为rejected、正文无图，Service却把尝试去重集合写入artifact_refs，公开附件及保留路径再把整个refs当已发表成员。原拒绝AA及全部图字节已封存；当前定点WIP将新writer接原delivered实际可见集合、旧AA公开reader交准确accepted可见artifact轨迹、保留路径只取原已接受轨迹，不迁写旧AA、不放宽图等级／字段／窗口或原一次审核。必须先过原接受／拒绝、暖冷及下载正反，并用21的准确拒绝原答核reader，再回完整集合。21另已证明TopN产品实际在参数表中提供，测试需用既有public_product_slots消费parameters_ref；正常HTTP测试误嵌另一原生会话的活跃上下文，原隔离守卫把foreign facade导向当前owner，已在本文件原fixture局部隔离上下文、保该守卫和原换源／撤回断言。其他80失败及中断／未到项不清零，仍按原件诊断。
 
 新验收继续原§5.3路线：受影响合同／方法及正常正反→完整相关／需要的全库离线→必要HTTP／实际浏览器，按同一新冻结候选归档，不把旧局部通过拼当前资格。原14族／H／REC／普通B／repair／容量／取消／save失败／累计改写／CLI／文件／图／冷AA／全部格式及quality/golden仍按原96行和上述有限表核。缺件独立保留；没有新Provider／judge／推送／合并／部署授权。
 

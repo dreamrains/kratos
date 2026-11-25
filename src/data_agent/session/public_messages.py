@@ -162,7 +162,12 @@ def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[d
         charts = (own / "charts").resolve()
         if own.parent != sessions or own.name != session_id or charts != own / "charts":
             return []
-        selected = (read_accepted_reply(message, session_id) if answer is None else answer)["artifact_refs"]
+        accepted = read_accepted_reply(message, session_id) if answer is None else answer
+        from data_agent.agent.publication.renderer import accepted_render_rows
+        visible={row['ref'] for row in accepted_render_rows(accepted,{'artifact'},visible=True)}
+        # Old originals can retain rejected selections. Their bytes remain
+        # history; only actual accepted members authorize a public download.
+        selected = [row for row in accepted["artifact_refs"] if row.get('id') in visible]
         manifest = list_artifacts(session_id)
         if not isinstance(selected, list) or not isinstance(manifest, list):
             return []

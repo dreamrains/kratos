@@ -788,9 +788,7 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
 def _published_product_refs(answer):
     from data_agent.agent.publication.renderer import rendered_product_refs
 
-    published = rendered_product_refs(answer)
-    published['artifact'].update(row['id'] for row in answer.get('artifact_refs', ()) if row.get('id'))
-    return published
+    return rendered_product_refs(answer)
 
 
 def _published_quantities(answer):

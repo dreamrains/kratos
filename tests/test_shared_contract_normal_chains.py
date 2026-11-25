@@ -17,7 +17,21 @@ from pathlib import Path
 import pytest
 
 from tests.support.publication_runtime import _NativeProductModel, NativeRewriteModel
-from tests.test_trusted_publication_semantics import engine
+from tests.test_trusted_publication_semantics import engine as _component_engine
+
+
+@pytest.fixture
+def engine(tmp_path,monkeypatch):
+    # HTTP requests and their host observations have their own context. Keep
+    # the component input's live scope out of that request lifecycle; preserve
+    # the original cross-context workspace guard and identical input fixture.
+    original_context=Context()
+    setup=_component_engine.__wrapped__(tmp_path,monkeypatch)
+    value=original_context.run(next,setup)
+    try:
+        yield value
+    finally:
+        original_context.run(next,setup,None)
 
 
 _INPUTS = {

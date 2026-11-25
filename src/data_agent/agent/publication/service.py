@@ -1129,11 +1129,12 @@ class PublicationService:
                     or owner.get('kind')=='claim' and part['kind']=='limitation' and part.get('scope_bindings')
                         and owner['ref'] in part.get('scope_claims',())
                     or 'requirement_id' in owner and part['kind']=='gap' and part.get('ref')==owner['requirement_id'])]
+        delivered_artifacts={aid for member in delivered.values() for aid in member['artifact']}
         payload = {"schema":SCHEMA,"session_id":host["session_id"],"turn_id":host["turn_id"],
                    "snapshot_digest":self.snapshot.digest,"draft_digest":raw_digest,"source_snapshot":host,
                    "body":final_body,"content_sha256":digest(final_body),"render_trace":renderer.trace,
                    "requirement_outcomes":outcomes,"audit_status":audit_status,"issues":issues,
-                   "artifact_refs":[artifacts[aid] for aid in sorted(published['artifact'])],
+                   "artifact_refs":[artifacts[aid] for aid in sorted(delivered_artifacts)],
                    "review_context":{"schema":AUDIT_REQUEST_SCHEMA,"rule_context":deepcopy(self.rule_context)}}
         from data_agent.agent.publication.review_contract import PROTOCOL
         payload['review_context']['wire_protocol'] = PROTOCOL

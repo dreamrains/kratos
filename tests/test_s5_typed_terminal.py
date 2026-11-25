@@ -331,9 +331,9 @@ def test_same_terminal_presentation_keeps_default_facts_and_optional_product_own
     a={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
        and row['included_by_default'] and row['target'].get('statistic') in {'rows','sum'}}
     assert len(a)==2
-    optional=[(slot,row) for slot,row in view['product_slots'].items()
-        if row['kind']=='claim' and row['target'].get('tool')=='top_n'
-        and row['target'].get('business_product',{}).get('parameters',{}).get('topn_output')=='records']
+    from tests.support.publication_runtime import public_product_slots
+    optional=[(slot,view['product_slots'][slot]) for slot in public_product_slots(view,
+        [{'kind':'claim','tool':'top_n','parameters':{'topn_output':'records'}}])]
     assert len(optional)==1,json.dumps({'slots':view['product_slots'],
         'requirements':loop._publication_runtime.snapshot.as_dict()['requirements'],
         'projection':loop._publication_runtime.projection},ensure_ascii=False,default=str)
