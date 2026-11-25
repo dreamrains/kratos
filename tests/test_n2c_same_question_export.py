@@ -311,3 +311,73 @@ def test_joint_day_measurements_use_one_real_scope_for_save_and_export(engine, t
     assert effect['details']['source_reply']['answer_ref'] == state.accepted_answers[-1]
     raw = (cfg.sessions_resolved.parent/effect['object']['name']).read_text(encoding='utf-8')
     assert re.search(r'(?<!\w)10(?!\w)', raw) and not re.search(r'(?<!\w)180(?:\.0)?(?!\w)', raw)
+
+
+@pytest.mark.parametrize('recovery',['shell_B','part_repair','title_reject'])
+def test_original_total_and_report_title_share_the_once_review_through_recovery(engine,recovery):
+    import json
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from tests.support.publication_runtime import _NativeProductModel,is_publication_review,public_product_slots
+    from tests.support.execution_authorization import is_authorization_request
+    from tests.support.native_publication_cases import _operation_spec
+    loop,cfg=engine;seed(loop)
+    args={'title':'Original total report','format':'html','include_charts':False,'reply_target':'current_answer'}
+    declaration={'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}
+    export=_operation_spec('export_conversation',args)
+    method='Keep the exact original total and the truthful export state.'
+    class Author(_NativeProductModel):
+        def __init__(self):
+            super().__init__(QUESTION,'orders','export_conversation',args,[declaration,export],
+                [('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
+                review_original=QUESTION,expected_result_available=False)
+            self.review_texts={method};self.terminals=0
+        def review_live(self,view):
+            title,=[part for part in view['parts'].values() if part.get('purpose')=='report_title']
+            assert title['text']==args['title']
+            response=super().review_live(view);document=json.loads(response.text)
+            if recovery=='title_reject':
+                for slot,part in view['parts'].items():
+                    if part.get('purpose')=='report_title':document['decisions'][slot]={'disposition':'gap','reason':'Independent rejected-title fixture.'}
+            return Response(text=encode(document))
+        def chat(self,messages,system='',**kwargs):
+            if is_authorization_request(kwargs.get('tools')) or is_publication_review(system) or self.actions:
+                return super().chat(messages,system=system,**kwargs)
+            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+            selected=public_product_slots(view,[{'kind':'claim','statistic':'sum','metric':'amount'}])
+            assert len(selected)==1
+            self.terminals+=1
+            if self.terminals==1 and recovery!='title_reject':
+                if recovery=='shell_B':return Response(text='{"schema":"forged","schema":"duplicate"}')
+                return Response(tool_calls=[ToolCall('bad_report_fragment','submit_answer',{
+                    'products':selected,'content':[{'purpose':'interpretation','runs':[{'ref':'foreign_quantity'}]}]})])
+            content={'purpose':'interpretation','text':method}
+            if recovery=='part_repair':
+                tool=next(row.get('function',row) for row in kwargs['tools'] if row.get('function',row)['name']=='submit_answer')
+                payload={'repair_of':tool['parameters']['properties']['repair_of']['const'],
+                    'replacements':[{'part_id':'content:0','content':content}]}
+            else:payload={'products':selected,'content':[content]}
+            return Response(tool_calls=[ToolCall('recover_original_report','submit_answer',payload)])
+    author=Author();loop.client=loop.auxiliary_llm_client=author
+    events=list(loop.stream_turn(QUESTION))
+    assert not [row for row in events if row['type'] in {'error','suspended'}],events
+    assert author.terminals==(1 if recovery=='title_reject' else 2)
+    assert len(author.authorization_requests)==len(author.audit_requests)==1
+    assert sum(row['tool_name']=='describe_dataset' for row in loop.context.analysis_state.tool_receipts)==1
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    assert re.search(r'(?<!\w)180(?:\.0)?(?!\w)',answer['body']) and method in answer['body']
+    title,=[row for row in answer['render_trace'] if row.get('purpose')=='report_title']
+    assert (title['disposition']=='accepted') is (recovery!='title_reject')
+    effects=[effect for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='export_conversation'
+        and (effect:=resolve_operation_effect(session_id=loop.session_id,receipt_id=row['id']))]
+    assert len(effects)==(0 if recovery=='title_reject' else 1)
+    if effects:
+        content=(cfg.sessions_resolved.parent/effects[0]['object']['name']).read_text(encoding='utf-8')
+        assert args['title'] in content and re.search(r'(?<!\w)180(?:\.0)?(?!\w)',content)
+        assert effects[0]['details']['source_reply']['answer_ref']==reference
+    else:assert loop._post_commit_export_failed and not list((cfg.sessions_resolved/loop.session_id/'reports').glob('*'))
+    assert path.read_bytes()==raw

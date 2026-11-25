@@ -1296,10 +1296,10 @@ class AgentLoop:
 
 
     def _persist_accepted_answer(self,assistant_msg,final_text):
-        from data_agent.agent.publication.runtime import commit,export_current_answer_deliveries
+        from data_agent.agent.publication.runtime import commit,export_report_deliveries
         error=commit(self,assistant_msg,final_text)
         if error is None:
-            export_current_answer_deliveries(self)
+            export_report_deliveries(self)
         return error
 
 

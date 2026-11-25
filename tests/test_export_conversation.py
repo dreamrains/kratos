@@ -418,9 +418,13 @@ def test_native_export_and_download_use_the_same_exact_persisted_answer(engine,m
     loop,cfg=engine;seed(loop)
     answer=run(loop,ReturnAuthor('当前 amount 合计',[
         ('start_analysis',{'datasets':['orders']}),SUM],('start_analysis','describe_dataset')),[])
-    native_operation_request(loop,'将同一已保存公开会话导出为HTML，不重算原答案。',['export_conversation'])
-    rid,exported=native_tool_receipt(loop,'registry','export_conversation',{'format':'html'})
-    assert rid and exported['status']=='exported',exported
+    original='将同一已保存公开会话导出为HTML，不重算原答案。'
+    args={'format':'html'}
+    native_operation_request(loop,original,['export_conversation'])
+    rid,queued=native_tool_receipt(loop,'registry','export_conversation',args)
+    assert rid and queued['status']=='deferred',queued
+    from tests.support.publication_runtime import finish_deferred_report
+    exported=finish_deferred_report(loop,original,args)
     references=deepcopy(loop.context.analysis_state.accepted_answers)
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     def forbidden(*args,**kwargs):raise AssertionError('HTTP download cannot invoke a model tool')
@@ -429,7 +433,7 @@ def test_native_export_and_download_use_the_same_exact_persisted_answer(engine,m
         response=http.get('/api/sessions/'+loop.session_id+'/export?format=html')
         assert response.status_code==200,response.get_json()
         downloaded=response.get_json()
-        assert downloaded['source_binding']==exported['source_binding']
+        assert downloaded['source_binding']['answer_refs'][:len(exported['source_binding']['answer_refs'])]==exported['source_binding']['answer_refs']
         assert downloaded['parameters']==exported['parameters']
         for result in (exported,downloaded):
             file=cfg.sessions_resolved.parent/result['artifact_path']
@@ -439,3 +443,123 @@ def test_native_export_and_download_use_the_same_exact_persisted_answer(engine,m
         assert http.get('/api/sessions/'+loop.session_id+'/export?format=unknown').status_code==400
     assert loop.context.analysis_state.accepted_answers==references
     assert loop.context.analysis_state.tool_receipts==receipts
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('target',['current_answer','conversation'])
+@pytest.mark.parametrize('verdict',['accept','gap','unavailable','capacity'])
+def test_report_title_is_the_exact_once_reviewed_text_before_any_export(engine,route,target,verdict):
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.session.history import load_session,list_artifacts
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,_NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.native_publication_cases import _operation_spec
+    from tests.test_core_business_scope import scope
+    loop,cfg=engine
+    title='Original <report> & 🧪' if verdict=='accept' else 'PRIVATE_REPORT_Alice'
+    if verdict=='capacity':title='Original capacity title '+('x'*13000)+' END_TITLE'
+    args={'title':title,'format':'html','include_charts':False,'reply_target':target}
+    original='Export the exact requested source with its proposed title only if that title is accepted; retain the saved answer and original export request on refusal.'
+    native_operation_request(loop,original,['export_conversation'])
+    author=authorize_existing_request(loop,permitted=['export_conversation'],
+        business_scope=scope(datasets=(),operations=('conversation_export',)),
+        proposed=[ToolCall('original_report','export_conversation',args)])
+    rid,queued=native_tool_receipt(loop,route,'export_conversation',args)
+    assert rid and queued['status']=='deferred' and not list_artifacts(loop.session_id)
+    assert resolve_operation_effect(session_id=loop.session_id,receipt_id=rid) is None
+    class Review(_NativeProductModel):
+        def review_live(self,view):
+            parts=[part for part in view['parts'].values() if part.get('purpose')=='report_title']
+            assert len(parts)==1 and parts[0]['text']==title and parts[0]['execution_context_ref']==rid
+            assert view['current_disclosure']['decision']=='allow'
+            if verdict=='capacity':
+                from copy import copy
+                from data_agent.agent.publication.live_review import INSTRUCTIONS
+                from data_agent.llm.request_policy import resolve_request_budget,RequestCapacityError
+                tiny=copy(cfg);tiny.model_max_input_tokens=1
+                assert len(parts[0]['text'])>12000 and parts[0]['text'].endswith(' END_TITLE')
+                self.audit_requests.append(deepcopy(view))
+                with pytest.raises(RequestCapacityError) as refused:
+                    resolve_request_budget(cfg.model_id,tiny,cfg.max_tokens).admit([
+                        {'role':'system','content':INSTRUCTIONS},{'role':'user','content':encode(view)}])
+                assert refused.value.code=='request_context_capacity'
+                raise refused.value
+            response=super().review_live(view);document=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part.get('purpose')=='report_title':document['decisions'][slot]={'disposition':verdict,'reason':'Independent exact title fixture.'}
+            return Response(text=encode(document))
+    reviewer=Review('',None,'export_conversation',args,[],review_original=original,
+        review_proposals=[_operation_spec('export_conversation',args)],expected_result_available=False)
+    loop.auxiliary_llm_client=reviewer
+    if verdict=='unavailable':
+        def unavailable(*args,**kwargs):raise RuntimeError('original once review unavailable')
+        reviewer.chat_once=unavailable
+    runtime.publication_prompt(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    response=Response(tool_calls=[ToolCall('original_title_answer','submit_answer',{'products':[],'content':[]})]);response.request_frame=frame
+    prepared=prepare_terminal_draft(loop,response)
+    body,error=runtime.publish(loop,prepared)
+    assert error is None and not list_artifacts(loop.session_id) and title not in body
+    if route=='registry' and target=='current_answer' and verdict=='accept':
+        from data_agent.agent.publication.contracts import digest
+        from data_agent.agent.publication.review_rules import validate_rule_context
+        original_answer=deepcopy(loop._accepted_answer);original_service=loop._publication_service
+        read=loop._publication_runtime;rules=getattr(loop,'_publication_rule_context',{})
+        issue={'code':'repair_capacity_refusal','reason':'Bounded recovery-entry title retention fixture.'}
+        def retained(answer):
+            return runtime._publish_fallback(loop,read.snapshot,issue,prepared.as_dict(),prepared=prepared,retain_from=answer)
+        def accepted_title(answer):
+            return any(row.get('purpose')=='report_title' and row['disposition']=='accepted' for row in answer['render_trace'])
+        try:
+            assert accepted_title(retained(original_answer))
+            wrong=deepcopy(original_answer)
+            next(row for row in wrong['render_trace'] if row.get('purpose')=='report_title')['report_title_binding']['parameters_sha256']='sha256:'+'0'*64
+            assert not accepted_title(retained(wrong))
+            different_context=deepcopy(original_answer)
+            next(row for row in different_context['render_trace'] if row.get('purpose')=='report_title')['report_context_sha256']='sha256:'+'0'*64
+            assert not accepted_title(retained(different_context))
+            changed=deepcopy(original_answer)
+            changed['review_context']['current_disclosure']['decision']='deny'
+            assert not accepted_title(retained(changed))
+            layers=[*rules.get('layers',[]),{'scope':'session','source':'session:'+loop.session_id,
+                'text':'Do not retain an old export title without review.'}]
+            layers[-1]['sha256']=digest(layers[-1]['text'])
+            loop._publication_rule_context=validate_rule_context({'layers':layers,'sha256':digest(encode(layers)),
+                'prompt':'<project_rules>\n'+'\n---\n'.join(row['text'] for row in layers if row['text'].strip())+'\n</project_rules>'})
+            assert not accepted_title(retained(original_answer))
+            assert len(reviewer.audit_requests)==1
+        finally:
+            loop._publication_rule_context=rules
+            loop._accepted_answer=original_answer;loop._publication_service=original_service
+    title_trace,=[row for row in loop._accepted_answer['render_trace'] if row.get('purpose')=='report_title']
+    assert (title_trace['disposition']=='accepted') is (verdict=='accept')
+    assert title_trace['report_title_binding']['receipt_id']==rid and title_trace['proposed_text']==title
+    assert loop._persist_accepted_answer({'role':'assistant','content':body},body) is None
+    assert len(author.requests)==1 and len(reviewer.audit_requests)==(0 if verdict=='unavailable' else 1)
+    effects=[effect for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='export_conversation'
+        and (effect:=resolve_operation_effect(session_id=loop.session_id,receipt_id=row['id']))]
+    assert len(effects)==(1 if verdict=='accept' else 0)
+    if effects:
+        output=cfg.sessions_resolved.parent/effects[0]['object']['name']
+        content=output.read_text(encoding='utf-8')
+        assert 'Original &lt;report&gt; &amp; 🧪' in content and '<report>' not in content
+        if target=='current_answer':assert effects[0]['details']['source_reply']['answer_ref']==loop.context.analysis_state.accepted_answers[-1]
+        else:
+            actual=next(row for row in reversed(loop.context.analysis_state.tool_receipts) if row['tool_name']=='export_conversation')
+            assert actual['operation_binding']['source_snapshot']==next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)['operation_binding']['source_snapshot']
+    else:
+        assert not list_artifacts(loop.session_id) and loop._post_commit_export_failed
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference);public,_=build_view(answer,'turn')
+    assert 'PRIVATE_REPORT_Alice' not in encode(public)
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    assert next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)['content']==body
+    assert path.read_bytes()==raw

@@ -118,6 +118,8 @@ def test_withdrawn_operation_effect_cannot_be_reassigned_by_draft(engine):
     from data_agent.agent.publication.service import PublicationService
     loop,_=engine;args={"title":"original","format":"markdown"}
     native_operation_request(loop,"导出指定会话",["export_conversation"]);native_tool_receipt(loop,"registry","export_conversation",args)
+    from tests.support.publication_runtime import finish_deferred_report
+    finish_deferred_report(loop,"导出指定会话",args)
     host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict();req=host["requirements"][0];req["effect_ids"]=[host["effects"][0]["id"]];req["withdrawn"]=True
     host["requirements"].append(dict(req,id="other",text="导出另一会话",effect_ids=[],product_effect_ids=[],withdrawn=False,gap={"status":"not_computed","reason":"无对应效果"}))
     snap=freeze_host_snapshot(**host)

@@ -34,6 +34,7 @@ INSTRUCTIONS = (
     '允许未决的原问可accept准确的未决片段；完整原问另按全部实际交付裁覆盖。无审核或无当前测量不能完成该义务。'
     'constraint核既定完整答复约束。purpose=chart_presentation时，结合chart_artifact的准确对象／参数及chart_presentation的真实系列、样式、尺度、原值、基准和audits核标题、轴、图内annotations／hover及图注含义；文字不得把未知写成0、换方法或范围、隐去必要限制、把探索／未核升级为已验证。已核数值和实际参数由宿主提供，不由文字重证或改写；'
     'purpose=product_presentation只核presentation_position准确属主／原事实位置的表头、scope、方法、限制或状态文字；'
+    'purpose=report_title核实际拟导出的原标题是否符合完整原问、已接受内容及当前披露边界；只回accept或gap，不改写标题，不因导出登记而授予正文或执行资格。'
     '其中readonly且role=execution_data是宿主绑定原回执与内容摘要的实际执行数据；结合current_disclosure审核真实key、嵌套文字及值的披露，只回accept或gap，不抄写、改值或新增输出。'
     '其数字仅是原程序实际输出或输入元信息，不因此成为业务量、单位、专业方法证明或执行授权。'
     '保原字段名、用户标签、路径、ID、分母及未验证性质，不借文字选择产品、改变事实或状态。拒绝后宿主保机械成立的事实和固定必要限制，未经核准的开放默认原文不得回退显示；'

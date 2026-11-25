@@ -106,9 +106,15 @@ def _operation_effect(context, receipt, result, binding):
     before = _owned_facts._operation_origin(context, receipt, spec)
     if not isinstance(result,dict):raise ContractError("operation_result","操作结果必须结构化。")
     args=spec["arguments"];extra={}
-    if action in _owner_data_agent_agent_operation_contracts.CONVERSATION_OPERATIONS and args.get("reply_target")=="current_answer" and result.get("status")=="deferred":
-        if before.get("permission_scope")!="current_session_reply_export" or before.get("source_reply") is not None:
-            raise ContractError("operation_reply","Deferred current report has an invalid original binding.")
+    if action in _owner_data_agent_agent_operation_contracts.CONVERSATION_OPERATIONS and result.get("status")=="deferred":
+        expected=('current_session_reply_export' if args.get('reply_target','conversation')=='current_answer' else 'current_session_conversation_export')
+        if (before.get('permission_scope')!=expected or result.get('reply_target')!=args.get('reply_target','conversation')
+                or args.get('reply_target','conversation')=='current_answer' and before.get('source_reply') is not None
+                or args.get('reply_target','conversation')=='conversation' and not isinstance(before.get('source_snapshot'),dict)):
+            raise ContractError("operation_reply","Deferred report has an invalid original binding.")
+        if args.get('reply_target','conversation')=='conversation':
+            from data_agent.tools.report import _conversation_source
+            _conversation_source(context.session_id,args['include_charts'],before['source_snapshot'])
         return None
     if action in _owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS:
         import json

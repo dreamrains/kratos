@@ -182,7 +182,7 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
     events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in raw.split('\n\n') if b.startswith('event:')];ends=[v for k,v in events if k=='turn_end']
     first_message=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));answer=read_answer(sid,first_message['answer_ref']);originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
     assert status==200 and len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
-    assert [name for name in model.delegate.calls if name!="tool_search"]==["export_conversation"] and answer['requirement_outcomes'][0]['status']=='answered'
+    assert [name for name in model.delegate.calls if name!="tool_search"]==["export_conversation"] and answer['requirement_outcomes'][0]['status']=='not_computed'
     assert manager.runs.snapshot(sid)['status']=='completed'
     model.delegate=model_for('仅导出当前会话为second并保留导出效果。','second.txt');status,raw_after=send(dict(session_id=sid,message=model.delegate.content))
     after_events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in raw_after.split('\n\n') if b.startswith('event:')];after_ends=[v for k,v in after_events if k=='turn_end']

@@ -45,7 +45,7 @@ def _assembly_origin(node):
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None, rule_context=None,
                  prior_context=None, retained_text=(), current_request_id=None, execution_texts=(), product_detail_paths=None,
-                 quantity_refs=None, retained_presentation=()):
+                 quantity_refs=None, retained_presentation=(), retained_report_titles=()):
         from .contracts import HostSnapshot
         if not isinstance(snapshot, HostSnapshot):
             raise ContractError('snapshot_origin', '当前发布须消费域构造属主已核的快照。')
@@ -61,6 +61,9 @@ class PublicationService:
         self.auditor = auditor
         self.prior_context = deepcopy(prior_context or {})
         self.current_disclosure = self.prior_context.pop('current_disclosure', None)
+        self.report_titles = self.prior_context.pop('deferred_report_titles', [])
+        self._accepted_report_titles = {encode(row['binding']):row['context_sha256']
+            for row in retained_report_titles if row.get('binding') in self.report_titles and row.get('context_sha256')}
         from .review_rules import validate_rule_context
         self.rule_context = validate_rule_context(rule_context or {})
         self.model_view_issue = model_view_issue
@@ -576,8 +579,17 @@ class PublicationService:
                     'claim_refs':[ref for ref in duty.get('products',()) if ref in claims],
                     'support_refs':list(duty.get('products',())),
                     'business_obligation':{'kind':delivery['kind'],'scope':scope}})
+        title_context=digest(encode([self.snapshot.digest,
+            [node for node in nodes if 'error' not in node and selected_nodes.get(node['part_id'],True)],
+            open_parts,presentation_rows]))
+        report_parts=[{'part_id':'report-title:'+row['receipt_id'],'kind':'constraint','purpose':'report_title',
+            'text':row['title'],'requirement_ids':[row['requirement_id']],'claim_refs':[],
+            'support_refs':[row['requirement_id']],'execution_context_ref':row['receipt_id'],
+            'report_title_binding':deepcopy(row)} for row in self.report_titles if row['requirement_id'] in active]
         audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts + chart_parts + scale_parts + [
             part for part in presentation_parts if not part.get('_retained_execution_data')]
+        audit_parts += [part for part in report_parts
+            if self._accepted_report_titles.get(encode(part['report_title_binding']))!=title_context]
         from .deliveries import catalogue
         hypothesis_catalogue = catalogue(list(claims.values())) if hypothesis_parts and not self.model_view_issue else []
         if not audit_parts:
@@ -661,6 +673,12 @@ class PublicationService:
             if part.get('_retained_execution_data'):
                 decisions[part['part_id']]={'disposition':'accept','reason':'同份披露范围与准确执行原件的原接受内容保留。',
                     'evidence_refs':list(part['support_refs'])}
+        for part in report_parts:
+            if self._accepted_report_titles.get(encode(part['report_title_binding']))==title_context:
+                decisions[part['part_id']]={'disposition':'accept','reason':'同份规则、披露材料与准确导出原件的原标题决定保留。',
+                    'evidence_refs':list(part['support_refs'])}
+            elif decisions[part['part_id']]['disposition']=='accept' and not decisions[part['part_id']].get('issue'):
+                self._accepted_report_titles[encode(part['report_title_binding'])]=title_context
         # Host checks were never submitted for another semantic verdict.
         # They enter the same formal request trace and are fenced again by the
         # actual retained render trace below; there is no completion ledger.
@@ -695,6 +713,17 @@ class PublicationService:
         published = {kind: set() for kind in available_products}
         delivered_purposes = {rid:set() for rid in active}
         coverage_gaps = {rid:[] for rid in active}
+        for part in report_parts:
+            decision=decisions[part['part_id']]
+            accepted=decision['disposition']=='accept' and not decision.get('issue')
+            renderer.add(None,part_id=part['part_id'],kind='constraint',purpose='report_title',
+                requirement_ids=part['requirement_ids'],claim_refs=[],
+                disposition='accepted' if accepted else decision['disposition'],reason=decision['reason'],
+                semantic_reviewed=not bool(decision.get('issue')))
+            renderer.trace[-1].update(report_title_binding=deepcopy(part['report_title_binding']),
+                report_context_sha256=title_context,proposed_text=part['text'])
+            if not accepted:
+                coverage_gaps[part['requirement_ids'][0]].append('报告标题尚未核准；原导出未交付，原分析与完整依据保留。')
         for owners,code in default_presentation_issues:
             for rid in owners:coverage_gaps[rid].append('必要原因文字未核，保留实际数量与状态：'+code+'。')
         chart_verdicts={part['part_id'][len('chart:'):]:decisions[part['part_id']] for part in chart_parts}

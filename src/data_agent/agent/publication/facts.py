@@ -567,6 +567,29 @@ def _operation_origin(context, receipt, spec):
         raise ContractError('operation_predispatch','操作效果缺少实际派发的对象、参数和权限绑定。')
     return before
 
+
+def deferred_report_titles(context, requirement_id):
+    """Exact pending tool titles for the existing once-only content review."""
+    from .contracts import digest
+    rows=[]
+    for registered in context.analysis_state.tool_receipts:
+        if registered.get('tool_name')!='export_conversation' or registered.get('request_requirement_id')!=requirement_id:continue
+        try:
+            payload=read_receipt_payload(context,registered)
+            if not isinstance(payload,dict) or payload.get('status')!='deferred':continue
+            _,receipt,result,binding=load_receipt_result(session_id=context.session_id,receipt_id=registered['id'],operation=True)
+            spec=_owner_data_agent_agent_operation_contracts.operation_spec('export_conversation',receipt['method_parameters'])
+            from data_agent.agent.operation_effects import _operation_effect
+            _operation_effect(context,receipt,result,binding)
+        except (ValueError,OSError,KeyError,TypeError):
+            # Product collection owns the named original-file/binding gap.
+            # It cannot become a title candidate or discard unrelated facts.
+            continue
+        rows.append({'receipt_id':receipt['id'],'requirement_id':requirement_id,
+            'parameters_sha256':digest(encode(spec['arguments'])),'result_sha256':binding['result_sha256'],
+            'title':spec['arguments']['title']})
+    return rows
+
 def historical_source_operation(context, receipt, raw):
     """Validate original structured result bytes and pre-dispatch identity."""
     import json

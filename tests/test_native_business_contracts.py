@@ -280,7 +280,7 @@ def test_joint_source_input_failure_preserves_the_independent_real_result(engine
 @pytest.mark.parametrize('wording', ['original', 'equivalent', 'separate_export'])
 def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_save(engine,monkeypatch,fmt,failed,wording):
     from data_agent.tools import report
-    from data_agent.agent.publication.runtime import export_current_answer_deliveries
+    from data_agent.agent.publication.runtime import export_report_deliveries
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.session.history import load_session
@@ -339,7 +339,7 @@ def test_deferred_export_consumes_actual_request_receipt_after_unique_answer_sav
         artifact=cfg.sessions_resolved.parent/effects[0]['object']['name']
         assert artifact.is_file() and '180' in artifact.read_text('utf-8')
     count=loop.context.turn_state.tool_calls;receipt_ids=[r['id'] for r in state.tool_receipts]
-    export_current_answer_deliveries(loop)
+    export_report_deliveries(loop)
     assert len(observed)==1 and loop.context.turn_state.tool_calls==count
     assert [r['id'] for r in state.tool_receipts]==receipt_ids and path.read_bytes()==raw
     from tests.support.publication_runtime import NativeRewriteModel

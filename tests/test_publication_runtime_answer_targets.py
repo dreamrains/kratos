@@ -212,10 +212,13 @@ def test_normal_target_selects_original_artifact_or_effect_save_refresh_export(e
     with app.test_client() as http:cold=http.get('/api/sessions/'+sid).get_json()
     (tmp_path/'target-normal-kind.json').write_text(json.dumps(dict(product=product,events=events,answer=answer,refresh=refresh,cold=cold,export=export,calls=model.calls,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert len([v for k,v in events if k=='turn_end'])==1 and next(v for k,v in events if k=='turn_end')['reply_content']==answer['body']
-    assert answer['requirement_outcomes'][0]['status']=='answered' and 'record_answer_targets' not in model.calls
+    assert answer['requirement_outcomes'][0]['status']=='not_computed' and 'record_answer_targets' not in model.calls
     assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])
     assert export['status']=='exported' and answer['body'] in (cfg.sessions_resolved/sid/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-    assert bool(answer['artifact_refs'])==chart and bool(answer['source_snapshot'].get('effects'))!=chart
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    effects=[effect for row in manager.get(sid).context.analysis_state.tool_receipts if row['tool_name']=='export_conversation' and (effect:=resolve_operation_effect(session_id=sid,receipt_id=row['id']))]
+    assert not answer['artifact_refs'] and not answer['source_snapshot']['effects'] and len(effects)==1
+    assert (cfg.sessions_resolved.parent/effects[0]['object']['name']).is_file()
     assert 'analysis_plan' not in manager.get(sid).context.analysis_state.to_dict() and 'start_analysis' not in model.calls
 
 

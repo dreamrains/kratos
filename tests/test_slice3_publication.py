@@ -99,7 +99,11 @@ def test_original_i02_composite_current_analysis_export_cross_interfaces(engine,
     assert dispatch['method']=='describe_dataset' and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(describe_args)
     assert dispatch['input_data_identities']==described['data_identities']
     rid,result=native_tool_receipt(loop,route,'export_conversation',args)
-    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result')
+    title_reviewer=_NativeProductModel('',None,'export_conversation',args,[],expected_result_available=False,
+        expected_root_kind='result',review_original=content,review_proposals=[
+            {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}},
+            {'kind':'operation','scope':{'operation':spec}}])
+    loop.client=loop.auxiliary_llm_client=title_reviewer
     snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);host=snapshot.as_dict()
     root=host['requirements'][0]
     parts=[{'kind':'claim','ref':cid} for cid in root.get('product_claim_ids',[])]

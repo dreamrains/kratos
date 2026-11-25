@@ -364,9 +364,9 @@ def _validated_chart_entries(session_id: str, chart_paths: list[str] | None = No
 @registry.register(
     name="export_conversation",
     declare=lambda context,arguments:operation_deliveries(context,arguments,"export_conversation"),
-    description="会话导出（export conversation）：导出已持久化的公开会话快照为Markdown、HTML或PDF。独立操作绑定原目标和精确title/format/include_charts参数；当前答案导出绑定已保存的原回复。PDF转换失败时HTML备份为部分完成，未知格式拒绝；不重算或改写原答案。",
+    description="会话导出（export conversation）：登记导出已持久化的公开会话快照为Markdown、HTML或PDF，或导出本次正式答案。宿主在原一次终稿审核接受准确title且可靠保存后执行；独立操作绑定原目标和精确参数，不重算或改写原答案。PDF转换失败时HTML备份为部分完成，未知格式拒绝。",
     output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.operation_effects.resolve_operation_effect","kinds":["operation"],"effect":"conversation_export_with_verified_snapshot"},
-    schema_overrides={"reply_target":{"enum":["conversation","current_answer"], "description":"current_answer queues an exact current AcceptedAnswer export after reliable persistence; never exports earlier messages as the current report"}},
+    schema_overrides={"reply_target":{"enum":["conversation","current_answer"], "description":"conversation queues the exact already-persisted public prefix; current_answer queues the exact current AcceptedAnswer. Both execute after title acceptance and reliable persistence; earlier messages never substitute for the current report."}},
 )
 def export_conversation(
     title: str = "Conversation Export",
@@ -380,18 +380,19 @@ def export_conversation(
     try:
         if reply_target not in {"conversation", "current_answer"}:
             raise ValueError("Unknown reply target")
+        normalized = _conversation_format(format)
+        if not isinstance(title,str) or type(include_charts) is not bool:
+            raise ValueError("Expected a string title and boolean include_charts")
         if reply_target == "current_answer":
-            normalized = _conversation_format(format)
             if normalized not in {"markdown", "html"}:
                 raise ValueError("Current accepted reply export supports markdown/html")
-            return _json_result({"status":"deferred", "reply_target":"current_answer",
-                "reason":"Host exports the exact current reply only after its accepted answer is persisted."})
-        return _json_result(export_session_history(session_id,title=title,format=format,include_charts=include_charts))
+        return _json_result({"status":"deferred", "reply_target":reply_target,
+            "reason":"Host exports the exact recorded source after title acceptance and reliable answer persistence."})
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
         return _json_result({"error": str(exc), "error_type": "unsupported_export_format" if isinstance(exc, _UnsupportedConversationFormat) else "conversation_export_failed"})
 
 
-def export_session_history(session_id: str, *, title: str = "Conversation Export", format: str = "html", include_charts: bool = True) -> dict:
+def export_session_history(session_id: str, *, title: str = "Conversation Export", format: str = "html", include_charts: bool = True, _source_binding=None) -> dict:
     """Export an exact persisted session through its storage owner.
 
     A UI download selects the session directly. It does not execute a model
@@ -401,10 +402,11 @@ def export_session_history(session_id: str, *, title: str = "Conversation Export
         normalized = _conversation_format(format)
         if not isinstance(title, str) or type(include_charts) is not bool:
             raise ValueError("Expected a string title and boolean include_charts")
-        messages, source = _conversation_source(session_id, include_charts)
+        messages, source = _conversation_source(session_id, include_charts, _source_binding)
         from data_agent.utils.atomic_files import rollback_atomic_writes
         with rollback_atomic_writes():
-            result = json.loads(_render_public_messages(session_id, title, normalized, messages, include_charts))
+            paths=[f"sessions/{session_id}/charts/"+row['name'] for row in source['charts'] if row['name'].endswith('.html')]
+            result = json.loads(_render_public_messages(session_id, title, normalized, messages, include_charts,paths))
             if result.get("error"):
                 return result
             _, current = _conversation_source(session_id, include_charts, source)
@@ -457,11 +459,16 @@ def _conversation_source(session_id, include_charts, bound=None):
                 raise ValueError("Accepted answer body mismatch")
             answers.append(message["answer_ref"])
     charts = []
-    entries = _validated_chart_entries(session_id) if include_charts else []
+    paths=([f"sessions/{session_id}/charts/"+row['name'] for row in bound['charts'] if row['name'].endswith('.html')]
+        if bound else None)
+    entries = _validated_chart_entries(session_id,paths) if include_charts else []
     if include_charts:
         from data_agent.session.history import session_charts_dir
         root = session_charts_dir(session_id).resolve()
-        for path in sorted(root.iterdir()):
+        files=([root/row['name'] for row in bound['charts']] if bound else sorted(root.iterdir()))
+        for path in files:
+            if path.name!=str(path.relative_to(root)) or bound and not path.is_file():
+                raise ValueError("Original chart file is unavailable")
             if path.suffix in {".json", ".html", ".png"} and path.is_file():
                 if path.is_symlink() or not path.resolve().is_relative_to(root):
                     raise ValueError("Chart source exceeds current session")

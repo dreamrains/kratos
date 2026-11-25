@@ -1654,7 +1654,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                                 roles.add('default')
     if not _same_metadata_scope(metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
         raise ContractError('stale_answer_baseline','构造期间原答元数据选择已变化。')
-    from .facts import execution_parameter_texts
+    from .facts import execution_parameter_texts, deferred_report_titles
     from .presentation_scope import product_detail_paths, quantity_reference_ids
     execution_texts = execution_parameter_texts(loop.context, snapshot.as_dict())
     detail_paths = product_detail_paths(output_scope, claims, effects)
@@ -1667,6 +1667,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         dict(_review_context(root, headers, prior_requests, read_relevant, read_sources,
              readback_origins=prior_deliveries.get(root['id'], ()) if selected_readback else ()),
              current_disclosure=current_disclosure,
+             deferred_report_titles=deferred_report_titles(loop.context,root['id']),
              **({'history_coverage': history_coverage} if history_coverage else {}),
              **({'readback_unavailable_members': readback_unavailable} if readback_unavailable else {})), expanded,
         receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
@@ -1734,6 +1735,10 @@ def _verify_publication_state(loop, host, read):
     _, current_disclosure = publication_output_scope(loop, with_review_context=True)
     if current_disclosure != read.review_context.get('current_disclosure'):
         raise ContractError('publication_disclosure', '终局生成后原C14披露范围或来源映射已变化。')
+    from .facts import deferred_report_titles
+    root=_publication_root(loop,host)
+    if (deferred_report_titles(loop.context,root['id']) if root else [])!=read.review_context.get('deferred_report_titles',[]):
+        raise ContractError('publication_report_title','终局生成后原报告标题或导出原件已变化。')
     if current_confirmation_refs(loop, current_request=True,
                                  requirements=host['requirements']) != host['confirmation_refs']:
         raise ContractError('publication_confirmation', '终局生成后确认身份已变化。')

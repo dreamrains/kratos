@@ -169,6 +169,9 @@ def test_conv_export_format_agreement(engine,tmp_path,monkeypatch,route,fmt):
   native_operation_request(loop,'仅将本会话已保存的公开原消息导出为'+fmt+'，不做新的数据计算。',['export_conversation'])
   response=native_method_result(loop,'export_conversation',{'format':fmt},route='direct' if route=='tool' else 'registry')
   result=response.data or json.loads(response.summary);status=None;mime=None
+  if result.get('status')=='deferred':
+   from tests.support.publication_runtime import finish_deferred_report
+   result=finish_deferred_report(loop,'仅将本会话已保存的公开原消息导出为'+fmt+'，不做新的数据计算。',{'format':fmt})
  else:
   with create_app().test_client() as http:response=http.get('/api/sessions/'+sid+'/export?format='+fmt);result=response.get_json(silent=True) or {'raw':response.get_data(as_text=True)};status=response.status_code;mime=response.mimetype
  files=[{'path':str(p),'sha256':__import__('hashlib').sha256(p.read_bytes()).hexdigest()} for p in (cfg.sessions_resolved/sid/'reports').glob('*')]
@@ -210,17 +213,23 @@ def test_conv_export_normal_standalone_actual_file(engine,tmp_path,monkeypatch,f
    from data_agent.session.history import session_charts_dir
    charts=session_charts_dir(sid);(charts/'example.json').write_text(json.dumps({'title':'Example','purpose':'exploratory','validation_status':'valid','figure':{'data':[{'type':'bar','x':[1],'y':[2]}]}}),encoding='utf-8');(charts/'example.html').write_text('<html><body>chart</body></html>',encoding='utf-8')
   response=http.post('/api/chat',json={'session_id':sid,'message':content});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+sid).get_json()
-  result=next((d['web'].get('data',{}) for e,d in events if e=='tool_result' and d['name']=='export_conversation'),{});main=result.get('artifact_path') or result.get('fallback_artifact_path');download=http.get('/api/files/'+main) if main else None;download_bytes=download.get_data() if download else b'';download_status=download.status_code if download else None
+  from data_agent.agent.publication.facts import read_receipt_payload
+  actual=[read_receipt_payload(manager.get(sid).context,row) for row in manager.get(sid).context.analysis_state.tool_receipts if row['tool_name']=='export_conversation']
+  result=next((row for row in reversed(actual) if row.get('status') in {'exported','degraded'} or row.get('error')),{});main=result.get('artifact_path') or result.get('fallback_artifact_path');download=http.get('/api/files/'+main) if main else None;download_bytes=download.get_data() if download else b'';download_status=download.status_code if download else None
  saved=load_session(sid);refs=[m['answer_ref'] for m in saved['messages'] if m.get('answer_ref')];answer=read_answer(sid,refs[-1]) if refs else None;files=[{'path':str(p),'content':p.read_text(encoding='utf-8') if p.suffix!='.pdf' else None,'sha256':__import__('hashlib').sha256(p.read_bytes()).hexdigest()} for p in (cfg.sessions_resolved/sid/'reports').glob('*')]
  _conv_capture('normal_'+case,{'warmup_sse':first_raw,'response_status':response.status_code,'response_text':response.get_data(as_text=True),'answer':answer,'events':events,'saved':saved,'refreshed':refresh,'files':files,'download_hex':download_bytes.hex(),'download_status':download_status,'model_calls':model.calls,'session_dir':str(cfg.sessions_resolved/sid),'provider_calls':0})
  if case=='storage_failed':
   assert not files and 'conversation_export_failed' in ' '.join(m.get('content','') for m in manager.get(sid).messages if m.get('role')=='tool')
   assert [d['status'] for e,d in events if e=='turn_end']==['failed']
-  assert len(refs)==1 and not any(r['tool_name']=='export_conversation' for r in manager.get(sid).context.analysis_state.tool_receipts)
+  assert len(refs)==2 and sum(r['tool_name']=='export_conversation' for r in manager.get(sid).context.analysis_state.tool_receipts)==2
+  assert answer['requirement_outcomes'][0]['status']=='not_computed' and manager.get(sid)._post_commit_export_failed
   assert 'injected export storage failure' in audit_execution_errors(manager.get(sid).messages)
   assert 'injected export storage failure' not in next(d['execution_notice'] for e,d in events if e=='turn_end')
   return
- assert answer and answer['requirement_outcomes'][0]['status']==('partial' if case in {'pdf_missing','pdf_failed','pdf_empty'} else 'answered') and files and answer['source_snapshot']['effects']
+ from data_agent.agent.operation_effects import resolve_operation_effect
+ effects=[effect for row in manager.get(sid).context.analysis_state.tool_receipts if row['tool_name']=='export_conversation' and (effect:=resolve_operation_effect(session_id=sid,receipt_id=row['id']))]
+ assert answer and answer['requirement_outcomes'][0]['status']=='not_computed' and files and len(effects)==1
+ assert not answer['source_snapshot']['effects'] and any(row.get('purpose')=='report_title' and row['disposition']=='accepted' for row in answer['render_trace'])
  assert download_status==200 and __import__('hashlib').sha256(download_bytes).hexdigest()==result['outputs'][0]['sha256'][7:]
  if case=='pdf':
   from pypdf import PdfReader
@@ -228,7 +237,7 @@ def test_conv_export_normal_standalone_actual_file(engine,tmp_path,monkeypatch,f
   extracted=''.join(''.join(page.extract_text().split()) for page in PdfReader(BytesIO(download_bytes)).pages)
   assert '会话导出用于保存已经交流的公开消息' in extracted
  assert not answer['source_snapshot']['claims'] and not answer['source_snapshot']['data_identities']
- assert ('PDF未生成' in answer['body'])==(case in {'pdf_missing','pdf_failed','pdf_empty'})
+ assert ('PDF未生成' in manager.get(sid)._post_commit_export_notice)==(case in {'pdf_missing','pdf_failed','pdf_empty'})
  from data_agent.tools.report import export_assistant_reply
  exported=export_assistant_reply(sid,answer['body'],'md');assert exported['status']=='exported'
  md=cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1];folder=_CONV_EXPORT_OUT/'evidence'/cfg.sessions_resolved.parents[1].name;(folder/('normal_'+case+'.md')).write_bytes(md.read_bytes())
@@ -257,7 +266,12 @@ def _conv_unit_effect(engine,monkeypatch,include_charts=False):
   from data_agent.session.history import session_charts_dir
   charts=session_charts_dir(loop.session_id);(charts/'example.json').write_text(json.dumps({'title':'Example','purpose':'exploratory','validation_status':'valid','figure':{'data':[{'type':'bar','x':[1],'y':[2]}]}}),encoding='utf-8');(charts/'example.html').write_text('<html><body>chart</body></html>',encoding='utf-8')
  args={'title':'Exact owned conversation','format':'markdown','include_charts':include_charts};spec={'kind':'operation','scope':{'operation':{'action':'export_conversation','arguments':args}}}
- request(loop,'只导出当前公开会话',spec);rid,result=execute(loop,'export_conversation',args);effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+ request(loop,'只导出当前公开会话',spec);rid,result=execute(loop,'export_conversation',args)
+ assert result['status']=='deferred' and resolve_operation_effect(session_id=loop.session_id,receipt_id=rid) is None
+ from tests.support.publication_runtime import finish_deferred_report
+ result=finish_deferred_report(loop,'只导出当前公开会话',args)
+ rid=next(row['id'] for row in reversed(loop.context.analysis_state.tool_receipts) if row['tool_name']=='export_conversation')
+ effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
  assert effect['object']['identity']['sha256']==result['outputs'][0]['sha256']
  return loop,cfg,rid,result,effect,source_answer
 
@@ -309,16 +323,29 @@ def test_conv_export_final_commit_rechecks_original_source_and_output(engine,mon
     loop.client=loop.auxiliary_llm_client=model
     def change_before_commit(loop,message,body):
         answer=loop._accepted_answer
-        assert answer['audit_status']=='reviewed' and len(answer['source_snapshot']['effects'])==1
-        assert answer['source_snapshot']['effects'][0]['action']=='export_conversation'
+        assert answer['audit_status']=='reviewed' and not answer['source_snapshot']['effects']
+        assert any(row.get('purpose')=='report_title' and row['disposition']=='accepted' for row in answer['render_trace'])
         receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_conversation')
         result=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'],operation=True)[2]
-        assert result['status']=='exported'
-        if change=='output':(cfg.sessions_resolved.parent/result['artifact_path']).write_text('changed after render',encoding='utf-8')
-        elif change=='answer_source':source_answer.write_bytes(original_bytes+b' ')
+        assert result['status']=='deferred'
+        if change=='output':return
+        if change=='answer_source':source_answer.write_bytes(original_bytes+b' ')
         else:receipt['operation_binding']['source_snapshot']['history_revision']+=1
+    if change=='output':
+        from data_agent.tools import report
+        read_outputs=report._conversation_outputs
+        def corrupt_output(session_id,result):
+            path=result.get('artifact_path') or result.get('fallback_artifact_path')
+            if path:(cfg.sessions_resolved.parent/path).write_text('changed after render',encoding='utf-8')
+            return read_outputs(session_id,result)
+        monkeypatch.setattr(report,'_conversation_outputs',corrupt_output)
     with observe_commit(change_before_commit) as records:
         observed_turn(loop,original)
+    if change=='output':
+        assert len(records)==1 and not records[0]['error']
+        assert loop._post_commit_export_failed and not list((cfg.sessions_resolved/loop.session_id/'reports').glob('*'))
+        assert source_answer.read_bytes()==original_bytes
+        return
     assert len(records)==1 and records[0]['error'],records
     assert records[0]['before'].messages==records[0]['after'].messages
     assert loop.context.analysis_state.accepted_answers==[original_ref]
@@ -343,7 +370,7 @@ def test_conv_export_persisted_prefix_identity_allows_only_appends(engine,monkey
 def test_conv_export_caught_storage_failure_preserves_existing_files_and_manifest(engine,monkeypatch,fault):
  from data_agent.tools import report
  from data_agent.utils import atomic_files
- loop,cfg=engine;save_session(_CONV_EXPORT_MESSAGES,loop.session_id);first=json.loads(report.export_conversation(format='markdown'));assert first['status']=='exported'
+ loop,cfg=engine;save_session(_CONV_EXPORT_MESSAGES,loop.session_id);first=report.export_session_history(loop.session_id,format='markdown');assert first['status']=='exported'
  sdir=cfg.sessions_resolved/loop.session_id;root=sdir/'reports';before={str(p.relative_to(sdir)):p.read_bytes() for p in root.iterdir()};before['artifacts.json']=(sdir/'artifacts.json').read_bytes()
  original=atomic_files.write_text_atomic;original_bytes=atomic_files.write_bytes_atomic
  def write(path,content):
@@ -353,7 +380,7 @@ def test_conv_export_caught_storage_failure_preserves_existing_files_and_manifes
  if fault=='readback':monkeypatch.setattr(report,'_conversation_outputs',lambda *a,**kw:(_ for _ in ()).throw(OSError('injected export readback')))
  elif fault=='pdf_write':monkeypatch.setattr(atomic_files,'write_bytes_atomic',write_bytes)
  else:monkeypatch.setattr(atomic_files,'write_text_atomic',write)
- result=json.loads(report.export_conversation(format='pdf' if fault=='pdf_write' else 'html'));assert result['error_type']=='conversation_export_failed'
+ result=report.export_session_history(loop.session_id,format='pdf' if fault=='pdf_write' else 'html');assert result['error_type']=='conversation_export_failed'
  after={str(p.relative_to(sdir)):p.read_bytes() for p in root.iterdir()};after['artifacts.json']=(sdir/'artifacts.json').read_bytes();assert after==before
 
 
