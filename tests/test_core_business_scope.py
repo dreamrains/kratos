@@ -4366,7 +4366,7 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     assert len(selected)==1
     effects=[slot for slot,row in view['product_slots'].items() if row['kind']=='effect' and row['ref']==effect['id']]
     if metadata:selected+=effects;assert len(effects)==1
-    inline=route=='registry' and case=='group_aggregate' and metadata
+    inline=route=='registry' and case=='group_aggregate'
     content=[]
     if inline:
         from tests.support.publication_runtime import expand_answer_references
