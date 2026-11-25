@@ -3459,7 +3459,8 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
 
 
-@pytest.mark.parametrize('route,disclosure',[('registry','first_day'),('direct','two_days'),('automatic','value_only')])
+@pytest.mark.parametrize('route,disclosure',[('registry','first_day'),('direct','two_days'),('automatic','value_only'),
+    ('registry','two_days_reject_second')])
 def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samples(engine,route,disclosure):
     import json
     import pandas as pd
@@ -3492,7 +3493,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
     permission=scope(datasets=('a','b'),operations=('transformation',))
     windows={'period_a':times[0]+'~'+times[1],'filters':{'date_column':'when'}}
-    if disclosure=='two_days':windows['period_b']=times[2]+'~'+times[4]
+    if disclosure.startswith('two_days'):windows['period_b']=times[2]+'~'+times[4]
     permission['output_limits']=[{'source_ref':'a','fields':['revenue'] if disclosure=='value_only' else ['when','revenue'],
         'row_scope':windows,'granularities':['metadata','aggregate']},
         {'source_ref':'b','fields':[],'row_scope':None,'granularities':['metadata','aggregate']}]
@@ -3533,7 +3534,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
             assert refused.value.code in {'synthesis_contributions','invalid_fields'}
     assert loop._publication_runtime.snapshot.as_dict()==original_host
     assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
-    indices=[0,1] if disclosure=='two_days' else [0]
+    indices=[0,1] if disclosure.startswith('two_days') else [0]
     contents=[];texts=[]
     for index in indices:
         slot,= [slot for slot,row in offered.items() if row.get('claim_id')==parent['id'] and row.get('path')==[index,'a']]
@@ -3546,21 +3547,64 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
             for index in indices:
                 label=times[0] if index==0 else times[2]
                 if disclosure!='value_only':assert label in request['rendered_candidate']
-            return super().review_live(request)
+            response=super().review_live(request)
+            if disclosure=='two_days_reject_second':
+                decisions=json.loads(response.text)
+                for pid,item in request['parts'].items():
+                    if item['kind']=='text' and item.get('text','').startswith('Second daily total:'):
+                        decisions['decisions'][pid]={'disposition':'gap','reason':'Refuse this original optional wording.'}
+                return Response(text=encode(decisions))
+            return response
     reviewer=Review(original,None,None,None,[],review_original=original,review_proposals=[declaration])
     reviewer.review_texts=set(texts);loop.auxiliary_llm_client=reviewer
     response=Response(tool_calls=[ToolCall('daily_leaf_method','submit_answer',{'products':[],'content':contents})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
-    assert error is None and all(text in body for text in texts)
+    assert error is None and texts[0] in body
+    if disclosure=='two_days_reject_second':
+        assert texts[1] not in body and times[2] not in body and not has_numeric_literal(body,20)
+        indices=[0]
+    else:assert all(text in body for text in texts)
+    if disclosure=='two_days':
+        # Same-scope recovery via the real fallback owner; not a commit-fault run.
+        from data_agent.agent.publication.contracts import SCHEMA
+        previous=deepcopy(loop._accepted_answer)
+        old_contexts=[row for row in previous['render_trace'] if row.get('scope_bindings')]
+        # Component stimulus: only one typed member remains reusable. The
+        # shared original block must not rebind the omitted day to this text.
+        from data_agent.agent.publication.answer_references import build_reference_catalog
+        dropped={key for key,row in build_reference_catalog([parent]).items()
+            if row['kind']=='quantity' and row['path']==[1,'a']}
+        read=loop._publication_runtime
+        kept,=runtime._independent_reviewed_text(previous,previous['source_snapshot'],{},
+            previous['review_context']['rule_context'],state=loop.context.analysis_state,
+            execution_texts=read.execution_texts,current_disclosure=read.review_context.get('current_disclosure'),
+            quantity_refs=tuple(key for key in read.quantity_refs if key not in dropped),product_detail_paths=read.product_detail_paths)
+        assert kept['rendered_text']==texts[0] and len(kept['method_contexts'])==2
+        for context in kept['method_contexts']:
+            assert all(row['path']==[0,'a'] and row['part_id']==kept['part_id'] for row in context['scope_bindings'])
+            assert all(path[:2]!=['target','synthesis_contributions'] or path[2:4]==[0,'a'] for path in context['product_detail_paths'])
+        retained=runtime._publish_fallback(loop,loop._publication_runtime.snapshot,
+            {'code':'repair_capacity_refusal','reason':'Component recovery of two exact day values with shared method.'},
+            {'schema':SCHEMA,'sections':[],'issues':[]},retain_from=previous,require_product=True)
+        body=retained['body'];new_contexts=[row for row in retained['render_trace'] if row.get('scope_bindings')]
+        assert [row['rendered_text'] for row in new_contexts]==[row['rendered_text'] for row in old_contexts]
+        shared,=[row for row in new_contexts if row['part_id'].endswith(':common')]
+        assert len(shared['scope_bindings'])==2 and len({row['part_id'] for row in shared['scope_bindings']})==2
+        assert body.count(shared['rendered_text'])==1 and all(text in body for text in texts)
     assert len(author.requests)==len(reviewer.audit_requests)==1
     assert 'Alice_private_sample' not in body and not any(has_numeric_literal(body,n) for n in (100,200,999))
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     answer=read_answer(loop.session_id,reference);public,_=build_view(answer,'turn')
     contexts=[row for row in answer['render_trace'] if row.get('scope_bindings')]
-    assert len(contexts)==len(indices) and not public['claims']
+    common,=[row for row in contexts if row['part_id'].endswith(':common')]
+    specific=[row for row in contexts if row is not common]
+    assert len(contexts)==len(indices)+1 and not public['claims']
+    assert {tuple(row['path']) for row in common['scope_bindings']}=={(index,'a') for index in indices}
+    assert not any(path[:2]==['target','synthesis_contributions'] for path in common['product_detail_paths'])
+    assert body.count(common['rendered_text'])==1
     for index in indices:
-        context,=[row for row in contexts if row['scope_bindings'][0]['path']==[index,'a']]
+        context,=[row for row in specific if row['scope_bindings'][0]['path']==[index,'a']]
         member={'kind':'quantity','claim_id':parent['id'],'path':[index,'a']}
         actual=accepted_product_detail_paths(answer,'claim',parent['id'],members=[member])
         base=['target','synthesis_contributions',index,'a']
@@ -3573,7 +3617,8 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
         value_part,=[row for row in answer['render_trace'] if row['part_id']==context['scope_bindings'][0]['part_id']]
         assert member in quantity_members(value_part['host_bindings'])
         assert context['rendered_text'] in _basis_text(answer,[value_part],parent['id'])
-        for other_context in contexts:
+        assert common['rendered_text'] in _basis_text(answer,[value_part],parent['id'])
+        for other_context in specific:
             if other_context is not context:assert other_context['rendered_text'] not in _basis_text(answer,[value_part],parent['id'])
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     scope_view=workbench_answer_scope(answer,{})
@@ -3583,9 +3628,10 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     for workbench in workbenches:
         rows=[row for row in workbench['verified_conclusions'] if row.get('confidence')=='reference_bound']
         assert len(rows)==len(indices) and not workbench['reviewed_guidance']
-        for context in contexts:
+        assert all(common['rendered_text'] in row['summary'] for row in rows)
+        for context in specific:
             row,=[row for row in rows if context['rendered_text'] in row['summary']]
-            assert all(other['rendered_text'] not in row['summary'] for other in contexts if other is not context)
+            assert all(other['rendered_text'] not in row['summary'] for other in specific if other is not context)
         assert all(row['id']!=parent['id'] for row in rows)
     pages=[];offset=0
     while True:
@@ -3707,12 +3753,15 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     answer=read_answer(loop.session_id,reference);contexts=[row for row in answer['render_trace'] if row.get('scope_bindings')]
-    assert len(contexts)==(2 if selection=='both' else 1) and len({row['part_id'] for row in contexts})==len(contexts)
+    assert len(contexts)==(3 if selection=='both' else 2) and len({row['part_id'] for row in contexts})==len(contexts)
+    common,=[row for row in contexts if row['part_id'].endswith(':common')]
+    assert len(common['scope_bindings'])==(2 if selection=='both' else 1) and body.count(common['rendered_text'])==1
     for context in contexts:
-        binding,=context['scope_bindings'];assert binding['path']==[6,'y']
-        if binding['kind']=='coordinate':
-            assert '该点实际纳入观测数' not in context['rendered_text'] and '400' not in context['rendered_text']
-        if retain:assert binding['part_id'].startswith('retained:')
+        for binding in context['scope_bindings']:
+            assert binding['path']==[6,'y']
+            if binding['kind']=='coordinate':
+                assert '该点实际纳入观测数' not in context['rendered_text'] and '400' not in context['rendered_text']
+            if retain:assert binding['part_id'].startswith('retained:')
     kind='coordinate' if selection=='coordinate' else 'quantity'
     actual=accepted_product_detail_paths(answer,'claim',parent['id'],members=[{'kind':kind,'claim_id':parent['id'],'path':[6,'y']}])
     assert (['value',6,'n_observed'] in actual)==(selection!='coordinate')
@@ -3869,13 +3918,14 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     assert error is None and (text in body)==accept_value and len(calls)==2 and len(author.requests)==len(reviewer.audit_requests)==1
     if retain:
         original_candidate=deepcopy(loop._accepted_answer)
-        old_context,=[row for row in original_candidate['render_trace'] if row.get('scope_bindings')]
+        old_contexts=[row for row in original_candidate['render_trace'] if row.get('scope_bindings')]
         retained=runtime._publish_fallback(loop,loop._publication_runtime.snapshot,
             {'code':'repair_capacity_refusal','reason':'Explicit component recovery stimulus; retain independent original members.'},
             {'schema':SCHEMA,'sections':[],'issues':[]},retain_from=original_candidate,require_product=True)
         body=retained['body']
-        new_context,=[row for row in retained['render_trace'] if row.get('scope_bindings')]
-        assert new_context['rendered_text']==old_context['rendered_text'] and new_context['scope_bindings'][0]['part_id'].startswith('retained:')
+        new_contexts=[row for row in retained['render_trace'] if row.get('scope_bindings')]
+        assert [row['rendered_text'] for row in new_contexts]==[row['rendered_text'] for row in old_contexts]
+        assert all(binding['part_id'].startswith('retained:') for row in new_contexts for binding in row['scope_bindings'])
         assert not runtime._published_product_refs(retained)['claim'] and runtime._published_quantities(retained)
     assert runtime.commit(loop,{'role':'assistant'},body) is None and len(calls)==2
     reference=loop.context.analysis_state.accepted_answers[-1]
@@ -3886,14 +3936,16 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
         assert accepted_product_detail_paths(answer,'claim',parent['id'])==[]
         assert not build_view(answer,'turn')[1] and len(calls)==2
         return
-    context,=[row for row in answer['render_trace'] if row.get('scope_bindings')]
-    members=method_context_members(answer,context)
-    assert members==[{'kind':'quantity','claim_id':parent['id'],'path':[1,'yhat']}]
-    assert context['kind']=='limitation' and context['scope_claims']==[parent['id']]
+    contexts=[row for row in answer['render_trace'] if row.get('scope_bindings')];assert len(contexts)==2
+    common,=[row for row in contexts if row['part_id'].endswith(':common')]
+    context,=[row for row in contexts if row is not common]
+    members=[{'kind':'quantity','claim_id':parent['id'],'path':[1,'yhat']}]
+    for row in contexts:
+        assert method_context_members(answer,row)==members and row['kind']=='limitation' and row['scope_claims']==[parent['id']]
     assert (heading_text in body)==accept_heading
-    assert '请求未来期数' in context['rendered_text']
+    assert '请求未来期数' in common['rendered_text'] and '请求未来期数' not in context['rendered_text']
     paths=accepted_product_detail_paths(answer,'claim',parent['id'],members=members)
-    assert paths==context['product_detail_paths'] and ['value',0,'date'] not in paths and ['value',2,'date'] not in paths
+    assert paths==common['product_detail_paths']+context['product_detail_paths'] and ['value',0,'date'] not in paths and ['value',2,'date'] not in paths
     allowed=disclosure=='history_and_selected'
     assert (['value',1,'date'] in paths)==allowed
     assert (['target','forecast_method','backtest_split','training_points'] in paths)==allowed
@@ -3926,13 +3978,13 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     assert json.loads(''.join(page['content'] for page in pages))==public
     assert all(page['view_sha256']==digest(encode(public)) for page in pages) and len(calls)==2
     value_trace=next(row for row in answer['render_trace'] if row['kind']=='text' and row.get('host_bindings'))
-    assert context['rendered_text'] in _basis_text(answer,[value_trace],parent['id'])
+    assert all(row['rendered_text'] in _basis_text(answer,[value_trace],parent['id']) for row in contexts)
     sibling=deepcopy(value_trace);sibling['host_bindings'][0]['proof']['path']=[0,'yhat']
-    assert context['rendered_text'] not in _basis_text(answer,[sibling],parent['id'])
+    assert all(row['rendered_text'] not in _basis_text(answer,[sibling],parent['id']) for row in contexts)
     for workbench in [build_workbench_view(loop.context.analysis_state),
             Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))]:
         rows=[row for row in workbench['verified_conclusions'] if row.get('confidence')=='reference_bound']
-        assert len(rows)==1 and context['rendered_text'] in rows[0]['summary']
+        assert len(rows)==1 and all(row['rendered_text'] in rows[0]['summary'] for row in contexts)
         assert rows[0]['id']!=parent['id'] and not workbench['reviewed_guidance'] and len(calls)==2
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):

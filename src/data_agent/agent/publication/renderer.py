@@ -120,7 +120,8 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None, r
         if claim is None:continue
         with _presenting({'kind':'claim','ref':ref}, collect=slots, identity=identity,
                 detail_paths=product_detail_paths.get(ref,[]) if product_detail_paths is not None else None):
-            reference_context_text(claim,[member for member in reference_members if member['claim_id']==ref])
+            for portion in ('common','specific'):
+                reference_context_text(claim,[member for member in reference_members if member['claim_id']==ref],portion=portion)
     for requirement in host.get('requirements', ()):
         if requirement.get('withdrawn'):
             continue
@@ -709,7 +710,7 @@ def _synthesis_caption(method, base):
     return '\n\n'.join(pieces)
 
 
-def _synthesis_reference_context(claim, member):
+def _synthesis_reference_context(claim, member, *, portion):
     path=member['path'];target=claim['target'];method=target['synthesis_method']
     if (member['kind']!='quantity' or len(path)!=2 or type(path[0]) is not int
             or not 0<=path[0]<len(claim['value']) or path[1] not in method['source_datasets']
@@ -719,68 +720,74 @@ def _synthesis_reference_context(claim, member):
     if index>=len(observations) or source not in observations[index]:return ''
     detail=observations[index][source];base=['target','synthesis_contributions',index,source]
     from data_agent.tools.multifile import synthesis_method_items,synthesis_contribution_items
-    rows=[];withheld=False
-    for path,label,value,_ in synthesis_contribution_items(detail):
-        actual=[*base,*path]
-        if _detail_allowed(actual):rows.append([_present(actual,label,'heading'),_displayed_detail(actual,value)])
-        else:withheld=True
-    pieces=[_cell(_present([*base,'heading'],'所引日值的方法与范围','heading'))+'：'+_cell(source)]
+    rows=[];withheld=False;pieces=[]
+    if portion!='common':
+        for path,label,value,_ in synthesis_contribution_items(detail):
+            actual=[*base,*path]
+            if _detail_allowed(actual):rows.append([_present(actual,label,'heading'),_displayed_detail(actual,value)])
+            else:withheld=True
+        pieces.append(_cell(_present([*base,'heading'],'所引日值的方法与范围','heading'))+'：'+_cell(source))
     config=['target','synthesis_method']
-    for path,label,value,_,_,source_path,_ in synthesis_method_items(method):
-        if source_path is not None:continue
-        actual=[*config,*path]
-        if _detail_allowed(actual):rows.append([_present(actual,label,'heading'),_displayed_detail(actual,value)])
-        else:withheld=True
-    if rows:pieces.append(_table([_heading([*base,'label'],'方法项目'),_heading([*base,'value'],'实际值')],rows))
-    pieces.append(_cell(_present([*base,'time_roles'],
-        '仅对本源该自然日的有限有效观测求和；贡献行数不是全源样本量。日标签是聚合坐标，贡献时刻边界不是连续覆盖、全天完整或采集截止的证明；未知不补零，真实零保留。','limitation')))
-    if withheld:pieces.append(_cell(_present([*base,'withheld'],
+    if portion!='specific':
+        for path,label,value,_,_,source_path,_ in synthesis_method_items(method):
+            if source_path is not None:continue
+            actual=[*config,*path]
+            if _detail_allowed(actual):rows.append([_present(actual,label,'heading'),_displayed_detail(actual,value)])
+            else:withheld=True
+    if rows:pieces.append(_table([_heading([*config,'reference_label'],'方法项目'),_heading([*config,'reference_value'],'实际值')],rows))
+    if portion!='specific':
+        pieces.append(_cell(_present([*config,'reference_time_roles'],
+            '仅对各源各自然日的有限有效观测求和；贡献行数不是全源样本量。日标签是聚合坐标，贡献时刻边界不是连续覆盖、全天完整或采集截止的证明；未知不补零，真实零保留。','limitation')))
+        if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
+    if withheld:pieces.append(_cell(_present([*config,'reference_withheld'] if portion=='common' else [*base,'withheld'],
         '部分所引日值的方法详情未获本轮披露资格；原件保留，详情尚未完整交付。','limitation')))
-    if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
     return '\n\n'.join(pieces)
 
 
-def _curve_point_context(claim, point, base, kind, *, include_limits=True):
+def _curve_point_context(claim, point, base, kind, *, include_limits=True, portion='all'):
     method=claim['target']['curve_observation']
     from data_agent.tools.curve_fitting import curve_method_items,curve_point_method_items
     config_base=['target','curve_observation']
     common=[([*config_base,*path],label,value) for path,label,value,_,_,_,point_context in curve_method_items(method) if point_context]
     actual=[([*base,*path],label,value) for path,label,value,_ in curve_point_method_items(point,claim['target']['parameters'],kind)]
-    members=[*common,*actual];rows=[];withheld=False
+    members=[*(common if portion!='specific' else []),*(actual if portion!='common' else [])];rows=[];withheld=False
     for path,label,value in members:
         if _detail_allowed(path):rows.append([_present(path,label,'heading'),_displayed_detail(path,value)])
         else:withheld=True
-    pieces=[_cell(_present([*base,'method_heading'],'所引曲线点的方法与范围','heading'))]
-    if rows:pieces.append(_table([_heading([*base,'method_label'],'方法项目'),_heading([*base,'method_value'],'实际值')],rows))
-    if include_limits:
-        for index,note in zip(claim.get('_limitation_positions',range(len(claim['limitations']))),claim['limitations']):
-            if index!=method['range_limitation_index']:pieces.append(_cell(_present(['limitations',index],note,'limitation')))
-    pieces.append(_cell(_present([*base,'sample_role'],
-        '单点纳入数与各排除数属于该点的原观测选择，不是整条曲线的坐标点数；x不是日历窗或采集截止。未提供单点日历覆盖的原方法依据时保持未知。','limitation')))
-    if withheld:pieces.append(_cell(_present([*base,'method_withheld'],
+    pieces=[]
+    if portion!='common':pieces.append(_cell(_present([*base,'method_heading'],'所引曲线点的方法与范围','heading')))
+    if rows:pieces.append(_table([_heading([*config_base,'reference_label'],'方法项目'),_heading([*config_base,'reference_value'],'实际值')],rows))
+    if portion!='specific':
+        if include_limits:
+            for index,note in zip(claim.get('_limitation_positions',range(len(claim['limitations']))),claim['limitations']):
+                if index!=method['range_limitation_index']:pieces.append(_cell(_present(['limitations',index],note,'limitation')))
+        pieces.append(_cell(_present([*config_base,'reference_sample_role'],
+            '单点纳入数与各排除数属于各点的原观测选择，不是整条曲线的坐标点数；x不是日历窗或采集截止。未提供单点日历覆盖的原方法依据时保持未知。','limitation')))
+        if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
+    if withheld:pieces.append(_cell(_present([*config_base,'reference_withheld'] if portion=='common' else [*base,'method_withheld'],
         '部分所引点的坐标、样本或权重／成熟详情未获本轮披露资格；原方法保留，必要详情尚未完整交付。','limitation')))
-    if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
     return '\n\n'.join(pieces)
 
 
-def _curve_reference_context(claim, member):
+def _curve_reference_context(claim, member, *, portion):
     path=member['path']
     if (len(path)!=2 or type(path[0]) is not int or not 0<=path[0]<len(claim['value'])
             or (member['kind'],path[1]) not in {('quantity','y'),('coordinate','y')}):return ''
-    return _curve_point_context(claim,claim['value'][path[0]],['value',path[0]],member['kind'])
+    return _curve_point_context(claim,claim['value'][path[0]],['value',path[0]],member['kind'],portion=portion)
 
 
-def reference_context_text(claim, members):
+def reference_context_text(claim, members, *, portion):
     """Necessary method context for these exact operands, never a parent table."""
     target=claim.get('target',{})
     basis=claim.get('basis_refs') or [{}]
     if target.get('tool')=='synthesize_time_series' and basis[0].get('result_path')==['aligned_data'] and target.get('synthesis_method'):
-        return '\n\n'.join(text for member in members if (text:=_synthesis_reference_context(claim,member)))
+        return '\n\n'.join(text for member in members if (text:=_synthesis_reference_context(claim,member,portion=portion)))
     if target.get('tool')=='curve_fitting' and basis[0].get('result_path')==['points'] and target.get('curve_observation'):
-        return '\n\n'.join(text for member in members if (text:=_curve_reference_context(claim,member)))
+        return '\n\n'.join(text for member in members if (text:=_curve_reference_context(claim,member,portion=portion)))
     if target.get('tool')=='curve_fitting' and target.get('curve_point') is not None and any(
             row['kind']=='quantity' and row['path']==[] for row in members):
-        return _curve_point_context(claim,target['curve_point'],['target','curve_point'],'quantity')
+        return _curve_point_context(claim,target['curve_point'],['target','curve_point'],'quantity',portion=portion)
+    if portion=='specific' and target.get('tool') not in {'forecast','curve_fitting','synthesize_time_series'}:return ''
     if target.get('tool')=='transform_data' and target.get('transform_method') is not None and any(
             row['kind']=='quantity' and row['path']==[] for row in members):
         return _transform_caption(target['transform_method'],['target','transform_method'],target['parameters']['name'],
@@ -802,8 +809,12 @@ def reference_context_text(claim, members):
         and len(row['path'])==2 and type(row['path'][0]) is int
         and row['path'][1] in {'yhat','yhat_lower','yhat_upper'} and 0<=row['path'][0]<len(claim['value'])})
     if not indices:return ''
-    pieces=[_cell(_present(['target','forecast_method','reference_heading'],'所引预测点的方法与范围','heading')),
-        _forecast_caption(claim)]
+    pieces=[]
+    if portion!='specific':
+        pieces.append(_forecast_caption(claim))
+        if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
+    if portion=='common':return '\n\n'.join(pieces)
+    pieces.append(_cell(_present(['target','forecast_method','reference_heading'],'所引预测点的方法与范围','heading')))
     rows=[];withheld=False
     for index in indices:
         path=['value',index,'date']
@@ -813,7 +824,6 @@ def reference_context_text(claim, members):
         _heading(['target','forecast_method','selected_date'],'实际未来输出时刻')],rows))
     if withheld:pieces.append(_cell(_present(['target','forecast_method','withheld_selected_date'],
         '部分所引点的日期定位未获本轮披露资格，原时间定位保留，详情尚未完整交付。','limitation')))
-    if claim['unit'] is None:pieces.append(_cell(_present(['unit'],'未声明的单位保持未知。','limitation')))
     return '\n\n'.join(pieces)
 
 
@@ -1352,6 +1362,7 @@ class Renderer:
         self._label_rows = []
         self._rendered_details = {}
         self._detail_groups = {}
+        self._reference_contexts = {}
 
     def bind_presentation(self, rows):
         """Bind only the current composition's accepted, exact text positions."""
@@ -1768,26 +1779,53 @@ class Renderer:
             for member in members:
                 self.add_reference_context(claim,[member],source_part_id=source_part_id,requirement_ids=requirement_ids)
             return
-        shown=[]
-        with _presenting({'kind':'claim','ref':claim['id']},labels=self._labels,
-                detail_paths=self._product_detail_paths.get(claim['id'],[]) if self._product_detail_paths is not None else None,
-                shown_details=shown):
-            value=reference_context_text(claim,members)
-        if not value:return
         suffix=(':'+members[0]['kind']+':'+(str(members[0]['path'][0])+':'+members[0]['path'][1] if members[0]['path'] else 'scalar')
             if tool in {'synthesize_time_series','curve_fitting'} else '')
-        self.add(value,part_id=source_part_id+':method:'+claim['id']+suffix,kind='limitation',ref=claim['id'],requirement_ids=requirement_ids)
-        self.trace[-1].update(scope_claims=[claim['id']],product_detail_paths=shown,
-            scope_bindings=[dict(deepcopy(member),part_id=source_part_id) for member in members])
+        for portion in ('common','specific'):
+            shown=[]
+            with _presenting({'kind':'claim','ref':claim['id']},labels=self._labels,
+                    detail_paths=self._product_detail_paths.get(claim['id'],[]) if self._product_detail_paths is not None else None,
+                    shown_details=shown):
+                value=reference_context_text(claim,members,portion=portion)
+            if not value:continue
+            bindings=[dict(deepcopy(member),part_id=source_part_id) for member in members]
+            previous=None;identity=None
+            if portion=='common':
+                actual=[]
+                for path in shown:
+                    item=claim
+                    for key in path:item=item[key]
+                    actual.append([path,item])
+                proofs=[{key:value for key,value in row.items() if key!='result_path'} for row in claim['basis_refs']]
+                identity=encode([proofs,tool,claim['target']['parameters'],claim['scope'],claim['unit'],actual,value])
+                previous=self._reference_contexts.get(identity)
+            if previous is None:
+                self.add(value,part_id=source_part_id+':method:'+claim['id']+(':'+portion if portion=='common' else suffix+':'+portion),
+                    kind='limitation',ref=claim['id'],requirement_ids=requirement_ids)
+                previous=self.trace[-1]
+                previous.update(scope_claims=[],product_detail_paths=shown,scope_bindings=[])
+                if identity is not None:self._reference_contexts[identity]=previous
+            previous['scope_claims']=list(dict.fromkeys([*previous['scope_claims'],claim['id']]))
+            previous['requirement_ids']=list(dict.fromkeys([*previous['requirement_ids'],*requirement_ids]))
+            for binding in bindings:
+                if binding not in previous['scope_bindings']:previous['scope_bindings'].append(binding)
 
     def add_saved_reference_context(self, context, *, source_part_id, requirement_ids):
         """Preserve the actual accepted method words; do not regenerate them."""
-        self.add(context['rendered_text'],part_id='retained:'+context['part_id'],kind='limitation',
-            ref=context.get('ref'),requirement_ids=requirement_ids)
-        self.trace[-1].update(scope_claims=deepcopy(context['scope_claims']),
-            product_detail_paths=deepcopy(context['product_detail_paths']),
-            scope_bindings=[dict(deepcopy(row),part_id=source_part_id) for row in context['scope_bindings']])
-        location={key:self.trace[-1][key] for key in ('part_id','start','end')}
+        pid='retained:'+context['part_id']
+        previous=next((trace for trace in self.trace if trace['part_id']==pid and trace['kind']=='limitation'),None)
+        if previous is None:
+            self.add(context['rendered_text'],part_id=pid,kind='limitation',ref=context.get('ref'),requirement_ids=requirement_ids)
+            previous=self.trace[-1]
+            previous.update(scope_claims=[],product_detail_paths=deepcopy(context['product_detail_paths']),scope_bindings=[])
+        elif previous['rendered_text']!=context['rendered_text'] or previous['product_detail_paths']!=context['product_detail_paths']:
+            raise ContractError('answer_detail_binding','同一原方法段的保留内容不一致。')
+        previous['scope_claims']=list(dict.fromkeys([*previous['scope_claims'],*context['scope_claims']]))
+        previous['requirement_ids']=list(dict.fromkeys([*previous['requirement_ids'],*requirement_ids]))
+        for row in context['scope_bindings']:
+            binding=dict(deepcopy(row),part_id=source_part_id)
+            if binding not in previous['scope_bindings']:previous['scope_bindings'].append(binding)
+        location={key:previous[key] for key in ('part_id','start','end')}
         for original in context.get('_presentation_traces',()):
             pid='retained:'+original['part_id']
             previous=next((trace for trace in self.trace if trace['part_id']==pid and trace['kind']=='constraint'),None)

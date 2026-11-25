@@ -682,12 +682,18 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
         from .answer_source import method_context_members
         contexts=[]
         for context in accepted_render_rows(answer,{'limitation'},visible=True):
-            if not context.get('scope_bindings') or {row['part_id'] for row in context['scope_bindings']}!={part['part_id']}:continue
-            members=method_context_members(answer,context)
+            if not context.get('scope_bindings') or not any(row['part_id']==part['part_id'] for row in context['scope_bindings']):continue
+            method_context_members(answer,context)  # Verify every original binding before selecting this retained part.
+            bindings=[row for row in context['scope_bindings'] if row['part_id']==part['part_id']]
+            members=[{key:row[key] for key in ('kind','claim_id','path')} for row in bindings]
+            claims_in_context=list(dict.fromkeys(row['claim_id'] for row in bindings))
+            context=dict(context,scope_bindings=bindings,scope_claims=claims_in_context,
+                ref=context.get('ref') if context.get('ref') in claims_in_context else claims_in_context[0])
             if product_detail_paths is not None and any(path not in product_detail_paths.get(member['claim_id'],())
                     for member in members for path in context.get('product_detail_paths',())):continue
             decisions=[deepcopy(trace) for trace in accepted_render_rows(answer,{'constraint'})
                 if trace.get('purpose')=='product_presentation'
+                and trace.get('presentation_position',{}).get('owner',{}).get('ref') in context['scope_claims']
                 and any(row['part_id']==context['part_id'] for row in trace.get('owner_ranges',()))]
             contexts.append(dict(deepcopy(context),_presentation_traces=decisions))
         retained.append(dict(deepcopy(part),method_contexts=contexts))
