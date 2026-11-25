@@ -539,7 +539,7 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
             assert any(claim['id']==total['id'] and claim['target']['parameters']['code']==code for claim in request['claims'])
     reviewer=Review('',None,None,None,[],review_original=original,review_proposals=[declaration])
     reviewer.review_texts={method_text}
-    reviewer.review_execution_data={encode(150.0)}  # Independent 40+50+60 raw-output oracle.
+    reviewer.review_execution_data={encode({'total':150.0})}  # Independent 40+50+60 raw-output oracle.
     loop.auxiliary_llm_client=reviewer
     snapshot=component_snapshot(loop)
     body,error=component_candidate(loop,snapshot=snapshot,sections=[{'requirement_ids':[root['id']],

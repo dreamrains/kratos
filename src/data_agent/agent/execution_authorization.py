@@ -1166,6 +1166,19 @@ def _create_execution_authorization_owner():
             phase='execution',session_id=loop.session_id,project_name=loop.context.project_name or '',
             allowed_datasets=frozenset(names)))
 
+    def restore_request_scope(loop):
+        """Restore this original C14's current sources, without a new decision."""
+        _validate_permission_owner()
+        canonical=_canonical(loop)
+        record=_current_record(loop,canonical)
+        if record is None or record['status']!='decided' or record['business_scope']['decision']!='allow':
+            return False
+        current=loop.context.workspace._publication_source_identities()
+        sources,grants=_advance_request_sources(loop,canonical[1],record,current)
+        sources={name:identity for name,identity in sources.items() if current.get(name)==identity}
+        _bind_workspace_scope(loop,record,sources,{name:rows for name,rows in grants.items() if name in sources})
+        return True
+
     def _accept_authorization_frame(loop, frame):
         record=_current_record(loop)
         if record is not None and record['status']=='decided':
@@ -1361,16 +1374,16 @@ def _create_execution_authorization_owner():
     permission_owner_codes = tuple((fn,fn.__code__) for fn in
         (permission_identity,inspect_permission,_validate_permission_owner,require_tool_permission,
          _canonical,_current_record,_read_original,_tool_contract,_same_tool_contract,
-         authorized_business_ids,require_historical_business,publication_output_scope,receipt_output_scope,
+         authorized_business_ids,require_historical_business,publication_output_scope,receipt_output_scope,restore_request_scope,
          canonical_action_arguments,_action,_check_action_scope,_scoped_permitted,_advance_request_sources,dataset_arguments_for_tool,
          _parse_decisions,_business_scope,_record_identity,read_authorization_record,_session_root,
          _budget_policy,_request_instructions,_reason_schema,_selected_budget,_catalog_view,_source_view,
          _offered_answer_refs,tool_definition))
 
-    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope, restore_request_scope
 
 
-(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope, restore_request_scope) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner
 
 

@@ -2,6 +2,7 @@
 from data_agent.agent import operation_effects
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
+import json
 from copy import deepcopy
 from data_agent.agent.publication.contracts import digest, encode
 from types import SimpleNamespace

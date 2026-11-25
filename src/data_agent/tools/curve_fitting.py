@@ -404,7 +404,7 @@ def curve_fitting(name: str, series_columns: str = "", x_col: str = "", y_col: s
     receipt["zero_value_semantics"] = "unknown"
     if compare_weights:
         receipt["sensitivity"] = _weight_sensitivity(points)
-    if observed_range is not None:receipt['observed_x_range']=observed_range
+    receipt['observed_x_range']=observed_range
     if len(points) < 5:
         receipt.update(reason_code="insufficient_points", points=points, fits=[])
         return ToolResult(summary="可用拟合点不足（至少需要 5 个不同 x）", data=receipt)

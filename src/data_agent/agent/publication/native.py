@@ -497,7 +497,10 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         from data_agent.tools.eda import contribution_method,contribution_method_items
         for claim in facts:
             path=claim["basis_refs"][0]["result_path"];key=path[0]
-            method=contribution_method(result,path);contribution_method_items(method)
+            try:
+                method=contribution_method(result,path);contribution_method_items(method)
+            except (ValueError,TypeError,KeyError,OverflowError) as exc:
+                raise ContractError('result_contract_mismatch','贡献原方法、范围或记录数与正式方法合同不一致。') from exc
             claim['target']['contribution_method']=method
             claim["target"]["deliverable"]=key in {"decomposition","total_change","total_change_pct","period_a","period_b","comparability","daily_normalized","observation"}
             if key=="total_change_pct":claim["unit"]="percent"

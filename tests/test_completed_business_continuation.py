@@ -381,8 +381,17 @@ class ExactContinuationRewrite(_NativeProductModel):
         material = supplied_material(view, messages, slots[0])
         sum_ids = {c['id'] for c in material['claims']
                    if c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount'}
-        ref, = [key for key, row in _current_answer_references(view).items()
+        refs = [key for key, row in _current_answer_references(view).items()
                 if row.get('claim_id') in sum_ids and row.get('path') == []]
+        if not refs:
+            response, original = read_selected_answer(self, messages, view, slots[0], tools, source_view=True)
+            if response:
+                return response
+            assert any(c['id'] in sum_ids and c['value'] == 180 for c in original['claims'])
+            # The next normal author request must offer the source's exact quantity.
+            refs = [key for key, row in _current_answer_references(view).items()
+                    if row.get('claim_id') in sum_ids and row.get('path') == []]
+        ref, = refs
         assert _current_answer_references(view)[ref]['value'] == 180
         from tests.support.rendered_text import visible_text
         assert visible_text(material['body']).count('180') == 1

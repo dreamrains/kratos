@@ -148,7 +148,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             fields(origin,{'source','kind'},{'products','proposed_delivery','closed_source'});fields(origin['source'],{'start','end'})
             if 'closed_source' in origin and (origin['closed_source'] is not True or 'proposed_delivery' in origin):
                 raise ContractError('business_obligations','仅宿主已绑定封闭原量可持机械原文覆盖证明。')
-            refs(origin.get('products',[]),limit=128)
+            refs(origin.get('products',[]),limit=2048+128+128)
             if 'proposed_delivery' in origin:
                 from data_agent.agent.delivery_contracts import normalize_delivery
                 delivery=origin['proposed_delivery']
@@ -301,7 +301,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             origin_counts, seen_origins = {}, set()
             for origin in origins:
                 fields(origin, {'requirement_id','source_turn','source_request','source','kind'}, {'products'})
-                refs(origin.get('products', []), limit=128)
+                refs(origin.get('products', []), limit=2048+128+128)
                 span = origin['source']
                 fields(span, {'start','end'})
                 if (origin['kind'] not in {'result','operation','explanation','presentation'}

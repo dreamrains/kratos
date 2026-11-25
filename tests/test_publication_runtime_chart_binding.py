@@ -325,6 +325,8 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
   'method':'preview_data','tool_calls':['preview_data'],'result_summary':'当前原表完整五行，计数零值保留',
   'limitations':['只描述当前列非缺失记录，不证明去重人数。'],'confidence':'medium'}})
  assert not evidence.get('error'),evidence
+ # The finite reviewer knows the original title before any chart dispatch.
+ loop.client.review_titles.add(p['title'])
  p['evidence_ids']=evidence_id
  def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;actual HTML retained')
  monkeypatch.setattr(v.go.Figure,'to_image',no_png);save=v._save_chart

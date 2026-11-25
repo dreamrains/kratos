@@ -1275,7 +1275,7 @@ def create_chart(
             unknown = [f"{escape(str(row))}/{escape(str(col))}(n={pair_counts[row][col]})"
                        for i, row in enumerate(corr.index) for col in list(corr.columns)[i:]
                        if pd.isna(corr.loc[row, col])]
-            note = 'Pearson; ' + _chart_text(metadata, 'pairwise_scope_note') + '; ' + _chart_text(metadata, 'noncausal_note')
+            note = 'Pearson; ' + _chart_text(metadata, 'observed_scope_label') + ': ' + _chart_text(metadata, 'pairwise_scope_note') + '; ' + _chart_text(metadata, 'noncausal_note')
             if unknown:
                 note += '<br>' + _chart_text(metadata, 'unknown_coefficient_note') + '; ' + _chart_text(metadata, 'unknown_not_zero_note') + ': ' + '；'.join(unknown)
             if metadata is not None and metadata.get("completion_gap"):

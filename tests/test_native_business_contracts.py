@@ -3,6 +3,7 @@ from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review
 from copy import deepcopy
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 import json
 
 import pandas as pd
@@ -823,7 +824,7 @@ def test_continue_cold_restores_original_business_and_exact_saved_products(engin
 
 
 @pytest.mark.parametrize('bad_replacement', [False, True, 'stale-conflict', 'preview-boundaries', 'split-study'])
-def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source(engine,tmp_path,bad_replacement,monkeypatch):
+def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_source(detached_engine,tmp_path,bad_replacement,monkeypatch):
     import io
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace
     from scripts.testing.run_p08_real_matrix import _write_fixtures
@@ -834,7 +835,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
     from data_agent.web.app import create_app
     from tests.test_s5_main_turn import _events
     from tests.test_unknown_first_answer_review import _sdk_transport
-    loop,_=engine
+    loop,_=detached_engine
     fixtures = tmp_path / 'original-inputs'
     fixtures.mkdir()
     _write_fixtures(fixtures)

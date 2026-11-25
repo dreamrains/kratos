@@ -110,7 +110,7 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
         terminal_content=[{'purpose':'interpretation','text':'完整保留当前观测；拟合仅描述这些观测，样本外预测尚未验证。'}])
     loop.client=loop.auxiliary_llm_client=model
     response=observed_turn(loop,original)
-    assert [n for n in model.calls if n!='tool_search']==['start_analysis','curve_fitting']
+    assert [n for n in model.calls if n!='tool_search']==['curve_fitting']
     assert len(model.authorization_requests)==len(model.audit_requests)==1
     saved=load_session(loop.session_id)
     message=next(m for m in reversed(saved['messages']) if m.get('answer_ref'))

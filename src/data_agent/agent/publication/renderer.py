@@ -1422,8 +1422,9 @@ class Renderer:
                             and claim['target']['parameters']==source['target']['parameters'] or
                         claim.get('target',{}).get('resample_audit') is not None and
                             (path[:2]==['target','resample_audit'] or path==['target','resample_output_rows']) or
+                        path[:2]==['target','observed_date_columns']
+                            and claim.get('target',{}).get('tool') in {'describe_dataset','transform_data'} or
                         claim.get('target',{}).get('tool')=='describe_dataset' and (
-                            path[:2]==['target','observed_date_columns'] or
                             path in (['target','source_scope','parameters','start_date'],
                                 ['target','source_scope','parameters','end_date'],
                                 ['target','source_scope','parameters','filters','date_column'])

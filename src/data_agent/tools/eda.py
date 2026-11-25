@@ -575,7 +575,7 @@ def _distribution_observations(series):
     schema_overrides={
         "name": {"description": "数据集名称"},
         "features": {"description": "分群特征列，逗号分隔"},
-        "n_clusters": {"description": "聚类数量"},
+        "n_clusters": {"description": "聚类数量", "minimum": 1},
     },
 )
 def segmentation_analysis(name: str, features: str, n_clusters: int = 3) -> str:
@@ -1115,7 +1115,7 @@ def _period_comparison_result(frame,arguments,algebra=None):
     schema_overrides={
         "name": {"description": "数据集名称"},
         "sort_by": {"description": "排序依据的列名"},
-        "n": {"description": "返回记录数"},
+        "n": {"description": "返回记录数", "minimum": 1},
         "ascending": {"description": "是否升序（False=从大到小）"},
         "columns": {"description": "返回的列，逗号分隔，为空则返回所有列"},
         "save_as": {"description": "可选：将选出的 Top N 保存为新的派生分析数据集，用于后续图表或导出"},

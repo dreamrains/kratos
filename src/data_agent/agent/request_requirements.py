@@ -1339,8 +1339,11 @@ def confirmation_ids_for_request(state, messages, records, *, include_retired=Fa
         associated.update(root.get('business_withdrawal', {}).get('requirement_ids', []))
     sources = {r.get('source_message_ref') for r in state.answer_requirements if r['id'] in associated}
     from data_agent.session.public_messages import _expanded_public_history
-    canonical_sources = {m.get('request_id') for m in _expanded_public_history(messages, state.session_id, strict=True)
-                         if m.get('role') == 'user'}
+    try:
+        canonical_sources = {m.get('request_id') for m in _expanded_public_history(messages, state.session_id, strict=True)
+                             if m.get('role') == 'user'}
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise ContractError('requirement_archive_digest', str(exc)) from exc
     eligible = set()
     for record in records.values():
         if record.session_id != state.session_id:

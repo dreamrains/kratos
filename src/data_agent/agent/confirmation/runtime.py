@@ -1494,7 +1494,11 @@ def resolve_confirmation(
         # CLI resumes after _loop has restored the caller's context. Replay
         # the original owner before checking its exact metadata/permissions.
         with loop._AgentLoop__context_operation("use"):
-            binding_current = confirmation_binding_is_current(
+            permission_current = True
+            if record.source == 'host_necessary_scope.v1':
+                from data_agent.agent.execution_authorization import restore_request_scope
+                permission_current = restore_request_scope(loop)
+            binding_current = permission_current and confirmation_binding_is_current(
                 record, context=loop.context, scope=loop._AgentLoop__context_operation("refresh"),
                 request_id=getattr(loop,"_publication_turn_id",None))
             from data_agent.agent.publication.answer_source import REWRITE_CHOICE, selected_rewrite_is_current

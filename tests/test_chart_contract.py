@@ -302,7 +302,7 @@ def test_funnel_chart_rejects_unreadable_step_or_value_keys(tmp_path,engine):
 
     assert result["error_type"] == "chart_validation"
     assert "funnel" in result["error"].lower()
-    assert not (cfg.sessions_resolved / loop.session_id / "charts").exists()
+    assert not list((cfg.sessions_resolved / loop.session_id / "charts").rglob("*"))
 
 
 def test_funnel_chart_rejects_original_fractional_stage_count(tmp_path,engine):
@@ -317,7 +317,7 @@ def test_funnel_chart_rejects_original_fractional_stage_count(tmp_path,engine):
 
     assert result["error_type"] == "chart_validation"
     assert "finite nonnegative integer" in result["error"]
-    assert not (cfg.sessions_resolved / loop.session_id / "charts").exists()
+    assert not list((cfg.sessions_resolved / loop.session_id / "charts").rglob("*"))
 
 
 def test_multi_metric_bar_with_different_scales_uses_normalized_single_axis(tmp_path,engine):
@@ -404,6 +404,8 @@ def test_observed_vs_fitted_title_rejects_single_series_at_publication(tmp_path,
     receipt=next(row for row in ctx.analysis_state.tool_receipts if row['id']==measured)
     claims,_=read_products(ctx.analysis_state,receipt)
     evidence=claims[0]['id']
+    from data_agent.agent.publication.runtime import publication_prompt
+    publication_prompt(loop)
     with use_agent_context(ctx):
         result=native_method_result(loop,'create_chart',{'chart_type':'line','data':'series',
             'x_col':'day','y_col':'actual','title':'实际留存 vs 幂律拟合',

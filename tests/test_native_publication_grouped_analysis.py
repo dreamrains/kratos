@@ -380,7 +380,14 @@ def test_segmentation_invalid_features_nonfinite_or_cluster_count_refuse(engine,
     from data_agent.tools.eda import segmentation_analysis
     loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":values}))
     r=native_method_call(loop, 'segmentation_analysis', "orders",features,n)
-    assert r.startswith("Error:"),r
+    if n <= 0:
+        issue=json.loads(r)
+        assert {key:issue[key] for key in ('code','path','phase','fault_scope','recoverability')}=={
+            'code':'invalid_tool_arguments','path':['n_clusters'],'phase':'admission',
+            'fault_scope':'call','recoverability':'correct_proposal'}
+        assert not any(row['tool_name']=='segmentation_analysis' for row in loop.context.analysis_state.tool_receipts)
+    else:
+        assert r.startswith("Error:"),r
 
 
 def test_segmentation_missing_scope_is_union_and_nonfinite_cannot_hide_in_dropped_row(engine):
@@ -515,7 +522,14 @@ def test_topn_invalid_requested_range_or_columns_refuse_without_derived_object(e
     from data_agent.tools.eda import top_n
     loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"id":["A","B","C","D"],"amount":[1.,2.,3.,4.]}))
     result=native_method_call(loop, 'top_n', "orders",save_as="ranked",**args)
-    assert result.startswith("Error:"),result
+    if 'n' in args:
+        issue=json.loads(result)
+        assert {key:issue[key] for key in ('code','path','phase','fault_scope','recoverability')}=={
+            'code':'invalid_tool_arguments','path':['n'],'phase':'admission',
+            'fault_scope':'call','recoverability':'correct_proposal'}
+        assert not any(row['tool_name']=='top_n' for row in loop.context.analysis_state.tool_receipts)
+    else:
+        assert result.startswith("Error:"),result
     assert loop.context.workspace.get("ranked") is None
 
 
@@ -672,7 +686,7 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
         assert not declared_delivery_gaps(loop) and declared_product_ids(host, 'effect')=={effect['id']} and not declared_product_ids(host)
         assert load_attempts and load_attempts[0]["returned"]
         assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids']) and receipt["arguments"]==args
-        assert effect["receipt_id"]==rid and effect["object"]["name"]=="ranked" and effect["permission_scope"]=="current_task_dataset"
+        assert effect["receipt_id"]==rid and effect["object"]["name"]=="ranked" and effect["permission_scope"]=="current_request_dataset"
         assert effect["before"]["source_data_identities"]["orders"]==source_identity and effect["object"]["identity"]["parent_version_ids"]==[source_identity["version_id"]]
         assert len(result["records"])==2 and [r["amount"] for r in result["records"]]==[20,20] and result["observation"]=={"source_rows":12,"returned_rows":2}
         assert loop.context.workspace._publication_top_n_result(args)==result
@@ -873,7 +887,15 @@ def test_contribution_method_details_keep_actual_denominators_before_display_rou
 def test_contribution_explicit_invalid_inputs_refuse_instead_of_changing_method(engine,args):
     from data_agent.tools.eda import contribute_decomposition
     loop,_=engine;persist_original_data(loop, "orders",_contribution_frame());params=dict(_contribution_args(),**args)
-    result=native_method_call(loop, 'contribute_decomposition', **params);assert isinstance(result,str) and result.startswith("Error:"),result
+    result=native_method_call(loop, 'contribute_decomposition', **params)
+    if args.get('agg_func')=='median':
+        issue=json.loads(result)
+        assert {key:issue[key] for key in ('code','path','phase','fault_scope','recoverability')}=={
+            'code':'invalid_tool_arguments','path':['agg_func'],'phase':'admission',
+            'fault_scope':'call','recoverability':'correct_proposal'}
+        assert not any(row['tool_name']=='contribute_decomposition' for row in loop.context.analysis_state.tool_receipts)
+    else:
+        assert isinstance(result,str) and result.startswith("Error:"),result
 
 
 @pytest.mark.parametrize('resolved',['steps','aggregate','rates'])
