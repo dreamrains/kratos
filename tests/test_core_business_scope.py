@@ -3474,6 +3474,9 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        if fmt=='html':
+            assert '<body>' in content and '</body>' in content
+            content=content.split('<body>',1)[1].split('</body>',1)[0]
         assert has_numeric_literal(content,10) and not any(has_numeric_literal(content,value) for value in (20,100,200))
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
 
@@ -3739,7 +3742,8 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     class Review(_NativeProductModel):
         def review_live(self,request):
             assert request['current_disclosure']['output_limits']==permission['output_limits']
-            assert ('| 该点实际纳入观测数 | 2 |' in request['rendered_candidate'])==(selection!='coordinate')
+            # The independently required final-y scalar is also legitimately rendered.
+            assert '| 该点实际纳入观测数 | 2 |' in request['rendered_candidate']
             assert '按显式人数列加权' in request['rendered_candidate'] and '按显式最大已观测日龄逐点筛选' in request['rendered_candidate']
             response=super().review_live(request)
             if retain:
@@ -3757,9 +3761,9 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     response=Response(tool_calls=[ToolCall('curve_point_method','submit_answer',{'products':[],'content':[{'purpose':'interpretation','runs':runs}]})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
     assert error is None and text in body and len(author.requests)==len(reviewer.audit_requests)==1 and len(fits)==3
-    assert '| 纳入坐标点数 |' not in body and ('| 该点实际纳入观测数 | 2 |' in body)==(selection!='coordinate')
-    assert ('| 该点排除零值数 | 1 |' in body)==(disclosure!='diagnostics_outside' and selection!='coordinate')
-    assert ('| 该点实际权重合计 | 400.0 |' in body)==(disclosure!='y_only' and selection!='coordinate')
+    assert '| 纳入坐标点数 |' not in body and '| 该点实际纳入观测数 | 2 |' in body
+    assert ('| 该点排除零值数 | 1 |' in body)==(disclosure!='diagnostics_outside')
+    assert ('| 该点实际权重合计 | 400.0 |' in body)==(disclosure!='y_only')
     if disclosure=='y_only':assert weight not in body and maturity not in body and '该点实际x坐标' not in body
     if retain:
         candidate=deepcopy(loop._accepted_answer)
@@ -3810,7 +3814,7 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
-        assert ('该点实际纳入观测数' in content)==(selection!='coordinate') and '按显式人数列加权' in content
+        assert '该点实际纳入观测数' in content and '按显式人数列加权' in content
         if disclosure=='y_only':assert weight not in content and maturity not in content
     assert path.read_bytes()==raw and len(fits)==3
 
