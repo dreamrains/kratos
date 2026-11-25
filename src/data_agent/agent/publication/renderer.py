@@ -1339,7 +1339,13 @@ class Renderer:
                 if (path[:2]==['target','curve_observation'] or
                         claim.get('target',{}).get('resample_audit') is not None and
                             (path[:2]==['target','resample_audit'] or path==['target','resample_output_rows']) or
-                        claim.get('target',{}).get('tool')=='describe_dataset' and path[:2]==['target','observed_date_columns']):
+                        claim.get('target',{}).get('tool')=='describe_dataset' and (
+                            path[:2]==['target','observed_date_columns'] or
+                            path in (['target','source_scope','parameters','start_date'],
+                                ['target','source_scope','parameters','end_date'],
+                                ['target','source_scope','parameters','filters','date_column'])
+                            and claim['target'].get('source_scope')==source['target'].get('source_scope')
+                            and claim['scope']['dataset']==source['scope']['dataset'])):
                     try:
                         expected=claim
                         for key in path:expected=expected[key]

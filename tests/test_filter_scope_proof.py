@@ -1271,9 +1271,13 @@ def test_existing_literal_filter_method_window_is_not_replaced_by_observed_endpo
     _storage_filter(engine,frame)
     rid,result=native_tool_receipt(engine[0],'registry','describe_dataset',{'name':'actual_child','record_count':True,'sum_columns':['amount']})
     assert rid and result['shape']['rows']==2
-    mean,=[row for row in resolve_native_products(session_id=engine[0].session_id,receipt_id=rid)[0]
+    claims=resolve_native_products(session_id=engine[0].session_id,receipt_id=rid)[0]
+    mean,=[row for row in claims
         if row['target'].get('statistic')=='mean' and row['target'].get('metric')=='amount']
     assert mean['value']==50 and mean['target']['source_scope']['parameters']==WINDOW
+    rows,=[row for row in claims if row['basis_refs'][0]['result_path']==['shape','rows']]
+    total,=[row for row in claims if row['target'].get('statistic')=='sum' and row['target'].get('metric')=='amount']
+    assert rows['value']==2 and total['value']==100
     paths=product_detail_paths(None,[mean],[])
     render=Renderer(product_detail_paths=paths);render.bind_products([mean])
     render.add_claim(mean,context=[mean],part_id='actual_filter_window',ref=mean['id'])
@@ -1292,3 +1296,18 @@ def test_existing_literal_filter_method_window_is_not_replaced_by_observed_endpo
     assert '2026-09-08' in withheld.body and '2026-09-10' in withheld.body
     assert not any(path in withheld.displayed_detail_paths(mean) for path in window)
     assert mean['value']==50 and mean['target']['source_scope']['parameters']==WINDOW
+    pair=[rows,total]
+    qualified=product_detail_paths(None,pair,[])
+    grouped=Renderer(product_detail_paths=qualified);grouped.bind_products(pair)
+    for index,claim in enumerate(pair):
+        grouped.add_claim(claim,context=pair,part_id='actual_pair_'+str(index),ref=claim['id'])
+    assert all(value in grouped.body for value in ('2026-09-07','2026-09-12','2026-09-08','2026-09-10'))
+    traces=[row for row in grouped.trace if row['kind']=='claim']
+    assert len(traces)==2 and traces[0]['start']==traces[1]['start'] and traces[0]['end']==traces[1]['end']
+    for claim in pair:assert all(path in grouped.displayed_detail_paths(claim) for path in window)
+    restricted={ref:[path for path in allowed if path not in window] for ref,allowed in qualified.items()}
+    hidden=Renderer(product_detail_paths=restricted);hidden.bind_products(pair)
+    for index,claim in enumerate(pair):
+        hidden.add_claim(claim,context=pair,part_id='hidden_pair_'+str(index),ref=claim['id'])
+    assert '2026-09-07' not in hidden.body and '2026-09-12' not in hidden.body
+    for claim in pair:assert not any(path in hidden.displayed_detail_paths(claim) for path in window)
