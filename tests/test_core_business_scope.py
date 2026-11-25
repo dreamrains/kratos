@@ -3150,6 +3150,7 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
             product_detail_paths(authorized,claims,effects)
         from collections import Counter
         assert 0<len(scans)<=6,Counter(scans)  # one source, many point/diagnostic paths
+        (cfg.sessions_resolved.parent/'direct-fingerprint-counts.json').write_text(json.dumps({'full_frame_scans':len(scans),'sources':1,'point_count':len(result['points']),'stacks':str(Counter(scans))}),encoding='utf-8')
     excluded=disclosure_exclusions(*authorized,catalogue,claims,artifacts,effects,row_checks=row_checks)
     allowed=case in {'maturity','zero','invalid','relative_old'}
     if case=='empty_unknown':
@@ -5560,6 +5561,7 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(e
             product_detail_paths(receipt_output_scope(loop.context,receipt),claims,[])
         from collections import Counter
         assert 0<len(scans)<=12,Counter(scans)  # child plus exact parent, not per point/field
+        (cfg.sessions_resolved.parent/'derived-fingerprint-counts.json').write_text(json.dumps({'full_frame_scans':len(scans),'sources':2,'point_count':len(result['points']),'stacks':str(Counter(scans))}),encoding='utf-8')
     if operation in {'resample','rename'}:
         from plotly.graph_objects import Figure
         def unavailable(self,**kwargs):raise RuntimeError('Fixed image renderer unavailable; preserve original interactive arrays.')

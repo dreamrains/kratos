@@ -94,6 +94,10 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None, r
                 detail_paths=product_detail_paths.get(ref, []) if product_detail_paths is not None else None):
             if kind == 'claim':
                 claim_text(product, context=host['claims'])
+                if type(product['value']) in (int,float,type(None)):
+                    # Shared scalar rows render their scope when the group is
+                    # flushed, outside claim_text. Offer those same positions.
+                    _scope_caption(product,host['claims'])
                 if product.get('target', {}).get('tool') == 'compare_periods':
                     _present(['scope','rows'], '记录数：')
                     _present(['scope','time_scope'], '共同比较窗口（适用于：', 'heading')
