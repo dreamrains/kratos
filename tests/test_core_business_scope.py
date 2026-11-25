@@ -3381,7 +3381,7 @@ def test_bad_current_c14_original_stops_before_semantic_review_with_same_product
 
 @pytest.mark.parametrize('route',['registry','direct','automatic'])
 @pytest.mark.parametrize('partial',[False,True])
-def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or_neighbors(engine,route,partial):
+def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or_neighbors(engine,monkeypatch,route,partial):
     import json
     import pandas as pd
     from contextvars import Context
@@ -3399,6 +3399,13 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.rendered_text import has_numeric_literal
+    # Keep generated report timestamps distinct from the private business-value oracle.
+    from datetime import datetime
+    from data_agent.tools import report as report_owner
+    class ReportClock(datetime):
+        @classmethod
+        def now(cls, tz=None):return cls(2026,11,25,11,11,tzinfo=tz)
+    monkeypatch.setattr(report_owner,'datetime',ReportClock)
     loop,cfg=engine
     first='2026-10-01T09:00:00+08:00';later='2026-10-02T09:00:00+08:00'
     persist_original_data(loop,'a',pd.DataFrame({'when':[first,later]+(['bad'] if partial else []),
