@@ -581,6 +581,31 @@ def _observed_date_caption(scope):
     return '；'.join((parts or [_present(['scope','time_scope','columns'],'日期列观测范围：未提供','status_text')]) + [_present(['scope','time_scope','collection_cutoff'],'采集截止：未知','limitation')])
 
 
+def _observed_date_details(observed):
+    pieces=[]
+    if observed is None:
+        pieces.append(_cell(_present(['target','observed_date_columns'],'原正式产品未保存可核日期观测详情。','limitation')))
+    else:
+        current=_presentation.get()
+        paths=current.get('detail_paths') if current else None
+        columns={name:row for name,row in observed['columns'].items()
+            if paths is None or ['target','observed_date_columns','columns',name] in paths}
+        projected=dict(observed,columns=columns)
+        if columns:
+            caption=_observed_date_caption(projected)
+            pieces.append(_cell(caption))
+            if caption is not None:
+                for name,row in columns.items():_displayed_detail(['target','observed_date_columns','columns',name],row)
+        else:
+            pieces.append(_cell(_present(['target','observed_date_columns','empty'],
+                '本轮无获准公开的日期观测详情。' if observed['columns'] else '原来源没有非空的日期类型观测。','status_text')))
+            pieces.append(_cell(_present(['scope','time_scope','collection_cutoff'],'采集截止：未知','limitation')))
+        if len(columns)!=len(observed['columns']):
+            pieces.append(_cell(_present(['target','observed_date_columns','withheld'],
+                '部分日期观测详情未获本轮披露资格，原完整证据保留。','limitation')))
+    return '；'.join(pieces)
+
+
 def _contribution_caption(claim):
     from data_agent.tools.eda import contribution_method_items,_CONTRIBUTION_PERIOD_ITEMS
     method=claim['target'].get('contribution_method');base=['target','contribution_method']
@@ -758,7 +783,8 @@ def reference_context_text(claim, members):
         return _curve_point_context(claim,target['curve_point'],['target','curve_point'],'quantity')
     if target.get('tool')=='transform_data' and target.get('transform_method') is not None and any(
             row['kind']=='quantity' and row['path']==[] for row in members):
-        return _transform_caption(target['transform_method'],['target','transform_method'],target['parameters']['name'])
+        return _transform_caption(target['transform_method'],['target','transform_method'],target['parameters']['name'],
+            observed=target.get('observed_date_columns'))
     if target.get('tool')=='top_n' and target.get('ranking_method') is not None and any(
             row['kind']=='quantity' and row['path']==[] for row in members):
         return _ranking_caption(target['ranking_method'])
@@ -874,7 +900,7 @@ def _ranking_caption(method):
     return '\n\n'.join(pieces)
 
 
-def _transform_caption(method,path,name):
+def _transform_caption(method,path,name,*,observed=None):
     if method is None:
         return _cell(_present(path,'原变换的必要配置详情尚不可核，原执行依据保留。','limitation'))
     from data_agent.tools.data_transform import transform_method_items
@@ -885,6 +911,7 @@ def _transform_caption(method,path,name):
     if values:result+='\n\n'+_table([_heading([*path,'label'],'配置项'),_heading([*path,'value'],'实际值')],values)
     if len(values)!=len(members):result+='\n\n'+_cell(_present([*path,'withheld'],
         '部分变换配置详情未获本轮披露资格；原完整实参与实际结果保留。','limitation'))
+    if observed is not None:result+='\n\n'+_observed_date_details(observed)
     return result
 
 
@@ -959,26 +986,7 @@ def _scope_caption(claim, context, *, include_time=True):
             else:
                 pieces.append(_cell(_present([*base,'withheld'],
                     '原筛选方法窗口详情未获本轮披露资格；观测日期不代替方法窗口。','limitation')))
-        if observed is None:
-            pieces.append(_cell(_present(['target','observed_date_columns'],'原正式产品未保存可核日期观测详情。','limitation')))
-        else:
-            current=_presentation.get()
-            paths=current.get('detail_paths') if current else None
-            columns={name:row for name,row in observed['columns'].items()
-                if paths is None or ['target','observed_date_columns','columns',name] in paths}
-            projected=dict(observed,columns=columns)
-            if columns:
-                caption=_observed_date_caption(projected)
-                pieces.append(_cell(caption))
-                if caption is not None:
-                    for name,row in columns.items():_displayed_detail(['target','observed_date_columns','columns',name],row)
-            else:
-                pieces.append(_cell(_present(['target','observed_date_columns','empty'],
-                    '本轮无获准公开的日期观测详情。' if observed['columns'] else '原来源没有非空的日期类型观测。','status_text')))
-                pieces.append(_cell(_present(['scope','time_scope','collection_cutoff'],'采集截止：未知','limitation')))
-            if len(columns)!=len(observed['columns']):
-                pieces.append(_cell(_present(['target','observed_date_columns','withheld'],
-                    '部分日期观测详情未获本轮披露资格，原完整证据保留。','limitation')))
+        pieces.append(_observed_date_details(observed))
         return '；'.join(pieces)
     if claim.get('target',{}).get('tool')=='transform_data':
         # A count or saved child does not publish the predicate's private
@@ -987,7 +995,8 @@ def _scope_caption(claim, context, *, include_time=True):
             return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'；'+
                 _cell(_present(['target','parameters','operation'],'实际方法：filter；筛选表达式保留在原执行依据中，未在此公开。','limitation')))
         return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'\n\n'+
-            _transform_caption(claim['target'].get('transform_method'),['target','transform_method'],claim['target']['parameters']['name']))
+            _transform_caption(claim['target'].get('transform_method'),['target','transform_method'],claim['target']['parameters']['name'],
+                observed=claim['target'].get('observed_date_columns')))
     details = [scope["dataset"]]
     for label in (scope["population"], scope["grain"]):
         if label and label not in {"当前回执读取范围", "原工具计算粒度"}:

@@ -599,7 +599,14 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             if 'observed_date_columns' in target:
                 observed=target['observed_date_columns']
                 fields(observed,{'kind','columns','collection_cutoff'})
-                if (target['tool']!='describe_dataset' or observed['kind']!='observed_date_columns'
+                source_days=(target['tool']=='transform_data' and target['parameters'].get('operation')=='group_aggregate'
+                    and claim.get('derivation',{}).get('operator')=='inclusive_calendar_days'
+                    and len(claim['basis_refs'])==1 and claim['basis_refs'][0]['result_path'][:3]==[
+                        'source_observation','observation_window','columns']
+                    and len(claim['basis_refs'][0]['result_path'])==4
+                    and isinstance(observed['columns'],dict)
+                    and set(observed['columns'])=={claim['basis_refs'][0]['result_path'][3]})
+                if (not (target['tool']=='describe_dataset' or source_days) or observed['kind']!='observed_date_columns'
                         or observed['collection_cutoff']!='unknown' or not isinstance(observed['columns'],dict)):
                     raise ContractError('native_observed_dates','日期观测角色无效。')
                 for column,row in observed['columns'].items():

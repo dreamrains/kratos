@@ -670,12 +670,17 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             for claim in facts:
                 if claim["basis_refs"][0]["result_path"]==["source_observation"]:
                     claim["label"]="源数据观测范围"
+                    claim['target']['output_scope']={'fields':list(observed['observation_window']['columns']),
+                        'granularity':'metadata','row_scope':None}
                 if claim["basis_refs"][0]["result_path"]==["measurement_records"]:
                     claim["limitations"].append("count：非空值个数；size：组内行数；nunique：非空唯一值个数；sum：全缺失保留未知")
             for column,window in observed.get("observation_window",{}).get("columns",{}).items():
                 path=["source_observation","observation_window","columns",column]
                 add(path,_days(window["min"],window["max"]),"源观测日期含首尾日数","天",window["min"]+"/"+window["max"],
                     {"operator":"inclusive_calendar_days","operand_paths":[path+["min"],path+["max"]]})
+                facts[-1]['target'].update(metric=column,
+                    output_scope={'fields':[column],'granularity':'aggregate','row_scope':None},
+                    observed_date_columns=dict(deepcopy(observed['observation_window']),columns={column:deepcopy(window)}))
         if result["operation"]=="resample":
             details = effect if effect is not None else _owner_data_agent_agent_publication_facts._resample_effect_details(context, receipt["method_parameters"], result)
             for claim in facts:

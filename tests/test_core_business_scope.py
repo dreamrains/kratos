@@ -5296,3 +5296,99 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(engi
         assert (first in text and second in text) is fields_allowed
         if unit_column!='row':assert (unit_column in text) is (metadata and fields_allowed)
     assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1
+
+
+@pytest.mark.parametrize('route,mode',[(route,'product') for route in ('registry','direct','automatic')]
+    + [('registry',mode) for mode in ('inline','field_denied','metadata_only','window_denied')])
+def test_group_source_calendar_days_keeps_its_own_field_endpoints_and_same_answer_details(engine,route,mode):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.agent.publication.contracts import encode,ContractError
+    from data_agent.agent.publication.snapshots import freeze_host_snapshot
+    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel,expand_answer_references
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_numeric_literal
+    loop,cfg=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'group':['A']*3,'amount':[10,20,30],
+        'when':pd.to_datetime(['2026-09-01','2026-09-03','2026-09-05']),
+        'PRIVATE_DATE_Alice':pd.date_range('2030-01-01',periods=3)}))
+    original='Group the original source and deliver only the inclusive observed calendar span for when, with its exact endpoints. Keep the other date column private. If disclosure excludes this result, state the missing delivery without changing the computation.'
+    root=native_operation_request(loop,original,['transform_data'])
+    declaration={'kind':'measurement','scope':{'datasets':['orders'],'metrics':['when'],'quantity':'calendar_days',
+        'parameters':{'transform_operation':'group_aggregate','transform_output':'source_observation'}}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    args={'name':'orders','operation':'group_aggregate','group_by':['group'],
+        'aggregations':[{'column':'amount','functions':['sum','count']}],'save_as':'actual_child'}
+    permission=scope(operations=('transformation',));permission['sources'][0]['allow_derived']=True
+    permission['output_limits']=[{'source_ref':'orders','fields':['amount','group'] if mode=='field_denied' else ['when'],
+        'row_scope':{'start_date':'2026-09-01','end_date':'2026-09-03','filters':{'date_column':'when'}} if mode=='window_denied' else None,
+        'granularities':['metadata'] if mode=='metadata_only' else ['aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['transform_data'],business_scope=permission,
+        proposed=[ToolCall('original_group','transform_data',args)])
+    rid,result=native_tool_receipt(loop,route,'transform_data',args)
+    assert rid and result['rows']==1 and result['measurement_records']==[{'group':'A','amount_sum':60,'amount_count':3}]
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    days,=[row for row in claims if row['basis_refs'][0]['result_path']==['source_observation','observation_window','columns','when']]
+    assert days['value']==5 and days['target']['output_scope']['fields']==['when']
+    assert set(days['target']['observed_date_columns']['columns'])=={'when'}
+    assert days['derivation']['operand_paths']==[['source_observation','observation_window','columns','when',key] for key in ('min','max')]
+    whole=next(row for row in claims if row['basis_refs'][0]['result_path']==['source_observation'])
+    assert whole['target']['output_scope']=={'fields':['when','PRIVATE_DATE_Alice'],'granularity':'metadata','row_scope':None}
+    from data_agent.agent.publication.products import tool_display_projection
+    progress=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
+    assert 'PRIVATE_DATE_Alice' not in encode(progress) and '2030-' not in encode(progress)
+    runtime.publication_prompt(loop);read=loop._publication_runtime
+    mechanical=read.snapshot.as_dict();mechanical.pop('schema')
+    assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
+    if mode=='product' and route=='registry':
+        broken=deepcopy(mechanical);target=next(row['target'] for row in broken['claims'] if row['id']==days['id'])
+        target['observed_date_columns']['columns']['wrong_column']=target['observed_date_columns']['columns'].pop('when')
+        with pytest.raises(ContractError):freeze_host_snapshot(**broken)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json)
+    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==days['id']]
+    assert whole['id'] not in {row['ref'] for row in view['product_slots'].values()}
+    allowed=mode in {'product','inline'};assert bool(selected)==allowed
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    loop.auxiliary_llm_client=reviewer;content=[]
+    if mode=='inline':
+        slot,=[key for key,row in expand_answer_references(view).items() if row['kind']=='quantity' and row.get('claim_id')==days['id'] and row['path']==[]]
+        reviewer.review_texts={'Observed inclusive days: 5.'};selected=[]
+        content=[{'purpose':'interpretation','runs':[{'text':'Observed inclusive days: '},{'ref':slot,'decimals':0},{'text':'.'}]}]
+    response=Response(tool_calls=[ToolCall('publish_original_days','submit_answer',{'products':selected,'content':content})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and 'PRIVATE_DATE_Alice' not in body and '2030-' not in body
+    if allowed:assert has_numeric_literal(body,5) and '2026-09-01' in body and '2026-09-05' in body and '采集截止' in body
+    else:
+        assert not has_numeric_literal(body,5) and '2026-09-05' not in body
+        assert any(row['status']!='answered' for row in loop._accepted_answer['requirement_outcomes'])
+    assert len(author.requests)==1 and len(reviewer.audit_requests)<=1
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    file=cfg.sessions_resolved/loop.session_id/reference['path'];raw=file.read_bytes()
+    answer=read_answer(loop.session_id,reference);paths=accepted_product_detail_paths(answer,'claim',days['id'])
+    assert (['target','observed_date_columns','columns','when'] in paths)==allowed
+    assert not any('PRIVATE_DATE_Alice' in path for path in paths)
+    public,_=build_view(answer,'turn');assert public['body']==body
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    warm=build_workbench_view(loop.context.analysis_state);cold=Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))
+    if allowed:assert '2026-09-05' in encode(warm) and '2026-09-05' in encode(cold)
+    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt);assert exported['status']=='exported'
+        text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
+        assert ('2026-09-05' in text)==allowed and 'PRIVATE_DATE_Alice' not in text and '2030-' not in text
+    assert file.read_bytes()==raw
