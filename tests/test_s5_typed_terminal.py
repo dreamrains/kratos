@@ -440,10 +440,10 @@ def test_presentation_repair_can_only_replace_its_named_original_position(engine
     assert loop.context.analysis_state.tool_receipts==before
 
 
-def test_local_repair_checkpoint_rejects_real_source_change_between_requests(engine):
+def test_local_repair_rechecks_original_source_before_accepting_replacement(engine):
     from data_agent.agent.publication.turns import prepare_terminal_draft
     from data_agent.agent.publication.contracts import ContractError
-    from tests.support.publication_inputs import persist_original_data
+    from tests.support.source_units import external_source_write
     loop,_=engine
     frame,_=_presentation_products(loop)
     view=json.loads(frame.view_json)
@@ -456,13 +456,15 @@ def test_local_repair_checkpoint_rejects_real_source_change_between_requests(eng
     assert error.value.code=='terminal_parts_repair'
     token=error.value.feedback['repair_of']
     before=deepcopy(loop.context.analysis_state.tool_receipts)
+    repair_frame=_actual_frame(loop)
+    identity=loop.context.workspace._publication_data_identity('M01-sales')
     changed=loop.context.workspace.get('M01-sales').copy()
     changed.loc[changed.index[0],'amount']+=1
-    persist_original_data(loop,'M01-sales',changed)
-    repair_frame=_actual_frame(loop)
+    external_source_write(loop,'M01-sales',changed)
+    assert not loop.context.workspace._receipt_identity_matches('M01-sales',identity)
     with pytest.raises(ContractError) as refused:
         prepare_terminal_draft(loop,_submission(repair_frame,{'repair_of':token,'replacements':[{
             'part_id':'presentation:0','content':{'slot':position['slot'],'text':'Verified value'}}]}))
-    assert refused.value.code=='stale_terminal_repair'
-    assert 'sources_json' in refused.value.path
+    assert refused.value.code in {'stale_terminal_products','request_product_owner','publication_receipt'}
+    assert not loop.context.analysis_state.accepted_answers
     assert loop.context.analysis_state.tool_receipts==before

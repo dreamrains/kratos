@@ -407,6 +407,12 @@ def _answer(http, manager, sid, events, *, audit_status='reviewed'):
 
 
 def _receipt_originals(loop, cfg, sources, expected_calls):
+    # HTTP owns a different loop from the component fixture. Observe its
+    # exact stored originals in an independent context, as cold_read does.
+    return Context().run(_receipt_originals_in_context, loop, cfg, sources, expected_calls)
+
+
+def _receipt_originals_in_context(loop, cfg, sources, expected_calls):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.agent.publication.contracts import digest, encode
