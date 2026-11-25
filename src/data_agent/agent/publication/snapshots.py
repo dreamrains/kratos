@@ -494,7 +494,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     producer_methods={'transform_data':'transform_method','top_n':'ranking_method',
         'segmentation_analysis':'segmentation_method','cohort_analysis':'cohort_method',
         'analyze_time_series':'time_series_method','attribution_analysis':'attribution_method',
-        'funnel_analysis':'funnel_method','ab_test':'ab_method','forecast':'forecast_method'}
+        'funnel_analysis':'funnel_method','ab_test':'ab_method','forecast':'forecast_method','contribute_decomposition':'contribution_method'}
     proofs = {}
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
@@ -531,8 +531,10 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             from data_agent.tools.eda import funnel_method_items as method_items
                         elif tool=='ab_test':
                             from data_agent.tools.statistics import ab_method_items as method_items
-                        else:
+                        elif tool=='forecast':
                             from data_agent.tools.forecasting import forecast_method_items as method_items
+                        else:
+                            from data_agent.tools.eda import contribution_method_items as method_items
                         method_items(target[method_key])
                 except ContractError:raise
                 except (ValueError,TypeError,KeyError) as exc:
@@ -611,29 +613,6 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     counts.append(method['missing_aligned_dates'][name])
                     if audit['reason_counts_may_overlap'] is not True or any(type(value) is not int or value<0 for value in counts):
                         raise ContractError('synthesis_method','多源数量必须保真实阶段及重叠原因角色。')
-            if 'contribution_method' in target:
-                method=target['contribution_method']
-                fields(method,{'aggregation','metric','dimension','date_column','reference_date','periods','observation','percentage_denominators','denominator_values'})
-                if target['tool']!='contribute_decomposition' or method['aggregation'] not in {'sum','mean'}:
-                    raise ContractError('contribution_method','贡献分解必须绑定原方法。')
-                for key in ('metric','dimension','date_column','reference_date'):text(method[key],limit=2048)
-                fields(method['periods'],{'period_a','period_b'})
-                for period in method['periods'].values():
-                    fields(period,{'range','rows','day_count','weekday_count','weekend_count'})
-                    if (not isinstance(period['range'],list) or len(period['range'])!=2
-                            or any(not isinstance(value,str) for value in period['range'])
-                            or any(type(period[key]) is not int or period[key]<0 for key in ('rows','day_count','weekday_count','weekend_count'))):
-                        raise ContractError('contribution_method','实际窗口和记录数形状无效。')
-                fields(method['observation'],{'source_rows','effective_rows','excluded_rows','missing_time','invalid_time',
-                    'missing_metric','missing_dimension','outside_period_rows','overlap_rows'})
-                if any(type(value) is not int or value<0 for value in method['observation'].values()):
-                    raise ContractError('contribution_method','贡献分解审计必须保真实计数。')
-                if method['percentage_denominators']!={'contribution_pct':'abs(total_change)','total_change_pct':'abs(period_a.value)'}:
-                    raise ContractError('contribution_method','百分比分母角色无效。')
-                fields(method['denominator_values'],set(),{'contribution_pct','total_change_pct','daily_change_pct'})
-                import math
-                if any(type(value) not in {int,float} or not math.isfinite(value) or value<0 for value in method['denominator_values'].values()):
-                    raise ContractError('contribution_method','实际百分比分母无效。')
             if 'curve_observation' in target:
                 curve=target['curve_observation']
                 fields(curve,{'method','status','effective_n','observed_x_range','configuration','value_fields','coordinate_fields','label_fields','range_limitation_index'})

@@ -707,7 +707,26 @@ function acceptedWorkbenchFragmentsUseTablesWithoutArtifactAuthority() {
   assert(!safe.includes('plotly-chart') && !safe.includes('mermaid-container'));
   assert(safe.includes('&lt;iframe') && safe.includes('[owned]') && safe.includes('[chart:original]'));
   assert(safe.includes('<pre><code') && Object.keys(app._chartData).length === 0);
+  for (const summary of ['观测与日均详情','原方法与范围审计详情','源整体审计']) {
+    const opener = '<details><summary>' + summary + '</summary>';
+    const folded = app.renderMarkdown(opener + '\n\n' + fragment + '\n\n</details>', null, false);
+    assert.strictEqual((folded.match(/<details>/g) || []).length, 1);
+    assert.strictEqual((folded.match(/<summary>/g) || []).length, 1);
+    assert.strictEqual((folded.match(/<\/details>/g) || []).length, 1);
+    assert(folded.indexOf('<details>') < folded.indexOf('<table>') && folded.indexOf('</table>') < folded.indexOf('</details>'));
+    assert(!folded.includes('&lt;details&gt;') && folded.includes(summary));
+    for (const bad of [opener.replace('<details>', '<details open ontoggle="bad()">'),
+      opener + '<img src=x onerror="bad()">', '<details><summary>untrusted label</summary>',
+      '<script>bad()</script>', '<iframe src=x></iframe>']) {
+      const inert = app.renderMarkdown(bad + '\n\n' + fragment + '\n\n</details>', null, false);
+      assert(!/<(?:details|summary|script|iframe|img)\b/.test(inert));
+      assert(inert.includes('<table>') && inert.includes('&lt;'));
+    }
+    const literal = app.renderMarkdown('```html\n' + opener + '\n```', null, false);
+    assert(!literal.includes('<details>') && literal.includes('&lt;details&gt;'));
+  }
   const template = fs.readFileSync(require('path').join(require('path').dirname(appPath), '../../templates/index.html'), 'utf8');
+  assert(template.includes("renderMarkdown(product.rendered_content || '', null, false)"));
   assert(template.includes('x-html="renderMarkdown(conclusion.summary, null, false)"'));
   assert(template.includes(':href="acceptedAnswerUrl(conclusion.answer_id)"'));
   assert(template.includes(':href="acceptedAnswerUrl(suggestion.answer_id)"'));

@@ -582,43 +582,30 @@ def _observed_date_caption(scope):
 
 
 def _contribution_caption(claim):
-    method=claim['target'].get('contribution_method')
-    base=['target','contribution_method']
+    from data_agent.tools.eda import contribution_method_items,_CONTRIBUTION_PERIOD_ITEMS
+    method=claim['target'].get('contribution_method');base=['target','contribution_method']
     pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(claim['scope']['dataset'])]
     if method is None:
         pieces.append(_cell(_present(base,'原正式产品未保存可核贡献分解方法详情，完整方法依据尚未交付。','limitation')))
         return '\n\n'.join(pieces)
-    rows=[[_present([*base,'aggregation'],'实际聚合方法','heading'),_displayed_detail([*base,'aggregation'],method['aggregation'])]]
-    withheld=False
-    for key,label in [('metric','实际指标字段'),('dimension','实际分组字段'),('date_column','实际日期字段'),('reference_date','本方法有效观测参考日')]:
-        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),_displayed_detail([*base,key],method[key])])
-        else:withheld=True
-    pieces.append(_table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
-    for key,label in [('period_a','前期'),('period_b','后期')]:
-        path=[*base,'periods',key]
-        if not _detail_allowed(path):withheld=True;continue
-        period=method['periods'][key]
-        pieces.append(_cell(_present(path,label,'heading'))+'：'+'—'.join(_cell(value) for value in period['range']))
-        pieces.append(_table([_heading([*path,name],text) for name,text in
-            [('rows','有效记录数'),('day_count','窗口日数'),('weekday_count','工作日数'),('weekend_count','周末日数')]],
-            [[period[name] for name in ('rows','day_count','weekday_count','weekend_count')]]))
-        _displayed_detail(path,period)
-    audit=[]
-    for key,label in [('source_rows','原始记录数'),('effective_rows','有效记录数'),('excluded_rows','联合排除记录数'),
-        ('missing_time','时间缺失数'),('invalid_time','无效时间数'),('missing_metric','指标缺失数'),
-        ('missing_dimension','维度缺失数'),('outside_period_rows','两期外有效记录数'),('overlap_rows','两期重叠记录数')]:
-        path=[*base,'observation',key]
-        if _detail_allowed(path):audit.append([_present(path,label,'heading'),_displayed_detail(path,method['observation'][key])])
-        else:withheld=True
-    if audit:pieces.append(_table([_heading([*base,'observation','label'],'源整体审计'),_heading([*base,'observation','value'],'实际数量')],audit))
+    members=contribution_method_items(method)
+    brief=[row[:4] for row in members if row[6] and row[0][0]!='periods']
+    pieces.append(_method_table(base,brief,'',withheld_text=''))
+    for path,label,period,_,_,_,_ in members:
+        if path[0]!='periods' or not _detail_allowed([*base,*path]):continue
+        actual=[*base,*path];counts=_CONTRIBUTION_PERIOD_ITEMS[1:]
+        pieces.append(_cell(_present(actual,label,'heading'))+'：'+'—'.join(_cell(value) for value in period['range']))
+        pieces.append(_table([_heading([*actual,key],text) for key,text in counts],[[period[key] for key,_ in counts]]))
+        _displayed_detail(actual,period)
+    audit=[row[:4] for row in members if not row[6]]
+    if any(_detail_allowed([*base,*row[0]]) for row in audit):
+        title='源整体审计'
+        pieces.append('<details><summary>'+title+'</summary>\n\n'+_method_table(base,audit,'',withheld_text='')+'\n\n</details>')
     pieces.append(_cell(_present([*base,'percentage_denominators'],
         '贡献百分比分母为总变化的绝对值；总体变化百分比分母为前期值的绝对值；实际分母保显示舍入前的原运算值，零分母保持未知。','limitation')))
-    for key,label in [('contribution_pct','本表贡献百分比分母'),('total_change_pct','本次总体变化百分比分母'),('daily_change_pct','本次日均变化百分比分母')]:
-        path=[*base,'denominator_values',key]
-        if key in method['denominator_values'] and _detail_allowed(path):
-            pieces.append(_cell(_present(path,label))+': '+_cell(_displayed_detail(path,method['denominator_values'][key])))
-    if withheld:pieces.append(_cell(_present([*base,'withheld'],
-        '部分方法或源整体审计详情未获本轮披露资格，原完整依据保留。','limitation')))
+    if any(not _detail_allowed([*base,*row[0]]) for row in members):
+        pieces.append(_cell(_present([*base,'withheld'],
+            '部分方法或源整体审计详情未获本轮披露资格，原完整依据保留。','limitation')))
     pieces.append(_cell(_present([*base,'window_role'],
         '以上为本方法实际窗口，不证明采集截止；逐项缺失计数可能重叠，不能相加替代联合排除数。','limitation')))
     return '\n\n'.join(pieces)
@@ -663,7 +650,7 @@ def _forecast_caption(claim):
     policy='完整有效历史用于最终预测；回测拟合与留出验证是其不同成员。未来期数按原时间步长，不自动等于日数；覆盖不证明采集截止。'
     pieces.append(_method_table(base,brief,policy,withheld_text=''))
     if any(_detail_allowed([*base,*row[0]]) for row in audit):
-        title=escape(_present([*base,'audit_details'],'原方法与范围审计详情','heading'))
+        title='原方法与范围审计详情'  # Fixed structural opener shared with safe Markdown readers.
         pieces.append('<details><summary>'+title+'</summary>\n\n'+_method_table(base,audit,'',withheld_text='')+'\n\n</details>')
     if any(not _detail_allowed([*base,*row[0]]) for row in members):
         pieces.append(_cell(_present([*base,'withheld'],

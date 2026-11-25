@@ -494,26 +494,11 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if key in {"estimates","bivariate_associations","vif"} and result["completion_gaps"]:
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"原因素方法有排除、未估计或未知推断；已核结果保留，具体数量及原因按本轮获准方法详情交付。"}
     if receipt["tool_name"]=="contribute_decomposition":
-        counts=[value for period in ('period_a','period_b') for key,value in result[period].items()
-            if key in {'rows','day_count','weekday_count','weekend_count'}]+list(result['observation'].values())
-        if any(type(value) is not int or value<0 for value in counts):
-            raise ContractError('result_contract_mismatch','贡献分解实际计数必须是原非负整数，不能用布尔状态替代。')
-        method={'aggregation':result['agg_func'],'metric':result['metric'],'dimension':result['dimension'],
-            'date_column':result['parameters']['date_col'],'reference_date':result['reference_date'],
-            'periods':{key:{name:deepcopy(result[key][name]) for name in
-                ('range','rows','day_count','weekday_count','weekend_count')} for key in ('period_a','period_b')},
-            'observation':deepcopy(result['observation']),
-            'percentage_denominators':deepcopy(result['percentage_denominators']),
-            # These are the original pre-rounding operands used by the method,
-            # not denominators reverse-engineered from rounded display values.
-            'denominator_values':deepcopy(result['percentage_denominator_values'])}
+        from data_agent.tools.eda import contribution_method,contribution_method_items
         for claim in facts:
-            key=claim["basis_refs"][0]["result_path"][0]
-            claim['target']['contribution_method']=deepcopy(method)
-            denominator={'decomposition':'contribution_pct','total_change_pct':'total_change_pct',
-                         'daily_normalized':'daily_change_pct'}.get(key)
-            claim['target']['contribution_method']['denominator_values']={name:value
-                for name,value in method['denominator_values'].items() if name==denominator}
+            path=claim["basis_refs"][0]["result_path"];key=path[0]
+            method=contribution_method(result,path);contribution_method_items(method)
+            claim['target']['contribution_method']=method
             claim["target"]["deliverable"]=key in {"decomposition","total_change","total_change_pct","period_a","period_b","comparability","daily_normalized","observation"}
             if key=="total_change_pct":claim["unit"]="percent"
             if key=="decomposition" and result["completion_gaps"]:

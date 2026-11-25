@@ -48,11 +48,12 @@ class _ExportHTMLRenderer(mistune.HTMLRenderer):
         return super().link(text, url, title)
 
     def block_html(self, html: str) -> str:
-        # These two attribute-free block tokens are emitted by the canonical
-        # comparison renderer. Tables between them still use Markdown parsing;
+        # Only these fixed attribute-free block tokens come from canonical
+        # comparison/method rendering. Tables between them still use Markdown parsing;
         # arbitrary raw HTML, inline HTML and URLs keep their existing guards.
         if html.rstrip("\n") in {
             "<details><summary>观测与日均详情</summary>", "</details>",
+            "<details><summary>原方法与范围审计详情</summary>", "<details><summary>源整体审计</summary>",
         }:
             return html
         return super().block_html(html)

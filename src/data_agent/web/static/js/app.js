@@ -1969,11 +1969,21 @@ function chatApp() {
                 if (!this._markedReady) this._setupMarked();
                 // Workbench details are exact accepted text fragments, with no
                 // turn artifact authority. Tables/math share the body renderer;
-                // links, images, raw HTML and chart code remain inert text.
+                // links, images, arbitrary HTML and chart code remain inert text.
+                // Fixed host fold tokens share the export boundary, not artifact authority.
                 let renderer;
                 if (!allowArtifacts) {
                     renderer = new marked.Renderer();
-                    for (const kind of ['html', 'link', 'image']) {
+                    const hostBlocks = new Set([
+                        '<details><summary>观测与日均详情</summary>',
+                        '<details><summary>原方法与范围审计详情</summary>',
+                        '<details><summary>源整体审计</summary>', '</details>',
+                    ]);
+                    renderer.html = token => {
+                        const raw = token.raw || token.text || '';
+                        return hostBlocks.has(raw.replace(/[\r\n]+$/, '')) ? raw : this._escapeHtml(raw);
+                    };
+                    for (const kind of ['link', 'image']) {
                         renderer[kind] = token => this._escapeHtml(token.raw || token.text || '');
                     }
                 }

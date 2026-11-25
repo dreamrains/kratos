@@ -284,11 +284,12 @@ def test_s3_r07_historical_reply_collision_is_read_only(route):
 _HOST_COMPARISON_DETAILS = '<details><summary>观测与日均详情</summary>'
 
 
-def test_host_comparison_disclosure_contains_real_tables_without_literal_markup():
+@pytest.mark.parametrize('summary',['观测与日均详情','原方法与范围审计详情','源整体审计'])
+def test_host_comparison_disclosure_contains_real_tables_without_literal_markup(summary):
     from data_agent.agent.publication.renderer import _table
     from data_agent.tools.report import _markdown_to_html
 
-    source = (_HOST_COMPARISON_DETAILS + '\n\n'
+    source = ('<details><summary>'+summary+'</summary>' + '\n\n'
               + _table(['时段', '原始数', '有效数'], [['前期', 12, 11], ['后期', 7, 7]])
               + '\n\n</details>')
     rendered = _markdown_to_html(source)
@@ -298,32 +299,34 @@ def test_host_comparison_disclosure_contains_real_tables_without_literal_markup(
     assert parsed.tags.count(('summary', [])) == 1
     assert parsed.tags.count(('table', [])) == 1
     assert rendered.index('<details>') < rendered.index('<table>') < rendered.index('</details>')
-    assert '观测与日均详情' in ''.join(parsed.text)
+    assert summary in ''.join(parsed.text)
     assert '<details>' not in ''.join(parsed.text)
     assert all(value in ''.join(parsed.text) for value in ['前期', '后期', '12', '11', '7'])
 
 
+@pytest.mark.parametrize('summary',['观测与日均详情','原方法与范围审计详情','源整体审计'])
 @pytest.mark.parametrize('form', ['code', 'inline', 'cell', 'entities', 'attribute', 'other_summary', 'same_block_payload'])
-def test_literal_and_noncanonical_disclosures_remain_inert_in_exports(form):
+def test_literal_and_noncanonical_disclosures_remain_inert_in_exports(form,summary):
     from html import escape as html_escape
     from data_agent.agent.publication.renderer import _table
     from data_agent.tools.report import _markdown_to_html
 
-    marker = _HOST_COMPARISON_DETAILS + '\n\n正文\n\n</details>'
+    opener='<details><summary>'+summary+'</summary>'
+    marker = opener + '\n\n正文\n\n</details>'
     source = {
         'code': '```html\n' + marker + '\n```',
-        'inline': '`' + _HOST_COMPARISON_DETAILS + '`',
-        'cell': _table(['原字段'], [[_HOST_COMPARISON_DETAILS]]),
+        'inline': '`' + opener + '`',
+        'cell': _table(['原字段'], [[opener]]),
         'entities': html_escape(marker),
         'attribute': marker.replace('<details>', '<details open ontoggle="bad()">'),
-        'other_summary': marker.replace('观测与日均详情', '原始用户输入'),
-        'same_block_payload': _HOST_COMPARISON_DETAILS + '<img src=x onerror=bad()>',
+        'other_summary': marker.replace(summary, '原始用户输入'),
+        'same_block_payload': opener + '<img src=x onerror=bad()>',
     }[form]
     rendered = _markdown_to_html(source)
     parsed = _Tags()
     parsed.feed(rendered)
     assert not any(tag in {'details', 'summary'} for tag, _ in parsed.tags)
-    assert ('观测与日均详情' if form != 'other_summary' else '原始用户输入') in ''.join(parsed.text)
+    assert (summary if form != 'other_summary' else '原始用户输入') in ''.join(parsed.text)
     assert not any(key.startswith('on') for _, attrs in parsed.tags for key, _ in attrs)
 
 

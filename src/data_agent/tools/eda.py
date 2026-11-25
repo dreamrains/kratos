@@ -1204,6 +1204,76 @@ def top_n_method_items(method):
     return rows
 
 
+_CONTRIBUTION_PERIOD_ITEMS=(('range','实际窗口'),('rows','有效记录数'),('day_count','窗口日数'),
+    ('weekday_count','工作日数'),('weekend_count','周末日数'))
+_CONTRIBUTION_OBSERVATION_ITEMS=(
+    ('source_rows','原始记录数',()),('effective_rows','有效记录数',('metric','dimension','date_column')),
+    ('excluded_rows','联合排除记录数',('metric','dimension','date_column')),('missing_time','时间缺失数',('date_column',)),
+    ('invalid_time','无效时间数',('date_column',)),('missing_metric','指标缺失数',('metric',)),
+    ('missing_dimension','维度缺失数',('dimension',)),('outside_period_rows','两期外有效记录数',('metric','dimension','date_column')),
+    ('overlap_rows','两期重叠记录数',('metric','dimension','date_column')))
+
+
+def contribution_method(result, result_path):
+    """Exact original windows and unrounded operands for this output member."""
+    from copy import deepcopy
+    denominator={'decomposition':'contribution_pct','total_change_pct':'total_change_pct',
+        'daily_normalized':'daily_change_pct'}.get(result_path[0])
+    return {'aggregation':result['agg_func'],'metric':result['metric'],'dimension':result['dimension'],
+        'date_column':result['parameters']['date_col'],'reference_date':result['reference_date'],
+        'periods':{key:{name:deepcopy(result[key][name]) for name,_ in _CONTRIBUTION_PERIOD_ITEMS}
+            for key in ('period_a','period_b')},'observation':deepcopy(result['observation']),
+        'percentage_denominators':deepcopy(result['percentage_denominators']),
+        'denominator_values':{key:value for key,value in result['percentage_denominator_values'].items() if key==denominator}}
+
+
+def contribution_method_items(method):
+    """Original method members: path, label, value, fields, grain, scope, brief."""
+    import math
+    from data_agent.agent.publication.contracts import fields,text
+    fields(method,{'aggregation','metric','dimension','date_column','reference_date','periods','observation',
+        'percentage_denominators','denominator_values'})
+    if method['aggregation'] not in {'sum','mean'}:raise ValueError('Invalid original contribution method')
+    for key in ('metric','dimension','date_column','reference_date'):text(method[key],limit=2048)
+    fields(method['periods'],{'period_a','period_b'})
+    for period in method['periods'].values():
+        fields(period,{key for key,_ in _CONTRIBUTION_PERIOD_ITEMS})
+        if (not isinstance(period['range'],list) or len(period['range'])!=2
+                or any(not isinstance(value,str) for value in period['range'])
+                or any(type(period[key]) is not int or period[key]<0 for key,_ in _CONTRIBUTION_PERIOD_ITEMS if key!='range')):
+            raise ValueError('Invalid original window or record count')
+    fields(method['observation'],{key for key,_,_ in _CONTRIBUTION_OBSERVATION_ITEMS})
+    if any(type(value) is not int or value<0 for value in method['observation'].values()):
+        raise ValueError('Invalid original contribution audit count')
+    if method['percentage_denominators']!={'contribution_pct':'abs(total_change)','total_change_pct':'abs(period_a.value)'}:
+        raise ValueError('Invalid original percentage denominator role')
+    fields(method['denominator_values'],set(),{'contribution_pct','total_change_pct','daily_change_pct'})
+    if any(type(value) not in {int,float} or not math.isfinite(value) or value<0 for value in method['denominator_values'].values()):
+        raise ValueError('Invalid original unrounded percentage denominator')
+    window={'reference_date':method['reference_date'],
+        'row_scope':{key:'~'.join(method['periods'][key]['range']) for key in ('period_a','period_b')}}
+    window['row_scope']['filters']={'date_column':method['date_column']}
+    rows=[(['aggregation'],'实际聚合方法',method['aggregation'],[],None,None,True)]
+    for key,label in (('metric','实际指标字段'),('dimension','实际分组字段'),('date_column','实际日期字段')):
+        rows.append(([key],label,method[key],[method[key]],'metadata',window,True))
+    for key,label in (('period_a','前期'),('period_b','后期')):
+        period=method['periods'][key]
+        scope=dict(window,row_scope={'start_date':period['range'][0],'end_date':period['range'][1],
+            'filters':{'date_column':method['date_column']}})
+        rows.append((['periods',key],label,period,[method['metric']],'aggregate',scope,True))
+    for key,label,roles in _CONTRIBUTION_OBSERVATION_ITEMS:
+        rows.append((['observation',key],label,method['observation'][key],[method[role] for role in roles],
+            'aggregate',{'row_scope':None},False))
+    rows.append((['reference_date'],'本方法有效观测参考日',method['reference_date'],[method['date_column']],
+        'aggregate',{'row_scope':None},False))
+    for key,label in (('contribution_pct','本表贡献百分比分母'),('total_change_pct','本次总体变化百分比分母'),
+            ('daily_change_pct','本次日均变化百分比分母')):
+        if key in method['denominator_values']:
+            rows.append((['denominator_values',key],label,method['denominator_values'][key],[method['metric']],
+                'aggregate',window,True))
+    return rows
+
+
 @registry.register(
     name="contribute_decomposition",
     input_fields=lambda context,arguments:eda_input_fields(context,arguments,"contribute_decomposition"),

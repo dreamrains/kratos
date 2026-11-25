@@ -562,33 +562,12 @@ def product_detail_paths(output_scope, claims, effects):
             result[claim['id']]=allowed
         contribution=claim.get('target',{}).get('contribution_method')
         if contribution is not None:
-            base=['target','contribution_method']
-            actual=claim['target']['output_scope']
-            window={key:actual[key] for key in ('reference_date',) if key in actual}
-            window['row_scope']={key:'~'.join(contribution['periods'][key]['range']) for key in ('period_a','period_b')}
-            window['row_scope']['filters']={'date_column':contribution['date_column']}
-            allowed=[[*base,'aggregation'],[*base,'percentage_denominators']]
-            members=[]
-            for key in ('metric','dimension','date_column'):
-                members.append(([*base,key],[contribution[key]],'metadata',window))
-            for key in ('period_a','period_b'):
-                scope=dict(window,row_scope={'start_date':contribution['periods'][key]['range'][0],
-                    'end_date':contribution['periods'][key]['range'][1],'filters':{'date_column':contribution['date_column']}})
-                members.append(([*base,'periods',key],[contribution['metric']],'aggregate',scope))
-            fields={'source_rows':[], 'effective_rows':[contribution[key] for key in ('metric','dimension','date_column')],
-                'excluded_rows':[contribution[key] for key in ('metric','dimension','date_column')],
-                'missing_time':[contribution['date_column']],'invalid_time':[contribution['date_column']],
-                'missing_metric':[contribution['metric']],'missing_dimension':[contribution['dimension']],
-                'outside_period_rows':[contribution[key] for key in ('metric','dimension','date_column')],
-                'overlap_rows':[contribution[key] for key in ('metric','dimension','date_column')]}
-            for key,refs in fields.items():
-                members.append(([*base,'observation',key],refs,'aggregate',{'row_scope':None}))
-            members.append(([*base,'reference_date'],[contribution['date_column']],'aggregate',{'row_scope':None}))
-            output=claim['basis_refs'][0]['result_path'][0]
-            denominator={'decomposition':'contribution_pct','total_change_pct':'total_change_pct',
-                         'daily_normalized':'daily_change_pct'}.get(output)
-            if denominator in contribution['denominator_values']:
-                members.append(([*base,'denominator_values',denominator],[contribution['metric']],'aggregate',window))
+            from data_agent.tools.eda import contribution_method_items
+            base=['target','contribution_method'];members=[];allowed=[]
+            for path,_,_,fields,grain,scope,_ in contribution_method_items(contribution):
+                actual=[*base,*path]
+                if grain is None:allowed.append(actual)
+                else:members.append((actual,fields,grain,scope))
             for path,fields,grain,scope in members:
                 if output_scope is not None:
                     view=dict(claim,target=dict(claim['target'],output_scope=dict(scope,fields=fields,granularity=grain)))

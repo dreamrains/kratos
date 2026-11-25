@@ -2751,6 +2751,10 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
         text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert 'Alice' not in text and ('2026-09-28T00:00:00' in text)==(disclosure!='future')
         assert '原方法与范围审计详情' in text and '请求未来期数' in text
+        if fmt=='html':
+            opener='<details><summary>原方法与范围审计详情</summary>'
+            fold=text.index(opener);closed=text.index('</details>',fold)
+            assert fold<text.index('<table>',fold)<closed and '&lt;details&gt;' not in text
     assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256'] and len(fits)==2
 
 
@@ -2806,6 +2810,7 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     claims,_=read_products(loop.context.analysis_state,receipt)
     total=next(row for row in claims if row['basis_refs'][0]['result_path']==['total_change'])
+    assert total['target']['contribution_method']['denominator_values']=={}
     assert total['target']['output_scope']['fields']==['amount']
     assert total['target']['contribution_method']['periods']['period_a']['day_count']==2
     public=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
@@ -2843,6 +2848,26 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     assert ['target','contribution_method','aggregation'] in paths
     assert ['target','contribution_method','percentage_denominators'] not in paths
     assert (['target','contribution_method','reference_date'] in paths)==(disclosure=='full_source')
+    assert (['target','contribution_method','observation','source_rows'] in paths)==(disclosure=='full_source')
+    assert (['target','contribution_method','dimension'] in paths)==(disclosure!='amount_only')
+    if disclosure=='full_source':
+        fold=body.index('<details>');closed=body.index('</details>',fold)
+        assert '有效记录数' in body[:fold] and '窗口日数' in body[:fold]
+        assert '原始记录数' in body[fold:closed] and '原始记录数' not in body[:fold]
+    else:assert '<details>' not in body and '原始记录数' not in body
+    if route=='registry':
+        from data_agent.agent.publication.snapshots import freeze_host_snapshot
+        from data_agent.agent.publication.contracts import ContractError
+        mechanical=loop._publication_runtime.snapshot.as_dict();mechanical.pop('schema')
+        assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
+        for fault in ('missing','wrong_owner','bool_count','denominator','extra'):
+            changed=deepcopy(mechanical);target=next(row['target'] for row in changed['claims'] if row['id']==total['id'])
+            if fault=='missing':target.pop('contribution_method')
+            elif fault=='wrong_owner':target['tool']='describe_dataset'
+            elif fault=='bool_count':target['contribution_method']['periods']['period_a']['rows']=True
+            elif fault=='denominator':target['contribution_method']['denominator_values']={'total_change_pct':-1.0}
+            else:target['contribution_method']['raw_note']='PRIVATE_Alice'
+            with pytest.raises(ContractError):freeze_host_snapshot(**changed)
     public,_=build_view(answer,'turn');assert marker not in encode(public)
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
@@ -2855,6 +2880,9 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
         text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert has_numeric_literal(text,30) and marker not in text
         assert ('2026-11-09' in text)==(disclosure=='full_source')
+        if fmt=='html' and disclosure=='full_source':
+            fold=text.index('<details><summary>源整体审计</summary>');closed=text.index('</details>',fold)
+            assert fold<text.index('<table>',fold)<closed and '&lt;details&gt;' not in text
     assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
     if route=='registry':
         from tests.support.publication_runtime import NativeRewriteModel
