@@ -411,12 +411,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             facts[-1]['limitations']=['该值为原代码在已冻结许可输入副本上的可重放程序输出；不证明任意业务公式、推断或预测有效。']
             facts[-1]['target']['completion_gap']={'status':'evidence_insufficient','reason':'自定义程序输出尚无该专业业务量的独立方法证明。'}
     if receipt["tool_name"]=="forecast":
-        method={'method':result['method'],'status':result['status'],'reason_code':result['reason_code'],
-            'requested_method':result['parameters']['requested_method'],'periods':result['periods'],
-            'date_column':result['date_col'],'value_column':result['parameters']['target_col'],
-            'observation':{key:deepcopy(value) for key,value in result['observation'].items() if key!='timestamp_aggregation'},
-            'date_range':deepcopy(result['date_range']),
-            'backtest_split':deepcopy(result['backtest_split']),'interval':deepcopy(result['interval'])}
+        from data_agent.tools.forecasting import forecast_method
+        method=forecast_method(result)
         for claim in facts:
             key=claim["basis_refs"][0]["result_path"][0]
             claim['target']['forecast_method']=deepcopy(method)

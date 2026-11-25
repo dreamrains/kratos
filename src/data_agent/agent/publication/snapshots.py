@@ -494,7 +494,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     producer_methods={'transform_data':'transform_method','top_n':'ranking_method',
         'segmentation_analysis':'segmentation_method','cohort_analysis':'cohort_method',
         'analyze_time_series':'time_series_method','attribution_analysis':'attribution_method',
-        'funnel_analysis':'funnel_method','ab_test':'ab_method'}
+        'funnel_analysis':'funnel_method','ab_test':'ab_method','forecast':'forecast_method'}
     proofs = {}
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
@@ -529,8 +529,10 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             from data_agent.tools.factor_analysis import attribution_method_items as method_items
                         elif tool=='funnel_analysis':
                             from data_agent.tools.eda import funnel_method_items as method_items
-                        else:
+                        elif tool=='ab_test':
                             from data_agent.tools.statistics import ab_method_items as method_items
+                        else:
+                            from data_agent.tools.forecasting import forecast_method_items as method_items
                         method_items(target[method_key])
                 except ContractError:raise
                 except (ValueError,TypeError,KeyError) as exc:
@@ -609,36 +611,6 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     counts.append(method['missing_aligned_dates'][name])
                     if audit['reason_counts_may_overlap'] is not True or any(type(value) is not int or value<0 for value in counts):
                         raise ContractError('synthesis_method','多源数量必须保真实阶段及重叠原因角色。')
-            if 'forecast_method' in target:
-                method=target['forecast_method']
-                fields(method,{'method','status','reason_code','requested_method','periods','date_column','value_column',
-                    'observation','date_range','backtest_split','interval'})
-                if (target['tool']!='forecast' or method['method'] not in {'ordered_holdout_baselines','naive_last_value','linear_trend'}
-                        or method['status'] not in {'supported','limited'} or method['requested_method'] not in {'auto','backtest'}
-                        or method['reason_code'] not in {'','insufficient_time_points','missing_time_intervals'}
-                        or type(method['periods']) is not int or method['periods']<1):
-                    raise ContractError('forecast_method','预测方法详情未绑定原受支持方法。')
-                for key in ('date_column','value_column'):text(method[key],limit=2048)
-                fields(method['observation'],{'source_rows','effective_rows','excluded_rows','missing_date','invalid_date',
-                    'missing_value','non_numeric_value','nonfinite_value','time_points','collapsed_duplicate_rows',
-                    'duplicate_timestamp_groups','duplicate_aggregation','equal_intervals','interval'})
-                for key,value in method['observation'].items():
-                    if key not in {'duplicate_aggregation','equal_intervals','interval'} and (type(value) is not int or value<0):
-                        raise ContractError('forecast_method','预测观测计数无效。')
-                spans=[method['date_range']]
-                if method['backtest_split'] is not None:
-                    fields(method['backtest_split'],{'training_points','validation_points','training_range','validation_range'})
-                    if any(type(method['backtest_split'][key]) is not int or method['backtest_split'][key]<1 for key in ('training_points','validation_points')):
-                        raise ContractError('forecast_method','训练与留出点数无效。')
-                    spans += [method['backtest_split'][key] for key in ('training_range','validation_range')]
-                for span in spans:
-                    if span is not None:
-                        fields(span,{'start','end'})
-                        for value in span.values():text(value,limit=128)
-                fields(method['interval'],{'method','multiplier','residual_count','residual_std','coverage_probability','future_uncertainty_validated'})
-                if (method['interval']['method']!='uncalibrated_residual_heuristic' or method['interval']['multiplier']!=1.96
-                        or method['interval']['coverage_probability'] is not None or method['interval']['future_uncertainty_validated'] is not False):
-                    raise ContractError('forecast_method','残差启发带不得升级为校准覆盖。')
             if 'contribution_method' in target:
                 method=target['contribution_method']
                 fields(method,{'aggregation','metric','dimension','date_column','reference_date','periods','observation','percentage_denominators','denominator_values'})

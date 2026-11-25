@@ -2693,6 +2693,17 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     assert (by_path[('backtest',)]['id'] in refs)==(disclosure!='future')
     assert (by_path[('observation',)]['id'] in refs)==(disclosure=='full')
     product=by_path[('backtest',) if disclosure=='history' else ('forecast',)]
+    from data_agent.agent.publication.snapshots import freeze_host_snapshot
+    from data_agent.agent.publication.contracts import ContractError
+    mechanical=loop._publication_runtime.snapshot.as_dict();mechanical.pop('schema')
+    assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
+    for fault in ('wrong_owner','bool_count','extra_field'):
+        changed=deepcopy(mechanical)
+        target=next(row['target'] for row in changed['claims'] if row['id']==product['id'])
+        if fault=='wrong_owner':target['tool']='describe_dataset'
+        elif fault=='bool_count':target['forecast_method']['observation']['source_rows']=True
+        else:target['forecast_method']['undeclared']='PRIVATE_Alice'
+        with pytest.raises(ContractError):freeze_host_snapshot(**changed)
     selected,=[slot for slot,row in view['product_slots'].items() if row['ref']==product['id']]
     poisoned=deepcopy(product);poisoned['scope'].update(population='PRIVATE_POPULATION_Alice',grain='PRIVATE_GRAIN_Alice',
         time_scope=encode({'parameters':{'condition':'PRIVATE_PARAMETER_Alice'},'other':'PRIVATE_OTHER_Alice'}))
@@ -2715,6 +2726,20 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     answer=read_answer(loop.session_id,reference);paths=accepted_product_detail_paths(answer,'claim',product['id'])
     assert (['target','forecast_method','date_range'] in paths)==(disclosure!='future')
     assert ['target','forecast_method','interval','future_uncertainty_validated'] in paths
+    # Necessary method/sample/range stays before the folded audit. The latter
+    # is real same-AA body content, not potential paths or a cold reconstruction.
+    assert (['target','forecast_method','observation','time_points'] in paths)==(disclosure!='future')
+    assert (['target','forecast_method','observation','source_rows'] in paths)==(disclosure=='full')
+    assert ['target','forecast_method','reason_code'] not in paths  # empty, never displayed
+    audit_start=body.index('<details>');audit_end=body.index('</details>',audit_start)
+    audit=body[audit_start:audit_end]
+    assert '原方法与范围审计详情' in audit and '请求未来期数' in audit
+    assert '实际预测方法' in body[:audit_start] and '实际预测方法' not in audit
+    if disclosure!='future':
+        assert '完整有效历史覆盖' in body[:audit_start] and '同时间求和后时间点数' in body[:audit_start]
+        assert '回测拟合训练点数' in audit and '留出验证覆盖' in audit
+    if disclosure=='full':assert '原始源行数' in audit
+    else:assert '原始源行数' not in body
     if product['basis_refs'][0]['result_path']==['forecast']:
         assert all(['value',i,'date'] in paths for i in range(len(result['forecast'])))
     public,_=build_view(answer,'turn');assert 'Alice' not in encode(public)
@@ -2725,6 +2750,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt);assert exported['status']=='exported'
         text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert 'Alice' not in text and ('2026-09-28T00:00:00' in text)==(disclosure!='future')
+        assert '原方法与范围审计详情' in text and '请求未来期数' in text
     assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256'] and len(fits)==2
 
 

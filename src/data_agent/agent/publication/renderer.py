@@ -651,47 +651,23 @@ def _contribution_value(claim):
 
 
 def _forecast_caption(claim):
+    from data_agent.tools.forecasting import forecast_method_items
     base=['target','forecast_method'];method=claim['target'].get('forecast_method')
     pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(claim['scope']['dataset'])]
     if method is None:
         pieces.append(_cell(_present(base,'原正式产品未保存可核预测方法详情，完整方法依据尚未交付。','limitation')))
         return '\n\n'.join(pieces)
-    rows=[];withheld=False
-    for key,label in [('method','实际预测方法'),('status','实际方法状态'),('reason_code','方法前提状态'),
-        ('requested_method','本次方法选择'),('periods','请求未来期数'),('date_column','实际时间字段'),('value_column','实际数值字段'),('date_range','完整有效历史覆盖')]:
-        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),_displayed_detail([*base,key],method[key])])
-        else:withheld=True
-    pieces.append(_table([_heading([*base,'label'],'项目'),_heading([*base,'value'],'实际值')],rows))
-    audit=[]
-    labels={'source_rows':'原始源行数','effective_rows':'有效历史输入行数','excluded_rows':'联合排除源行数',
-        'missing_date':'时间缺失行数','invalid_date':'无效时间行数','missing_value':'数值缺失行数',
-        'non_numeric_value':'非数值排除行数','nonfinite_value':'非有限数值排除行数','time_points':'同时间求和后时间点数',
-        'collapsed_duplicate_rows':'合并的重复时间行数','duplicate_timestamp_groups':'重复时间组数',
-        'duplicate_aggregation':'同时间聚合方法','equal_intervals':'有效序列等间隔','interval':'实际历史时间步长'}
-    for key,label in labels.items():
-        path=[*base,'observation',key]
-        if _detail_allowed(path):audit.append([_present(path,label,'heading'),_displayed_detail(path,method['observation'][key])])
-        else:withheld=True
-    if audit:pieces.append(_table([_heading([*base,'observation','label'],'历史与源范围'),_heading([*base,'observation','value'],'实际值')],audit))
-    if method['backtest_split']:
-        split=[]
-        for key,label in [('training_points','回测拟合训练点数'),('training_range','回测拟合训练覆盖'),
-            ('validation_points','留出验证点数'),('validation_range','留出验证覆盖')]:
-            path=[*base,'backtest_split',key]
-            if _detail_allowed(path):split.append([_present(path,label,'heading'),_displayed_detail(path,method['backtest_split'][key])])
-            else:withheld=True
-        if split:pieces.append(_table([_heading([*base,'backtest_split','label'],'有序留出'),_heading([*base,'backtest_split','value'],'实际值')],split))
-    interval=[]
-    for key,label in [('method','区间方法'),('multiplier','残差乘数'),('residual_count','实际留出残差数'),
-        ('residual_std','留出残差样本标准差'),('coverage_probability','校准覆盖概率'),('future_uncertainty_validated','未来不确定性已验证')]:
-        path=[*base,'interval',key]
-        if _detail_allowed(path):interval.append([_present(path,label,'heading'),_displayed_detail(path,method['interval'][key])])
-        else:withheld=True
-    pieces.append(_table([_heading([*base,'interval','label'],'残差启发带'),_heading([*base,'interval','value'],'实际值')],interval))
-    if withheld:pieces.append(_cell(_present([*base,'withheld'],
-        '部分历史、留出或源整体详情未获本轮披露资格，原完整方法依据保留。','limitation')))
-    pieces.append(_cell(_present([*base,'time_roles'],
-        '完整有效历史用于最终预测；回测拟合与留出验证是其不同成员。未来期数按原时间步长，不自动等于日数；覆盖不证明采集截止。','limitation')))
+    members=forecast_method_items(method)
+    brief=[row[:4] for row in members if row[6]]
+    audit=[row[:4] for row in members if not row[6]]
+    policy='完整有效历史用于最终预测；回测拟合与留出验证是其不同成员。未来期数按原时间步长，不自动等于日数；覆盖不证明采集截止。'
+    pieces.append(_method_table(base,brief,policy,withheld_text=''))
+    if any(_detail_allowed([*base,*row[0]]) for row in audit):
+        title=escape(_present([*base,'audit_details'],'原方法与范围审计详情','heading'))
+        pieces.append('<details><summary>'+title+'</summary>\n\n'+_method_table(base,audit,'',withheld_text='')+'\n\n</details>')
+    if any(not _detail_allowed([*base,*row[0]]) for row in members):
+        pieces.append(_cell(_present([*base,'withheld'],
+            '部分历史、留出或源整体详情未获本轮披露资格，原完整方法依据保留。','limitation')))
     return '\n\n'.join(pieces)
 
 
@@ -854,13 +830,12 @@ def reference_context_text(claim, members):
     return '\n\n'.join(pieces)
 
 
-def _method_table(path,members,policy):
+def _method_table(path,members,policy,*,withheld_text='部分方法详情未获本轮披露资格；完整实际配置、数量与原结果保留。'):
     values=[[_present([*path,*member],label,'heading'),_displayed_detail([*path,*member],value)]
         for member,label,value,_ in members if _detail_allowed([*path,*member])]
-    pieces=[_cell(_present([*path,'method'],policy))]
+    pieces=[_cell(_present([*path,'method'],policy))] if policy else []
     if values:pieces.append(_table([_heading([*path,'label'],'方法项'),_heading([*path,'value'],'实际值')],values))
-    if len(values)!=len(members):pieces.append(_cell(_present([*path,'withheld'],
-        '部分方法详情未获本轮披露资格；完整实际配置、数量与原结果保留。','limitation')))
+    if withheld_text and len(values)!=len(members):pieces.append(_cell(_present([*path,'withheld'],withheld_text,'limitation')))
     return '\n\n'.join(pieces)
 
 

@@ -543,20 +543,12 @@ def product_detail_paths(output_scope, claims, effects):
             result[claim['id']]=allowed
         forecast=claim.get('target',{}).get('forecast_method')
         if forecast is not None:
-            base=['target','forecast_method'];date=forecast['date_column'];value=forecast['value_column']
-            allowed=[[*base,key] for key in ('method','status','reason_code','requested_method','periods')]
-            allowed += [[*base,'interval',key] for key in ('method','multiplier','coverage_probability','future_uncertainty_validated')]
-            members=[([*base,key],[field],'metadata',['parameters']) for key,field in [('date_column',date),('value_column',value)]]
-            members.append(([*base,'date_range'],[date],'aggregate',['date_range']))
-            if forecast['backtest_split']:
-                members += [([*base,'backtest_split',key],[date,value],'aggregate',['backtest_split',key])
-                    for key in ('training_points','validation_points','training_range','validation_range')]
-            members += [([*base,'interval',key],[value],'aggregate',['interval',key]) for key in ('residual_count','residual_std')]
-            role_fields={'source_rows':[],'missing_date':[date],'invalid_date':[date],
-                'missing_value':[value],'non_numeric_value':[value],'nonfinite_value':[value]}
-            for key in forecast['observation']:
-                if key=='duplicate_aggregation':allowed.append([*base,'observation',key]);continue
-                members.append(([*base,'observation',key],role_fields.get(key,[date,value]),'aggregate',['observation',key]))
+            from data_agent.tools.forecasting import forecast_method_items
+            base=['target','forecast_method'];date=forecast['date_column'];members=[];allowed=[]
+            for path,_,_,fields,grain,source_path,_ in forecast_method_items(forecast):
+                actual=[*base,*path]
+                if grain is None:allowed.append(actual)
+                else:members.append((actual,fields,grain,source_path))
             if claim['basis_refs'][0]['result_path']==['forecast']:
                 members += [(['value',index,'date'],[date],'aggregate',['forecast',index,'date'])
                     for index in range(len(claim['value']))]

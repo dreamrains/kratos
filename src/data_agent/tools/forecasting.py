@@ -116,6 +116,86 @@ def _forecast_result(frame, arguments, identity):
     return r
 
 
+_FORECAST_OBSERVATION_ITEMS=(
+    ('source_rows','原始源行数',()),('effective_rows','有效历史输入行数',('date','value')),
+    ('excluded_rows','联合排除源行数',('date','value')),('missing_date','时间缺失行数',('date',)),
+    ('invalid_date','无效时间行数',('date',)),('missing_value','数值缺失行数',('value',)),
+    ('non_numeric_value','非数值排除行数',('value',)),('nonfinite_value','非有限数值排除行数',('value',)),
+    ('time_points','同时间求和后时间点数',('date','value')),('collapsed_duplicate_rows','合并的重复时间行数',('date','value')),
+    ('duplicate_timestamp_groups','重复时间组数',('date','value')),('duplicate_aggregation','同时间聚合方法',None),
+    ('equal_intervals','有效序列等间隔',('date','value')),('interval','实际历史时间步长',('date','value')))
+
+
+def forecast_method(result):
+    """The original execution's compact method, not its full timestamp ledger."""
+    from copy import deepcopy
+    return {'method':result['method'],'status':result['status'],'reason_code':result['reason_code'],
+        'requested_method':result['parameters']['requested_method'],'periods':result['periods'],
+        'date_column':result['date_col'],'value_column':result['parameters']['target_col'],
+        'observation':{key:deepcopy(value) for key,value in result['observation'].items() if key!='timestamp_aggregation'},
+        'date_range':deepcopy(result['date_range']),'backtest_split':deepcopy(result['backtest_split']),
+        'interval':deepcopy(result['interval'])}
+
+
+def forecast_method_items(method):
+    """One definition for shape, actual field/time roles and presentation.
+
+    Rows are path, label, value, source fields, grain (None for fixed policy),
+    original result path, and whether they belong in the concise explanation.
+    """
+    from data_agent.agent.publication.contracts import fields,text
+    fields(method,{'method','status','reason_code','requested_method','periods','date_column','value_column',
+        'observation','date_range','backtest_split','interval'})
+    if (method['method'] not in {'ordered_holdout_baselines','naive_last_value','linear_trend'}
+            or method['status'] not in {'supported','limited'} or method['requested_method'] not in {'auto','backtest'}
+            or method['reason_code'] not in {'','insufficient_time_points','missing_time_intervals'}
+            or type(method['periods']) is not int or method['periods']<1):
+        raise ValueError('Forecast method does not belong to the original supported producer')
+    for key in ('date_column','value_column'):text(method[key],limit=2048)
+    observation=method['observation'];fields(observation,{key for key,_,_ in _FORECAST_OBSERVATION_ITEMS})
+    for key,value in observation.items():
+        if key not in {'duplicate_aggregation','equal_intervals','interval'} and (type(value) is not int or value<0):
+            raise ValueError('Invalid original forecast observation count')
+    spans=[method['date_range']];split=method['backtest_split']
+    if split is not None:
+        fields(split,{'training_points','validation_points','training_range','validation_range'})
+        if any(type(split[key]) is not int or split[key]<1 for key in ('training_points','validation_points')):
+            raise ValueError('Invalid original forecast split count')
+        spans += [split[key] for key in ('training_range','validation_range')]
+    for span in spans:
+        if span is not None:
+            fields(span,{'start','end'})
+            for value in span.values():text(value,limit=128)
+    interval=method['interval']
+    fields(interval,{'method','multiplier','residual_count','residual_std','coverage_probability','future_uncertainty_validated'})
+    if (interval['method']!='uncalibrated_residual_heuristic' or interval['multiplier']!=1.96
+            or interval['coverage_probability'] is not None or interval['future_uncertainty_validated'] is not False):
+        raise ValueError('Residual heuristic does not prove calibrated coverage')
+    date=method['date_column'];value=method['value_column'];roles={'date':date,'value':value};rows=[]
+    def add(path,label,actual,columns,grain,result_path,brief=False):
+        rows.append((path,label,actual,columns,grain,result_path,brief))
+    for key,label in (('method','实际预测方法'),('status','实际方法状态'),('reason_code','方法前提状态'),
+            ('requested_method','本次方法选择'),('periods','请求未来期数')):
+        if key=='reason_code' and not method[key]:continue
+        add([key],label,method[key],[],None,None,key!='periods')
+    for key,label,column in (('date_column','实际时间字段',date),('value_column','实际数值字段',value)):
+        add([key],label,method[key],[column],'metadata',['parameters'],True)
+    add(['date_range'],'完整有效历史覆盖',method['date_range'],[date],'aggregate',['date_range'],True)
+    for key,label,columns in _FORECAST_OBSERVATION_ITEMS:
+        add(['observation',key],label,observation[key],[roles[k] for k in columns] if columns is not None else [],
+            'aggregate' if columns is not None else None,['observation',key],key=='time_points')
+    if split:
+        for key,label in (('training_points','回测拟合训练点数'),('training_range','回测拟合训练覆盖'),
+                ('validation_points','留出验证点数'),('validation_range','留出验证覆盖')):
+            add(['backtest_split',key],label,split[key],[date,value],'aggregate',['backtest_split',key])
+    for key,label in (('method','区间方法'),('multiplier','残差乘数'),('residual_count','实际留出残差数'),
+            ('residual_std','留出残差样本标准差'),('coverage_probability','校准覆盖概率'),('future_uncertainty_validated','未来不确定性已验证')):
+        policy=key not in {'residual_count','residual_std'}
+        add(['interval',key],label,interval[key],[] if policy else [value],None if policy else 'aggregate',
+            ['interval',key],policy)
+    return rows
+
+
 def forecast_publication_times(method, path):
     """Exact time members of this result, never an input permission."""
     if path==['parameters']:return []  # method/field configuration has no cell rows
