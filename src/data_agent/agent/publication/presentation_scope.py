@@ -578,30 +578,22 @@ def product_detail_paths(output_scope, claims, effects):
             result[claim['id']]=allowed
         curve=claim.get('target',{}).get('curve_observation')
         if curve is not None:
-            base=['target','curve_observation']
-            config=curve['configuration']
-            # Fixed method/state policies carry no source rows or cell values.
-            # Data-dependent counts, coverage and field identities are separate.
-            allowed=[[*base,key] for key in ('method','status')]
-            allowed += [[*base,'configuration',key] for key in ('mode','zero_values','value_scale','compare_weights')]
-            members=[([*base,'effective_n'],list(dict.fromkeys([*curve['value_fields'],*curve['coordinate_fields']])),'aggregate',['effective_n']),
-                     ([*base,'observed_x_range'],curve['coordinate_fields'],'aggregate',['observed_x_range'])]
+            from data_agent.tools.curve_fitting import curve_method_items,curve_point_method_items
+            base=['target','curve_observation'];allowed=[];members=[]
+            for path,_,_,fields,grain,source_path,_ in curve_method_items(curve):
+                actual=[*base,*path]
+                if grain is None:allowed.append(actual)
+                else:members.append((actual,fields,grain,source_path))
             if curve['label_fields']:members.append((['label'],curve['label_fields'],'aggregate',claim['basis_refs'][0]['result_path']))
             else:allowed.append(['label'])
-            for key in ('x_col','y_col','weight_col','mature_through_col','series_columns'):
-                value=config[key]
-                if value:members.append(([*base,'configuration',key],value if isinstance(value,list) else [value],'metadata',['parameters']))
             point_path=claim['basis_refs'][0]['result_path']
             if point_path==['points'] or 'curve_point' in claim['target']:
-                from data_agent.tools.curve_fitting import curve_output_fields
                 points=(list(enumerate(claim['value'])) if point_path==['points'] else [(point_path[1],claim['target']['curve_point'])])
                 for index,point in points:
                     point_base=['value',index] if point_path==['points'] else ['target','curve_point']
-                    for key in ('x','column','n_observed','n_excluded_zeros','n_excluded_immature','n_excluded_invalid','weight_sum'):
-                        if key not in point or point[key] is None:continue
-                        source_path=['points',index,key]
-                        fields=curve_output_fields({'points':[point]},claim['target']['parameters'],['points',0,key])
-                        members.append(([*point_base,key],fields,'metadata' if key=='column' else 'aggregate',
+                    for path,_,_,fields in curve_point_method_items(point,claim['target']['parameters'],'quantity'):
+                        key=path[0];source_path=['points',index,key]
+                        members.append(([*point_base,*path],fields,'metadata' if key=='column' else 'aggregate',
                             ['parameters'] if key=='column' else source_path))
             for path,fields,grain,source_path in members:
                 if output_scope is not None:

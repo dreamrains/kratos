@@ -716,28 +716,14 @@ def _synthesis_reference_context(claim, member):
 
 
 def _curve_point_context(claim, point, base, kind, *, include_limits=True):
-    method=claim['target']['curve_observation'];config=method['configuration']
-    rows=[];withheld=False;config_base=['target','curve_observation']
-    for key,label in [('method','实际曲线方法'),('status','实际方法状态')]:
-        if _detail_allowed([*config_base,key]):rows.append([_present([*config_base,key],label,'heading'),_displayed_detail([*config_base,key],method[key])])
-        else:withheld=True
-    for key,label in [('mode','实际输入布局'),('zero_values','实际零值口径'),('value_scale','呈现尺度声明')]:
-        path=[*config_base,'configuration',key]
-        if _detail_allowed(path):rows.append([_present(path,label,'heading'),_displayed_detail(path,config[key])])
-        else:withheld=True
-    keys=[('x','该点实际x坐标')]
-    if kind=='quantity':
-        keys += [('column','该点实际序列字段'),('n_observed','该点实际纳入观测数'),('n_excluded_zeros','该点排除零值数'),
-            ('n_excluded_immature','该点未成熟排除数'),('n_excluded_invalid','该点无效值排除数'),('weight_sum','该点实际权重合计')]
-    for key,label in keys:
-        if key not in point or point[key] is None:continue
-        path=[*base,key]
-        if _detail_allowed(path):rows.append([_present(path,label,'heading'),_displayed_detail(path,point[key])])
-        else:withheld=True
-    for key,label in [('weight_col','实际权重字段'),('mature_through_col','实际成熟度字段')]:
-        if not config[key]:continue
-        path=[*config_base,'configuration',key]
-        if _detail_allowed(path):rows.append([_present(path,label,'heading'),_displayed_detail(path,config[key])])
+    method=claim['target']['curve_observation']
+    from data_agent.tools.curve_fitting import curve_method_items,curve_point_method_items
+    config_base=['target','curve_observation']
+    common=[([*config_base,*path],label,value) for path,label,value,_,_,_,point_context in curve_method_items(method) if point_context]
+    actual=[([*base,*path],label,value) for path,label,value,_ in curve_point_method_items(point,claim['target']['parameters'],kind)]
+    members=[*common,*actual];rows=[];withheld=False
+    for path,label,value in members:
+        if _detail_allowed(path):rows.append([_present(path,label,'heading'),_displayed_detail(path,value)])
         else:withheld=True
     pieces=[_cell(_present([*base,'method_heading'],'所引曲线点的方法与范围','heading'))]
     if rows:pieces.append(_table([_heading([*base,'method_label'],'方法项目'),_heading([*base,'method_value'],'实际值')],rows))
@@ -953,21 +939,9 @@ def _scope_caption(claim, context, *, include_time=True):
         if method is None:
             pieces.append(_cell(_present(path,'原正式产品未保存可核曲线方法详情，完整方法依据尚未交付。','limitation')))
         else:
-            config=method['configuration']
-            members=[('method','实际方法',method['method']),('status','实际状态',method['status']),
-                ('effective_n','纳入坐标点数',method['effective_n']),('observed_x_range','实际观测 x 范围',method['observed_x_range'])]
-            members += [(('configuration',key),label,config[key]) for key,label in
-                (('mode','输入布局'),('zero_values','零值处理'),('value_scale','呈现尺度声明'),('compare_weights','比较普通与人数加权'),
-                 ('series_columns','实际序列列'),('x_col','x 字段'),('y_col','观测值字段'),('weight_col','人数权重字段'),('mature_through_col','最大已观测日龄字段'))
-                if key in {'mode','zero_values','value_scale','compare_weights'} or config[key]]
-            rows=[];withheld=False
-            for key,label,value in members:
-                member=[*path,*(key if isinstance(key,tuple) else (key,))]
-                if _detail_allowed(member):rows.append([label,_displayed_detail(member,value)])
-                else:withheld=True
-            if rows:pieces.append(_table([_heading([*path,'label'],'项目'),_heading([*path,'value'],'实际值')],rows))
-            if withheld:pieces.append(_cell(_present([*path,'withheld'],
-                '部分曲线方法详情未获本轮披露资格，原完整方法依据保留。','limitation')))
+            from data_agent.tools.curve_fitting import curve_method_items
+            pieces.append(_method_table(path,[row[:4] for row in curve_method_items(method)],'',
+                withheld_text='部分曲线方法详情未获本轮披露资格，原完整方法依据保留。'))
             pieces.append(_cell(_present([*path,'coordinate_role'],'x 坐标覆盖不证明日历日期或采集截止。','limitation')))
         return '\n\n'.join(pieces)
     if claim.get('target', {}).get('tool')=='describe_dataset':

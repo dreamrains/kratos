@@ -2993,7 +2993,23 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,m
     from data_agent.agent.publication.contracts import ContractError
     original_host=loop._publication_runtime.snapshot.as_dict();mechanical=deepcopy(original_host);mechanical.pop('schema')
     assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
+    method=leaf['target']['curve_observation']
+    assert method['effective_n']==7 and method['observed_x_range']==[1.,7.]
+    assert method['configuration']['weight_col']==weight and method['configuration']['mature_through_col']==maturity
+    assert method['configuration']['series_columns']==[] and method['configuration']['mode']=='long_columns'
+    assert method['configuration']['x_col']=='day' and method['configuration']['y_col']=='retention'
+    assert method['label_fields']==['day'] and leaf['target']['curve_point']['n_observed']==2
     if field_scope=='y_only' and selection=='product':
+        for fault in ('missing_method','wrong_owner','bool_config','point_count','x_range','extra_method','range_note'):
+            broken=deepcopy(mechanical);target=next(row['target'] for row in broken['claims'] if row['id']==leaf['id'])
+            if fault=='missing_method':target.pop('curve_observation')
+            elif fault=='wrong_owner':target['tool']='describe_dataset'
+            elif fault=='bool_config':target['curve_observation']['configuration']['compare_weights']=1
+            elif fault=='point_count':target['curve_observation']['effective_n']=True
+            elif fault=='x_range':target['curve_observation']['observed_x_range']=[7.,1.]
+            elif fault=='extra_method':target['curve_observation']['private_note']='Alice'
+            else:target['curve_observation']['range_limitation_index']=999
+            with pytest.raises(ContractError):freeze_host_snapshot(**broken)
         for fault in ('missing','value','count','path','extra','target'):
             broken=deepcopy(mechanical);row=next(row for row in broken['claims'] if row['id']==leaf['id'])
             if fault=='missing':row['target'].pop('curve_point')

@@ -51,6 +51,69 @@ def _curve_series_columns(series_columns):
     return [item.strip() for item in series_columns.split(',') if item.strip()]
 
 
+def curve_method(result, arguments):
+    """The verified producer's same method metadata for every actual member."""
+    from copy import deepcopy
+    wide=bool(arguments.get('series_columns'))
+    values=list(dict.fromkeys(point['column'] for point in result['points'])) if wide else [arguments['y_col']]
+    return {'method':result['method'],'status':result['status'],'effective_n':len(result['points']),
+        'observed_x_range':deepcopy(result['observed_x_range']),
+        'configuration':dict(result['parameters'],value_scale=arguments.get('value_scale','unknown'),
+            compare_weights=arguments.get('compare_weights',False),weight_col=arguments.get('weight_col',''),
+            mature_through_col=arguments.get('mature_through_col',''),
+            series_columns=_curve_series_columns(arguments.get('series_columns','')),
+            x_col=arguments.get('x_col',''),y_col=arguments.get('y_col','')),
+        'value_fields':values,'coordinate_fields':list(values) if wide else [arguments['x_col']],
+        'label_fields':[],'range_limitation_index':2 if result['observed_x_range'] is not None else None}
+
+
+def curve_method_items(method):
+    """Path/label/value/fields/grain/result path/point context of original methods."""
+    import math
+    from data_agent.agent.publication.contracts import fields,refs
+    fields(method,{'method','status','effective_n','observed_x_range','configuration','value_fields',
+        'coordinate_fields','label_fields','range_limitation_index'})
+    config=method['configuration']
+    fields(config,{'mode','zero_values','value_scale','compare_weights','weight_col','mature_through_col',
+        'series_columns','x_col','y_col'})
+    if (method['method']!='curve_family_comparison' or method['status'] not in {'supported','limited'}
+            or type(method['effective_n']) is not int or method['effective_n']<0
+            or config['mode'] not in {'wide_series','long_columns'} or config['zero_values'] not in {'keep','exclude'}
+            or config['value_scale'] not in {'unknown','fraction','percentage_points'} or type(config['compare_weights']) is not bool):
+        raise ValueError('Invalid original curve method or configuration')
+    for key in ('value_fields','coordinate_fields','label_fields'):refs(method[key],limit=2048)
+    refs(config['series_columns'],limit=2048)
+    for key in ('weight_col','mature_through_col','x_col','y_col'):
+        if not isinstance(config[key],str):raise ValueError('Invalid curve field identity')
+    observed=method['observed_x_range']
+    if observed is not None and (not isinstance(observed,list) or len(observed)!=2
+            or any(type(v) not in {int,float} or not math.isfinite(v) for v in observed) or observed[0]>observed[1]):
+        raise ValueError('Invalid actual x coordinate coverage')
+    rows=[(['method'],'实际方法',method['method'],[],None,None,True),
+        (['status'],'实际状态',method['status'],[],None,None,True),
+        (['effective_n'],'纳入坐标点数',method['effective_n'],list(dict.fromkeys([*method['value_fields'],*method['coordinate_fields']])),
+            'aggregate',['effective_n'],False),
+        (['observed_x_range'],'实际观测 x 范围',observed,method['coordinate_fields'],'aggregate',['observed_x_range'],False)]
+    for key,label,point in (('mode','输入布局',True),('zero_values','零值处理',True),('value_scale','呈现尺度声明',True),
+            ('compare_weights','比较普通与人数加权',False),('series_columns','实际序列列',False),('x_col','x 字段',False),
+            ('y_col','观测值字段',False),('weight_col','人数权重字段',True),('mature_through_col','最大已观测日龄字段',True)):
+        policy=key in {'mode','zero_values','value_scale','compare_weights'};value=config[key]
+        if policy or value:
+            rows.append((['configuration',key],label,value,[] if policy else value if isinstance(value,list) else [value],
+                None if policy else 'metadata',None if policy else ['parameters'],point))
+    return rows
+
+
+def curve_point_method_items(point, arguments, kind):
+    """Only actual x for a coordinate; y diagnostics keep their real source roles."""
+    keys=[('x','该点实际x坐标')]
+    if kind=='quantity':
+        keys += [('column','该点实际序列字段'),('n_observed','该点实际纳入观测数'),('n_excluded_zeros','该点排除零值数'),
+            ('n_excluded_immature','该点未成熟排除数'),('n_excluded_invalid','该点无效值排除数'),('weight_sum','该点实际权重合计')]
+    return [([key],label,point[key],curve_output_fields({'points':[point]},arguments,['points',0,key]))
+        for key,label in keys if key in point and point[key] is not None]
+
+
 def curve_input_fields(context, arguments):
     uses = {}
     def add(column, role):

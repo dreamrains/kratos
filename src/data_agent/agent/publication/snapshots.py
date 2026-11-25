@@ -495,7 +495,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         'segmentation_analysis':'segmentation_method','cohort_analysis':'cohort_method',
         'analyze_time_series':'time_series_method','attribution_analysis':'attribution_method',
         'funnel_analysis':'funnel_method','ab_test':'ab_method','forecast':'forecast_method','contribute_decomposition':'contribution_method',
-        'synthesize_time_series':'synthesis_method'}
+        'synthesize_time_series':'synthesis_method','curve_fitting':'curve_observation'}
     proofs = {}
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
@@ -536,8 +536,10 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             from data_agent.tools.forecasting import forecast_method_items as method_items
                         elif tool=='contribute_decomposition':
                             from data_agent.tools.eda import contribution_method_items as method_items
-                        else:
+                        elif tool=='synthesize_time_series':
                             from data_agent.tools.multifile import synthesis_method_items as method_items
+                        else:
+                            from data_agent.tools.curve_fitting import curve_method_items as method_items
                         method_items(target[method_key])
                 except ContractError:raise
                 except (ValueError,TypeError,KeyError) as exc:
@@ -590,26 +592,6 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             target=claim['target']
             if 'curve_observation' in target:
                 curve=target['curve_observation']
-                fields(curve,{'method','status','effective_n','observed_x_range','configuration','value_fields','coordinate_fields','label_fields','range_limitation_index'})
-                config=curve['configuration']
-                fields(config,{'mode','zero_values','value_scale','compare_weights','weight_col','mature_through_col','series_columns','x_col','y_col'})
-                if (target['tool']!='curve_fitting' or curve['method']!='curve_family_comparison'
-                        or curve['status'] not in {'supported','limited'}
-                        or type(curve['effective_n']) is not int or curve['effective_n']<0
-                        or config['mode'] not in {'wide_series','long_columns'} or config['zero_values'] not in {'keep','exclude'}
-                        or config['value_scale'] not in {'unknown','fraction','percentage_points'}
-                        or type(config['compare_weights']) is not bool):
-                    raise ContractError('curve_observation','曲线实际方法与观测配置无效。')
-                for key in ('value_fields','coordinate_fields','label_fields'):refs(curve[key],limit=2048)
-                refs(config['series_columns'],limit=2048)
-                for key in ('weight_col','mature_through_col','x_col','y_col'):
-                    if not isinstance(config[key],str):raise ContractError('curve_observation','曲线字段身份无效。')
-                observed=curve['observed_x_range']
-                if observed is not None:
-                    import math
-                    if (not isinstance(observed,list) or len(observed)!=2
-                            or any(type(v) not in {int,float} or not math.isfinite(v) for v in observed) or observed[0]>observed[1]):
-                        raise ContractError('curve_observation','曲线坐标覆盖无效。')
                 position=curve['range_limitation_index']
                 if (position is not None and (type(position) is not int or not 0<=position<len(claim['limitations']))):
                     raise ContractError('curve_observation','坐标限制必须绑定原文字位置。')
