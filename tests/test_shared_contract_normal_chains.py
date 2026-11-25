@@ -1023,7 +1023,7 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
     assert len(confirmation_runtime.confirmation_service(loop)._store(sid).read_only().records)==1
     _write(tmp_path,'source-window-replacement',initial=old_answer,source20=source20_answer,current=answer,
         source_events=changed,window_suspended=suspended,window_events=changed_window,
-        before_owner=before_owner,owner=owner,calls=[_calls(first,first_review,pre=0),_calls(main,reviewer),
+        before_owner=before_owner,owner=owner,calls=[_calls(first,first_review,pre=1),_calls(main,reviewer),
             _calls(window_main,window_review),_calls(rewrite,rewrite_review)],originals=originals,
         window_originals=window_originals,child_identity=child_info['data_identity'],rewritten=rewritten,
         rewritten_events=rewritten_events,cold=_cold_refresh_export(cfg,sid,rewritten_saved,rewritten),
@@ -1123,7 +1123,7 @@ def test_normal_rewind_resend_preserves_scope_and_same_answer_chain(engine, tmp_
             for index in range(12):
                 loop.messages.extend([{'role':'user','content':'独立归档备注 '+str(index),
                     'request_id':'rewind_archive_tail_'+str(index)},
-                    {'role':'assistant','content':'原问、来源、权限和已存答复均未改变。'}])
+                    {'role':'assistant','content':('原问、来源、权限和已存答复均未改变。\n\n'*64)}])
             loop._auto_save()
             snapshot = load_canonical_history(sid)
             shorter = compact_history(sid,loop.client,loop.messages,loop._compact_state,token_threshold=0)

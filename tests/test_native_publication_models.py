@@ -711,6 +711,10 @@ def test_model_scenario_native_binds_actual_current_model_and_mean_predictions(e
     host=component_snapshot(loop).as_dict()
     selected=[c for c in host['claims'] if c['id'] in declared_product_ids(host)]
     assert len(selected)==3 and all(c['basis_refs'][0]['tool_name']=='what_if_simulation' for c in selected)
+    from pathlib import Path
+    from data_agent.config import get_config
+    (get_config().sessions_resolved/loop.session_id/'model-scenario-original-observation.json').write_text(
+        json.dumps({'result':result,'selected':selected,'host':host},ensure_ascii=False,indent=2),encoding='utf-8')
     assert {c['value'] for c in selected} == {result['baseline'],result['projected'],result['impact']}
     assert all(req['gap'] is None for req in host['requirements'])
 

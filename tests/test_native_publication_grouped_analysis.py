@@ -509,6 +509,7 @@ def test_segmentation_storage_validation_without_raw_grant_does_not_expose_frame
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":[1.,2.,10.,11.]}))
     rid,r=execute(loop,"segmentation_analysis",{"name":"orders","features":"x","n_clusters":2})
+    loop.prepare_for_bound_upload()
     boundary=WorkspaceScopeSnapshot(phase="idle",session_id=loop.session_id,allowed_datasets=frozenset())
     with loop.context.bind_workspace_scope(boundary):
         assert loop.context.workspace.get("orders") is None
@@ -644,7 +645,8 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
     if fault=="parent":receipt["operation_binding"]["source_data_identities"]["orders"]["version_id"]="foreign"
     elif fault=="missing_predispatch":receipt.pop("operation_binding",None)
     elif fault=="changed_object":
-        loop.prepare_for_bound_upload();persist_original_data(loop, "ranked",pd.DataFrame({"amount":[-1.]}))
+        from tests.support.source_units import external_source_write
+        loop.prepare_for_bound_upload();external_source_write(loop, "ranked",pd.DataFrame({"amount":[-1.]}))
     after_receipt=deepcopy(receipt);after_child=loop.context.workspace._publication_data_identity("ranked")
     from data_agent.agent import operation_effects
     original_loader=operation_effects.load_receipt_result;load_attempts=[]
@@ -668,7 +670,7 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
             assert not load_attempts[0]["returned"] and isinstance(rejected.value,ContractError) and rejected.value.code=="result_session"
         elif fault=="missing_predispatch":
             assert before_receipt.get("operation_binding") and "operation_binding" not in after_receipt
-            assert load_attempts[0]["returned"] and isinstance(rejected.value,ContractError) and rejected.value.code=="operation_predispatch"
+            assert not load_attempts[0]["returned"] and isinstance(rejected.value,ContractError) and rejected.value.code=="execution_parameter_binding"
         elif fault=="changed_object":
             assert before_child!=after_child and after_child["version_id"]!=before_child["version_id"]
             assert not load_attempts[0]["returned"] and getattr(rejected.value,"code",None) is None and "earlier data version" in str(rejected.value)
@@ -677,8 +679,8 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
             assert after_receipt["operation_binding"]["source_data_identities"]["orders"]["version_id"]=="foreign"
             if load_attempts[0]["returned"]:assert isinstance(rejected.value,ContractError) and rejected.value.code=="operation_parent"
             else:
-                assert parent_aliases_receipt_source and after_receipt["data_identities"]["orders"]["version_id"]=="foreign"
-                assert getattr(rejected.value,"code",None) is None and "earlier data version" in str(rejected.value)
+                assert after_receipt["data_identities"]["orders"]["version_id"]==("foreign" if parent_aliases_receipt_source else source_identity["version_id"])
+                assert isinstance(rejected.value,ContractError) and rejected.value.code=="execution_parameter_binding"
     else:
         effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
         assert effect["object"]["identity"]==loop.context.workspace._publication_data_identity("ranked")

@@ -1073,7 +1073,7 @@ def _create_workspace_registry(
                 parameters=_curve_parameters(mode,arguments)
                 observed=[min(p['x'] for p in points),max(p['x'] for p in points)] if points else None
                 return dict(points=points,parameters=parameters,observed_x_range=observed,
-                    limitations=_curve_limitations(parameters,observed),
+                    limitations=_curve_limitations(parameters,observed,scenario_points=arguments.get('scenario_points') if len(points)>=5 else None),
                     sensitivity=_weight_sensitivity(points) if arguments.get('compare_weights') else None)
             except (ValueError,TypeError,OverflowError):return None
         if operation == "publication_contribution_result":

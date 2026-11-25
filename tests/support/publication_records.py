@@ -17,6 +17,8 @@ def _current_record_author(actions, choose, *, permissions=None, available=True)
     reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=available,
         authorization_permissions=('tool_search', 'load_data', *author.coalesce_tools)
         if permissions is None else permissions)
+    reviewer.authorization_sql_connections=tuple(dict.fromkeys(
+        args['connection_string'] for name,args in actions if name=='load_sql'))
     sdk = []
     app, manager = _app(fixed_client(author, sdk), fixed_client(reviewer, sdk))
     return author, reviewer, app, manager, sdk

@@ -30,7 +30,7 @@ def test_unprovided_large_batch_survives_then_closed_request_is_recoverable(tmp_
                 'content': text[offset:offset + 2000]}
         results[rid] = page
         receipts.append({'id': rid, 'tool_call_id': call, 'tool_name': 'read_file',
-                         'request_requirement_id': 'root', 'arguments': {'expected_sha256': sha}})
+                         'request_requirement_id': 'root', 'method_parameters': {'expected_sha256': sha}})
         messages.append({'role': 'tool', 'tool_call_id': call, 'name': 'read_file', 'content': json.dumps(page, ensure_ascii=False)})
     # Only the delivery calculus is isolated here. Real receipt/path/source
     # qualification is exercised through the normal four-turn integration.
@@ -77,7 +77,7 @@ def test_view_coverage_does_not_grant_partial_or_mixed_source(fault, monkeypatch
     if fault == 'mixed_digest': pages[1]['view_sha256'] = 'sha256:' + 'c' * 64
     results = {str(i): p for i, p in enumerate(pages)}
     receipts = [{'id': str(i), 'tool_call_id': str(i), 'tool_name': 'read_file',
-                 'request_requirement_id': 'root', 'arguments': {'expected_sha256': 'a' * 64}} for i in range(2)]
+                 'request_requirement_id': 'root', 'method_parameters': {'expected_sha256': 'a' * 64}} for i in range(2)]
     messages = [{'role': 'tool', 'tool_call_id': str(i), 'content': json.dumps(p)} for i, p in enumerate(pages)]
     if fault == 'wrong_page': messages[1]['content'] = '{}'
     state = SimpleNamespace(answer_requirements=[{'id': 'root', 'source_message_ref': 'request'}], tool_receipts=receipts)
@@ -144,7 +144,12 @@ def test_normal_entry_source_mismatch_never_reads_or_rebinds_old_answer(engine, 
 def test_source_view_uses_saved_quantity_identity_and_never_internal_read_claims(engine):
     from data_agent.agent.publication.answer_source import build_view
     loop, cfg = engine
-    _, _, _, old, _ = completed_original(loop, cfg)
+    from tests.test_native_business_contracts import seed,run
+    from data_agent.agent.publication.accepted_answers import read_answer
+    seed(loop)
+    run(loop,'报告 orders 的 amount 均值和中位数，并保留原来源。',
+        [('describe_dataset',{'name':'orders','record_count':False,'sum_columns':None})])
+    old=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     view, catalog = build_view(old, 'turn')
     assert view['body'] == old['body'] and view['content_sha256'] == old['content_sha256']
     mean, = [c for c in view['claims'] if c['target'].get('statistic') == 'mean']
@@ -198,6 +203,7 @@ def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compacti
             return super().chat(messages,system=system,**kwargs)
     model=PagedAuthor('',None,'read_file',actions[-1][1],[_file_spec(tool,**args) for tool,args in actions],
         actions[:-1],authorization_permissions=('read_file','tool_search'))
+    model.authorization_files=[{'path':str(path),'sha256':'sha256:'+sha}]
     model.batch_page_counts=[];sdk=[]
     loop.client=fixed_client(model,sdk);loop.auxiliary_llm_client=fixed_client(model,sdk)
     result=observed_turn(loop,'读取large.txt全部原文，保留完整原文及来源。')
@@ -237,9 +243,8 @@ def test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope(en
     from data_agent.agent.publication.contracts import public_claim_target
     from data_agent.agent.publication.answer_source import build_view
     public,_=build_view(old,'turn');selected={c['id'] for c in public['claims']}
-    assert material['claims']==[{key:public_claim_target(c[key]) if key=='target' else c[key]
-        for key in ('id','label','target','unit','scope','limitations')}
-        for c in old['source_snapshot']['claims'] if c['id'] in selected]
+    assert material['claims']==[{key:c[key] for key in ('id','label','target','unit','scope','limitations')}
+        for c in public['claims'] if c['id'] in selected]
     style=[r['answer_style'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')]
     assert any(s['scope']==read_scope and s['audience']=='plain' for s in style)
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw

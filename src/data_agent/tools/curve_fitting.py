@@ -36,7 +36,7 @@ def _curve_parameters(mode, arguments):
     return parameters
 
 
-def _curve_limitations(parameters, observed_x_range):
+def _curve_limitations(parameters, observed_x_range, *, scenario_points=None):
     """Fixed producer statements; x coverage is a coordinate, never a date."""
     limits=['拟合只描述当前观测范围，不支持外推或因果解释。',
         '零值处理是计算口径；排除零值不证明其为未观测。无法据此确定个体行为、优化ROI或选择偏差大小。']
@@ -44,6 +44,8 @@ def _curve_limitations(parameters, observed_x_range):
         limits.append(f'实际观测 x 范围：{observed_x_range[0]:g} 至 {observed_x_range[1]:g}；拟合参数和误差仅针对这些已纳入点。')
     limits.append('聚合口径：'+('按显式人数列加权。' if parameters.get('weight_col') else '普通均值；未提供人数权重，不能解释为总体人数加权留存。'))
     limits.append('成熟范围：'+('按显式最大已观测日龄逐点筛选。' if parameters.get('mature_through_col') else '未提供最大已观测日龄列，成熟度未知；不从零值推断未到期。'))
+    if scenario_points:
+        limits.append('未验证参数情景只比较原拟合公式在指定 x 的数值；未来真实值未知，没有留出、回测或外部验证，不裁剪负值，不证明预测可用。')
     return limits
 
 
@@ -400,7 +402,7 @@ def curve_fitting(name: str, series_columns: str = "", x_col: str = "", y_col: s
         mature_through_col=mature_through_col,value_scale=value_scale,compare_weights=compare_weights))
     observed_range=[min(p['x'] for p in points),max(p['x'] for p in points)] if points else None
     receipt = method_receipt(name, method="curve_family_comparison", status="limited", effective_n=len(points),
-        parameters=parameters, limitations=_curve_limitations(parameters,observed_range), claim_ceiling="descriptive")
+        parameters=parameters, limitations=_curve_limitations(parameters,observed_range,scenario_points=scenario_points if len(points)>=5 else None), claim_ceiling="descriptive")
     receipt["zero_value_semantics"] = "unknown"
     if compare_weights:
         receipt["sensitivity"] = _weight_sensitivity(points)
@@ -436,7 +438,6 @@ def curve_fitting(name: str, series_columns: str = "", x_col: str = "", y_col: s
                     row.update(value=None,status="unavailable",reason="原参数在所请求点无法产生有限值")
                 scenarios.append(row)
         receipt["scenarios"]=scenarios
-        receipt["limitations"].append("未验证参数情景只比较原拟合公式在指定 x 的数值；未来真实值未知，没有留出、回测或外部验证，不裁剪负值，不证明预测可用。")
     receipt['chart_data'],receipt['chart_columns']=curve_chart_data(receipt)
     summary = f"最佳描述曲线: {receipt['best_family'] or '无'}；有效点 {len(points)}。"
     return ToolResult(summary=summary, data=receipt)

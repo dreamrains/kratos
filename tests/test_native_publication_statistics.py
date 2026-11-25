@@ -615,7 +615,7 @@ def test_factor_exact_dispatch_and_business_parameters(engine,tmp_path,fault):
     assert claim["target"]["business_product"]["metrics"]==["amount"] and claim["target"]["business_product"]["parameters"]==params
     assert claim["basis_refs"][0]["data_identities"]["orders"]==source_identity
     assert set(result["limitations"]).issubset(claim["limitations"])
-    loop.auxiliary_llm_client=_NativeProductModel("explicit factor formal mechanism review",None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel("explicit factor formal mechanism review",None,None,{},[],review_proposals=plan['deliveries'])
     from tests.support.publication_runtime import declare_review_original
     declare_review_original(loop,original=plan['original_text'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
@@ -725,7 +725,7 @@ def test_diagnostic_dispatch_preserves_actual_parameters_and_output(engine,tmp_p
     assert claim["basis_refs"][0]["receipt_id"]==rid and claim["basis_refs"][0]["result_path"]==["column_diagnostics"]
     assert claim["basis_refs"][0]["data_identities"]["orders"]==source_identity
     assert set(result["limitations"]).issubset(claim["limitations"])
-    loop.auxiliary_llm_client=_NativeProductModel('explicit diagnostic fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit diagnostic fact mechanism review',None,None,{},[],review_proposals=plan['deliveries'])
     from tests.support.publication_runtime import declare_review_original
     declare_review_original(loop,original=plan['original_text'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None

@@ -19,6 +19,7 @@ from tests.support.publication_runtime import (
     read_sse_events,
     request,
 )
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -45,7 +46,7 @@ def test_current_model_view_preserves_exact_shared_scope_and_parameters(engine):
 
 
 @pytest.mark.parametrize("fmt,replace,fault", [(f, r, "") for f in ["csv", "tsv", "excel", "json", "jsonl"] for r in [False, True]] + [("csv", True, f) for f in ["clean", "derive", "persist", "meta", "trust", "state"]])
-def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_delivery(engine, monkeypatch, fmt, replace, fault):
+def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_delivery(detached_engine, monkeypatch, fmt, replace, fault):
     import io
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
@@ -53,7 +54,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response, ToolCall
-    _, cfg = engine
+    _, cfg = detached_engine
     suffix = {"excel": "xlsx"}.get(fmt, fmt)
     def payload(frame):
         if fmt == "excel":
@@ -84,6 +85,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
             if not is_publication_review(system) and response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 response.tool_calls[0].arguments['products']=[slot for slot,p in view['product_slots'].items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('statistic')=='rows']
+                response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             return response
     model=FileModel(content,'experiment','describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]},[],
         [('quick_profile',{'name':'experiment'}),('start_analysis',{'datasets':['experiment']})])
@@ -193,9 +195,13 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
         initial_source = cfg.workspace_resolved / "inbox" / ("original_" + name + ".csv")
         initial_source.parent.mkdir(parents=True, exist_ok=True)
         initial_source.write_bytes(frame.to_csv(index=False).encode("utf-8"))
-        loaded = json.loads((reload_data if name == "orders" else load_data)(str(initial_source), name))
+        from tests.support.publication_inputs import input_original_result
+        input_result=input_original_result(loop,"reload_data" if name=="orders" else "load_data",{"source":str(initial_source),"name":name})
+        assert not input_result.is_error,input_result.summary
+        loaded=input_result.data
         assert loaded["status"] == "loaded" and loaded["dataset"] == name
         assert ws.get(name).shape == frame.shape and ws.get(name)["amount"].tolist() == frame["amount"].tolist()
+    ws=loop.context.workspace;state=loop.context.analysis_state
     stable = deepcopy(ws._publication_data_identity("stable"))
     original_orders = deepcopy(ws._publication_data_identity("orders"))
     specs = [{"kind": "measurement", "scope": {"datasets": [n], "quantity": "rows"}} for n in ["orders", "stable"]]
@@ -278,7 +284,7 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
 
 
 @pytest.mark.parametrize("case", ["select", "with", "empty", "collision"])
-def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(engine, tmp_path, case):
+def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(detached_engine, tmp_path, case):
     import sqlalchemy
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -286,7 +292,7 @@ def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(engine, tm
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response, ToolCall
     from data_agent.agent.context import use_agent_context
-    _, cfg = engine
+    _, cfg = detached_engine
     database = tmp_path / "app.sqlite"
     connection = "sqlite:///" + str(database)
     db = sqlalchemy.create_engine(connection)
@@ -299,7 +305,8 @@ def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(engine, tm
     content = "从指定数据库载入查询结果，命名为experiment，报告本次查询实际记录数。"
     specs = [{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}]
     model=_NativeProductModel(content,"experiment","describe_dataset",{"name":"experiment"},specs,
-        preparatory_calls=[("load_sql",{"name":"experiment","connection_string":connection,"query":query})])
+        preparatory_calls=[("load_sql",{"name":"experiment","connection_string":connection,"query":query})],
+        product_filters=[{"kind":"claim","tool":"describe_dataset","dataset":"experiment","statistic":"rows"}])
     model.authorization_sql_connections=(connection,)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
@@ -453,14 +460,14 @@ def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine
 
 
 @pytest.mark.parametrize("case", ["persist", "meta", "state"])
-def test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart(engine, tmp_path, monkeypatch, case):
+def test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart(detached_engine, tmp_path, monkeypatch, case):
     import sqlite3
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response, ToolCall
-    _, cfg = engine
+    _, cfg = detached_engine
     database = tmp_path / "refusal.sqlite"
     with sqlite3.connect(database) as conn:
         conn.execute("CREATE TABLE incoming(amount INTEGER)")

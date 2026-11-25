@@ -80,14 +80,16 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     from data_agent.tools.data_io import _record_trust_workflow
     loop,_=engine
     persist_original_data(loop,"orders",pd.DataFrame({"users":[22400],"rate":[rate]}))
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=read_original_frame(loop,'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+    from tests.test_native_business_contracts import seed
+    seed(loop)
     code="df=get_dataset('orders'); result={'users':int(df['users'].iloc[0]),'rate':float(df['rate'].iloc[0]),'product':float(df['users'].iloc[0]*df['rate'].iloc[0])}"
     args={"code":code+"\nresult={'calculation':result}","inputs":["orders"],"outputs":[{"key":"calculation","kind":"table"}]}
     native_operation_request(loop,'Compute product of current operands',['start_analysis','run_python'],
         proposed=[ToolCall('numeric-start','start_analysis',{'datasets':['orders']}),ToolCall('numeric-product','run_python',args)])
     started,selection=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
     assert started and selection['status']=='started'
+    from tests.support.publication_runtime import declare_review_original
+    declare_review_original(loop,original='Compute product of current operands')
     rid,result=native_tool_receipt(loop,'automatic','run_python',args)
     assert rid and result['result_data_status']=='available'
     from data_agent.agent.publication.native import resolve_native_products
@@ -523,8 +525,6 @@ def test_actual_calculation_does_not_close_the_original_open_explanation(engine)
     declare_goal_deliveries(loop,[(loop.context.turn_requirement_ids[0],explanation['kind'],explanation['scope'])])
     reviewer=_NativeProductModel('',None,None,None,[explanation],review_original=original,expected_result_available=False)
     loop.auxiliary_llm_client=reviewer
-    rid,started=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['orders']})
-    assert rid and started['status']=='started'
     _,count=execute(loop,'describe_dataset',{'name':'orders'})
     assert count['shape']['rows']==12
     _,statistics=execute(loop,'distribution_analysis',{'name':'orders','columns':'amount'})

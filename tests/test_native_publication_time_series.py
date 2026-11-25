@@ -43,6 +43,7 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     requirement = mechanical['requirements'][0]
     requirement.update(request_root=False, claim_ids=scalar_ids, open_purposes=[], gap=None)
     requirement.pop('obligation_origins', None)
+    requirement.pop('product_claim_ids', None)
     host=freeze_host_snapshot(**mechanical)
     points=[c for c in host.as_dict()['claims'] if len(c['basis_refs'][0]['result_path'])==3 and c['basis_refs'][0]['result_path'][0]=='points']
     assert len(points)==365 and [c['value'] for c in points]==[p['y'] for p in result['points']]
@@ -106,11 +107,12 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
                 self.terminal_view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
             return response
     model=OriginalYear(original,name,'curve_fitting',deepcopy(args),specs,
+        preparatory_calls=[('start_analysis',{'datasets':[name]})],
         product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':name,'product_kind':'series'}],
         terminal_content=[{'purpose':'interpretation','text':'完整保留当前观测；拟合仅描述这些观测，样本外预测尚未验证。'}])
     loop.client=loop.auxiliary_llm_client=model
     response=observed_turn(loop,original)
-    assert [n for n in model.calls if n!='tool_search']==['curve_fitting']
+    assert [n for n in model.calls if n!='tool_search']==['start_analysis','curve_fitting']
     assert len(model.authorization_requests)==len(model.audit_requests)==1
     saved=load_session(loop.session_id)
     message=next(m for m in reversed(saved['messages']) if m.get('answer_ref'))

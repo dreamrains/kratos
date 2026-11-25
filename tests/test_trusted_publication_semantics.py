@@ -16,6 +16,7 @@ import pytest
 from tests.support.publication_inputs import persist_original_data, input_original_result
 from tests.support.source_units import external_source_write
 
+from data_agent.agent.request_requirements import business_delivery_proposals
 from data_agent.agent.analysis_state import AnalysisSessionState
 from data_agent.session.history import CanonicalHistorySnapshot, _history_sha256
 
@@ -143,7 +144,7 @@ def test_weak_predicate_and_saved_status_cannot_verify_the_complete_hypothesis(e
     rid,result=execute(loop,"analyze_time_series",{"name":"orders","date_col":"day","value_col":"amount"})
     receipt=loop.context.analysis_state.tool_receipts[-1]
     state=loop.context.analysis_state
-    owner=next(r for r in state.answer_requirements if r.get('necessary_deliveries'))
+    owner=next(r for r in state.answer_requirements if business_delivery_proposals(r))
     owner['business_requirement_id']=owner['id']
     owner['source_data_identities']={'orders':receipt['data_identities']['orders']}
     business_id=owner['id']
@@ -205,8 +206,9 @@ def test_targets_complete_original_question_without_minting_facts(engine):
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
     request(loop,"请计算订单金额均值并解释方法",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}})
+    state=loop.context.analysis_state
     req=state.answer_requirements[0];req["purposes"]=["interpretation"]
-    before=deepcopy(req);did=req["necessary_deliveries"][0]["id"]
+    before=deepcopy(req);did=business_delivery_proposals(req)[0]["id"]
     assert project_deliveries(state.answer_requirements,[],state=state)[1][did]['gap']['status']=='not_computed'
     execute(loop,"describe_dataset",{"name":"orders"})
     claims,_,_,_,_=collect_products(state,loop.session_id)
@@ -240,9 +242,10 @@ def test_explicit_adoption_never_grants_new_source_or_retrospective_execution_pr
     if fault=="quantity":scope["quantity"]="mean"
     if fault=="window":scope["parameters"]={"period_a":"2026-09-01~2026-09-02"}
     request(loop,"必须采用当前范围原合计",{"kind":"measurement","scope":scope})
+    state=loop.context.analysis_state
     claims=collect_products(state,loop.session_id)[0]
     claim=next(c for c in claims if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="sum")
-    req=state.answer_requirements[-1];did=req["necessary_deliveries"][0]["id"]
+    req=state.answer_requirements[-1];did=business_delivery_proposals(req)[0]["id"]
     if fault=="dispatch_original":
         # The retired synthetic Python scope flag has no current consumer.
         # Actual Python output/scope witnesses live in native_business_contracts
@@ -263,7 +266,7 @@ def test_explicit_adoption_never_grants_new_source_or_retrospective_execution_pr
         assert claim['id'] not in {c['id'] for c in current}
     else:
         row=next(r for r in catalogue(current) if r['id']==claim['id'])
-        assert not matches(req['necessary_deliveries'][0],row,req['source_data_identities'],explicit=True)
+        assert not matches(business_delivery_proposals(req)[0],row,req['source_data_identities'],explicit=True)
     assert state.answer_requirements==before
 
 
@@ -278,13 +281,14 @@ def test_target_completion_cannot_retarget_an_existing_metric(engine):
     from data_agent.session.history import load_canonical_history
     loop,_=engine;state=loop.context.analysis_state
     request(loop,"计算订单金额均值",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"mean"}})
+    state=loop.context.analysis_state
     execute(loop,"describe_dataset",{"name":"orders"})
     claims,_,_,_,_=collect_products(state,loop.session_id)
     other=next(c for c in claims if c["target"].get("metric")=="amount" and c["target"].get("statistic")=="sum")
     before=deepcopy(state.answer_requirements);revision=state.requirement_revision
     from data_agent.agent.publication.deliveries import catalogue,matches
     row=next(r for r in catalogue(claims) if r['id']==other['id'])
-    assert not matches(before[0]['necessary_deliveries'][0],row,before[0]['source_data_identities'],explicit=True)
+    assert not matches(business_delivery_proposals(before[0])[0],row,before[0]['source_data_identities'],explicit=True)
     assert state.answer_requirements==before and state.requirement_revision==revision
 
 
@@ -325,11 +329,12 @@ def test_independent_goals_keep_individual_coverage_without_text_conflict(engine
     loop,_=engine;state=loop.context.analysis_state
     for content,q in [("报告金额均值","mean"),("解释金额均值用于评估哪个范围","mean"),("报告最大值","max")]:
         request(loop,content,{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":q}})
+        state=loop.context.analysis_state
     state.answer_requirements[1]["purposes"]=["interpretation"]
     execute(loop,"describe_dataset",{"name":"orders"})
     claims,_,_,_,_=collect_products(state,loop.session_id)
     projection=project_deliveries(state.answer_requirements,claims,state=state)[1]
-    rows=[projection[r['necessary_deliveries'][0]['id']] for r in state.answer_requirements if r.get('necessary_deliveries')]
+    rows=[projection[business_delivery_proposals(r)[0]['id']] for r in state.answer_requirements if business_delivery_proposals(r)]
     assert all(row['claim_ids'] and not row['gap'] for row in rows)
     assert rows[0]['claim_ids']==rows[1]['claim_ids']!=rows[2]['claim_ids']
     bindings={r['id']:{'claim_ids':row['claim_ids'],'open_purposes':r.get('purposes',[])}
@@ -349,6 +354,7 @@ def test_execution_refines_technical_candidate_without_changing_business_bounds(
     if fault=='unrelated_dataset':
         persist_original_data(loop,'other',pd.DataFrame({'day':pd.to_datetime(['2026-09-01','2026-09-07']),'amount':[999,999]}))
     request(loop,"比较2026年9月前后两期金额变化",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"difference","parameters":periods}})
+    state=loop.context.analysis_state
     args={"name":"orders","date_col":"day","metrics":"amount",**periods}
     if fault=="changed_window":args["period_b"]=periods["period_a"]
     if fault=="unrelated_dataset":args["name"]="other"
@@ -365,12 +371,12 @@ def test_execution_refines_technical_candidate_without_changing_business_bounds(
         assert state.answer_requirements==before
         return
     assert rows
-    matching=[r for r in rows if matches(before[0]['necessary_deliveries'][0],r,before[0]['source_data_identities'],explicit=True)]
+    matching=[r for r in rows if matches(business_delivery_proposals(before[0])[0],r,before[0]['source_data_identities'],explicit=True)]
     assert bool(matching) is (fault is None)
     assert state.answer_requirements==before
     if fault:return
     assert state.answer_requirements[0]["original_text"]=="比较2026年9月前后两期金额变化"
-    projected=project_deliveries(state.answer_requirements,claims,state=state)[1][before[0]['necessary_deliveries'][0]['id']]
+    projected=project_deliveries(state.answer_requirements,claims,state=state)[1][business_delivery_proposals(before[0])[0]['id']]
     assert not projected['gap']
     assert [c['value'] for c in claims if c['id'] in projected['claim_ids']]==[60]
 
@@ -406,6 +412,10 @@ def test_ingestion_persistence_failure_restores_memory_disk_and_trust(engine, mo
         owner,method=(Workspace,"persist_dataset") if fault in {"raw","analysis"} else (Workspace,"save_meta") if fault=="meta" else (AnalysisSessionState,"save") if fault=="state" else (data_io,{"trust":"_persist_trust_record","bundle":"_register_loaded_data_bundle","understanding":"_record_data_understanding_bundle"}[fault])
     original=getattr(owner,method);calls=[]
     def fail(*a,**kw):
+        if fault=='state':
+            import inspect
+            if not any(row.function=='commit' and row.filename.endswith('data_io.py') for row in inspect.stack()):
+                return original(*a,**kw)
         value=original(*a,**kw)
         if fault.endswith('_readback'):
             target=Path(a[0])
@@ -456,12 +466,18 @@ def test_ingestion_commit_does_not_bypass_scope(engine, phase):
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
     loop,_=engine
     called=[]
-    with loop.context.bind_workspace_scope(WorkspaceScopeSnapshot(phase=phase)):
-        if phase == "execution":
-            with pytest.raises(ValueError,match="ingestion_scope"):
-                loop.context.workspace.commit_ingestion(lambda: called.append(True))
+    if phase in {'planning','synthesis'}:
+        with pytest.raises(ValueError,match='Unsupported workspace scope phase'):
+            WorkspaceScopeSnapshot(phase=phase)
+    else:
+        # Explicit component precondition owned by this actual loop. No tool,
+        # model or arbitrary context setter receives an ingestion authority.
+        loop._AgentLoop__context_operation('bind_dispatch',WorkspaceScopeSnapshot(phase=phase,session_id=loop.session_id))
+        if phase=='execution':
+            with pytest.raises(ValueError,match='ingestion_scope'):
+                loop.context.workspace.commit_ingestion(lambda:called.append(True))
         else:
-            assert loop.context.workspace.commit_ingestion(lambda: called.append(True)).startswith("Error:")
+            assert loop.context.workspace.commit_ingestion(lambda:called.append(True)).startswith('Error:')
     assert called==[]
 
 
@@ -489,14 +505,28 @@ def test_ingestion_disk_rollback_failure_is_explicit_and_memory_restores(engine,
     assert not ws._publication_dataset_exists("loaded__history")
 
 
-def test_explicit_adoption_cannot_reuse_an_old_write_as_a_new_operation():
-    from data_agent.agent.publication.deliveries import matches
-    operation={"action":"create_skill","arguments":{"name":"approved-old-write"}}
-    row={"kind":"operation","operation":operation,"declared_delivery_ids":["old"],"metrics":[],"quantity":None,"hypothesis_ids":[],"parameters":{},"data_identities":{}}
-    old={"id":"old","kind":"operation","scope":{"operation":operation}}
-    new={**old,"id":"new"}
-    assert matches(old,row,{},explicit=True)
-    assert not matches(new,row,{}) and not matches(new,row,{},explicit=True)
+def test_explicit_adoption_cannot_reuse_an_old_write_as_a_new_operation(engine):
+    from tests.support.native_publication_cases import _operation_spec,_s1_register
+    from tests.support.publication_runtime import request
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.publication.products import collect_products
+    from data_agent.agent.publication.deliveries import project_deliveries
+    loop,_=engine
+    args={'name':'orders','field_name':'approved_old_write','expression':'amount * 2'}
+    spec=_operation_spec('derive_field',args,['orders'])
+    old=_s1_register(loop,'创建原派生列，保留实际操作原件。',[spec])
+    rid,result=execute(loop,'derive_field',args)
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    before=deepcopy(loop.context.analysis_state.tool_receipts)
+    root=request(loop,'再次创建同一派生列；旧写入不能算作本次写入。',spec)
+    state=loop.context.analysis_state
+    claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id)
+    projection=project_deliveries([root],claims,artifacts,effects=effects,product_gaps=gaps,state=state)[1]
+    delivery,=business_delivery_proposals(root)
+    assert delivery['id']!=old['deliveries'][0]['id']
+    assert not projection[delivery['id']]['effect_ids']
+    assert projection[delivery['id']]['gap']['status']=='not_computed'
+    assert state.tool_receipts==before and effect['receipt_id']==rid
 
 
 @pytest.mark.parametrize("withdrawn",[False,True])
@@ -551,7 +581,7 @@ def test_curve_leaf_reuses_only_its_exact_original_product(fault):
     renderer=Renderer();renderer.bind_products([parent,leaf])
     for c in [parent,leaf]:renderer.add_claim(c,part_id=c['id'],ref=c['id'],requirement_ids=[c['id']])
     body=renderer.body
-    assert len({(t['start'],t['end']) for t in renderer.trace})==(1 if fault is None else 2)
+    assert len({(t['start'],t['end']) for t in renderer.trace if t['kind']=='claim'})==(1 if fault is None else 2)
     assert all(body[t['start']:t['end']]==t['rendered_text'] for t in renderer.trace)
 
 
@@ -577,7 +607,8 @@ def test_curve_metadata_only_display_composes_context_without_parent_tables(diff
     body = renderer.body
     assert body.count('来源与口径：') == 1
     assert ('different population' in body) is different_scope
-    assert body.count('拟合情景未经外推验证。') == (2 if different_scope else 1)
+    assert body.count('拟合情景未经外推验证。') == 1
+    if different_scope:assert '共同限制（适用于：orders）' in body
     assert all(label in body.replace('\\_', '_') for label in ('status','claim_ceiling','zero_value_semantics','effective_n'))
     assert 'fitted' in body and 'false' in body and 'observed' in body and '7' in body
     assert {t['ref'] for t in renderer.trace} == {c['id'] for c in products}

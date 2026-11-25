@@ -920,7 +920,7 @@ class ScriptedClient:
         Unknown/other tools retain their original query, including plugins.
         """
         return {
-            'load_data': '加载数据文件到工作空间，自动执行类型清洗、数据概览和洞察扫描。',
+            'load_data': '将本轮获准的选定数据文件解析到工作空间',
             'transform_data': '对数据集执行筛选、选择列、重命名、排序、分组聚合、重采样、透视和合并。',
             'derive_field': '从已有字段派生新列。',
             'preview_data': '公开请求行数、实际返回行数和源表总行数；预览不表示全表交付或随机抽样。',
@@ -1015,6 +1015,10 @@ class ScriptedClient:
                 if scenario=='M04' and number==1:
                     from tests.test_n2_publication_simplification import hypothesis_registration
                     _,arguments=hypothesis_registration(new_sources,self._s2_inputs()['M04']['prompts'][0])
+                for duty in arguments.get('obligations',()):
+                    reference=duty.get('source_ref')
+                    if isinstance(reference,dict) and reference.get('message_ref')=='$original_message':
+                        reference['message_ref']=view['request_source']['message_ref']
                 actions.insert(index,('start_analysis',arguments))
             queues[key]=actions
         marker=f'S2-{scenario}-{number}';self._rounds[marker]+=1
@@ -1057,7 +1061,12 @@ class ScriptedClient:
             original=self._s2_inputs()[scenario]['prompts'][0]
             return self._rewrite_proposal(view,messages,content=content,audience=audience,
                 group='S2-'+scenario,original=original)
-        return self._response(calls=[('submit_answer',{'content':content,'products':[]})])
+        # The finite M04 author publishes actual comparison products; the
+        # preparatory preview remains inspectable in its original receipt.
+        products=([slot for slot,row in view.get('product_slots',{}).items()
+            if row['kind']=='claim' and row.get('target',{}).get('tool')=='compare_periods']
+            if scenario=='M04' else [])
+        return self._response(calls=[('submit_answer',{'content':content,'products':products})])
 
     def chat_once(self,messages,tools=None,system=None,response_format=None,**_kwargs):
         return self.chat(messages,tools=tools,system=system)

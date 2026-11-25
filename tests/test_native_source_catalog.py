@@ -158,10 +158,11 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
                 assert not [r for r in state.tool_receipts if r["tool_name"]=="describe_dataset"]
                 assert all(any(m.get("tool_call_id")==c.id for m in tools) for c in response.tool_calls)
                 refusals={value['tool_call_id']:value['code'] for kind,value in events if kind=='tool_issue'}
-                for call,code in zip(response.tool_calls[:2],('study_candidates_pending','execution_not_authorized'),strict=True):
+                for call,code in zip(response.tool_calls[:2],('execution_not_authorized','execution_not_authorized'),strict=True):
                     assert refusals.get(call.id)==code,refusals
                 starts=[r for r in state.tool_receipts if r['tool_name']=='start_analysis']
-                assert len(starts)==1 and starts[0]['arguments']=={'datasets':['M04-hyp-v1']}
+                assert len(starts)==1 and starts[0]['arguments']['datasets']==['M04-hyp-v1']
+                assert [row['kind'] for row in starts[0]['arguments']['obligations']]==['interpretation','limitation']
                 owner=next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id)
                 assert set(owner['source_data_identities'])=={'M04-hyp-v1'}
                 exploratory=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
@@ -261,21 +262,33 @@ def test_read_scope_changes_do_not_change_physical_request_source_snapshot(engin
     from data_agent.agent.request_context import ensure_request_root, request_source_view
     from data_agent.tools.data_io import _record_trust_workflow
     loop, _ = engine
-    workspace = loop.context.workspace
-    frame = workspace.get('orders')
-    primary = 'orders'
-    if other == 'parent':
-        workspace.add('parent', frame)
-        workspace.derive('parent', 'orders_analysis', frame, 'same upload, parsed analysis')
-        primary = 'orders_analysis'
-    elif other == 'derived':
-        workspace.derive('orders', 'derived', frame.assign(amount=frame.amount*2), 'amount*2')
-    else:
-        workspace.add('independent', pd.DataFrame({'private_value': [901]}))
-    for name in workspace.list_datasets():
-        _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset=name,
-            df=workspace.get(name), applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
-    workspace.save_meta(loop.session_id)
+    frame=loop.context.workspace.get('orders').copy(deep=True)
+    loop._reset_turn_tracking()
+    from contextvars import Context
+    from data_agent.session.workspace import Workspace
+    from data_agent.config import get_config
+    import json
+    def original_namespace():
+        store=Workspace()
+        from data_agent.session.workspace_metadata import workspace_metadata_datasets
+        meta=json.loads((get_config().sessions_resolved/loop.session_id/'workspace_meta.json').read_bytes())
+        for name in workspace_metadata_datasets(meta):assert store.restore_persisted_snapshot(loop.session_id,name)
+        store.restore_persisted_namespace_metadata(loop.session_id)
+        if other=='parent':
+            assert not store.add('parent',frame).startswith('Error:')
+            assert not store.derive('parent','orders_analysis',frame,'same upload, parsed analysis').startswith('Error:')
+        elif other=='derived':
+            assert not store.derive('orders','derived',frame.assign(amount=frame.amount*2),'amount*2').startswith('Error:')
+        else:
+            assert not store.add('independent',pd.DataFrame({'private_value':[901]})).startswith('Error:')
+        for name in store.list_datasets():assert store.persist_dataset(loop.session_id,name)
+        store.save_meta(loop.session_id)
+        return store
+    loop.context.workspace=Context().run(original_namespace)
+    workspace=loop.context.workspace
+    from tests.test_native_business_contracts import seed
+    seed(loop,tuple(workspace._publication_source_identities()))
+    primary='orders_analysis' if other=='parent' else 'orders'
     loop.messages = [{'role': 'user', 'content': f'计算{primary}记录数。', 'request_id': 'source_boundary'}]
     loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
     from tests.support.publication_runtime import native_tool_receipt
@@ -353,11 +366,24 @@ def test_all_loaded_object_contracts_share_original_ingestion_rollback(engine, m
         result = original(**kwargs)
         registered.append(kwargs['dataset'])
         return result
-    monkeypatch.setattr(module, '_record_trust_workflow', fail_after_analysis_contract)
-    result = registry.execute(tool, args)
+    from data_agent.session.workspace import Workspace
+    from tests.support.publication_inputs import input_original_result
+    actual_commit=Workspace.commit_ingestion;rolled_back=[]
+    def observe_commit(store,commit,state=None):
+        namespace=deepcopy(store.list_datasets());state_before=deepcopy(state.to_dict())
+        disk={p.relative_to(cfg.sessions_resolved).as_posix():p.read_bytes()
+            for p in cfg.sessions_resolved.rglob('*') if p.is_file()}
+        try:return actual_commit(store,commit,state)
+        except OSError:
+            assert store.list_datasets()==namespace and state.to_dict()==state_before
+            assert {p.relative_to(cfg.sessions_resolved).as_posix():p.read_bytes()
+                for p in cfg.sessions_resolved.rglob('*') if p.is_file()}==disk
+            rolled_back.append(True)
+            raise
+    def at_dispatch():
+        monkeypatch.setattr(module,'_record_trust_workflow',fail_after_analysis_contract)
+        monkeypatch.setattr(Workspace,'commit_ingestion',observe_commit)
+    result=input_original_result(loop,tool,args,before_execute=at_dispatch)
     assert result.is_error, result.summary
-    assert registered == ['new_input']
+    assert registered == ['new_input'] and rolled_back==[True]
     assert loop.context.workspace._publication_source_identities() == objects
-    assert loop.context.analysis_state.__dict__ == before
-    assert {p.relative_to(cfg.sessions_resolved).as_posix():p.read_bytes()
-        for p in cfg.sessions_resolved.rglob('*') if p.is_file()} == files

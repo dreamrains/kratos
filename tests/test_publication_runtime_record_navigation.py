@@ -19,6 +19,7 @@ from data_agent.tools.registry import registry
 from tests.support.publication_records import _analysis_summary_invoke, _current_record_author, _evidence_record_invoke, _evidence_record_payload, _planning_actions, _planning_args, _planning_invoke, _planning_payload, _record_row, record_disk_snapshot as _analysis_summary_disk
 from tests.support.publication_runtime import _NativeProductModel, request
 from tests.support.rendered_text import has_numeric_literal
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 from tests.test_trusted_publication_semantics import engine, execute
 
 
@@ -60,14 +61,20 @@ def test_analysis_summary_readonly_scope_and_zero_s3_analysis_summary(engine,tmp
  if case=='no_context':
   from data_agent.agent.publication.contracts import ContractError
   from data_agent.tools.analysis_flow import get_analysis_summary
-  with use_agent_context(None),pytest.raises(ContractError) as refused:
-   get_analysis_summary() if route=='direct' else registry.execute('get_analysis_summary',{})
-  assert refused.value.code=='request_frame'
+  from contextvars import Context
+  def unowned():
+   with use_agent_context(None),pytest.raises(ContractError) as refused:
+    get_analysis_summary() if route=='direct' else registry.execute('get_analysis_summary',{})
+   return refused.value
+  assert Context().run(unowned).code=='request_frame'
   assert state.to_dict()==before_state and _analysis_summary_disk(root)==before_disk
   return
  elif case=='session_isolation':
   state.add_evidence_record({'claim':'A会话私有记录','method':'description','confidence':'high','sample_size':0});state.save();before_state=deepcopy(state.to_dict());before_disk=_analysis_summary_disk(root);other=AgentContext(session_id='summary_other');other.analysis_state=AnalysisSessionState(session_id='summary_other',goal='B会话目标')
-  with use_agent_context(other):result=_analysis_summary(other.analysis_state)
+  from contextvars import Context
+  def independent_summary():
+   with use_agent_context(other):return _analysis_summary(other.analysis_state)
+  result=Context().run(independent_summary)
  else:
   result=_analysis_summary(state)
  after_state=deepcopy(state.to_dict());after_disk=_analysis_summary_disk(root);_analysis_summary_capture(cfg,case+'_'+route,{'case':case,'route':route,'result':result,'before_state':before_state,'after_state':after_state,'before_disk':before_disk,'after_disk':after_disk,'session_dir':str(root),'provider_calls':0})
@@ -91,7 +98,7 @@ def test_analysis_summary_receipt_cannot_complete_data_delivery_s3_analysis_summ
 
 
 @pytest.mark.parametrize('case',['sql_empty','sql_rows','csv_rows','repeated'])
-def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_summary(engine,tmp_path,monkeypatch,case):
+def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_summary(detached_engine,tmp_path,monkeypatch,case):
  import sqlite3
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -101,7 +108,7 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response,ToolCall
  from data_agent.agent.publication.contracts import encode
- _,cfg=engine;is_sql=case.startswith('sql');database=tmp_path/'observed.sqlite';connection='sqlite:///'+str(database);query='SELECT * FROM incoming'+(' WHERE 1=0' if case=='sql_empty' else '')
+ _,cfg=detached_engine;is_sql=case.startswith('sql');database=tmp_path/'observed.sqlite';connection='sqlite:///'+str(database);query='SELECT * FROM incoming'+(' WHERE 1=0' if case=='sql_empty' else '')
  if is_sql:
   with sqlite3.connect(database) as db:db.execute('CREATE TABLE incoming (amount INTEGER)');db.executemany('INSERT INTO incoming VALUES (?)',[(10,),(20,),(30,)])
  content='载入数据并将其命名为experiment；用摘要导航当前分析上下文，计算并报告真实记录数，登记研究备注后再次读取摘要；摘要不作为数据事实。'
@@ -119,7 +126,7 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
   if not is_sql:ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket}
   reviewer.review_originals.add(prompt)
   response=http.post('/api/chat',json={'session_id':sid,'message':prompt,**({'uploads':[ticket]} if ticket else {})});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
- saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);loop=manager.get(sid);state=loop.context.analysis_state;results=[e[1]['web'].get('data') or json.loads(e[1]['web']['summary']) for e in events if e[0]=='tool_result' and e[1]['name']=='get_analysis_summary'];folder=_analysis_summary_capture(cfg,'normal_'+case,{'case':case,'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'state':state.to_dict(),'summary_results':results,'model_calls':model.calls,'session_dir':str(cfg.sessions_resolved/sid),'upload':ticket,'upload_hex':raw.hex() if ticket else None,'connection':connection if is_sql else None,'query':query if is_sql else None,'database':str(database) if is_sql else None,'provider_calls':0})
+ saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);loop=manager.get(sid);state=loop.context.analysis_state;results=[json.JSONDecoder().raw_decode(message['content'])[0] for message in loop.messages if message.get('role')=='tool' and message.get('name')=='get_analysis_summary'];folder=_analysis_summary_capture(cfg,'normal_'+case,{'case':case,'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'state':state.to_dict(),'summary_results':results,'model_calls':model.calls,'session_dir':str(cfg.sessions_resolved/sid),'upload':ticket,'upload_hex':raw.hex() if ticket else None,'connection':connection if is_sql else None,'query':query if is_sql else None,'database':str(database) if is_sql else None,'provider_calls':0})
  assert answer['requirement_outcomes'][0]['status']=='answered'
  assert results[0]['evidence_count']==0 and results[-1]['evidence_count']==(2 if case=='repeated' else 1)
  assert all(r['sample_size']==(0 if case=='sql_empty' else 3) for r in results[-1]['evidence_records'])
@@ -133,7 +140,7 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
 
 
 
-def test_normal_six_record_entries_then_cold_summary_preserve_same_answer(engine,tmp_path):
+def test_normal_six_record_entries_then_cold_summary_preserve_same_answer(detached_engine,tmp_path):
     from tests.support.slice3_publication import _joint_http_answer
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.context import use_agent_context
@@ -143,8 +150,8 @@ def test_normal_six_record_entries_then_cold_summary_preserve_same_answer(engine
     actions=before+[('describe_dataset',dict(name='orders')),('record_evidence_record',dict(record_json=_evidence_record_payload('upsert'))),
         ('record_evidence_record',dict(record_json=_evidence_record_payload('upsert',True)))]
     model=_NativeProductModel(content,'orders','get_analysis_summary',{},[spec],preparatory_calls=actions)
-    loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[pd.DataFrame(dict(amount=[10.,20.,30.]))],'six_records_normal')
-    _,cfg=engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};state=deepcopy(loop.context.analysis_state.to_dict())
+    loop,answer=_joint_http_answer(detached_engine,tmp_path,model,['orders'],[pd.DataFrame(dict(amount=[10.,20.,30.]))],'six_records_normal')
+    _,cfg=detached_engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};state=deepcopy(loop.context.analysis_state.to_dict())
     manager=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object());restored=manager.get_or_create(session_id=loop.session_id)
     with use_agent_context(restored.context):summary=_analysis_summary(restored.context.analysis_state)
     for field in ['data_requirements','analysis_spec','evidence_records','tool_receipts','answer_requirements','accepted_answers']:assert restored.context.analysis_state.to_dict()[field]==state[field]

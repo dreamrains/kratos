@@ -529,7 +529,7 @@ def _persist_analysis_record(kind: str, payload: dict) -> dict:
                 elif kind == "analysis_spec":
                     payload = state.set_analysis_spec(payload)
                 elif kind == "evidence_record":
-                    payload = state.add_evidence_record(payload)
+                    payload = state.upsert_evidence_record(payload)
                 else:
                     raise ValueError("Unsupported analysis record kind")
             result = _write_analysis_artifact(kind, payload)

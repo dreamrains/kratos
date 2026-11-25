@@ -205,7 +205,7 @@ def tool_display_projection(context, receipt, public_result):
         for row in data.get('tools',()) if isinstance(data,dict) else ():
             name=row.get('name') if isinstance(row,dict) else None
             if isinstance(name,str) and registry.get(name) is not None and name not in names:names.append(name)
-        return {'summary':'匹配工具：'+'、'.join(names) if names else '未找到匹配工具；可调整搜索关键词。'}
+        return {'summary':f'匹配工具：共{len(names)}项，已全部显示；'+'、'.join(names) if names else '未找到匹配工具；可调整搜索关键词。'}
     scope,grants,authorization=receipt_output_scope(context,receipt)
     # No output is selected by a program's pre-publication event. Its complete
     # original remains available to the existing author/review consumers.

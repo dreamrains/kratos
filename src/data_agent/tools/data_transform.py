@@ -636,7 +636,7 @@ def transform_publication_row_groups(frame, arguments, child, *, other=None):
             "freq": {
                 "type": "string",
                 "description": "重采样频率",
-                "enum": ["D", "W", "ME", "QE", "YE"],
+                "enum": ["D", "W", "ME", "QE", "YE", "M", "Q", "Y"],
             },
             "resample_agg": {
                 "type": "object",

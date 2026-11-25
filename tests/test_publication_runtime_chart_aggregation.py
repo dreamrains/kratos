@@ -86,7 +86,7 @@ def test_normal_aggregation_user_chain_s3_chart_aggregation(detached_engine,monk
  assert actual==expected,{'actual':actual,'expected':expected,'loaded':actual_frame.to_dict('records') if actual_frame is not None else None}
  assert md['status']=='exported' and answer['body']==saved['messages'][-1]['content']==ends[0]['reply_content']
  audit=metadata[0]['aggregation_audit'];assert [g['valid_counts'][p['y_col']] for g in audit['groups']]==([0,0,0] if case=='count_empty' else [2,1,1] if case.startswith('count') else [2,0,1]);assert all('有效观测数=' in s for s in t['text'])
- if not case.startswith('count'):assert audit['unknown_group_count']==1 and any('未知不是0' in a.get('text','') and 'amount有效观测数=0' in a.get('text','') for a in metadata[0]['figure']['layout']['annotations'])
+ if not case.startswith('count'):assert audit['unknown_group_count']==1 and any('未知不是0' in a.get('text','') and __import__('re').search(r'amount\s*有效观测数=0',a.get('text','')) for a in metadata[0]['figure']['layout']['annotations'])
  if case=='count_empty':
   original=(root/msg['answer_ref']['path']).read_bytes();app.config['agent_manager']=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object())
   with app.test_client() as http:cold=http.get('/api/sessions/'+sid).get_json()

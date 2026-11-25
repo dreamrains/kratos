@@ -2359,7 +2359,7 @@ def test_selected_filter_effect_does_not_publish_private_predicate_arguments(eng
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
     loop.auxiliary_llm_client=reviewer
     body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('effect',effect['id'])]))
-    assert error is None and '操作完成' in body and 'filter' in body and 'filtered_orders' in body and marker not in body
+    assert error is None and '操作完成' in body and 'filter' in body and 'filtered_orders' in visible_text(body) and marker not in body
     assert len(author.requests)==1 and len(reviewer.audit_requests)<=1
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
@@ -2557,7 +2557,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
     assert error is None and has_numeric_literal(body,30) and '采集截止：未知' in body
     for column,stamp in [('day','2020-07-01'),('PRIVATE_DATE_Alice','2030-01-01')]:
         assert (stamp in body)==(column in date_fields)
-    assert ('PRIVATE_DATE_Alice' in body)==('PRIVATE_DATE_Alice' in date_fields)
+    assert ('PRIVATE_DATE_Alice' in visible_text(body))==('PRIVATE_DATE_Alice' in date_fields)
     assert ('未获本轮披露资格' in body)==(len(date_fields)<2)
     assert len(author.requests)==1 and len(reviewer.audit_requests)<=1
     assert runtime.commit(loop,{'role':'assistant'},body) is None
@@ -2585,6 +2585,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
     from tests.support.review_observation import observed_turn
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     rewrite=NativeRewriteModel();sdk=[]
+    declare_review_original(rewrite,original=original,proposals=[declaration])
     loop.client=fixed_client(rewrite,sdk);loop.auxiliary_llm_client=fixed_client(rewrite,sdk)
     result=observed_turn(loop,'保留原口径与已发表结果，改写为简述，不新增计算或日期详情。')
     newer_ref=loop.context.analysis_state.accepted_answers[-1]
@@ -3419,10 +3420,12 @@ def test_disclosure_review_material_keeps_no_record_empty_limits_and_nonpermissi
     requested=[]
     class Observed(FixedAuthorizationClient):
         def chat(self,*args,**kwargs):
-            pending,material=publication_output_scope(loop,with_review_context=True)
-            assert pending is None and material['authorization']['status']=='requested'
-            assert material['decision'] is None and material['output_limits'] is None
-            requested.append(material)
+            from data_agent.agent.publication.contracts import ContractError
+            with pytest.raises(ContractError) as unclosed:
+                publication_output_scope(loop,with_review_context=True)
+            assert unclosed.value.code=='execution_authorization_unclosed'
+            assert root['execution_authorization']['status']=='requested'
+            requested.append('requested_without_a_grant')
             if status=='unavailable':raise OSError('Original fixed transport failure')
             if status=='rejected':return Response(text='Original malformed authorization response')
             return super().chat(*args,**kwargs)
@@ -3430,6 +3433,13 @@ def test_disclosure_review_material_keeps_no_record_empty_limits_and_nonpermissi
     if status=='unavailable':
         with pytest.raises(OSError):authorize_once(loop,proposed=[ToolCall('scope_status','preview_data',{'name':'orders'})])
     else:authorize_once(loop,proposed=[ToolCall('scope_status','preview_data',{'name':'orders'})])
+    if status=='unavailable':
+        from data_agent.agent.publication.contracts import ContractError
+        with pytest.raises(ContractError) as unclosed:
+            publication_output_scope(loop,with_review_context=True)
+        assert unclosed.value.code=='execution_authorization_unclosed'
+        assert len(requested)==1 and root['execution_authorization']['status']=='unavailable'
+        return
     output,material=publication_output_scope(loop,with_review_context=True)
     assert len(requested)==1 and material['authorization']['status']==root['execution_authorization']['status']
     assert material['decision']==(status if status in {'allow','deny','unknown'} else None)

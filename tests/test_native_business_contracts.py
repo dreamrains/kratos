@@ -1446,27 +1446,32 @@ def test_optional_unverifiable_products_do_not_expand_or_misattribute_original_o
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine;seed(loop)
     count=len(loop.context.workspace.get('orders'));assert count==12
+    if goal=='save_report':
+        run(loop,'先正式报告orders记录数，保留这个已有答复作为随后保存的报告来源。',
+            [('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})])
     state=loop.context.analysis_state;original=deepcopy(state.cleaning_logs[-1])
     original_path=__import__('pathlib').Path(original['artifact_path']);original_bytes=original_path.read_bytes()
     state.cleaning_logs[-1]['artifact_path']=str(cfg.sessions_resolved/loop.session_id/'tool_outputs'/'unavailable-original.json')
     state.save()
     text=('只交付orders全表记录数；附带比较不能扩大原必要结果。' if goal=='rows' else '当前orders业务只要求保存已有报告；附带比较的来源问题不能代替尚未执行保存操作的原因。')
-    actions=[('start_analysis',{'datasets':['orders'],**({'obligations':[{
-        'kind':'artifact','scope':{'datasets':['orders']}}]} if goal=='save_report' else {})}),
+    save_spec={'kind':'operation','scope':{'operation':{'action':'export_conversation',
+        'arguments':{'format':'md','title':'Existing report'}}}}
+    actions=[('start_analysis',{'datasets':['orders'],**({'obligations':[save_spec]} if goal=='save_report' else {})}),
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}),
         ('compare_periods',{'name':'orders','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})]
     model=PublicModel(actions,root_kind='result' if goal=='rows' else 'operation')
     model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}] if goal=='rows' else []
     if goal=='save_report':model.expected_result_available=False
-    if goal=='save_report':
-        from data_agent.agent.publication.contracts import encode
-        model.review_proposals.add(encode({'kind':'artifact','scope':{'datasets':['orders']}}))
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=text)
     result=loop.run_turn_structured(text) if route=='sync' else list(loop.stream_turn(text))
     assert state.accepted_answers,(result,loop.messages[-4:])
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
-    assert all(o['status']==('answered' if goal=='rows' else 'failed') for o in answer['requirement_outcomes']),answer['requirement_outcomes']
+    current,=[r for r in answer['source_snapshot']['requirements'] if r.get('source_request')==text]
+    assert next(o['status'] for o in answer['requirement_outcomes'] if o['requirement_id']==current['id'])==('answered' if goal=='rows' else 'failed'),answer['requirement_outcomes']
+    if goal=='save_report':
+        assert not any(r['tool_name']=='export_conversation' for r in state.tool_receipts)
+        assert all(o['status']=='answered' for o in answer['requirement_outcomes'] if o['requirement_id']!=current['id'])
     selected={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
     assert [c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in selected]==([count] if goal=='rows' else [])
     assert not any(c.get('target',{}).get('tool')=='compare_periods' for c in answer['source_snapshot']['claims'])

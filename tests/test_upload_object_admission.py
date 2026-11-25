@@ -43,8 +43,13 @@ def test_resolved_object_card_cannot_authorize_an_unowned_input_producer(engine,
     before = _unchanged_state(loop, cfg)
     with pytest.raises(ContractError, match='当前主响应归属'):
         current_turn_owner()
-    result = _reload_producer(route, {'source': str(tickets[0].path), 'name': 'm06_promo'})
-    assert result['code'] == 'request_frame' and result['phase'] == 'admission'
+    if route=='registry':
+        with pytest.raises(ContractError) as refused:
+            _reload_producer(route, {'source': str(tickets[0].path), 'name': 'm06_promo'})
+        assert refused.value.code=='request_frame'
+    else:
+        result = _reload_producer(route, {'source': str(tickets[0].path), 'name': 'm06_promo'})
+        assert result['code'] == 'request_frame' and result['phase'] == 'admission'
     assert _unchanged_state(loop, cfg) == before
 
 
@@ -164,7 +169,7 @@ def _authorize_existing_business_input(loop, tool, arguments):
     from pathlib import Path
     scope=loop.context.workspace_scope
     owner=loop.context.analysis_state.active_business_requirement_id
-    assert scope.phase=='execution' and owner
+    assert scope.phase=='idle' and not scope.allowed_datasets and owner
     files=[]
     if tool in {'load_data','reload_data'}:
         path=Path(arguments['source'])
@@ -175,6 +180,8 @@ def _authorize_existing_business_input(loop, tool, arguments):
             ToolCall('actual_input',tool,arguments)])
     rid,result=native_tool_receipt(loop,'automatic','continue_analysis',{'task_id':owner})
     assert rid and result['status']=='continued' and result['business_requirement_id']==owner
+    assert loop.context.workspace_scope.phase=='execution'
+    assert 'm06_promo' in loop.context.workspace_scope.allowed_datasets
     assert not hasattr(loop.context.analysis_state,'analysis_plan')
 
 
@@ -232,6 +239,7 @@ def test_existing_business_input_success_or_real_failure_preserves_original_auth
     content = 'Continue the original m06_promo business, then '+tool+' '+named_input+' into '+target+'; keep all original data, versions and answers.'
     current = prepare_original_request(loop, content)
     _authorize_existing_business_input(loop, tool, arguments)
+    state=loop.context.analysis_state
     receipt_id, result = native_tool_receipt(loop, route, tool, arguments)
     assert _original_answers(loop, cfg) == originals
     if failed_input:
@@ -268,6 +276,7 @@ def test_real_external_upload_after_frame_rejects_input_without_another_transiti
     source = cfg.workspace_resolved/'input-transaction.csv';source.write_bytes(b'amount\n200\n')
     prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+' and retain every original answer.')
     _authorize_existing_business_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
+    state=loop.context.analysis_state
     frame = kernel_request_frame(loop, ['reload_data'])
     external = _single_business_upload(loop, 300, 'external-input.csv')
     identities = deepcopy(loop.context.workspace._publication_source_identities())
@@ -302,6 +311,7 @@ def test_external_upload_during_input_is_retained_without_restoring_old_business
     source = cfg.workspace_resolved/'input-transaction.csv';source.write_bytes(b'amount\n200\n')
     prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+' and retain every original answer.')
     _authorize_existing_business_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
+    state=loop.context.analysis_state
     definition = registry.get('reload_data');producer = definition.func;external=[];loaded=[]
     read_csv = data_io.pd.read_csv
     @wraps(read_csv)
@@ -375,6 +385,7 @@ def test_existing_business_real_persistence_failure_rolls_back_input_files_state
     source = cfg.workspace_resolved/'input-persistence.csv';source.write_bytes(b'amount\n200\n')
     current = prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+'; keep the original source, plan and answers if persistence fails.')
     _authorize_existing_business_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
+    state=loop.context.analysis_state
     sdir = cfg.sessions_resolved/loop.session_id
     trust_fields = ('dataset_contracts','cleaning_logs','preview_digests','route_proposals',
                     'data_understanding_bundles','data_requirements','data_pool','dataset_bundles','file_relationships')

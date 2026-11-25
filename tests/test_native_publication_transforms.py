@@ -82,6 +82,9 @@ def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(e
     assert read_original_frame(loop,result['dataset'])['text'].isna().sum()==1
     snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
     assert declared_product_ids(host, 'effect') and not declared_product_ids(host)
+    from data_agent.config import get_config
+    (get_config().sessions_resolved/loop.session_id/'partial-cleaning-original-observation.json').write_text(
+        json.dumps({'result':result,'host':host},ensure_ascii=False,indent=2),encoding='utf-8')
     assert any(p['kind']=='operation' and p['status']=='evidence_insufficient'
                for p in req['pending_deliveries'])
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
@@ -487,14 +490,11 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     loop.context.workspace.persist_dataset(loop.session_id,'orders');seed(loop)
     original='按日重采样并交付原范围结果'
     args={'name':'orders','operation':'resample','date_col':'day','freq':'D','resample_agg':{'amount':'sum'}}
-    root=native_operation_request(loop,original,['start_analysis','transform_data'],proposed=[
-        ToolCall('partial-start','start_analysis',{'datasets':['orders']}),
+    root=native_operation_request(loop,original,['transform_data'],proposed=[
         ToolCall('partial-resample','transform_data',args)])
     from tests.support.plan_inputs import declare_goal_deliveries
     original_table=_partial_resample_original()
     declare_goal_deliveries(loop,[(root['id'],original_table['kind'],original_table['scope'])])
-    started,selection=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
-    assert started and selection.get('status')=='started',selection
     rid,result=native_tool_receipt(loop,'automatic','transform_data',args)
     state=loop.context.analysis_state;scope=loop.context.workspace_scope
     _save_native_case_observation(tmp_path,loop,'resample-dispatch',original=original,root=root,
@@ -1033,7 +1033,7 @@ def test_resample_real_default_and_alias_method_matches_original_effect_and_visi
         ('source_rows','effective_rows','excluded_rows','missing_date_rows','invalid_date_rows')]
     expected_paths += [['target','resample_audit','method',key] for key in ('date_column','frequency')]
     expected_paths += [['target','resample_audit','method','aggregation',column] for column in ('amount','count')]
-    expected_paths += [['target','resample_output_rows']]
+    expected_paths += [['target','resample_output_rows'],['label']]
     assert sorted(actual,key=str)==sorted(expected_paths,key=str)
     # Component presentation qualification, not an alternate source/row ACL:
     # a method member never gains the rest of the original audit as baggage.

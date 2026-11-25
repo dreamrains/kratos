@@ -1003,6 +1003,10 @@ def _scope_caption(claim, context, *, include_time=True):
         pieces.append(_observed_date_details(observed))
         return '；'.join(pieces)
     if claim.get('target',{}).get('tool')=='transform_data':
+        product=claim['target'].get('business_product',{})
+        if product.get('quantity')=='calendar_days' and product.get('parameters',{}).get('transform_output')=='source_observation':
+            return (_cell(_present(['scope'],'来源与口径'))+'：'+_cell(scope['dataset'])+'；'+
+                _observed_date_details(claim['target'].get('observed_date_columns')))
         # A count or saved child does not publish the predicate's private
         # constants. Exact requested text uses the existing execution_text ref.
         if claim['target']['parameters']['operation']=='filter':
@@ -1149,7 +1153,10 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
         structured = json.loads(time_scope)
     except (ValueError, TypeError):
         structured = None
-    if isinstance(structured, dict):
+    product=target.get('business_product',{})
+    source_calendar=(target.get('tool')=='transform_data' and product.get('quantity')=='calendar_days'
+        and product.get('parameters',{}).get('transform_output')=='source_observation')
+    if isinstance(structured, dict) or source_calendar:
         return _cell(_display_label(claim)) + '：' + shown + '\n\n' + _scope_caption(claim, context) + '\n\n' + '；'.join(_cell(v) for v in _limitations(claim))
     if time_scope and claim.get("target", {}).get("tool") == "compare_periods":
         # Render the existing verified host window, never parse answer prose or

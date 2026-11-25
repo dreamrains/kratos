@@ -527,7 +527,7 @@ def test_cross_interface_s3_chart_numeric_axis(engine,monkeypatch,route,case):
  _s3_numeric_axis_save(case+'_'+route+'.json',{'input':p,'rows':f.to_dict('records'),'captured':captured,'result':str(r),'provider_calls':0,'actual_chart_writes':0})
  if case.endswith('_control'):
   assert len(captured)==1;_s3_numeric_axis_assert_plot(case,captured[0]['figure']);return
- assert not captured;error=json.loads(str(r));assert error['phase']=='admission' and error['code']=='invalid_numeric_line_axis'
+ assert not captured;error=json.loads(str(r));assert error['phase']=='execution' and error['code']=='invalid_numeric_line_axis'
 
 
 @pytest.mark.parametrize("case", ['numeric_axis_raw', 'numeric_axis_negative_sum', 'numeric_axis_raw_control', 'numeric_axis_sum_control', 'numeric_axis_missing_raw_control', 'numeric_axis_missing_sum_control'])

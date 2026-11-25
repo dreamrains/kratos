@@ -453,7 +453,7 @@ def test_sql_ingestion_does_not_report_success_when_read_or_durability_fails(sto
     assert disposed == ([] if phase in {"blocked_query", "connect"} else [True])
     # Failed ingestion now restores the whole namespace, including durable failures.
     assert ws.list_datasets() == before
-    assert not ws.exists("new_sql") and not ws.exists("new_sql__raw")
+    assert not ws._publication_dataset_exists("new_sql") and not ws._publication_dataset_exists("new_sql__raw")
 
 
 @pytest.mark.parametrize("operation", ["DELETE FROM incoming RETURNING amount", "UPDATE incoming SET amount=999 RETURNING amount", "INSERT INTO incoming VALUES (999) RETURNING amount"])

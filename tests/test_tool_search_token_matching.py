@@ -102,11 +102,12 @@ def test_registered_search_exposes_keyword_to_the_model():
     assert tool.parameters["required"] == ["keyword"]
 
 
-def test_registered_search_dispatch_reaches_and_activates_capability():
+def test_registered_search_dispatch_reaches_and_activates_capability(engine):
+    loop=engine[0]
     registry.reset_groups()
     try:
         assert "eda" not in registry._get_active_groups()
-        result = registry.execute("tool_search", {"keyword": "synthesize"})
+        result = native_method_result(loop,"tool_search", {"keyword": "synthesize"})
         assert "synthesize_time_series" in _names(result.summary), result.summary
         assert "eda" in registry._get_active_groups()
     finally:
@@ -117,6 +118,7 @@ from pathlib import Path
 import json,io,hashlib
 import pytest
 from tests.test_trusted_publication_semantics import engine
+from tests.support.publication_runtime import native_method_result
 from tests.test_trusted_publication_runtime import _NativeProductModel
 from data_agent.tools.registry import registry,tool_search
 _DISCOVERY_OUT=Path('tmp/s3-tool-discovery-20261013-r1')
@@ -131,8 +133,9 @@ def _discovery_complete(value):
 @pytest.mark.parametrize('keyword',['name','data'])
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_search_does_not_silently_drop_matches(engine,monkeypatch,route,keyword):
+ loop=engine[0]
  _,cfg=engine;monkeypatch.setitem(globals(),'_DISCOVERY_CASE_OUT',_DISCOVERY_OUT/'evidence'/cfg.sessions_resolved.parents[1].name)
- result=json.loads(tool_search(keyword) if route=='direct' else registry.execute('tool_search',{'keyword':keyword}).summary)
+ result=json.loads(tool_search(keyword) if route=='direct' else native_method_result(loop,'tool_search',{'keyword':keyword}).summary)
  _save_discovery(route+'_'+keyword+'.json',{'result':result,'registered_tools':_discovery_inventory(),'active_groups':sorted(registry._get_active_groups()),'active_definitions':registry.active_definitions(),'provider_calls':0})
  assert _discovery_complete(result)
 @pytest.mark.parametrize('keyword',['name','data'])
@@ -159,7 +162,7 @@ def test_normal_app_discovery_scope_is_transparent_and_data_answer_remains_real(
   response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]})
   events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
   refreshed=http.get('/api/sessions/'+sid).get_json()
- saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);result=json.loads(next(d['web']['summary'] for e,d in events if e=='tool_result' and d['name']=='tool_search'))
+ saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);result=json.JSONDecoder().raw_decode(next(m['content'] for m in manager.get(sid).messages if m.get('role')=='tool' and m.get('name')=='tool_search'))[0]
  export=export_assistant_reply(sid,answer['body'],'md');assert export['status']=='exported';md=cfg.sessions_resolved/sid/'reports'/export['artifact_path'].split('/')[-1]
  _save_discovery('normal_'+keyword+'.json',{'result':result,'registered_tools':_discovery_inventory(),'events':events,'answer':answer,'saved':saved,'refreshed':refreshed,'calls':script.calls,'schemas_seen':script.schemas_seen,'session_dir':str(cfg.sessions_resolved/sid),'csv_text':data.decode(),'upload_ticket':ticket,'export':export,'md_path':str(md),'provider_calls':0});(_DISCOVERY_CASE_OUT/('normal_'+keyword+'.md')).write_bytes(md.read_bytes())
  ends=[d for e,d in events if e=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
@@ -171,10 +174,14 @@ def test_normal_app_discovery_scope_is_transparent_and_data_answer_remains_real(
  assert saved['messages'][-1]['content']==answer['body'] and answer['body'] in md.read_text(encoding='utf-8')
  assert any(m.get('answer_ref')==saved['messages'][-1]['answer_ref'] for m in refreshed['messages'])
  assert _discovery_complete(result)
+ public_summary=next(d['web']['summary'] for e,d in events if e=='tool_result' and d['name']=='tool_search')
+ assert all(row['name'] in public_summary for row in result['tools'])
+ assert str(result['returned']) in public_summary
 
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('keyword',['name','data','column','analysis plan','competing hypotheses','synthesize','kitchen sink plan'])
 def test_complete_discovery_preserves_scores_order_and_summary_range(engine,monkeypatch,route,keyword):
+ loop=engine[0]
  _,cfg=engine;monkeypatch.setitem(globals(),'_DISCOVERY_CASE_OUT',_DISCOVERY_OUT/'evidence'/cfg.sessions_resolved.parents[1].name)
  definitions=_discovery_inventory();kw=keyword.lower().strip();tokens=[t for t in __import__('re').split(r'[\s,;/]+',kw.replace('_',' ')) if t];expected=[]
  for t in definitions:
@@ -183,7 +190,7 @@ def test_complete_discovery_preserves_scores_order_and_summary_range(engine,monk
   if hits:score+=2*hits+int(kw in t['description'].lower())
   if score:expected.append((t['name'],score,t['description']))
  expected.sort(key=lambda item:-item[1])
- result=json.loads(tool_search(keyword) if route=='direct' else registry.execute('tool_search',{'keyword':keyword}).summary)
+ result=json.loads(tool_search(keyword) if route=='direct' else native_method_result(loop,'tool_search',{'keyword':keyword}).summary)
  _save_discovery('scope_'+route+'_'+keyword.replace(' ','_')+'.json',{'result':result,'registered_tools':definitions,'expected':expected,'provider_calls':0})
  assert result['matches']==result['returned']==len(expected)==len(result['tools'])
  assert [(t['name'],t['relevance']) for t in result['tools']]==[(n,s) for n,s,d in expected]
@@ -192,7 +199,8 @@ def test_complete_discovery_preserves_scores_order_and_summary_range(engine,monk
 @pytest.mark.parametrize('keyword',['',' ','\t\n'])
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_empty_discovery_keeps_explicit_error_and_does_not_expand(engine,keyword,route):
- before=set(registry._get_active_groups());result=json.loads(tool_search(keyword) if route=='direct' else registry.execute('tool_search',{'keyword':keyword}).summary)
+ loop=engine[0]
+ before=set(registry._get_active_groups());result=json.loads(tool_search(keyword) if route=='direct' else native_method_result(loop,'tool_search',{'keyword':keyword}).summary)
  assert result.get('error') and registry._get_active_groups()==before
 
 @pytest.mark.parametrize('value',[True,1,1.0,None])
@@ -202,11 +210,15 @@ def test_registry_discovery_invalid_keyword_does_not_expand(engine,value):
 
 def test_discovery_expansion_stays_with_current_agent_context(engine):
  from data_agent.agent.context import AgentContext,use_agent_context
- first=AgentContext('discovery_first');second=AgentContext('discovery_second')
- with use_agent_context(first):
-  result=json.loads(tool_search('synthesize'));assert any(t['name']=='synthesize_time_series' for t in result['tools']);assert 'eda' in registry._get_active_groups()
- with use_agent_context(second):assert registry._get_active_groups()=={'core'}
- with use_agent_context(first):assert 'eda' in registry._get_active_groups()
+ from contextvars import Context
+ def observe():
+  first=AgentContext('discovery_first');second=AgentContext('discovery_second')
+  with use_agent_context(first):
+   result=json.loads(tool_search('synthesize'));assert any(t['name']=='synthesize_time_series' for t in result['tools']);assert 'eda' in registry._get_active_groups()
+  with use_agent_context(second):assert registry._get_active_groups()=={'core'}
+  with use_agent_context(first):assert 'eda' in registry._get_active_groups()
+
+ Context().run(observe)
 
 def test_search_discovers_before_matching_and_uses_existing_expansion(engine,monkeypatch):
  import data_agent.tools as package
@@ -251,11 +263,10 @@ def test_fixed_rehearsal_discovery_reaches_complete_native_contract(engine, monk
     # Unmapped queries and plugin targets retain their literal original input.
     for original in ('load_sql', 'data', 'unknown_plugin_tool'):
         assert ScriptedClient._discovery_keyword(original) == original
-    context = AgentContext('fixed_discovery_' + target)
-    with use_agent_context(context):
-        actual = registry.execute('tool_search', {'keyword': keyword})
-        payload = json.loads(actual.summary)
-        active = registry.active_definitions()
+    loop=engine[0]
+    actual = native_method_result(loop,'tool_search', {'keyword': keyword})
+    payload = json.loads(actual.summary)
+    active = registry.active_definitions()
     _save_discovery('fixed_author_' + target + '.json', {
         'target': target, 'actual_keyword': keyword, 'result': payload,
         'expected_public_description': tool.explanation(),
