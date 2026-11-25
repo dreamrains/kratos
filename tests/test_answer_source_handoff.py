@@ -243,8 +243,16 @@ def test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope(en
     from data_agent.agent.publication.contracts import public_claim_target
     from data_agent.agent.publication.answer_source import build_view
     public,_=build_view(old,'turn');selected={c['id'] for c in public['claims']}
-    assert material['claims']==[{key:c[key] for key in ('id','label','target','unit','scope','limitations')}
-        for c in public['claims'] if c['id'] in selected]
+    assert selected=={c['id'] for c in old['source_snapshot']['claims']
+                     if c['target'].get('statistic')=='sum' and c['value']==180}
+    expected=[]
+    for claim in old['source_snapshot']['claims']:
+        if claim['id'] not in selected:continue
+        row={key:deepcopy(claim[key]) for key in ('id','label','unit','scope','limitations')}
+        row['target']=public_claim_target(claim['target'])
+        row['target'].pop('observed_date_columns',None)
+        expected.append(row)
+    assert material['claims']==expected
     style=[r['answer_style'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')]
     assert any(s['scope']==read_scope and s['audience']=='plain' for s in style)
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw

@@ -119,6 +119,7 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
   actions.append(('record_evidence_record',{'record_json':{'id':'context_note_'+str(i+1),'claim':'记录数9999的未核研究备注','dataset':'experiment','method':'description','tool_calls':['describe_dataset'],'result_summary':'仅用于测试导航职责的备注','limitations':['不能作为当前事实'],'confidence':'high'}}))
   if i==0 and case=='repeated':actions.append(('get_analysis_summary',{}))
  actions.append(('get_analysis_summary',{}))
+ if case=='repeated':actions.append(('get_analysis_summary',{}))
  model,reviewer,app,manager,sdk=_current_record_author(actions,_record_row)
  prompt=content if is_sql else content+'\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
  sid='summary_'+case;raw=b'amount\n10\n20\n30\n';ticket=None
@@ -128,7 +129,11 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
   response=http.post('/api/chat',json={'session_id':sid,'message':prompt,**({'uploads':[ticket]} if ticket else {})});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);loop=manager.get(sid);state=loop.context.analysis_state;results=[json.JSONDecoder().raw_decode(message['content'])[0] for message in loop.messages if message.get('role')=='tool' and message.get('name')=='get_analysis_summary'];folder=_analysis_summary_capture(cfg,'normal_'+case,{'case':case,'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'state':state.to_dict(),'summary_results':results,'model_calls':model.calls,'session_dir':str(cfg.sessions_resolved/sid),'upload':ticket,'upload_hex':raw.hex() if ticket else None,'connection':connection if is_sql else None,'query':query if is_sql else None,'database':str(database) if is_sql else None,'provider_calls':0})
  assert answer['requirement_outcomes'][0]['status']=='answered'
+ raw_results=results;results=[row for row in raw_results if 'evidence_count' in row]
  assert results[0]['evidence_count']==0 and results[-1]['evidence_count']==(2 if case=='repeated' else 1)
+ if case=='repeated':
+  assert sum(r.get('status')=='already_executed' for r in raw_results)==1
+  assert sum(r['tool_name']=='get_analysis_summary' for r in state.tool_receipts)==3
  assert all(r['sample_size']==(0 if case=='sql_empty' else 3) for r in results[-1]['evidence_records'])
  selected={t['ref'] for t in answer['render_trace'] if t['kind']=='claim'}
  assert all(b['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] if c['id'] in selected for b in c['basis_refs'])

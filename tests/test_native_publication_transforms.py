@@ -85,8 +85,9 @@ def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(e
     from data_agent.config import get_config
     (get_config().sessions_resolved/loop.session_id/'partial-cleaning-original-observation.json').write_text(
         json.dumps({'result':result,'host':host},ensure_ascii=False,indent=2),encoding='utf-8')
-    assert any(p['kind']=='operation' and p['status']=='evidence_insufficient'
-               for p in req['pending_deliveries'])
+    assert req['gap']['status']=='evidence_insufficient'
+    assert any(origin.get('proposed_delivery',{}).get('kind')=='operation'
+               and origin.get('products') for origin in req['obligation_origins'])
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
     assert effect["object"]["name"]==result["dataset"] and effect["details"]["missing_handling"]["filled"]==1
     assert effect['completion_gap']['status']=='evidence_insufficient'
@@ -144,7 +145,10 @@ def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine,tmp_path):
     eid,=published_refs(original,'effect')
     effect,=[e for e in original['source_snapshot']['effects'] if e['id']==eid]
     assert effect['details']['missing_handling']['filled']==1 and effect['details']['missing_handling']['remaining']==1
-    assert effect['completion_gap'] and 'text' in effect['completion_gap']['reason']
+    assert effect['completion_gap']['status']=='evidence_insufficient'
+    text_column,=[row for row in effect['details']['missing_handling']['columns'] if row['column']=='text']
+    assert text_column['filled']==0 and text_column['missing_after']==1
+    assert 'text' in visible_text(original['body']) and '部分完成' in original['body']
     with use_agent_context(loop.context):
         created=read_original_frame(loop,effect['object']['name'])
         assert created['amount'].tolist()==[1.,1.] and created['text'].isna().tolist()==[False,True]
@@ -537,7 +541,8 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     # A genuine unconfirmed root exposes the actual selected partial products
     # without allowing a semantic vote to promote their method completeness.
     assert table['id'] in req['product_claim_ids'] and effect['id'] in req['product_effect_ids']
-    assert next(r for r in state.answer_requirements if r['id']==root['id'])['necessary_deliveries'][0]['scope']==original_table['scope']
+    from data_agent.agent.request_requirements import business_delivery_proposals
+    assert business_delivery_proposals(next(r for r in state.answer_requirements if r['id']==root['id']))[0]['scope']==original_table['scope']
     audits=[]
     def review(request):
         audits.append(request)
@@ -785,7 +790,7 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         loop.context.workspace.persist_dataset(loop.session_id, 'orders')
         seed(loop)
         args = {'name': 'orders', 'operation': 'resample', 'date_col': 'day', 'freq': 'D', 'resample_agg': {'amount': 'sum'}}
-        start_args={'datasets':['orders'],'obligations':[dict(source_text=original,dataset='orders',**_partial_resample_original())]}
+        start_args={'datasets':['orders'],'obligations':[_partial_resample_original()]}
         root = native_operation_request(loop, original, ['start_analysis', 'transform_data'],proposed=[
             ToolCall('partial-start','start_analysis',start_args),
             ToolCall('partial-resample','transform_data',args)])

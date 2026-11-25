@@ -239,7 +239,8 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
         median,=[c for c in old['source_snapshot']['claims'] if c['target'].get('statistic')=='50%' and c['target'].get('metric')=='amount']
         assert median['value']==15  # It was already computed, but this primary deliberately withheld its delivery.
         assert median['id'] not in selected and '新增中位数尚未计算' not in latest['body']
-        assert selected==sum_ids and '原合计为180' in latest['body']
+        from tests.support.rendered_text import visible_text
+        assert selected==sum_ids and '原合计为180' in visible_text(latest['body'])
     assert latest['artifact_refs'] == []  # inheritance never silently reselects products
     new_outcomes = [o for o in latest['requirement_outcomes'] if o['requirement_id'] != owner]
     assert new_outcomes and all((o['status'] == 'answered') == (followup == 'same_completed') for o in new_outcomes)

@@ -715,7 +715,11 @@ def test_model_scenario_native_binds_actual_current_model_and_mean_predictions(e
     from data_agent.config import get_config
     (get_config().sessions_resolved/loop.session_id/'model-scenario-original-observation.json').write_text(
         json.dumps({'result':result,'selected':selected,'host':host},ensure_ascii=False,indent=2),encoding='utf-8')
-    assert {c['value'] for c in selected} == {result['baseline'],result['projected'],result['impact']}
+    selected_outputs = {c['basis_refs'][0]['result_path'][-1]:c['value'] for c in selected}
+    assert selected_outputs == {key:result[key] for key in ('baseline','projected','impact')}
+    baseline_mean=sum(pred['baseline'])/n;projected_mean=sum(pred['projected'])/n
+    assert result['impact']=={'absolute':round(projected_mean-baseline_mean,4),
+                             'relative_pct':round((projected_mean-baseline_mean)/abs(baseline_mean)*100,2)}
     assert all(req['gap'] is None for req in host['requirements'])
 
 

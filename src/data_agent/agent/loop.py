@@ -2352,6 +2352,7 @@ class AgentLoop:
         state = self.context.analysis_state
         request_root = next((row for row in state.answer_requirements if row.get('request_root')
                              and row.get('source_message_ref') == response.request_frame.request_id), None)
+        summary_requested = any(call.name == 'get_analysis_summary' for call in calls)
         def receipt_identities():
             result = set()
             if request_root is None:
@@ -2367,6 +2368,18 @@ class AgentLoop:
                 parameters = receipt.get('method_parameters')
                 if not isinstance(parameters, dict):
                     continue  # Historical wire arguments are not a current dispatch.
+                if receipt['tool_name'] == 'get_analysis_summary':
+                    if not summary_requested:
+                        continue
+                    from data_agent.tools.analysis_flow import _analysis_summary
+                    from data_agent.agent.publication.facts import load_receipt_result
+                    try:
+                        _, _, previous, _ = load_receipt_result(
+                            session_id=self.session_id, receipt_id=receipt['id'])
+                    except (ValueError, OSError, KeyError, TypeError):
+                        continue  # An unreadable original cannot prove a duplicate.
+                    if previous != _analysis_summary(state):
+                        continue  # Research metadata changed after this actual read.
                 result.add(_action_identity(receipt['tool_name'], parameters))
             return result
         executed.update(receipt_identities())
@@ -2374,6 +2387,8 @@ class AgentLoop:
         changing_sources = any(call.name in INPUT_OPERATIONS | DATASET_OPERATIONS for call in calls)
         duplicates = {}
         for call in (() if changing_sources else calls):
+            if call.name == 'get_analysis_summary':
+                continue  # Compare its current projection after preceding effects.
             identity = _call_identity(call)
             if identity in executed:
                 duplicates[call.id] = identity
@@ -2388,7 +2403,7 @@ class AgentLoop:
             return {'type': 'tool_result', 'tool_call_id': call.id, 'name': call.name,
                     'web': {'summary': content, 'status': 'already_executed'}, 'duration_ms': 0}
         # Admission mutates the original domain state even for read-only data tools.
-        parallel = (not proposal_errors and not duplicates and len(calls) > 1
+        parallel = (not proposal_errors and not duplicates and not summary_requested and len(calls) > 1
                     and all(tc.name in get_read_only_tools(registry, for_parallel=True) for tc in calls))
         if parallel:
             for tc in calls:
@@ -2400,7 +2415,7 @@ class AgentLoop:
                     yield from (event for event in future.result() if event['type']!='tool_call')
         else:
             for index, tc in enumerate(calls):
-                if tc.id in duplicates or changing_sources and _call_identity(tc) in receipt_identities():
+                if tc.id in duplicates or (changing_sources or tc.name == 'get_analysis_summary') and _call_identity(tc) in receipt_identities():
                     yield duplicate_event(tc)
                     continue
                 yield self._tool_progress_event(tc, round_num)

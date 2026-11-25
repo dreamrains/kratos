@@ -366,7 +366,6 @@ class _ExactRewriteMain(_RewriteMain):
         offered = {tool.get('function', tool)['name'] for tool in tools}
         assert 'submit_answer' in offered and 'rewrite_answer' not in offered
         assert '30.0' in material['body'] and '2026-09-12' in material['body']
-        self.calls.append('submit_answer')
         return rewrite_response(view,source_answer=slots[0],audience='plain',scope='turn',
             content=[{'purpose':'interpretation','text':self.rewrite_text}],call_id='actual_exact_window_rewrite')
 
@@ -1087,6 +1086,10 @@ def test_normal_rewind_resend_preserves_scope_and_same_answer_chain(engine, tmp_
                    ('describe_dataset',_COUNT_ARGS)], _COUNT_FILTERS)
     first_review = _Reviewer(_COUNT_PROMPT, _count_checks(15),
         ('tool_search','load_data','start_analysis','describe_dataset'))
+    if compacted:
+        repeated_limit = ('记录仅反映当前读取范围，尚未进行业务实体去重；已保存答复保留相同来源、方法和限制。\n\n' * 64).rstrip()
+        first.terminal_content = [{'purpose':'limitation','text':repeated_limit}]
+        first_review.texts = (repeated_limit,)
     app, manager = _app(first, first_review)
     sid = 'shared_normal_rewind_resend_' + str(compacted)
     with app.test_client() as http:
@@ -1120,11 +1123,6 @@ def test_normal_rewind_resend_preserves_scope_and_same_answer_chain(engine, tmp_
         if compacted:
             from data_agent.agent.compact import compact_history
             from data_agent.session.history import save_session
-            for index in range(12):
-                loop.messages.extend([{'role':'user','content':'独立归档备注 '+str(index),
-                    'request_id':'rewind_archive_tail_'+str(index)},
-                    {'role':'assistant','content':('原问、来源、权限和已存答复均未改变。\n\n'*64)}])
-            loop._auto_save()
             snapshot = load_canonical_history(sid)
             shorter = compact_history(sid,loop.client,loop.messages,loop._compact_state,token_threshold=0)
             assert len(shorter)<len(loop.messages) and any(m.get('canonical_transcript') for m in shorter)

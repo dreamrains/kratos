@@ -40,10 +40,10 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     from data_agent.agent.publication.snapshots import freeze_host_snapshot
     mechanical = initial.as_dict()
     mechanical.pop('schema', None)
-    requirement = mechanical['requirements'][0]
-    requirement.update(request_root=False, claim_ids=scalar_ids, open_purposes=[], gap=None)
-    requirement.pop('obligation_origins', None)
-    requirement.pop('product_claim_ids', None)
+    original_requirement = mechanical['requirements'][0]
+    requirement = {key:original_requirement[key] for key in ('id','text','source_turn','source_request','withdrawn')}
+    requirement.update(request_root=False,claim_ids=scalar_ids,artifact_ids=[],open_purposes=[],gap=None)
+    mechanical['requirements']=[requirement]
     host=freeze_host_snapshot(**mechanical)
     points=[c for c in host.as_dict()['claims'] if len(c['basis_refs'][0]['result_path'])==3 and c['basis_refs'][0]['result_path'][0]=='points']
     assert len(points)==365 and [c['value'] for c in points]==[p['y'] for p in result['points']]

@@ -884,7 +884,8 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                 scope['sources']=[source for source in scope['sources'] if source['source_ref'] in {'M04-hyp-v1','M04-hyp-v2'}]
                 for source in scope['sources']:
                     source['row_scope']={'start_date':'2026-09-01','end_date':'2026-09-03','filters':{'date_column':'date'}}
-                scope['parameter_limits']=[{'tool':'preview_data','parameter':'n','maximum':3}]
+                scope['parameter_limits']=[{'tool':'preview_data','parameter':'n','maximum':3},
+                    {'tool':'compare_periods','parameter':'period_a','values':['2026-09-01~2026-09-01']}]
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             if bad_replacement == 'stale-conflict' and answers and system == INSTRUCTIONS:
                 request = json.loads(messages[-1]['content'])
@@ -1002,7 +1003,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                 authorization, = [r for r in loop.context.analysis_state.answer_requirements
                                   if r['id'] == preview['request_requirement_id']]
                 permission_path = authorization['execution_authorization']['request_ref']['path']
-                original_request = json.loads((engine[1].sessions_resolved / session_id / permission_path)
+                original_request = json.loads((detached_engine[1].sessions_resolved / session_id / permission_path)
                                               .read_text('utf-8'))['input']
                 expected_proposals=['load_data']
                 assert [p['name'] for p in original_request['proposed_actions'].values()]==expected_proposals

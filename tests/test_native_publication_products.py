@@ -118,7 +118,11 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('effect',effect['id'])]));assert error is None
     retained=next(e for e in loop._accepted_answer['source_snapshot']['effects'] if e['id']==effect['id'])
     assert retained['details']['outputs']['calculation']['product']==pytest.approx(expected,abs=1e-10)
-    assert all(c['id']!=claim['id'] for c in loop._accepted_answer['source_snapshot']['claims'])
+    assert not any(t['kind']=='claim' and t['ref']==claim['id'] and t['disposition']=='accepted'
+                   for t in loop._accepted_answer['render_trace'])
+    from data_agent.agent.publication.answer_source import build_view
+    assert not build_view(loop._accepted_answer,'turn')[0]['claims']
+    assert code not in body
     shown=visible_text(body);data,_=json.JSONDecoder().raw_decode(shown[shown.index('{'):])
     assert data['calculation']['users']==22400 and data['calculation']['rate']==rate
     assert data['calculation']['product']==pytest.approx(expected,abs=1e-10)
@@ -523,7 +527,9 @@ def test_actual_calculation_does_not_close_the_original_open_explanation(engine)
         {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}}])
     from tests.support.plan_inputs import declare_goal_deliveries
     declare_goal_deliveries(loop,[(loop.context.turn_requirement_ids[0],explanation['kind'],explanation['scope'])])
-    reviewer=_NativeProductModel('',None,None,None,[explanation],review_original=original,expected_result_available=False)
+    reviewer=_NativeProductModel('',None,None,None,[explanation],review_original=original,expected_result_available=False,
+        review_proposals=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},
+            {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}}])
     loop.auxiliary_llm_client=reviewer
     _,count=execute(loop,'describe_dataset',{'name':'orders'})
     assert count['shape']['rows']==12
@@ -569,7 +575,9 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
         assert native_calls and all(c['session_id']==loop.session_id and c['receipt_id']==rid for c in native_calls)
     if fault=="post_dispatch":
         from tests.test_native_publication_statistics import _declared_delivery_gap
-        assert _declared_delivery_gap(loop)=='not_computed' and not req['claim_ids']
+        assert _declared_delivery_gap(loop)=='evidence_insufficient' and not req['claim_ids']
+        assert '没有实际预测序列' in req['gap']['reason']
+        assert not any(r['tool_name']=='forecast' for r in loop.context.analysis_state.tool_receipts)
     else:
         from tests.test_native_publication_statistics import _declared_delivery_gap
         assert _declared_delivery_gap(loop)=='failed',req

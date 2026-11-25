@@ -10,14 +10,21 @@ from data_agent.tools.registry import registry
 
 
 def _joint_trust_original(loop, dataset, frame, blocked=False):
+    from dataclasses import replace
     from data_agent.tools.data_io import _record_trust_workflow
     from tests.support.publication_inputs import persist_original_data,read_original_frame
     persist_original_data(loop,dataset,frame)
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,
-        dataset=dataset,df=read_original_frame(loop,dataset),applied=[],needs_confirm=[],
-        quality={"quality_score":0 if blocked else 100,
-                 "block_issues":["Original F-BAD-OTHER: source cannot support formal analysis"] if blocked else []},
-        interpretation_data={"grain":"aggregate","columns_classified":{"key_metrics":["amount"]}},detail_path="")
+    prior=loop.context.workspace_scope
+    loop._AgentLoop__context_operation('bind_dispatch',replace(prior,
+        phase='execution',allowed_datasets=frozenset({dataset})))
+    try:
+        _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,
+            dataset=dataset,df=read_original_frame(loop,dataset),applied=[],needs_confirm=[],
+            quality={"quality_score":0 if blocked else 100,
+                     "block_issues":["Original F-BAD-OTHER: source cannot support formal analysis"] if blocked else []},
+            interpretation_data={"grain":"aggregate","columns_classified":{"key_metrics":["amount"]}},detail_path="")
+    finally:
+        loop._AgentLoop__context_operation('bind_dispatch',prior)
 
 
 def _joint_http_answer(*args,**kwargs):

@@ -87,7 +87,8 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
                 response.tool_calls[0].arguments['products']=[slot for slot,p in view['product_slots'].items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('statistic')=='rows']
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             return response
-    model=FileModel(content,'experiment','describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]},[],
+    model=FileModel(content,'experiment','describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]},
+        [{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}],
         [('quick_profile',{'name':'experiment'}),('start_analysis',{'datasets':['experiment']})])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)

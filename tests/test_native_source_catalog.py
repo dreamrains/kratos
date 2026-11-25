@@ -96,7 +96,7 @@ def original_m04_model(trace):
                 request=json.loads(messages[-1]['content'])
                 assert request['current_request']['text'] in self._s2_inputs()['M04']['prompts']
                 self.original_authorization_requests=getattr(self,'original_authorization_requests',[])+[deepcopy(request)]
-                permitted=('load_data','tool_search','describe_dataset','start_analysis','replace_current_analysis_source','propose_hypotheses','compare_periods')
+                permitted=('load_data','tool_search','describe_dataset','preview_data','start_analysis','replace_current_analysis_source','propose_hypotheses','compare_periods')
                 self.trace.append('scripted_execution_authorization',request_id=request['binding']['request_id'],
                     permitted=list(permitted),provider_calls=0)
                 return authorization_response(request,permitted=permitted)
@@ -292,6 +292,8 @@ def test_read_scope_changes_do_not_change_physical_request_source_snapshot(engin
     loop.messages = [{'role': 'user', 'content': f'计算{primary}记录数。', 'request_id': 'source_boundary'}]
     loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
     from tests.support.publication_runtime import native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    authorize_existing_request(loop,permitted=('start_analysis','describe_dataset'),source_refs=[primary])
     _,started=native_tool_receipt(loop,'registry','start_analysis',{'datasets':[primary]})
     assert not started.get('error'),started
     loop._publication_request_source = request_source_view(loop)
@@ -303,7 +305,7 @@ def test_read_scope_changes_do_not_change_physical_request_source_snapshot(engin
     assert not any(e['type'] == 'error' for e in events), events
     frozen.validate_admission(loop)
     assert workspace._publication_source_identities() == expected
-    # The completed step retains its synthesis raw-read ban for every object;
+    # The exact primary-source grant leaves every listed peer unreadable;
     # a stable control-plane inventory grants no additional execution reads.
     assert workspace.get(other) is None
 

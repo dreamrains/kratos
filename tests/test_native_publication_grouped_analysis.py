@@ -509,7 +509,7 @@ def test_segmentation_storage_validation_without_raw_grant_does_not_expose_frame
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":[1.,2.,10.,11.]}))
     rid,r=execute(loop,"segmentation_analysis",{"name":"orders","features":"x","n_clusters":2})
-    loop.prepare_for_bound_upload()
+    loop._auto_save();loop._reset_turn_tracking()
     boundary=WorkspaceScopeSnapshot(phase="idle",session_id=loop.session_id,allowed_datasets=frozenset())
     with loop.context.bind_workspace_scope(boundary):
         assert loop.context.workspace.get("orders") is None
@@ -648,6 +648,11 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
         from tests.support.source_units import external_source_write
         loop.prepare_for_bound_upload();external_source_write(loop, "ranked",pd.DataFrame({"amount":[-1.]}))
     after_receipt=deepcopy(receipt);after_child=loop.context.workspace._publication_data_identity("ranked")
+    if fault=="changed_object":
+        from data_agent.session.workspace import _read_persisted_snapshot
+        changed_info,changed_frame=_read_persisted_snapshot(loop.session_id,"ranked")
+        after_child=changed_info['data_identity']
+        assert changed_frame['amount'].tolist()==[-1.]
     from data_agent.agent import operation_effects
     original_loader=operation_effects.load_receipt_result;load_attempts=[]
     def observe_load(**kwargs):

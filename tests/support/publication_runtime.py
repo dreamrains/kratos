@@ -835,7 +835,10 @@ def assert_native_call_refusal(loop,events,tool,answer,*,code,arguments,original
         assert read_answer(loop.session_id,replies[0]['answer_ref'])==answer
     assert answer['audit_status']=='reviewed' and not answer['artifact_refs']
     snapshot=answer['source_snapshot']
-    assert all(not snapshot[k] for k in ('claims','artifacts','effects'))
+    assert not snapshot['claims'] and not snapshot['artifacts']
+    inputs={r['id'] for r in loop.context.analysis_state.tool_receipts
+            if r['tool_name']=='load_data' and r.get('request_requirement_id')==roots[0]['id']}
+    assert all(e['action']=='load_data' and e['receipt_id'] in inputs for e in snapshot['effects'])
     original=[r for r in snapshot['requirements'] if r.get('request_root')]
     assert len(original)==1 and original[0]['id']==roots[0]['id']
     assert original[0]['source_request']==original[0]['text']==original_request

@@ -2568,15 +2568,20 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
     expected_paths=[['target','observed_date_columns','columns',column] for column in date_fields]
     assert sorted(accepted_product_detail_paths(answer,'claim',claim['id']))==sorted(expected_paths)
     public,_=build_view(answer,'turn')
-    assert ('PRIVATE_DATE_Alice' in encode(public))==('PRIVATE_DATE_Alice' in date_fields)
+    assert ('PRIVATE_DATE_Alice' in visible_text(public['body']))==('PRIVATE_DATE_Alice' in date_fields)
+    if 'PRIVATE_DATE_Alice' not in date_fields:assert 'PRIVATE_DATE_Alice' not in encode(public)
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
-    assert ('PRIVATE_DATE_Alice' in encode(public_messages(saved['messages'],loop.session_id)))==('PRIVATE_DATE_Alice' in date_fields)
+    shown_messages=public_messages(saved['messages'],loop.session_id)
+    shown_reply=next(row for row in shown_messages if row.get('answer_ref')==reference)
+    assert ('PRIVATE_DATE_Alice' in visible_text(shown_reply['content']))==('PRIVATE_DATE_Alice' in date_fields)
+    if 'PRIVATE_DATE_Alice' not in date_fields:assert 'PRIVATE_DATE_Alice' not in encode(shown_messages)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
-        assert has_numeric_literal(content,30,html=(fmt=='html')) and ('PRIVATE_DATE_Alice' in content)==('PRIVATE_DATE_Alice' in date_fields)
+        assert has_numeric_literal(content,30,html=(fmt=='html')) and ('PRIVATE_DATE_Alice' in visible_text(content,html=(fmt=='html')))==('PRIVATE_DATE_Alice' in date_fields)
+        if 'PRIVATE_DATE_Alice' not in date_fields:assert 'PRIVATE_DATE_Alice' not in content
     assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
     # A real subsequent typed rewrite has no fresh calculation or field grant.
     # It must consume the old body's membership rather than reopen private meta.

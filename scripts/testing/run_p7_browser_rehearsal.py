@@ -928,7 +928,7 @@ class ScriptedClient:
             'analyze_time_series': '原逐记录时间趋势、滑窗变化与自相关候选',
             'ask_user_question': '在分析关键节点向用户提问',
             'compare_periods': '比较两个时间段的真实有限数值合计',
-            'continue_analysis': '本原请求复用明确原业务及其原义务',
+            'continue_analysis': '继续准确原业务',
             'create_chart': '创建可视化图表',
             'curve_fitting': '比较幂律、指数和对数曲线族',
             'export_data': '导出csv',
@@ -938,7 +938,7 @@ class ScriptedClient:
             'reload_data': '以新文件创建同名数据集的新活动版本',
             'replace_current_analysis_source': '当前业务改用已真实加载的来源',
             'run_python': '在受限沙盒中执行自定义',
-            'start_analysis': '把本次原请求登记为独立新业务',
+            'start_analysis': '明确本原问的业务来源与typed结果义务',
             'synthesize_time_series': '按共同明确时区的自然日求和并外对齐',
             'withdraw_current_analysis': '撤回当前业务',
         }.get(tool_name,tool_name)
