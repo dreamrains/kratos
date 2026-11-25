@@ -165,17 +165,75 @@ def synthesis_deliveries(context, arguments):
 def synthesis_method_details(result):
     """The same verified method summary for results and the saved-object effect."""
     from copy import deepcopy
-    counts=[result['aligned_rows'],*result['missing_aligned_dates'].values()]
-    counts += [row[key] for row in result['coverage'].values() for key in ('rows','effective_rows','distinct_dates')]
-    counts += [value for row in result['observation'].values() for key,value in row.items() if key!='reason_counts_may_overlap']
-    if any(type(value) is not int or value<0 for value in counts):
-        raise ContractError('result_contract_mismatch','多源实际计数必须为原非负整数，不能以布尔状态替代。')
-    return {'method':'calendar_day_sum_outer_alignment','status':result['status'],
+    method={'method':'calendar_day_sum_outer_alignment','status':result['status'],
         'date_column':result['date_col'],'source_datasets':list(result['source_datasets']),
         'metric_map':deepcopy(result['parameters']['metric_map']),'grain':result['parameters']['grain'],
         'timezone':result['parameters']['timezone'],'coverage':deepcopy(result['coverage']),
         'observation':deepcopy(result['observation']),'aligned_rows':result['aligned_rows'],
         'missing_aligned_dates':deepcopy(result['missing_aligned_dates'])}
+
+    synthesis_method_items(method)
+    return method
+
+_SYNTHESIS_COVERAGE_ITEMS=(('start','有效日覆盖起点','date'),('end','有效日覆盖终点','date'),
+    ('distinct_dates','有效自然日数','both'))
+_SYNTHESIS_OBSERVATION_ITEMS=(('rows','原始源行数','none'),('effective_rows','有效输入行数','both'),
+    ('excluded_rows','联合排除行数','both'),('missing_dates','日期缺失行数','date'),
+    ('invalid_dates','无效日期行数','date'),('missing_values','数值缺失行数','metric'),
+    ('nonnumeric_values','非数值排除行数','metric'),('nonfinite_values','非有限数值排除行数','metric'))
+
+
+def synthesis_method_items(method):
+    """One source-owned shape and members: path/label/value/source/fields/result path/brief."""
+    from data_agent.agent.publication.contracts import fields,text
+    fields(method,{'method','status','date_column','source_datasets','metric_map','grain','timezone',
+        'coverage','observation','aligned_rows','missing_aligned_dates'})
+    names=method['source_datasets']
+    if (method['method']!='calendar_day_sum_outer_alignment' or method['status'] not in {'supported','partial'}
+            or method['grain']!='calendar_day' or not isinstance(names,list) or len(names)<2
+            or len(set(names))!=len(names) or type(method['aligned_rows']) is not int or method['aligned_rows']<1):
+        raise ValueError('Invalid original calendar-day outer alignment method')
+    text(method['date_column'],limit=2048)
+    if method['timezone'] is not None:text(method['timezone'],limit=2048)
+    for key in ('metric_map','coverage','observation','missing_aligned_dates'):fields(method[key],set(names))
+    for name in names:
+        text(name,limit=2048);text(method['metric_map'][name],limit=2048)
+        coverage=method['coverage'][name];audit=method['observation'][name]
+        fields(coverage,{'metric','rows','effective_rows','start','end','distinct_dates','timezone'})
+        if coverage['metric']!=method['metric_map'][name] or coverage['timezone']!=method['timezone']:
+            raise ValueError('Original per-source metric or timezone mismatch')
+        for key in ('start','end'):text(coverage[key],limit=128)
+        fields(audit,{key for key,_,_ in _SYNTHESIS_OBSERVATION_ITEMS}|{'reason_counts_may_overlap'})
+        counts=[coverage[key] for key in ('rows','effective_rows','distinct_dates')]
+        counts += [value for key,value in audit.items() if key!='reason_counts_may_overlap']
+        counts.append(method['missing_aligned_dates'][name])
+        if audit['reason_counts_may_overlap'] is not True or any(type(value) is not int or value<0 for value in counts):
+            raise ValueError('Invalid original stage count or overlapping exclusion role')
+    date=method['date_column']
+    rows=[([key],label,method[key],None,None,None,True) for key,label in
+        (('method','实际对齐方法'),('status','实际方法状态'),('grain','实际聚合粒度'),('timezone','实际共同数据时区'))]
+    rows += [(['date_column'],'实际输入日期字段',date,names,[date],['parameters'],True),
+        (['aligned_rows'],'对齐行数',method['aligned_rows'],None,None,['aligned_rows'],True)]
+    for name in names:
+        metric=method['metric_map'][name];roles={'date':[date],'metric':[metric],'none':[],'both':[date,metric]}
+        rows.append((['metric_map',name],'实际指标字段',metric,name,[metric],['parameters'],True))
+        for kind,items in (('coverage',_SYNTHESIS_COVERAGE_ITEMS),('observation',_SYNTHESIS_OBSERVATION_ITEMS)):
+            for key,label,role in items:
+                path=[kind,name,key]
+                rows.append((path,label,method[kind][name][key],name,roles[role],path,
+                    kind=='coverage' or key=='effective_rows'))
+        path=['missing_aligned_dates',name]
+        rows.append((path,'对齐并集中无有效观测的日数',method['missing_aligned_dates'][name],None,None,path,False))
+    return rows
+
+
+def synthesis_contribution_items(detail):
+    """The same real daily member roles used for display and qualification."""
+    date=detail['date_column'];metric=detail['metric_column']
+    return [(['day'],'所引值的自然日坐标',detail['day'],[date]),
+        (['date_column'],'本源实际时间字段',date,[date]),(['metric_column'],'本源实际指标字段',metric,[metric]),
+        (['effective_rows'],'本源该日有效贡献行数',detail['effective_rows'],[date,metric]),
+        (['time_range'],'本源该日实际贡献时刻边界',detail['time_range'],[date])]
 
 
 def synthesis_output_fields(method, path, source):

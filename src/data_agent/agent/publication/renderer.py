@@ -661,32 +661,18 @@ def _forecast_caption(claim):
 def _synthesis_caption(method, base):
     if method is None:
         return _cell(_present(base,'原正式产品未保存可核多源方法详情，完整方法依据尚未交付。','limitation'))
-    rows=[];withheld=False
-    for key,label in [('method','实际对齐方法'),('status','实际方法状态'),('grain','实际聚合粒度'),
-        ('timezone','实际共同数据时区'),('date_column','实际输入日期字段'),('aligned_rows','对齐行数')]:
-        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),_displayed_detail([*base,key],method[key])])
-        else:withheld=True
-    pieces=[_table([_heading([*base,'label'],'方法项目'),_heading([*base,'value'],'实际值')],rows)]
-    coverage_labels={'start':'有效日覆盖起点','end':'有效日覆盖终点','distinct_dates':'有效自然日数'}
-    audit_labels={'rows':'原始源行数','effective_rows':'有效输入行数','excluded_rows':'联合排除行数',
-        'missing_dates':'日期缺失行数','invalid_dates':'无效日期行数','missing_values':'数值缺失行数',
-        'nonnumeric_values':'非数值排除行数','nonfinite_values':'非有限数值排除行数'}
+    from data_agent.tools.multifile import synthesis_method_items
+    members=synthesis_method_items(method)
+    shared=[row[:3]+(row[4],) for row in members if len(row[0])==1]
+    pieces=[_method_table(base,shared,'',withheld_text='')]
     for index,source in enumerate(method['source_datasets']):
+        own=[row for row in members if len(row[0])>1 and row[0][1]==source]
         pieces.append(_cell(_present([*base,'source_datasets',index],'来源','heading'))+'：'+_cell(source))
-        values=[]
-        path=[*base,'metric_map',source]
-        if _detail_allowed(path):values.append([_present(path,'实际指标字段','heading'),_displayed_detail(path,method['metric_map'][source])])
-        else:withheld=True
-        for kind,labels in [('coverage',coverage_labels),('observation',audit_labels)]:
-            for key,label in labels.items():
-                path=[*base,kind,source,key]
-                if _detail_allowed(path):values.append([_present(path,label,'heading'),_displayed_detail(path,method[kind][source][key])])
-                else:withheld=True
-        path=[*base,'missing_aligned_dates',source]
-        if _detail_allowed(path):values.append([_present(path,'对齐并集中无有效观测的日数','heading'),_displayed_detail(path,method['missing_aligned_dates'][source])])
-        else:withheld=True
-        if values:pieces.append(_table([_heading([*base,'source_datasets',index,'label'],'来源项目'),
-            _heading([*base,'source_datasets',index,'value'],'实际值')],values))
+        pieces.append(_method_table(base,[row[:3]+(row[4],) for row in own if row[6]],'',withheld_text=''))
+        audit=[row[:3]+(row[4],) for row in own if not row[6]]
+        if any(_detail_allowed([*base,*row[0]]) for row in audit):
+            pieces.append('<details><summary>源整体审计</summary>\n\n'+_method_table(base,audit,'',withheld_text='')+'\n\n</details>')
+    withheld=any(not _detail_allowed([*base,*row[0]]) for row in members)
     if withheld:pieces.append(_cell(_present([*base,'withheld'],
         '部分来源方法或整体审计详情未获本轮披露资格，原完整依据保留。','limitation')))
     pieces.append(_cell(_present([*base,'day_role'],
@@ -707,16 +693,18 @@ def _synthesis_reference_context(claim, member):
     observations=target.get('synthesis_contributions',())
     if index>=len(observations) or source not in observations[index]:return ''
     detail=observations[index][source];base=['target','synthesis_contributions',index,source]
+    from data_agent.tools.multifile import synthesis_method_items,synthesis_contribution_items
     rows=[];withheld=False
-    for key,label in [('day','所引值的自然日坐标'),('date_column','本源实际时间字段'),
-            ('metric_column','本源实际指标字段'),('effective_rows','本源该日有效贡献行数'),
-            ('time_range','本源该日实际贡献时刻边界')]:
-        if _detail_allowed([*base,key]):rows.append([_present([*base,key],label,'heading'),_displayed_detail([*base,key],detail[key])])
+    for path,label,value,_ in synthesis_contribution_items(detail):
+        actual=[*base,*path]
+        if _detail_allowed(actual):rows.append([_present(actual,label,'heading'),_displayed_detail(actual,value)])
         else:withheld=True
     pieces=[_cell(_present([*base,'heading'],'所引日值的方法与范围','heading'))+'：'+_cell(source)]
     config=['target','synthesis_method']
-    for key,label in [('method','实际方法'),('status','实际方法状态'),('grain','实际聚合粒度'),('timezone','实际共同业务时区')]:
-        if _detail_allowed([*config,key]):rows.append([_present([*config,key],label,'heading'),_displayed_detail([*config,key],method[key])])
+    for path,label,value,_,_,source_path,_ in synthesis_method_items(method):
+        if source_path is not None:continue
+        actual=[*config,*path]
+        if _detail_allowed(actual):rows.append([_present(actual,label,'heading'),_displayed_detail(actual,value)])
         else:withheld=True
     if rows:pieces.append(_table([_heading([*base,'label'],'方法项目'),_heading([*base,'value'],'实际值')],rows))
     pieces.append(_cell(_present([*base,'time_roles'],

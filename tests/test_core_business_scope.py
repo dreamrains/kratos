@@ -2487,7 +2487,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
 
 
 @pytest.mark.parametrize('route,case',[(route,case) for route in ('registry','direct','automatic')
-    for case in ('hourly','partial_hour','gaps')]+[('registry',case) for case in
+    for case in ('hourly','partial_hour','gaps','full_source')]+[('registry',case) for case in
     ('midnight','restricted_gap','invalid','same_tz','field_limited')])
 def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_unknown(engine,route,case):
     import json
@@ -2543,6 +2543,8 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     permission['output_limits']=[{'source_ref':'left','fields':['when'] if case=='field_limited' else ['when','revenue'],
         'row_scope':a,'granularities':['aggregate','metadata']},
         {'source_ref':'right','fields':['when','orders'],'row_scope':b,'granularities':['aggregate','metadata']}]
+    if case=='full_source':
+        for limit in permission['output_limits']:limit['row_scope']=None
     author=authorize_existing_request(loop,permitted=['synthesize_time_series'],business_scope=permission,
         proposed=[ToolCall('original_alignment','synthesize_time_series',args)])
     rid,result=native_tool_receipt(loop,route,'synthesize_time_series',args)
@@ -2557,6 +2559,24 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     runtime.publication_prompt(loop)
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
     view=json.loads(offered.view_json);refs={row['ref'] for row in view['product_slots'].values()}
+    if route=='registry' and case=='full_source':
+        from data_agent.agent.publication.snapshots import freeze_host_snapshot
+        from data_agent.agent.publication.contracts import ContractError
+        host=loop._publication_runtime.snapshot.as_dict();mechanical=deepcopy(host);mechanical.pop('schema')
+        assert freeze_host_snapshot(**mechanical).digest==loop._publication_runtime.snapshot.digest
+        for product_kind in ('claim','effect'):
+            for fault in ('owner','bool_count','timezone','extra'):
+                changed=deepcopy(mechanical)
+                item=next(row for row in changed['claims' if product_kind=='claim' else 'effects']
+                    if row.get('id')==whole['id'] or product_kind=='effect' and row.get('receipt_id')==rid)
+                target=item['target' if product_kind=='claim' else 'details'];method=target['synthesis_method']
+                if fault=='owner':
+                    if product_kind=='claim':item['target']['tool']='describe_dataset'
+                    else:item['action']='clean_data'
+                elif fault=='bool_count':method['observation']['left']['rows']=True
+                elif fault=='timezone':method['coverage']['right']['timezone']='PRIVATE_TIMEZONE_Alice'
+                else:method['raw_note']='PRIVATE_Alice'
+                with pytest.raises(ContractError):freeze_host_snapshot(**changed)
     allowed=case not in {'partial_hour','midnight','restricted_gap','field_limited'}
     assert (whole['id'] in refs) is allowed
     if allowed:kind,product='claim',whole
@@ -2586,6 +2606,13 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
         assert [*base,'method'] in paths and [*base,'grain'] in paths
         assert not any(path[:2]==['target','synthesis_contributions'] for path in paths)
     if case=='invalid':assert [*base,'observation','left','rows'] not in paths and [*base,'observation','left','effective_rows'] in paths
+    if case=='full_source':
+        assert body.count('<details><summary>源整体审计</summary>')==2
+        assert [*base,'observation','left','rows'] in paths and [*base,'observation','right','rows'] in paths
+        assert [*base,'coverage','left','start'] in paths and [*base,'metric_map','right'] in paths
+        first=body.index('<details>');closed=body.index('</details>',first)
+        assert '有效日覆盖起点' in body[:first] and '有效输入行数' in body[:first]
+        assert '原始源行数' in body[first:closed] and '原始源行数' not in body[:first]
     public,_=build_view(answer,'turn');assert 'Alice' not in encode(public)
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     assert Context().run(lambda:read_products(loop.context.analysis_state,receipt))==read_products(loop.context.analysis_state,receipt)
@@ -2600,6 +2627,10 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
         export=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt);assert export['status']=='exported'
         text=(cfg.sessions_resolved.parent/export['artifact_path']).read_text(encoding='utf-8');assert 'Alice' not in text
         if allowed:assert all(has_record(text,row) for row in expected)
+        if fmt=='html' and case=='full_source':
+            assert text.count('<details><summary>源整体审计</summary>')==2
+            fold=text.index('<details>');closed=text.index('</details>',fold)
+            assert fold<text.index('<table>',fold)<closed and '&lt;details&gt;' not in text
     assert path.read_bytes()==raw and digest(raw.decode('utf-8'))==reference['sha256']
     from tests.support.publication_inputs import read_original_frame
     child=read_original_frame(loop,'aligned')

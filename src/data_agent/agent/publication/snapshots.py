@@ -494,7 +494,8 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     producer_methods={'transform_data':'transform_method','top_n':'ranking_method',
         'segmentation_analysis':'segmentation_method','cohort_analysis':'cohort_method',
         'analyze_time_series':'time_series_method','attribution_analysis':'attribution_method',
-        'funnel_analysis':'funnel_method','ab_test':'ab_method','forecast':'forecast_method','contribute_decomposition':'contribution_method'}
+        'funnel_analysis':'funnel_method','ab_test':'ab_method','forecast':'forecast_method','contribute_decomposition':'contribution_method',
+        'synthesize_time_series':'synthesis_method'}
     proofs = {}
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
@@ -533,8 +534,10 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             from data_agent.tools.statistics import ab_method_items as method_items
                         elif tool=='forecast':
                             from data_agent.tools.forecasting import forecast_method_items as method_items
-                        else:
+                        elif tool=='contribute_decomposition':
                             from data_agent.tools.eda import contribution_method_items as method_items
+                        else:
+                            from data_agent.tools.multifile import synthesis_method_items as method_items
                         method_items(target[method_key])
                 except ContractError:raise
                 except (ValueError,TypeError,KeyError) as exc:
@@ -585,34 +588,6 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             or not isinstance(view['row_scopes'],list)):
                         raise ContractError('sandbox_input_projection','Python输入副本身份或形状无效。')
             target=claim['target']
-            if 'synthesis_method' in target:
-                method=target['synthesis_method']
-                fields(method,{'method','status','date_column','source_datasets','metric_map','grain','timezone',
-                    'coverage','observation','aligned_rows','missing_aligned_dates'})
-                names=method['source_datasets']
-                if (target['tool']!='synthesize_time_series' or method['method']!='calendar_day_sum_outer_alignment'
-                        or method['status'] not in {'supported','partial'} or method['grain']!='calendar_day'
-                        or not isinstance(names,list) or len(names)<2 or len(set(names))!=len(names)
-                        or type(method['aligned_rows']) is not int or method['aligned_rows']<1):
-                    raise ContractError('synthesis_method','多源方法详情必须绑定真实自然日外对齐。')
-                text(method['date_column'],limit=2048)
-                if method['timezone'] is not None:text(method['timezone'],limit=2048)
-                for key in ('metric_map','coverage','observation','missing_aligned_dates'):fields(method[key],set(names))
-                for name in names:
-                    text(name,limit=2048);text(method['metric_map'][name],limit=2048)
-                    row=method['coverage'][name]
-                    fields(row,{'metric','rows','effective_rows','start','end','distinct_dates','timezone'})
-                    if row['metric']!=method['metric_map'][name] or row['timezone']!=method['timezone']:
-                        raise ContractError('synthesis_method','每源指标或真实时区不一致。')
-                    for key in ('start','end'):text(row[key],limit=128)
-                    audit=method['observation'][name]
-                    fields(audit,{'rows','effective_rows','excluded_rows','missing_dates','invalid_dates',
-                        'missing_values','nonnumeric_values','nonfinite_values','reason_counts_may_overlap'})
-                    counts=[row[key] for key in ('rows','effective_rows','distinct_dates')]
-                    counts += [value for key,value in audit.items() if key!='reason_counts_may_overlap']
-                    counts.append(method['missing_aligned_dates'][name])
-                    if audit['reason_counts_may_overlap'] is not True or any(type(value) is not int or value<0 for value in counts):
-                        raise ContractError('synthesis_method','多源数量必须保真实阶段及重叠原因角色。')
             if 'curve_observation' in target:
                 curve=target['curve_observation']
                 fields(curve,{'method','status','effective_n','observed_x_range','configuration','value_fields','coordinate_fields','label_fields','range_limitation_index'})
@@ -780,6 +755,13 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     or writes.get(effect['object']['name'])!=effect['object']['identity']):
                 raise ContractError('effect_source_writes','载入效果必须绑定原始、分析及可选归档的实际身份。')
         if "details" in effect and not isinstance(effect["details"],dict):raise ContractError("effect_details","操作详情必须为对象。")
+        if 'synthesis_method' in effect.get('details',{}):
+            if effect['action']!='synthesize_time_series':raise ContractError('synthesis_method','多源方法不属于此操作。')
+            from data_agent.tools.multifile import synthesis_method_items
+            try:synthesis_method_items(effect['details']['synthesis_method'])
+            except ContractError:raise
+            except (ValueError,TypeError,KeyError) as exc:
+                raise ContractError('synthesis_method','原多源方法结构无效。') from exc
         if (effect['action']=='transform_data' and effect['arguments'].get('operation') not in {'filter','resample'}
                 and 'transform_method' not in effect.get('details',{})):
             raise ContractError('transform_method','原生变换效果缺少原生产者配置。')

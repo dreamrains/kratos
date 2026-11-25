@@ -680,29 +680,19 @@ def _synthesis_default_path(product):
 
 def _synthesis_detail_paths(output_scope,product,method,effect,checks):
     base=['details' if effect else 'target','synthesis_method']
-    allowed=[[*base,key] for key in ('method','status','grain','timezone')]
-    members=[([*base,'aligned_rows'],None,None,['aligned_rows'])]
-    date=method['date_column']
-    members.append(([*base,'date_column'],list(method['source_datasets']),[date],['parameters']))
-    for source in method['source_datasets']:
-        metric=method['metric_map'][source]
-        members.append(([*base,'metric_map',source],source,[metric],['parameters']))
-        members.append(([*base,'missing_aligned_dates',source],None,None,['missing_aligned_dates',source]))
-        for kind in ('coverage','observation'):
-            for key in method[kind][source]:
-                path=[*base,kind,source,key]
-                if key=='reason_counts_may_overlap' or kind=='coverage' and key not in {'start','end','distinct_dates'}:continue
-                fields=([metric] if key in {'metric','missing_values','nonnumeric_values','nonfinite_values'} else
-                        [] if key=='rows' else [date] if key in {'start','end','timezone','missing_dates','invalid_dates'} else [date,metric])
-                members.append((path,source,fields,[kind,source,key]))
+    from data_agent.tools.multifile import synthesis_method_items,synthesis_contribution_items
+    allowed=[];members=[]
+    for path,_,_,source,fields,source_path,_ in synthesis_method_items(method):
+        actual=[*base,*path]
+        if source_path is None:allowed.append(actual)
+        else:members.append((actual,source,fields,source_path))
     if not effect:
         for index,group in enumerate(product.get('target',{}).get('synthesis_contributions',())):
             for source in group:
-                metric=method['metric_map'][source]
-                for key in ('day','date_column','metric_column','effective_rows','time_range'):
-                    fields=([metric] if key=='metric_column' else [date,metric] if key=='effective_rows' else [date])
-                    source_path=['parameters'] if key in {'date_column','metric_column'} else ['aligned_data',index,source]
-                    members.append((['target','synthesis_contributions',index,source,key],source,fields,source_path))
+                detail=group[source]
+                for path,_,_,fields in synthesis_contribution_items(detail):
+                    source_path=['parameters'] if path[0] in {'date_column','metric_column'} else ['aligned_data',index,source]
+                    members.append((['target','synthesis_contributions',index,source,*path],source,fields,source_path))
     for path,source,fields,source_path in members:
         if output_scope is not None:
             denied=False
