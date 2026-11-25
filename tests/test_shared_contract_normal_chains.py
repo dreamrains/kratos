@@ -642,7 +642,12 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
         def chat(self, messages, system="", **kwargs):
             from data_agent.agent.publication.live_review import INSTRUCTIONS
             if system == INSTRUCTIONS:
-                check_public_inputs(json.loads(messages[-1]["content"]))
+                request=json.loads(messages[-1]['content'])
+                try:check_public_inputs(request)
+                except AssertionError:
+                    self.qualification_errors=getattr(self,'qualification_errors',[])+[{
+                        'check':'normal_actual_review_material','actual':request}]
+                    raise
             return super().chat(messages, system=system, **kwargs)
 
     reviewer = Review(originals=[prompt],texts=[note])

@@ -41,15 +41,12 @@ def test_finite_m05_author_requires_explicit_nonempty_original(original):
 def test_wrong_m05_original_cannot_authorize_a_second_answer(engine,streaming):
     import pandas as pd
     from tests.support.m05_transport import M05Transport,_original_prompts
-    from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
     loop.context.workspace.save_meta(loop.session_id)
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     # Wrong history selector is the only changed author input. The permission
     # oracle still sees and authorizes the unchanged actual first question.
     replay=M05Transport(original_calculation=_original_prompts()[0])
@@ -213,9 +210,6 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     loop, _ = engine
     persist_original_data(loop,'orders', pd.DataFrame({'amount':[10] * 12}))
     loop.context.workspace.save_meta(loop.session_id)
-    from data_agent.tools.data_io import _record_trust_workflow
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     original = '请先计算当前记录数和amount总额，说明证据限制。'
     transport = M05Transport(fault=fault, original_calculation=original)
     loop.client = LLMClient(model_id='private/native-offline', max_tokens=65536, transport=transport, request_policy=ONE_SHOT)
@@ -329,14 +323,11 @@ def test_original_non_describe_native_choices_reach_real_products(engine,streami
     """Raw S4 counterexamples plus an independent family; no legacy plan shim."""
     import pandas as pd
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=30),
         'x':range(1,31),'amount':range(1,31)}))
     loop.context.workspace.save_meta(loop.session_id)
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     model=_NativeProductModel('计算当前原方法的完整结果','orders',tool,args,[])
     loop.client=model;loop.auxiliary_llm_client=model
     text='请列出当前会话可见数据；找不到 missing_orders 时只说明缺口。' if tool=='list_data' else '请实际计算当前orders的'+tool+'完整结果，保留方法边界。'
@@ -396,12 +387,9 @@ def test_native_empty_catalog_is_bound_metadata_and_does_not_fabricate_data(engi
 @pytest.mark.parametrize('later_request',[False,True])
 def test_native_receipt_cannot_rewrite_original_selected_parameters(engine,later_request):
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     model=_NativeProductModel('计算amount分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[])
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='计算orders中amount的原分布。')
@@ -419,11 +407,8 @@ def test_native_receipt_cannot_rewrite_original_selected_parameters(engine,later
 
 def test_completed_requests_do_not_consume_future_execution_plan_capacity(engine):
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.tools.data_io import _record_trust_workflow
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     originals=[]
     for turn in range(13):
         model=_NativeProductModel('本次只核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[])
@@ -444,11 +429,8 @@ def test_new_native_call_keeps_prior_failure_without_borrowing_its_step(engine,m
     from copy import deepcopy
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.tools import eda
-    from data_agent.tools.data_io import _record_trust_workflow
     loop,_=engine
     state=loop.context.analysis_state
-    _record_trust_workflow(session_id=loop.session_id,state=state,dataset='orders',
-        df=read_original_frame(loop, 'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     model=_NativeProductModel('计算分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[])
     loop.client=model;loop.auxiliary_llm_client=model
     with monkeypatch.context() as fault:

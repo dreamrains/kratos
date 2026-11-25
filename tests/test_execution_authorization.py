@@ -217,7 +217,11 @@ class PermissionClient:
                        and row['end'] == len(self.request) for row in source['spans'])
             if self.mode=='provider_timeout':raise HardRequestTimeout('Controlled authorization deadline')
             if self.mode=='process_lost':raise LostAuthorizationCaller('Original caller lost after request dispatch')
-            response=authorization_response(request,permitted=self.permitted,business_scope=getattr(self,'business_scope',None))
+            # The malformed duplicate must actually be returned, not fail while
+            # constructing it from an empty deny response. This one negative
+            # has an explicitly authored real base grant before duplication.
+            response=authorization_response(request,permitted=('describe_dataset',) if self.mode=='duplicate_source' else self.permitted,
+                business_scope=getattr(self,'business_scope',None))
             if self.mode=='unknown':
                 response.tool_calls[0].arguments['business_scope']={'decision':'unknown',
         'businesses':[],

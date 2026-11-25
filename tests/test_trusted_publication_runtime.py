@@ -507,7 +507,8 @@ def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engi
             response=super().chat(*args,**kwargs)
             if response.has_tool_calls: response.text="Unaccepted intermediate assertion: 999 rows."
             return response
-    loop.client=IntermediateClient(loop,"describe_dataset",{"name":"orders"})
+    actual_arguments={"name":"orders","record_count":True,"sum_columns":[]}
+    loop.client=IntermediateClient(loop,"describe_dataset",actual_arguments)
     if fault:
         import data_agent.session.history as store
         original=store.commit_accepted_answer
@@ -534,7 +535,7 @@ def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engi
     assert progress and all('arguments' not in data and data['name'] and data['tool_call_id'] for data in progress)
     actual=[call for message in saved for call in message.get('tool_calls',())
         if call['function']['name']=='describe_dataset']
-    assert actual and json.loads(actual[0]['function']['arguments'])=={'name':'orders'}
+    assert actual and json.loads(actual[0]['function']['arguments'])==actual_arguments
     if fault:
         assert body=="" and loop.context.analysis_state.accepted_answers==[]
         assert not [m for m in saved if m.get("answer_ref")]
