@@ -2353,7 +2353,8 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     response=Response(tool_calls=[ToolCall('fill_terminal','submit_answer',payload)]);response.request_frame=offered
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
     assert error is None and (marker in body)==(case=='accept_default') and '操作部分完成' in body
-    assert effect['object']['name'] in body and '原始行数' in body and '最终行数' in body
+    from tests.support.rendered_text import visible_text
+    assert effect['object']['name'] in visible_text(body) and '原始行数' in body and '最终行数' in body
     if case=='replacement':assert replacement in body
     if case=='field_limited':assert 'segment' not in body and '披露资格' in body
     else:assert '处理前缺失单元格' in body and '最终缺失单元格' in body
@@ -3139,12 +3140,14 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
         from data_agent.agent.publication.presentation_scope import product_detail_paths
         fingerprint=Workspace._frame_fingerprint;scans=[]
         def observed_fingerprint(frame):
-            scans.append(frame.shape)
+            import traceback
+            scans.append(tuple((row.name,row.lineno) for row in traceback.extract_stack(limit=5)[:-1]))
             return fingerprint(frame)
         with monkeypatch.context() as scan_probe:
             scan_probe.setattr(Workspace,'_frame_fingerprint',staticmethod(observed_fingerprint))
             product_detail_paths(authorized,claims,effects)
-        assert 0<len(scans)<=6,scans  # one source, many point/diagnostic paths
+        from collections import Counter
+        assert 0<len(scans)<=6,Counter(scans)  # one source, many point/diagnostic paths
     excluded=disclosure_exclusions(*authorized,catalogue,claims,artifacts,effects,row_checks=row_checks)
     allowed=case in {'maturity','zero','invalid','relative_old'}
     if case=='empty_unknown':
@@ -5547,12 +5550,14 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(e
         from data_agent.agent.publication.presentation_scope import product_detail_paths
         fingerprint=Workspace._frame_fingerprint;scans=[]
         def observed_fingerprint(frame):
-            scans.append(frame.shape)
+            import traceback
+            scans.append(tuple((row.name,row.lineno) for row in traceback.extract_stack(limit=5)[:-1]))
             return fingerprint(frame)
         with monkeypatch.context() as scan_probe:
             scan_probe.setattr(Workspace,'_frame_fingerprint',staticmethod(observed_fingerprint))
             product_detail_paths(receipt_output_scope(loop.context,receipt),claims,[])
-        assert 0<len(scans)<=12,scans  # child plus exact parent, not per point/field
+        from collections import Counter
+        assert 0<len(scans)<=12,Counter(scans)  # child plus exact parent, not per point/field
     if operation in {'resample','rename'}:
         from plotly.graph_objects import Figure
         def unavailable(self,**kwargs):raise RuntimeError('Fixed image renderer unavailable; preserve original interactive arrays.')

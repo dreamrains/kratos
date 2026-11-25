@@ -336,7 +336,8 @@ class M05Transport:
                     row_ref=next(row['ref'] for row in context['product_slots'].values()
                         if row.get('target',{}).get('statistic')=='rows')
                     self.original_presentation=[{'slot':next(row['slot'] for row in context['presentation_slots']
-                        if row['owner'].get('ref')==row_ref and row['role']==role),'text':text}
+                        if row['owner'].get('ref') in displayed and row['role']==role
+                        and (role!='column_label' or row['owner']['ref']==row_ref)),'text':text}
                         for role,text in [('column_label','Verified metric'),('caption','Verified method'),('limitation','Verified limitation')]]
                     calls[0][2]['content']=deepcopy(content)
                     calls[0][2]['presentation']=deepcopy(self.original_presentation)
