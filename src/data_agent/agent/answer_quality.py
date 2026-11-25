@@ -69,7 +69,7 @@ def measure_evidence(answer_text: str, state, *, answer_ref=None, oracles=(), cr
     import math
     from data_agent.agent.publication.contracts import digest, encode
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.answer_source import _baseline_product_views
+    from data_agent.agent.publication.answer_source import _baseline_product_views,build_view
     from data_agent.agent.context import AgentContext, use_agent_context
     checked, failed, not_evaluated = [], [], []
     def observation(bucket, check, reason, **basis):
@@ -82,7 +82,7 @@ def measure_evidence(answer_text: str, state, *, answer_ref=None, oracles=(), cr
                 if ref.get('content_sha256')==digest(answer_text)]
     if answer_ref is not None:
         candidates=[ref for ref in candidates if ref==answer_ref]
-    answer=None; products={kind:{} for kind in ('claim','artifact','effect')}
+    answer=None; formal_members=None; products={kind:{} for kind in ('claim','artifact','effect')}
     if len(candidates)!=1:
         observation(not_evaluated,'accepted_answer','missing_or_ambiguous_exact_answer')
     else:
@@ -98,6 +98,11 @@ def measure_evidence(answer_text: str, state, *, answer_ref=None, oracles=(), cr
                     context.workspace._restore_persisted_snapshot(name)
                 context.workspace._restore_persisted_namespace_metadata()
                 products=_baseline_product_views(loop,reference,answer=answer)
+                view,_=build_view(answer,'turn')
+                # The same accepted public members, not hashes in place of
+                # evidence or a dump of private execution context. The answer
+                # body is already a separate judge input and is not copied.
+                formal_members={key:deepcopy(value) for key,value in view.items() if key!='body'}
             observation(checked,'accepted_answer','exact_bytes_and_current_formal_members',answer_ref=deepcopy(reference))
             for kind,members in products.items():
                 for ref,member in members.items():
@@ -108,7 +113,7 @@ def measure_evidence(answer_text: str, state, *, answer_ref=None, oracles=(), cr
             # A registered witness that fails its actual reader is a failure;
             # an absent witness above is not an implicitly passing empty set.
             observation(failed,'accepted_answer',getattr(exc,'code','invalid_original'),answer_ref=deepcopy(reference))
-            answer=None
+            answer=None;formal_members=None
     for index,oracle in enumerate(oracles):
         identifier=str(oracle.get('id',index)) if isinstance(oracle,dict) else str(index)
         if (not isinstance(oracle,dict) or set(oracle)-{'id','kind','product_ref','target','path','expected','absolute_tolerance'}
@@ -150,14 +155,15 @@ def measure_evidence(answer_text: str, state, *, answer_ref=None, oracles=(), cr
     outcomes=deepcopy(answer.get('requirement_outcomes',[])) if answer is not None else []
     return {'status':'failed' if failed else 'not_evaluated' if not_evaluated else 'checked',
         'checked':checked,'failed':failed,'not_evaluated':not_evaluated,
-        'publication_outcomes':outcomes}
+        'publication_outcomes':outcomes,'formal_members':formal_members}
 
 
 def build_judge_context(state, question: str, *, evidence=None) -> dict[str, Any]:
     bundles=getattr(state,'data_understanding_bundles',[]) or []
     from data_agent.agent.data_understanding import build_user_data_brief
     brief=build_user_data_brief(bundles[-1]) if bundles else {'datasets':[],'relationships':[]}
-    # Carry only the exact measurement's identities and observed diagnostics.
-    # The soft judge cannot turn an unavailable original into factual support.
+    # Carry the exact formal member values, identities and diagnostics from
+    # this measurement. Missing evidence remains unmeasured; the soft judge
+    # cannot turn a hash, publication outcome or unavailable original into truth.
     return {'question':question,'data_brief':{**brief,'evidence_diagnostics':evidence or {
         'status':'not_evaluated','reason':'measurement_not_supplied'}}}

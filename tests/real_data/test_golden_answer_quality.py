@@ -389,6 +389,7 @@ def _checked_measurement_unit(monkeypatch,answer_text,value):
     answer={'body':answer_text,'source_snapshot':{'data_identities':{}},'requirement_outcomes':[]}
     monkeypatch.setattr(answers,'read_answer',lambda session,reference:answer if reference==ref else None)
     monkeypatch.setattr(sources,'_baseline_product_views',lambda *args,**kwargs:{'claim':{'actual_growth':product},'artifact':{},'effect':{}})
+    monkeypatch.setattr(sources,'build_view',lambda *args,**kwargs:({'claims':[{'id':product['id'],'value':value}], 'body':answer_text},{}))
     return state,{'id':'independent_growth','kind':'claim','product_ref':'actual_growth','path':['value'],'expected':20}
 
 
@@ -409,7 +410,7 @@ def test_lexical_similarity_cannot_certify_evidence_support(tmp_path,monkeypatch
 def test_quality_report_marks_missing_witness_as_not_evaluated():
     state=_FakeState(evidence=[{'claim':'收入增长20%','result_summary':'收入增长20%'}])
     result=aq.measure_evidence('收入增长20%。',state)
-    assert result['status']=='not_evaluated' and not result['checked']
+    assert result['status']=='not_evaluated' and not result['checked'] and result['formal_members'] is None
     assert {row['check'] for row in result['not_evaluated']}=={'accepted_answer','independent_oracles'}
 
 
@@ -436,7 +437,7 @@ def test_registered_quality_original_failure_is_not_an_empty_pass(monkeypatch):
     def bad_original(*args):raise ContractError('answer_digest','wrong SHA')
     monkeypatch.setattr(answers,'read_answer',bad_original)
     result=aq.measure_evidence('收入增长20%。',state,oracles=[oracle])
-    assert result['status']=='failed' and result['failed'][0]['reason']=='answer_digest'
+    assert result['status']=='failed' and result['failed'][0]['reason']=='answer_digest' and result['formal_members'] is None
     assert result['not_evaluated'][0]['reason']=='accepted_original_unavailable'
 
 
@@ -462,6 +463,22 @@ def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(eng
         'path':['value'],'expected':180}
     evidence=measure_evidence(answer['body'],state,answer_ref=reference,oracles=[oracle])
     assert evidence['status']=='checked',evidence
+    # The existing soft judge receives actual selected 180 and its source
+    # identity, not only a product hash. It still cannot replace the oracle.
+    members=evidence['formal_members']
+    assert any(row['value']==180 and row['target'].get('metric')=='amount' for row in members['claims'])
+    assert 'body' not in members and 'source_snapshot' not in members
+    assert members['answer_id']==answer['answer_id'] and members['source_versions']
+    judge=_StubClient('{"rigor":{"score":4,"rationale":"Fixed soft assessment, not a truth oracle."}}')
+    evaluated=gar.evaluate_answer(answer['body'],state,'报告orders的amount原合计。',['rigor'],
+        judge_client=judge,answer_ref=reference,oracles=[oracle])
+    assert evaluated['evidence']['status']=='checked' and len(judge.calls)==1
+    from data_agent.agent.answer_quality import build_judge_context
+    context=build_judge_context(state,'报告orders的amount原合计。',evidence=evaluated['evidence'])
+    assert context['data_brief']['evidence_diagnostics']['formal_members']==members
+    actual=json.loads(judge.calls[0]['messages'][0]['content'].split('Data brief (not raw rows): ',1)[1].split('\nAnswer to assess:',1)[0])
+    assert actual['evidence_diagnostics']['formal_members']==members
+
     failed=measure_evidence(answer['body'],state,answer_ref=reference,oracles=[{**oracle,'expected':181}])
     assert failed['status']=='failed',failed
     unknown=measure_evidence(answer['body'],state,answer_ref=reference)

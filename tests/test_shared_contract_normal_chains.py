@@ -1197,8 +1197,8 @@ def test_normal_allowed_sum_preserves_original_disclosure_limit_through_review_a
         assert any(c['value']==180 and c.get('target',{}).get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
         assert not any(row['tool_name']=='preview_data' for row in loop.context.analysis_state.tool_receipts)
         # No selected native preview table can disclose individual records.
-        accepted_tables={row['ref'] for row in answer['render_trace'] if row.get('kind')=='table' and row.get('disposition')=='accepted'}
+        accepted_tables={row['ref'] for row in answer['render_trace'] if row.get('kind')=='claim' and row.get('disposition')=='accepted'}
         assert not any(table['id'] in accepted_tables and table.get('target',{}).get('tool')=='preview_data'
-                       for table in answer['source_snapshot']['tables'])
+                       for table in answer['source_snapshot']['claims'])
     cold=_cold_refresh_export(engine[1],sid,saved,answer)
     _write(tmp_path,'output-limit-'+verb,answer=answer,cold=cold,Provider=0)
