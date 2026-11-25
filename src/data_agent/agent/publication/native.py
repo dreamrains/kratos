@@ -504,7 +504,14 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if key=="total_change_pct" and claim["value"] is None:
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"前期值为0，总体变化百分比未知；原值与绝对变化保留。"}
     if receipt["tool_name"]=="top_n":
+        parameters=result['parameters']
+        ranking={'sort_by':parameters['sort_by'],'ascending':parameters['ascending'],'requested_n':parameters['n'],
+            'columns':deepcopy(parameters['columns']),'source_rows':result['observation']['source_rows'],
+            'returned_rows':result['observation']['returned_rows']}
+        from data_agent.tools.eda import top_n_method_items
+        top_n_method_items(ranking)
         for claim in facts:
+            claim['target']['ranking_method']=deepcopy(ranking)
             key=claim["basis_refs"][0]["result_path"][0]
             claim["target"]["deliverable"]=key in {"records","observation","n"}
             if key=='n':claim['unit']='条'

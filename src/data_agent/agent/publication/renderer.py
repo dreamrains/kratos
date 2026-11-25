@@ -332,7 +332,7 @@ def _business_table(claim, context, *, shared_comparison_scope=False):
             columns = list(params["topn_columns"])
             for row in value:
                 columns.extend(k for k in row if k not in columns)
-            heading = _cell(_present(['target','business_product','parameters','topn_sort_by'], '按 ')) + _cell(params["topn_sort_by"]) + _cell(_present(['target','business_product','parameters','topn_ascending'], " 升序" if params["topn_ascending"] else " 降序")) + _cell(_present(['target','business_product','parameters','topn_n'], '；请求前 ')) + _cell(params["topn_n"]) + _cell(_present(['value'], ' 条记录'))
+            heading = _cell(_present(['value','heading'], '实际排序记录', 'heading'))
             shown = heading + "\n\n" + _table(columns, [[row.get(k) for k in columns] for row in value])
             if not value:
                 shown += '\n\n' + _cell(_present(['value'], '当前排行范围无返回记录。', 'status_text'))
@@ -822,6 +822,9 @@ def reference_context_text(claim, members):
     if target.get('tool')=='transform_data' and target.get('transform_method') is not None and any(
             row['kind']=='quantity' and row['path']==[] for row in members):
         return _transform_caption(target['transform_method'],['target','transform_method'],target['parameters']['name'])
+    if target.get('tool')=='top_n' and target.get('ranking_method') is not None and any(
+            row['kind']=='quantity' and row['path']==[] for row in members):
+        return _ranking_caption(target['ranking_method'])
     if (target.get('tool')!='forecast' or basis[0].get('result_path')!=['forecast']
             or not target.get('forecast_method')):return ''
     indices=sorted({row['path'][0] for row in members if row['kind']=='quantity'
@@ -843,6 +846,28 @@ def reference_context_text(claim, members):
     return '\n\n'.join(pieces)
 
 
+def _ranking_caption(method):
+    from data_agent.tools.eda import top_n_method_items
+    path=['target','ranking_method'];members=top_n_method_items(method)
+    allowed=[row for row in members if _detail_allowed([*path,*row[0]])]
+    values=[];summary=[]
+    for member,label,value,_ in allowed:
+        actual=_displayed_detail([*path,*member],value)
+        if member==['sort_by']:summary.append(_cell(_present([*path,*member],'按 '))+_cell(actual))
+        elif member==['ascending']:
+            direction=_cell('升序' if actual else '降序')
+            if any(row[0]==['sort_by'] for row in allowed):summary[-1]+=' '+direction
+            else:summary.append(_cell(_present([*path,*member],'实际方向：'))+direction)
+        elif member==['requested_n']:summary.append(_cell(_present([*path,*member],'请求前 '))+_cell(actual)+_cell(_present([*path,'n_unit'],' 条记录')))
+        else:values.append([_present([*path,*member],label,'heading'),actual])
+    pieces=[_cell(_present([*path,'method'],'实际方法：按输入记录sort_values后head；并列次序及缺失置后沿原方法。'))]
+    if summary:pieces.append('；'.join(summary))
+    if values:pieces.append(_table([_heading([*path,'label'],'配置项'),_heading([*path,'value'],'实际值')],values))
+    if len(allowed)!=len(members):pieces.append(_cell(_present([*path,'withheld'],
+        '部分排序方法详情未获本轮披露资格；完整实际配置及原结果保留。','limitation')))
+    return '\n\n'.join(pieces)
+
+
 def _transform_caption(method,path,name):
     if method is None:
         return _cell(_present(path,'原变换的必要配置详情尚不可核，原执行依据保留。','limitation'))
@@ -859,6 +884,8 @@ def _transform_caption(method,path,name):
 
 def _scope_caption(claim, context, *, include_time=True):
     scope = claim["scope"]
+    if claim.get('target',{}).get('tool')=='top_n':
+        return _ranking_caption(claim['target']['ranking_method'])
     if claim.get('target',{}).get('tool')=='run_python':
         return _python_input_details(claim)
     if claim.get('target',{}).get('tool')=='contribute_decomposition':
@@ -1358,6 +1385,9 @@ class Renderer:
             for path in self._rendered_details.get(source['id'],()):
                 mapped=None
                 if (path[:2]==['target','curve_observation'] or
+                        path[:2]==['target','ranking_method']
+                            and claim.get('target',{}).get('ranking_method')==source.get('target',{}).get('ranking_method')
+                            and claim['target']['parameters']==source['target']['parameters'] or
                         path[:2]==['target','transform_method']
                             and claim.get('target',{}).get('transform_method')==source.get('target',{}).get('transform_method')
                             and claim['target']['parameters']==source['target']['parameters'] or

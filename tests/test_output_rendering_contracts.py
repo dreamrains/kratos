@@ -219,7 +219,11 @@ def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivere
 def _business_render_claim(tool, output, value):
     params = ({"topn_output":output,"topn_columns":["group","amount"],"topn_sort_by":"amount","topn_ascending":False,"topn_n":4}
               if tool == "top_n" else {"comparison_output":output,"comparison_dimensions":["group"],"comparison_formulas":{}})
-    return {"label":"original label","value":value,"unit":None,"scope":{"dataset":"experiment","population":"当前范围","grain":"原计算粒度","time_scope":json.dumps({"period_a":["2026-09-01","2026-09-02"],"period_b":["2026-09-03","2026-09-06"]})},"limitations":["关联不证明因果"],"target":{"tool":tool,"business_product":{"kind":"table","metrics":["amount"],"parameters":params}},"basis_refs":[{"session_id":"s","receipt_id":"r","tool_name":tool,"result_sha256":"sha256:original","data_identities":{"experiment":{"version_id":"v1"}},"result_path":["records" if tool=="top_n" else "comparisons"]}]}
+    claim={"label":"original label","value":value,"unit":None,"scope":{"dataset":"experiment","population":"当前范围","grain":"原计算粒度","time_scope":json.dumps({"period_a":["2026-09-01","2026-09-02"],"period_b":["2026-09-03","2026-09-06"]})},"limitations":["关联不证明因果"],"target":{"tool":tool,"business_product":{"kind":"table","metrics":["amount"],"parameters":params}},"basis_refs":[{"session_id":"s","receipt_id":"r","tool_name":tool,"result_sha256":"sha256:original","data_identities":{"experiment":{"version_id":"v1"}},"result_path":["records" if tool=="top_n" else "comparisons"]}]}
+    if tool=='top_n':
+        claim['target']['ranking_method']={'sort_by':'amount','ascending':False,'requested_n':4,
+            'columns':['group','amount'],'source_rows':len(value),'returned_rows':len(value)}
+    return claim
 
 
 def test_business_topn_table_keeps_original_precision_unknown_zero_order_and_safe_text():

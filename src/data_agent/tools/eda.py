@@ -1093,6 +1093,28 @@ def _top_n_selection(frame,arguments):
     return top,result
 
 
+def top_n_method_items(method):
+    """The ranking producer's finite actual configuration and count roles."""
+    from data_agent.agent.publication.contracts import fields
+    fields(method,{'sort_by','ascending','requested_n','columns','source_rows','returned_rows'})
+    if not isinstance(method['sort_by'],str) or not method['sort_by'] or type(method['ascending']) is not bool:
+        raise ValueError('Invalid actual ranking column or direction')
+    columns=method['columns']
+    if (not isinstance(columns,list) or not columns or any(not isinstance(c,str) or not c for c in columns)
+            or len(set(columns))!=len(columns)):
+        raise ValueError('Invalid actual ranking columns')
+    if (any(type(method[key]) is not int for key in ('requested_n','source_rows','returned_rows'))
+            or method['requested_n']<1 or not 0<=method['returned_rows']<=min(method['source_rows'],method['requested_n'])):
+        raise ValueError('Invalid actual ranking counts')
+    rows=[(['sort_by'],'实际排序字段',method['sort_by'],[method['sort_by']]),
+        (['ascending'],'实际升序配置',method['ascending'],[]),
+        (['requested_n'],'请求返回上限',method['requested_n'],[]),
+        (['source_rows'],'来源记录数',method['source_rows'],[]),
+        (['returned_rows'],'实际返回记录数',method['returned_rows'],[])]
+    rows.extend((['columns',i],'实际返回字段',column,[column]) for i,column in enumerate(columns))
+    return rows
+
+
 @registry.register(
     name="contribute_decomposition",
     input_fields=lambda context,arguments:eda_input_fields(context,arguments,"contribute_decomposition"),

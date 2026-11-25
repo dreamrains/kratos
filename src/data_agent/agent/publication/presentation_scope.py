@@ -381,6 +381,21 @@ def product_detail_paths(output_scope, claims, effects):
     from copy import deepcopy
     result = {}
     row_checks = {}  # one qualification call; no saved scope index or grants
+    for product in claims:
+        target=product.get('target',{});method=target.get('ranking_method')
+        if method is None:continue
+        from data_agent.tools.eda import top_n_method_items
+        allowed=[];identities=product['basis_refs'][0]['data_identities']
+        for path,_,_,columns in top_n_method_items(method):
+            if output_scope is not None:
+                view=dict(product,basis_refs=[],data_identities=deepcopy(identities),target={
+                    'dataset':target['dataset'],'tool':'top_n','parameters':target['parameters'],
+                    'output_scope':{'fields':columns,'granularity':'metadata','row_scope':None}})
+                row={'id':product['id'],'kind':'measurement','claim_ids':[product['id']],'artifact_ids':[],
+                    'data_identities':identities,'metrics':columns,'parameters':{}}
+                if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):continue
+            allowed.append(['target','ranking_method',*path])
+        result[product['id']]=allowed
     for product in [*claims,*effects]:
         effect=product.get('action')=='transform_data'
         target=product.get('target',{})
@@ -980,7 +995,7 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                         if within is not True:excluded.add(ref);break
                         continue
                     if (output is not None and output['row_scope'] is None
-                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting','contribute_decomposition'} or row['kind']=='chart')):
+                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting','contribute_decomposition','top_n'} or row['kind']=='chart')):
                         # A verified complete source is an upper bound on the
                         # plotted rows/aggregates. Do not invent a parameter
                         # window or pick a date column when none was selected.

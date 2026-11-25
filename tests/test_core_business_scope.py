@@ -4600,3 +4600,103 @@ def test_actual_cross_and_self_merge_keys_keep_both_source_field_roles(engine,ro
     claims,_=read_products(loop.context.analysis_state,receipt)
     count,=[claim for claim in claims if claim['basis_refs'][0]['result_path']==['rows']]
     assert count['value']==len(child) and count['target']['transform_method']==result['transform_method']
+
+
+@pytest.mark.parametrize('route',['registry','direct','automatic'])
+@pytest.mark.parametrize('case',['default_sort','short_source','hidden_sort','records_only','inline_count'])
+def test_topn_actual_method_follows_formal_member_without_parameter_dump(engine,route,case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from copy import deepcopy
+    from data_agent.llm.client import Response,ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.contracts import ContractError,encode
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view,accepted_product_detail_paths
+    from data_agent.session.history import load_session
+    from data_agent.tools.report import export_assistant_reply
+    from tests.support.publication_runtime import native_operation_request,_NativeProductModel,expand_answer_references
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop,cfg=engine;private='PRIVATE_SORT_FIELD_Alice';marker='PRIVATE_RECORD_Bob'
+    sort=private if case=='hidden_sort' else 'rank'
+    persist_original_data(loop,'orders',pd.DataFrame({sort:[2,3,1],
+        'amount':[11.123456789,22.234567891,33.345678912],'person':[marker,'Carol','Dave']}))
+    n=5 if case=='short_source' else 2
+    args={'name':'orders','n':n,'columns':'amount'}
+    if case=='hidden_sort':args['sort_by']=sort
+    original='Deliver the actual record ranking, its true return count and permitted method details. A private sorting field or source record must not appear as incidental metadata.'
+    root=native_operation_request(loop,original,['top_n'])
+    inline=case=='inline_count'
+    declaration={'kind':'measurement' if inline else 'table','scope':{'datasets':['orders'],'metrics':['amount'],
+        'parameters':{'topn_sort_by':sort,'topn_ascending':False,'topn_n':n,'topn_columns':['amount'],
+            'topn_output':'n' if inline else 'records'},**({'quantity':'count'} if inline else {})}}
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    metadata=case!='records_only'
+    permission=scope(operations=('description',))
+    permission['output_limits']=[{'source_ref':'orders','fields':['amount'] if case=='hidden_sort' else None,
+        'row_scope':None,'granularities':['records','metadata'] if metadata else ['records']}]
+    author=authorize_existing_request(loop,permitted=['top_n'],business_scope=permission,
+        proposed=[ToolCall('actual_ranking_method','top_n',args)])
+    rid,result=native_tool_receipt(loop,route,'top_n',args)
+    expected=[{'amount':22.234567891},{'amount':11.123456789}]+([{'amount':33.345678912}] if case=='short_source' else [])
+    assert result['records']==expected and result['n']==len(expected)
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    claim,=[row for row in claims if row['basis_refs'][0]['result_path']==(['n'] if inline else ['records'])]
+    assert claim['target']['ranking_method']=={'sort_by':sort,'ascending':False,'requested_n':n,
+        'columns':['amount'],'source_rows':3,'returned_rows':len(expected)}
+    runtime.publication_prompt(loop);read=loop._publication_runtime
+    if route=='registry' and case=='default_sort':
+        from data_agent.agent.publication.snapshots import freeze_host_snapshot
+        original_host=read.snapshot.as_dict();mechanical=deepcopy(original_host);mechanical.pop('schema')
+        assert freeze_host_snapshot(**mechanical).digest==read.snapshot.digest
+        for fault in ('missing','boolean_count','extra','return_above_request'):
+            broken=deepcopy(mechanical);target=next(row for row in broken['claims'] if row['id']==claim['id'])['target']
+            if fault=='missing':target.pop('ranking_method')
+            elif fault=='boolean_count':target['ranking_method']['source_rows']=True
+            elif fault=='extra':target['ranking_method']['purpose']=marker
+            else:target['ranking_method']['returned_rows']=3
+            with pytest.raises(ContractError):freeze_host_snapshot(**broken)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    view=json.loads(frame.view_json);content=[]
+    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+    assert len(selected)==1
+    if inline:
+        slot,=[key for key,row in expand_answer_references(view).items() if row.get('kind')=='quantity'
+            and row.get('claim_id')==claim['id'] and row.get('path')==[]]
+        selected=[];content=[{'purpose':'interpretation','runs':[{'text':'The actual returned record count is '},
+            {'ref':slot,'display':{'style':'raw','decimals':0}},{'text':'.'}]}]
+    reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
+    if inline:reviewer.review_texts={'The actual returned record count is 2.'}
+    loop.auxiliary_llm_client=reviewer
+    response=Response(tool_calls=[ToolCall('formal_ranking_method','submit_answer',{'products':selected,'content':content})]);response.request_frame=frame
+    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
+    assert error is None and marker not in body and private not in body
+    assert 'sort_values' in body and ('请求前 '+str(n)+' 条记录' in body) is metadata
+    assert ('部分排序方法详情未获' in body) is (case in {'hidden_sort','records_only'})
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    answer=read_answer(loop.session_id,reference)
+    actual=accepted_product_detail_paths(answer,'claim',claim['id']);prefix=['target','ranking_method']
+    assert ([*prefix,'requested_n'] in actual) is metadata and ([*prefix,'source_rows'] in actual) is metadata
+    assert ([*prefix,'sort_by'] in actual) is (metadata and case!='hidden_sort')
+    assert all('parameters' not in member for member in actual)
+    public=build_view(answer,'turn')[0]
+    assert marker not in encode(public) and private not in encode(public)
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    if inline:
+        from data_agent.agent.workbench_view import build_workbench_view
+        from data_agent.agent.analysis_state import load_analysis_state
+        for workbench in (build_workbench_view(loop.context.analysis_state),Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))):
+            assert 'sort_values' in encode(workbench) and marker not in encode(workbench)
+    reply=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
+    for fmt in ('markdown','html'):
+        exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+        assert exported['status']=='exported'
+        text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        assert marker not in text and private not in text and ('请求前 '+str(n)+' 条记录' in text) is metadata
+    assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1
