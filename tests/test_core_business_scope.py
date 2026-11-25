@@ -3048,7 +3048,15 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
         exact=loop.context.workspace._publication_curve_records_within(args,identity,window,
             [['points',4,'n_observed'],['points',4,'n_excluded_immature'],['points',4,'unknown_member']])
         assert exact==[True,False,None]
-    details=product_detail_paths(authorized,claims,[])[leaf['id']]
+    batches=[];workspace_type=type(loop.context.workspace)
+    original_batch=workspace_type._publication_curve_records_within
+    def counted_batch(self,arguments,identity,row_scope,paths):
+        batches.append(encode(paths))
+        return original_batch(self,arguments,identity,row_scope,paths)
+    with monkeypatch.context() as patch:
+        patch.setattr(workspace_type,'_publication_curve_records_within',counted_batch)
+        details=product_detail_paths(authorized,claims,[])[leaf['id']]
+    assert batches and len(batches)==len(set(batches)), 'A coarse bound failure must not repeat the same batch within one detail qualification.'
     assert (['target','curve_observation','observed_x_range'] in details)==allowed
     assert ['target','curve_observation','method'] in details
     def unavailable(self,**kw):raise RuntimeError('Fixed static renderer unavailable; preserve actual interactive data.')

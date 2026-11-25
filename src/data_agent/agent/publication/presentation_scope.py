@@ -656,7 +656,7 @@ def product_detail_paths(output_scope, claims, effects):
     return result
 
 
-def _curve_product_rows_within(context,product,target,row,identities,scope,checks,*,refresh=False):
+def _curve_product_rows_within(context,product,target,row,identities,scope,checks):
     """The original curve's exact member footprint, including chart_data.
 
     Only already-verified producer/graph identities arrive here. Scratch proof
@@ -684,7 +684,8 @@ def _curve_product_rows_within(context,product,target,row,identities,scope,check
     else:return None
     if args.get('name')!=name:return None
     key=encode([context.session_id,args,identity,scope])
-    if refresh:checks.pop(key,None)  # a failed identity/byte check cannot reuse an earlier True
+    if not context.workspace._publication_frame_matches(name,identity):
+        checks.pop(key,None);return None
     known=checks.setdefault(key,{})
     wanted=encode(path)
     if wanted not in known:
@@ -1028,7 +1029,7 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                         direct=(len(identities)==1 and name in identities
                             and _source_originals(grants,name,limit['source_ref'])=={name:identities[name]})
                         if within is not True and direct:
-                            try:within=_curve_product_rows_within(context,product,target,row,identities,limit['row_scope'],row_checks,refresh=within is None)
+                            try:within=_curve_product_rows_within(context,product,target,row,identities,limit['row_scope'],row_checks)
                             except (ValueError,TypeError,KeyError,OverflowError,AttributeError):within=None
                         if within is not True:excluded.add(ref);break
                         continue
