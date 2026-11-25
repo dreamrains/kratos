@@ -141,11 +141,22 @@ def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, b
     return model, result
 
 
-def seed(loop):
+def seed(loop, datasets=('orders',)):
     from data_agent.tools.data_io import _record_trust_workflow
-    loop.context.workspace.save_meta(loop.session_id)
-    _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset='orders',
-        df=loop.context.workspace.get('orders'), applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
+    from dataclasses import replace
+    from tests.support.publication_inputs import read_original_frame
+    # This independent input author owns these exact persisted originals.
+    # Restore the prior scope before any tested proposal or C14 dispatch.
+    prior=loop.context.workspace_scope
+    loop._AgentLoop__context_operation('bind_dispatch',replace(prior,
+        phase='execution',allowed_datasets=frozenset(datasets)))
+    try:
+        loop.context.workspace.save_meta(loop.session_id)
+        for dataset in datasets:
+            _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset=dataset,
+                df=read_original_frame(loop,dataset), applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
+    finally:
+        loop._AgentLoop__context_operation('bind_dispatch',prior)
 
 
 def register_current_hypotheses(loop, candidates):

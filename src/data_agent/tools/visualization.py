@@ -1064,14 +1064,15 @@ def create_chart(
             df = df.copy()
             for col in y_cols_for_plot:
                 df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
-            groups = df.groupby(color_col, sort=False, dropna=False).groups.values() if color_col else [df.index]
+            groups = df.groupby(color_col, sort=False, dropna=False).indices.values() if color_col else [np.arange(len(df))]
             for indices in groups:
                 for col in y_cols_for_plot:
-                    values = pd.to_numeric(df.loc[indices, col], errors="coerce")
+                    column_position = df.columns.get_loc(col)
+                    values = pd.to_numeric(df.iloc[indices, column_position], errors="coerce")
                     denominator = values.iloc[0] if scale_mode == "index100" else values.abs().max()
                     if pd.isna(denominator) or not np.isfinite(denominator) or denominator == 0:
                         return _chart_error("Scale denominator must be finite and nonzero; use raw or revise the scope explicitly.", [], error_code="invalid_scale_denominator")
-                    df.loc[indices, col] = values / denominator * 100
+                    df.iloc[indices, column_position] = values / denominator * 100
             if metadata is not None:
                 metadata["scale_mode"] = scale_mode
                 transformation = f"scale:{scale_mode}"
@@ -1082,10 +1083,11 @@ def create_chart(
             from data_agent.tools._utils import safe_jsonify
             metadata['scale_mode']=scale_mode or 'raw'
             metadata['scale_series']=[]
-            grouped=list(df.groupby(color_col,sort=False,dropna=False)) if color_col else [(None,df)]
+            grouped=list(df.groupby(color_col,sort=False,dropna=False).indices.items()) if color_col else [(None,np.arange(len(df)))]
             for column in y_cols_for_plot:
-                for group,rows in grouped:
-                    original=pd.to_numeric(raw_df.loc[rows.index,column],errors='coerce')
+                for group,positions in grouped:
+                    rows=df.iloc[positions]
+                    original=pd.to_numeric(raw_df.iloc[positions][column],errors='coerce')
                     baseline=(original.iloc[0] if scale_mode=='index100' else original.abs().max()
                               if scale_mode=='normalize' else None)
                     metadata['scale_series'].append(safe_jsonify({'metric':column,'group':group,
@@ -1137,11 +1139,12 @@ def create_chart(
             if x_col and y_col:
                 y_cols = [c.strip() for c in y_col.split(",") if c.strip()]
                 plotted_numeric_columns = list(y_cols)
-                grouped = list(df.groupby(color_col, sort=False, dropna=False)) if color_col else [(None, df)]
+                grouped = list(df.groupby(color_col, sort=False, dropna=False).indices.items()) if color_col else [(None, np.arange(len(df)))]
                 for col in y_cols:
-                    for cat, group_df in grouped:
+                    for cat, positions in grouped:
+                        group_df = df.iloc[positions]
                         trace_name = col if not color_col else str(cat) if len(y_cols) == 1 else f"{cat} - {col}"
-                        original = pd.to_numeric(raw_df.loc[group_df.index, col], errors="coerce")
+                        original = pd.to_numeric(raw_df.iloc[positions][col], errors="coerce")
                         trace = go.Bar(
                             x=_plotly_axis_values(group_df[x_col]),
                             y=group_df[col], name=trace_name,

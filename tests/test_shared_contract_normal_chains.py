@@ -866,6 +866,9 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
         old_raw = (cfg.sessions_resolved / sid / old_ref["path"]).read_bytes()
         before_owner = deepcopy(next(r for r in loop.context.analysis_state.answer_requirements
                                      if r["id"] == loop.context.analysis_state.active_business_requirement_id))
+        inventory=loop.context.workspace._bound_upload_inventory()
+        assert inventory.get('orders') is True,{'inventory':inventory,
+            'identity':loop.context.workspace._publication_data_identity('orders')}
         current = "同一orders业务改用本次附件；必要范围不变，重新给出记录数和amount均值，保留旧答案。"
         ticket = _upload(http, "orders-v2.csv")
         actions = [("reload_data", {"source": ticket["filename"], "name": "orders"}),
@@ -1004,15 +1007,17 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
         named_window_change='Actual public original reference; one current real card; original rows withdrawn; exact last6mean30')
 
 
-@pytest.mark.parametrize(('prompt','scope'), [
-    ('请不要撤回 orders 的记录数，保留本业务原有义务。', {'datasets':['orders'],'quantity':'rows'}),
-    ('请撤回 orders 的记录数。', {'datasets':['other'],'quantity':'rows'}),
-    ('请撤回 orders 的 amount 合计。', {'datasets':['orders'],'metrics':['cost'],'quantity':'sum'}),
+@pytest.mark.parametrize(('prompt','scope','authorized_scope'), [
+    ('请不要撤回 orders 的记录数，保留本业务原有义务。', {'datasets':['orders'],'quantity':'rows'},None),
+    ('请撤回 orders 的记录数。', {'datasets':['other'],'quantity':'rows'},{'datasets':['orders'],'quantity':'rows'}),
+    ('请撤回 orders 的 amount 合计。', {'datasets':['orders'],'metrics':['cost'],'quantity':'sum'},
+        {'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}),
     ('不再要求全表记录数。', {'datasets':['orders'],'quantity':'rows',
-                             'parameters':{'start_date':'2026-09-07','end_date':'2026-09-12'}}),
-    ('请撤回 orders 的记录数，不要撤回 orders 的记录数。', {'datasets':['orders'],'quantity':'rows'}),
+                             'parameters':{'start_date':'2026-09-07','end_date':'2026-09-12'}},
+        {'datasets':['orders'],'quantity':'rows'}),
+    ('请撤回 orders 的记录数，不要撤回 orders 的记录数。', {'datasets':['orders'],'quantity':'rows'},None),
 ], ids=['preserve','wrong-source','wrong-metric','wrong-window','conflict'])
-def test_withdrawal_requires_current_original_scope(engine, prompt, scope):
+def test_withdrawal_requires_current_original_scope(engine, prompt, scope, authorized_scope):
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_n2_publication_simplification import ReceiptAuthor
     from tests.test_n2_request_delivery import RemainingReview
@@ -1033,7 +1038,13 @@ def test_withdrawal_requires_current_original_scope(engine, prompt, scope):
         before = deepcopy(next(r for r in state.answer_requirements if r['id'] == owner_id))
         denied = ReceiptAuthor([('withdraw_current_analysis', {'scope':scope})], lambda row:False)
         reviewer = RemainingReview(originals=[_COUNT_PROMPT,prompt])
-        reviewer.authorization_permissions = 'all'
+        reviewer.authorization_permissions = () if authorized_scope is None else ('withdraw_current_analysis',)
+        if authorized_scope is not None:
+            reviewer.authorization_scope={'decision':'allow','businesses':[owner_id],
+                'sources':[{'source_ref':'orders','operations':['business_change'],'fields':None,'row_scope':None,'allow_derived':False}],
+                'operations':['business_change'],'method_limits':[{'operation':'business_change','methods':['withdraw_current_analysis']}],
+                'parameter_limits':[{'tool':'withdraw_current_analysis','parameter':'scope','values':[authorized_scope]}],
+                'files':[],'answer_refs':[],'output_limits':[]}
         loop.client, loop.auxiliary_llm_client = denied, reviewer
         _events(http.post('/api/chat', json={'session_id':session_id, 'message':prompt}))
     assert not any(r['tool_name'] == 'withdraw_current_analysis' for r in state.tool_receipts)
@@ -1199,6 +1210,9 @@ def test_rewind_same_name_source_change_keeps_actual_data_and_retires_unrestorab
 
 @pytest.mark.parametrize('verb',['展示','报告','交付'])
 def test_normal_allowed_sum_preserves_original_disclosure_limit_through_review_and_cold_answer(engine,tmp_path,verb):
+    # The HTTP manager resumes an existing session only from its saved history.
+    # Preserve this independent input before its first normal HTTP request.
+    engine[0]._auto_save()
     original=f'读取orders，计算orders的amount合计，不要{verb}orders的原始明细。'
     main=_Main([('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
         [{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}])

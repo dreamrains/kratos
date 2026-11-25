@@ -440,9 +440,13 @@
 
 当前集中修复已核首偏离：`describe_deliveries`在record_count请求遇日期列时额外声明calendar_days，扩大必要分母；原生group_aggregate在无日期观测时读取不存在的columns键。后续核出图快照漏接同一原生产者的reference_date、公开附件reader在活跃执行上下文切换后被原守卫拒绝、单位列SDK投影未接真实nullable对象分支；均在原属主定点修正，不改变执行／披露权限。日期观测及显式日数能力保留。对应P1-12／P3-08／P5-14、16、20的“静态已结”已被本批反证限缩，运行待验。导出观察器切原接口artifact_path及实际sessions根目录；上传核claimed票据及准确load回执／原CSV／源版；方法结果从原回执读取，不恢复公开raw data。图夹具把同一原title／text／annotation断言移到审核回调外，避免被一次审核的异常隔离吞掉；原review到达和原值判据保持。真实参数resample_agg、图data、无空metrics和无schema的HostSnapshot消费者原位迁移；负权限的独立固定作者提供原deny，不恢复已退语言裁决。其余591失败未结清；必要定位运行单列WIP身份及完整原件，不作资格／整包通过，已知首偏离闭合后仍须回完整16文件集合。
 
+19／20已闭合、逐成员核SHA后继续定点WIP，尚未运行：同一公开reader修复接工作副本下载；隔离reader按已复核原C14的准确receipt root选择metadata，不改调用者执行scope。上传SDK按已验票的准确物理origin接当前完整数据身份；不把部分origin冒作新版本或授权。重复索引图的尺度／hover原值改按真实物理位置取，保原30点、原索引及原值，不让`.loc`重复展开900项；子特征返回已实际创建的原identity，只取host元信息、不授子表读取。长摘要reader按原operation_requested读取无数据输入的原操作回执，仍核本请求／C14／call ID／原目录／内容SHA，原无关文件零打开反例保留。已保存空历史的会话也恢复其准确持久workspace，物化不授执行权。图正式作者先读当前帧证据；原探索图不能关闭正式图义务，相关正例改用原计算绑定的正式图，不把探索级升级；未授权字段／窗口的独立排除断言不改。输入夹具seed只在独立作者的原输入作用域生成实际来源原件，随后恢复原scope，不能把生成unassessed的旧fixture当生产缺陷或让该scope存活到被测C14；SHAP故障按具名原SHAP交付读gap，分类成功的独立断言保留，不给多个gap设优先级。Python固定审核原150.0与150按原执行类型分核；无专业方法证明的旧AA／Python状态核unknown，旧字节不迁写。正常换源的prior_objects为空、可选TopN未提供等仍有具体首偏离观察，未宣称修复；原失败及下一完整批保持具名。
+
 | 关键候选／观察范围 | 实际结果／边界 | 原件 |
 |---|---|---|
 | contracts18 `5594880b` | 1607／1607完成：1016过／591失败；0收集错误，pytest／外层1，1515.44秒；当前批无漂移，未通过。 | `local18-outcome.json`／`contracts18-originals.zip`，23839成员，SHA `ecc36baabe3037e6ac6c9b80aa9fbbca1fe4936f991d92d17951569ceb53d6b0` |
+| 定位19 `957caeeb` WIP | 192／192完成：130过／62失败，382.18秒，pytest／外层1，0收集错误、无漂移；前三合同文件／正常链及具名附件、图、重采样、分群／队列、派生源、摘要原程序。非整包资格。 | `local19-outcome.json`／`diagnostic19-originals.zip`，4218成员，SHA `2bdde3b0ebcf26f5b6b0fdbde4b7c1ed3cb81ad9f1122812f6afaac3ac9bff68` |
+| 首偏离观察20 `957caeeb` 同WIP | 仅补19每类首失败一个原节点的局部变量：14／14失败，37.98秒，pytest／外层1、0收集错误、无漂移；不是新增通过或第二完整集合，不与19相加。 | `local20-outcome.json`／`observation20-originals.zip`，353成员，SHA `ed27c7509a4966d2256f5818916dcab21171a5b9ce07c0467d1622760f605de5` |
 | quick06 `06595e06` | 86完成：84过／2失败；外层／pytest1。后续作者已迁，不倒改旧结果。 | `local06-outcome.json`／`quick06-originals.zip` |
 | contracts07 `74cebd49` | 1607收集、54完成：39过／15失败；1开始中断、1552未开始；外层1／pytest未知。因新P1反证撤回就绪并停止原runner，未全归因。 | `local07-outcome.json`／`contracts07-originals.zip` |
 | 有限12 `d8dc6937` | 15／15过，runner34.41秒，外层／pytest0；真实Loop同步stream合法4＋漂移负例6、方法覆盖／咨询／清洗effect／派生源计数。 | `local12-outcome.json`／`quick12-originals.zip` |
@@ -450,7 +454,7 @@
 | 有限17 `1e52fb32` | 6／6过，runner13.04秒，外层／pytest0；只固定报告时钟11:11，原来源时间／10／-10／20／100／200／999、父表隔离／冷页／MDHTML判据保留。 | `local17-outcome.json`／`quick17-originals.zip`，SHA `03a3e473943656750e1b9850ee8cd56f273c9da6cc671c5123b44451a99a91f5` |
 | browser12 `d8dc6937` | 实际上传／正常12与120、证据complete／partial／不适用、刷新、原MD下载；原AA字节不变，Provider0。unknown界面／完整图表／自然语义未验。 | `browser12-outcome.json`／`browser12-originals.zip` |
 
-完整01—17候选／结果／退出码／ZIP SHA矩阵及中断未到项在[交接原文](../../../artifacts/core-convergence-20261125-closure/implementation-to-acceptance-handoff.md)，它是本计划的封存数据，不是第二计划。新验收chat`01a212e3-a939-7212-a7d5-af46230c6c54`当前只读准备，由协调会话核现场后明确“接管验收”；本会话不自行授写入／测试权。
+完整01—17候选／结果／退出码／ZIP SHA矩阵及中断未到项在[交接原文](../../../artifacts/core-convergence-20261125-closure/implementation-to-acceptance-handoff.md)，它是本计划的封存数据，不是第二计划。验收chat`01a212e3-a939-7212-a7d5-af46230c6c54`已正式接管，当前是唯一写入／测试属主；协调与旧实施会话只读。
 
 **已结清实施子项，勿重开调查。**
 
@@ -484,7 +488,7 @@
 | 5 原14测试族／作者及退旧（P5-01–28、§3.8全部旧函数／字段） | P5-14–27就是原第1–14族，逐原行保留oracle及实际新落点；当前`tests/support/publication_runtime.py／execution_authorization.py／plan_inputs.py／fixed_compaction.py`、各normal/component/Browser fixed作者、动态字符串导入／回调、Registry/SDK schema、当前材料／配置／启动读者。对照§3.8/3.8.1/3.8.2/3.9函数名单和§4，使用rg/AST/源级import调用核退休权无活consumer，独有业务判据未删弱。 | 静态已结：567当前Python文件AST／全局名／源级导入名无断点；逐§4.4原14族及当前fixed作者同合同，历史fixture仍数据。静态发现审稿作者缺bind导入、正常链仍用旧tables，均原位迁核；retired权与动态调用点检索无生产调用，保180／77独有oracle。到达性与故障效果由原运行程序核，不由AST签通过。 |
 | 6 材料／配置／软测量与最终映射（P1-04/06、P5-04/10/11/12/13/28、全96和§4） | `answer_quality.measure_evidence／build_judge_context`、`golden_answer_runner.evaluate_answer`及`run_golden_answer_quality.py`当前v2写／读／summary、真实配置／catalog／README／PRD／两设计／TESTING／acceptance-control-routes；对照原180／77／96首五格、3.8闭包及§4逐模块。 | 静态已结：原规则owner保实际层及SHA，坏覆盖无default；soft实际材料沿准确public view，不以摘要代成员，v2 writer／reader／summary未评估不造分。README／当前模板及三PRD／两设计／规程与§4／96映射一致，无新语言状态／模型层。缺diag19／chart前像单列；保存本笔完整待验候选后直接启动§5.3。 |
 
-**当前真实剩余与交接出口。** 三项代码修复和本次必要回归结清；原任务整包验收未完成。下一属主先保留全部原件，诊断contracts07的15失败与1中断项，另核`test_shared_contract_normal_chains`上传status为claimed而旧断言要loaded、`_publish_scoped_chart_fixture`未到review的实际首偏离；不能预先统称作者问题。直接源五点4次指纹断言已观察通过，但该完整曲线测试随后在图夹具失败；派生两源五点8次的完整程序通过，均不宣称耗时SLO已达。
+**当前真实剩余与交接出口。** 原三项有限修复的历史子集保持已结，原任务整包验收未完成；当前以contracts18及19／20原件和以上WIP为准，07的15失败未被清零。上传claimed观察器已迁；图review已实际到达，20证明对应探索级图没有正式成员，回调旧断言先前被审核异常隔离吞掉。剩余正常换源／可选产品及其余方法、故障、冷热公开链仍须按第一处偏离闭合。直接源五点4次指纹只保原局部计数断言；派生两源五点8次完整原程序历史通过，均不宣称耗时SLO或整包达标。
 
 新验收继续原§5.3路线：受影响合同／方法及正常正反→完整相关／需要的全库离线→必要HTTP／实际浏览器，按同一新冻结候选归档，不把旧局部通过拼当前资格。原14族／H／REC／普通B／repair／容量／取消／save失败／累计改写／CLI／文件／图／冷AA／全部格式及quality/golden仍按原96行和上述有限表核。缺件独立保留；没有新Provider／judge／推送／合并／部署授权。
 

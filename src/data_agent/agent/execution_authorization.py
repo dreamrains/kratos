@@ -775,7 +775,9 @@ def _create_execution_authorization_owner():
                                 own=(get_config().sessions_resolved/loop.session_id/'tool_outputs').resolve()
                                 prefix=_content_addressed_path(own,receipt['tool_call_id'],'').name.rsplit('__',1)[0]
                                 if path.parent!=own or not re.fullmatch(re.escape(prefix)+r'__[0-9a-f]{10}\.txt',path.name):continue
-                            load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
+                            from .operation_contracts import operation_requested
+                            load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'],
+                                operation=operation_requested(receipt['tool_name'],receipt['method_parameters']))
                             if key=='product_ref' and not verify_product_seal(loop.context,receipt):continue
                             if actual_sha is None:
                                 actual_raw=path.read_bytes()

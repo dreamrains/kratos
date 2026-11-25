@@ -259,8 +259,16 @@ def require_current_formula_source(loop, dataset):
 def current_analysis_sources(loop, bound):
     """Compare the original host binding without consulting model visibility."""
     workspace = loop.context.workspace
-    return {name: identity for name, identity in bound.items()
-            if workspace._receipt_identity_matches(name, identity)}
+    current = {}
+    for name, original in bound.items():
+        identity = workspace._publication_data_identity(name)
+        # An upload's pre-ingestion binding contains its exact physical origin;
+        # the successful loader supplies the complete current dataset identity.
+        if (identity and (original == identity or set(original) == {'source_origins'}
+                and original['source_origins'] == identity.get('source_origins'))
+                and workspace._receipt_identity_matches(name, identity)):
+            current[name] = identity
+    return current
 
 
 def _text_unit_columns(loop, name):

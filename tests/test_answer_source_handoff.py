@@ -398,7 +398,7 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
     expected_version=original_claim['basis_refs'][0]['data_identities']['leaf_source']['version_id']
     assert view['source_versions'][claim['id']]==[{'dataset':'leaf_source','version_id':expected_version}]
     assert all(row['dataset']!='orders' for rows in view['source_versions'].values() for row in rows)
-    assert view['method_detail_status']=='partial'
+    assert view['method_detail_status']=='unknown'  # This original has no accepted producer method paths.
     if whole_product:assert 'parameters' not in next(row for row in view['claims'] if row['id']==claim['id'])['target']
     if whole_product:
         assert next(row for row in view['claims'] if row['id']==claim['id'])['value']==original_claim['value']
@@ -554,7 +554,7 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
     view,_=build_view(answer,'turn');public,=view['claims']
     assert public['value']==150 and public['target']['tool']=='run_python' and 'parameters' not in public['target']
     assert 'scope' not in public and 'limitations' not in public and marker not in encode(view)
-    assert view['method_detail_status']=='partial' and view['body']==body
+    assert view['method_detail_status']=='unknown' and view['body']==body  # Python output does not certify a professional method.
     assert any(part['kind']=='text' and total['id'] in part.get('claim_refs',[]) for part in view['parts'])
     assert view['source_versions'][total['id']]==[{'dataset':'orders','version_id':private['basis_refs'][0]['data_identities']['orders']['version_id']}]
     pages=[];offset=0
@@ -699,7 +699,8 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
                 response=Response(text=encode(returned))
             return response
     reviewer=Review('',None,None,None,[],review_original=original,review_proposals=[declaration])
-    reviewer.review_texts={quoted,method};reviewer.review_execution_data={encode({'total':150})}
+    reviewer.review_texts={quoted,method}
+    reviewer.review_execution_data={encode({'total':150.0 if product_kind=='claim' else 150})}
     loop.auxiliary_llm_client=reviewer
     response=Response(tool_calls=[ToolCall('exact_terminal','submit_answer',{'products':[product],
         'content':[{'purpose':'interpretation','text':method},{'purpose':'interpretation','runs':[
@@ -857,4 +858,4 @@ def test_raw_execution_data_survives_real_main_recovery_with_one_review_and_one_
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
-        assert exported['status']=='exported' and '180.0' in (cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        assert exported['status']=='exported' and '180.0' in (cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')

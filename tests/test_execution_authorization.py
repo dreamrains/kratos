@@ -92,7 +92,7 @@ def test_scoped_action_matches_executable_defaults_and_rejects_changed_argument(
     from tests.support.publication_runtime import kernel_request_frame
     frame = kernel_request_frame(loop, ['preview_data'])
     with bind_turn_owner(loop, frame):
-        with pytest.raises(ContractError, match='超出本请求'):
+        with pytest.raises(ContractError, match='准确派发原件'):
             registry.execute('preview_data', {'name': 'orders', 'n': 11})
     assert not loop.context.analysis_state.tool_receipts
 
@@ -994,7 +994,7 @@ def test_post_commit_export_rechecks_actual_contract_before_writing_and_preserve
 @pytest.mark.parametrize('route', ['registry', 'direct'])
 @pytest.mark.parametrize('name,args', [
     ('load_data', {'source':'unpermitted.csv', 'name':'forbidden'}),
-    ('run_python', {'code':'result = {"value": 1}', 'inputs':[], 'outputs':[]}),
+    ('run_python', {'code':'result = {"value": 1}', 'inputs':[], 'outputs':[{'key':'value','kind':'measurement'}]}),
     ('create_chart', {'chart_type':'bar', 'data_json':'[{"x":1,"y":2}]'}),
     ('read_file', {'path':'unpermitted.csv'}),
 ])

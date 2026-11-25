@@ -101,7 +101,7 @@ class AgentManager:
         if sid and not loop.messages:
             from data_agent.session.history import load_session
             sdata = load_session(sid)
-            if sdata and sdata.get("messages"):
+            if sdata is not None:
                 loop.messages = sdata["messages"]
                 loop._last_data_file = sdata.get("data_file") or ""
                 loop._last_jsonl_idx = len(loop.messages)

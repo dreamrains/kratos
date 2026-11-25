@@ -223,7 +223,7 @@ def derive_features(
         "feature_type": feature_type,
         "parameters": p,
         "source_data_identity": source_identity,
-        "data_identity": workspace.get_data_identity(target_name),
+        "data_identity": workspace._publication_data_identity(target_name),
         "row_order": "existing_dataset_order",
         "limitations": ["滞后和滚动使用数据集现有行序，未按日期或业务单位重新排序/分组；不证明时间预测有效。","比率零分母保持缺失，不解释缺失业务含义。"],
         "new_columns": new_cols,

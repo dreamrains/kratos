@@ -24,7 +24,7 @@ from tests.support.rendered_text import has_matrix_cell, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
 
 
-def _declared_delivery_gap(loop):
+def _declared_delivery_gap(loop, *, delivery_id=None):
     # Check the precise original delivery failure, before the request root's
     # combined evidence summary. No result or expected status is synthesized.
     from data_agent.agent.publication.products import collect_products
@@ -33,7 +33,8 @@ def _declared_delivery_gap(loop):
     claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id)
     _,projection=project_deliveries(state.answer_requirements,claims,artifacts,
         effects=effects,product_gaps=gaps,state=state)
-    statuses={p['gap']['status'] for p in projection.values() if p['gap']}
+    selected=projection.values() if delivery_id is None else [projection[delivery_id]]
+    statuses={p['gap']['status'] for p in selected if p['gap']}
     assert len(statuses)==1,projection
     return statuses.pop()
 

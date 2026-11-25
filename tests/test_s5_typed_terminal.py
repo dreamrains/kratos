@@ -331,9 +331,13 @@ def test_same_terminal_presentation_keeps_default_facts_and_optional_product_own
     a={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
        and row['included_by_default'] and row['target'].get('statistic') in {'rows','sum'}}
     assert len(a)==2
-    bslot,b=next((slot,row) for slot,row in view['product_slots'].items()
+    optional=[(slot,row) for slot,row in view['product_slots'].items()
         if row['kind']=='claim' and row['target'].get('tool')=='top_n'
-        and row['target'].get('business_product',{}).get('parameters',{}).get('topn_output')=='records')
+        and row['target'].get('business_product',{}).get('parameters',{}).get('topn_output')=='records']
+    assert len(optional)==1,json.dumps({'slots':view['product_slots'],
+        'requirements':loop._publication_runtime.snapshot.as_dict()['requirements'],
+        'projection':loop._publication_runtime.projection},ensure_ascii=False,default=str)
+    bslot,b=optional[0]
     assert not b['included_by_default']
     alabel=next(row for row in view['presentation_slots'] if row['owner'].get('ref') in a
         and row['path']==['unit'] and row['role']=='status_text')

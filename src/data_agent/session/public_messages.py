@@ -269,6 +269,7 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
                                 or not isolated.workspace._receipt_identity_matches(name,identity)):
                             raise ValueError('Original output source is unavailable')
                     scope,grants,authorization=receipt_output_scope(isolated,receipt)
+                    isolated.turn_requirement_ids=[receipt['request_requirement_id']]
                     claims,artifacts,_,_,effects,rows,_=collect_products(state,session_id,
                         receipt_ids={receipt['id']},_with_rows=True)
                     excluded=disclosure_exclusions(scope,grants,authorization,rows,claims,artifacts,effects)

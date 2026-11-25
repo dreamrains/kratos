@@ -177,8 +177,8 @@ def test_trained_models_are_owned_by_session_even_for_identical_dataset_names_an
     with use_agent_context(other.context):
         result=json.loads(native_method_call(other, 'shap_analysis', "orders","target"))
         assert "error" in result and "shap_importance" not in result
-        result=json.loads(native_method_call(other, 'what_if_simulation', "orders",mode="predict",target_col="target",feature_changes='{"x":10}'))
-        assert result.get('error') and not result.get('predictions')
+        result=native_method_call(other, 'what_if_simulation', "orders",mode="predict",target_col="target",feature_changes='{"x":10}')
+        assert result.startswith('Error:') and '已训练回归模型' in result
         other._reset_turn_tracking()
     from tests.support.publication_runtime import native_operation_request
     native_operation_request(loop, '解释本会话orders的当前回归模型。', ['shap_analysis'])
@@ -294,7 +294,7 @@ def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(e
     loop,cfg=engine;persist_original_data(loop,"orders",_ml_frame(True))
     specs=[{"kind":"fit","scope":{"datasets":["orders"],"metrics":["target"],"parameters":{"classification_method":"rf","model_output":"metrics"}}},
            {"kind":"table","scope":{"datasets":["orders"],"metrics":["target"],"parameters":{"model_kind":"classification","shap_output":"overall"}}}]
-    _s1_register(loop,"训练分类模型并交付全类别平均解释",specs)
+    declared=_s1_register(loop,"训练分类模型并交付全类别平均解释",specs)
     execute(loop,"classification",{"name":"orders","target_col":"target","features":"x,z","method":"rf"})
     rid,result=execute(loop,"shap_analysis",{"name":"orders","target_col":"target","model_kind":"classification"})
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
@@ -337,7 +337,7 @@ def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(e
     try:
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
         from tests.test_native_publication_statistics import _declared_delivery_gap
-        assert _declared_delivery_gap(loop)==("evidence_insufficient" if fault=="identity" else "failed"),req
+        assert _declared_delivery_gap(loop,delivery_id=declared['deliveries'][1]['id'])==("evidence_insufficient" if fault=="identity" else "failed"),req
         assert all(c["basis_refs"][0]["tool_name"]!="shap_analysis" for c in actual_snapshot["claims"])
         assert any(c["basis_refs"][0]["tool_name"]=="classification" for c in [c for c in actual_snapshot['claims'] if c['id'] in declared_product_ids(actual_snapshot)])
         target_rejections=[o for o in native_observations if o["arguments"].get("receipt_id")==rid and o["status"]=="rejected"]

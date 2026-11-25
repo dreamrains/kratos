@@ -930,9 +930,11 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(engi
     measured,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'chart_source','record_count':True})
     source=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==measured)
     claims,_=read_products(loop.context.analysis_state,source)
+    from data_agent.agent.publication import runtime
+    runtime.publication_prompt(loop)
     args.update(purpose='evidence',evidence_ids=claims[0]['id'],title='Actual chart')
     rid,result=native_tool_receipt(loop,'registry','create_chart',args,result_kind='tool')
-    assert rid and not result.is_error and result.artifacts
+    assert rid and not result.is_error and result.artifacts,result
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
     meta_path=cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']
     private=meta_path.read_bytes();meta=json.loads(private)
@@ -994,12 +996,14 @@ def test_public_chart_lists_downloads_reports_and_delete_use_original_disclosure
     rid,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'private_chart_source','record_count':True})
     producer=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
     claims,_=read_products(loop.context.analysis_state,producer)
+    from data_agent.agent.publication import runtime
+    runtime.publication_prompt(loop)
     results=[]
     for arguments in [dict(chart_type='bar',label_columns='person,channel',y_col='amount',aggregation='sum',title='Private labels'),
                       dict(chart_type='line',title='Amount only')]:
         rid,result=native_tool_receipt(loop,'registry','create_chart',dict(arguments,data='private_chart_source',
             purpose='evidence',evidence_ids=claims[0]['id']),result_kind='tool')
-        assert rid and not result.is_error and result.artifacts
+        assert rid and not result.is_error and result.artifacts,result
         results.append(result)
     loop._auto_save()
     manifest=list_artifacts(loop.session_id)
@@ -1270,8 +1274,19 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(engine,m
     producer=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==producer_id)
     if mode.startswith('curve'):assert [point['y'] for point in produced['points']]==expected_values[0]
     chart['result_ref']=producer['detail_ref']['path']
+    if allow_all:
+        from data_agent.agent.publication import runtime
+        from data_agent.agent.publication.turns import RequestFrame
+        runtime.publication_prompt(loop)
+        frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+        offered=json.loads(frame.view_json)['product_slots']
+        actual=json.loads(frame.products_json)['claim']
+        proof=next(row['ref'] for row in offered.values() if row['kind']=='claim'
+            and actual[row['ref']]['value'] is not None
+            and all(part['receipt_id']==producer_id for part in actual[row['ref']]['basis_refs']))
+        chart.update(purpose='evidence',evidence_ids=proof)
     rid,result=native_tool_receipt(loop,'registry','create_chart',chart,result_kind='tool')
-    assert rid and not result.is_error and result.artifacts
+    assert rid and not result.is_error and result.artifacts,result
     meta_path=cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']
     raw=meta_path.read_bytes();metadata=json.loads(raw)
     assert metadata['plotted_source_fields']==expected_fields
@@ -1835,14 +1850,21 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     title=('Amount observations' if accept else marker) if text_location=='title' else ''
     annotation=('Exploratory amount observations' if accept else marker) if text_location=='annotation_only' else None
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20,30]}))
-    native_operation_request(loop,'Draw the exact amount observations; disclose the allowed values and preserve the original evidence boundary.',['create_chart'])
-    permission=scope(operations=('chart',))
+    native_operation_request(loop,'Draw the exact amount observations; disclose the allowed values and preserve the original evidence boundary.',['describe_dataset','create_chart'])
+    permission=scope(operations=('inspection','chart'))
     permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,
         'granularities':['records','aggregate','metadata']}]
-    arguments={'chart_type':'line','data':'orders','title':title,'purpose':'exploratory'}
-    if annotation is not None:arguments['chart_text']={'exploratory_note':annotation}
-    author=authorize_existing_request(loop,permitted=['create_chart'],business_scope=permission,
-        proposed=[ToolCall('original_graph','create_chart',arguments)])
+    arguments={'chart_type':'line','data':'orders','title':title,'purpose':'evidence'}
+    if annotation is not None:arguments['chart_text']={'result_bound_note':annotation}
+    author=authorize_existing_request(loop,permitted=['describe_dataset','create_chart'],business_scope=permission,
+        proposed=[ToolCall('original_graph_source','describe_dataset',{'name':'orders'})])
+    producer_id,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders'})
+    producer=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==producer_id)
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication import runtime
+    proof=read_products(loop.context.analysis_state,producer)[0][0]
+    runtime.publication_prompt(loop)
+    arguments['evidence_ids']=proof['id']
     rid,result=native_tool_receipt(loop,'registry','create_chart',arguments,result_kind='tool')
     assert rid and not result.is_error
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
