@@ -1886,7 +1886,9 @@ class Renderer:
             self._flush_claim_group(group)
 
     def _flush_claim_group(self, pending):
-        if len(pending) == 1:
+        formatted = any(row['owner']=={'kind':'claim','ref':pending[0][0]['id']}
+            and (row['role']=='column_label' or row['path']==['scope']) for row in self._label_rows)
+        if len(pending) == 1 and not formatted:
             claim, context, pid, ref, rids = pending[0]
             self.add(self._claim_text(claim, context=context), part_id=pid, kind="claim", ref=ref, requirement_ids=rids)
             return

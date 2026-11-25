@@ -249,6 +249,7 @@
                                         <p x-show="turn.evidenceView.method_detail_status === 'complete'" class="text-stone-500">当前正式结果的必要方法详情已公开。</p>
                                         <p x-show="turn.evidenceView.method_detail_status === 'partial'" class="text-stone-500">当前正式结果的必要方法详情部分未公开；执行原件仍保留。</p>
                                         <p x-show="turn.evidenceView.method_detail_status === 'unknown'" class="text-stone-500">现有正式记录不足以核定必要方法详情的覆盖。</p>
+                                        <p x-show="turn.evidenceView.method_detail_status === 'not_applicable'" class="text-stone-500">本答复无适用的方法详情。</p>
                                         <template x-for="claim in turn.evidenceView.claims" :key="claim.id">
                                           <section class="rounded-lg border border-stone-200 dark:border-stone-700 p-3 space-y-1">
                                             <h5 class="font-medium" x-text="claim.label"></h5>
