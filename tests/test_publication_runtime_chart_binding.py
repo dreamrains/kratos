@@ -30,6 +30,7 @@ from tests.support.chart_publication import (
 from tests.support.publication_runtime import _NativeProductModel, assert_native_failure
 from tests.support.source_units import unit_request as request
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 
 
 E = Path(os.environ.get('DATA_AGENT_S3_CHART_BINDING_EVIDENCE', 'tmp/s3-chart-binding-20261014-r2/evidence'))
@@ -66,7 +67,7 @@ def test_chart_selectors_source_binding_s3_chart_binding(engine,monkeypatch,rout
  if case in {'funnel_json','line_json','result_data','result_missing','result_json','result_tamper','result_ambiguous'}:
   assert not saved,'Conflicting or unverified chart source reached save'
   err=json.loads(result)
-  if case in {'funnel_json','line_json','result_json'}:assert err['error_type']=='chart_validation' and err['error_code']=='chart_source_conflict'
+  if case in {'funnel_json','line_json','result_json'}:assert err['error_type']==err['code']=='chart_source_conflict' and err['fault_scope']=='turn' and err['recoverability']=='stop'
   else:assert err['code']=='chart_result_source_invalid' and err['phase']=='admission'
  else:
   assert len(saved)==1
@@ -78,7 +79,7 @@ def test_chart_selectors_source_binding_s3_chart_binding(engine,monkeypatch,rout
 
 
 @pytest.mark.parametrize('case',['funnel_conflict','line_conflict','inline_only','dataset_funnel','result_omitted','result_same','result_mismatch','result_json'])
-def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,case):
+def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine,monkeypatch,case):
  import re,io
  import plotly.graph_objects as go
  from data_agent.web.app import create_app
@@ -90,7 +91,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(engine,monkeypatch,
  from data_agent.agent.context import use_agent_context
  from data_agent.llm.client import Response
  from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;
+ _,cfg=detached_engine;
  def no_png(*a,**kw):raise RuntimeError('controlled static renderer unavailable; actual HTML retained')
  monkeypatch.setattr(go.Figure,'to_image',no_png)
  content='加载上传文件，将其命名为experiment；根据真实注册数据或其已计算回执绘图，JSON只作探索，不得替代上传数据。'
@@ -306,14 +307,13 @@ def _original_blocked_count_chart(engine,tmp_path,monkeypatch,route,typ,fault=''
  import data_agent.tools.visualization as v
  from data_agent.tools.data_io import load_data
  from data_agent.agent.publication.facts import load_receipt_result
- from tests.support.source_units import declare_unit_deliveries
  from tests.support.slice3_publication import _p1_original_call
  loop,cfg=engine;frame=_chart_aggregation_frame('count_empty')
  if fault=='sum':frame['amount']=[1]*len(frame)
  path=tmp_path/'source.csv';frame.to_csv(path,index=False);loaded,loaded_result=load_original_input(loop,path,'sales');assert loaded,loaded_result;p=_chart_aggregation_args('count_empty','sales');p.update(chart_type=typ,x_col='day' if typ=='line' else 'group',aggregation='sum' if fault=='sum' else 'count',purpose='evidence',scale_mode='raw')
  if typ=='stacked_bar':p['color_col']='segment'
  if fault=='sum':p['y_col']='amount'
- request(loop,'按原指定列的非缺失记录数绘图，零计数也保留；不能据此声称人数去重、坏表可分析或方法就绪。',[dict(kind='chart',scope=dict(datasets=['sales'],metrics=['user_id'],parameters=dict(chart_type=typ))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0];declare_unit_deliveries(loop,[dict(id=d['id']) for q in state.answer_requirements if q['id']==goal for d in q['necessary_deliveries']])
+ request(loop,'按原指定列的非缺失记录数绘图，零计数也保留；不能据此声称人数去重、坏表可分析或方法就绪。',[dict(kind='chart',scope=dict(datasets=['sales'],metrics=['user_id'],parameters=dict(chart_type=typ))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]);state=loop.context.analysis_state;goal=loop.context.turn_requirement_ids[0]
  _,preview,_=_p1_original_call(loop,route,'preview_data',{'name':'sales','n':5})
  assert preview['observation']['returned_rows']==5
  evidence_id='count_source_original'

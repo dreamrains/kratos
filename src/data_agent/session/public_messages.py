@@ -177,8 +177,9 @@ def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[d
     for artifact in selected:
         try:
             if (not isinstance(artifact, dict) or artifact.get("session_id") != session_id
+                    or not isinstance(artifact.get("description"), str)
                     or not all(isinstance(artifact.get(key), str) and artifact[key]
-                               for key in ("id", "path", "description", "sha256"))):
+                               for key in ("id", "path", "sha256"))):
                 continue
             path = resolve_reference(artifact["path"], project=cfg.project_resolved,
                                      sessions=cfg.sessions_resolved, session_id=session_id)

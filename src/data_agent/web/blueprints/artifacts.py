@@ -82,7 +82,7 @@ def get_artifacts(session_id: str):
 def serve_file(filepath: str):
     cfg = get_config()
     parts = Path(filepath).parts
-    if parts and parts[0] == "sessions":
+    if parts and Path(parts[0]) == Path("sessions"):
         base_dir = cfg.sessions_resolved
         inner = str(Path(*parts[1:])) if len(parts) > 1 else ""
         resolved = (base_dir / inner).resolve()

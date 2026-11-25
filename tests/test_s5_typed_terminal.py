@@ -342,7 +342,7 @@ def test_same_terminal_presentation_keeps_default_facts_and_optional_product_own
     alabel=next(row for row in view['presentation_slots'] if row['owner'].get('ref') in a
         and row['path']==['unit'] and row['role']=='status_text')
     blabel=next(row for row in view['presentation_slots'] if row['owner']=={'kind':'claim','ref':b['ref']}
-        and row['path']==['value'] and row['role']=='caption')
+        and row['path']==['value','heading'] and row['role']=='heading')
     payload={'content':[],'products':[bslot] if selection=='selected' else [],'presentation':[
         {'slot':alabel['slot'],'text':'Unit unknown'}, {'slot':blabel['slot'],'text':' records'}]}
     before=deepcopy(loop.context.analysis_state.tool_receipts)

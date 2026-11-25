@@ -475,7 +475,16 @@ def _receipt_originals_in_context(loop, cfg, sources, expected_calls):
                 identity = loop.context.workspace._publication_data_identity(arguments["replacement"])
             assert change["new_identity"] == identity == before["original_source_identity"]
             assert effect["action"] == name and effect["arguments"] == arguments
-            assert effect["before"] == before and effect["receipt_id"] == receipt["id"]
+            # Undo originals stay in the sealed receipt, outside the public effect.
+            public_before={key:value for key,value in before.items() if key!='business_preimage'}
+            assert effect["before"] == public_before and effect["receipt_id"] == receipt["id"]
+            assert 'business_preimage' not in effect['before']
+            preimage=before['business_preimage']
+            assert preimage['active_business_requirement_id']==owner_id
+            prior_owner,=[row for row in preimage['requirements'] if row['id']==owner_id]
+            assert prior_owner['fields']['source_data_identities']==before['business_source_identities'][owner_id]
+            assert prior_owner['fields']['business_scope']==owners[0]['business_scope']
+            assert prior_owner['fields']['lifecycle_status']=='active'
             assert effect["permission_scope"] == "current_session_business"
             assert effect["object"]["kind"] == "business_task"
             assert effect["object"]["identity"] == {

@@ -151,7 +151,10 @@ def test_future_coordinate_label_does_not_claim_an_observation_or_unit():
     result,status=live_evaluate(q,{'p':'accept'})
     assert status=='reviewed' and result['p']['disposition']=='accept'
     roles=[p for p in result['p']['professional_proofs'] if p['status']=='literal_bound']
-    assert roles and all(p['authority']=='coordinate_label_only_not_observed' for p in roles)
+    coordinates=[p for p in roles if p['authority']=='coordinate_label_only_not_observed']
+    assert {p['literal'] for p in coordinates}=={'D0','D30'}
+    assert all(p['authority'] in {'coordinate_label_only_not_observed','label_only'} for p in roles)
+    assert not any(p['status']=='host_bound' for p in result['p']['professional_proofs'])
     assert q['claims'][0]['value'][-1]['x']==7 and len(q['claims'][0]['value'])==7
 
 
@@ -164,7 +167,7 @@ def rule_context(*layers):
 def test_effective_rule_layers_are_identical_to_prompt_and_override_in_order(tmp_path):
     from data_agent.knowledge.rules import ProjectRules
     from data_agent.agent.publication.review_rules import rule_catalog
-    rules=ProjectRules(tmp_path/'rules.md');rules.path.write_text('- significance_alpha: 0.05\n',encoding='utf-8')
+    rules=ProjectRules(tmp_path/'rules.md');rules.path.write_bytes(b'- significance_alpha: 0.05\n')
     snapshot=rules.prompt_snapshot()
     assert snapshot['prompt']==rules.get_rules_for_prompt()
     # The live owner's rule catalog carries the effective (session-overriding)
@@ -252,6 +255,10 @@ def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary
         calls.append(deepcopy(q))
         verdicts={}
         for slot,part in decision_slots(q).items():
+            if part['kind']=='request':
+                assert part['text']=='说明所需字段和限制。'
+                verdicts[part['part_id']]=dict(disposition='accept',reason='The retained field requirement and limitation answer this original.')
+                continue
             if part['kind']!='text':continue
             verdicts[part['part_id']]=(dict(disposition='reject',reason='No basis for optional advice.')
                 if part['text']==bad else dict(disposition='accept',reason='Fields and limitation retained.'))
@@ -287,7 +294,7 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
         from data_agent.knowledge.rules import ProjectRules
         from data_agent.tools import knowledge_tools
         rules=ProjectRules(tmp_path/'actual-project-rules.md')
-        rules.path.write_text('- significance_alpha: 0.05\n',encoding='utf-8')
+        rules.path.write_bytes(b'- significance_alpha: 0.05\n')
         rules._session_knowledge_path(sid).parent.mkdir(parents=True,exist_ok=True)
         rules._session_knowledge_path(sid).write_text('- significance_alpha: 0.01\n',encoding='utf-8')
         monkeypatch.setattr('data_agent.knowledge.rules.get_project_rules',lambda:rules)

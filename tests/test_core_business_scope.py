@@ -898,7 +898,7 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(engi
     if mode=='time_line':
         original=pd.DataFrame({'when':pd.to_datetime(['2026-09-01','2026-09-01','2026-09-02']),
                                'amount':[10,20,30]})
-        args={'chart_type':'line','data':'chart_source','x_col':'when','y_col':'amount'}
+        args={'chart_type':'line','data':'chart_source','x_col':'when','y_col':'amount','aggregation':'sum'}
         allowed_fields=expected_fields=['amount','when']
     elif mode=='pairwise_heatmap':
         original=pd.DataFrame({'a':[1,2,3],'b':[2,4,6]})

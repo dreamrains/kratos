@@ -358,7 +358,12 @@ def test_original_consultation_bad_proposals_cannot_dispatch_before_registry(eng
         'execution_not_authorized' if first_offered else 'tool_not_offered')
     if streaming:
         assert not [e for e in events if e['type'] in {'error','suspended'}]
-        assert [(e['name'],e['arguments']) for e in events if e['type']=='tool_call']==[bad]
+        progress=[e for e in events if e['type']=='tool_call']
+        assert [(e['tool_call_id'],e['name']) for e in progress]==[('original_bad_proposal',bad[0])]
+        assert all('arguments' not in e and e['progress_label'] for e in progress)
+        proposal=next(call for message in loop.messages for call in message.get('tool_calls',[])
+                      if call['id']=='original_bad_proposal')
+        assert proposal['function']['name']==bad[0] and json.loads(proposal['function']['arguments'])==bad[1]
     if route=='sdk':
         assert author.purposes.count('execution_authorization') == int(first_offered)
         assert author.purposes.count('publication_review')==1
@@ -1097,7 +1102,10 @@ def test_same_effect_uses_signature_defaults_across_batch_and_rounds(engine, mon
                  and e.get('web', {}).get('status') == 'already_executed']
     assert len(duplicate) == 1 and duplicate[0]['tool_call_id'] == 'explicit_default_new_sdk_id'
     _, _, actual, binding = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])
-    assert binding['method_parameters'] == receipt['method_parameters']
+    from tests.support.publication_inputs import verified_dispatch_original
+    dispatch,_=verified_dispatch_original(loop,receipt)
+    assert dispatch['method_parameters'] == receipt['method_parameters']
+    assert binding['receipt_id']==receipt['id']
     if tool == 'preview_data':
         assert actual['rows'] == 10
     else:
@@ -1236,9 +1244,11 @@ def test_long_summary_reader_uses_current_actual_receipt_before_hashing_other_pa
         denied,error=native_tool_receipt(loop,route,'read_file',{'path':target})
     assert not denied and error['error_type']=='execution_not_authorized'
     if fault!='bytes':assert not reads,'An unlinked candidate is not a file to open for hashing'
-    receipt['summary_ref']=saved['summary_ref']
+    # Refusal restores the owned transaction; reacquire its actual receipt.
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    receipt['summary_ref']=deepcopy(saved['summary_ref'])
     if fault=='bytes':path.write_bytes(raw)
-    good,page=native_tool_receipt(loop,route,'read_file',{'path':selected,'max_chars':2000,'expected_sha256':ref['sha256']})
+    good,page=native_tool_receipt(loop,route,'read_file',{'path':selected,'max_chars':2000,'expected_sha256':ref['sha256'].removeprefix('sha256:')})
     assert good and page['content']==raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')[:2000]
     assert page['next_offset']==2000 and len(author.requests)==1
     assert receipt==saved and path.read_bytes()==raw and not loop.context.analysis_state.accepted_answers
