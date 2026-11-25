@@ -832,6 +832,7 @@ def reference_context_text(claim, members):
         if target.get('tool')=='analyze_time_series':return _time_series_caption(target['time_series_method'])
         if target.get('tool')=='attribution_analysis':return _attribution_caption(target['attribution_method'])
         if target.get('tool')=='funnel_analysis':return _funnel_caption(target['funnel_method'])
+        if target.get('tool')=='ab_test':return _ab_caption(target['ab_method'])
     if (target.get('tool')!='forecast' or basis[0].get('result_path')!=['forecast']
             or not target.get('forecast_method')):return ''
     indices=sorted({row['path'][0] for row in members if row['kind']=='quantity'
@@ -900,6 +901,21 @@ def _funnel_caption(method):
     return _method_table(['target','funnel_method'],members,policy)
 
 
+def _ab_caption(method):
+    """Keep the original necessary method/direction compact, with exact roles."""
+    from data_agent.tools.statistics import ab_method_items
+    base=['target','ab_method'];members=ab_method_items(method);parts=[]
+    for path,label,value,_,_ in members:
+        if not _detail_allowed([*base,*path]):continue
+        actual=_displayed_detail([*base,*path],value)
+        if path==['unit_aggregation'] and actual is None:actual='不适用（按原输入行）'
+        if path[:1]==['group_order']:actual=encode(actual)
+        parts.append(_cell(_present([*base,*path],label+'：'))+_cell(actual))
+    if len(parts)!=len(members):parts.append(_cell(_present([*base,'withheld'],
+        '部分组身份／单位字段详情未获本轮披露资格；实际设计与原结果保留。','limitation')))
+    return '；'.join(parts)
+
+
 def _ranking_caption(method):
     from data_agent.tools.eda import top_n_method_items
     path=['target','ranking_method'];members=top_n_method_items(method)
@@ -950,6 +966,8 @@ def _scope_caption(claim, context, *, include_time=True):
         return _attribution_caption(claim['target']['attribution_method'])
     if claim.get('target',{}).get('tool')=='funnel_analysis':
         return _funnel_caption(claim['target']['funnel_method'])
+    if claim.get('target',{}).get('tool')=='ab_test':
+        return _ab_caption(claim['target']['ab_method'])
     if claim.get('target',{}).get('tool')=='run_python':
         return _python_input_details(claim)
     if claim.get('target',{}).get('tool')=='contribute_decomposition':
@@ -1445,7 +1463,7 @@ class Renderer:
             for path in self._rendered_details.get(source['id'],()):
                 mapped=None
                 if (path[:2]==['target','curve_observation'] or
-                        path[:2] in (['target','segmentation_method'],['target','cohort_method'],['target','time_series_method'],['target','attribution_method'],['target','funnel_method'])
+                        path[:2] in (['target','segmentation_method'],['target','cohort_method'],['target','time_series_method'],['target','attribution_method'],['target','funnel_method'],['target','ab_method'])
                             and claim.get('target',{}).get(path[1])==source.get('target',{}).get(path[1])
                             and claim['target']['parameters']==source['target']['parameters'] or
                         path[:2]==['target','ranking_method']

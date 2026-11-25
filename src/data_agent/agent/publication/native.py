@@ -605,9 +605,11 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 claim["target"].update(metric=result["target_col"],deliverable=key in {"metrics","feature_importance","class_metrics","confusion_matrix","coefficients_by_class","coefficients","train_size","test_size","cv"} and claim["value"] not in (None,[],{}))
                 claim["limitations"].append("实际算法："+result["method"]+"；验证：random_holdout（按行，非时间验证）")
     if receipt["tool_name"]=="ab_test":
+        from data_agent.tools.statistics import ab_method,ab_method_items
+        method=ab_method(result)
+        ab_method_items(method)
         for claim in facts:
             claim["target"].update(metric=result["metric_col"],deliverable=claim["basis_refs"][0]["result_path"][0] in {"groups","difference","test","contingency_table","paired_sample_size"})
-            claim["limitations"].append("实际检验方法："+result["method"]+"；设计："+result["design"]+"；分析单位："+result["analysis_unit"])
         products=[(["test","p_value"],result["test"]["p_value"],"A/B检验p值","无量纲"),
                   (["test","statistic"],result["test"]["statistic"],"A/B检验统计量","无量纲")]
         if "difference" in result:
@@ -617,12 +619,17 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         for path,value,label,unit in products:
             add(path,value,label,unit)
             facts[-1]["target"].update(metric=result["metric_col"],deliverable=True)
-            facts[-1]["limitations"]=list(result["limitations"])+["实际方法："+result["method"]+"；设计："+result["design"]+"；分析单位："+result["analysis_unit"]]
+            facts[-1]["limitations"]=list(result["limitations"])
             if value is None:facts[-1]["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"A/B样本不足或检验方差退化；该产物未知。"}
         if result.get("status")=="limited":
             for claim in facts:
                 if claim["basis_refs"][0]["result_path"]==["test"]:
                     claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"A/B推断不足；统计量、p值或区间未知。"}
+        for claim in facts:
+            claim['target']['ab_method']=deepcopy(method)
+            output_fields=[result['metric_col']]
+            if claim['basis_refs'][0]['result_path'] in (['groups'],['contingency_table']):output_fields.append(result['group_col'])
+            claim['target']['output_scope']={'fields':output_fields,'granularity':'aggregate','row_scope':None}
     if receipt["tool_name"]=="what_if_simulation" and result.get("mode")=="optimize":
         for claim in facts:
             claim["limitations"]=list(result["limitations"])+["实际方法：约束分配候选（份额/逐次剪裁）。"]
@@ -1024,6 +1031,8 @@ def _validate_shap_result(receipt,result,binding):
 def _validate_ab_result(receipt,result):
     """Bind the actual design and check original group arithmetic before delivery."""
     def reject(message):raise ContractError("result_contract_mismatch",message)
+    from data_agent.tools.result_reference import structured_result_digest
+    if structured_result_digest(result)!=receipt.get('structured_result_sha256'):reject('A/B实际消费对象与原执行结果摘要不一致。')
     args=receipt["method_parameters"];requested=args.get("method","auto")
     if result.get("requested_method")!=requested or any(result.get(k)!=args[k] for k in ("group_col","metric_col")):
         reject("A/B指标、组或请求方法与派发参数不同。")
@@ -1031,10 +1040,13 @@ def _validate_ab_result(receipt,result):
     allowed={"paired_ttest"} if design=="paired" and requested in {"auto","ttest"} else {"ttest","mannwhitneyu"} if design=="independent" and requested=="auto" else {requested} if design=="independent" else set()
     if method not in allowed:reject("A/B实际方法与设计不匹配；不能静默更换显式方法。")
     if args.get("unit_col") and result.get("analysis_unit")!=args["unit_col"]:reject("A/B分析单位不匹配。")
-    if result.get("analysis_unit")!="row" and result.get("unit_aggregation")!=args.get("unit_aggregation","sum"):reject("A/B单位聚合口径不匹配。")
+    if result.get('unit_aggregation') is not None and result['unit_aggregation']!=args.get("unit_aggregation","sum"):reject("A/B单位聚合口径不匹配。")
     if result.get("assumptions")!={"random_assignment":"unverified","independence":"unverified"}:reject("A/B设计不能自动证明随机分配或独立性。")
     groups=result.get("groups",{});test=result.get("test",{})
     if len(groups)!=2 or any(type(v.get("n")) is not int or v["n"]<0 for v in groups.values()):reject("A/B必须完整保留两组样本数。")
+    order=result.get('group_order')
+    if not isinstance(order,list) or len(order)!=2 or any(not isinstance(g,str) for g in order) or set(order)!=set(groups):
+        reject('A/B必须绑定原计算的准确组序数组，不能借JSON对象键顺序。')
     for key in ("statistic","p_value"):
         if test.get(key) is not None:
             _number(test[key])
@@ -1054,7 +1066,7 @@ def _validate_ab_result(receipt,result):
         if v["sample_variance"] is not None:
             _number(v["sample_variance"])
             if v["sample_variance"]<0:reject("A/B样本方差无效。")
-    a,b=list(exact.values());diff=b["mean"]-a["mean"] if a["mean"] is not None and b["mean"] is not None else None
+    a,b=[exact[g] for g in order];diff=b["mean"]-a["mean"] if a["mean"] is not None and b["mean"] is not None else None
     difference=result.get("difference",{})
     if difference.get("absolute")!=(round(diff,4) if diff is not None else None):reject("A/B差值不等于原两组均值相减。")
     limited=result.get("status")=="limited"

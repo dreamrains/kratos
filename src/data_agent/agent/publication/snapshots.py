@@ -491,64 +491,50 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             _validate_gap(req['gap'], '未知缺口状态。')
         if not req["withdrawn"] and not (req.get('request_root') or req.get("answer_constraint") or req.get('answer_style') or req["claim_ids"] or req["open_purposes"] or req["artifact_ids"] or req.get("effect_ids") or req["gap"]):
             raise ContractError("unbound_requirement", "需求必须有具体交付绑定或缺口。")
+    producer_methods={'transform_data':'transform_method','top_n':'ranking_method',
+        'segmentation_analysis':'segmentation_method','cohort_analysis':'cohort_method',
+        'analyze_time_series':'time_series_method','attribution_analysis':'attribution_method',
+        'funnel_analysis':'funnel_method','ab_test':'ab_method'}
     proofs = {}
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
         if "target" in claim:
-            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","curve_point","contribution_method","forecast_method","synthesis_method","synthesis_contributions","transform_method","ranking_method","segmentation_method","cohort_method","time_series_method","attribution_method","funnel_method"})
+            fields(claim["target"], {"dataset","tool","parameters"}, {"metric","statistic","hypothesis_id","deliverable","source_message_ref","completion_gap","business_product","curve_display","curve_scale_binding","source_scale_declaration","output_scope","source_unit_proof","source_unit_proofs","source_unit_gaps","subject_data_identities","source_scope","input_views","observed_date_columns","resample_audit","resample_output_rows","curve_observation","curve_point","contribution_method","forecast_method","synthesis_method","synthesis_contributions","transform_method","ranking_method","segmentation_method","cohort_method","time_series_method","attribution_method","funnel_method","ab_method"})
             if claim["target"]["dataset"] != claim["scope"]["dataset"] or not isinstance(claim["target"]["parameters"],dict):
                 raise ContractError("invalid_target", "原生事实目标与范围不一致。")
-            if (claim['target']['tool']=='transform_data'
-                    and claim['target']['parameters'].get('operation') not in {'filter','resample'}
-                    and 'transform_method' not in claim['target']):
-                raise ContractError('transform_method','原生变换缺少原生产者配置。')
-            if 'transform_method' in claim['target']:
-                target=claim['target'];method=target['transform_method']
-                if (target['tool']!='transform_data' or not isinstance(method,dict)
-                        or method.get('operation')!=target['parameters'].get('operation')):
-                    raise ContractError('transform_method','变换方法不属于原工具或操作。')
-                from data_agent.tools.data_transform import transform_method_items
-                try:transform_method_items(method,target['parameters']['name'])
-                except ContractError:raise
-                except (ValueError,TypeError,KeyError) as exc:
-                    raise ContractError('transform_method','原生变换配置结构无效。') from exc
-            if claim['target']['tool']=='top_n' or 'ranking_method' in claim['target']:
-                if claim['target']['tool']!='top_n' or 'ranking_method' not in claim['target']:
-                    raise ContractError('ranking_method','原排序方法缺失或不属于Top N产品。')
-                from data_agent.tools.eda import top_n_method_items
-                try:top_n_method_items(claim['target']['ranking_method'])
-                except ContractError:raise
-                except (ValueError,TypeError,KeyError) as exc:
-                    raise ContractError('ranking_method','原排序配置或计数结构无效。') from exc
-            for method_tool,method_key in (('segmentation_analysis','segmentation_method'),('cohort_analysis','cohort_method')):
-                if claim['target']['tool']!=method_tool and method_key not in claim['target']:continue
-                if claim['target']['tool']!=method_tool or method_key not in claim['target']:
-                    raise ContractError(method_key,'原方法详情缺失或不属于本生产者。')
-                from data_agent.tools.eda import segmentation_method_items,cohort_method_items
-                items=segmentation_method_items if method_tool=='segmentation_analysis' else cohort_method_items
-                try:items(claim['target'][method_key])
-                except ContractError:raise
-                except (ValueError,TypeError,KeyError) as exc:
-                    raise ContractError(method_key,'原方法配置或观察数量结构无效。') from exc
-            for method_tool,method_key in (('analyze_time_series','time_series_method'),('attribution_analysis','attribution_method')):
-                if claim['target']['tool']!=method_tool and method_key not in claim['target']:continue
-                if claim['target']['tool']!=method_tool or method_key not in claim['target']:
-                    raise ContractError(method_key,'原方法详情缺失或不属于本生产者。')
-                from data_agent.tools.eda import time_series_method_items
-                from data_agent.tools.factor_analysis import attribution_method_items
-                items=time_series_method_items if method_tool=='analyze_time_series' else attribution_method_items
-                try:items(claim['target'][method_key])
+            target=claim['target'];tool=target['tool'];text(tool,limit=128)
+            method_key=producer_methods.get(tool)
+            for owner,key in producer_methods.items():
+                if key in target and owner!=tool:raise ContractError(key,'原方法详情不属于该生产者。')
+            required=method_key and not (tool=='transform_data' and target['parameters'].get('operation') in {'filter','resample'})
+            if required and method_key not in target:raise ContractError(method_key,'原生产品缺少原生产者方法详情。')
+            if method_key and method_key in target:
+                try:
+                    if tool=='transform_data':
+                        from data_agent.tools.data_transform import transform_method_items as method_items
+                        method=target[method_key]
+                        if not isinstance(method,dict) or method.get('operation')!=target['parameters'].get('operation'):
+                            raise ContractError(method_key,'变换方法与原实际操作不一致。')
+                        method_items(method,target['parameters']['name'])
+                    else:
+                        if tool=='top_n':
+                            from data_agent.tools.eda import top_n_method_items as method_items
+                        elif tool=='segmentation_analysis':
+                            from data_agent.tools.eda import segmentation_method_items as method_items
+                        elif tool=='cohort_analysis':
+                            from data_agent.tools.eda import cohort_method_items as method_items
+                        elif tool=='analyze_time_series':
+                            from data_agent.tools.eda import time_series_method_items as method_items
+                        elif tool=='attribution_analysis':
+                            from data_agent.tools.factor_analysis import attribution_method_items as method_items
+                        elif tool=='funnel_analysis':
+                            from data_agent.tools.eda import funnel_method_items as method_items
+                        else:
+                            from data_agent.tools.statistics import ab_method_items as method_items
+                        method_items(target[method_key])
                 except ContractError:raise
                 except (ValueError,TypeError,KeyError) as exc:
                     raise ContractError(method_key,'原方法配置或观察数量结构无效。') from exc
-            if claim['target']['tool']=='funnel_analysis' or 'funnel_method' in claim['target']:
-                if claim['target']['tool']!='funnel_analysis' or 'funnel_method' not in claim['target']:
-                    raise ContractError('funnel_method','原漏斗方法缺失或不属于本工具。')
-                from data_agent.tools.eda import funnel_method_items
-                try:funnel_method_items(claim['target']['funnel_method'])
-                except ContractError:raise
-                except (ValueError,TypeError,KeyError) as exc:
-                    raise ContractError('funnel_method','原漏斗配置或准确操作数结构无效。') from exc
             if 'source_scope' in claim['target']:
                 from data_agent.agent.publication.source_scope import validate_filter_source_scope
                 validate_filter_source_scope(claim)
@@ -569,7 +555,6 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     fields(product,{"kind","metrics","quantity","parameters"})
                     if product["kind"] not in DELIVERY_KINDS: raise ContractError("invalid_product","Unknown product type.")
                     validate_business_scope({k:v for k,v in product.items() if k in {"quantity","parameters"} or k=="metrics" and v})
-            text(claim["target"]["tool"],limit=128)
             for key in ("metric","statistic","hypothesis_id","source_message_ref"):
                 if key in claim["target"]: text(claim["target"][key],limit=128)
             if "completion_gap" in claim["target"]:

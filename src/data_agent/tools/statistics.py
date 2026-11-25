@@ -249,11 +249,12 @@ def ab_test(
         paired=False;excluded=0
         arrays=[working.loc[working["group"]==g,"metric"].to_numpy() for g in groups]
     limits=["分组或前后比较不识别因果效应；随机分配及独立性未经验证。",
-            f"差值按第二组减第一组报告；组序为{[str(g) for g in groups]}。"]
-    if unit:limits.append(f"分析单位为{unit}，同单位同组按{unit_aggregation}聚合；配对只使用完整单位。")
+            "差值按第二组减第一组报告；实际组序由本次已核方法详情承接。"]
+    if unit:limits.append("同单位同组按原设定聚合；配对只使用完整单位。")
     result={"group_col":group_col,"metric_col":metric_col,"requested_method":method,
             "method":"paired_ttest" if paired else method,"design":"paired" if paired else "independent",
             "analysis_unit":unit or "row","unit_aggregation":unit_aggregation if unit else None,
+            "group_order":[str(g) for g in groups],
             "source_rows":int(len(df)),"complete_case_rows":int(len(working)),
             "assumptions":{"random_assignment":"unverified","independence":"unverified"},"limitations":limits,
             "status":"supported","reason_code":None}
@@ -333,6 +334,40 @@ def ab_test(
             result["test"].update(statistic=round(float(stat),4),p_value=round(float(p_value),6),significant=bool(p_value<.05))
         if result["status"]=="limited":limits.append("组样本不足或t方差退化；保留可计算均值和差值，推断未知。")
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
+
+
+_AB_METHOD_FIELDS=('method','design','analysis_unit','unit_aggregation','group_col','metric_col','group_order')
+
+
+def ab_method(result):
+    from copy import deepcopy
+    return {key:deepcopy(result[key]) for key in _AB_METHOD_FIELDS}
+
+
+def ab_method_items(method):
+    """Actual A/B method identity and independently disclosed group/unit roles."""
+    from data_agent.agent.publication.contracts import fields
+    fields(method,set(_AB_METHOD_FIELDS))
+    if (method['method'] not in {'ttest','mannwhitneyu','paired_ttest','chi2'} or method['design'] not in {'paired','independent'}
+            or (method['method']=='paired_ttest')!=(method['design']=='paired')):
+        raise ValueError('Invalid actual A/B method or design')
+    if any(not isinstance(method[key],str) or not method[key] for key in ('analysis_unit','group_col','metric_col')):
+        raise ValueError('Invalid actual A/B field identity')
+    aggregation=method['unit_aggregation']
+    if (aggregation not in {None,'sum','mean'} or aggregation is None and method['analysis_unit']!='row'
+            or aggregation is None and method['design']=='paired'):
+        raise ValueError('Invalid actual A/B analysis unit')
+    order=method['group_order']
+    if not isinstance(order,list) or len(order)!=2 or any(not isinstance(g,str) for g in order) or len(set(order))!=2:
+        raise ValueError('Invalid actual A/B group order')
+    rows=[(['method'],'实际检验方法',method['method'],[],'metadata'),
+        (['design'],'实际设计',method['design'],[],'metadata'),
+        (['unit_aggregation'],'单位聚合（无聚合时按原行）',aggregation,[],'metadata'),
+        (['analysis_unit'],'实际分析单位',method['analysis_unit'],[method['analysis_unit']] if aggregation is not None else [],'metadata'),
+        (['metric_col'],'指标字段',method['metric_col'],[method['metric_col']],'aggregate'),
+        (['group_col'],'分组字段',method['group_col'],[method['group_col']],'aggregate')]
+    rows.extend((['group_order',i],'第一组' if i==0 else '第二组',group,[method['group_col']],'aggregate') for i,group in enumerate(order))
+    return rows
 
 
 @registry.register(

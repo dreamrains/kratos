@@ -392,12 +392,17 @@ def product_detail_paths(output_scope, claims, effects):
         elif tool=='attribution_analysis':
             from data_agent.tools.factor_analysis import attribution_method_items
             key,items='attribution_method',attribution_method_items
+        elif tool=='ab_test':
+            from data_agent.tools.statistics import ab_method_items
+            key,items='ab_method',ab_method_items
         else:continue
         method=target[key]
         allowed=[];identities=product['basis_refs'][0]['data_identities']
         for item in items(method):
             path,_,_,columns=item[:4];grain=item[4] if len(item)==5 else 'metadata'
-            if output_scope is not None:
+            policy=(tool=='ab_test' and (path in (['method'],['design'],['unit_aggregation'])
+                or path==['analysis_unit'] and method['unit_aggregation'] is None))
+            if output_scope is not None and not policy:
                 view=dict(product,basis_refs=[],data_identities=deepcopy(identities),target={
                     'dataset':target['dataset'],'tool':tool,'parameters':target['parameters'],
                     'output_scope':{'fields':columns,'granularity':grain,'row_scope':None}})
@@ -1013,7 +1018,7 @@ def disclosure_exclusions(scope, grants, authorization, rows, claims, artifacts,
                         if within is not True:excluded.add(ref);break
                         continue
                     if (output is not None and output['row_scope'] is None
-                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting','contribute_decomposition','top_n','segmentation_analysis','cohort_analysis','analyze_time_series','attribution_analysis','funnel_analysis'} or row['kind']=='chart')):
+                            and (tool in {'export_data','clean_data','apply_type_conversion','transform_data','describe_dataset','curve_fitting','contribute_decomposition','top_n','segmentation_analysis','cohort_analysis','analyze_time_series','attribution_analysis','funnel_analysis','ab_test'} or row['kind']=='chart')):
                         # A verified complete source is an upper bound on the
                         # plotted rows/aggregates. Do not invent a parameter
                         # window or pick a date column when none was selected.
