@@ -78,8 +78,7 @@ def describe_selection(arguments, schema):
             'numeric_columns': numeric, 'time_columns': temporal, 'dimension_columns': dimensions,
             'publish_rows': full_profile or arguments.get('record_count', False),
             'required_rows': arguments.get('record_count', False),
-            'required_sum_columns': requested, 'source_unit_columns': units,
-            'has_date': any(pd.api.types.is_datetime64_any_dtype(dtype) for dtype in schema.values())}
+            'required_sum_columns': requested, 'source_unit_columns': units}
 
 
 def describe_deliveries(context, arguments):
@@ -88,8 +87,6 @@ def describe_deliveries(context, arguments):
     scopes = []
     if selection['required_rows']:
         scopes.append({'kind':'measurement', 'scope':{'datasets':[arguments['name']], 'quantity':'rows'}})
-        if selection['has_date']:
-            scopes.append({'kind':'measurement', 'scope':{'datasets':[arguments['name']], 'quantity':'calendar_days'}})
     units = selection['source_unit_columns']
     scopes.extend({'kind':'measurement', 'scope':{'datasets':[arguments['name']], 'metrics':[column], 'quantity':'sum',
         **({'parameters':{'source_unit_columns':{column:units[column]}}} if column in units else {})}} for column in selection['required_sum_columns'])

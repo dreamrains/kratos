@@ -490,7 +490,9 @@ def _source_original(loop, cfg, name, ticket, identity):
     assert not record_path.is_symlink()
     record_raw = record_path.read_bytes()
     record = json.loads(record_raw)
-    assert record["schema_version"] == 1 and record["status"] == "loaded"
+    # The claim owns the immutable ticket; the exact input receipt and durable
+    # dataset below prove that the current request actually loaded its bytes.
+    assert record["schema_version"] == 1 and record["status"] == "claimed"
     assert record["upload_id"] == ticket["upload_id"] and record["session_id"] == loop.session_id
     assert record["filename"] == ticket["filename"]
     path = directory / ticket["filename"]

@@ -670,7 +670,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             for claim in facts:
                 if claim["basis_refs"][0]["result_path"]==["source_observation"]:
                     claim["label"]="源数据观测范围"
-                    claim['target']['output_scope']={'fields':list(observed['observation_window']['columns']),
+                    claim['target']['output_scope']={'fields':list(observed['observation_window'].get('columns',{})),
                         'granularity':'metadata','row_scope':None}
                 if claim["basis_refs"][0]["result_path"]==["measurement_records"]:
                     claim["limitations"].append("count：非空值个数；size：组内行数；nunique：非空唯一值个数；sum：全缺失保留未知")

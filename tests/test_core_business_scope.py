@@ -4165,7 +4165,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
         export=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
-        assert export['status']=='exported' and (prose in (cfg.sessions_resolved/loop.session_id/export['path']).read_text(encoding='utf-8')) is accepted
+        assert export['status']=='exported' and (prose in (cfg.sessions_resolved.parent/export['artifact_path']).read_text(encoding='utf-8')) is accepted
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_raw
     if case=='accept':
         from data_agent.agent.publication.service import PublicationService
@@ -4301,7 +4301,7 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     for fmt in ('markdown','html'):
         export=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert export['status']=='exported'
-        text=(cfg.sessions_resolved/loop.session_id/export['path']).read_text(encoding='utf-8')
+        text=(cfg.sessions_resolved.parent/export['artifact_path']).read_text(encoding='utf-8')
         assert ('输入行数' in text) is metadata
         assert ('1 条日期缺失或无法解析的记录已排除' in text) is metadata
     assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='transform_data'])==1
@@ -4613,7 +4613,7 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=message['reply_id'],format=fmt)
         assert exported['status']=='exported'
-        content=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert marker not in content and 'PRIVATE_RECORD_' not in content
     assert path.read_bytes()==raw
     pd.testing.assert_frame_equal(read_original_frame(loop,'orders'),original_frame)
@@ -4900,7 +4900,7 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(engine,
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
-        text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert marker not in text and private not in text and ('请求前 '+str(n)+' 条记录' in text) is metadata
     assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1
 
@@ -5061,7 +5061,7 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
-        text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert marker not in text and ('部分方法详情未获' in text) is (not metadata and allowed)
     assert path.read_bytes()==raw and len(author.requests)==1
 
@@ -5167,7 +5167,7 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
-        text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert marker not in text
         if member!='diagnostic':assert private_time not in text and private_unit not in text
     assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1
@@ -5274,7 +5274,7 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member(engine,
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
-        text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert marker not in text and ('部分方法详情未获' in text) is (allowed and not metadata)
     assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1
 
@@ -5378,7 +5378,7 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(engi
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         assert exported['status']=='exported'
-        text=(cfg.sessions_resolved/loop.session_id/exported['path']).read_text(encoding='utf-8')
+        text=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
         assert (first in text and second in text) is fields_allowed
         if unit_column!='row':assert (unit_column in text) is (metadata and fields_allowed)
     assert path.read_bytes()==raw and len(author.requests)==len(reviewer.audit_requests)==1

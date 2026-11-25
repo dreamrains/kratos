@@ -434,12 +434,15 @@
 
 ## 7. 唯一当前状态与下一出口
 
-更新基准：最后测试候选`1e52fb3204c5ed053183f0b417487398522ef10a`（有限17）；最终交接检查点只更新本计划，不改该候选源码／程序。三项有限修复与必要回归已收尾，进入单一写入交接，不再追加测试。分支`codex/core-convergence-20261122`，SaaS未跟踪草稿保留。准确最终HEAD／index与释放声明见现有artifact交接原文。
+更新基准：验收属主已于2026-11-25收到协调会话明确“接管验收”，原实施会话已释放全部源码／程序／文档／唯一计划／索引。接手HEAD `5594880b078ba4bb681812d12469ad2fd2232fc5`，原index字节与交接一致；SaaS草稿保留。按当前全部1088个tracked文件及原index重新冻结local18，不借freeze17作为新候选冻结。
 
-**阶段结论。** P1原位置反馈重建、P2a同guard指纹复用、P2b正式必要方法覆盖状态均已实现并结束本次静态核。有限12原15项全过；有限16曲线5项通过（同批另6项因报告生成时间数字误判失败）；有限17仅修该作者时钟后六项全过。browser12实际观察complete／partial／not_applicable、同会话刷新及两个MD下载。生产源码自有限12至最后候选无变化，但测试／文档候选不同；这些结果不相加冒充一次同候选整包通过。所有失败和未执行分母原样封存；本次之后不为“全绿交接”追加矩阵。
+**阶段结论。** local18完整执行原16文件合同／方法集1607项，1016过／591失败，0收集错误；pytest／外层均1，1515.44秒，无tracked／index／草稿漂移，已封存并逐成员SHA核验。整包验收未通过，完整离线／HTTP／整包浏览器尚未执行；原有限12／16／17及browser12仍只保各自局部证据。失败先按原问→来源→执行→产品→审核→公开定位，不统称作者问题、不弱化原值／权限／故障oracle。
+
+当前集中修复已核首偏离：`describe_deliveries`在record_count请求遇日期列时额外声明calendar_days，扩大必要分母；原生group_aggregate在无日期观测时读取不存在的columns键。已原位修正，日期观测及显式日数能力保留，运行待新候选统一核。导出观察器直接切原接口artifact_path及实际sessions根目录；上传观察器核claimed票据，并继续核准确load回执／原CSV／源版及持久对象，不恢复退休loaded标志。其余591失败仍逐根因诊断中，未结清，不启动新批或提前签静态就绪。
 
 | 关键候选／观察范围 | 实际结果／边界 | 原件 |
 |---|---|---|
+| contracts18 `5594880b` | 1607／1607完成：1016过／591失败；0收集错误，pytest／外层1，1515.44秒；当前批无漂移，未通过。 | `local18-outcome.json`／`contracts18-originals.zip`，23839成员，SHA `ecc36baabe3037e6ac6c9b80aa9fbbca1fe4936f991d92d17951569ceb53d6b0` |
 | quick06 `06595e06` | 86完成：84过／2失败；外层／pytest1。后续作者已迁，不倒改旧结果。 | `local06-outcome.json`／`quick06-originals.zip` |
 | contracts07 `74cebd49` | 1607收集、54完成：39过／15失败；1开始中断、1552未开始；外层1／pytest未知。因新P1反证撤回就绪并停止原runner，未全归因。 | `local07-outcome.json`／`contracts07-originals.zip` |
 | 有限12 `d8dc6937` | 15／15过，runner34.41秒，外层／pytest0；真实Loop同步stream合法4＋漂移负例6、方法覆盖／咨询／清洗effect／派生源计数。 | `local12-outcome.json`／`quick12-originals.zip` |
@@ -487,4 +490,4 @@
 
 **缺原件单列。** 已恢复real-originals.zip的391成员／53,133,923字节，ZIP SHA `6062e5862103ac4f83b16e8b0899a9db1a63320313912dd4e143bb389d9e6cbd`，manifest SHA `fde35a78445ee608a7695bca70520f92c9d98448dbb8a6daae52435ab54c0876`。仍缺diag19的closed-run-manifest.json／closed-run-originals.zip及原chart writer preimage；原访问点保缺件／未到／skip，不造PASS，不阻断独立实施。历史r3已结束，r4标签／freeze未创建。
 
-**下一动作。** 保存本次计划及交接检查点，核tracked／index与最后测试候选源码／程序一致、全部本地测试和浏览器服务已结束，具名释放全部源码／测试／全部docs／唯一计划／索引写入。由协调会话核对后向已建新chat明确接管验收；在此之前新chat仅只读，本会话不再启动测试或修改。Provider／judge／推送／合并／部署仍未授权；AA v4／C14 v5／声明v2／golden v2及三处修复保持。
+**下一动作。** 当前验收属主在同包集中归因contracts18的591失败，按准确原件定点修复生产偏离及未迁作者／观察器，更新对应原行；保原96／180／77、方法／数值／权限／故障判据。已知生产缺口和消费者静态闭合后保存新候选／冻结，回原16文件完整合同／方法集合及必要正常正反，不拼局部结果；再按§5.3推进完整相关／需要的全库离线、必要HTTP和实际浏览器。Provider／judge／远端MCP／推送／合并／部署未授权；AA v4／C14 v5／声明v2／golden v2及三处修复保持。
