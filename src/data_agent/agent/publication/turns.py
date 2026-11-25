@@ -815,7 +815,7 @@ def terminal_state_transaction(loop):
     loop._terminal_origin_state = before
     try:
         yield
-    except BaseException:
+    except BaseException as exc:
         state.__dict__.clear()
         state.__dict__.update(before)
         for key, value in context_before.items():
@@ -824,6 +824,18 @@ def terminal_state_transaction(loop):
         for key, value in views.items():
             setattr(loop, key, value)
         loop._prompt_cache_dirty = True
+        loop._terminal_rewrite_staged = False
+        if isinstance(exc, ContractError) and exc.code == 'terminal_parts_repair':
+            # The once authorization is already committed; the tentative
+            # rewrite is not. Pin the normal view of this restored state,
+            # rather than the pre-authorization or staged request view.
+            from .runtime import publication_prompt
+            publication_prompt(loop)
+            checkpoint = RequestFrame.capture(loop)
+            pending = loop._terminal_repair
+            pending['frame'] = {key: getattr(checkpoint, key) for key in pending['frame']}
+            pending['token'] = digest(encode({'frame': pending['frame'], 'arguments': pending['arguments']}))
+            exc.feedback['repair_of'] = pending['token']
         raise
     finally:
         loop._terminal_origin_state = None

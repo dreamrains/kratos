@@ -626,7 +626,9 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
     # Explicit sum_columns would additionally request sum and record_count
     # would request the original date count; those are different duties.
     arguments = {'name':dataset}
-    main = ReceiptAuthor([("start_analysis", {"datasets":[dataset]}), ("describe_dataset", arguments)],
+    obligations = [{'kind':'measurement','scope':{'datasets':[dataset],**scope}}
+        for scope in ({'quantity':'rows'}, {'metrics':['amount'],'quantity':'mean'})]
+    main = ReceiptAuthor([("start_analysis", {"datasets":[dataset],'obligations':obligations}), ("describe_dataset", arguments)],
         lambda product: product.get("target", {}).get("tool") == "describe_dataset"
         and product["target"].get("statistic") in {"rows", "mean"}
         and product["target"].get("metric") in {None, "amount"},

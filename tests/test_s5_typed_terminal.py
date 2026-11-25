@@ -434,3 +434,29 @@ def test_presentation_repair_can_only_replace_its_named_original_position(engine
         assert prepared['presentation'][0]['slot']==slot and not prepared['issues']
     assert defaults<={part['ref'] for section in prepared['sections'] for part in section['parts'] if 'ref' in part}
     assert loop.context.analysis_state.tool_receipts==before
+
+
+def test_local_repair_checkpoint_rejects_real_source_change_between_requests(engine):
+    from data_agent.agent.publication.turns import prepare_terminal_draft
+    from data_agent.agent.publication.contracts import ContractError
+    from tests.support.publication_inputs import persist_original_data
+    loop,_=engine
+    frame,_=_presentation_products(loop)
+    view=json.loads(frame.view_json)
+    position=next(row for row in view['presentation_slots'] if row['role']=='column_label')
+    with pytest.raises(ContractError) as error:
+        prepare_terminal_draft(loop,_submission(frame,{'content':[],
+            'presentation':[{'slot':position['slot'],'text':'Amount 999999'}]}))
+    assert error.value.code=='terminal_parts_repair'
+    token=error.value.feedback['repair_of']
+    before=deepcopy(loop.context.analysis_state.tool_receipts)
+    changed=loop.context.workspace.get('M01-sales').copy()
+    changed.loc[changed.index[0],'amount']+=1
+    persist_original_data(loop,'M01-sales',changed)
+    repair_frame=_actual_frame(loop)
+    with pytest.raises(ContractError) as refused:
+        prepare_terminal_draft(loop,_submission(repair_frame,{'repair_of':token,'replacements':[{
+            'part_id':'presentation:0','content':{'slot':position['slot'],'text':'Verified value'}}]}))
+    assert refused.value.code=='stale_terminal_repair'
+    assert 'sources_json' in refused.value.path
+    assert loop.context.analysis_state.tool_receipts==before
