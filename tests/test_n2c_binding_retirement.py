@@ -43,7 +43,7 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
             return response
     first = OriginalScopeModel(QUESTION, 'orders', 'ask_user_question', CARD, [],
                                [('start_analysis', {'datasets': ['orders']})], authorization_permissions='all')
-    reviewer = _NativeProductModel('', None, None, None, [], expected_result_available=False,review_original=QUESTION, authorization_permissions='all')
+    reviewer = OriginalScopeModel('', None, None, None, [], expected_result_available=False,review_original=QUESTION, authorization_permissions='all')
     app, manager = _app(first, reviewer)
     sid = 'binding_retirement_' + proposal
     with app.test_client() as http:
@@ -55,6 +55,11 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
     suspended, = [d for n, d in events if n == 'suspended']
     original = manager.get(sid)
     root = next(r for r in original.context.analysis_state.answer_requirements if r.get('request_root'))
+    initial_authorization_requests=deepcopy(reviewer.authorization_requests)
+    assert len(initial_authorization_requests)==1
+    assert all(source['fields']==['date','amount'] and source['row_scope']=={
+        'start_date':'2026-09-01','end_date':'2026-09-01','filters':{'date_column':'date'}}
+        for source in root['execution_authorization']['business_scope']['sources'])
     assert root['execution_authorization']['schema']=='request_execution_authorization.v5'
     if proposal != 'current':
         # The durable current execution record itself has a retired protocol;
@@ -93,7 +98,7 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
         ensure_ascii=False, indent=2), encoding='utf-8')
     assert not after.authorization_requests
     if proposal != 'current':
-        assert not reviewer.authorization_requests
+        assert reviewer.authorization_requests==initial_authorization_requests
         assert not receipts and not answers and not after.calls
         assert after.step == 0 and not getattr(after, 'request_sources', [])
         assert not after.audit_requests and not reviewer.audit_requests

@@ -397,7 +397,7 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
             assert fit['r_squared'] == pytest.approx(1 - sse / sum(((y - sum(expected) / 7) ** 2 for y in expected)), abs=1e-08)
             assert fit['max_abs_residual'] == pytest.approx(max((abs(y - hat) for y, hat in zip(expected, predicted))), abs=1e-09)
     assert '实际观测 x 范围：1 至 7' in body
-    assert [c for c in model.calls if c != 'tool_search'] == ['curve_fitting'] and auxiliary.audit_calls == 1
+    assert [c for c in model.calls if c != 'tool_search'] == ['load_data', 'curve_fitting'] and auxiliary.audit_calls == 1
     assert not any((e == 'confirmation_required' for e, d in events))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting'))
     active_loop = manager.get(sid)
@@ -840,7 +840,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine, 
         assert ('10%' if case == 'fraction' else '0.1%') in body and '原值 0.1' in body and ('源单位未独立核定' in body)
         assert 'D30缺少' in body and '不能提供D30预测数值' in body and (auxiliary.audit_calls == 1)
         assert not any((c['basis_refs'][0]['result_path'] == ['scenarios'] for c in claims))
-    assert [c for c in model.calls if c != 'tool_search'] == ['curve_fitting']
+    assert [c for c in model.calls if c != 'tool_search'] == ['load_data', 'curve_fitting']
     assert len([m for m in refreshed['messages'] if m.get('answer_ref') == msg['answer_ref']]) == 1
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting'))
     active_loop = manager.get(sid)
