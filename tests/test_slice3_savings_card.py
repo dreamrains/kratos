@@ -1,6 +1,7 @@
 """Original savings-card payment, denominator, time-window, and accounting cases."""
 
 from __future__ import annotations
+from data_agent.llm.client import ToolCall
 
 from data_agent.agent import operation_effects
 
@@ -164,7 +165,7 @@ def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_
             '载入 f1_payments_v2.csv 为 f1_payments_v2，仅在原复购业务中用它替换 f1_payments；'
             '继续原9月1日至30日的30天复购问题，分母选择需按新来源重核，不改变目标和窗口。',
             ['load_data','replace_current_analysis_source','continue_analysis','ask_user_question'])
-        author=authorize_existing_request(loop,
+        author=authorize_existing_request(loop,proposed=[ToolCall('replacement_input','load_data',{'source':str(source),'name':'f1_payments_v2'})],
             permitted=('load_data','replace_current_analysis_source','continue_analysis','ask_user_question'),
             files=[{'path':str(source.resolve()),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
         loaded,load_result=native_tool_receipt(loop,route,'load_data',{'source':str(source),'name':'f1_payments_v2'})

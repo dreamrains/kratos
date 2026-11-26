@@ -9,6 +9,7 @@ recorded in the run trace.
 """
 
 from __future__ import annotations
+from data_agent.agent.publication.runtime import model_product_slots
 
 import argparse
 import csv
@@ -598,7 +599,7 @@ class ScriptedClient:
         products=[]
         if self._last_user(messages).startswith(('【INTENT-05】','【INTENT-05-CHANGE】')):
             dataset='lifecycle_sales_window7' if self._last_user(messages).startswith('【INTENT-05】') else 'lifecycle_sales_window30'
-            products=[slot for slot,row in view.get('product_slots',{}).items()
+            products=[slot for slot,row in model_product_slots(view).items()
                 if row['kind']=='effect' or row.get('target',{}).get('dataset')==dataset]
         if invalid_ref:products.append('product_999999')
         if view.get('model_view_issue'):content=[];products=[]
@@ -1063,7 +1064,7 @@ class ScriptedClient:
                 group='S2-'+scenario,original=original)
         # The finite M04 author publishes actual comparison products; the
         # preparatory preview remains inspectable in its original receipt.
-        products=([slot for slot,row in view.get('product_slots',{}).items()
+        products=([slot for slot,row in model_product_slots(view).items()
             if row['kind']=='claim' and row.get('target',{}).get('tool')=='compare_periods']
             if scenario=='M04' else [])
         return self._response(calls=[('submit_answer',{'content':content,'products':products})])

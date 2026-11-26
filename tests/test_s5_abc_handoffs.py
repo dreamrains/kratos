@@ -1,4 +1,5 @@
 """Bounded A/B/C handoff witnesses; fixed reviews do not prove natural semantics."""
+from data_agent.agent.publication.runtime import model_product_slots
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner
@@ -19,7 +20,7 @@ def test_required_slot_defaults_preserve_original_outputs_for_every_terminal_sel
     from data_agent.agent.publication.turns import prepare_terminal_draft
     loop, _ = engine
     frame = _computed(loop)
-    slots = json.loads(frame.view_json)['product_slots']
+    slots = model_product_slots(json.loads(frame.view_json))
     assert slots and all(type(p['included_by_default']) is bool for p in slots.values())
     assert {p['target'].get('statistic') for p in slots.values()
             if p['included_by_default'] and p['kind']=='claim'
@@ -50,7 +51,7 @@ def test_explicit_required_products_are_truthfully_marked_as_default(engine, tmp
         receipt, result = native_tool_receipt(loop, 'automatic', call.name, call.arguments)
         assert receipt, result
     _publication_owner.publication_prompt(loop)
-    slots = loop._publication_request_view['product_slots']
+    slots = model_product_slots(loop._publication_request_view)
     defaults = [p for p in slots.values() if p['included_by_default']]
     assert defaults
     assert {p['target']['statistic'] for p in defaults} >= {'rows', 'sum'}

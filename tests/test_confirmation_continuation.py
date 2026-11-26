@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review
@@ -157,7 +158,7 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
             for call in response.tool_calls:
                 if call.name=='submit_answer':
                     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                    call.arguments['products']=[slot for slot,item in view['product_slots'].items()
+                    call.arguments['products']=[slot for slot,item in model_product_slots(view).items()
                         if item['kind']=='claim' and item['label']=='amount：差值']
             return response
     args = {"name": "orders", "date_col": "day", "metrics": "amount", "period_a": "2026-09-01~2026-09-06", "period_b": "2026-09-07~2026-09-12"}

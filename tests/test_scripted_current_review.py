@@ -1,4 +1,5 @@
 """Closed fixed-author review inputs; no natural-model acceptance witness."""
+from data_agent.agent.publication.runtime import model_product_slots
 from copy import deepcopy
 import json
 
@@ -163,7 +164,7 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 # Deliberately retain these exploratory outputs for the negative
                 # qualification witness; ordinary authors no longer select all.
-                slots=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim']
+                slots=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim']
                 return self._response(calls=[('submit_answer',{'content':[],'products':slots})])
             if case not in {'effect_only','program_effect_only','program_claim_only','program_none',
                             'native_effect_only','bound_program_effect','bound_native_effect'}:
@@ -177,7 +178,7 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
             from tests.support.publication_runtime import public_product_slots
             if case=='program_none':slots=[]
             elif case=='program_claim_only':
-                slots=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim']
+                slots=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim']
                 assert len(slots)==3
             else:
                 slots=public_product_slots(view,[{'kind':'effect','action':'run_python'}])

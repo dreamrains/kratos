@@ -71,10 +71,10 @@ def _validate_persistence_alias(name, existing_names):
     import os
     validate_dataset_alias(name)
     if getattr(os.path, "isreserved", lambda value: False)(name):
-        raise ValueError("platform-reserved dataset persistence name")
+        raise ValueError("platform-reserved dataset alias")
     normalized = os.path.normcase(name)
     if any(other != name and os.path.normcase(other) == normalized for other in existing_names):
-        raise ValueError("dataset persistence path conflicts with an existing object")
+        raise ValueError("dataset alias persistence path conflicts with an existing object")
 
 
 def _publication_record_check(storage, owner, originals, row_scope):

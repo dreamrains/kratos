@@ -1,4 +1,6 @@
 """diag05 originals and the main SDK's typed terminal/host product boundary."""
+from data_agent.agent.publication.runtime import model_product_slots
+from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.component_drafts import component_snapshot
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from copy import deepcopy
@@ -42,7 +44,7 @@ def test_diag05_unedited_terminal_content_cannot_reenter_a_text_fallback(engine,
 
 def _submission(frame, payload=None, *, extra=None, text=''):
     from data_agent.llm.client import Response,ToolCall
-    calls=[ToolCall('terminal','submit_answer',payload if payload is not None else {'content':[],'products':list(json.loads(frame.view_json).get('product_slots',{}))})]
+    calls=[ToolCall('terminal','submit_answer',payload if payload is not None else {'content':[],'products':list(model_product_slots(json.loads(frame.view_json)))})]
     if extra is not None: calls.append(ToolCall('extra',extra,{}))
     response=Response(text=text,tool_calls=calls)
     response.request_frame=frame
@@ -67,7 +69,7 @@ def test_actual_sdk_offers_typed_terminal_and_host_binds_required_products(engin
     from jsonschema import Draft7Validator
     Draft7Validator(offered['submit_answer']['parameters']).validate({'content':[]})
     receipt_before=deepcopy(loop.context.analysis_state.tool_receipts)
-    slots=json.loads(frame.view_json)['product_slots']
+    slots=model_product_slots(json.loads(frame.view_json))
     chosen=[slot for slot,product in slots.items() if product['kind']=='claim'
             and product['target'].get('statistic') in {'rows','sum'}]
     draft=prepare_terminal_draft(loop,_submission(frame,{'content':[],'products':chosen})).as_dict()
@@ -121,7 +123,7 @@ def test_terminal_ref_must_be_in_actual_offer_even_when_claim_is_visible(engine,
     loop, _ = engine
     frame = _computed(loop)
     view = json.loads(frame.view_json)
-    count_slot, = [row for row in view['product_slots'].values()
+    count_slot, = [row for row in model_product_slots(view).values()
                    if row.get('target', {}).get('statistic') == 'rows']
     ref, = [key for key, item in view['answer_references'].items()
             if item.get('claim_id') == count_slot['ref'] and item.get('path') == []]
@@ -272,7 +274,7 @@ def test_multiple_native_proofs_preserve_values_and_honor_explicit_internal_bind
 def test_terminal_prose_placement_preserves_products_source_and_original_obligations(engine,invalid_position):
     from data_agent.agent.publication.turns import prepare_terminal_draft
     loop,_=engine;frame=_computed(loop)
-    slots=json.loads(frame.view_json)['product_slots']
+    slots=model_product_slots(json.loads(frame.view_json))
     chosen=[slot for slot,p in slots.items() if p['kind']=='claim' and p['target'].get('statistic') in {'rows','sum'}]
     before=deepcopy(loop.context.analysis_state.answer_requirements)
     payload={'products':chosen,'content':[
@@ -328,20 +330,20 @@ def test_same_terminal_presentation_keeps_default_facts_and_optional_product_own
     loop,_=engine
     frame,_=_presentation_products(loop)
     view=json.loads(frame.view_json)
-    a={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
+    a={row['ref'] for row in model_product_slots(view).values() if row['kind']=='claim'
        and row['included_by_default'] and row['target'].get('statistic') in {'rows','sum'}}
     assert len(a)==2
     from tests.support.publication_runtime import public_product_slots
-    optional=[(slot,view['product_slots'][slot]) for slot in public_product_slots(view,
+    optional=[(slot,model_product_slots(view)[slot]) for slot in public_product_slots(view,
         [{'kind':'claim','tool':'top_n','parameters':{'topn_output':'records'}}])]
-    assert len(optional)==1,json.dumps({'slots':view['product_slots'],
+    assert len(optional)==1,json.dumps({'slots':model_product_slots(view),
         'requirements':loop._publication_runtime.snapshot.as_dict()['requirements'],
         'projection':loop._publication_runtime.projection},ensure_ascii=False,default=str)
     bslot,b=optional[0]
     assert not b['included_by_default']
-    alabel=next(row for row in view['presentation_slots'] if row['owner'].get('ref') in a
+    alabel=next(row for row in expand_presentation_slots(view) if row['owner'].get('ref') in a
         and row['path']==['unit'] and row['role']=='status_text')
-    blabel=next(row for row in view['presentation_slots'] if row['owner']=={'kind':'claim','ref':b['ref']}
+    blabel=next(row for row in expand_presentation_slots(view) if row['owner']=={'kind':'claim','ref':b['ref']}
         and row['path']==['value','heading'] and row['role']=='heading')
     payload={'content':[],'products':[bslot] if selection=='selected' else [],'presentation':[
         {'slot':alabel['slot'],'text':'Unit unknown'}, {'slot':blabel['slot'],'text':' records'}]}
@@ -394,14 +396,14 @@ def test_bad_presentation_cannot_change_default_products_or_numeric_source(engin
     loop,_=engine
     frame,previous_frame=_presentation_products(loop)
     view=json.loads(frame.view_json)
-    defaults={row['ref'] for row in view['product_slots'].values() if row['included_by_default']}
-    slot=next(row['slot'] for row in view['presentation_slots'] if row['role']=='column_label' and row['owner'].get('ref') in defaults)
+    defaults={row['ref'] for row in model_product_slots(view).values() if row['included_by_default']}
+    slot=next(row['slot'] for row in expand_presentation_slots(view) if row['role']=='column_label' and row['owner'].get('ref') in defaults)
     item={'slot':slot,'text':'Metric'}
-    if fault=='unknown':item['slot']='ps_'+'0'*24
+    if fault=='unknown':item['slot']='ps_'+'0'*48
     elif fault=='stale':
-        item['slot']=next(row['slot'] for row in json.loads(previous_frame.view_json)['presentation_slots']
+        item['slot']=next(row['slot'] for row in expand_presentation_slots(json.loads(previous_frame.view_json))
             if row['role']=='column_label' and row['owner'].get('ref') in defaults)
-        assert item['slot'] not in {row['slot'] for row in view['presentation_slots']}
+        assert item['slot'] not in {row['slot'] for row in expand_presentation_slots(view)}
     elif fault=='quantity':item['text']='Amount 999999'
     elif fault=='shape':item['text']={'value':'Metric'}
     presentation=[item,item.copy()] if fault=='duplicate' else [item]
@@ -420,8 +422,8 @@ def test_presentation_repair_can_only_replace_its_named_original_position(engine
     loop,_=engine
     frame,_=_presentation_products(loop)
     view=json.loads(frame.view_json)
-    defaults={row['ref'] for row in view['product_slots'].values() if row['included_by_default']}
-    positions=[row for row in view['presentation_slots'] if row['role']=='column_label' and row['owner'].get('ref') in defaults]
+    defaults={row['ref'] for row in model_product_slots(view).values() if row['included_by_default']}
+    positions=[row for row in expand_presentation_slots(view) if row['role']=='column_label' and row['owner'].get('ref') in defaults]
     slot=positions[0]['slot']
     payload={'content':[],'presentation':[{'slot':slot,'text':'Amount 999999'}]}
     before=deepcopy(loop.context.analysis_state.tool_receipts)
@@ -452,8 +454,8 @@ def test_local_repair_rechecks_original_source_before_accepting_replacement(engi
     loop,_=engine
     frame,_=_presentation_products(loop)
     view=json.loads(frame.view_json)
-    defaults={row['ref'] for row in view['product_slots'].values() if row['included_by_default']}
-    position=next(row for row in view['presentation_slots'] if row['role']=='column_label'
+    defaults={row['ref'] for row in model_product_slots(view).values() if row['included_by_default']}
+    position=next(row for row in expand_presentation_slots(view) if row['role']=='column_label'
                   and row['owner'].get('ref') in defaults)
     with pytest.raises(ContractError) as error:
         prepare_terminal_draft(loop,_submission(frame,{'content':[],

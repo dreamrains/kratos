@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_inputs import persist_original_data
 from tests.support.source_units import unit_request as request
 from tests.support.publication_runtime import native_tool_receipt
@@ -155,7 +156,7 @@ def test_s3_normal_workbench_eight_facts_and_pending_gap_keep_one_accepted_answe
             response=super().chat(messages,system=system,tools=tools,**kw)
             if not is_publication_review(system) and response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                selected=[slot for slot,p in view['product_slots'].items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('statistic') in expected]
+                selected=[slot for slot,p in model_product_slots(view).items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('statistic') in expected]
                 assert len(selected)==8
                 response.tool_calls[0].arguments['products']=selected
             return response

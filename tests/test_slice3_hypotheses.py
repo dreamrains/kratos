@@ -1,6 +1,7 @@
 """Original hypothesis receipts, competing explanations, evidence, and current plans."""
 
 from __future__ import annotations
+from data_agent.agent.publication.runtime import model_product_slots
 from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
@@ -356,7 +357,7 @@ def _h_publish_original_once(loop,content,*,permitted_unknown=False,review_propo
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = frame
     view = json.loads(frame.view_json)
-    slots = [key for key, product in view['product_slots'].items()
+    slots = [key for key, product in model_product_slots(view).items()
              if product['kind'] == 'claim' and product['ref'] in {c['id'] for c in selected}]
     text = []
     response = Response(tool_calls=[ToolCall('original-h-terminal', 'submit_answer',
@@ -873,11 +874,11 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 replacements=[]
                 for metric,literal in [('report_A_amount','120'),('report_B_amount','130')]:
-                    product,=[slot for slot,row in view['product_slots'].items()
+                    product,=[slot for slot,row in model_product_slots(view).items()
                         if row['kind']=='claim' and row.get('target',{}).get('metric')==metric
                         and row['target'].get('statistic')=='sum']
                     ref,=[slot for slot,row in _current_answer_references(view).items()
-                        if row['kind']=='quantity' and row.get('path')==[] and product in row.get('product_slots',[])]
+                        if row['kind']=='quantity' and row.get('path')==[] and product in model_product_slots(row)]
                     assert interpretation.count(literal)==1
                     start=interpretation.index(literal)
                     replacements.append((start,start+len(literal),{'ref':ref}))

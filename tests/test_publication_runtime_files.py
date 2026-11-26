@@ -1,3 +1,4 @@
+from data_agent.llm.client import ToolCall
 from data_agent.agent import operation_effects
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -557,7 +558,7 @@ def test_interpret_execution_scope_excludes_hidden_peers(engine):
     loop,_=engine;persist_original_data(loop,'hidden',pd.DataFrame({'channel':['A','B'],'secret':[1,2]}))
     native_operation_request(loop,'仅解释orders，不读取hidden。',['interpret_dataset'])
     operation=registry.get('interpret_dataset').execution_domain
-    author=authorize_existing_request(loop,permitted=['interpret_dataset'],business_scope={'decision':'allow',
+    author=authorize_existing_request(loop,proposed=[ToolCall('selected_interpretation','interpret_dataset',{'name':'orders'})],permitted=['interpret_dataset'],business_scope={'decision':'allow',
         'businesses':[],
         'sources':[{'source_ref':_source_name,'operations':[operation],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
         'operations':[operation],

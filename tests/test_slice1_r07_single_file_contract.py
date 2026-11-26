@@ -1,6 +1,7 @@
 """Slice 1 R07: deterministic oracle and evidence-chart identity for D03."""
 
 from __future__ import annotations
+from data_agent.llm.client import ToolCall
 
 import json
 import hashlib
@@ -93,7 +94,7 @@ def _daily_execution(loop):
     native_operation_request(loop,
         "按支付时间汇总原省钱卡订单，按日列订单行数和售价合计，补完整自然日。明确无订单日收入与订单数均记0，"
         "其余原缺失不补0；不去重、不改异常值。保存日收入表，制证据趋势图并记录描述性口径。", methods)
-    author = authorize_existing_request(loop, permitted=methods)
+    author = authorize_existing_request(loop,proposed=[ToolCall('original_daily_resample','transform_data',{'name':'d03_orders','operation':'resample','date_col':'支付时间','freq':'D','resample_agg':{'售价':['size','sum']},'save_as':'d03_daily_unfilled'})], permitted=methods)
     receipts = []
     def perform(method, args):
         receipt, result = native_tool_receipt(loop, "registry", method, args)
@@ -186,7 +187,7 @@ def test_r07_evidence_chart_rejects_unknown_evidence_id(tmp_path, engine):
     persist_original_data(loop,"d03_daily_revenue",pd.DataFrame({
         "date":pd.date_range("2026-04-07",periods=2,freq="D"),"revenue":[100,200]}))
     native_operation_request(loop,"为选定日收入原表绘制证据趋势图。",["create_chart"])
-    author = authorize_existing_request(loop,permitted=["create_chart"])
+    author = authorize_existing_request(loop,proposed=[ToolCall('original_unbound_chart','create_chart',{'chart_type':'line','data':'d03_daily_revenue','title':'Unbound evidence chart','x_col':'date','y_col':'revenue','purpose':'evidence','evidence_ids':'ev_not_created'})],permitted=["create_chart"])
     receipt, result = native_tool_receipt(loop,"registry","create_chart",{
         "chart_type":"line","data":"d03_daily_revenue","title":"Unbound evidence chart",
         "x_col":"date","y_col":"revenue","purpose":"evidence","evidence_ids":"ev_not_created"})

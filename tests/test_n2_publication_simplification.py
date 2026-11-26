@@ -3,6 +3,7 @@
 Fixed main/review authors are local contract witnesses, never natural sign-off.
 The sealed 1109 inputs and independent numerical oracles remain separate.
 """
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -91,7 +92,7 @@ def resolve_comparison_chart_inputs(actions, messages, view):
             if match:=re.search(r'\[detail: (tool_outputs/[^\] ]+_detail\.json)\]',message.get('content','')):
                 matches.append(match.group(1))
         assert len(set(matches))==1, (source,matches)
-        candidates=[row for row in view.get('product_slots',{}).values()
+        candidates=[row for row in model_product_slots(view).values()
             if comparison(row) and row['target']['dataset']==source]
         assert len(candidates)==1,(source,candidates)
         arguments['result_ref']=matches[0]
@@ -120,8 +121,8 @@ class ReceiptAuthor(_NativeProductModel):
                 self.views.append(deepcopy(view))
                 for call in response.tool_calls:
                     if call.name == 'submit_answer':
-                        call.arguments['products'] = [slot for slot, row in view['product_slots'].items()
-                                                      if self.choose(row)]
+                        from tests.support.publication_runtime import public_product_slots
+                        call.arguments['products'] = public_product_slots(view,self.choose)
                         self.submissions.append(deepcopy(call.arguments))
             return response
         except Exception as exc:
@@ -166,7 +167,7 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
         def chat(self, messages, system='', tools=None, **kwargs):
             if '</accepted_answer_contract>\n' in system and self.actions and self.actions[0][0] == 'create_chart':
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                proof, = [row['ref'] for row in view['product_slots'].values()
+                proof, = [row['ref'] for row in model_product_slots(view).values()
                           if row.get('target', {}).get('statistic') == 'rows']
                 self.actions[0][1]['evidence_ids'] = proof
             return super().chat(messages, system=system, tools=tools, **kwargs)
@@ -443,7 +444,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
     elapsed = time.monotonic()-started
     assert len(main.submissions) == 1
     assert bool(main.submissions[0].get('products')) is explicit_selection
-    defaults = [row for row in main.views[-1]['product_slots'].values() if row['included_by_default']]
+    defaults = [row for row in model_product_slots(main.views[-1]).values() if row['included_by_default']]
     if scenario == 'M03' and chart_purpose == 'evidence':
         assert {row['ref'] for row in defaults if row['kind'] == 'artifact'} >= set(published_refs(answer, 'artifact'))
         assert all(row['kind'] == 'artifact' or comparison(row) for row in defaults)
@@ -578,7 +579,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         assert len(answer['artifact_refs']) == (0 if exploratory_m03 else 6)
         assert len(claims) == 6
         if omit_m03_comparisons:
-            authored=[main.views[-1]['product_slots'][slot] for slot in main.submissions[-1]['products']]
+            authored=[model_product_slots(main.views[-1])[slot] for slot in main.submissions[-1]['products']]
             assert authored and all(row['kind']=='artifact' for row in authored)
             assert all(outcome['status']=='answered' for outcome in answer['requirement_outcomes'])
         for number in range(1,7):
@@ -809,7 +810,7 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
             replacement = {'purpose': 'limitation', 'text': repaired}
             if outcome == 'illegal': replacement = {'purpose': 'limitation', 'runs': {}}
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-            chosen, = [slot for slot,row in view['product_slots'].items() if row.get('target',{}).get('statistic')=='rows']
+            chosen, = [slot for slot,row in model_product_slots(view).items() if row.get('target',{}).get('statistic')=='rows']
             return Response(tool_calls=[ToolCall('repair', 'submit_answer', {
                 'repair_of': definition['parameters']['properties']['repair_of']['const'],
                 'replacements': [{'part_id': 'content:0' if outcome == 'change_good' else 'content:1',
@@ -986,7 +987,7 @@ def test_only_difference_and_negated_total_do_not_select_other_eligible_products
     assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
     # The bound difference is a required result: the host includes exactly it
     # in the early/default composition.  Optional sums never become defaults.
-    defaults = [p for p in main.views[-1]['product_slots'].values() if p['included_by_default']]
+    defaults = [p for p in model_product_slots(main.views[-1]).values() if p['included_by_default']]
     assert len(defaults) == 1 and defaults[0]['target']['business_product']['quantity'] == 'difference'
 
 
@@ -1017,7 +1018,7 @@ def test_unavailable_review_preserves_explicit_inline_product_without_open_text(
             for call in response.tool_calls:
                 if call.name=='submit_answer':
                     view=self.views[-1]
-                    product, = [p for p in view['product_slots'].values() if p.get('target',{}).get('statistic')=='rows']
+                    product, = [p for p in model_product_slots(view).values() if p.get('target',{}).get('statistic')=='rows']
                     ref, = [key for key,row in _current_answer_references(view).items()
                             if row.get('claim_id')==product['ref'] and row.get('path')==[] and row['kind']=='quantity']
                     call.arguments['content']=[{'purpose':'interpretation','runs':[{'text':'当前记录数为'}, {'ref':ref},
@@ -1127,7 +1128,7 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
         def chat(self, messages, system='', **kwargs):
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                rows = [row for row in view['product_slots'].values()
+                rows = [row for row in model_product_slots(view).values()
                         if row.get('target', {}).get('statistic')=='rows'
                         and row.get('target', {}).get('dataset')=='orders']
                 if rows and self.actions and self.actions[0][0]=='create_chart':

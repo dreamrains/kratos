@@ -1,4 +1,5 @@
 """Original evidence references, cache revalidation, and tool budgets across sessions."""
+from data_agent.agent.publication.runtime import model_product_slots
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -149,7 +150,7 @@ class _S3OriginalReferenceModel(_S3OriginalBudgetModel):
     raise AssertionError('Failed original-read turn must already have stopped.')
   response=super().chat(messages,system=system,tools=tools,**kw)
   if main and response.tool_calls[0].name=='submit_answer':
-   response.tool_calls[0].arguments['products']=[slot for slot,p in v['product_slots'].items()
+   response.tool_calls[0].arguments['products']=[slot for slot,p in model_product_slots(v).items()
     if p.get('target',{}).get('business_product',{}).get('parameters',{}).get('topn_output')=='n']
   return response
 

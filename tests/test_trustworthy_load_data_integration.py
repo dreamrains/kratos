@@ -1,3 +1,4 @@
+from data_agent.llm.client import ToolCall
 import json
 from pathlib import Path
 
@@ -168,7 +169,7 @@ def test_load_and_cold_restore_do_not_run_full_profile_but_requested_quality_sti
         pd.testing.assert_frame_equal(Context().run(cold_read), read_original_frame(loop, 'orders'))
     assert recorded==['orders', 'orders__raw'] and source.read_bytes()==original
     native_operation_request(loop, '检查orders的实际数据质量；本轮只核原表，不改数据。', ['detect_data_quality'])
-    author = authorize_existing_request(loop, permitted=('detect_data_quality',), business_scope={'decision':'allow',
+    author = authorize_existing_request(loop,proposed=[ToolCall('original_quality','detect_data_quality',{'name':'orders'})], permitted=('detect_data_quality',), business_scope={'decision':'allow',
         'businesses':[],
         'sources':[{'source_ref':_source_name,'operations':[registry.get('detect_data_quality').execution_domain],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
         'operations':[registry.get('detect_data_quality').execution_domain],

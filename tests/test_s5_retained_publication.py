@@ -148,9 +148,12 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
     from tests.support.m05_transport import BUSINESS_CONTENT, M05Transport, OPTIONAL_REJECTED_TEXT
     loop, _ = engine
     from tests.support.publication_inputs import persist_original_data
-    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=read_original_frame(loop,'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+    from tests.support.publication_inputs import load_original_input
+    source=engine[1].workspace_resolved/'inbox'/'m05-original.csv'
+    source.parent.mkdir(parents=True,exist_ok=True)
+    source.write_bytes(b'amount\n'+b'10\n'*12)
+    loaded,input_result=load_original_input(loop,source,'orders',action='reload_data')
+    assert loaded and input_result['status']=='loaded',input_result
     replay=M05Transport(fault='unsupported_open' if required_missing else 'retained_optional', original_calculation='请计算记录数与amount总额并解释证据限制。')
     loop.client=LLMClient(model_id='private/retained-loop',max_tokens=65536,transport=replay,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
@@ -169,7 +172,7 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
         assert len(loop.context.analysis_state.accepted_answers)==2, loop.messages[-1].get('content')
         assert len(replay.authorization_requests)==len(replay.audit_requests)==len(host_reviews)==2
         proposal, = replay.rewrite_arguments
-        assert set(json.loads(proposal))=={'source_answer','audience','scope'}
+        assert set(json.loads(proposal))=={'source_answer','audience','scope','content'}
         raw_rewrite=second['submission_trace']['initial_raw_arguments']
         assert raw_rewrite==replay.terminal_arguments[-2]
         rewritten = json.loads(raw_rewrite)

@@ -1,3 +1,4 @@
+from data_agent.llm.client import ToolCall
 from data_agent.agent import operation_effects
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -443,7 +444,8 @@ def test_static_method_reads_follow_actual_current_catalogue_without_directory_g
     selected='methods/catalog_on/SKILL.md';source=root/'catalog_on/SKILL.md';raw=source.read_bytes()
     other=root/'catalog_on/private.txt';other.write_bytes(raw)
     native_operation_request(loop,'列出当前静态方法目录并读取catalog_on材料原文片段；只引用目录实际列出的材料，不安装或注入。',['list_skills','read_file'])
-    author=authorize_existing_request(loop,permitted=['list_skills','read_file'])
+    author=authorize_existing_request(loop,proposed=[ToolCall('catalogue','list_skills',{}) if fault!='no_producer' else ToolCall('unproduced_read','read_file',{'path':selected})],permitted=['list_skills','read_file'],
+        files=[{'path':str(source.resolve()),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
     receipt=None
     if fault!='no_producer':
         rid,result=native_tool_receipt(loop,route,'list_skills',{});assert rid and len(result['skills'])==2

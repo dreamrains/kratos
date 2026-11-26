@@ -1,4 +1,5 @@
 """Original requests own completion; selected methods own their real products."""
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 
@@ -77,7 +78,7 @@ def test_display_selection_keeps_auxiliary_profile_available_without_rendering_i
             for call in result.tool_calls:
                 if call.name=='submit_answer':
                     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                    call.arguments['products']=[key for key,value in view['product_slots'].items()
+                    call.arguments['products']=[key for key,value in model_product_slots(view).items()
                         if value['kind']=='claim' and value['target'].get('statistic')=='rows']
             return result
     loop,_=engine;seed(loop)
@@ -113,7 +114,7 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
                 self.before_submit = build_workbench_view(loop.context.analysis_state,
                     current_request=current_request_root(loop.context.analysis_state, loop.messages))
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                slots=view['product_slots']
+                slots=model_product_slots(view)
                 chosen=[slot for slot,p in slots.items() if p['kind']=='claim' and
                     (parameter=='difference' and p['label']=='amount：差值' or p['target'].get('statistic')==parameter or
                      p['target'].get('business_product',{}).get('parameters',{}).get('topn_output')==parameter)]

@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json as _component_json
@@ -1509,7 +1510,7 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 refs=expand_answer_references(view)
                 def quantity(statistic,value):
-                    products={row['ref'] for row in view['product_slots'].values()
+                    products={row['ref'] for row in model_product_slots(view).values()
                         if row['kind']=='claim' and row['target'].get('tool')=='describe_dataset'
                         and row['target'].get('statistic')==statistic and row['target'].get('dataset')=='presentation_sales'}
                     options=[slot for slot,row in refs.items() if row['kind']=='quantity'

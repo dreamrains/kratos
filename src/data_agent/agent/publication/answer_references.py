@@ -419,6 +419,11 @@ def expand_reference_tables(context):
     for row in references.values():
         validate_role(row)
     result = deepcopy(references)
+    for table in context.get('answer_execution_text_tables', []):
+        for slot, product in table['rows']:
+            if slot in result:_fail('catalog', '执行原文引用槽重复。')
+            result[slot]={**deepcopy(table['reference']),
+                'source_product':{'kind':table['product_kind'],'ref':product}}
     if not tables:
         return result
     fields = context.get('claim_fields', [])
@@ -514,6 +519,15 @@ def compact_reference_tables(context):
         return
     claims = {row[fields.index('id')]: row[fields.index('value')] for row in context['claims']}
     remaining, families = deepcopy(references), []
+    text_tables={}
+    for slot,row in references.items():
+        if row.get('kind')!='execution_text':continue
+        descriptor={key:deepcopy(value) for key,value in row.items() if key!='source_product'}
+        product=row['source_product']
+        key=encode([descriptor,product['kind']])
+        table=text_tables.setdefault(key,{'reference':descriptor,'product_kind':product['kind'],'rows':[]})
+        table['rows'].append([slot,product['ref']])
+        remaining.pop(slot)
     groups={}
     for slot,row in references.items():
         path=row.get('path',[])
@@ -564,13 +578,15 @@ def compact_reference_tables(context):
                 families.append({'claim_id': identity,'path':prefix,
                     'columns': [columns[key] for key in keys], 'row_slots': slots})
                 for slot in cells:remaining.pop(slot)
-    if not families:
+    if not families and not text_tables:
         return
-    candidate = {**context, 'answer_references': remaining, 'answer_reference_tables': families}
+    candidate = {**context, 'answer_references': remaining, 'answer_reference_tables': families,
+        'answer_execution_text_tables':list(text_tables.values())}
     if encode(expand_reference_tables(candidate)) != encode(references):
         _fail('catalog', '引用表不能精确还原当前目录。')
     before = {'answer_references': references}
-    after = {'answer_references': remaining, 'answer_reference_tables': families}
+    after = {'answer_references': remaining, 'answer_reference_tables': families,
+        'answer_execution_text_tables':list(text_tables.values())}
     if len(encode(after)) < len(encode(before)):
         context.update(after)
 

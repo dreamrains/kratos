@@ -1,6 +1,7 @@
 """Regression coverage for deterministic Web upload-to-session binding."""
 
 from __future__ import annotations
+from data_agent.llm.client import ToolCall
 
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import runtime as _publication_owner
@@ -323,7 +324,7 @@ def test_list_files_skips_a_transient_entry_instead_of_failing_the_whole_listing
     transient.write_bytes(b"temporary")
     loop=AgentLoop(client=object(),session_id="transient_listing")
     native_operation_request(loop,"列出本轮明确选择的 stable.csv 与临时原件，不扫描其他路径。",["list_files"])
-    author=authorize_existing_request(loop,permitted=["list_files"],files=[
+    author=authorize_existing_request(loop,proposed=[ToolCall('original_selected_listing','list_files',{'pattern':'**/*'})],permitted=["list_files"],files=[
         {"path":str(path),"sha256":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest()}
         for path in (stable,transient)])
     original_stat=Path.stat

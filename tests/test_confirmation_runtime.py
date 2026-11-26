@@ -1107,7 +1107,7 @@ def _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="bound_question
         from tests.support.execution_authorization import authorize_existing_request
         from tests.support.publication_runtime import kernel_request_frame
         from data_agent.llm.client import ToolCall
-        authorize_existing_request(loop,permitted='all',proposed=[ToolCall('original_question','ask_user_question',{'question':'Choose the original observation window.'})])
+        authorize_existing_request(loop,permitted=('ask_user_question','list_data','describe_dataset'),proposed=[ToolCall('original_question','ask_user_question',{'question':'Choose the original observation window.'})])
         kernel_request_frame(loop,['ask_user_question'])
         metadata_receipt,metadata=native_tool_receipt(loop,'registry','list_data',{})
         assert metadata_receipt and metadata['datasets']['orders']['rows']==7
@@ -1148,7 +1148,9 @@ def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None, da
         'method_limits':[{'operation':domain,'methods':[name for name in tools if registry.get(name).execution_domain==domain]} for domain in domains],
         'answer_refs':[],
         'output_limits':[]}
-        author=authorize_existing_request(reopened,permitted=tools,**options)
+        from data_agent.llm.client import ToolCall
+        author=authorize_existing_request(reopened,permitted=tools,
+            proposed=[ToolCall('current_question','ask_user_question',{'question':content})],**options)
         assert len(author.requests)==1
         assert reopened._publication_turn_id==root['source_message_ref']
     return reopened
@@ -1169,7 +1171,7 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
             try:native_tool_receipt(target,route,'ask_user_question',payload)
             except UserConfirmationRequired as question:return confirmation_runtime.suspend_confirmation(target,question,turn_id=target._publication_turn_id)
             raise AssertionError('Real admitted original question producer did not signal')
-    if mode.startswith('unbound'):loop.context.turn_requirement_ids=[]
+    if mode.startswith('unbound'):loop=_question_occurrence(loop,payload['question'])
     ids=list(loop.context.turn_requirement_ids)
     first=invoke(loop);assert isinstance(first,SuspendedForConfirmation)
     service=confirmation_runtime.confirmation_service(loop);active=service.checkpoint(loop.session_id)
@@ -1353,9 +1355,9 @@ def test_s3_pending_question_request_domain_preserves_original_without_reusing_p
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.confirmation.runtime import confirmation_binding_is_current
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
-    if not bound:loop.context.turn_requirement_ids=[]
-    ids=list(loop.context.turn_requirement_ids)
+    ids=list(loop.context.turn_requirement_ids) if bound else []
     payload={'question':'orders当前统计窗口如何定义？','options':[{'label':'近7天','value':'window7'},{'label':'近30天','value':'window30'}],'confirmation_type':'time_window','blocking_reason':'缺少当前业务窗口。'}
+    if not bound:loop=_question_occurrence(loop,payload['question'])
     def invoke(target):
         with use_agent_context(target.context):
             if route=='automatic':return confirmation_runtime.suspend_required_question(target,payload,source='native_input_fields',operation='time_window')
@@ -1397,7 +1399,8 @@ def test_s3_unbound_group_occurrence_remains_owned_without_resolving_any_origina
     from data_agent.agent.confirmation.decision import resolved_question_records
     from data_agent.session.history import save_session
     from data_agent.tools.registry import registry
-    loop=_s3_bound_question_fixture(tmp_path,monkeypatch);loop.context.turn_requirement_ids=[]
+    loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
+    loop=_question_occurrence(loop,'成本是否包含券成本？窗口是近7天还是近30天？')
     questions=[{"question":"成本是否包含券成本？","options":[{"label":"包含","value":"include"},{"label":"不包含","value":"exclude"}],"confirmation_type":"metric_scope"},{"question":"窗口是近7天还是近30天？","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],"confirmation_type":"time_window"}]
     payload={"questions":json.dumps(questions,ensure_ascii=False),"confirmation_type":"metric_scope"}
     def invoke():

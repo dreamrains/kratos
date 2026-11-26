@@ -53,9 +53,14 @@ def test_basic_summary_rejects_wrong_sum_stale_version_and_tampered_binding(engi
     execute(loop,"describe_dataset",{"name":"orders"})
     snapshot=component_snapshot(loop)
     if fault=="wrong_model_sum":
-        payload=json.loads(draft(snapshot));payload["sections"][0]["parts"][0]["value"]=31
-        answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
-        assert answer["issues"] and _values(snapshot)["amount：sum"]==30
+        from tests.test_trusted_publication_pipeline import _terminal_tool
+        claim=next(c for c in snapshot.as_dict()['claims'] if c['label']=='amount：sum')
+        errors=_terminal_tool().argument_errors({'content':[],'products':[{'ref':claim['id'],'value':31}]})
+        assert errors and errors[0]['path']==['products',0]
+        answer=compose_component(PublicationService(snapshot),sections=json.loads(draft(snapshot))['sections'],
+            selected={('claim',claim['id']):[snapshot.as_dict()['requirements'][0]['id']]}).as_dict()
+        assert _values(snapshot)['amount：sum']==30
+        assert any(t['ref']==claim['id'] and '30' in t['rendered_text'] for t in answer['render_trace'] if t['kind']=='claim')
     else:
         if fault=="stale_version": external_source_write(loop,"orders",pd.DataFrame({"amount":[999]}))
         else:
@@ -74,8 +79,14 @@ def test_described_table_renders_only_packet_bound_observations(engine):
     assert values["记录数"]==12 and values["amount：sum"]==180 and values["观测日期含首尾日数"]==12
     answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
     assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={cid for r in snapshot.as_dict()["requirements"] for cid in r["claim_ids"]}
-    payload=json.loads(draft(snapshot));payload["sections"][0]["parts"][0]["value"]=181
-    assert compose_component(PublicationService(snapshot), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()["issues"]
+    from tests.test_trusted_publication_pipeline import _terminal_tool
+    claim=next(c for c in snapshot.as_dict()['claims'] if c['label']=='amount：sum')
+    errors=_terminal_tool().argument_errors({'content':[],'products':[{'ref':claim['id'],'value':181}]})
+    assert errors and errors[0]['path']==['products',0]
+    assert claim['value']==180
+    selected=compose_component(PublicationService(snapshot),sections=json.loads(draft(snapshot))['sections'],
+        selected={('claim',claim['id']):[snapshot.as_dict()['requirements'][0]['id']]}).as_dict()
+    assert any(t['ref']==claim['id'] and '180' in t['rendered_text'] for t in selected['render_trace'] if t['kind']=='claim')
 
 
 def test_described_table_rejects_ambiguous_observations(engine):
@@ -93,7 +104,12 @@ def test_described_only_does_not_reuse_python_summary_when_other_host_claims_exi
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"run_python",{"code":"result = {'amount_sum': float(get_dataset('orders')['amount'].sum())}",'inputs':['orders'],'outputs':[{'key':'amount_sum','kind':'measurement'}]})
     current=component_snapshot(loop).as_dict()
-    assert current["requirements"][0]["claim_ids"]==[] and current["requirements"][0]["gap"]["status"]=="not_computed"
+    assert current['requirements'][0]['claim_ids']==[]
+    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.request_requirements import business_delivery_proposals
+    delivery,=business_delivery_proposals(loop.context.analysis_state.answer_requirements[0])
+    projected=project_deliveries(loop.context.analysis_state.answer_requirements,current['claims'],state=loop.context.analysis_state)[1]
+    assert projected[delivery['id']]['gap']['status']=='not_computed'
     # A valid Python calculation is retained but cannot discharge another tool's obligation.
     assert any(c["value"]==30.0 and c["basis_refs"][0]["result_path"]==["result_data","amount_sum"] for c in current["claims"])
     execute(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})

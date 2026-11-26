@@ -1,3 +1,4 @@
+from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.publication_inputs import read_original_frame
 """Native business admission across the actual model, domain and receipt boundary."""
 from tests.support.publication_runtime import declare_review_original
@@ -481,8 +482,8 @@ def test_real_feedback_repair_keeps_original_header_method_and_limit_positions(e
     assert '999999' not in answer['body'] and all(row['status']=='answered' for row in answer['requirement_outcomes'])
     feedback=[m for m in loop.messages if m.get('context_kind')=='terminal_feedback']
     assert len(feedback)==1 and json.loads(feedback[0]['content'])['code']=='terminal_parts_repair'
-    before,after=[view for view in transport.main_views if view.get('presentation_slots')][-2:]
-    assert {row['slot'] for row in transport.original_presentation}<={row['slot'] for row in after['presentation_slots']}
+    before,after=[view for view in transport.main_views if expand_presentation_slots(view)][-2:]
+    assert {row['slot'] for row in transport.original_presentation}<={row['slot'] for row in expand_presentation_slots(after)}
     assert len(transport.authorization_requests)==len(transport.audit_requests)==1
     assert sum(row['tool_name']=='describe_dataset' for row in state.tool_receipts)==1
     raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()

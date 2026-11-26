@@ -77,7 +77,7 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     (evidence/'curve_year365_complete.json').write_text(json.dumps(dict(session_id=loop.session_id,receipt=receipt,result=result,host=host.as_dict(),answer=answer,raw_sha256=hashlib.sha256(raw).hexdigest(),scope='original rootless 365 required scalar capacity/proofs/PublicationService component only; no canonical prompt/commit/HTTP'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-def test_original_year_window_normal_request_preserves_every_current_quantity(engine,tmp_path):
+def test_original_year_window_normal_request_preserves_every_current_quantity(engine,tmp_path,monkeypatch):
     from copy import deepcopy
     import hashlib
     from data_agent.agent.context import use_agent_context
@@ -111,6 +111,17 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
         product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':name,'product_kind':'series'}],
         terminal_content=[{'purpose':'interpretation','text':'完整保留当前观测；拟合仅描述这些观测，样本外预测尚未验证。'}])
     loop.client=loop.auxiliary_llm_client=model
+    from data_agent.agent.publication import runtime
+    original_share=runtime._share_slot_claim_metadata
+    def observe_context(context):
+        shared=original_share(context)
+        (tmp_path/'year365-precompact-model-context.json').write_text(json.dumps(context,ensure_ascii=False),encoding='utf8')
+        (tmp_path/'year365-model-context-sizes.json').write_text(json.dumps({
+            key:{'bytes':len(json.dumps(value,ensure_ascii=False).encode('utf8')),
+                 'members':len(value) if isinstance(value,(list,dict)) else None}
+            for key,value in context.items()},ensure_ascii=False,indent=2),encoding='utf8')
+        return shared
+    monkeypatch.setattr(runtime,'_share_slot_claim_metadata',observe_context)
     response=observed_turn(loop,original)
     assert [n for n in model.calls if n!='tool_search']==['start_analysis','curve_fitting']
     assert len(model.authorization_requests)==len(model.audit_requests)==1
@@ -141,6 +152,14 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
              if c['basis_refs'][0]['receipt_id']==receipt['id'] and len(c['basis_refs'][0]['result_path'])==3
              and c['basis_refs'][0]['result_path'][0]=='points'}
     refs=expand_reference_tables(model.terminal_view)
+    from data_agent.agent.publication.renderer import expand_presentation_slots
+    before=json.loads((tmp_path/'year365-precompact-model-context.json').read_text('utf8'))
+    assert expand_presentation_slots(model.terminal_view)==before['presentation_slots']
+    assert len({row['slot'] for row in before['presentation_slots']})==len(before['presentation_slots'])
+    for slot,original_ref in before['answer_references'].items():
+        restored=deepcopy(refs[slot])
+        if 'role_ref' in restored:restored['producer_role']=model.terminal_view['reference_roles'][restored.pop('role_ref')]
+        assert restored==original_ref
     offered={r['path'][0]:r for r in refs.values() if r['kind']=='quantity'
              and r.get('claim_id')==series['id'] and len(r.get('path',()))==2 and r['path'][1]=='y'}
     assert set(offered)==set(scalars)==set(range(365))

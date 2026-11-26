@@ -1,6 +1,7 @@
 """Original session isolation, cold recovery, compaction, and follow-up delivery."""
 
 from __future__ import annotations
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_inputs import load_original_input,read_original_frame
 from tests.support.publication_runtime import native_tool_receipt,native_method_call
 from tests.support.publication_runtime import declare_review_original
@@ -212,7 +213,7 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
                         text='原文件共12条记录，仅表示该文件的行数。')]))])
             result=super().chat(messages,system=system,tools=tools,**kw)
             if self.phase=='initial' and result.tool_calls and result.tool_calls[0].name=='submit_answer':
-                result.tool_calls[0].arguments['products']=[slot for slot,row in view['product_slots'].items()
+                result.tool_calls[0].arguments['products']=[slot for slot,row in model_product_slots(view).items()
                     if row['kind']=='claim' and row['target'].get('statistic')=='rows']
                 assert len(result.tool_calls[0].arguments['products'])==1
             return result
@@ -343,7 +344,7 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
             result=super().chat(messages,system=system,tools=tools,**kw)
             if result.tool_calls and result.tool_calls[0].name=='submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                result.tool_calls[0].arguments['products']=[slot for slot,row in view['product_slots'].items()
+                result.tool_calls[0].arguments['products']=[slot for slot,row in model_product_slots(view).items()
                     if row['kind']=='claim' and row['target'].get('statistic')==('rows' if self.initial else 'sum')]
                 assert len(result.tool_calls[0].arguments['products'])==1
             return result

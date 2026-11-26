@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication.snapshots import snapshot_for_turn
@@ -97,13 +98,13 @@ def test_product_node_uses_original_slot_and_fresh_guards_without_prose_fallback
     from data_agent.agent.publication.contracts import ContractError
     loop, cfg = engine
     frame = _computed(loop)
-    slot = next(iter(json.loads(frame.view_json)['product_slots']))
+    slot = next(iter(model_product_slots(json.loads(frame.view_json))))
     item = {'product':slot}
     if fault=='unoffered': item['product']='product_99999'
     elif fault=='malformed_node':
         # Challenge an optional measured product: required 12/120 products are
         # host-owned and survive even when the model's only node is malformed.
-        slot=next(key for key,row in json.loads(frame.view_json)['product_slots'].items()
+        slot=next(key for key,row in model_product_slots(json.loads(frame.view_json)).items()
             if row['kind']=='claim' and row['target'].get('statistic')=='mean')
         item={'product':slot,'text':'不能从文字补选或制造事实'}
     else:

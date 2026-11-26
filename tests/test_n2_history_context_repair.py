@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import compose_component
@@ -174,7 +175,7 @@ class _ContextAuthor(ReceiptAuthor):
 def _check_context_view(follow, old):
     assert not follow.errors and follow.read and follow.pages and follow.pages[-1]['next_offset'] is None
     views = follow.source_views + follow.views
-    assert all(not view.get('model_view_issue') and not view['product_slots'] for view in views)
+    assert all(not view.get('model_view_issue') and not model_product_slots(view) for view in views)
     last = follow.views[-1]
     source, = last['read_answer_sources']
     assert source['answer_id'] == old['answer_id']

@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
@@ -472,7 +473,7 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
             for call in response.tool_calls:
                 if call.name=='submit_answer':
                     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                    call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                    call.arguments['products']=[slot for slot,row in model_product_slots(view).items()
                         if row['kind']=='claim' and row['target'].get('statistic')=='sum']
             return response
     first=Partial([('start_analysis',{'datasets':['orders']}),

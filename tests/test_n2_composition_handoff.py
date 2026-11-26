@@ -1,4 +1,5 @@
 """Local contracts of the approved composition replacement; no natural sign-off."""
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import hashlib
@@ -179,7 +180,7 @@ def test_original_illegal_replacements_first_feedback_then_one_legal_submission(
                 from data_agent.llm.client import Response,ToolCall
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 self.sent.append(deepcopy(messages))
-                args={'content':deepcopy(self.terminal_content),'products':[slot for slot,row in view['product_slots'].items() if self.choose(row)]}
+                args={'content':deepcopy(self.terminal_content),'products':[slot for slot,row in model_product_slots(view).items() if self.choose(row)]}
                 self.submissions.append(deepcopy(args))
                 return Response(tool_calls=[ToolCall('legal_full_recovery','submit_answer',args)])
             response=super().chat(messages,system=system,**kw)

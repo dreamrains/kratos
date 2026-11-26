@@ -109,7 +109,8 @@ def read_products(state, receipt, *, previous=None, for_display=False):
         # owned persisted inputs into an isolated existing context, then use the
         # same verifier. No tools, task changes, saves or additional grants.
         context = AgentContext(session_id=state.session_id, project_name=state.project_name,
-                               analysis_state=deepcopy(state))
+                               analysis_state=deepcopy(state),
+                               turn_requirement_ids=list(receipt.get('requirement_ids', ())))
         with use_agent_context(context):
             if receipt.get('tool_name') == 'list_data':
                 # This is the existing cold-reader owner, reconstructed from

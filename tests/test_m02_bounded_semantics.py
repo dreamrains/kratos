@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
@@ -118,7 +119,7 @@ def test_new_read_only_observers_reach_all_old_families_and_scope_rows():
     system=next(m['content'] for m in request['messages'] if m.get('role')=='system')
     original_view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
     observed=o.product_slots(original_view)
-    assert observed and len(observed)==len(original_view['product_slots'])
+    assert observed and len(observed)==len(model_product_slots(original_view))
     snapshots=[r['session'] for r in rows if r.get('scenario')=='M06' and r.get('action')=='current_publication_snapshot']
     post_resume=next(v for v in snapshots if v['messages'][-1].get('is_confirmation_response')
                      or any(m.get('is_confirmation_response') for m in v['messages'])

@@ -6,6 +6,7 @@ neither a model flag nor a favourable review supplies missing source units.
 """
 
 from __future__ import annotations
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -95,7 +96,7 @@ class TestUnitPollutionIsReceiptBound:
         assert text.count('120')==1
         prefix,suffix=text.split('120')
         content=[{'purpose':'interpretation','runs':[{'text':prefix},{'ref':slot},{'text':suffix}]}]
-        products=[key for key,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+        products=[key for key,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==claim['id']]
         response=Response(tool_calls=[ToolCall('unit-terminal','submit_answer',{'content':content,'products':products})])
         response.request_frame=frame
         prepared=turns.prepare_terminal_draft(loop,response)

@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.test_shared_contract_normal_chains import engine as detached_engine
 """Original chart sources, actual artifacts, and saved publication."""
 from tests.support.publication_runtime import native_method_result
@@ -92,7 +93,7 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
    marker='</accepted_answer_contract>\n'
    if case!='missing' and marker in system and self.actions and self.actions[0][0]=='create_chart':
     view=json.loads(system.split(marker,1)[1])
-    proof,=[row['ref'] for row in view['product_slots'].values()
+    proof,=[row['ref'] for row in model_product_slots(view).values()
             if _record_row(row) and row['target']['dataset']==selected]
     self.actions[0][1]['evidence_ids']=proof
    return super().chat(messages,system=system,tools=tools,**kwargs)

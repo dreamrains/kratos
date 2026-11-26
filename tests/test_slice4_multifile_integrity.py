@@ -1,4 +1,5 @@
 from __future__ import annotations
+from data_agent.llm.client import ToolCall
 
 from pathlib import Path
 
@@ -101,7 +102,7 @@ def test_multifile_requires_every_explicit_metric_and_dataset(engine):
     loop,_=engine
     _load(loop,"r04_only_banner", "游戏Abanner汇总数据.xlsx")
     native_operation_request(loop,'对齐r04_only_banner与missing，每个来源必须先有明确指标；不读取缺少指标的对象或制造新表。',['synthesize_time_series'])
-    authorize_existing_request(loop,permitted=['synthesize_time_series'])
+    authorize_existing_request(loop,proposed=[ToolCall('original_missing_metric','synthesize_time_series',{'datasets':'r04_only_banner,missing','metrics':'r04_only_banner:BN_广告收入'})],permitted=['synthesize_time_series'])
     rid,result=native_tool_receipt(loop,'automatic','synthesize_time_series',{'datasets':'r04_only_banner,missing','metrics':'r04_only_banner:BN_广告收入'})
     assert not rid and result['error_type']=='invalid_parameter' and '每个数据集必须指定一个 metric' in result['error']
     assert not any(r['tool_name']=='synthesize_time_series' for r in loop.context.analysis_state.tool_receipts)

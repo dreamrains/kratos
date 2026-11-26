@@ -1,4 +1,7 @@
+from data_agent.agent.publication.answer_references import expand_reference_tables
 """D: source delivery and execution are distinct; real guards remain owners."""
+from data_agent.agent.publication.runtime import model_product_slots
+from data_agent.agent.publication.renderer import expand_presentation_slots
 from copy import deepcopy
 import hashlib
 import json
@@ -419,7 +422,7 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
     else:
         assert all(row['id']!=claim['id'] for row in view['claims'])
         assert marker not in json.dumps(view) and 'Carol' not in json.dumps(view)
-        quantities=[row for row in view['answer_references'].values() if row['kind']=='quantity']
+        quantities=[row for row in expand_reference_tables(view).values() if row['kind']=='quantity']
         assert len(quantities)==1 and quantities[0]['value']==10 and quantities[0]['path']==[0,'amount']
         assert not any(row.get('value') in (20,30) for row in original_catalog.values())
     pages=[];offset=0
@@ -666,7 +669,7 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
     if fault=='aggregate_only':
-        assert not any(row['kind']=='claim' and row['ref']==total['id'] for row in view['product_slots'].values())
+        assert not any(row['kind']=='claim' and row['ref']==total['id'] for row in model_product_slots(view).values())
         reviewer=_NativeProductModel('',None,None,None,[],review_original=original,
             review_proposals=[declaration],expected_result_available=False)
         loop.auxiliary_llm_client=reviewer
@@ -686,9 +689,9 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
         assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
         assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python'])==1
         return
-    slot,=[slot for slot,row in view['answer_references'].items() if row['kind']=='execution_text'
+    slot,=[slot for slot,row in expand_reference_tables(view).items() if row['kind']=='execution_text'
         and row['source_product']=={'kind':product_kind,'ref':total['id']} and row['parameter_path']==['code']]
-    product,=[slot for slot,row in view['product_slots'].items() if row['kind']==product_kind and row['ref']==total['id']]
+    product,=[slot for slot,row in model_product_slots(view).items() if row['kind']==product_kind and row['ref']==total['id']]
     sources=loop._publication_runtime.execution_texts
     catalog=execution_text_catalog([row for row in sources if row['origin']['product_ref']==total['id'] and row['origin']['parameter_path']==['code']])
     exact_ref,=catalog
@@ -838,7 +841,7 @@ def test_raw_execution_data_survives_real_main_recovery_with_one_review_and_one_
             if is_authorization_request(kwargs.get('tools')) or is_publication_review(system) or self.actions:
                 return super().chat(messages,system=system,**kwargs)
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-            assert not any(row.get('readonly') for row in view['presentation_slots'])
+            assert not any(row.get('readonly') for row in expand_presentation_slots(view))
             selected=public_product_slots(view,self.product_filters)
             assert len(selected)==1
             self.terminals.append(recovery)

@@ -1,4 +1,6 @@
 """Business-scope authorization and direct native calculation regressions."""
+from data_agent.agent.publication.runtime import model_product_slots
+from data_agent.agent.publication.renderer import expand_presentation_slots
 from copy import deepcopy
 from tests.support.publication_inputs import persist_original_data
 from tests.support.source_units import external_source_write
@@ -440,13 +442,13 @@ def test_optional_business_scope_after_inspection_keeps_the_same_actual_owner(en
     assert len(author.authorization_requests)==1 and state.accepted_answers
 
 
-def test_actual_primary_result_is_delivered_without_registration_or_product_reselection(engine):
+def test_actual_primary_result_is_delivered_with_current_selection_without_registration_or_recalculation(engine):
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     original='给出这份数据的实际条数。'
-    author=_NativeProductModel('',None,'describe_dataset',{'name':'orders','record_count':True},[])
-    assert author.product_filters is None
+    author=_NativeProductModel('',None,'describe_dataset',{'name':'orders','record_count':True},[],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
@@ -460,14 +462,14 @@ def test_actual_primary_result_is_delivered_without_registration_or_product_rese
     assert 'start_analysis' not in author.calls and len(author.authorization_requests)==1
 
 
-def test_actual_data_operation_is_default_delivery_without_registering_its_goal(engine):
+def test_actual_data_operation_uses_current_selection_without_registering_its_goal(engine):
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.workspace import _read_persisted_snapshot
     loop,cfg=engine
     original='从 orders 派生 double 字段，值为 amount 的两倍。'
-    author=_NativeProductModel('',None,'derive_field',{'name':'orders','field_name':'double','expression':'amount*2'},[])
-    assert author.product_filters is None
+    author=_NativeProductModel('',None,'derive_field',{'name':'orders','field_name':'double','expression':'amount*2'},[],
+        product_filters=[{'kind':'effect','action':'derive_field'}])
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
@@ -601,13 +603,13 @@ def test_ordinary_known_rows_remain_partial_without_discharge_of_unexecuted_repo
     assert not any(o['status']=='answered' for o in answer['requirement_outcomes'])
 
 
-def test_plain_full_profile_delivers_complete_real_products_without_registration_or_selection(engine):
+def test_plain_full_profile_delivers_complete_real_products_with_current_selection(engine):
     from tests.test_native_business_contracts import run,seed
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
     from tests.support.publication_runtime import _NativeProductModel,declare_review_original
     original='完整交付orders当前描述性概况与实际限制。'
-    author=_NativeProductModel('',None,None,None,[],terminal_content=[],product_filters=[],expected_root_kind='result',expected_result_available=True)
+    author=_NativeProductModel('',None,None,None,[],terminal_content=[],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders'}],expected_root_kind='result',expected_result_available=True)
     author.actions=[('describe_dataset',{'name':'orders'})]
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
@@ -1359,7 +1361,7 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(engine,m
         from data_agent.agent.publication.turns import RequestFrame
         runtime.publication_prompt(loop)
         frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
-        offered=json.loads(frame.view_json)['product_slots']
+        offered=model_product_slots(json.loads(frame.view_json))
         actual=json.loads(frame.products_json)['claim']
         proof=next(row['ref'] for row in offered.values() if row['kind']=='claim'
             and actual[row['ref']]['value'] is not None
@@ -2428,8 +2430,8 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     runtime.publication_prompt(loop)
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
     view=json.loads(offered.view_json)
-    product,=[slot for slot,row in view['product_slots'].items() if row['kind']=='effect' and row['ref']==effect['id']]
-    positions=[row for row in view['presentation_slots'] if row['owner']=={'kind':'effect','ref':effect['id']}
+    product,=[slot for slot,row in model_product_slots(view).items() if row['kind']=='effect' and row['ref']==effect['id']]
+    positions=[row for row in expand_presentation_slots(view) if row['owner']=={'kind':'effect','ref':effect['id']}
         and row['path']==['details','missing_handling','columns',0,'reason']]
     assert bool(positions)==(case!='field_limited')
     if positions:assert positions[0]['open_default'] and positions[0]['original_text']==reason
@@ -2537,10 +2539,10 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(engine,
     runtime.publication_prompt(loop)
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
     view=json.loads(offered.view_json)
-    selected,=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim'
+    selected,=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim'
         and row['target'].get('metric')=='amount' and row['target'].get('statistic')=='sum']
     claim=next(row for row in loop._publication_runtime.snapshot.as_dict()['claims']
-        if row['id']==view['product_slots'][selected]['ref'])
+        if row['id']==model_product_slots(view)[selected]['ref'])
     assert set(claim['target']['observed_date_columns']['columns'])=={'day','PRIVATE_DATE_Alice'}
     # A raw/free scope member cannot replace this producer-owned date role.
     poisoned=deepcopy(claim)
@@ -2676,7 +2678,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     assert 'UNSELECTED_SOURCE_Alice' not in encode(public)
     runtime.publication_prompt(loop)
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
-    view=json.loads(offered.view_json);refs={row['ref'] for row in view['product_slots'].values()}
+    view=json.loads(offered.view_json);refs={row['ref'] for row in model_product_slots(view).values()}
     if route=='registry' and case=='full_source':
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
         from data_agent.agent.publication.contracts import ContractError
@@ -2700,7 +2702,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     if allowed:kind,product='claim',whole
     else:
         kind='effect';product=next(row for row in loop._publication_runtime.snapshot.as_dict()['effects'] if row['receipt_id']==rid)
-    selected,=[slot for slot,row in view['product_slots'].items() if row['kind']==kind and row['ref']==product['id']]
+    selected,=[slot for slot,row in model_product_slots(view).items() if row['kind']==kind and row['ref']==product['id']]
     poisoned=deepcopy(whole);poisoned['scope'].update(population='PRIVATE_POPULATION_Alice',grain='PRIVATE_GRAIN_Alice',
         time_scope=encode({'parameters':{'condition':'PRIVATE_PARAMETER_Alice'},'other':'PRIVATE_OTHER_Alice'}))
     renderer=Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
@@ -2837,7 +2839,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
     view=json.loads(offered.view_json)
     by_path={tuple(row['basis_refs'][0]['result_path']):row for row in claims}
-    refs={row['ref'] for row in view['product_slots'].values()}
+    refs={row['ref'] for row in model_product_slots(view).values()}
     assert (by_path[('forecast',)]['id'] in refs)==(disclosure!='history')
     assert (by_path[('backtest',)]['id'] in refs)==(disclosure!='future')
     assert (by_path[('observation',)]['id'] in refs)==(disclosure=='full')
@@ -2853,7 +2855,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
         elif fault=='bool_count':target['forecast_method']['observation']['source_rows']=True
         else:target['forecast_method']['undeclared']='PRIVATE_Alice'
         with pytest.raises(ContractError):freeze_host_snapshot(**changed)
-    selected,=[slot for slot,row in view['product_slots'].items() if row['ref']==product['id']]
+    selected,=[slot for slot,row in model_product_slots(view).items() if row['ref']==product['id']]
     poisoned=deepcopy(product);poisoned['scope'].update(population='PRIVATE_POPULATION_Alice',grain='PRIVATE_GRAIN_Alice',
         time_scope=encode({'parameters':{'condition':'PRIVATE_PARAMETER_Alice'},'other':'PRIVATE_OTHER_Alice'}))
     renderer=Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
@@ -2969,9 +2971,9 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     runtime.publication_prompt(loop)
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
     view=json.loads(offered.view_json)
-    selected,=[slot for slot,row in view['product_slots'].items() if row['ref']==total['id']]
+    selected,=[slot for slot,row in model_product_slots(view).items() if row['ref']==total['id']]
     by_path={tuple(row['basis_refs'][0]['result_path']):row['id'] for row in claims}
-    offered_refs={row['ref'] for row in view['product_slots'].values()}
+    offered_refs={row['ref'] for row in model_product_slots(view).values()}
     assert (by_path[('decomposition',)] in offered_refs)==(disclosure!='amount_only')
     assert (by_path[('observation',)] in offered_refs)==(disclosure=='full_source')
     poisoned=deepcopy(total)
@@ -3107,7 +3109,7 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,m
     runtime.publication_prompt(loop)
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
     view=json.loads(offered.view_json)
-    leaf_slot,=[slot for slot,row in view['product_slots'].items() if row['ref']==leaf['id']]
+    leaf_slot,=[slot for slot,row in model_product_slots(view).items() if row['ref']==leaf['id']]
     from copy import deepcopy
     from data_agent.agent.publication.snapshots import freeze_host_snapshot
     from data_agent.agent.publication.contracts import ContractError
@@ -3141,13 +3143,13 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(engine,m
             with pytest.raises(ContractError) as refused:freeze_host_snapshot(**broken)
             assert refused.value.code in {'curve_point','invalid_fields'}
     assert loop._publication_runtime.snapshot.as_dict()==original_host
-    assert any(row['ref']==whole['id'] for row in view['product_slots'].values())==(field_scope=='complete_points')
+    assert any(row['ref']==whole['id'] for row in model_product_slots(view).values())==(field_scope=='complete_points')
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
     loop.auxiliary_llm_client=reviewer
     terminal={'products':[leaf_slot],'content':[]}
     if selection=='pair':
         second=next(row for row in claims if row['basis_refs'][0]['result_path']==['points',5,'y'])
-        second_slot,=[slot for slot,row in view['product_slots'].items() if row['ref']==second['id']]
+        second_slot,=[slot for slot,row in model_product_slots(view).items() if row['ref']==second['id']]
         terminal['products'].append(second_slot)
     if selection=='inline':
         reference,=[slot for slot,row in expand_reference_tables(view).items() if row.get('claim_id')==leaf['id'] and row.get('path')==[] and row['kind']=='quantity']
@@ -3566,7 +3568,7 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     assert parent['id'] in next(req for req in read.snapshot.as_dict()['requirements'] if req['id']==root['id'])['disclosure_excluded_refs']
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
+    assert not any(row['ref']==parent['id'] for row in model_product_slots(view).values())
     offered=expand_reference_tables(view)
     slots=[slot for slot,row in offered.items() if row.get('claim_id')==parent['id'] and row.get('path')==[0,'a']]
     assert len(slots)==1 and all(row.get('path')==[0,'a'] for row in offered.values() if row.get('claim_id')==parent['id'])
@@ -3691,7 +3693,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
             with pytest.raises(ContractError) as refused:freeze_host_snapshot(**broken)
             assert refused.value.code in {'synthesis_contributions','invalid_fields'}
     assert loop._publication_runtime.snapshot.as_dict()==original_host
-    assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
+    assert not any(row['ref']==parent['id'] for row in model_product_slots(view).values())
     indices=[0,1] if disclosure.startswith('two_days') else [0]
     contents=[];texts=[]
     for index in indices:
@@ -3872,7 +3874,7 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     view=json.loads(frame.view_json);offered=expand_reference_tables(view)
     slot,=[slot for slot,row in offered.items() if row.get('claim_id')==parent['id'] and row.get('path')==[6,'y'] and row['kind']=='quantity']
     coordinate=next((slot for slot,row in offered.items() if row.get('claim_id')==parent['id'] and row.get('path')==[6,'y'] and row['kind']=='coordinate'),None)
-    assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
+    assert not any(row['ref']==parent['id'] for row in model_product_slots(view).values())
     text=('Permitted final curve coordinate: 7.' if selection=='coordinate' else
         'Permitted final curve value: 0.1 at coordinate 7.' if selection=='both' else 'Permitted final curve value: 0.1.')
     class Review(_NativeProductModel):
@@ -4051,9 +4053,9 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     assert keys[1] in loop._publication_runtime.quantity_refs and keys[0] not in loop._publication_runtime.quantity_refs and keys[2] not in loop._publication_runtime.quantity_refs
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    assert not any(row['ref']==parent['id'] for row in view['product_slots'].values())
+    assert not any(row['ref']==parent['id'] for row in model_product_slots(view).values())
     slot,=[slot for slot,row in expand_reference_tables(view).items() if row.get('claim_id')==parent['id'] and row.get('path')==[1,'yhat']]
-    heading,=[row for row in view['presentation_slots'] if row['owner']=={'kind':'claim','ref':parent['id']}
+    heading,=[row for row in expand_presentation_slots(view) if row['owner']=={'kind':'claim','ref':parent['id']}
         and row['path']==['target','forecast_method','reference_heading']]
     heading_text='Recorded method for this exact future value'
     text='Second future point: 32. The original prediction band remains uncalibrated; this is not an observed value.'
@@ -4227,9 +4229,9 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
     blocked=case in {'aggregate_only','gap_in_clock','wrong_field','two_sources_limited'}
-    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='effect' and row['ref']==effect['id']]
+    selected=[slot for slot,row in model_product_slots(view).items() if row['kind']=='effect' and row['ref']==effect['id']]
     assert bool(selected) is (not blocked)
-    assert not any(row.get('readonly') or row.get('role')=='execution_data' for row in view['presentation_slots'])
+    assert not any(row.get('readonly') or row.get('role')=='execution_data' for row in expand_presentation_slots(view))
     class Review(_NativeProductModel):
         def review_live(self,request):
             assert request['current_disclosure']['output_limits']==permission['output_limits']
@@ -4400,8 +4402,8 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     runtime.publication_prompt(loop)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    selected,=[slot for slot,row in view['product_slots'].items() if row['ref']==table['id'] and row['kind']=='claim']
-    if not metadata:assert not any(row['ref']==audit['id'] for row in view['product_slots'].values())
+    selected,=[slot for slot,row in model_product_slots(view).items() if row['ref']==table['id'] and row['kind']=='claim']
+    if not metadata:assert not any(row['ref']==audit['id'] for row in model_product_slots(view).values())
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration],expected_result_available=False)
     loop.auxiliary_llm_client=reviewer
     response=Response(tool_calls=[ToolCall('original_table_only','submit_answer',{'products':[selected],'content':[]})]);response.request_frame=frame
@@ -4475,7 +4477,7 @@ def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_sco
     runtime.publication_prompt(loop)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    slot,=[slot for slot,row in view['product_slots'].items() if row['ref']==rows['id'] and row['kind']=='claim']
+    slot,=[slot for slot,row in model_product_slots(view).items() if row['ref']==rows['id'] and row['kind']=='claim']
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
     loop.auxiliary_llm_client=reviewer
     response=Response(tool_calls=[ToolCall('actual_child_count','submit_answer',{'products':[slot],'content':[]})]);response.request_frame=frame
@@ -4543,7 +4545,7 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     effect,=[row for row in read.snapshot.as_dict()['effects'] if row['receipt_id']==rid]
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='effect' and row['ref']==effect['id']]
+    selected=[slot for slot,row in model_product_slots(view).items() if row['kind']=='effect' and row['ref']==effect['id']]
     allowed=case=='original_instants'
     assert bool(selected) is allowed
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,
@@ -4694,9 +4696,9 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
         assert read.snapshot.as_dict()==original_snapshot
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==count['id']]
+    selected=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==count['id']]
     assert len(selected)==1
-    effects=[slot for slot,row in view['product_slots'].items() if row['kind']=='effect' and row['ref']==effect['id']]
+    effects=[slot for slot,row in model_product_slots(view).items() if row['kind']=='effect' and row['ref']==effect['id']]
     if metadata:selected+=effects;assert len(effects)==1
     inline=route=='registry' and case=='group_aggregate'
     content=[]
@@ -4808,7 +4810,7 @@ def test_transform_configuration_uses_real_field_origins_without_exposing_privat
     runtime.publication_prompt(loop)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    slot,=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==count['id']]
+    slot,=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==count['id']]
     loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
     response=Response(tool_calls=[ToolCall('literal_configuration_count','submit_answer',{'products':[slot],'content':[]})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
@@ -4876,7 +4878,7 @@ def test_transform_from_daily_child_keeps_original_clock_for_count_and_configura
     assert ([*prefix,'ascending'] in read.product_detail_paths[count['id']]) is allowed
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==count['id']]
+    selected=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==count['id']]
     assert bool(selected) is allowed
     loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],review_original=original,
         review_proposals=[declaration],expected_result_available=allowed)
@@ -4997,7 +4999,7 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(engine,
             with pytest.raises(ContractError):freeze_host_snapshot(**broken)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json);content=[]
-    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+    selected=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==claim['id']]
     assert len(selected)==1
     if inline:
         slot,=[key for key,row in expand_answer_references(view).items() if row.get('kind')=='quantity'
@@ -5080,7 +5082,7 @@ def test_topn_observation_uses_metadata_and_original_source_range(engine,route,c
     runtime.publication_prompt(loop)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==observation['id']]
+    selected=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==observation['id']]
     allowed=case=='metadata_full';assert bool(selected) is allowed
     loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],review_original=original,
         review_proposals=[declaration],expected_result_available=allowed)
@@ -5170,7 +5172,7 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
             else:target[key]['observed_dates']=['2026-02-02','2026-01-01']
             with pytest.raises(ContractError):freeze_host_snapshot(**broken)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
-    selected=[slot for slot,row in json.loads(frame.view_json)['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+    selected=[slot for slot,row in model_product_slots(json.loads(frame.view_json)).items() if row['kind']=='claim' and row['ref']==claim['id']]
     allowed=metadata or not diagnostic
     assert bool(selected) is allowed
     if diagnostic:assert claim['target']['output_scope']=={'fields':['x','y'] if tool=='segmentation_analysis' else ['user','when'],
@@ -5272,7 +5274,7 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
             with pytest.raises(ContractError):freeze_host_snapshot(**broken)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+    selected=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==claim['id']]
     allowed=member=='result' or member=='diagnostic' and metadata
     assert bool(selected) is allowed;content=[]
     if inline:
@@ -5379,7 +5381,7 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member(engine,
             with pytest.raises(ContractError):freeze_host_snapshot(**broken)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==claim['id']]
+    selected=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==claim['id']]
     allowed=metadata or not table;assert bool(selected) is allowed;content=[]
     statement='The actual overall ratio is '+format(expected,'.4f')+'.'
     if not table:
@@ -5585,8 +5587,8 @@ def test_group_source_calendar_days_keeps_its_own_field_endpoints_and_same_answe
         with pytest.raises(ContractError):freeze_host_snapshot(**broken)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
-    selected=[slot for slot,row in view['product_slots'].items() if row['kind']=='claim' and row['ref']==days['id']]
-    assert whole['id'] not in {row['ref'] for row in view['product_slots'].values()}
+    selected=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==days['id']]
+    assert whole['id'] not in {row['ref'] for row in model_product_slots(view).values()}
     allowed=mode in {'product','inline'};assert bool(selected)==allowed
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration])
     loop.auxiliary_llm_client=reviewer;content=[]
@@ -5735,7 +5737,7 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(e
         assert graph['target']['chart_binding']['output_scope']['row_scope'] is None
     runtime.publication_prompt(loop);read=loop._publication_runtime
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
-    view=json.loads(frame.view_json);slots={row['ref']:slot for slot,row in view['product_slots'].items() if row['kind']=='claim'}
+    view=json.loads(frame.view_json);slots={row['ref']:slot for slot,row in model_product_slots(view).items() if row['kind']=='claim'}
     assert (middle['id'] in slots)==(not gap) and last['id'] in slots
     selected=last if gap else middle
     review=_NativeProductModel('',None,None,None,[],expected_result_available=not gap,review_original=original_question,review_proposals=[declaration]);loop.auxiliary_llm_client=review
@@ -5848,7 +5850,7 @@ def test_native_derived_publication_readers_keep_parent_instants_and_future_coor
         else:assert result['result_data']=={'total':465} and result['input_views']['child']['rows']==30
         runtime.publication_prompt(loop)
         frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
-        offered={row['ref'] for row in json.loads(frame.view_json)['product_slots'].values()}
+        offered={row['ref'] for row in model_product_slots(json.loads(frame.view_json)).values()}
         if consumer=='run_python':
             effect,=[row for row in loop._publication_runtime.snapshot.as_dict()['effects'] if row['receipt_id']==rid]
             assert (effect['id'] in offered)==(not gap)

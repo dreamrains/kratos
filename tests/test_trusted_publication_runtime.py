@@ -50,7 +50,8 @@ def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,mo
     seed(loop)
     original='计算当前记录数'
     model=_NativeProductModel(original,'orders','describe_dataset',{'name':'orders','record_count':True},[
-        {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}])
+        {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     def change_before_commit(loop,message,body):
         assert '12' in body and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
         if fault=='history_revision':push_messages(loop.session_id,[{'role':'user','content':'新需求','request_id':'new'}])
@@ -199,7 +200,8 @@ def test_repeated_commit_is_one_terminal_one_reference(engine):
     seed(loop)
     original='计算当前记录数'
     model=_NativeProductModel(original,'orders','describe_dataset',{'name':'orders','record_count':True},[
-        {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}])
+        {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     loop.client=loop.auxiliary_llm_client=model
     result=observed_turn(loop,original)
     first=load_canonical_history(loop.session_id)
@@ -353,14 +355,12 @@ def test_forecast_status_without_forecast_does_not_complete_requirement(engine):
     delivery,=business_delivery_proposals(root)
     host=snapshot.as_dict()
     projection=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],state=loop.context.analysis_state)[1]
-    assert projection[delivery['id']]['gap']['status']=='evidence_insufficient'
-    assert '实际预测序列' in projection[delivery['id']]['gap']['reason']
-    # Missing-result disclosure is authored and reviewed once. An unconfirmed
-    # producer proposal does not install a second mandatory host denominator.
-    limitation='当前来源没有实际预测序列；预测仍未完成。'
-    loop.client.review_texts.add(limitation)
+    assert not projection[delivery['id']]['claim_ids']
+    assert not any(c['target'].get('business_product',{}).get('kind')=='forecast' for c in host['claims'])
+    # The original limited receipt and missing result remain the oracle.
+    # A disclosure paragraph is not an independently requested forecast.
+    loop.client.expected_result_available=False
     sections=_component_json.loads(draft(snapshot))['sections']
-    sections[0]['parts'].append({'kind':'text','purpose':'limitation','text':limitation,'claim_refs':[]})
     body,error=component_candidate(loop,snapshot=snapshot,sections=sections);assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="evidence_insufficient"
     assert "实际预测序列" in body
@@ -926,11 +926,12 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
             whole_graphs=Graphs();whole_graphs.feed(whole)
             assert len(reply_graphs.graphs)==1 and reply_graphs.graphs[0] in whole_graphs.graphs
             assert 'Unselected catalogue chart' not in reply
-            # Whole export retains its existing include-all-charts scope.
-            assert 'Unselected catalogue chart' in whole
+            # Whole conversation export covers persisted public history.
+            # A private catalogue file has no reviewed publication authority.
+            assert len(whole_graphs.graphs)==1 and 'Unselected catalogue chart' not in whole
         else:
             assert body in reply and body in whole
-            assert 'Unselected catalogue chart' not in reply and 'Unselected catalogue chart' in whole
+            assert 'Unselected catalogue chart' not in reply and 'Unselected catalogue chart' not in whole
     helper_calls.clear()
     with monkeypatch.context() as local:
         local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)

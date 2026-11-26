@@ -1,3 +1,4 @@
+from data_agent.llm.client import ToolCall
 from tests.support.source_units import unit_request as request,external_source_write
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import native_tool_receipt
@@ -240,7 +241,7 @@ def test_catalog_metadata_empty_formal_delivery_uses_session_scope(engine):
     loop,cfg=engine
     request(loop,"列出当前授权可见数据",_catalog_metadata_specs()[0])
     from tests.support.execution_authorization import authorize_existing_request
-    authorize_existing_request(loop,permitted=['list_data'],business_scope={'decision':'allow',
+    authorize_existing_request(loop,proposed=[ToolCall('empty_selected_catalogue','list_data',{})],permitted=['list_data'],business_scope={'decision':'allow',
         'businesses':[],
         'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in []],
         'operations':['inspection'],
@@ -422,7 +423,7 @@ def test_catalog_metadata_replays_exact_scope_without_leaking_hidden_parent(engi
     loop,_=engine
     _list_catalog_fixture(loop)
     native_operation_request(loop,'只列出本轮获准derived_11的目录，不披露未选父源及其他对象。',['list_data'])
-    authorize_existing_request(loop,permitted=['list_data'],business_scope={'decision':'allow',
+    authorize_existing_request(loop,proposed=[ToolCall('derived_selected_catalogue','list_data',{})],permitted=['list_data'],business_scope={'decision':'allow',
         'businesses':[],
         'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['derived_11']],
         'operations':['inspection'],

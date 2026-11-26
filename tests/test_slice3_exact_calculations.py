@@ -1,6 +1,7 @@
 """Original numeric effects, exact grouping, and stdout and tool receipt recovery."""
 
 from __future__ import annotations
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
@@ -319,7 +320,7 @@ def test_original_p4_normal_exact_groups_and_single_review_joint_boundary(engine
             items=[dict(purpose='interpretation',text=good)]
             if case in {'fallback_d30','three_faults'}:items.append(dict(purpose='interpretation',text=bad))
             if case=='three_faults':items += [dict(purpose='interpretation',text=bad,value=99999),dict(purpose='interpretation',text=bad,claim_refs=['foreign_metric_scope'])]
-            args={'content':items,'products':list(view['product_slots'])}
+            args={'content':items,'products':list(model_product_slots(view))}
             self.drafts.append(json.dumps(args));assert len(self.drafts)==2
             return Response(tool_calls=[ToolCall('bounded_original_terminal','submit_answer',args)])
     model=Model();loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_p4_'+case)
@@ -360,7 +361,7 @@ def _cp_primary_runs(catalog,cid,case):
 
 
 def _cp_terminal_content(view):
-    product,=[row for row in view['product_slots'].values() if row['kind']=='claim'
+    product,=[row for row in model_product_slots(view).values() if row['kind']=='claim'
         and row.get('target',{}).get('tool')=='run_python'
         and row['target'].get('business_product',{}).get('parameters',{}).get('python_output')=='calculation']
     texts=_original_cp_numeric_input()[3]

@@ -1,4 +1,5 @@
 """Public-input model and session fixtures shared by publication contract tests."""
+from data_agent.agent.publication.runtime import model_product_slots
 from data_agent.agent import operation_effects
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
@@ -81,7 +82,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     # This is explicitly a kernel frame, not an SDK witness. Supply the same
     # complete public source DTO without refreshing guarded task/data scope.
     loop._publication_request_view = {**getattr(loop, '_publication_request_view', {}),
-        'model_view_schema': 'publication_model_view.v3',
+        'model_view_schema': 'publication_model_view.v4',
         'request_source': public_request_source(loop._publication_request_source, loop._provider_messages() or [])}
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
     loop._active_request_frame=frame
@@ -174,7 +175,11 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
             from data_agent.tools.registry import ToolResult
             native_result=result
             result=ToolResult.from_str(result) if isinstance(result,str) else result
-            data=result.data or json.loads(result.summary);summary=result.to_cli()
+            data=result.data
+            if data is None:
+                try:data=json.loads(result.summary)
+                except json.JSONDecodeError:data=None
+            summary=result.to_cli()
             rid=loop._record_turn_tool_result(name,summary,arguments,call.id,data,execution_binding=binding)
             if rid:
                 finish(rid)
@@ -314,7 +319,7 @@ def native_terminal_draft(loop, *, product_refs=(), extra_slots=(), content=()):
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = frame
     wanted = set(product_refs)
-    catalogue = json.loads(frame.view_json)['product_slots']
+    catalogue = model_product_slots(json.loads(frame.view_json))
     slots = [slot for slot, row in catalogue.items() if (row['kind'], row['ref']) in wanted]
     assert {(catalogue[slot]['kind'], catalogue[slot]['ref']) for slot in slots} == wanted
     response = Response(tool_calls=[ToolCall('native-kernel-terminal', 'submit_answer',
@@ -654,7 +659,7 @@ class _NativeProductModel:
                 selected=public_product_slots(view,[{'kind':'claim','tool':'describe_dataset',
                     'dataset':args['data'],'statistic':'rows'}])
                 assert len(selected)==1,'The explicitly authored source count must be actually offered before the chart.'
-                args={**args,'evidence_ids':view['product_slots'][selected[0]]['ref']}
+                args={**args,'evidence_ids':model_product_slots(view)[selected[0]]['ref']}
             if name!='ask_user_question':return args
             authored=self.necessary_scope_proposal
             if args.get('necessary_scope'):
@@ -852,16 +857,20 @@ def assert_native_call_refusal(loop,events,tool,answer,*,code,arguments,original
 
 def public_product_slots(view, filters=None):
     """Author a fixed model's display using public metadata, separately from goals."""
-    if filters is None:return list(view.get('product_slots',{}))
+    if filters is None:return list(model_product_slots(view))
     allowed={'kind','tool','dataset','statistic','metric','quantity','parameters','product_kind','action'}
-    if any(set(wanted)-allowed for wanted in filters):raise ValueError('Unknown public product filter field')
+    if not callable(filters) and any(set(wanted)-allowed for wanted in filters):raise ValueError('Unknown public product filter field')
     effects={e['id']:e for e in view.get('effects',[])+view.get('reusable_effects',[])}
     selected=[]
-    for slot,p in view.get('product_slots',{}).items():
+    for slot,p in model_product_slots(view).items():
         target=deepcopy(p.get('target',{}))
         parameters=view.get('catalog_context',{}).get('parameters',[])
         product=target.get('business_product',{})
         if 'parameters_ref' in product:product['parameters']=parameters[product['parameters_ref']]
+        if callable(filters):
+            if filters(dict(p,target=target)):
+                selected.append(slot)
+            continue
         fields={'kind':p['kind'],'tool':target.get('tool'),'dataset':target.get('dataset'),
             'statistic':target.get('statistic'),'metric':target.get('metric'),
             'parameters':target.get('business_product',{}).get('parameters',{}),
@@ -1004,28 +1013,8 @@ def candidate_products(requirements, available, *, admissions=None):
 def expand_answer_references(context):
     """Independent finite-author decoder; preserve every offered opaque slot."""
     from data_agent.agent.publication.answer_references import _fail
-    references=deepcopy(context.get('answer_references', {}))
-    families=context.get('answer_reference_tables', [])
-    if families:
-        fields=context['claim_fields']
-        claims={row[fields.index('id')]:row[fields.index('value')] for row in context['claims']}
-        for family in families:
-            value=claims[family['claim_id']]
-            for key in family['path']:value=value[key]
-            assert len(value)==len(family['row_slots'])
-            for index,slots in enumerate(family['row_slots']):
-                assert len(slots)==len(family['columns'])
-                for column,slot in zip(family['columns'],slots):
-                    if slot is None:continue
-                    assert isinstance(slot,str) and slot not in references
-                    descriptor=deepcopy(column['reference'])
-                    cell=value[index][column['key']] if column['key'] is not None else value[index]
-                    if column['coordinate_from_row']:
-                        descriptor['coordinate']=deepcopy(value[index])
-                        if descriptor['kind']=='coordinate':cell=value[index]['x']
-                    assert type(cell) in (int,float)
-                    references[slot]={**descriptor,
-                        'claim_id':family['claim_id'],'path':[*family['path'],index,*([column['key']] if column['key'] is not None else [])],'value':deepcopy(cell)}
+    from data_agent.agent.publication.answer_references import expand_reference_tables
+    references=expand_reference_tables(context)
     roles, result = context.get('reference_roles', []), {}
     for slot, original in references.items():
         row = deepcopy(original)

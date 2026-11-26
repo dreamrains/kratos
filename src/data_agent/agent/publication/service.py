@@ -127,8 +127,9 @@ class PublicationService:
             issues.append({"code":self.model_view_issue["code"],"reason":self.model_view_issue["reason"],"part_id":None})
         issues.extend(draft.get("issues", []))
         # Expand only authored ranges before freezing audit slots and coverage.
-        expanded=sum(len(p.get('text_units',[None])) if isinstance(p,dict) else 1
-                     for sec in draft['sections'] for p in sec['parts'])
+        expanded=sum(len(p.get('text_units',[None]))
+                     for sec in draft['sections'] for p in sec['parts']
+                     if isinstance(p,dict) and p.get('kind')=='text')
         expanded += sum(len(row.get('text_units',[None])) for row in draft.get('presentation', ()))
         if expanded>256:
             raise ContractError('parts_size','展开原文单元后仍须遵守原256节点上限。')

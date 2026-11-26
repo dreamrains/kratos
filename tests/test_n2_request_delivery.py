@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_inputs import persist_original_data
 """Request display and local settlement through the normal loop and saved AA.
 
@@ -30,7 +31,7 @@ class DirectMain(_NativeProductModel):
             state = get_current_context().analysis_state
             root = next(r for r in reversed(state.answer_requirements) if r.get('request_root'))
             self.live = build_workbench_view(state, current_request=root)['current_results']
-            self.offered = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])['product_slots']
+            self.offered = model_product_slots(json.loads(system.split('</accepted_answer_contract>\n', 1)[1]))
             for call in response.tool_calls:
                 call.arguments = {'content': deepcopy(self.terminal_content)}
         return response
@@ -247,7 +248,7 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
             for call in response.tool_calls:
                 if call.name=='submit_answer':
                     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                    call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                    call.arguments['products']=[slot for slot,row in model_product_slots(view).items()
                         if row['kind']=='claim' and row['target'].get('tool')=='describe_dataset'
                         and row['target'].get('statistic') in {'rows','sum'}]
             return response
@@ -469,7 +470,7 @@ def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, 
                 if call.name == 'submit_answer':
                     view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                     call.arguments['products'] = [
-                        slot for slot, row in view['product_slots'].items()
+                        slot for slot, row in model_product_slots(view).items()
                         if (row.get('target', {}).get('metric'), row.get('target', {}).get('statistic')) in pairs
                     ]
             return response
@@ -515,7 +516,7 @@ def test_explicit_quantity_in_broad_analysis_does_not_auto_select_extra_statisti
             for call in response.tool_calls:
                 if call.name=='submit_answer':
                     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                    call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                    call.arguments['products']=[slot for slot,row in model_product_slots(view).items()
                         if row['kind']=='claim' and (scope=='all' or row['target'].get('statistic')=='rows')]
             return response
     main=SelectedResults('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})

@@ -37,7 +37,8 @@ def _present(path, original, role='caption', *, open_default=False, fallback='',
     path = path.split('.') if isinstance(path, str) else list(path)
     key = _presentation_key(current['owner'], path, role)
     if current['collect'] is not None:
-        slot = 'ps_' + digest(encode([current['identity'], key])).removeprefix('sha256:')[:24]
+        slot = 'ps_' + ''.join(digest(encode(value)).removeprefix('sha256:')[:16]
+            for value in (current['identity'],current['owner'],[path,role]))
         row = {'slot':slot, 'owner':current['owner'], 'path':path,
                'original_text':original, 'role':role}
         if open_default:
@@ -62,6 +63,52 @@ def _execution_data(product,path,value):
     shown=_present(path,original,'execution_data',open_default=True,source_binding=binding)
     if shown:_displayed_detail(path,value)
     return _cell(shown) if shown else ''
+
+
+def compact_presentation_slots(rows):
+    """Share positions without repeating each frozen owner or opaque prefix."""
+    owners, positions, groups = [], [], []
+    owner_index, position_index = {}, {}
+    for row in rows:
+        prefix, owner_key, position_key = (row['slot'][3:19],row['slot'][19:35],row['slot'][35:51])
+        owner = dict(key=owner_key,owner=row['owner'])
+        position = dict(key=position_key,**{k:v for k,v in row.items() if k not in {'slot','owner'}})
+        for value, table, indexes in ((owner,owners,owner_index),(position,positions,position_index)):
+            identity=encode(value)
+            if identity not in indexes:
+                indexes[identity]=len(table)
+                table.append(deepcopy(value))
+        oi,pi=owner_index[encode(owner)],position_index[encode(position)]
+        if not groups or groups[-1][:2]!=[prefix,oi]:groups.append([prefix,oi,[]])
+        groups[-1][2].append(pi)
+    texts,roles=[],[]
+    for row in positions:
+        for key,table in (('original_text',texts),('role',roles)):
+            if row[key] not in table:table.append(row[key])
+            row[key]=table.index(row[key])
+    fields=['key','path','original_text','role']
+    return {'owners':owners,'position_fields':fields,
+        'positions':[[row[field] for field in fields]+[{k:v for k,v in row.items() if k not in fields}]
+            for row in positions], 'texts':texts,'roles':roles,'groups':groups}
+
+
+def expand_presentation_slots(view):
+    """Read the one current model catalogue, retaining exact position order."""
+    table=view.get('presentation_slots')
+    if table is None:return []
+    owners=table['owners']
+    positions=[dict(zip(table['position_fields'],row[:-1]),**row[-1]) for row in table['positions']]
+    for position in positions:
+        position['original_text']=table['texts'][position['original_text']]
+        position['role']=table['roles'][position['role']]
+    result=[]
+    for prefix,owner_index,indices in table['groups']:
+        owner=owners[owner_index]
+        for index in indices:
+            position=positions[index]
+            result.append({'slot':'ps_'+prefix+owner['key']+position['key'],
+                'owner':deepcopy(owner['owner']),**{k:deepcopy(v) for k,v in position.items() if k!='key'}})
+    return result
 
 
 def _python_input_details(product):
@@ -586,7 +633,7 @@ def _observed_date_caption(scope):
             or not isinstance(scope["columns"], dict)):
         return None
     parts = []
-    shown = lambda value: _present(['scope','time_scope'],'未知','status_text') if value is None else str(value)
+    shown = lambda value: _present(['scope','time_scope'],'未知','status_text') if value is None else _cell(str(value))
     for name, row in scope["columns"].items():
         if (not isinstance(name, str) or not isinstance(row, dict)
                 or set(row) != {"min", "max", "non_null_rows", "distinct_values"}
@@ -595,7 +642,7 @@ def _observed_date_caption(scope):
                        for k in ("non_null_rows", "distinct_values"))):
             return None
         path=['scope','time_scope','columns',name]
-        parts.append(_present(path,'观测日期列 ') + name + '：' + shown(row['min']) + _present([*path,'max'],' 至 ') + shown(row['max'])
+        parts.append(_present(path,'观测日期列 ') + _cell(name) + '：' + shown(row['min']) + _present([*path,'max'],' 至 ') + shown(row['max'])
                      + _present([*path,'non_null_rows'],'；有效日期记录：') + shown(row['non_null_rows'])
                      + _present([*path,'distinct_values'],'；不重复日期数：') + shown(row['distinct_values']))
     return '；'.join((parts or [_present(['scope','time_scope','columns'],'日期列观测范围：未提供','status_text')]) + [_present(['scope','time_scope','collection_cutoff'],'采集截止：未知','limitation')])
@@ -613,7 +660,7 @@ def _observed_date_details(observed):
         projected=dict(observed,columns=columns)
         if columns:
             caption=_observed_date_caption(projected)
-            pieces.append(_cell(caption))
+            pieces.append(caption if caption is not None else _cell(encode(projected)))
             if caption is not None:
                 for name,row in columns.items():_displayed_detail(['target','observed_date_columns','columns',name],row)
         else:
@@ -1060,12 +1107,20 @@ def _scope_caption(claim, context, *, include_time=True):
     return _cell(_present(['scope'], '来源与口径')) + '：' + '；'.join(shown) + ('\n\n' + parameters if parameters else '')
 
 
-def _curve_product_table(claim, context, *, include_context=True):
+def _curve_table_kind(claim):
     if claim.get("target", {}).get("tool") != "curve_fitting":
         return None
     path = claim["basis_refs"][0]["result_path"]
     if path not in (["points"], ["fits"], ["scenarios"]) or not isinstance(claim["value"], list):
         return None
+    return path[0]
+
+
+def _curve_product_table(claim, context, *, include_context=True):
+    kind = _curve_table_kind(claim)
+    if kind is None:
+        return None
+    path = [kind]
     value = claim["value"]
     if path==['points']:
         for index,row in enumerate(value):
@@ -1459,8 +1514,9 @@ class Renderer:
                     if _same_result_cell(source,path,expected):mapped=path
                 elif (claim.get('target',{}).get('curve_point') is not None
                         and source['basis_refs'][0]['result_path']==['points']
-                        and self._curve_cell_covered(claim,[source]) and len(path)==3
-                        and path[:2]==['value',claim['basis_refs'][0]['result_path'][1]]):
+                        and len(path)==3
+                        and path[:2]==['value',claim['basis_refs'][0]['result_path'][1]]
+                        and self._curve_cell_covered(claim,[source])):
                     mapped=['target','curve_point',path[2]]
                 if mapped is not None and mapped not in shown:shown.append(mapped)
         allowed=self._product_detail_paths.get(claim['id'],[]) if self._product_detail_paths is not None else shown
@@ -1609,7 +1665,7 @@ class Renderer:
                 elif (all(c['target'].get('metric') is None and not c['scope']['time_scope']
                           and c['basis_refs'][0]['result_path'][0] not in ('points','fits','scenarios')
                           for c in group)
-                      and any(_curve_product_table(c, ()) is not None for c in other)
+                      and any(_curve_table_kind(c) is not None for c in other)
                       and all(self._curve_identity(dict(c,target={**c['target'],
                           'metric':other[0]['target'].get('metric')})) == self._curve_identity(other[0])
                           for c in group)):
@@ -1626,7 +1682,7 @@ class Renderer:
         if claim.get('target', {}).get('tool') != 'curve_fitting':
             return False
         for table in group:
-            if _curve_product_table(table, ()) is None or cls._curve_identity(claim) != cls._curve_identity(table):
+            if _curve_table_kind(table) is None or cls._curve_identity(claim) != cls._curve_identity(table):
                 continue
             if claim['scope']['time_scope'] not in ('', table['scope']['time_scope']):
                 continue

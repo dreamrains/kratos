@@ -7,6 +7,7 @@ normal-HTTP end-to-end witness. The v7 professional-check unit witnesses
 were retired with their model-side channel; host-side quantity/rule binding
 stays covered by the answer_references and review_rules suites.
 """
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from copy import deepcopy
 import json
@@ -150,7 +151,7 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
             if not required_missing and result.tool_calls and result.tool_calls[0].name == 'submit_answer':
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 call = result.tool_calls[0]
-                selected = {view['product_slots'][slot]['ref'] for slot in call.arguments['products']}
+                selected = {model_product_slots(view)[slot]['ref'] for slot in call.arguments['products']}
                 ref, = [key for key, row in _current_answer_references(view).items()
                         if row.get('claim_id') in selected and row.get('kind') == 'quantity'
                         and row.get('path') == ['amount', 'exact_aggregates', 'period_a']]

@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import native_method_result
 from tests.support.publication_inputs import persist_original_data,load_original_input
 from data_agent.tools.registry import registry
@@ -123,7 +124,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine,mon
    if (case=='dataset_funnel' or case.startswith('result_') and case!='result_mismatch') and self.actions and self.actions[0][0]=='create_chart':
     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
     producer='funnel_analysis' if case=='dataset_funnel' else 'curve_fitting'
-    candidates=[p for p in view.get('product_slots',{}).values() if p['kind']=='claim'
+    candidates=[p for p in model_product_slots(view).values() if p['kind']=='claim'
         and p.get('target',{}).get('tool')==producer and p['target'].get('dataset')=='experiment'
         and p['target'].get('business_product',{}).get('kind') in {'series','table'}]
     if candidates:self.args.update(purpose='evidence',evidence_ids=candidates[0]['ref'])

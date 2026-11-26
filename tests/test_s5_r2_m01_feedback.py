@@ -1,4 +1,5 @@
 """Closed R2 failures at their existing owners; these are not natural acceptance."""
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from tests.support.component_drafts import component_snapshot
 from copy import deepcopy
@@ -183,8 +184,8 @@ def test_synthesis_hidden_raw_view_does_not_claim_sources_are_absent(engine):
     prompt = loop._get_system_prompt()
     assert '<no_data_recovery>' not in prompt
     actual=json.loads(prompt.split('</accepted_answer_contract>\n',1)[1])
-    expected={row['ref'] for row in json.loads(frame.view_json)['product_slots'].values()}
-    assert expected and expected<={row['ref'] for row in actual['product_slots'].values()}
+    expected={row['ref'] for row in model_product_slots(json.loads(frame.view_json)).values()}
+    assert expected and expected<={row['ref'] for row in model_product_slots(actual).values()}
     assert loop.context.workspace.list_datasets() == {}
     assert loop.context.workspace.get('M01-sales') is None
     assert loop.context.analysis_state.tool_receipts == receipts

@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.test_shared_contract_normal_chains import engine as detached_engine
 """Chart failure evidence, original request bindings, and visible reasons."""
 from data_agent.agent import operation_effects
@@ -83,7 +84,7 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_en
    from tests.support.execution_authorization import is_authorization_request
    if not is_authorization_request(kw.get('tools')) and '</accepted_answer_contract>\n' in system and self.actions and self.actions[0][0]=='create_chart':
     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-    candidates=[p for p in view.get('product_slots',{}).values() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('dataset')=='experiment']
+    candidates=[p for p in model_product_slots(view).values() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('dataset')=='experiment']
     if candidates:self.args.update(purpose='evidence',evidence_ids=candidates[0]['ref'])
    r=super().chat(messages,system=system,**kw)
    return r

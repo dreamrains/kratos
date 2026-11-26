@@ -1,4 +1,5 @@
 """Current A consumers; original inputs and business oracles stay independent."""
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import csv
 from copy import deepcopy
@@ -94,7 +95,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             version, = {r['text'] for r in refs.values()
                         if r['kind'] == 'identifier' and r.get('text','').startswith('dv_')}
             def scalar(value, statistic, metric=None):
-                products={row['ref'] for row in current['product_slots'].values()
+                products={row['ref'] for row in model_product_slots(current).values()
                     if row['kind']=='claim' and row.get('target',{}).get('dataset')==self.dataset
                     and row['target'].get('tool')=='describe_dataset'
                     and row['target'].get('statistic')==statistic
@@ -112,7 +113,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
             if delivery != 'inline':
                 args['content'][0] = {'purpose':'interpretation','text':
                     '当前文件为描述统计范围，单位未声明，不证明活动因果效果或未来趋势。'}
-                args['products']=[slot for slot,row in current['product_slots'].items() if row['kind']=='claim'
+                args['products']=[slot for slot,row in model_product_slots(current).items() if row['kind']=='claim'
                     and row.get('target',{}).get('dataset')==self.dataset
                     and row['target'].get('statistic') in {'rows','sum'}]
             self.proposals.append(deepcopy(args))

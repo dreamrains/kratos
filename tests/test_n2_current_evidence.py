@@ -1,4 +1,5 @@
 """Current evidence through the normal loop, not a model quality oracle."""
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
@@ -27,7 +28,7 @@ class DirectMain(LegacyDirectMain):
         for call in response.tool_calls:
             if call.name=='submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                call.arguments['products']=[slot for slot,row in model_product_slots(view).items()
                     if row.get('target',{}).get('tool')==self.selection_tool and (
                         row['target'].get('statistic')=='rows' and self.selection_arguments.get('record_count')
                         or row['target'].get('statistic')=='sum' and row['target'].get('metric') in self.selection_arguments.get('sum_columns',[]))]
@@ -233,7 +234,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
         q, = follow.audit_requests
         assert q['claims'] == [] and {p['text'] for p in q['parts'].values() if p['kind']=='request'} == {'好的，继续。'}
         assert 'requests' not in q
-    assert all(not v['claims'] and 'reusable_products' not in v and not v['product_slots'] for v in follow.views)
+    assert all(not v['claims'] and 'reusable_products' not in v and not model_product_slots(v) for v in follow.views)
     assert all('body' not in b and 'published_products' not in b
                for v in follow.views for b in v['reusable_answers'])
     assert all(any(m.get('role') == 'assistant' and m.get('content') == old['body'] for m in messages)
@@ -742,7 +743,7 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
                     assert unoffered not in _current_answer_references(view)
                     call.arguments = {'content':[{'purpose':'interpretation','runs':[{'ref':unoffered}]}]}
                 if call.name=='submit_answer' and complete:
-                    ids={p['ref'] for p in view['product_slots'].values() if p['kind']=='claim'
+                    ids={p['ref'] for p in model_product_slots(view).values() if p['kind']=='claim'
                          and p.get('target',{}).get('statistic')=='sum' and p['target'].get('metric')=='amount'}
                     references=[ref for ref,row in _current_answer_references(view).items() if row.get('claim_id') in ids
                                 and row.get('path')==[] and row.get('value')==180]
@@ -849,7 +850,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             for call in response.tool_calls:
                 if call.name == 'submit_answer':
                     offered = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                    call.arguments['products']=[slot for slot,row in offered['product_slots'].items()
+                    call.arguments['products']=[slot for slot,row in model_product_slots(offered).items()
                         if row.get('members') or row['kind']=='artifact']
             self.actions.extend(charts)
             return response
@@ -1010,7 +1011,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
         carried, = review['historical_delivery']
         assert carried['answer_id'] == reference['answer_id']
         assert sum(review['products'][slot]['kind'] == 'artifact' for slot in carried['products']) == 6
-        assert all(not v['claims'] and not v['product_slots'] and 'reusable_products' not in v for v in follow.views)
+        assert all(not v['claims'] and not model_product_slots(v) and 'reusable_products' not in v for v in follow.views)
         assert latest['audit_status']=='reviewed'
         original_reply=next(m['reply_id'] for m in loop.messages if m.get('answer_ref')==reference)
         assert '/?session_id='+loop.session_id+'&reply_id='+original_reply in latest['body']

@@ -1,4 +1,5 @@
 """Source roles remain separate from product selection and completion."""
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from copy import deepcopy
 
@@ -62,7 +63,7 @@ def _review_current_scope(engine, tmp_path, *, cite):
             for call in response.tool_calls:
                 if call.name == 'submit_answer' and cite:
                     view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                    self.source_rows = {row['target']['dataset']: row['ref'] for row in view['product_slots'].values()
+                    self.source_rows = {row['target']['dataset']: row['ref'] for row in model_product_slots(view).values()
                                         if row.get('target', {}).get('statistic') == 'rows'}
                     assert set(self.source_rows) == {'current', 'other'}
                     literal, = [key for key, row in _current_answer_references(view).items()

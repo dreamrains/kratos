@@ -3,6 +3,8 @@
 The replay reads only the actual public Provider request to resolve opaque IDs.
 Business goals/specs below are fixed independently of runtime state/products.
 """
+from data_agent.agent.publication.runtime import model_product_slots
+from data_agent.agent.publication.renderer import expand_presentation_slots
 import json
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -222,7 +224,7 @@ class M05Transport:
                 context["claims"] = decoded
             original = next(m['content'] for m in reversed(messages) if m['role'] == 'user' and not m.get('execution_internal'))
             role = 'main'
-            displayed = {p['ref'] for p in context.get('product_slots', {}).values()
+            displayed = {p['ref'] for p in model_product_slots(context).values()
                 if p.get('target', {}).get('statistic') in {'rows', 'sum'}}
             if not context.get('reusable_answers'):
                 self.displayed_values = {c['value'] for c in context.get('claims', [])
@@ -330,17 +332,17 @@ class M05Transport:
                 content = FIRST_CONTENT
                 if self.fault == 'unsupported_open':
                     content = [{'purpose':'interpretation','text':'amount总额为1200，建议立即上线。'}]
-                calls = [('terminal','submit_answer',{'content':content,'products':[slot for slot,p in context.get('product_slots',{}).items() if p.get('target',{}).get('statistic') in {'rows','sum'}]})]
+                calls = [('terminal','submit_answer',{'content':content,'products':[slot for slot,p in model_product_slots(context).items() if p.get('target',{}).get('statistic') in {'rows','sum'}]})]
                 if self.fault in {'presentation_header','presentation_body','presentation_move'}:
                     from copy import deepcopy
-                    row_ref=next(row['ref'] for row in context['product_slots'].values()
+                    row_ref=next(row['ref'] for row in model_product_slots(context).values()
                         if row.get('target',{}).get('statistic')=='rows')
                     self.original_presentation=[]
                     for role,label in [('column_label','Verified metric'),('caption','Verified method'),('limitation','Verified limitation')]:
-                        candidates=[row for row in context['presentation_slots'] if row['owner'].get('ref') in displayed
+                        candidates=[row for row in expand_presentation_slots(context) if row['owner'].get('ref') in displayed
                             and row['role']==role and (role!='column_label' or row['owner']['ref']==row_ref)]
                         assert candidates, {'missing_role':role,'selected':sorted(displayed),
-                            'offered':[(row['owner'],row['role'],row['path']) for row in context['presentation_slots']]}
+                            'offered':[(row['owner'],row['role'],row['path']) for row in expand_presentation_slots(context)]}
                         self.original_presentation.append({'slot':candidates[0]['slot'],'text':label})
                     calls[0][2]['content']=deepcopy(content)
                     calls[0][2]['presentation']=deepcopy(self.original_presentation)

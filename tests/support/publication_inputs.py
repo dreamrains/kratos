@@ -1,3 +1,4 @@
+from data_agent.llm.client import ToolCall
 """Explicit inputs for publication component tests, never a request interpreter.
 
 These records confer no request root, business, confirmation or execution right.
@@ -151,7 +152,7 @@ def interpret_original_frames(loop, frames, target):
     for name,frame in frames.items():persist_original_data(loop,name,frame)
     native_operation_request(loop,'仅解释明确选定的 '+', '.join(frames)+'，核 '+target+' 的候选角色、粒度及真实共享列；线索不确认关联键或方法就绪。',['interpret_dataset'])
     domain=registry.get('interpret_dataset').execution_domain
-    author=authorize_existing_request(loop,permitted=['interpret_dataset'],business_scope={'decision':'allow',
+    author=authorize_existing_request(loop,proposed=[ToolCall('original_selected_peers','interpret_dataset',{'name':target})],permitted=['interpret_dataset'],business_scope={'decision':'allow',
         'businesses':[],
         'sources':[{'source_ref':_source_name,'operations':([domain]),'fields':None,'row_scope':None,'allow_derived':(False)} for _source_name in (list(frames))],
         'operations':[domain],

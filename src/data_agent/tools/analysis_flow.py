@@ -703,7 +703,8 @@ def record_evidence_record(record_json: str | dict) -> str:
     context = get_current_context()
     if context is not None and getattr(context, "turn_state", None) is not None and not current_turn_receipts:
         return json.dumps({"error": "EvidenceRecord requires a successful tool receipt in this turn",
-                           "error_type": "missing_tool_receipt"}, ensure_ascii=False)
+                           "error_type": "missing_tool_receipt", "phase":"admission",
+                           "fault_scope":"call", "recoverability":"correct_proposal"}, ensure_ascii=False)
     if current_turn_receipts:
         called_names = _tool_names(payload.get("tool_calls"))
         receipt_names = {

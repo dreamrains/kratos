@@ -1,6 +1,7 @@
 """Original observation scope, inference limits, and bounded review outcomes."""
 
 from __future__ import annotations
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_inputs import load_original_input,read_original_frame
 from tests.support.publication_runtime import native_tool_receipt,native_method_call
 from data_agent.tools.registry import registry
@@ -203,7 +204,7 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
                             # The arithmetic is valid; assigning that difference
                             # to unobserved D30 remains an independent semantic
                             # error for the original once-only review to refuse.
-                            ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
+                            ids={row['ref'] for row in model_product_slots(view).values() if row['kind']=='claim'
                                 and row['target'].get('dataset')=='ret_a'
                                 and row['target'].get('business_product',{}).get('kind')=='series'}
                             refs=_current_answer_references(view)
@@ -220,7 +221,7 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
                         if original[2]!='accept':continue
                         if '10%' in text or '8%' in text:
                             name=original[3];day=7 if name=='ret_a' else 30;literal='10%' if day==7 else '8%'
-                            ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
+                            ids={row['ref'] for row in model_product_slots(view).values() if row['kind']=='claim'
                                 and row['target'].get('dataset')==name and row['target'].get('tool')=='curve_fitting'
                                 and row['target'].get('business_product',{}).get('kind')=='series'}
                             ref,=[key for key,row in _current_answer_references(view).items() if row.get('claim_id') in ids

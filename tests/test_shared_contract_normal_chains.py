@@ -3,6 +3,7 @@
 These are deterministic contract witnesses, not natural semantic or browser
 acceptance. The original 180/77 and adjacent numerical matrices remain required.
 """
+from data_agent.agent.publication.runtime import model_product_slots
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review, decode_review_request
 from contextvars import Context
@@ -278,8 +279,8 @@ class _AmendMain(_Main):
         if not self.actions:
             from tests.support.publication_runtime import public_product_slots
             selected=public_product_slots(view,self.product_filters)
-            means=[view['product_slots'][slot] for slot in selected
-                if view['product_slots'][slot]['kind']=='claim']
+            means=[model_product_slots(view)[slot] for slot in selected
+                if model_product_slots(view)[slot]['kind']=='claim']
             assert len(means)==1,'Exactly one actual offered window product must be selected'
             target=means[0]['target']
             assert target['dataset']=='orders' and target['statistic']=='mean' and target['metric']=='amount'

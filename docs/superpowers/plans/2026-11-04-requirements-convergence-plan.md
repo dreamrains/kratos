@@ -477,6 +477,7 @@
 - **完成证据：** 原6个慢例不再出现129轮／258个相同拒绝；合法技术修正继续，重复越权／取消／耗尽准确终止，拒绝零副作用，状态和公开错误一致。记录实际轮次、提议／执行／回执数、错误次数及耗时；没有业务推进不能算通过。
 - **R47局部证据：** execution_control完整文件除annotation作者不消费原拒绝一支外通过；budget_selection四失败分别为退休mandatory-start断言、原0审核断言及两处冷Context提前拒绝，已按当前一次C14／一次审核和原真实预算对象迁作者待验。六文件132项114过／18败、92.73秒，漂移0；1473件原件逐成员封存diagnostic47-originals.zip，SHA256=ebba9ab30f08125fb965b1a96d4f9bd220f4d933c68bad59cb4f64ec4efc7758。
 - **R49局部证据：** budget_selection完整29支全过，保同预算对象、真实计数／elapsed、冷checkpoint漂移准确拒及原一次C14；execution_control完整35支34过／annotation作者1败仍保留。M05现已到首次持久AA，原手写trust缺真实source_binding，导致合计产品source_trust缺口及改写失败；后续迁实际输入生产，不伪源证明或降低12／120判据。
+- **R50局部证据／当前待验：** s5_native_ownership完整8支全过，原M05两次实际合计120、分两真实测量子结果、一次原C14与一次审核、原改写保持且无新计算；retained_publication完整10支9过／1败，首次／改写已真实提交，剩余断言仍按退休的无content改写协议，迁现submit_answer含content且保原raw／B／数字／段落oracle。execution_control34过／annotation1败首偏离是原missing_tool_receipt默认turn-stop；现同原拒绝标call级correct_proposal，固定作者据此交未计算限制，原无EvidenceRecord／无0.1917／无隐式验证断言保留。
 
 #### 7.2.3 完整原输入、namespace及字段风险夹具（P1-13、P5-14／16／23）
 
@@ -484,6 +485,7 @@
 - **修改文件／消费者：** tests/support/publication_inputs.py的persist_original_data／load_original_input、tests/support/source_units.py、src/data_agent/session/workspace.py、workspace_metadata.py、src/data_agent/agent/publication/source_units.py；tests/test_confirmation_runtime.py、test_confirmation_statistical_scope.py、test_native_source_catalog.py及所有导入persist_original_data的现有消费者。
 - **保留／删除：** 保独立原件和原字段／确认数值；删除只恢复frame、裸add冒正式输入、手设_lineage_known=True和缺metadata仍视作完整的测试接线，不关闭生产守卫。
 - **完成证据：** 合法恢复后list_data／确认／正常方法确实到达目标；缺／坏namespace、父版和原字节仍准确失败。R38原184症状及R40确认70失败逐节点记录新的第一偏离，不能因共因消失就签所有确认行为。
+- **后续输入消费者待验：** M05两文件三处手写trust准备迁load_original_input的实际reload/C14／input事务，独立CSV12行各10，保120及原已有AA字节；当前请求唯一属主断言按真实本轮来源核，不把实际前置输入请求计为本轮重复root。renderer_compact的M01-sales迁persist_original_data，原21展示／身份／转义断言不改。
 
 #### 7.2.4 直接调用属主与测试编排归一（P1-13、P5-14／17／20／24）
 
@@ -500,6 +502,7 @@
 - **完成证据：** 正常、冷恢复、跨接口和quality原合计180正例／181错误oracle反例能读准确AA；180必须checked、181必须failed、无独立oracle必须not_evaluated、缺原件不PASS；外来Context、源变、旧权限、私有字段仍拒。R40 quality的accepted_original_unavailable经同源只读41／42定位：活ctx异常已消失，原成员存在但qualifier为空且source_trust为Current scope cannot read this original，隔离ctx的turn_requirement_ids未绑定原业务。沿准确注册AA／原receipt属主给测量所需业务／需求元信息，再核当前资格；不伪造execution scope、跳原件复核、将failed改checked或降低golden标准；原162症状逐例核新终止层。
 - **当前修改待验：** answer_quality.measure_evidence的独立Context已带准确已注册AA快照的requirement IDs，保原namespace恢复及_baseline_product_views完整复核，未绑定execution scope或跳source_trust。R44首次统计选择改用既有detached engine后暖冷4支全过；其他HTTP／导出／冷读仍按原任务迁核，不升整族资格。
 - **R46局部证据：** 完整质量78支77过／1跳过，原真实合计180为checked、181错误oracle为failed；确认统计暖冷4支均过。九文件共240项223过／16败／1跳过、209.79秒，候选／索引／配置／草稿漂移0；逐成员复核3682件，diagnostic46-originals.zip SHA256=b700cb4905ee337a75ab667ba9830b866b6d26197b2ef21a61cf93857d5f0b37。不是全相关／全库资格。
+- **当前冷读修改待验：** products.read_products隔离Context携带该原回执的requirement_ids，不安装execution scope；原不可变派发／结果／当前源版复核照常。原分群独立数值节点追加同receipt冷投影与fit累计计数，正常／重复／冷读均须保持首次1次，method／profiles／SHA反例不变。
 
 #### 7.2.6 上传后首次统计选择、修订与冷续接（P1-07／12／15、P4-14、P5-24）
 
@@ -510,6 +513,8 @@
 - **当前实施／局部证据：** local_analysis_permission.necessary_scope_binding已将“卡原属本请求”与“当前明确继续该业务”分开；继续关系由当前continue_analysis及selected_business_owners核，旧卡用owner原source_data_identities，不借新请求可见源。R43具名诊断原旧卡10支全部通过（含sync／stream继续、独立新业务／新卡／其他源／源变及冷HTTP投影）；首次选择暖rows／mean两支通过，冷两支在HTTP创建Context时先被组件活scope拒，尚未到原恢复oracle。test_confirmation_statistical_scope已迁既有detached engine，保3／20、同一次C14／review及重放原判据，待验证。原必要范围／修订／确认完整文件与R07仍须同候选验证，不能关闭本项。
 - **R46局部证据：** necessary_scope完整50支、amendment完整21支及首次统计4支均过；保旧卡来源版、真实原许可、取消／拒绝／容量33及目标层原反例。确认文件其他70失败仍待逐节点迁核，不据此关闭本项。
 
+- **当前原卡作者迁移待验：** _question_occurrence按独立当前原问显式proposed ask_user_question触发原一次C14；_s3_bound_question_fixture的原all授权迁具名ask_user_question／list_data／describe_dataset。原request_only反例不再仅清turn_requirement_ids后又由真实准入重绑定旧测量，改沿同原问题建立无测量义务的实际新请求；保原host_bound／request_only、三入口／已答复复用、源／权限／目标漂移、原件不变等断言。
+
 #### 7.2.7 实际产出、必要交付和默认正文分责（P3-08、P4-05／07、P5-13／14／24）
 
 - **目标与动作：** 从snapshots._model_product_admissions的execution_deliveries→default接线开始，移除工具实际产出自动扩大原问必答和默认正文的决定权。declare／回执证明产出；原问有效必要范围、合法选择与必要解释上下文决定正式组成。显式完整profile／日数／全组仍完整发表。
@@ -517,6 +522,7 @@
 - **保留／删除：** 完整原结果、必要方法／限制和可恢复详情保留；删除准备profile无条件默认及多处重建必答分母，不新增需求解释器或完成账本，不靠仅换included_by_default字段位置保留旧决定权。
 - **完成证据：** 仅问记录数的正常链交付3及必要说明，不自动附全列诊断；原必需A不能被可选B撤出，明确完整profile／日数／全组保全原字段／表图。正常、B、失败保留、冷AA、Workbench和全部导出共用同一组成，不能短答时删已请求内容。
 - **2026-11-26用户明确裁决：** 接受沿现有submit_answer.products，由本轮主模型在已有终稿调用中选择原问所需产品，不增加模型调用。完整profile原数值／字段／限制仍须交付；原“products=[]仍自动全发表／无需选择”的内部断言迁当前选择属主，不保execution_deliveries或工具名推导默认正文的退休决定权。该裁决不授权删原96／180／77、图表、方法、数值或权限。实施待续。
+- **当前实施待验：** snapshots._model_product_admissions中receipt／execution_deliveries驱动的default提升及describe_dataset全profile工具名特判整段删除，唯一product_admissions继续保已绑定必要产品。prompts.py明确原已有终稿调用选择原问所需产品。原test_actual_primary_result_is_delivered_without_registration_or_product_reselection迁test_actual_primary_result_is_delivered_with_current_selection_without_registration_or_recalculation；原test_actual_data_operation_is_default_delivery_without_registering_its_goal迁test_actual_data_operation_uses_current_selection_without_registering_its_goal；原test_plain_full_profile_delivers_complete_real_products_without_registration_or_selection迁test_plain_full_profile_delivers_complete_real_products_with_current_selection。逐一显式rows／derive effect／完整profile选择，12／180／15／10／20、double20／40与原一次C14／审核等独有断言保留，不给通用作者自动select-all。
 
 #### 7.2.8 C14独立作者、SQL来源与真实工具合同（P1-06／11／12／15、P2-09、P5-15／24）
 
@@ -527,6 +533,8 @@
 - **当前修改待验：** allowed_drift四支已迁真实C14完成后、同原主响应派发前注入，核原request／response SHA及真实_late_authorization，不改frame.permission_json或伪许可。code_fingerprint保原fixture字节／SHA与原257／256逐出／mutable断言，独立参考补当前execution_domain、签名defaults及wrapped／unwrapped组合代码身份。C14 kernel三组改用明确独立permitted与真实proposed，不再依赖未触发的自动授权补丁。缺当前SHAP模型／模型多解错误沿原call级correct_proposal反馈，原无模型拒绝保持且独立合法兄弟可继续；其余SHAP方法／数值不变，待原相关验证。
 - **R46局部证据／剩余：** closed_refusal完整24支、fingerprint完整3支全过；SHAP无模型拒绝仍在，独立合法list_data可继续。allowed_drift三支已到零执行／原合同拒绝后在帧set取证序列化失败，一支在旧schema推算断言提前中止；已迁当前真实签名及确定性集合取证，原四种刺激和零执行／一次C14／原SHA断言保留，待验。
 - **R47局部证据：** allowed_drift完整四支全过；原description／**kwargs callable／code_filename／同schema替换四刺激到真实C14完成后、派发前，保零执行／hook／预算／新审核／AA、原request／response SHA和原主提议回执。
+- **当前作者迁移待验：** 20处authorize_existing_request旧调用现在由各测试原输入给实际首提议（原文件／SHA、SQL外来源不变），非helper依据工具名造许可；时间合成四处含原alias／storage故障参数，保exact错误层与零写。其余confirmation_runtime旧发生绑定及slice3真实计量卡仍须迁，不因20处语法齐全签完整作者资格。
+- **R50当前首偏离迁移待验：** 时间合成实际proposed修正后完整69支52过／17败；26原跨接口方法正反已真正到数值／时区／有限范围／未知和保存。ReceiptAuthor选择器直读参数压缩引用未展开，现归已有public_product_slots同一公开参数解析后再用原独立choose；无工具产出反造黄金许可。存储故障after_meta／readback首错是测试原Workspace.exists已退休，迁其原raw storage.get再注原同阶段故障；reserved别名拒绝零写保持并标明alias。静态材料读取作者增加原方法文件准确path／SHA，规则读取原裸Registry迁原准入；原跨会话GLOBAL／A／B及目录／原字节判据保持。
 
 #### 7.2.9 EVD、竞争假设、两类建议与独立质量证据（P3-01—08、P5-14／16／28）
 
@@ -567,6 +575,8 @@
 - **其他不得丢的现有剩余：** R40 core_business_scope六支继续核真实日期列／完整原source窗与公开路径；模型情景三个所选原量按原result_path比较，40个预测均值及impact独立算术不改；partial清洗pending、零值count图grade／0／5、热图有限／非有限分支及annotation-only空标题原一次审核、图commit篡改真正到达、上传中途外部真实输入、单／多目标与旧操作复用、确认后的整原问审核都须保具体节点。
 - **公开／事务文件：** publication/accepted_answers.py／runtime.py／service.py／answer_source.py、session/history.py／public_messages.py、web/blueprints/artifacts.py及实际Web／CLI消费者、tools/report.py；拒绝的图不能借artifact_refs或保留路径进入附件／下载，准确接受图暖冷仍能下载；report复用同一外层事务，不嵌套rollback、不换默认title或改旧AA。坏归档须归requirement_archive_digest而非Provider故障。
 - **缺件：** 真实real-originals.zip恢复材料核原391成员／53,133,923字节、ZIP SHA 6062e5862103ac4f83b16e8b0899a9db1a63320313912dd4e143bb389d9e6cbd及原manifest，M02／M03需核可用；diag19／chart writer前像／符号链接环境／未授权Provider分列。不能重造历史原件，未到达的故障不能计通过。缺件和已批准外围退出不增加新能力分母。
+- **年度原件首偏离／待验修复：** R49年度正常链原conversation保存parts_size原文“展开原文单元后仍须遵守原256节点上限。”，并无AA；未放宽原一次审核与365原点数值／坐标／方法／准确冷读／导出判据。turns.prepare_terminal_draft及Service._compose只对开放text／presentation展开计256，宿主事实引用不再冒开放段计数；原256开放单元上限不调大，新增原属主256／257正反边界待验。
+- **剩余原独有消费者迁移待验：** renderer原四个future字段／HTML列名刺激同步作用现target.observed_date_columns，原未知值／完整未知字段及转义断言保留；实际renderer对未知结构显示准确转义原值，已格式化日期caption不二次转义。原test_author_then_review_partition_has_one_original_coordinate退休的双层review分段入口迁test_author_partition_keeps_one_original_coordinate_and_cannot_supply_parent_proof：单次作者原坐标与SHA保持，伪父SHA由现终稿封闭字段拒；不恢复旧二参_assembly_origin。全会话导出按产品PRD§2导出边界的“已持久化公开历史范围”及现public_chart_artifacts审核权威，原未选目录图不进入单答或会话公开导出；原图字节／manifest作为数据保留，不以目录文件存在重授正式权威。
 
 #### 7.2.13 同一准入边界的重复校验收敛（P1-11／12／13、P2-09、P5-15／24）
 
@@ -582,7 +592,7 @@
 - **保留／删除：** 复用现有回执、原结果SHA、product_ref及原依赖／方法元信息，由原结果属主形成必要证明；保当前源版／身份／字段／窗／方法和不可变原件的机械有效性复核。删除读者再次KMeans.fit_predict、OLS拟合、重新预测／聚合等原分析调用及其退休接线，不再包一层同算法作为“验证”；不建事实库或通用缓存服务。
 - **完成证据：** 用原独立数值／方法oracle核结果不变，实际fit／predict／group计算次数区分首次生产和随后每个reader。已接受且源未变的原答被刷新／冷读／改写／导出不增加算法执行；源变／篡改原件／方法漂移仍拒复用。保原forecast2次／curve3次等生产见证，明确该旧债部分在9827候选已存在，不把全部时间增量归给本项。
 - **修改前直接基线／当前待验：** R48原segmentation独立数值节点补实际首次及再次投影计数，KMeans累计1／2／3，原n_clusters=2、random_state=42、n_init=10、两簇均值／样本标准差判据未改。已删facts._EXACT_WORKSPACE_RESULTS／_validate_workspace_result、native和operation两消费者、Workspace八类分支及八入口；三个直接测试消费者迁原load_receipt_result的派发／SHA／当前源证明，保原TopN小数及完整aligned快照。适配层消费准确原结果SHA而不再拟合／聚合，生产算法／方法参数不改，待完整方法文件验证。
-- **R49局部证据：** grouped_analysis完整139支全过，包括原独立KMeans参数／均值／样本标准差、TopN全精度、cohort／funnel／分解及原篡改拒绝；分群累计fit从R48的1／2／3降为1／1／1。time_series完整84支82过／2败，其中一支原年度正常链实际完整交付后0审核与旧固定1断言不同，另一支compare_periods原native_combined_scope被新SHA检查提前截获；已将SHA消费限定到本次退出重算八类，待验，不改比较原判据。time_synthesis完整69支24过／45败，共因当前作者无proposed未触发C14，真实方法未到达；不作方法失败或通过签收。
+- **R49局部证据：** grouped_analysis完整139支全过，包括原独立KMeans参数／均值／样本标准差、TopN全精度、cohort／funnel／分解及原篡改拒绝；分群累计fit从R48的1／2／3降为1／1／1。time_series完整84支82过／2败，其中一支年度365点在终稿准入parts_size（256）提前停止、无AA且0审核，原一次审核／reviewed／完整观测与导出判据继续保留；先前将其误判为旧计数断言的说明撤回，另一支compare_periods原native_combined_scope被新SHA检查提前截获；已将SHA消费限定到本次退出重算八类，待验，不改比较原判据。time_synthesis完整69支24过／45败，共因当前作者无proposed未触发C14，真实方法未到达；不作方法失败或通过签收。
 
 #### 7.2.15 Renderer槽位收集、正式组成与详情遍历收敛（P3-08、P4-07／10、P5-17／20／24）
 
@@ -592,6 +602,13 @@
 - **完成证据：** 3000行／365点等原大表完整、每个实际显示详情路径与同AA一致；收集槽位不执行全部事实单元格格式化，候选及正式正文次数可观察。换产品／跨frame／旧slot／错path／拒绝限制与必要方法丢失仍准确拒，正常／B／冷reader／MDHTMLPDFPNG同一组成。
 - **修改前直接基线／当前待验：** R48独立3000行原表，槽位收集6000事实单元格格式化、正式组成6000，完整正文SHA256=6399a020e14671c7fd562aa317841c889f194a16e4b94a5994636ec8bfd51ca8。现_table收集模式沿同一懒行遍历只登记未知值文字位置，跳事实转义／Markdown组装；readonly执行数据仍走原_execution_data，未截短正式表。R48两具名成本诊断预期失败、13.36秒、漂移0，48件原件逐成员封存diagnostic48-originals.zip，SHA256=4b643584cd051d8fee8af04bd5561ba84630e8a1c4e4965f5cd33a429ba5c773；不是功能失败替代或整包资格。
 - **R49局部证据：** 独立完整3000行节点槽位事实格式化0、正式组成6000，正文SHA与R48严格相同，原未知文字位置保持。renderer_compact其余21支在独立M01-sales裸add后被真实权限守卫提前拒，未到原展示oracle，须迁输入准备。R49九完整文件442项365过／77败、390.76秒、漂移0、索引／配置／草稿不变，5669件逐成员封存diagnostic49-originals.zip，SHA256=8729ccc345561dd0132ba49cefccb8f34cef43615780dc71453840f3026c6653；原完整相关／全库、冷读和全部导出仍未闭合。
+- **R50具名诊断闭合：** 217项中172过／35败／1中断／9未开始，outer与pytest均2，644.25秒，tracked／index／配置／草稿漂移0。365原点已越过parts_size但无AA，标准CPython栈只记录文件／函数／行号（无locals、无faulthandler），直接见Service._compose→displayed_detail_paths→_curve_cell_covered→_curve_product_table→_table：以完整表构造判是否表，逐详情路径反复执行。因直接根因阻断剩余修复而手工KeyboardInterrupt，非自动超时或上限调整；不得签年度交付或拼旧通过。3005件原件逐成员封存diagnostic50-originals.zip，SHA256=4d89a79cef6dde5d4b9cf4cd2a73fcfc6d376f31d23dfe5f524466b5a27c6349。当前将同一表结构资格抽_curve_table_kind共用、两处覆盖判定退出完整渲染，详情路径先精确行／键筛后核覆盖，不加缓存／截表，待原完整365点／原值／方法／范围／冷读／导出验证。
+
+- **R51局部证据：** 213项202过／11败、222.14秒，tracked／index／配置／草稿漂移0；3009件原件逐成员复核，diagnostic51-originals.zip SHA256=bcb3096d6c579a56c15feefe1df1c3bc35363d1e4dc10cfd0dc1a1a855728249。365点原例14.4秒到下一边界publication_context_size，0审核，未完成；保原一次审核／reviewed／365值与方法／冷读／导出判据。当前只加测试观察器记录裁剪前各段原context容量，不调高容量或截产品。日期动态字段转义、材料SHA前缀及退休私有claim.value反例迁当前终稿schema等修复待验；原30／31及180／181数值反例和未计算行数义务保留。
+
+- **R52／R53定位与当前目录修改待验：** R52拼错一个具名节点，outer4／未执行测试、6.24秒，48件原件逐成员封存，SHA256=a02bc3c19ba577dacf46b7fb529089436fdc2591733b8484270753fba99a73d8。R53正常38项32过／6败、33.59秒、漂移0，342件原件逐成员封存SHA256=4d6f869993a5da55983d38d120e583d1b957fd4eb447cf5a2a3c1521c2cc1b70。年度裁剪前11445展示槽及1840执行参数引用反复携属主／路径／文字；原预算保守完整请求约379万，大于现772000输入额度。沿既有模型目录迁v4：展示位置共享属主和文字描述，slot为冻结identity、准确owner、准确path/role各64位摘要拼接（48hex），终稿仍核同一完整RequestFrame及准确属主／路径；执行参数引用共享描述且原opaque引用全部保留；产品target直接引用已有catalog_context.targets。原24hex新提交入口退出，原存档只作数据不改。生产提交／局部修复及全部直接固定作者迁当前投影，不增加审核、权限层或选择决定。256正例此前错误给每段128个单元，违原每段32上限；现用8段各32，保256／257边界，不增上限。原30／31、180／181拒绝伪造同时补必需content=[]，原有限预测缺口由原审核作者明确gap，均待验证。
+
+- **R54局部证据：** 38项34过／4败、114.81秒、漂移0；384件原件逐成员复核，diagnostic54-originals.zip SHA256=21952a4a2350ae8be01b9eff932e528d5a184308309acd4daa872fa880054e76。年度365正常链原判据首次全到达：一次C14／一次审核、reviewed／answered、全部365点原值与坐标／参数／方法／范围、正式AA／消息／冷API读取及MD导出不变；未调用Provider，不等于实际浏览器或全相关完成。原256／257边界通过。余4支：两原伪数值拒绝已到schema，后加正例仍未显式选择非默认sum；材料作者给受控methods原件的绝对路径，真实_safe_path按当前项目边界正确拒，迁所列methods/准确public path及原SHA；预测原测试本无新开放段，先前添加的限制段造成partial，本轮撤回该额外输出，保原evidence_insufficient及实际预测序列缺口oracle待验。不改生产完成语义。
 
 #### 7.2.16 分页及SDK辅助层的重复开销（P1-04、P5-14／16／20／24／28）
 

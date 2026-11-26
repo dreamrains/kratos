@@ -13,7 +13,7 @@ from data_agent.agent.execution_authorization import require_tool_permission as 
 from data_agent.session.history import load_canonical_history
 from data_agent.session.public_messages import _expanded_public_history
 from data_agent.agent.publication.contracts import ContractError, PreparedDraft, continuation_requirement_identity, encode, digest, SCHEMA, strict_loads, prior_delivery_records
-from data_agent.agent.publication.renderer import accepted_render_rows
+from data_agent.agent.publication.renderer import accepted_render_rows, compact_presentation_slots, expand_presentation_slots
 from data_agent.agent.publication.facts import load_receipt_result
 from data_agent.agent.publication import accepted_answers
 from data_agent.agent.publication.service import PublicationService
@@ -297,7 +297,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     context['product_slots'] = _share_slot_claim_metadata(context)
     if context['product_slots'] != full_product_slots:
         context['model_view_instruction'] += (
-            ' product_slots带claim_metadata=true时，scope/limitations由同ref的claims行和catalog_context提供；target仍供直接识别方法和指标，parameters_ref同样引用catalog_context.parameters。')
+            ' product_slots带claim_metadata=true时，scope/limitations由同ref的claims行和catalog_context提供；target_ref引用catalog_context.targets，方法和指标均保留；parameters_ref同样引用catalog_context.parameters。')
     from data_agent.agent.request_context import compact_request_context
     compact_reference_roles(context)
     compact_reference_tables(context)
@@ -309,6 +309,14 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     if context.get('answer_reference_tables'):
         context['model_view_instruction'] += ('answer_reference_tables按claim_id和path共享claims原值；path为该claim.value内的精确数组路径，columns列出键及共同引用属性，key=null表示原数组元素；'
             'row_slots的行号与原表行号相同、列按columns排列；coordinate_from_row=true时coordinate为原产品整行，kind=coordinate的值取该行x，path仍指原列。每个非null槽仍是实际ref，其原值为该claim.value[行号][列key]；null不提供引用。')
+    if context.get('answer_execution_text_tables'):
+        context['model_view_instruction'] += ('answer_execution_text_tables共享准确执行参数引用描述；每个rows项[实际引用槽,产品ref]使用该表reference及source_product={kind:product_kind,ref:产品ref}，未删引用或原参数。')
+    if rebind_repair:
+        from .turns import repair_presentation_positions
+        context['presentation_slots'] = repair_presentation_positions(loop, context['presentation_slots'])
+    context['presentation_slots']=compact_presentation_slots(context['presentation_slots'])
+    context['model_view_instruction'] += ('presentation_slots按owners、positions及groups共享位置。positions每行按position_fields及最后附加字段对象命名；original_text/role分别引用texts/roles数组。'
+        'groups每项[前缀,owner索引,position索引数组]；实际slot为ps_加前缀、owner.key和position.key三段直接拼接。每个位置仍有准确owner、path、原文及角色，不计算摘要或创造位置。')
     # Check the final actual view, including uploads, exact baselines and slots.
     # A capacity gap cannot erase verified products or approve unread prose.
     if measure(context) > policy.input_allowance:
@@ -323,7 +331,8 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         context['claims']=[]
         context['product_slots']=full_product_slots
         context['answer_references']={}
-        context['presentation_slots']=[]
+        context['presentation_slots']=compact_presentation_slots([])
+        context.pop('answer_execution_text_tables',None)
         context.pop('answer_reference_tables', None)
         context.pop('reference_roles', None)
         context.pop('catalog_context',None)
@@ -338,26 +347,31 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         'terminal_references': {slot: {'ref': ref, 'operand': reference_catalog[ref]}
                                 for slot, ref in operand_slots.items()
                                 if slot in offered_references}}
-    if rebind_repair:
-        from .turns import repair_presentation_positions
-        context['presentation_slots'] = repair_presentation_positions(loop, context['presentation_slots'])
     return instruction+encode(context)
 
 
 def _share_slot_claim_metadata(context):
     """A presentation slot points to the same offered claim and its metadata."""
     fields=context['claim_fields']
-    targets=context['catalog_context']['targets']
     claims={row[fields.index('id')]:row[fields.index('target_ref')] for row in context['claims']}
     result={}
     for key,slot in context['product_slots'].items():
         if slot['kind']=='claim' and slot['ref'] in claims:
-            shared={k:v for k,v in slot.items() if k not in {'scope','limitations'}}
+            shared={k:v for k,v in slot.items() if k not in {'scope','limitations','target'}}
             target=claims[slot['ref']]
-            if target is not None:shared['target']=deepcopy(targets[target])
+            if target is not None:shared['target_ref']=target
             result[key]=dict(shared,claim_metadata=True)
         else:result[key]=slot
     return result
+
+
+def model_product_slots(view):
+    """Resolve exact public target indices; this grants no product selection."""
+    slots=deepcopy(view.get('product_slots',{}))
+    targets=view.get('catalog_context',{}).get('targets',[])
+    for row in slots.values():
+        if 'target_ref' in row:row['target']=deepcopy(targets[row['target_ref']])
+    return slots
 
 
 def model_publication_context(host, state, owner, *, rows, projection, completed_detail,
@@ -413,7 +427,7 @@ def model_publication_context(host, state, owner, *, rows, projection, completed
                           catalogue_by_claim.get(c["id"],{}).get("declared_delivery_ids",[])]
                          for c in host["claims"] if c["id"] in visible]
     context["catalog_context"] = tables
-    context["model_view_schema"] = "publication_model_view.v3"
+    context["model_view_schema"] = "publication_model_view.v4"
     context["model_view_instruction"] = "claims每行按claim_fields命名；delivery_kind非空的claim ID同时是宿主目录ID；scope_ref/limitations_ref/target_ref为catalog_context数组精确索引；target及其business_product的parameters_ref精确引用catalog_context.parameters，参数没有省略或改变。完整证明只在宿主，引用原ID，不补值或猜路径。"
     receipts = {r["id"]:r for r in state.tool_receipts}
     deferred_details = {}

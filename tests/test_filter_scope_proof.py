@@ -3,6 +3,7 @@
 Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
+from data_agent.agent.publication.runtime import model_product_slots
 from data_agent.tools.registry import registry
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
@@ -618,7 +619,7 @@ class _LiteralProductViewMain:
             assert len(slots) == 1
             return rewrite_response(view, source_answer=slots[0], audience='plain', scope='turn', content=[], call_id='view-exact-saved-rewrite')
         selected = []
-        for slot, product in view['product_slots'].items():
+        for slot, product in model_product_slots(view).items():
             target = product.get('target', {})
             if product['kind'] != 'claim':
                 continue
@@ -631,7 +632,7 @@ class _LiteralProductViewMain:
                           and target.get('source_scope', {}).get('parameters') == self.parameters)
             if wanted:
                 selected.append(slot)
-        assert len(selected) == 1, ('One exact public product is required', selected, view['product_slots'])
+        assert len(selected) == 1, ('One exact public product is required', selected, model_product_slots(view))
         return Response(tool_calls=[ToolCall('view-normal-submit', 'submit_answer', {'content': [], 'products': selected})])
 
 
@@ -705,7 +706,7 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
         view = main.public_views[-1]
         slot = response.tool_calls[0].arguments['source_answer']
         offered = response.request_frame.answer_baseline(loop, slot)
-        ordinary = {p['ref'] for p in view['product_slots'].values()}
+        ordinary = {p['ref'] for p in model_product_slots(view).values()}
         sealed_only = [p['ref'] for p in offered['published_products'] if p['kind'] == 'claim' and p['ref'] not in ordinary]
         if sealed_only:
             bad = copy(response)
@@ -715,7 +716,7 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
                 turns.prepare_terminal_draft(loop, bad)
             assert denied.value.code == 'request_product_slot'
             assert loop.context.analysis_state.answer_requirements == original_requirements
-            observations.save('ordinary-submit-cannot-borrow-sealed-reference', code=denied.value.code, ref=sealed_only[0], normal_slots=view['product_slots'], attempted_slot='product_999999')
+            observations.save('ordinary-submit-cannot-borrow-sealed-reference', code=denied.value.code, ref=sealed_only[0], normal_slots=model_product_slots(view), attempted_slot='product_999999')
     prepared = turns.prepare_terminal_draft(loop, response)
     if main.baseline_answer_id is not None:
         assert prepared is None

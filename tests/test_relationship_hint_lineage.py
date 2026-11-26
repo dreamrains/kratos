@@ -1,3 +1,4 @@
+from data_agent.llm.client import ToolCall
 """Actual selected readers retain raw-copy and target-specific hint boundaries."""
 import pandas as pd
 from data_agent.tools.registry import registry
@@ -14,7 +15,7 @@ def test_automatic_hints_do_not_treat_raw_copy_as_independent_source(engine):
     persist_original_data(loop,'orders',pd.DataFrame({'user_id':[1,2,2],'revenue':[10.,20.,30.]}))
     native_operation_request(loop,'从source保全原列创建analysis副本并解释其候选；本轮不读取orders。',['transform_data','interpret_dataset'])
     methods=['transform_data','interpret_dataset'];domains=sorted({registry.get(n).execution_domain for n in methods})
-    author=authorize_existing_request(loop,permitted=methods,business_scope={'decision':'allow',
+    author=authorize_existing_request(loop,proposed=[ToolCall('source_copy','transform_data',{'name':'source','operation':'select','columns':['user_id','amount'],'save_as':'analysis'})],permitted=methods,business_scope={'decision':'allow',
         'businesses':[],
         'sources':[{'source_ref':_source_name,'operations':domains,'fields':None,'row_scope':None,'allow_derived':True} for _source_name in ['source']],
         'operations':domains,

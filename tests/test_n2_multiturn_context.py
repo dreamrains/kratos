@@ -1,4 +1,6 @@
 """Capture ordinary and corrective input at the SDK boundary."""
+from data_agent.agent.publication.runtime import model_product_slots
+from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication import snapshots as snapshot_owner
@@ -89,7 +91,7 @@ class ReturnAuthor(_NativeProductModel):
             if call.name == 'describe_dataset':
                 result.reasoning_content = REASONING
             if call.name == 'submit_answer' and self.statistic:
-                call.arguments['products'] = [slot for slot, row in view['product_slots'].items()
+                call.arguments['products'] = [slot for slot, row in model_product_slots(view).items()
                                               if row.get('target', {}).get('statistic') == self.statistic]
         return result
 
@@ -2287,7 +2289,7 @@ def test_history_selection_uses_exact_members_not_cumulative_keywords(engine, tm
             for call in response.tool_calls:
                 if call.name != TERMINAL_CHANNEL:
                     continue
-                self.offered = deepcopy(view['product_slots'])
+                self.offered = deepcopy(model_product_slots(view))
                 optional = [slot for slot, row in self.offered.items() if row['ref'] == rows['id']]
                 assert bool(optional) == permit_optional
                 assert all(not self.offered[slot]['included_by_default'] for slot in optional)
@@ -2295,7 +2297,7 @@ def test_history_selection_uses_exact_members_not_cumulative_keywords(engine, tm
                 assert mandatory and all(row['included_by_default'] for row in mandatory)
                 call.arguments['products'] = optional if select_optional else []
                 if select_optional and optional:
-                    positions = view['presentation_slots']
+                    positions = expand_presentation_slots(view)
                     matches = [position for position in positions
                                if position['owner'] == {'kind': 'claim', 'ref': rows['id']}
                                and position['role'] == 'column_label' and position['path'] == ['label']]

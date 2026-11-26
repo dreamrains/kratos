@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_inputs import persist_original_data, read_original_frame
 """Host answer ownership across actual SDK input, tool execution and publication."""
 import json
@@ -24,9 +25,12 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
     monkeypatch.setattr(replay,'FIRST_CONTENT',[dict(p,purpose='knowledge') if i==0 else dict(p) for i,p in enumerate(FIRST_CONTENT)])
 
     loop, _ = engine
-    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=read_original_frame(loop,'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+    from tests.support.publication_inputs import load_original_input
+    source=engine[1].workspace_resolved/'inbox'/'m05-original.csv'
+    source.parent.mkdir(parents=True,exist_ok=True)
+    source.write_bytes(b'amount\n'+b'10\n'*12)
+    loaded,input_result=load_original_input(loop,source,'orders',action='reload_data')
+    assert loaded and input_result['status']=='loaded',input_result
     original = '请计算记录数与amount总额，并给出证据限制。'
     transport = M05Transport(fault='split_calls', original_calculation=original)
     loop.client = LLMClient(model_id='private/ownership-offline',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
@@ -36,9 +40,9 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
     run(original)
     state = loop.context.analysis_state
     first = read_answer(loop.session_id,state.accepted_answers[-1])
-    root, = [r for r in state.answer_requirements if r.get('request_root')]
+    root, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==original]
     children = [r for r in state.answer_requirements if r.get('parent_request_id')==root['id']]
-    assert not children and len(state.answer_requirements)==1
+    assert not children and len([r for r in state.answer_requirements if r['source_message_ref']==root['source_message_ref']])==1
     computed=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
     assert all(root['id'] in r['requirement_ids'] for r in computed)
     assert {'rows','sum'}<={d['scope'].get('quantity') for r in computed for d in r['execution_deliveries']}
@@ -97,9 +101,12 @@ def test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_prod
     submitted={'content':[dict(p,goal_refs=['synthetic_old_parent','synthetic_old_child']) for p in FIRST_CONTENT]}
     untouched=deepcopy(submitted['content'])
     loop,_=engine
-    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=read_original_frame(loop,'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+    from tests.support.publication_inputs import load_original_input
+    source=engine[1].workspace_resolved/'inbox'/'m05-original.csv'
+    source.parent.mkdir(parents=True,exist_ok=True)
+    source.write_bytes(b'amount\n'+b'10\n'*12)
+    loaded,input_result=load_original_input(loop,source,'orders',action='reload_data')
+    assert loaded and input_result['status']=='loaded',input_result
     replay=M05Transport(original_calculation=original)
     repair_requests=[]
     def author(**kwargs):
@@ -114,7 +121,7 @@ def test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_prod
             return _ordinary_sdk_response('submit_answer',args,stream=kwargs.get('stream',False))
         raw=replay(**kwargs)
         if replay.calls[-1]['role']=='main' and replay.calls[-1]['tools']==['submit_answer']:
-            submitted['products']=[slot for slot,row in replay.main_views[-1]['product_slots'].items()
+            submitted['products']=[slot for slot,row in model_product_slots(replay.main_views[-1]).items()
                 if row.get('target',{}).get('statistic') in {'rows','sum'}]
             assert len(submitted['products'])==2
             return _ordinary_sdk_response('submit_answer',submitted,stream=kwargs.get('stream',False))
@@ -139,7 +146,8 @@ def test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_prod
     assert all(p['text'] not in answer['body'] for p in submitted['content'])
     assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
     assert '12 条' in answer['body'] and '120（单位未知）' in answer['body']
-    assert len(state.answer_requirements)==1 and state.answer_requirements[0]['request_root']
+    current,=[r for r in state.answer_requirements if r['original_text']==original]
+    assert current['request_root'] and not any(r.get('parent_request_id')==current['id'] for r in state.answer_requirements)
     assert sum(r['tool_name']=='describe_dataset' for r in state.tool_receipts)==1
     assert all(row['decoded'] for row in rows)
     refused=[row for row in rows if row['schema_errors']]

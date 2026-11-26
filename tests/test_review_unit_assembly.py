@@ -9,6 +9,29 @@ from data_agent.agent.publication.renderer import Renderer
 from data_agent.agent.publication.service import _assembly_origin
 
 
+@pytest.mark.parametrize('units',[256,257])
+def test_open_unit_limit_remains_256_after_host_product_selection(units):
+    from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, text_part, publish
+    calls=[]
+    def bounded_review(request):
+        calls.append(deepcopy(request))
+        raise RuntimeError('Test observer stops after the original review admission boundary.')
+    texts=['甲'*32 for _ in range(8)]+(['乙'] if units==257 else [])
+    parts=[dict(text_part(value,'knowledge'),
+        text_units=[{'start':i,'end':i+1} for i in range(len(value))]) for value in texts]
+    host=snapshot(mode='consultation',requirements=[requirement(purposes=['knowledge'])])
+    if units==257:
+        with pytest.raises(ContractError) as rejected:
+            publish(host,draft(host,parts),bounded_review)
+        assert rejected.value.code=='parts_size'
+    else:
+        publish(host,draft(host,parts),bounded_review)
+        assert len(calls)==1
+        admitted=[p for p in calls[0]['parts'] if p['kind']=='text']
+        assert len(admitted)==256
+        assert ''.join(p['text'] for p in admitted)==''.join(texts)
+
+
 @pytest.mark.parametrize('original, cuts', [
     ('**已核结果**：收入保持原值。\n\n- 来源甲：已完成。\n- 来源乙：已完成。', [7, 17, 29]),
     ('| 来源 | 结果 |\n| --- | --- |\n| 甲 | 保留 |\n| 乙 | 保留 |', [6, 14, 28, 36]),
@@ -29,21 +52,20 @@ def test_contiguous_review_ranges_preserve_exact_markdown_and_trace(original, cu
         assert renderer.body[start:end] == row['rendered_text']
 
 
-def test_author_then_review_partition_has_one_original_coordinate():
+def test_author_partition_keeps_one_original_coordinate_and_cannot_supply_parent_proof():
     original = '**甲**。\n\n**乙**。'
     start = original.index('**乙')
     node = {'part_id':'s0p1','text':original[start:], 'text_origin':{
         'parent_part_id':'s0p0','text':original,'sha256':digest(original),
         'source':{'start':start,'end':len(original)},'substring_sha256':digest(original[start:])}}
-    unit = {'part_id':'s0p1:unit:0','text':node['text'][:5], 'text_origin':{
-        'parent_part_id':'s0p1','parent_sha256':digest(node['text']),
-        'start':0,'end':5,'unit_sha256':digest(node['text'][:5])}}
-    origin = _assembly_origin(node, unit)
+    origin = _assembly_origin(node)
     assert origin == {'parent_part_id':'s0p0','parent_sha256':digest(original),
-        'start':start,'end':start+5,'unit_sha256':digest(original[start:start+5]),'text':original}
-    foreign = deepcopy(unit); foreign['text_origin']['parent_sha256'] = digest('foreign')
-    with pytest.raises(ContractError, match='父原文'):
-        _assembly_origin(node, foreign)
+        'start':start,'end':len(original),'unit_sha256':digest(original[start:]),'text':original}
+    from tests.test_trusted_publication_pipeline import _terminal_tool
+    errors=_terminal_tool().argument_errors({'content':[{
+        'purpose':'knowledge','text':node['text'],
+        'text_origin':{'parent_sha256':digest('foreign')}}]})
+    assert errors and any(error['path']==['content',0,'text_origin'] for error in errors)
 
 
 def test_rejected_gap_is_not_joined_into_a_new_sentence():

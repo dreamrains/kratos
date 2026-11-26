@@ -377,9 +377,15 @@ def test_segmentation_existing_scaler_kmeans_and_original_profile_oracle(engine,
         claims,_=resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])
         assert next(c for c in claims if c['basis_refs'][0]['result_path']==['clusters'])['value']==r['clusters']
         stages.append({'reader':reader,'fits':len(calls)})
+    from contextvars import Context
+    from data_agent.agent.publication.products import read_products
+    cold,_=Context().run(read_products,loop.context.analysis_state,receipt)
+    assert next(c for c in cold if c['basis_refs'][0]['result_path']==['clusters'])['value']==r['clusters']
+    stages.append({'reader':'cold_projection','fits':len(calls)})
     (get_config().sessions_resolved/loop.session_id/'segmentation-read-counts.json').write_text(
         json.dumps(stages,ensure_ascii=False,indent=2),encoding='utf8')
-    assert stages==[{'reader':'producer','fits':1},{'reader':'first_projection','fits':1},{'reader':'repeat_projection','fits':1}],stages
+    assert stages==[{'reader':reader,'fits':1} for reader in
+        ('producer','first_projection','repeat_projection','cold_projection')],stages
     assert r["status"]=="complete" and r["requested_n_clusters"]==r["n_clusters"]==2
     profiles=sorted(r["clusters"],key=lambda c:c["profile"]["x"]["mean"])
     assert [(c["size"],c["percentage"],c["profile"]["x"]["mean"],c["profile"]["y"]["mean"]) for c in profiles]==[(2,50.,0.,2.),(2,50.,10.,12.)]

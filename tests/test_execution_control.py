@@ -474,13 +474,17 @@ def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop
         result = loop.run_turn("analyze retention formula")
 
     answer=loop._accepted_answer
+    assert answer is not None, loop.messages
     if bad_proposal:
         # An unbound annotation cannot create the business it tries to prove.
         assert answer['body']==result and answer['requirement_outcomes'][0]['status']!='answered'
         assert not answer['source_snapshot']['claims'] and len(state.accepted_answers)==1
         assert len(client.native.audit_requests)==1 and '0.1917' not in result
         refused=[m for m in loop.messages if m.get('tool_call_id')=='original_unbound_annotation']
-        assert refused and any('business_binding_required' in m.get('content','') for m in refused),refused
+        assert len(refused)==1,refused
+        assert refused[0]['tool_issue']['code']=='missing_tool_receipt'
+        assert (refused[0]['tool_issue']['phase'],refused[0]['tool_issue']['fault_scope'],
+                refused[0]['tool_issue']['recoverability'])==('admission','call','correct_proposal')
     else:
         assert answer['body']==result and answer['requirement_outcomes'][0]['status']!='answered'
         assert not answer['source_snapshot']['claims'] and '0.1917' not in result and 'final answer' not in result

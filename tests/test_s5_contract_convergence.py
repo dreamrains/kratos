@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from data_agent.agent.publication.snapshots import snapshot_for_turn
 """diag07 unedited arguments and cross-interface responsibility boundaries."""
 from copy import deepcopy
@@ -58,7 +59,7 @@ def test_fresh_products_and_independent_valid_parts_survive_local_errors(engine,
     if fault == 'wrong_goal': bad['goal_refs'] = ['d_order_rows']
     elif fault == 'wrong_claim': bad['claim_refs'] = ['not_an_offered_claim']
     elif fault == 'bad_part': bad['invented_parameter'] = 'cannot silently discard'
-    slots=json.loads(frame.view_json)["product_slots"]
+    slots=model_product_slots(json.loads(frame.view_json))
     chosen=[slot for slot,product in slots.items() if product["kind"]=="claim"
             and product["target"].get("statistic") in {"rows","sum"}]
     assert len(chosen)==2

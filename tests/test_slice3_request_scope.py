@@ -1,6 +1,7 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_inputs import load_original_input,read_original_frame
 from tests.support.publication_runtime import native_tool_receipt,native_method_call
 from data_agent.tools.registry import registry
@@ -796,7 +797,7 @@ def test_original_s05_normal_primary_and_actual_auxiliary_client_share_existing_
             for call in response.tool_calls:
                 if call.name!='submit_answer':continue
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                ids={row['ref'] for row in view['product_slots'].values() if row['kind']=='claim'
+                ids={row['ref'] for row in model_product_slots(view).values() if row['kind']=='claim'
                     and row['target'].get('statistic')=='rows' and row['target'].get('dataset')=='sales'}
                 ref,=[key for key,row in _current_answer_references(view).items() if row.get('claim_id') in ids and row.get('path')==[]]
                 assert _current_answer_references(view)[ref]['value']==2

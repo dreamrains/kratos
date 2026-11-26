@@ -1,3 +1,4 @@
+from data_agent.llm.client import ToolCall
 """Same-question compute-and-export: the report must carry the computed total.
 
 The original wording asks for one measurement and one export in the same
@@ -189,7 +190,7 @@ def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
         'answer_refs':[],
         'output_limits':[]}
     native_operation_request(loop,quote,['describe_dataset'])
-    authorize_existing_request(loop,permitted=('describe_dataset',),business_scope=scope)
+    authorize_existing_request(loop,proposed=[ToolCall('quoted_column','describe_dataset',{'name':'orders','record_count':False,'sum_columns':[frame.columns[0]]})],permitted=('describe_dataset',),business_scope=scope)
     for column in frame.columns:
         rid,result=native_tool_receipt(loop,'registry','describe_dataset',
             {'name':'orders','record_count':False,'sum_columns':[column]})
@@ -199,7 +200,7 @@ def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
     expanded=quote+'和'+quotes[0]+'A'+quotes[1]+'合计'
     native_operation_request(loop,expanded,['describe_dataset'])
     scope['sources'][0]['fields']=['A合计和B','A']
-    authorize_existing_request(loop,permitted=('describe_dataset',),business_scope=scope)
+    authorize_existing_request(loop,proposed=[ToolCall('literal_column','describe_dataset',{'name':'orders','record_count':False,'sum_columns':['A']})],permitted=('describe_dataset',),business_scope=scope)
     for column in ['A','B']:
         rid,result=native_tool_receipt(loop,'registry','describe_dataset',
             {'name':'orders','record_count':False,'sum_columns':[column]})

@@ -1,4 +1,5 @@
 """Original file and SQL sources, bound delivery, replacement, and restart."""
+from data_agent.agent.publication.runtime import model_product_slots
 from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent import operation_effects
@@ -32,7 +33,7 @@ def test_current_model_view_preserves_exact_shared_scope_and_parameters(engine):
     native_tool_receipt(loop, 'automatic', 'describe_dataset',
                         {'name':'orders','record_count':True,'sum_columns':['amount']})
     view=json.loads(publication_prompt(loop).split('</accepted_answer_contract>\n',1)[1])
-    assert view['model_view_schema']=='publication_model_view.v3'
+    assert view['model_view_schema']=='publication_model_view.v4'
     rows=[dict(zip(view['claim_fields'], values)) for values in view['claims']]
     sums=[row for row in rows if row['label']=='amount：sum']
     assert len(sums)==1
@@ -84,7 +85,7 @@ def test_normal_app_file_formats_reload_before_plan_preserve_exact_sources_and_d
             response=super().chat(messages,system=system,**kw)
             if not is_publication_review(system) and response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                response.tool_calls[0].arguments['products']=[slot for slot,p in view['product_slots'].items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('statistic')=='rows']
+                response.tool_calls[0].arguments['products']=[slot for slot,p in model_product_slots(view).items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset' and p['target'].get('statistic')=='rows']
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             return response
     model=FileModel(content,'experiment','describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]},

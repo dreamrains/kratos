@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -362,7 +363,7 @@ def test_optional_cumulative_curve_member_reuses_its_exact_saved_scale_verdict(e
             response=super().chat(messages,system=system,tools=tools,**kwargs)
             for call in response.tool_calls:
                 if call.name=='submit_answer':
-                    slot,=[slot for slot,row in view['product_slots'].items() if row['ref']==curve['id']]
+                    slot,=[slot for slot,row in model_product_slots(view).items() if row['ref']==curve['id']]
                     call.arguments['products']=[slot]
                     call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
             return response

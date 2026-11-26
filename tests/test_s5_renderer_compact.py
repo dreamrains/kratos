@@ -40,6 +40,29 @@ def test_slot_collection_preserves_full_table_positions_without_formatting_fact_
     assert collection_calls==0
 
 
+def test_curve_coverage_keeps_exact_cells_without_rendering_tables(monkeypatch):
+    from tests.test_trusted_publication_pipeline import claim
+    from data_agent.agent.publication import renderer
+    parent=claim('points',[{'x':i,'y':i/1000} for i in range(365)])
+    parent['basis_refs'][0]['result_path']=['points']
+    parent['target']={'tool':'curve_fitting','metric':'retention','parameters':{}}
+    child=deepcopy(parent)
+    child.update(id='point17',value=parent['value'][17]['y'])
+    child['basis_refs'][0]['result_path']=['points',17,'y']
+    rendered=[]
+    table=renderer._curve_product_table
+    def observed(*args,**kwargs):
+        rendered.append(True)
+        return table(*args,**kwargs)
+    monkeypatch.setattr(renderer,'_curve_product_table',observed)
+    assert renderer.Renderer._curve_cell_covered(child,[parent])
+    changed=deepcopy(child);changed['value']+=1
+    assert not renderer.Renderer._curve_cell_covered(changed,[parent])
+    changed=deepcopy(child);changed['basis_refs'][0]['result_sha256']='sha256:'+'b'*64
+    assert not renderer.Renderer._curve_cell_covered(changed,[parent])
+    assert not rendered
+
+
 
 
 def assert_complete_current_presentation(answer, content):
@@ -100,7 +123,8 @@ def pair(engine):
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
     loop, _ = engine
-    loop.context.workspace.add('M01-sales', pd.DataFrame({
+    from tests.support.publication_inputs import persist_original_data
+    persist_original_data(loop,'M01-sales', pd.DataFrame({
         'date':pd.date_range('2026-09-01', periods=12), 'amount':[10]*12}))
     request(loop, '报告 M01-sales 的记录数与amount合计', [
         {'kind':'measurement','scope':{'datasets':['M01-sales'],'quantity':'rows'}},
@@ -173,6 +197,7 @@ def test_date_scope_human_labels_keep_precision_unknowns_and_uncovered_fields(va
     if variant == 'extra_column_field': scope['columns']['date']['future_date_rule'] = 'must survive'
     if variant == 'unknown_kind': scope['kind'] = 'future_scope_kind'
     fact['scope']['time_scope'] = encode(scope)
+    fact['target']['observed_date_columns'] = deepcopy(scope)
     before = deepcopy(fact)
     shown = claim_text(fact)
     assert fact == before
@@ -192,6 +217,7 @@ def test_observed_date_labels_escape_source_text_without_changing_source(engine)
     scope = json.loads(fact['scope']['time_scope'])
     scope['columns']['date|<img src=x>'] = scope['columns'].pop('date')
     fact['scope']['time_scope'] = encode(scope)
+    fact['target']['observed_date_columns'] = deepcopy(scope)
     original = deepcopy(fact)
     shown = claim_text(fact)
     assert '<img' not in shown and '&lt;img' in shown and '\\|' in shown

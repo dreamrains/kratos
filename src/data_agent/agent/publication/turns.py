@@ -77,7 +77,7 @@ TERMINAL_CHANNEL = 'submit_answer'
 
 def _presentation_schema(content_item):
     item = {'type':'object','additionalProperties':False,'required':['slot'],
-        'properties':{'slot':{'type':'string','pattern':r'^ps_[0-9a-f]{24}$'}}}
+        'properties':{'slot':{'type':'string','pattern':r'^ps_[0-9a-f]{48}$'}}}
     item['properties'].update({key:deepcopy(content_item['properties'][key])
         for key in ('text','runs','literal_references','text_units')})
     item['oneOf'] = [{'required':['text'],'not':{'required':['runs']}},
@@ -227,7 +227,8 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
     from .answer_references import expand_reference_tables
     if not issues or getattr(loop, '_turn_finalization_recovery_used', False):
         return
-    offered_positions = {row['slot'] for row in __import__('json').loads(frame.view_json).get('presentation_slots', ())}
+    from .renderer import expand_presentation_slots
+    offered_positions = {row['slot'] for row in expand_presentation_slots(__import__('json').loads(frame.view_json))}
     repairable = []
     for issue in issues:
         field,index = issue['part_id'].split(':')
@@ -252,7 +253,7 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
     token = digest(encode({'frame': frozen, 'arguments': raw}))
     loop._terminal_repair = {'token': token, 'parts': parts, 'arguments': deepcopy(raw),
         'channel': channel, 'frame': frozen, 'prepared': prepared, 'runtime': loop._publication_runtime,
-        'presentation_positions': deepcopy(__import__('json').loads(frame.view_json).get('presentation_slots', [])),
+        'presentation_positions': deepcopy(expand_presentation_slots(__import__('json').loads(frame.view_json))),
         'raw_arguments': original if isinstance(original, str) else encode(raw),
         'issues': deepcopy(issues)}
     if loop._terminal_rewrite_staged:
@@ -267,7 +268,7 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
                     for issue in issues if issue['part_id'] == part_id]} for part_id in parts],
         'instruction': '只替换具名坏部件；其余正文、产品、原问及顺序由宿主保留。使用本次实际提供的引用。',
         'available_products': list(__import__('json').loads(frame.view_json).get('product_slots', {})),
-        'available_presentation_slots': [row['slot'] for row in __import__('json').loads(frame.view_json).get('presentation_slots', ())],
+        'available_presentation_slots': [row['slot'] for row in expand_presentation_slots(__import__('json').loads(frame.view_json))],
         'available_references': list(expand_reference_tables(__import__('json').loads(frame.view_json)))}
     raise exc
 
@@ -366,7 +367,7 @@ class RequestFrame:
         source = _owned_request_context.request_source_view(loop, history)
         if tools is not None and source != getattr(loop, '_publication_request_source', None):
             raise ContractError('request_source_view', '实际请求原文视图与规范历史不一致。')
-        if tools is not None and (view.get('model_view_schema') != 'publication_model_view.v3'
+        if tools is not None and (view.get('model_view_schema') != 'publication_model_view.v4'
                 or view.get('request_source') != _owned_request_context.public_request_source(source, loop._provider_messages() or [])):
             raise ContractError('request_source_view', '实际请求未提供本版完整原文与全部引用区间。')
         goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
@@ -1272,7 +1273,8 @@ def _prepare_terminal_draft(loop, response):
             for member in quantity_members(part.get('host_bindings',())):
                 bound=reference_owners.setdefault(member['claim_id'],[])
                 bound.extend(rid for rid in section['requirement_ids'] if rid not in bound)
-    positions = {row['slot']:row for row in view.get('presentation_slots', ())}
+    from .renderer import expand_presentation_slots
+    positions = {row['slot']:row for row in expand_presentation_slots(view)}
     duplicates = {row.get('slot') for row in raw.get('presentation', ()) if isinstance(row,dict) and isinstance(row.get('slot'),str)
         and sum(isinstance(other,dict) and other.get('slot')==row.get('slot') for other in raw.get('presentation', ()))>1}
     for index,item in enumerate(raw.get('presentation', ())):
@@ -1335,7 +1337,7 @@ def _prepare_terminal_draft(loop, response):
             path = exc.path if exc.path[:1]==['presentation'] else ['presentation',index,*exc.path]
             issues.append({'code':exc.code,'reason':str(exc),'path':path,
                 'part_id':f'presentation:{index}','requirement_ids':ids,'submitted_part':deepcopy(item)})
-    if (sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'])
+    if (sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'] if p.get('kind')=='text')
             +sum(len(row['text_units']) if isinstance(row.get('text_units'),list) else 1 for row in raw.get('presentation', ()) if isinstance(row,dict)))>256:
         raise ContractError('parts_size','展开原文单元后仍须遵守原256节点上限。')
     from data_agent.agent.publication.contracts import PreparedDraft

@@ -1,4 +1,5 @@
 from __future__ import annotations
+from data_agent.llm.client import ToolCall
 
 import json
 from pathlib import Path
@@ -66,7 +67,7 @@ def test_read_file_receipt_sha_binds_original_crlf_bytes_without_changing_text_v
     engine = loop.AgentLoop(client=object(), session_id="crlf_surface")
     native_operation_request(engine, "分页读取选定的 crlf.txt 原文件，保持原字节身份。", ["read_file"])
     digest = hashlib.sha256(raw).hexdigest()
-    author = authorize_existing_request(engine, permitted=["read_file"],
+    author = authorize_existing_request(engine,proposed=[ToolCall('original_crlf_page','read_file',{'path':'crlf.txt','max_chars':100,'expected_sha256':digest})], permitted=["read_file"],
         files=[{"path": str(path), "sha256": "sha256:"+digest}])
     rid, page = native_tool_receipt(engine, "registry", "read_file", {
         "path": "crlf.txt", "max_chars": 100, "expected_sha256": digest})

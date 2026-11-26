@@ -6,6 +6,7 @@ The original calls remain input data. Current authors first load the exact
 ticket, then use one business-scope C14 across later rounds. Fixed transport
 verdicts prove wiring only; they do not establish natural-model acceptance.
 """
+from data_agent.agent.publication.runtime import model_product_slots
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 import hashlib
@@ -140,7 +141,7 @@ class SplitAuthor:
                 return Response(tool_calls=calls)
             self.sequence.append('terminal')
             return Response(tool_calls=[ToolCall('submit_local', 'submit_answer', {
-                'products': list(view['product_slots']),
+                'products': list(model_product_slots(view)),
                 'content': [{'purpose': 'limitation', 'text': '以上仅为当前三日样本的描述性比较。'}],
             })])
         if system == INSTRUCTIONS:

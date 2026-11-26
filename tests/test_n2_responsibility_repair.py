@@ -1,3 +1,4 @@
+from data_agent.agent.publication.runtime import model_product_slots
 from tests.support.publication_inputs import persist_original_data
 """Original-loop proposal faults; fixed authors do not certify natural meaning."""
 from tests.support.publication_runtime import declare_review_original
@@ -34,7 +35,7 @@ class RepairMain(DirectMain):
             for call in response.tool_calls:
                 if call.name == 'submit_answer':
                     view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                    call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                    call.arguments['products']=[slot for slot,row in model_product_slots(view).items()
                         if row.get('target',{}).get('statistic')=='rows']
             return response
         self.repairs.append({'tools': deepcopy(definitions), 'feedback': json.loads(messages[-1]['content'])})
@@ -306,7 +307,7 @@ class ProjectionMain(DirectMain):
                     {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}}]}
             if call.name == 'submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                call.arguments['products']=[slot for slot,row in model_product_slots(view).items()
                     if row.get('target',{}).get('statistic') in ({'rows'} if self.only_count else {'rows','sum'})]
         return response
 
@@ -520,7 +521,7 @@ def test_feedback_aggregates_all_parts_and_never_refreshes_allowance_or_fences(e
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 for call in response.tool_calls:
                     if call.name=='submit_answer':
-                        call.arguments['products']=[slot for slot,row in view['product_slots'].items()
+                        call.arguments['products']=[slot for slot,row in model_product_slots(view).items()
                             if row.get('target',{}).get('statistic')=='rows']
                 self.terminals += 1
                 if fault == 'shell_then_parts' and self.terminals == 1:

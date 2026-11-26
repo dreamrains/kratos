@@ -1,6 +1,7 @@
 """Original publication authority, verified snapshots, charts, display, and export."""
 
 from __future__ import annotations
+from data_agent.agent.publication.runtime import model_product_slots
 from data_agent.tools.registry import registry
 
 from data_agent.agent import operation_effects
@@ -210,8 +211,8 @@ def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(e
     # at the real tool boundary above; the next real primary view must carry
     # both original products, without an invented middle main request.
     (tmp_path/'actual-primary-views.json').write_text(json.dumps(dict(views=model.primary_views,preview=preview,late=late),ensure_ascii=False),encoding='utf-8')
-    final_view=next(v for v in model.primary_views if any(r.get('claim_id')==preview['id'] and r.get('path')==[] and r.get('value')==4 for r in _current_answer_references(v).values()) and any(p['ref']==late['id'] for p in v['product_slots'].values()))
-    assert any(p.get('target',{}).get('tool')=='preview_data' for p in final_view['product_slots'].values())
+    final_view=next(v for v in model.primary_views if any(r.get('claim_id')==preview['id'] and r.get('path')==[] and r.get('value')==4 for r in _current_answer_references(v).values()) and any(p['ref']==late['id'] for p in model_product_slots(v).values()))
+    assert any(p.get('target',{}).get('tool')=='preview_data' for p in model_product_slots(final_view).values())
     assert late['basis_refs'][0]['result_path']==['field_statistics',0,'stats','sum']
     assert len(model.audit_requests)==1
     assert all(o['status']==('partial' if timing=='before_commit' else 'answered') for o in answer['requirement_outcomes'])
@@ -586,7 +587,7 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
                 return super().chat(messages,system=system,tools=tools,**kw)
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
             # Deliberately omit the actual repurchase product from this body.
-            selected=[slot for slot,p in view['product_slots'].items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset']
+            selected=[slot for slot,p in model_product_slots(view).items() if p['kind']=='claim' and p.get('target',{}).get('tool')=='describe_dataset']
             text='复购率未完成。'+('付费ARPU缺少全体有效用户分母，证据不足。' if case=='budget_missing' else '原请求保留；产品存在不代表正文已经交付。')
             args={'content':[{'purpose':'limitation','text':text}],'products':selected}
             self.drafts.append(args);assert len(self.drafts)==1
