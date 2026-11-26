@@ -396,7 +396,8 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
         if not whole_product:
             assert any((part.get('text') == ('Selected amount: -10' if mode == 'negated' else 'Selected amount: 10') for part in view['parts']))
         return bind(view, document(view, [{'part_id': part['part_id'], 'disposition': 'accept', 'reason': 'Original fixture permits this exact selected member; a leaf does not publish other rows.'} for part in view['parts']]))
-    service = PublicationService(snapshot, auditor=review)
+    service = PublicationService(snapshot, auditor=review,
+        prior_context=loop.context.publication_read.review_context)
     answer = compose_component(service, sections=[{'requirement_ids': [owner], 'parts': parts}], selected={('claim', claim['id']): [owner]} if whole_product else {}).as_dict()
     assert len(reviewed) == 1
     assert any((row.get('kind') == 'claim' and row.get('ref') == claim['id'] and span_text(answer, row) for row in answer['render_trace'])) is whole_product

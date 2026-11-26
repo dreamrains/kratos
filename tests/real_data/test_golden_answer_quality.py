@@ -444,7 +444,8 @@ def test_registered_quality_original_failure_is_not_an_empty_pass(monkeypatch):
 from tests.test_trusted_publication_semantics import engine
 
 
-def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(engine):
+@pytest.mark.parametrize('selected',[False,True])
+def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(engine,selected):
     from copy import deepcopy
     from data_agent.agent.answer_quality import measure_evidence
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -452,7 +453,9 @@ def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(eng
     loop,cfg=engine
     seed(loop)
     model,result=run(loop,'报告orders的amount原合计。',[
-        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})], authorization_permissions='all')
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','statistic':'sum','metric':'amount'}] if selected else [],
+        authorization_permissions='all')
     state=loop.context.analysis_state
     reference=deepcopy(state.accepted_answers[-1])
     answer=read_answer(loop.session_id,reference)
@@ -462,6 +465,13 @@ def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(eng
         'target':{'tool':'describe_dataset','statistic':'sum','metric':'amount'},
         'path':['value'],'expected':180}
     evidence=measure_evidence(answer['body'],state,answer_ref=reference,oracles=[oracle])
+    if not selected:
+        assert any(c['value']==180 and c['target'].get('metric')=='amount'
+                   for c in answer['source_snapshot']['claims'])
+        assert evidence['status']=='failed' and evidence['formal_members']['claims']==[]
+        assert any(row['reason']=='required_member_missing_or_ambiguous' for row in evidence['failed'])
+        assert path.read_bytes()==original
+        return
     assert evidence['status']=='checked',evidence
     # The existing soft judge receives actual selected 180 and its source
     # identity, not only a product hash. It still cannot replace the oracle.

@@ -91,16 +91,26 @@ def measure_evidence(answer_text: str, state, *, answer_ref=None, oracles=(), cr
             answer=read_answer(state.session_id,reference)
             if answer['body']!=answer_text:raise ValueError('answer body differs')
             def read_formal_members():
+                view,_=build_view(answer,'turn')
+                members={(row['kind'],row['ref']) for row in view.get('products',())}
+                members.update(('claim',row['id']) for row in view.get('claims',()))
                 context=AgentContext(session_id=state.session_id,project_name=state.project_name,
                     analysis_state=state,
                     turn_requirement_ids=[row['id'] for row in answer['source_snapshot']['requirements']])
                 loop=SimpleNamespace(session_id=state.session_id,context=context)
                 with use_agent_context(context):
-                    for name in answer['source_snapshot']['data_identities']:
+                    identities={}
+                    for kind,key in (('claim','claims'),('artifact','artifacts'),('effect','effects')):
+                        for product in answer['source_snapshot'].get(key,()):
+                            if (kind,product['id']) not in members:continue
+                            for basis in product.get('basis_refs',()):identities.update(basis['data_identities'])
+                            identities.update(product.get('target',product).get('data_identities',{}))
+                    for name in identities:
                         context.workspace._restore_persisted_snapshot(name)
                     context.workspace._restore_persisted_namespace_metadata()
-                    products=_baseline_product_views(loop,reference,answer=answer)
-                    view,_=build_view(answer,'turn')
+                    products=_baseline_product_views(loop,reference,answer=answer,members=members)
+                    products={kind:{ref:row for ref,row in rows.items() if (kind,ref) in members}
+                              for kind,rows in products.items()}
                     return products,{key:deepcopy(value) for key,value in view.items() if key!='body'}
             # Saved-answer inspection owns an isolated read context, as in
             # public history; it cannot replace a live execution owner.

@@ -432,7 +432,7 @@
 
 **接续身份：** 文档合并检查点 `e1c435664ab003977f10a1811bc229dcf6718bc1`；代码／静态收尾检查点仍为 `4b17993e8bf0fc979e1ddbc61968b833f41cfcdd`，标签 `core-convergence-20261127-implementation-pending`。2026-11-27用户已恢复同包实施与后续本地验证。开工核实当前工作树／分支为 `D:/Project/Daily/data-agent`／`codex/core-convergence-20261122`，HEAD=e1c43566，tracked与index无差异，index SHA256=`1759cc157d7d19369c814bf43071b2f86620f79044387435ca543d1e7eb39ccc`；仅保留无关未跟踪SaaS架构草稿。上一会话已释放写权，无本地python／uv／node进程，现有最新运行原件为已中断封存R67；不复用旧冻结。进程命令行CIM查询不可用，此限制不视作远端调用已闭合的证明；本轮不发起远端调用。
 
-**当前结论：** 保留上一轮核心修复，本轮外围删除／共享迁移与测试整改已写；语法、模块导入反查、前端语法、依赖锁、diff及完整收集通过，仅是静态范围。具名本地检查点标待验，随后按19—21冻结并执行，不声明整包就绪。§7.2仍是原22项，不增加第23项／新阶段／平行台账。§3原96行及§3.6—3.9、§4保留需求追溯；已批准删除只替代具名产品子义务。
+**当前结论：** 保留上一轮核心修复，本轮外围删除／共享迁移与测试整改已写；语法、模块导入反查、前端语法、依赖锁、diff及完整收集通过，仅是静态范围。具名检查点4d6866c3仍待验；首轮受影响反证已结束封存，当前修复见18，保存新候选后继续19—21，不声明整包就绪。§7.2仍是原22项，不增加第23项／新阶段／平行台账。§3原96行及§3.6—3.9、§4保留需求追溯；已批准删除只替代具名产品子义务。
 
 ### 7.1 已核实事实与证据边界
 
@@ -642,7 +642,7 @@
 
 **当前状态：已写待验，静态收尾中。** 原78函数全部有实际目标：core保留10条跨职责链（422行），其余68迁入现有属主族；18组拆出具名`_publication`必要发布见证，规则函数实际删除终稿／审核／commit／冷读体和不可达route尾部。纯计算继续在原计算核，独有方法／披露／权限／来源／故障及公开AA断言按下表保留，退休会话导出／侧栏观察不转为PASS。没有通过行为验证前，下表只陈述源码迁移与待验等价依据，不签整包完成。
 
-必要诊断原件在`artifacts/peripheral-implementation-20261127-current-product-diagnostic/`（可还原WIP源码、索引及ZIP逐成员SHA）。初次6例失败，其中流式已见漏传独立权限；修正后的单例遇Windows长路径环境失败；短路径单例实际生成正确AA后，发现迁移测试把退休侧栏的可选目录误当成默认正文。已纠正该测试作者错误，保原12／60、独立选择、完整目录和一次审核断言；三次均保失败，不拼成通过。`artifacts/peripheral-implementation-20261127-static-closure/`保上一WIP完整9943节点收集（pytest／外层0、执行0、全部not_run）及此前继承参数被runner拒绝的原件；此后18组拆分与退休消费者收尾改变节点，当前收尾WIP已重新完整收集9943节点（21.06秒，pytest／外层0，finished=0，全部未执行），源码／索引前后同SHA，原件`closure-source.zip`／`closure-run-originals.zip`及manifest在同一静态收尾目录。完整行为验证未开始。
+必要诊断原件在`artifacts/peripheral-implementation-20261127-current-product-diagnostic/`（可还原WIP源码、索引及ZIP逐成员SHA）。初次6例失败，其中流式已见漏传独立权限；修正后的单例遇Windows长路径环境失败；短路径单例实际生成正确AA后，发现迁移测试把退休侧栏的可选目录误当成默认正文。已纠正该测试作者错误，保原12／60、独立选择、完整目录和一次审核断言；三次均保失败，不拼成通过。`artifacts/peripheral-implementation-20261127-static-closure/`保上一WIP完整9943节点收集（pytest／外层0、执行0、全部not_run）及此前继承参数被runner拒绝的原件；此后18组拆分与退休消费者收尾改变节点，当前收尾WIP已重新完整收集9943节点（21.06秒，pytest／外层0，finished=0，全部未执行），源码／索引前后同SHA，原件`closure-source.zip`／`closure-run-originals.zip`及manifest在同一静态收尾目录。首个完整受影响运行p04已在反证后结束封存：候选4d6866c3，7409收集／140完成（137局部通过、2失败、1原有live_smoke离线跳过），1个call开始未结束，7268未开始；无pytest终态，外层1。源码／索引无漂移；原件与逐成员SHA见`artifacts/peripheral-implementation-20261127-local-verification/affected-p04-manifest.json`及ZIP。完整受影响尚未完成，相关／full-offline／HTTP／浏览器未到达。
 
 **整体职责与成本口径（18组分层后、最后一轮无用导入／行尾收尾前的静态测量）：** 相同54路径（core＋目标测试族＋全部support）由24753行／1704180字节变为26333行／1816908字节；静态prepare／publish／commit调用点221／88／29→241／93／29。把迁入共享断言的12个原混合文件计入同一职责范围，共66路径：27153行／1839115字节→26333行／1816908字节，test函数576→538，prepare／publish／commit点231／99／29→241／93／29。目标族接入共享独有断言及规则／发布分层增加了静态准备点；这不是运行次数、吞吐或成本通过。分层减少方法组合的重复终稿：例如exact-Python原12×3终稿改为12规则＋11具名终稿；派生curve的18组合规则与6条必要发布分开；fresh_daily／filtered_count及daily-child Python／transform只在Registry保完整终稿。完整原输入／方法数值不裁；实际准备／派发／算法及wall／CPU／产物／冷读成本仍归19随行观察，不能以core缩小或静态净减宣称提速。
 
@@ -802,6 +802,7 @@
 
 #### 7.2.18 未归因失败、D30／D7原业务与全原件首偏离（P3-08、P5-13／14—28及受影响原行）
 
+- **本轮直接反证与修复待验：** p04质量测量例原180实际在快照、未进入正式正文，但measure_evidence把context产品当已发表oracle通过。真实属主answer_quality现仅按build_view实际公开成员交给原baseline资格检查；不恢复旧workbench，也不把未交付产品签checked。原测试的正常分支明确选择独立原sum成员，另保原未选择反例及独立180／伪181判据。p04另一失败为component作者未传本轮已有current_disclosure，导致合法已审建议被严格复用属主拒；已接原publication_read.review_context，不放宽生产复用守卫。两项均已写、待同候选执行，不把p04旧失败清成通过。
 - **目标与动作：** 从§7.3的R59原54失败、R40未在本批闭合的准确节点和R38未归因975／其他未闭合节点出发，沿原问→C14实际请求→实际派发参数→原结果→产品／审核→公开AA逐例找第一偏离，跨批按同根因累计。R40文件任务归属不代替根因；旧同节点未到目标与新已到失败分开。
 - **修改文件／消费者：** 根因所在原属主和该项全部当前消费者；优先核test_native_business_contracts.py的M04两问／版本／竞争假设9失败、test_publication_runtime_files.py六失败、test_publication_runtime_session_evidence_budget.py九失败、test_native_producer_admission.py的图族。必要新定位仅用scripts/testing/run_regression.py、regression_evidence.py及现有SDK捕获fixture／evidence分区，不另写run平台；原未捕获的38请求不能补造。
 - **D30／D7具体动作：** 核原VP F-RET7及39原输入、当前曲线实际D7和有界数量表达；复用tests/support/slice3_original_inputs.py的_n_retention_input，保[.55,.42,.31,.24,.18,.13,.10]、D7=.10、D30未知及独立B情景30日=.08，不把当前合成D7=.2296混作同源；原合法D30建议、D7=10%两支被unbound_text_quantity先拒，不能让未到review冒原语义失败。修改publication/answer_references.py、live_review.py、现有数量表达／原输入作者及相关F1／曲线／REC程序；恢复原业务确为0.10的输入和准确绑定，不把10%改成当前合成值、加词表豁免或放宽未绑定数量。
