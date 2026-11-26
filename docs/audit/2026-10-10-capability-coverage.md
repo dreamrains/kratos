@@ -122,3 +122,5 @@
 [具名原断言及当前JUnit](../../tmp/acu11-final/mode-contract-proof.json)、[实际旧责任引用](../../tmp/acu11-final/private-responsibility-review.json)。verified_topn_producer/_register_topn_contract/_positive_limit/_persist_planning_record无生产引用；原输入校验、同一子合同owner、只读协议及事务连接owner仍有实际职责，不因私有命名删除。
 
 [历史指定切片原文](../../tmp/acu11-final/capability-history-before-final.md)只作保留材料，旧“剩余待核”不再作为当前待办。105组正常链退役审核和全部原断言/内核实例保留；没有重新开启退役审核。
+
+2026-11-26实现评审澄清：本清单的77项及原180行为、方法／模式／参数／数值／权限和独有验收见证保持。publication及测试瘦身删除重复职责，不按文件／行数／节点数削减能力；纯内核组合、注册合同与权限边界、真实路由及完整链按各自独立判据验证。退休node先证明原业务断言到当前属主和必要接线的等价替代；名字存在、相似测试或另一候选通过不代覆盖。本次未重跑本清单资格，现行候选／失败／未到达及暂停只归唯一计划§7。
