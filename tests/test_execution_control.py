@@ -131,6 +131,7 @@ def test_original_preview_duplicate_guard_keeps_first_physical_budget_and_receip
     budget = state.budget
     state.ensure_can_call('preview_data', args, source_version='original_orders')
     state.record_tool_call('preview_data', args, source_version='original_orders')
+    state.record_tool_success()
     before = (state.tool_calls, list(state._call_order), set(state.successful_calls))
     with pytest.raises(BudgetExceeded, match='Low-value duplicate tool call for preview_data') as caught:
         state.ensure_can_call('preview_data', args, source_version='original_orders')

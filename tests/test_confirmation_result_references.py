@@ -204,7 +204,8 @@ def test_real_producer_choice_consumer_keeps_one_original_c14_and_effect(engine,
             detail.write_bytes(original_detail + b' ')
         payload = {'session_id': sid, 'confirmation_id': active['confirmation_id'],
                    'expected_version': active['version'], 'idempotency_key': 'producer_choice_once', 'user_response': 'rows'}
-        resumed = http.post('/api/chat/resume', json=payload)
+        from contextvars import Context
+        resumed = Context().run(http.post, '/api/chat/resume', json=payload)
         capture('resume_http', resume_status=resumed.status_code, resume_body=resumed.get_data(as_text=True))
         final = _events(resumed)
         state = manager.get(sid).context.analysis_state

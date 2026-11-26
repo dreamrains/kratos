@@ -116,6 +116,14 @@ def _validate_point_method_members(claim):
             raise ContractError('synthesis_contributions','逐日贡献数量未覆盖本源原有效观测。')
 
 
+def _validate_output_scope(output, *, code='product_output_scope'):
+    fields(output,{'granularity','fields','row_scope'},{'reference_date'})
+    if output.get('reference_date') is not None:text(output['reference_date'],limit=128)
+    if output['granularity'] not in {'aggregate','records','metadata'} or not isinstance(output['fields'],list):
+        reason='图表披露元信息无效。' if code=='chart_output_scope' else '实际产品披露元信息无效。'
+        raise ContractError(code,reason)
+
+
 def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_revision,
            mode, requirements, claims, artifacts, data_identities,
            uses_result_context=False, confirmation_refs=(), effects=None, hypotheses=(), current_use_views=(),
@@ -605,11 +613,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     text(column)
                     for method in methods if isinstance(methods,list) else [methods]:text(method)
             if 'output_scope' in claim['target']:
-                output=claim['target']['output_scope']
-                fields(output,{'granularity','fields','row_scope'},{'reference_date'})
-                if output.get('reference_date') is not None:text(output['reference_date'],limit=128)
-                if output['granularity'] not in {'aggregate','records','metadata'} or not isinstance(output['fields'],list):
-                    raise ContractError('product_output_scope','实际产品披露元信息无效。')
+                _validate_output_scope(claim['target']['output_scope'])
             if 'source_scale_declaration' in claim['target']:
                 declaration = claim['target']['source_scale_declaration']
                 proof = claim['target'].get('curve_scale_binding', {})
@@ -745,7 +749,9 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     for artifact in artifacts:
         fields(artifact,{"id","session_id","path","type","description","sha256"},{"target"})
         if "target" in artifact:
-            fields(artifact["target"], {"dataset","tool","parameters"}, {"data_identities","receipt_id","completion_gap","chart_binding"})
+            fields(artifact["target"], {"dataset","tool","parameters"}, {"data_identities","receipt_id","completion_gap","chart_binding","output_scope"})
+            if 'output_scope' in artifact['target']:
+                _validate_output_scope(artifact['target']['output_scope'])
             if artifact["target"].get("completion_gap"):
                 _validate_gap(artifact['target']['completion_gap'], '未知图表范围缺口。')
             if "chart_binding" in artifact["target"]:
@@ -753,11 +759,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 for key,value in proof.items():
                     if key not in {'presentation','output_scope'}:text(value)
                 if 'output_scope' in proof:
-                    output = proof['output_scope']
-                    fields(output,{'granularity','fields','row_scope'},{'reference_date'})
-                    if output.get('reference_date') is not None:text(output['reference_date'],limit=128)
-                    if output['granularity'] not in {'aggregate','records','metadata'} or not isinstance(output['fields'],list):
-                        raise ContractError('chart_output_scope','图表披露元信息无效。')
+                    _validate_output_scope(proof['output_scope'], code='chart_output_scope')
                 if 'presentation' in proof:
                     presentation=proof['presentation']
                     fields(presentation,{'title','scale_mode','scale_series'},

@@ -360,6 +360,7 @@ class TestConversationFlow:
         loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id='same_turn_load_analyze')
         loop.context.user_quality_requirements='already extracted'
         original=f'Analyze revenue decline by channel using {csv_path}. Include limitations.'
+        declare_review_original(loop,original=original)
         reply=loop.run_turn(original)
         assert 'Suggested next analyses' not in reply
         terminal=load_session(loop.session_id)['messages'][-1];accepted=read_answer(loop.session_id,terminal['answer_ref'])
@@ -510,19 +511,19 @@ class TestSuspensionFlow:
         from data_agent.llm.client import Response,ToolCall
         from tests.support.execution_authorization import FixedAuthorizationClient
         original='帮我分析数据'
-        fake=_FakeLLM([Response(tool_calls=[ToolCall('tc_ask','ask_user_question',{
-            'question':'确认分析方向？','options':[{'label':'趋势分析'},{'label':'归因分析'}],
-            'confirmation_type':'goal_selection','missing_value':'本次分析目标',
-            'affected_operations':['趋势或归因分析'],
-            'blocking_reason':'两种目标要求不同的分析结果，本次原问没有指定。'})])])
-        author=FixedAuthorizationClient(permitted=['ask_user_question'])
-        loop=AgentLoop(client=fake,auxiliary_llm_client=author,session_id='web_susp_test')
+        choices=[{'value':value,'label':label,'results':[{'source_ref':'$original_message',
+            'meaning':label,'scope':{'datasets':[]}}], 'explicit_limit_refs':['$original_message']}
+            for value,label in [('trend','趋势分析'),('attribution','归因分析')]]
+        author=_NativeProductModel(original,None,'ask_user_question',
+            {'question':'确认分析方向？','necessary_scope':{'choices':choices}},[],
+            authorization_permissions=('ask_user_question',))
+        loop=AgentLoop(client=author,auxiliary_llm_client=author,session_id='web_susp_test')
         result=loop.run_turn_structured(original)
         assert isinstance(result,SuspendedForConfirmation)
-        assert result.question=='确认分析方向？' and [o['label'] for o in result.options]==['趋势分析','归因分析']
+        assert '确认分析方向？' in result.question and [o['label'] for o in result.options]==['趋势分析','归因分析']
         from data_agent.agent.confirmation.runtime import load_suspension
         assert load_suspension(loop,result.confirmation_id or result.suspension_id) is not None
-        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        assert len(author.authorization_requests)==1 and not loop.context.analysis_state.accepted_answers
 
 
 # ============================================================
@@ -1407,23 +1408,3 @@ class TestAnalysisState:
 # ============================================================
 # Fake LLM Client
 # ============================================================
-
-class _FakeLLM:
-    """轻量级 Fake LLM 客户端。"""
-    def __init__(self, responses):
-        self._responses = list(responses)
-
-    def chat(self, messages, tools=None, system=None):
-        if not self._responses:
-            raise AssertionError('Finite original author exhausted; no raw-text terminal fallback')
-        from data_agent.llm.client import Response
-        original = self._responses.pop(0)
-        return Response(**{key: getattr(original, key) for key in (
-            'text', 'tool_calls', 'finish_reason', 'reasoning_content',
-            'completion_tokens', 'prompt_tokens', 'cached_tokens', 'reasoning_tokens')})
-
-    def stream_chat_structured(self, messages, tools=None, system=None):
-        """流式接口：模拟同步返回。"""
-        resp = self.chat(messages, tools, system)
-        from data_agent.llm.client import StreamComplete
-        yield StreamComplete(response=resp)
