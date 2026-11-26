@@ -241,7 +241,7 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.context import AgentContext,get_current_context,use_agent_context
     from data_agent.agent.execution_authorization import receipt_output_scope
-    from data_agent.agent.publication.facts import receipt_artifact_path
+    from data_agent.agent.publication.facts import receipt_artifact_path, read_receipt_payload, read_chart_metadata
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     current=context if context is not None else get_current_context()
@@ -250,8 +250,13 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
         with use_agent_context(isolated):
             for receipt in state.tool_receipts:
                 if receipt.get('tool_name') not in {'create_chart','export_data'} | RECORD_OPERATIONS.keys():continue
+                path=None
                 try:
-                    path=receipt_artifact_path(isolated,receipt)
+                    if receipt['tool_name']=='create_chart':
+                        original=read_receipt_payload(isolated,receipt)
+                        path=original.get('artifact_path')
+                        read_chart_metadata(session_id,original['chart_metadata_ref'],original['chart_metadata_sha256'])
+                    else:path=receipt_artifact_path(isolated,receipt)
                     if path not in paths or path in allowed:continue
                     scope,_,_=receipt_output_scope(isolated,receipt,with_grants=False)
                     if receipt['tool_name'] in RECORD_OPERATIONS:
@@ -283,6 +288,7 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
                     if any('sessions/'+session_id+'/'+artifact['path']==path and artifact['id'] not in excluded
                            for artifact in artifacts):allowed.add(path)
                 except (ValueError,OSError,KeyError,TypeError,OverflowError):
+                    if path is not None:allowed.discard(path)
                     continue
     try:
         state=deepcopy(current.analysis_state) if current is not None and current.session_id==session_id else load_analysis_state(session_id)

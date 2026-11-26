@@ -949,7 +949,6 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
         for path, raw in old_files.items():
             assert (root / path).read_bytes() == raw
         with use_agent_context(app.config['agent_manager'].get(sid).context):
-            capture['exports'] = []
             for prior in old_refs + [owner]:
                 assert read_answer(sid,prior['answer_ref'])['body']==prior['content']
         old_files[owner['answer_ref']['path']] = (root / owner['answer_ref']['path']).read_bytes()

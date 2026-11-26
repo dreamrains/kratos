@@ -303,13 +303,13 @@ def test_reviewed_declaration_keeps_grade_and_exact_bytes_after_cold_refresh_and
             with use_agent_context(restored.context):
                 assert read_answer(loop.session_id,reference)==answer
             assert restored.context.analysis_state.tool_receipts==receipts
-            for fmt in ('markdown','html'):
-                exported=http.get('/api/sessions/'+loop.session_id+'/export?format='+fmt)
-                assert exported.status_code==200,exported.get_json()
-                download=http.get('/api/files/'+exported.get_json()['artifact_path'])
-                assert download.status_code==200
-                body=download.get_data(as_text=True)
-                assert '源单位未独立核定' in body and '原值 0.1' in body
+            message,=[row for row in response.get_json()['messages'] if row.get('answer_ref')==reference]
+            evidence=http.get('/api/sessions/'+loop.session_id+'/replies/'+message['reply_id']+'/evidence')
+            assert evidence.status_code==200
+            body=evidence.get_json()['body']
+            assert body==answer['body'] and evidence.get_json()['answer_id']==answer['answer_id']
+            assert evidence.headers['X-Accepted-Answer-SHA256']==reference['sha256']
+            assert '源单位未独立核定' in body and '原值 0.1' in body
         assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original
     Context().run(cold_read)
 

@@ -217,9 +217,6 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         answer_bytes = (cfg.sessions_resolved / sid / saved['answer_ref']['path']).read_bytes()
         assert 'sha256:' + hashlib.sha256(answer_bytes).hexdigest() == saved['answer_ref']['sha256'] and json.loads(answer_bytes) == answer
         assert 'sha256:' + hashlib.sha256(answer['body'].encode('utf-8')).hexdigest() == answer['content_sha256'] == saved['answer_sha256']
-        markdown_bytes = answer['body'].encode('utf-8')
-        markdown_text = markdown_bytes.decode('utf-8')
-        assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
 
 
 

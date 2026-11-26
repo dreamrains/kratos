@@ -345,9 +345,6 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
                 assert any((record['path'] == 'per_class_importance' for record in shap_traces))
         else:
             assert not explainer_constructors and (not explanation_calls)
-        markdown_bytes = answer['body'].encode('utf-8')
-        markdown_text = markdown_bytes.decode('utf-8')
-        assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
 
 
 @pytest.mark.parametrize('case', ['classification_rf', 'regression_gbrt'])
@@ -616,6 +613,3 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
                 assert 'random_holdout' in visible_text(text) and '非时间验证' in visible_text(text)
                 visible_products.append(dict(id=claim['id'], trace=trace))
         assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
-        markdown_bytes = answer['body'].encode('utf-8')
-        markdown_text = markdown_bytes.decode('utf-8')
-        assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text

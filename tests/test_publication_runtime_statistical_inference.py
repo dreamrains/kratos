@@ -128,8 +128,6 @@ def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(
 def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refresh_export(engine, case):
     import hashlib
     from copy import deepcopy
-    from html.parser import HTMLParser
-    from html import unescape
     from tests.support.rendered_text import has_record, visible_text
     from data_agent.agent.context import use_agent_context
     import pandas as pd
@@ -158,7 +156,10 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
         ends = [d for e, d in events if e == 'turn_end']
         assert len(ends) == 1 and ends[0]['status'] == 'completed', events
         refreshed = http.get('/api/sessions/' + sid).get_json()
-        html_export = http.get('/api/sessions/' + sid + '/export?format=html').get_json()
+        exact_reply=next(m for m in reversed(refreshed['messages']) if m.get('answer_ref'))
+        evidence_response=http.get('/api/sessions/'+sid+'/replies/'+exact_reply['reply_id']+'/evidence')
+        assert evidence_response.status_code==200
+        exact_evidence=evidence_response.get_json()
     saved = load_session(sid)['messages'][-1]
     answer = read_answer(sid, saved['answer_ref'])
     loop = manager.get(sid)
@@ -200,45 +201,17 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     assert '不能证明正态' in answer['body']
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
-    markdown_bytes = answer['body'].encode('utf-8')
-    markdown_text = markdown_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
+    assert exact_evidence['body']==answer['body'] and exact_evidence['answer_id']==answer['answer_id']
+    assert evidence_response.headers['X-Accepted-Answer-SHA256']==saved['answer_ref']['sha256']
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'distribution_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
     assert dispatch['execution_authorization_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
-    assert html_export['status'] == 'exported' and html_export['format'] == 'html'
-    html_file = cfg.sessions_resolved.parent / html_export['artifact_path']
-    assert html_file.is_file()
-    html_bytes = html_file.read_bytes()
-    html_body = html_bytes.decode('utf-8')
-
-    class ExportBodyText(HTMLParser):
-
-        def __init__(self):
-            super().__init__()
-            self.in_body = False
-            self.parts = []
-
-        def handle_starttag(self, tag, attrs):
-            if tag == 'body':
-                self.in_body = True
-
-        def handle_endtag(self, tag):
-            if tag == 'body':
-                self.in_body = False
-
-        def handle_data(self, data):
-            if self.in_body:
-                self.parts.append(data)
-    public_html = ExportBodyText()
-    public_html.feed(html_body)
-    assert ''.join(unescape(visible_text(answer['body'])).split()) in ''.join(''.join(public_html.parts).split())
-    assert answer['answer_id'] in html_body
     assert 'quantile_interpolation' not in answer['body'] and '"normality_test"' not in answer['body']
     assert '总体标准差' in answer['body'] and '75%分位数' in answer['body'] and ('非有限值排除数' in answer['body'])
-    assert '<table>' in html_body and 'Shapiro–Wilk' in html_body
+    from tests.support.rendered_text import table_rows
+    assert table_rows(exact_evidence['body']) and 'Shapiro–Wilk' in visible_text(exact_evidence['body'])
     assert ('未拒绝正态性' if case == 'regular' else '未知') in answer['body']
     if case == 'regular':
         assert '0.9718770585603881' in answer['body']

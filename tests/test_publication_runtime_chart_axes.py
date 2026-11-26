@@ -1001,7 +1001,10 @@ def test_s3_html_literal_normal_agentloop(detached_engine, case, monkeypatch):
         response = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
         events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
         refresh = h.get('/api/sessions/' + sid).get_json()
-        api_html = h.get('/api/sessions/' + sid + '/export?format=html').get_json()
+        stored_reply=next(m for m in reversed(refresh['messages']) if m.get('answer_ref'))
+        evidence_response=h.get('/api/sessions/'+sid+'/replies/'+stored_reply['reply_id']+'/evidence')
+        assert evidence_response.status_code==200
+        evidence=evidence_response.get_json()
     root = cfg.sessions_resolved / sid
     saved = load_session(sid)
     msg = saved['messages'][-1]
@@ -1009,23 +1012,21 @@ def test_s3_html_literal_normal_agentloop(detached_engine, case, monkeypatch):
     state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
     receipt = next((z for z in state['tool_receipts'] if z['tool_name'] == tool))
     ends = [v for k, v in events if k == 'turn_end']
-    api_path = cfg.sessions_resolved.parent / api_html['artifact_path']
-    assert 'D onerror=ops' in api_path.read_text(encoding='utf-8')
-    with (E / ('normal_' + case + '_api.html')).open('xb') as out:
-        out.write(api_path.read_bytes())
+    assert evidence['body']==answer['body'] and evidence['answer_id']==answer['answer_id']
+    assert 'D onerror=ops' in evidence['body']
     with (E / ('normal_' + case + '.html')).open('xb') as out:
         out.write(answer['body'].encode('utf-8'))
     with (E / ('normal_' + case + '.md')).open('xb') as out:
         out.write(answer['body'].encode('utf-8'))
     with (E / ('normal_' + case + '.json')).open('x', encoding='utf-8') as out:
-        json.dump({'case': case, 'input': args, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'state': state, 'receipt': receipt, 'session_dir': str(root), 'api_html': api_html, 'api_html_path': str(api_path), 'provider_calls': 0}, out, ensure_ascii=False, indent=2, default=str)
+        json.dump({'case': case, 'input': args, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'state': state, 'receipt': receipt, 'session_dir': str(root), 'accepted_evidence': evidence, 'provider_calls': 0}, out, ensure_ascii=False, indent=2, default=str)
     assert len(ends) == 1 and ends[0]['status'] == 'completed'
     assert answer['body'] == msg['content'] == ends[0]['reply_content']
     assert answer['requirement_outcomes'][0]['status'] == 'answered'
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     values = {c['basis_refs'][0]['result_path'][0]: c['value'] for c in claims}
     if case == 'fourth_group':
-        assert 'D onerror=ops' in answer['body'], 'HTML export removed literal group text while MD and canonical claims retain it'
+        assert 'D onerror=ops' in answer['body'], 'The accepted reply must preserve the literal group text'
     if case == 'fourth_group':
         assert values['records'][0] == {'group': 'D onerror=ops', 'amount': 999} and len(values['records']) == 4
     else:

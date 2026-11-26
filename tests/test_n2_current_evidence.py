@@ -997,7 +997,6 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     assert {n: (session / n).read_bytes() for n in originals} == originals
     from tests.test_shared_contract_normal_chains import _cold_refresh_answer
     cold = _cold_refresh_answer(cfg, loop.session_id, message, old)
-    assert cold['export']['status'] == 'exported'
 
 from data_agent.agent.publication.products import current_request_products
 from data_agent.agent.context import get_current_context as _product_context

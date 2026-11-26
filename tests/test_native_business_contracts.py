@@ -1442,30 +1442,32 @@ def test_actual_data_operation_uses_current_selection_without_registering_its_go
 
 
 def test_plain_full_profile_delivers_complete_real_products_with_current_selection(core_engine):
-    from tests.test_native_business_contracts import run,seed
-    from data_agent.agent.publication.accepted_answers import read_answer
-    loop,_=core_engine;seed(loop)
-    from tests.support.publication_runtime import _NativeProductModel,declare_review_original
-    original='完整交付orders当前描述性概况与实际限制。'
-    author=_NativeProductModel('',None,None,None,[],terminal_content=[],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders'}],expected_root_kind='result',expected_result_available=True, authorization_permissions='all')
-    author.actions=[('describe_dataset',{'name':'orders'})]
-    loop.client=loop.auxiliary_llm_client=author
-    declare_review_original(loop,original=original)
     from tests.support.sdk_metrics import measured_native_calls
-    with measured_native_calls('complete_profile'):
-        loop.run_turn_structured(original)
-    state=loop.context.analysis_state
-    actual,=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
-    assert actual['execution_deliveries']==[] and actual['arguments']=={'name':'orders'}
-    assert not hasattr(state,'analysis_plan') and all(r['tool_name']!='start_analysis' for r in state.tool_receipts)
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
-    kept={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
-    values={c['target'].get('statistic'):c['value'] for c in answer['source_snapshot']['claims']
-            if c['id'] in kept and c['target'].get('metric')=='amount'}
-    assert values['sum']==180 and values['mean']==15 and values['min']==10 and values['max']==20
-    assert any(c['id'] in kept and c['target'].get('statistic')=='rows' and c['value']==12 for c in answer['source_snapshot']['claims'])
-    assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
-    assert len(author.authorization_requests)==len(author.audit_requests)==1
+    with measured_native_calls('original_complete_profile'):
+        from tests.test_native_business_contracts import run, seed
+        from data_agent.agent.publication.accepted_answers import read_answer
+        loop, _ = core_engine
+        seed(loop)
+        from tests.support.publication_runtime import _NativeProductModel, declare_review_original
+        original = '完整交付orders当前描述性概况与实际限制。'
+        author = _NativeProductModel('', None, None, None, [], terminal_content=[], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders'}], expected_root_kind='result', expected_result_available=True, authorization_permissions='all')
+        author.actions = [('describe_dataset', {'name': 'orders'})]
+        loop.client = loop.auxiliary_llm_client = author
+        declare_review_original(loop, original=original)
+        from tests.support.sdk_metrics import measured_native_calls
+        with measured_native_calls('complete_profile'):
+            loop.run_turn_structured(original)
+        state = loop.context.analysis_state
+        actual, = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
+        assert actual['execution_deliveries'] == [] and actual['arguments'] == {'name': 'orders'}
+        assert not hasattr(state, 'analysis_plan') and all((r['tool_name'] != 'start_analysis' for r in state.tool_receipts))
+        answer = read_answer(loop.session_id, state.accepted_answers[-1])
+        kept = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+        values = {c['target'].get('statistic'): c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in kept and c['target'].get('metric') == 'amount'}
+        assert values['sum'] == 180 and values['mean'] == 15 and (values['min'] == 10) and (values['max'] == 20)
+        assert any((c['id'] in kept and c['target'].get('statistic') == 'rows' and (c['value'] == 12) for c in answer['source_snapshot']['claims']))
+        assert all((o['status'] == 'answered' for o in answer['requirement_outcomes']))
+        assert len(author.authorization_requests) == len(author.audit_requests) == 1
 
 
 

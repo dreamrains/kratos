@@ -136,9 +136,6 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
         assert '未知' in answer['body']
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
-    markdown_bytes = answer['body'].encode('utf-8')
-    markdown_text = markdown_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'funnel_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
     assert dispatch['execution_authorization_ref']
@@ -255,9 +252,6 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     assert '首次观测' in answer['body'] and '末月可能不完整' in answer['body']
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
-    markdown_bytes = answer['body'].encode('utf-8')
-    markdown_text = markdown_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'cohort_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
     assert dispatch['execution_authorization_ref']
@@ -397,9 +391,6 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     assert 'NaN' not in answer['body'] and 'Infinity' not in answer['body']
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
-    markdown_bytes = answer['body'].encode('utf-8')
-    markdown_text = markdown_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'segmentation_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
     assert dispatch['execution_authorization_ref']
@@ -685,9 +676,6 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
     from data_agent.agent.context import use_agent_context
-    markdown_bytes = answer['body'].encode('utf-8')
-    markdown_text = markdown_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'top_n'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
     assert dispatch['execution_authorization_ref']

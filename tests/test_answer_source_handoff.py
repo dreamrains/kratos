@@ -877,7 +877,11 @@ def test_exact_accepted_answer_evidence_preserves_whitespace_and_source_binding(
     from data_agent.agent.publication.contracts import encode
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
-    loop,cfg=engine;request(loop,'请解释一般分析方法',kind='knowledge');snap=component_snapshot(loop);rid=snap.as_dict()['requirements'][0]['id'];body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[rid],'parts':[{'kind':'text','purpose':'knowledge','text':original,'claim_refs':[]}]}]})).get('sections', []));assert error is None and body==original;assert persist_component_answer(loop,{'role':'assistant'},body) is None;message=load_session(loop.session_id)['messages'][-1]
+    loop,cfg=engine
+    from tests.support.publication_runtime import _NativeProductModel
+    loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],
+        review_original='请解释一般分析方法',terminal_content=[{'purpose':'knowledge','text':original}])
+    request(loop,'请解释一般分析方法',kind='knowledge');snap=component_snapshot(loop);rid=snap.as_dict()['requirements'][0]['id'];body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[rid],'parts':[{'kind':'text','purpose':'knowledge','text':original,'claim_refs':[]}]}]})).get('sections', []));assert error is None and body==original;assert persist_component_answer(loop,{'role':'assistant'},body) is None;message=load_session(loop.session_id)['messages'][-1]
     from data_agent.session.public_messages import read_accepted_reply
     assert read_accepted_reply(message,loop.session_id)['body']==original
     reference=message['answer_ref']

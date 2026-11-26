@@ -96,9 +96,6 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
     assert '不识别因果' in answer['body'] and 'abs(总变化)' in answer['body']
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
-    markdown_bytes = answer['body'].encode('utf-8')
-    markdown_text = markdown_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'contribute_decomposition'))
     assert receipt['execution_binding_ref'] and receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     from datetime import date
@@ -270,9 +267,6 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
     assert 'NaN' not in answer['body'] and 'Infinity' not in answer['body']
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
-    markdown_bytes = answer['body'].encode('utf-8')
-    markdown_text = markdown_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'attribution_analysis'))
     assert receipt['execution_binding_ref'] and receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     import numpy as np
@@ -616,6 +610,3 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
             for ordinal, value in enumerate(row['confidence_interval_95'], 1):
                 assert has_record(interval, {'序号': ordinal, '原值': value})
         assert all((limit in visible_text(text) for limit in result['limitations']))
-    markdown_bytes = answer['body'].encode('utf-8')
-    markdown_text = markdown_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text

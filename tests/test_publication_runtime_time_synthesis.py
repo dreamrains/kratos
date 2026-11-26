@@ -150,9 +150,6 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine, tmp_path, 
     assert auxiliary.audit_requests and (not model.audit_requests)
     reviewed, = [request for request in sdk if request['purpose'] == 'publication_review']
     assert auxiliary.audit_requests == [json.loads(reviewed['messages'][-1]['content'])]
-    exported_bytes = answer['body'].encode('utf-8')
-    exported_text = exported_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in exported_text.replace('\r\n', '\n') and answer['answer_id'] in exported_text
     assert answer['requirement_outcomes'][0]['status'] == ('partial' if case == 'nonfinite' else 'answered'), answer['requirement_outcomes']
     if case == 'save_only':
         effects = [e for e in answer['source_snapshot']['effects'] if e['action'] == 'synthesize_time_series']

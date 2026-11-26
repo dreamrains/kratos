@@ -143,7 +143,9 @@ def test_reply_identity_uses_persisted_text_and_rejects_cross_session(context):
                   {"role": "assistant", "content": "Final"}], context.session_id)
     reply = assistant_replies(load_session(context.session_id)["messages"])[0]
     assert reply["reply_id"]
-    assert reply["content"]=="IntermediateFinal"
+    assert reply["content"]=="Intermediate\n\nFinal"
+    assert not any(row['reply_id']==reply['reply_id'] for row in
+                   assistant_replies((load_session('other') or {}).get('messages',[]),'other'))
     assert assistant_replies(load_session("other")["messages"] if load_session("other") else [],"other")==[]
 
 

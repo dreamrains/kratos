@@ -182,9 +182,6 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
     answer_bytes = (cfg.sessions_resolved / sid / saved['answer_ref']['path']).read_bytes()
     assert 'sha256:' + hashlib.sha256(answer_bytes).hexdigest() == saved['answer_ref']['sha256'] and json.loads(answer_bytes) == answer
     assert 'sha256:' + hashlib.sha256(answer['body'].encode('utf-8')).hexdigest() == answer['content_sha256'] == saved['answer_sha256']
-    markdown_bytes = answer['body'].encode('utf-8')
-    markdown_text = markdown_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
 
 
 def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engine):
@@ -351,6 +348,3 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     answer_bytes = (cfg.sessions_resolved / sid / saved['answer_ref']['path']).read_bytes()
     assert 'sha256:' + hashlib.sha256(answer_bytes).hexdigest() == saved['answer_ref']['sha256'] and json.loads(answer_bytes) == answer
     assert 'sha256:' + hashlib.sha256(answer['body'].encode('utf-8')).hexdigest() == answer['content_sha256'] == saved['answer_sha256']
-    markdown_bytes = answer['body'].encode('utf-8')
-    markdown_text = markdown_bytes.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text

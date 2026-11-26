@@ -164,7 +164,6 @@ def test_original_compact_normal_stdout_tail_and_colliding_summary_precise_origi
     from data_agent.agent.compact import micro_compact
     content='加载附件将其命名为sales；交付真实weighted_delta，保留原stdout及完整来源；同ID旧输出不得被覆盖。'
     code="df=get_dataset('sales');delta=float(df['ordinary'].iloc[0]-df['weighted'].iloc[0])/100000;result={'weighted_delta':delta};print('overview completed\\n'+'x'*21000+'\\nweighted_delta='+str(delta))"
-    def evidence(label):return {'record_json':{'claim':label,'dataset':'sales','method':'run_python','tool_calls':['run_python'],'result_summary':'Actual current calculation;scope and limitations unchanged','limitations':['原文件内描述量；原stdout不是测量事实'],'confidence':'medium'}}
     actions=[]
     if case=='two_outputs':
         first="df=get_dataset('sales');v=2*float(df['ordinary'].iloc[0]-df['weighted'].iloc[0])/100000;result={'first_delta':v};print('first original\\n'+'y'*5000+'\\nfirst_delta='+str(v))"

@@ -337,9 +337,6 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine, mo
             assert spans and all((answer['body'][t['start']:t['end']] == span_text(answer, t) and chart.name in span_text(answer, t) for t in spans))
             assert len(auxiliary.audit_requests) == 1 and (not model.audit_requests)
             assert meta['static_image']['status'] == 'failed' and meta['static_image']['attempts'] == 1 and (meta['static_image']['exception_type'] == 'RuntimeError')
-            markdown_raw = answer['body'].encode('utf-8')
-            markdown_text = markdown_raw.decode('utf-8')
-            assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
         elif case == 'result_mismatch':
             assert not chart_calls and result_reads
             failures = [row for row in result_reads if row.get('dataset') == 'not_loaded' and row.get('error_type') == 'ValueError']

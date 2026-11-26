@@ -105,8 +105,8 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
     assert len(receipts) == 1 and len(after.audit_requests) + len(reviewer.audit_requests) == 1
     assert len(reviewer.authorization_requests) == 1
 
-    # An old completed binding is still data: refresh, cold read and both
-    # downloads retain the exact accepted answer, without invoking a model.
+    # An old completed binding is still data: refresh, cold read and exact evidence
+    # retain the exact accepted answer, without invoking a model.
     root = next(r for r in restored.context.analysis_state.answer_requirements if r.get('request_root'))
     root['execution_authorization']['schema']='request_execution_authorization.v4'
     restored.context.analysis_state.save()
@@ -123,14 +123,12 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
                 assert read_answer(sid, ref) == answer
             assert any(m.get('answer_ref') == ref and m['content'] == answer['body']
                        for m in response.get_json()['messages'])
-            for fmt in ('markdown', 'html'):
-                export = http.get('/api/sessions/' + sid + '/export?format=' + fmt)
-                assert export.status_code == 200, export.get_json()
-                data = export.get_json()
-                downloaded = http.get('/api/files/' + data['artifact_path'])
-                assert downloaded.status_code == 200
-                assert downloaded.get_data() == (cfg.sessions_resolved.parent / data['artifact_path']).read_bytes()
-                assert '180' not in downloaded.get_data(as_text=True)
+            message,=[m for m in response.get_json()['messages'] if m.get('answer_ref')==ref]
+            evidence=http.get('/api/sessions/'+sid+'/replies/'+message['reply_id']+'/evidence')
+            assert evidence.status_code==200
+            assert evidence.get_json()['body']==answer['body'] and evidence.get_json()['answer_id']==answer['answer_id']
+            assert evidence.headers['X-Accepted-Answer-SHA256']==ref['sha256']
+            assert '180' not in evidence.get_json()['body']
         assert hashlib.sha256(raw_path.read_bytes()).hexdigest() == raw_hash
     Context().run(historical)
 

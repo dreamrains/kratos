@@ -563,9 +563,6 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
     answer_raw = (cfg.sessions_resolved / loop.session_id / owner['answer_ref']['path']).read_bytes()
     assert 'sha256:' + hashlib.sha256(answer_raw).hexdigest() == owner['answer_ref']['sha256'] and json.loads(answer_raw) == answer
     assert answer['content_sha256'] == owner['answer_sha256'] == 'sha256:' + hashlib.sha256(answer['body'].encode()).hexdigest()
-    markdown_raw = answer['body'].encode('utf-8')
-    markdown_text = markdown_raw.decode('utf-8')
-    assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
     from pathlib import Path
     import os
     evidence = Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])

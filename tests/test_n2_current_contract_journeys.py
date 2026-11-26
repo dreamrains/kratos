@@ -241,7 +241,6 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
     if delivery == 'direct':
         assert 'preview_data' in main.calls and '前行预览' not in answer['body']
     result=_cold_refresh_answer(cfg,sid,saved,answer)
-    assert result['export']['status']=='exported'
 
 
 @pytest.mark.parametrize('limited', [False, True])

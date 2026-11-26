@@ -175,7 +175,6 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         assert len(reviewer.authorization_requests) == 1
         assert len(reviewer.audit_requests) == 2
     result = _cold_refresh_answer(cfg, sid, saved, answer)
-    assert result['export']['status'] == 'exported'
     first_refreshed = [m for m in result['refresh']['messages'] if m.get('answer_ref') == first_ref]
     assert len(first_refreshed) == 1 and first_refreshed[0]['content'] == first_answer['body']
     assert first_path.read_bytes() == first_bytes

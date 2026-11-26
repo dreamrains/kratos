@@ -232,7 +232,7 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
         assert outcome['status'] == 'answered'
     cold = _cold_refresh_answer(cfg, sid, saved, answer)
     (tmp_path / 'original-chart-result.json').write_text(json.dumps({'answer': answer, 'meta': meta, 'url': link,
-        'html_sha256': artifact['sha256'], 'export': cold['export']}, ensure_ascii=False), encoding='utf-8')
+        'html_sha256': artifact['sha256'], 'evidence': cold['evidence']}, ensure_ascii=False), encoding='utf-8')
 
 
 def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False,
@@ -499,7 +499,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         'main_views': main.views, 'submissions': main.submissions, 'review_requests': reviewer.wire,
         'prior_original_turns':prior_turns,
         'review_measurements':reviewer.measurements,
-        'answer': answer, 'export': cold['export'], 'elapsed_seconds': elapsed,
+        'answer': answer, 'evidence': cold['evidence'], 'elapsed_seconds': elapsed,
         'provider_calls': 0, 'provider_usage': None, 'natural_semantics': 'unassessed',
         'first_useful_seconds':first_useful,'formal_http_seconds':formal,
         'timing_scope':'HTTP observed actual reply_content with independent required markers; fixed authors, no Provider timing',

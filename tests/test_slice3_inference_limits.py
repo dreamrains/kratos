@@ -424,147 +424,169 @@ def test_original_c04_large_row_count_does_not_override_actual_analysis_unit(eng
     else:assert result['error_type']=='incompatible_paired_method' and 'test' not in result
 
 
-@pytest.mark.parametrize('case',['small_single','year_window'])
-def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_path,case,monkeypatch):
-    from tests.test_trusted_publication_runtime import _NativeProductModel
-    if case=='small_single':
-        frame=pd.DataFrame({'amount':[10]*12});specs=[{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}}];content='加载附件将其命名为sales；只计算当前单一完整原文件的amount合计与记录数，不推断市场，不因12行否定精确加总。';tool='describe_dataset';args={'name':'sales'}
-    else:
-        frame=pd.DataFrame({'day':range(1,366),'retention':[round(.5*i**(-.4),4) for i in range(1,366)]});specs=[{'kind':'series','scope':{'datasets':['sales'],'metrics':['retention'],'parameters':{'zero_values':'keep'}}}];content='加载附件将其命名为sales；交付365天全部结构化留存观察，不因含天字判定短期，零值明确保留；不预测未来。';tool='curve_fitting';args={'name':'sales','x_col':'day','y_col':'retention','zero_values':'keep'}
-    model=_NativeProductModel(content,'sales',tool,args,specs, authorization_permissions='all')
-    if case=='small_single':
-        loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_c_'+case)
-    else:
-        from copy import deepcopy
-        import hashlib,io
-        from data_agent.agent.context import get_current_context,use_agent_context
-        from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
-        from data_agent.agent.publication.products import read_products
-        from data_agent.session.history import load_session,list_artifacts
-        from data_agent.agent.publication.accepted_answers import read_answer
-        from tests.support.publication_runtime import published_refs
-        class YearSeriesReview(_NativeProductModel):
-            def observe_host_review(self,request):
-                super().observe_host_review(request)
-                part,=[p for p in request['parts'] if p.get('request_root')]
-                # The existing once-review selects the complete current series,
-                # not every optional curve product or each scalar alias.
-                assert part['text']==content and part.get('request_root')
-                expected_points=[dict(x=float(day),y=round(.5*day**(-.4),4),
-                    n_observed=1,n_excluded_zeros=0,n_excluded_invalid=0,
-                    n_excluded_immature=0,weight_sum=None) for day in range(1,366)]
-                selected=[claim for claim in request['claims']
-                    if claim['id'] in part['support_refs']
-                    and claim['target'].get('tool')=='curve_fitting'
-                    and claim['target'].get('dataset')=='sales'
-                    and claim['target'].get('business_product',{}).get('kind')=='series']
-                assert len(selected)==1
-                current=selected[0];target=current['target'];product=target['business_product']
-                assert current['scope']['dataset']=='sales' and target['parameters']==registry.get(target['tool']).effective_arguments(args)
-                assert product['metrics']==['retention'] and product['parameters']=={'zero_values':'keep'}
-                assert current['value']==expected_points and current['unit'] is None and not target.get('completion_gap')
-                assert any('成熟度未知' in note for note in current['limitations'])
-                assert any('不能解释为总体人数加权留存' in note for note in current['limitations'])
-                selected_refs=[current['id']]
-                oracle={'selected_series_id':current['id'],'scope':current['scope'],'parameters':target['parameters']}
-                (tmp_path/'curve365-review-selection.json').write_text(json.dumps(dict(
-                    review_request=request,selected_series_id=current['id'],original_oracle=oracle,
-                    original_source=content,expected_points=expected_points),ensure_ascii=False,indent=2),encoding='utf-8')
+@pytest.mark.parametrize('case', ['small_single', 'year_window'])
+def test_original_c_normal_exact_source_or_year_observation_scope(engine, tmp_path, case, monkeypatch):
+    from tests.support.sdk_metrics import measured_native_calls
+    with measured_native_calls('original_small_or_annual_' + case):
+        from tests.test_trusted_publication_runtime import _NativeProductModel
+        if case == 'small_single':
+            frame = pd.DataFrame({'amount': [10] * 12})
+            specs = [{'kind': 'measurement', 'scope': {'datasets': ['sales'], 'metrics': ['amount'], 'quantity': 'sum'}}, {'kind': 'measurement', 'scope': {'datasets': ['sales'], 'quantity': 'rows'}}]
+            content = '加载附件将其命名为sales；只计算当前单一完整原文件的amount合计与记录数，不推断市场，不因12行否定精确加总。'
+            tool = 'describe_dataset'
+            args = {'name': 'sales'}
+        else:
+            frame = pd.DataFrame({'day': range(1, 366), 'retention': [round(0.5 * i ** (-0.4), 4) for i in range(1, 366)]})
+            specs = [{'kind': 'series', 'scope': {'datasets': ['sales'], 'metrics': ['retention'], 'parameters': {'zero_values': 'keep'}}}]
+            content = '加载附件将其命名为sales；交付365天全部结构化留存观察，不因含天字判定短期，零值明确保留；不预测未来。'
+            tool = 'curve_fitting'
+            args = {'name': 'sales', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'}
+        model = _NativeProductModel(content, 'sales', tool, args, specs, authorization_permissions='all')
+        if case == 'small_single':
+            loop, answer = _joint_http_answer(engine, tmp_path, model, ['sales'], [frame], 'original_c_' + case)
+        else:
+            from copy import deepcopy
+            import hashlib, io
+            from data_agent.agent.context import get_current_context, use_agent_context
+            from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
+            from data_agent.agent.publication.products import read_products
+            from data_agent.session.history import load_session, list_artifacts
+            from data_agent.agent.publication.accepted_answers import read_answer
+            from tests.support.publication_runtime import published_refs
 
-        from data_agent.agent.publication import answer_references as reference_owner
-        compact_tables=reference_owner.compact_reference_tables
-        def observe_view(context):
-            compact_tables(context)
-            (tmp_path/'curve365-main-view.json').write_text(json.dumps(context,ensure_ascii=False),encoding='utf-8')
-            (tmp_path/'curve365-main-view-sizes.json').write_text(json.dumps(
-                {key:len(json.dumps(value,ensure_ascii=False)) for key,value in context.items()},indent=2),encoding='utf-8')
-        monkeypatch.setattr(reference_owner,'compact_reference_tables',observe_view)
-        model.product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':'sales','product_kind':'series'}]
-        auxiliary=YearSeriesReview(content,'sales',tool,deepcopy(args),deepcopy(specs), authorization_permissions='all')
-        precalls=[];original_execute=registry.execute
-        def observe_execute(name,params):
-            if name=='curve_fitting':
-                context=get_current_context()
-                precalls.append(dict(arguments=deepcopy(params),dispatch=observed_dispatch_original(context,name,params)))
-                (tmp_path/'curve365-before-producer.json').write_text(json.dumps(precalls,ensure_ascii=False,indent=2),encoding='utf-8')
-            return original_execute(name,params)
-        monkeypatch.setattr(registry,'execute',observe_execute)
-        loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_c_'+case,auxiliary_client=auxiliary)
-    assert answer['requirement_outcomes'][0]['status']=='answered'
-    if case=='small_single':
-        req=answer['source_snapshot']['requirements'][0];owned=[c for c in answer['source_snapshot']['claims'] if c['id'] in req['claim_ids']+req.get('product_claim_ids',[])];assert any(c['value']==120 for c in owned) and any(c['value']==12 for c in owned)
-    else:
-        series=next(c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['points'])
-        assert len(series['value'])==365 and [v['x'] for v in series['value']]==list(range(1,366))
-        assert series['value'][-1]['y']==round(.5*365**(-.4),4) and '实际观测 x 范围：1 至 365' in answer['body']
+            class YearSeriesReview(_NativeProductModel):
 
-        _,cfg=engine;sid=loop.session_id;root=cfg.sessions_resolved/sid
-        transport=json.loads((tmp_path/(sid+'-http-transport.json')).read_text(encoding='utf-8'))
-        lifecycle=json.loads((tmp_path/'joint-normal-final.json').read_text(encoding='utf-8'))
-        saved=load_session(sid);message=next(m for m in reversed(saved['messages']) if m.get('answer_ref'))
-        events=transport['events'];ends=[value for kind,value in events if kind=='turn_end']
-        assert transport['status_code']==200 and len(ends)==1 and ends[0]['status']=='completed'
-        assert not any(kind in {'error','confirmation_required'} for kind,value in events)
-        assert ''.join(value['text'] for kind,value in events if kind=='text_delta')==answer['body']==message['content']==ends[0]['reply_content']
-        assert read_answer(sid,message['answer_ref'])==answer==lifecycle['answer']
-        assert answer['audit_status']=='reviewed' and all(row['status']=='answered' for row in answer['requirement_outcomes'])
-        assert model is not auxiliary and loop.client is model and loop.auxiliary_llm_client is auxiliary
-        assert len(auxiliary.audit_requests)==1 and not model.audit_requests
-        assert [name for name in model.calls if name not in {'tool_search','load_data'}]==['curve_fitting']
-        ticket=transport['tickets']['sales'];source_raw=frame.to_csv(index=False).encode('utf-8')
-        assert 'sha256:'+hashlib.sha256(source_raw).hexdigest()==ticket['sha256']==transport['input_sha256']['sales']
-        source=pd.read_csv(io.BytesIO(source_raw))
-        assert source['day'].tolist()==list(range(1,366)) and source['retention'].tolist()==[round(.5*day**(-.4),4) for day in range(1,366)]
-        receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting']
-        with use_agent_context(loop.context):
-            _,loaded,result,binding=load_receipt_result(session_id=sid,receipt_id=receipt['id'])
-            dispatch=load_execution_binding(loop.context,receipt)
-            available,_=read_products(loop.context.analysis_state,receipt)
-            artifacts=list_artifacts(sid)
-        assert loaded==receipt and receipt['arguments']==args and len(precalls)==1 and precalls[0]['arguments']==args
-        original=precalls[0]['dispatch']
-        assert dispatch==original['binding']
-        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(args)
-        assert receipt['execution_binding_ref']['sha256']==original['sha256']
-        assert Path(original['path']).read_bytes()==bytes.fromhex(original['raw_hex'])
-        dispatch_originals=[original]
-        detail=root/receipt['detail_ref']['path'];detail_bytes=detail.read_bytes()
-        assert 'sha256:'+hashlib.sha256(detail_bytes).hexdigest()==receipt['detail_ref']['sha256'] and json.loads(detail_bytes)==result
-        assert binding['data_identities']==receipt['data_identities']
-        assert any(origin.get('session_id')==sid and origin.get('file_sha256')==ticket['sha256'] for origin in receipt['data_identities']['sales'].get('source_origins',[]))
-        assert result['effective_n']==len(result['points'])==365 and result['parameters']['zero_values']=='keep' and result['zero_value_semantics']=='unknown'
-        assert result['observed_x_range']==[1.,365.] and 'scenarios' not in result
-        expected=[]
-        for day in range(1,366):
-            expected.append(dict(x=float(day),y=round(.5*day**(-.4),4),n_observed=1,n_excluded_zeros=0,n_excluded_invalid=0,n_excluded_immature=0,weight_sum=None))
-        assert result['points']==expected
-        roots=[r for r in answer['source_snapshot']['requirements'] if r.get('request_root')];assert len(roots)==1
-        request_root=roots[0];public=published_refs(answer,'claim')
-        actual_series=next(c for c in answer['source_snapshot']['claims'] if c['id'] in public and c['basis_refs'][0]['receipt_id']==receipt['id'] and c['basis_refs'][0]['result_path']==['points'])
-        assert actual_series['value']==expected and any(c['id']==actual_series['id'] and c['value']==actual_series['value'] and c['basis_refs']==actual_series['basis_refs'] and c['target']==actual_series['target'] for c in available)
-        proof,=actual_series['basis_refs']
-        assert proof['receipt_id']==receipt['id'] and proof['session_id']==sid and proof['result_sha256']==receipt['structured_result_sha256'] and proof['data_identities']==receipt['data_identities']
-        assert actual_series['target']['dataset']=='sales' and actual_series['target']['tool']=='curve_fitting' and actual_series['target']['parameters']==registry.get(actual_series['target']['tool']).effective_arguments(args)
-        assert actual_series['target']['business_product']['parameters']['zero_values']=='keep' and not actual_series['target'].get('completion_gap')
-        assert actual_series['id'] in set(request_root.get('claim_ids',[]))|set(request_root.get('product_claim_ids',[]))
-        traces=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==actual_series['id'] and t.get('disposition')=='accepted'];assert traces
-        labels={'x':'x（原值）','y':'观测值（原值）','n_observed':'有效观测数','n_excluded_zeros':'排除零值数','n_excluded_invalid':'排除无效值数','n_excluded_immature':'排除未成熟数','weight_sum':'权重合计'}
-        for trace in traces:
-            shown=span_text(answer, trace);assert answer['body'][trace['start']:trace['end']]==shown and request_root['id'] in trace['requirement_ids']
-            assert all(has_record(shown,{labels.get(key,key):value for key,value in point.items()}) for point in expected)
-        assert any('成熟度未知' in note for note in actual_series['limitations']) and any('不能解释为总体人数加权留存' in note for note in actual_series['limitations'])
-        assert all(any(m.get('answer_ref')==message['answer_ref'] and m.get('content')==answer['body'] for m in view['messages']) for view in [transport['refresh'],lifecycle['refresh'],lifecycle['cold']])
-        answer_bytes=(root/message['answer_ref']['path']).read_bytes()
-        assert 'sha256:'+hashlib.sha256(answer_bytes).hexdigest()==message['answer_ref']['sha256'] and json.loads(answer_bytes)==answer
-        assert all('rendered_text' not in row for row in answer['render_trace'])
-        storage_bytes={key:len(json.dumps(answer[key],ensure_ascii=False,separators=(',',':')).encode('utf-8'))
-                       for key in ('source_snapshot','render_trace')}
-        storage_bytes.update(accepted_answer=len(answer_bytes),body=len(answer['body'].encode('utf-8')))
-        assert 'sha256:'+hashlib.sha256(answer['body'].encode()).hexdigest()==answer['content_sha256']==message['answer_sha256']
-        exported=lifecycle['export'];assert exported['status']=='exported' and exported['format']=='markdown'
-        markdown=root/'reports'/exported['artifact_path'].split('/')[-1];markdown_bytes=markdown.read_bytes();markdown_text=markdown_bytes.decode('utf-8')
-        assert answer['body'].replace('\r\n','\n') in markdown_text.replace('\r\n','\n') and answer['answer_id'] in markdown_text
-        (tmp_path/'curve365-http-complete.json').write_text(json.dumps(dict(session_id=sid,source_csv_hex=source_raw.hex(),source_ticket=ticket,args=args,precalls=precalls,receipt=receipt,result=result,binding=binding,dispatch_originals=dispatch_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(detail_bytes).hexdigest(),expected_points=expected,accepted_product=actual_series,accepted_spans=traces,events=events,answer=answer,saved_message=message,refresh=transport['refresh'],cold=lifecycle['cold'],auxiliary_audit_requests=auxiliary.audit_requests,export=exported,markdown_path=str(markdown),storage_bytes=storage_bytes,markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0,scope='original365 normalHTTP/SSE/save/refresh/cold-AA/MD only; no browser or Provider'),ensure_ascii=False,indent=2),encoding='utf-8')
+                def observe_host_review(self, request):
+                    super().observe_host_review(request)
+                    part, = [p for p in request['parts'] if p.get('request_root')]
+                    assert part['text'] == content and part.get('request_root')
+                    expected_points = [dict(x=float(day), y=round(0.5 * day ** (-0.4), 4), n_observed=1, n_excluded_zeros=0, n_excluded_invalid=0, n_excluded_immature=0, weight_sum=None) for day in range(1, 366)]
+                    selected = [claim for claim in request['claims'] if claim['id'] in part['support_refs'] and claim['target'].get('tool') == 'curve_fitting' and (claim['target'].get('dataset') == 'sales') and (claim['target'].get('business_product', {}).get('kind') == 'series')]
+                    assert len(selected) == 1
+                    current = selected[0]
+                    target = current['target']
+                    product = target['business_product']
+                    assert current['scope']['dataset'] == 'sales' and target['parameters'] == registry.get(target['tool']).effective_arguments(args)
+                    assert product['metrics'] == ['retention'] and product['parameters'] == {'zero_values': 'keep'}
+                    assert current['value'] == expected_points and current['unit'] is None and (not target.get('completion_gap'))
+                    assert any(('成熟度未知' in note for note in current['limitations']))
+                    assert any(('不能解释为总体人数加权留存' in note for note in current['limitations']))
+                    selected_refs = [current['id']]
+                    oracle = {'selected_series_id': current['id'], 'scope': current['scope'], 'parameters': target['parameters']}
+                    (tmp_path / 'curve365-review-selection.json').write_text(json.dumps(dict(review_request=request, selected_series_id=current['id'], original_oracle=oracle, original_source=content, expected_points=expected_points), ensure_ascii=False, indent=2), encoding='utf-8')
+            from data_agent.agent.publication import answer_references as reference_owner
+            compact_tables = reference_owner.compact_reference_tables
+
+            def observe_view(context):
+                compact_tables(context)
+                (tmp_path / 'curve365-main-view.json').write_text(json.dumps(context, ensure_ascii=False), encoding='utf-8')
+                (tmp_path / 'curve365-main-view-sizes.json').write_text(json.dumps({key: len(json.dumps(value, ensure_ascii=False)) for key, value in context.items()}, indent=2), encoding='utf-8')
+            monkeypatch.setattr(reference_owner, 'compact_reference_tables', observe_view)
+            model.product_filters = [{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'sales', 'product_kind': 'series'}]
+            auxiliary = YearSeriesReview(content, 'sales', tool, deepcopy(args), deepcopy(specs), authorization_permissions='all')
+            precalls = []
+            original_execute = registry.execute
+
+            def observe_execute(name, params):
+                if name == 'curve_fitting':
+                    context = get_current_context()
+                    precalls.append(dict(arguments=deepcopy(params), dispatch=observed_dispatch_original(context, name, params)))
+                    (tmp_path / 'curve365-before-producer.json').write_text(json.dumps(precalls, ensure_ascii=False, indent=2), encoding='utf-8')
+                return original_execute(name, params)
+            monkeypatch.setattr(registry, 'execute', observe_execute)
+            loop, answer = _joint_http_answer(engine, tmp_path, model, ['sales'], [frame], 'original_c_' + case, auxiliary_client=auxiliary)
+        assert answer['requirement_outcomes'][0]['status'] == 'answered'
+        if case == 'small_single':
+            req = answer['source_snapshot']['requirements'][0]
+            owned = [c for c in answer['source_snapshot']['claims'] if c['id'] in req['claim_ids'] + req.get('product_claim_ids', [])]
+            assert any((c['value'] == 120 for c in owned)) and any((c['value'] == 12 for c in owned))
+        else:
+            series = next((c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path'] == ['points']))
+            assert len(series['value']) == 365 and [v['x'] for v in series['value']] == list(range(1, 366))
+            assert series['value'][-1]['y'] == round(0.5 * 365 ** (-0.4), 4) and '实际观测 x 范围：1 至 365' in answer['body']
+            _, cfg = engine
+            sid = loop.session_id
+            root = cfg.sessions_resolved / sid
+            transport = json.loads((tmp_path / (sid + '-http-transport.json')).read_text(encoding='utf-8'))
+            lifecycle = json.loads((tmp_path / 'joint-normal-final.json').read_text(encoding='utf-8'))
+            saved = load_session(sid)
+            message = next((m for m in reversed(saved['messages']) if m.get('answer_ref')))
+            events = transport['events']
+            ends = [value for kind, value in events if kind == 'turn_end']
+            assert transport['status_code'] == 200 and len(ends) == 1 and (ends[0]['status'] == 'completed')
+            assert not any((kind in {'error', 'confirmation_required'} for kind, value in events))
+            assert ''.join((value['text'] for kind, value in events if kind == 'text_delta')) == answer['body'] == message['content'] == ends[0]['reply_content']
+            assert read_answer(sid, message['answer_ref']) == answer == lifecycle['answer']
+            assert answer['audit_status'] == 'reviewed' and all((row['status'] == 'answered' for row in answer['requirement_outcomes']))
+            assert model is not auxiliary and loop.client is model and (loop.auxiliary_llm_client is auxiliary)
+            assert len(auxiliary.audit_requests) == 1 and (not model.audit_requests)
+            assert [name for name in model.calls if name not in {'tool_search', 'load_data'}] == ['curve_fitting']
+            ticket = transport['tickets']['sales']
+            source_raw = frame.to_csv(index=False).encode('utf-8')
+            assert 'sha256:' + hashlib.sha256(source_raw).hexdigest() == ticket['sha256'] == transport['input_sha256']['sales']
+            source = pd.read_csv(io.BytesIO(source_raw))
+            assert source['day'].tolist() == list(range(1, 366)) and source['retention'].tolist() == [round(0.5 * day ** (-0.4), 4) for day in range(1, 366)]
+            receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting']
+            with use_agent_context(loop.context):
+                _, loaded, result, binding = load_receipt_result(session_id=sid, receipt_id=receipt['id'])
+                dispatch = load_execution_binding(loop.context, receipt)
+                available, _ = read_products(loop.context.analysis_state, receipt)
+                artifacts = list_artifacts(sid)
+            assert loaded == receipt and receipt['arguments'] == args and (len(precalls) == 1) and (precalls[0]['arguments'] == args)
+            original = precalls[0]['dispatch']
+            assert dispatch == original['binding']
+            assert dispatch['method'] == 'curve_fitting' and dispatch['method_parameters'] == registry.get(dispatch['method']).effective_arguments(args)
+            assert receipt['execution_binding_ref']['sha256'] == original['sha256']
+            assert Path(original['path']).read_bytes() == bytes.fromhex(original['raw_hex'])
+            dispatch_originals = [original]
+            detail = root / receipt['detail_ref']['path']
+            detail_bytes = detail.read_bytes()
+            assert 'sha256:' + hashlib.sha256(detail_bytes).hexdigest() == receipt['detail_ref']['sha256'] and json.loads(detail_bytes) == result
+            assert binding['data_identities'] == receipt['data_identities']
+            assert any((origin.get('session_id') == sid and origin.get('file_sha256') == ticket['sha256'] for origin in receipt['data_identities']['sales'].get('source_origins', [])))
+            assert result['effective_n'] == len(result['points']) == 365 and result['parameters']['zero_values'] == 'keep' and (result['zero_value_semantics'] == 'unknown')
+            assert result['observed_x_range'] == [1.0, 365.0] and 'scenarios' not in result
+            expected = []
+            for day in range(1, 366):
+                expected.append(dict(x=float(day), y=round(0.5 * day ** (-0.4), 4), n_observed=1, n_excluded_zeros=0, n_excluded_invalid=0, n_excluded_immature=0, weight_sum=None))
+            assert result['points'] == expected
+            roots = [r for r in answer['source_snapshot']['requirements'] if r.get('request_root')]
+            assert len(roots) == 1
+            request_root = roots[0]
+            public = published_refs(answer, 'claim')
+            actual_series = next((c for c in answer['source_snapshot']['claims'] if c['id'] in public and c['basis_refs'][0]['receipt_id'] == receipt['id'] and (c['basis_refs'][0]['result_path'] == ['points'])))
+            assert actual_series['value'] == expected and any((c['id'] == actual_series['id'] and c['value'] == actual_series['value'] and (c['basis_refs'] == actual_series['basis_refs']) and (c['target'] == actual_series['target']) for c in available))
+            proof, = actual_series['basis_refs']
+            assert proof['receipt_id'] == receipt['id'] and proof['session_id'] == sid and (proof['result_sha256'] == receipt['structured_result_sha256']) and (proof['data_identities'] == receipt['data_identities'])
+            assert actual_series['target']['dataset'] == 'sales' and actual_series['target']['tool'] == 'curve_fitting' and (actual_series['target']['parameters'] == registry.get(actual_series['target']['tool']).effective_arguments(args))
+            assert actual_series['target']['business_product']['parameters']['zero_values'] == 'keep' and (not actual_series['target'].get('completion_gap'))
+            assert actual_series['id'] in set(request_root.get('claim_ids', [])) | set(request_root.get('product_claim_ids', []))
+            traces = [t for t in answer['render_trace'] if t.get('kind') == 'claim' and t.get('ref') == actual_series['id'] and (t.get('disposition') == 'accepted')]
+            assert traces
+            labels = {'x': 'x（原值）', 'y': '观测值（原值）', 'n_observed': '有效观测数', 'n_excluded_zeros': '排除零值数', 'n_excluded_invalid': '排除无效值数', 'n_excluded_immature': '排除未成熟数', 'weight_sum': '权重合计'}
+            for trace in traces:
+                shown = span_text(answer, trace)
+                assert answer['body'][trace['start']:trace['end']] == shown and request_root['id'] in trace['requirement_ids']
+                assert all((has_record(shown, {labels.get(key, key): value for key, value in point.items()}) for point in expected))
+            assert any(('成熟度未知' in note for note in actual_series['limitations'])) and any(('不能解释为总体人数加权留存' in note for note in actual_series['limitations']))
+            assert all((any((m.get('answer_ref') == message['answer_ref'] and m.get('content') == answer['body'] for m in view['messages'])) for view in [transport['refresh'], lifecycle['refresh'], lifecycle['cold']]))
+            answer_bytes = (root / message['answer_ref']['path']).read_bytes()
+            assert 'sha256:' + hashlib.sha256(answer_bytes).hexdigest() == message['answer_ref']['sha256'] and json.loads(answer_bytes) == answer
+            assert all(('rendered_text' not in row for row in answer['render_trace']))
+            storage_bytes = {key: len(json.dumps(answer[key], ensure_ascii=False, separators=(',', ':')).encode('utf-8')) for key in ('source_snapshot', 'render_trace')}
+            storage_bytes.update(accepted_answer=len(answer_bytes), body=len(answer['body'].encode('utf-8')))
+            assert 'sha256:' + hashlib.sha256(answer['body'].encode()).hexdigest() == answer['content_sha256'] == message['answer_sha256']
+            from data_agent.web.app import create_app
+            with create_app().test_client() as cold_http:
+                evidence_response = cold_http.get('/api/sessions/' + sid + '/replies/' + message['reply_id'] + '/evidence')
+            assert evidence_response.status_code == 200
+            exact_evidence = evidence_response.get_json()
+            assert exact_evidence['body'] == answer['body'] and exact_evidence['answer_id'] == answer['answer_id']
+            assert evidence_response.headers['X-Accepted-Answer-SHA256'] == message['answer_ref']['sha256']
+            public_series, = [row for row in exact_evidence['claims'] if row['id'] == actual_series['id']]
+            assert public_series['value'] == expected and len(public_series['value']) == 365
+            assert (root / message['answer_ref']['path']).read_bytes() == answer_bytes
+            (tmp_path / 'curve365-http-complete.json').write_text(json.dumps(dict(session_id=sid, source_csv_hex=source_raw.hex(), source_ticket=ticket, args=args, precalls=precalls, receipt=receipt, result=result, binding=binding, dispatch_originals=dispatch_originals, detail_path=str(detail), detail_sha256=hashlib.sha256(detail_bytes).hexdigest(), expected_points=expected, accepted_product=actual_series, accepted_spans=traces, events=events, answer=answer, saved_message=message, refresh=transport['refresh'], cold=lifecycle['cold'], auxiliary_audit_requests=auxiliary.audit_requests, accepted_evidence=exact_evidence, storage_bytes=storage_bytes, evidence_response_bytes=len(evidence_response.get_data()), Provider=0, remote_MCP=0, scope='original365 normalHTTP/SSE/save/refresh/cold-AA/exact-evidence; no browser or Provider'), ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
