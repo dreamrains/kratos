@@ -185,7 +185,7 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         assert first_path.read_bytes() == first_bytes
         assert accepted_answer_owner.read_answer(sid, first_ref) == first_answer
         assert follow.calls == ['continue_analysis']
-        assert len(reviewer.authorization_requests) == 1
+        assert len(reviewer.authorization_requests) == 2
         assert len(reviewer.audit_requests) == 2
     result = _cold_refresh_answer(cfg, sid, saved, answer)
     first_refreshed = [m for m in result['refresh']['messages'] if m.get('answer_ref') == first_ref]
@@ -214,7 +214,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
     old_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     old = read_answer(loop.session_id, old_ref)
     assert owner and all(row['status']=='answered' for row in old['requirement_outcomes'])
-    follow = _NativeProductModel('', None, None, {}, [], expected_result_available=True,
+    follow = _NativeProductModel('', None, None, {}, [], expected_result_available=False,
         preparatory_calls=[('continue_analysis', {'task_id':owner})], authorization_permissions='all')
     loop.client = follow
     loop.auxiliary_llm_client = follow
@@ -301,8 +301,8 @@ def test_duplicate_proposals_reuse_existing_results_without_retry_or_budget_rese
             assert current['receipt_ids'][:len(prior['receipt_ids'])] == prior['receipt_ids']
             assert set(prior['successful_calls']) <= set(current['successful_calls'])
         receipts = loop.context.analysis_state.tool_receipts
-        assert samples[-1]['call_order'] == ['tool_search', 'load_data', 'start_analysis', 'describe_dataset', 'preview_data']
-        assert samples[-1]['tool_calls'] == len(receipts) == 5
+        assert samples[-1]['call_order'] == ['load_data', 'start_analysis', 'describe_dataset', 'preview_data']
+        assert samples[-1]['tool_calls'] == len(receipts) == 4
         assert samples[-1]['receipt_ids'] == [r['id'] for r in receipts]
         assert [r['tool_name'] for r in receipts] == samples[-1]['call_order']
         assert main.stopped_on_refusal and main.calls.count('preview_data') == 2

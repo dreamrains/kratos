@@ -1264,7 +1264,7 @@ def _create_execution_authorization_owner():
 
     def restore_request_scope(loop):
         """Restore this original C14's current sources, without a new decision."""
-        scope=loop.context.workspace_scope
+        scope=loop.context.workspace_scope or loop.context.refresh_workspace_scope()
         if scope.phase not in {'idle','execution'}:
             return False
         canonical=_canonical(loop)

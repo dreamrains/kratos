@@ -27,6 +27,8 @@ def test_commit_retains_only_the_original_independent_file_delivery(engine, lost
     import hashlib
     author.authorization_files = [{'path': p['path'], 'sha256': 'sha256:' +
         hashlib.sha256((root / p['path']).read_bytes()).hexdigest()} for p in paths]
+    author.product_filters = [{'kind': 'claim', 'tool': 'read_file'}]
+    author.review_execution_data.update({'left-original', 'right-original'})
     app, manager = _app(author, deepcopy(author))
     original_commit = runtime._commit
     attempted = []

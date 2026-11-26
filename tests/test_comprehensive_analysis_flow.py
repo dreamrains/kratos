@@ -511,7 +511,10 @@ class TestSuspensionFlow:
         from tests.support.execution_authorization import FixedAuthorizationClient
         original='帮我分析数据'
         fake=_FakeLLM([Response(tool_calls=[ToolCall('tc_ask','ask_user_question',{
-            'question':'确认分析方向？','options':[{'label':'趋势分析'},{'label':'归因分析'}]})])])
+            'question':'确认分析方向？','options':[{'label':'趋势分析'},{'label':'归因分析'}],
+            'confirmation_type':'goal_selection','missing_value':'本次分析目标',
+            'affected_operations':['趋势或归因分析'],
+            'blocking_reason':'两种目标要求不同的分析结果，本次原问没有指定。'})])])
         author=FixedAuthorizationClient(permitted=['ask_user_question'])
         loop=AgentLoop(client=fake,auxiliary_llm_client=author,session_id='web_susp_test')
         result=loop.run_turn_structured(original)
@@ -713,14 +716,17 @@ class TestSessionPersistence:
             auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('load_data',)))
         csv_path=tmp_path/'restore_test.csv';_make_df(40).to_csv(csv_path,index=False,encoding='utf-8-sig')
         original_bytes=csv_path.read_bytes()
-        with use_agent_context(loop.context):
-            assert loop.context.workspace._publication_source_identities()=={}
-            loaded,result=load_original_input(loop,csv_path,'restore_a');assert loaded,result
-            original=read_original_frame(loop,'restore_a');assert len(original)==40
-            identity=loop.context.workspace._publication_data_identity('restore_a')
-            loop._reset_turn_tracking()
-        restored=AgentLoop(client=object(),session_id=loop.session_id)
         from contextvars import Context
+        def load_original_source():
+            with use_agent_context(loop.context):
+                assert loop.context.workspace._publication_source_identities()=={}
+                loaded,result=load_original_input(loop,csv_path,'restore_a');assert loaded,result
+                frame=read_original_frame(loop,'restore_a');assert len(frame)==40
+                source_identity=loop.context.workspace._publication_data_identity('restore_a')
+                loop._reset_turn_tracking()
+                return frame,source_identity
+        original,identity=Context().run(load_original_source)
+        restored=AgentLoop(client=object(),session_id=loop.session_id)
         def read_cold_original():
             with use_agent_context(restored.context):
                 restored._restore_workspace()
@@ -737,15 +743,15 @@ class TestSessionPersistence:
         meta['restore_a'].pop('data_identity',None);meta_path.write_text(json.dumps({'restore_a':meta['restore_a']}),encoding='utf-8')
         history=AgentLoop(client=object(),session_id=loop.session_id);entered=[]
         def forbidden(*args,**kwargs):entered.append(True);raise AssertionError('No implicit source reload')
-        with use_agent_context(history.context):
-            with monkeypatch.context() as guard:
-                guard.setattr(pd,'read_csv',forbidden);history._restore_workspace()
-            assert not entered and history.context.workspace._publication_source_identities()=={}
-            assert history.context.workspace.get('restore_a') is None and csv_path.read_bytes()==original_bytes
-            # A new explicit request, real C14 and input transaction may load the
-            # same untouched original; no retired recovery permission is reused.
-            loaded,result=load_original_input(history,csv_path,'restore_a');assert loaded,result
-            pd.testing.assert_frame_equal(read_original_frame(history,'restore_a'),original)
+        def restore_history_without_identity():
+            with use_agent_context(history.context):
+                with monkeypatch.context() as guard:
+                    guard.setattr(pd,'read_csv',forbidden);history._restore_workspace()
+                assert not entered and history.context.workspace._publication_source_identities()=={}
+                assert history.context.workspace.get('restore_a') is None and csv_path.read_bytes()==original_bytes
+                loaded,result=load_original_input(history,csv_path,'restore_a');assert loaded,result
+                return read_original_frame(history,'restore_a')
+        pd.testing.assert_frame_equal(Context().run(restore_history_without_identity),original)
 
     def test_workspace_restore_strategy_b_dataset_backup(self, tmp_path, engine):
         """The original 25 rows restore only from their exact owned snapshot."""
@@ -1247,10 +1253,11 @@ class TestWorkspaceManagement:
 
     def test_list_datasets(self, loaded_workspace):
         """列出数据集。"""
-        workspace = loaded_workspace[0]
-        from tests.support.scoped_context import scoped_context
-        with scoped_context(loaded_workspace[1].context, datasets=('main',)):
-            ds = workspace.list_datasets()
+        loop = loaded_workspace[1]
+        native_operation_request(loop,'列出 main 的现有数据元信息。',['list_data'])
+        receipt, catalog = native_tool_receipt(loop,'registry','list_data',{})
+        assert receipt and catalog['datasets']['main']['rows']==100
+        ds = loop.context.workspace.list_datasets()
         assert "main" in ds
         assert ds["main"]["rows"] == 100
         assert len(ds["main"]["column_names"]) > 0

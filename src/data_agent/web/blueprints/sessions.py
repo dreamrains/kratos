@@ -227,7 +227,8 @@ def get_analysis_state(session_id: str):
 
     manager = current_app.config.get("agent_manager")
     loop = manager.get(session_id) if manager is not None else None
-    state = loop.context.analysis_state if loop is not None else load_analysis_state(session_id)
+    saved_state = load_analysis_state(session_id)
+    state = loop.context.analysis_state if loop is not None else saved_state
     view = _analysis_summary_payload(state)
     runs = getattr(manager, 'runs', None)
     active = runs.snapshot(session_id) if runs is not None else {}
