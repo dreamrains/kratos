@@ -204,7 +204,9 @@ def test_real_producer_choice_consumer_keeps_one_original_c14_and_effect(engine,
             detail.write_bytes(original_detail + b' ')
         payload = {'session_id': sid, 'confirmation_id': active['confirmation_id'],
                    'expected_version': active['version'], 'idempotency_key': 'producer_choice_once', 'user_response': 'rows'}
-        final = _events(http.post('/api/chat/resume', json=payload))
+        resumed = http.post('/api/chat/resume', json=payload)
+        capture('resume_http', resume_status=resumed.status_code, resume_body=resumed.get_data(as_text=True))
+        final = _events(resumed)
         state = manager.get(sid).context.analysis_state
         capture('resume', resume=final, submitted=payload, resumed_state=state.to_dict())
         assert sum(r['purpose'] == 'execution_authorization' for r in first_sdk + second_sdk) == 1

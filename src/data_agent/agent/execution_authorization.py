@@ -1264,10 +1264,18 @@ def _create_execution_authorization_owner():
 
     def restore_request_scope(loop):
         """Restore this original C14's current sources, without a new decision."""
+        scope=loop.context.workspace_scope
+        if scope.phase not in {'idle','execution'}:
+            return False
         canonical=_canonical(loop)
         record=_current_record(loop,canonical)
         if record is None or record['status']!='decided' or record['business_scope']['decision']!='allow':
             return False
+        # Cold recovery has no dispatch scope. An active scope may already
+        # have been narrowed at a mutable boundary; the original C14 cannot
+        # widen it again while validating a pending confirmation.
+        if scope.phase=='execution':
+            return True
         current=loop.context.workspace._publication_source_identities()
         sources,grants=_advance_request_sources(loop,canonical[1],record,current)
         sources={name:identity for name,identity in sources.items() if current.get(name)==identity}

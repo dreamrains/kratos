@@ -945,7 +945,7 @@ def require_writable(session_id):
     from data_agent.session.history import load_session
     stored=load_session(session_id)
     if is_read_only_session(stored):
-        raise ReadOnlySessionError("旧会话仅供查阅和导出，请新建会话开始分析。")
+        raise ReadOnlySessionError("旧会话仅供查阅，请新建会话开始分析。")
     # The same writable-session owner checks an existing state before either
     # a cold creation or a hot mutation can overwrite an unreadable original.
     from data_agent.agent.analysis_state import load_analysis_state

@@ -24,6 +24,9 @@ def test_commit_retains_only_the_original_independent_file_delivery(engine, lost
     author = _NativeProductModel(prompt, None, tool, paths[1],
                                  [_file_spec(tool, **p) for p in paths], [(tool, paths[0])],
                                  batch_actions=True, authorization_permissions='all')
+    import hashlib
+    author.authorization_files = [{'path': p['path'], 'sha256': 'sha256:' +
+        hashlib.sha256((root / p['path']).read_bytes()).hexdigest()} for p in paths]
     app, manager = _app(author, deepcopy(author))
     original_commit = runtime._commit
     attempted = []

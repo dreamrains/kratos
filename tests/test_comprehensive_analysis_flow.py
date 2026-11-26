@@ -368,6 +368,11 @@ class TestConversationFlow:
         assert 'Final analysis' not in accepted['body']
         with use_agent_context(loop.context):
             assert loop.context.workspace._publication_source_identities().get("sales",{}).get("version_id")
+            # Current execution metadata remains scoped to the granted source.
+            assert set(loop.context.workspace.list_datasets()) <= {'sales', 'sales__raw'}
+        # A fresh request starts idle and receives none of that prior grant.
+        loop._reset_turn_tracking()
+        with use_agent_context(loop.context):
             assert loop.context.workspace.list_datasets()=={}
         self._assert_final_guard_history_is_not_user_visible(loop)
         assert len(model.audit_requests)==1 and all(public_request_original({'request_source':v}, messages)[1]==original for v, messages in zip(model.request_sources, model.request_source_messages, strict=True))
@@ -715,10 +720,15 @@ class TestSessionPersistence:
             identity=loop.context.workspace._publication_data_identity('restore_a')
             loop._reset_turn_tracking()
         restored=AgentLoop(client=object(),session_id=loop.session_id)
-        with use_agent_context(restored.context):
-            restored._restore_workspace()
-            pd.testing.assert_frame_equal(read_original_frame(restored,'restore_a'),original)
-            assert restored.context.workspace._publication_data_identity('restore_a')==identity
+        from contextvars import Context
+        def read_cold_original():
+            with use_agent_context(restored.context):
+                restored._restore_workspace()
+                return (read_original_frame(restored,'restore_a'),
+                    restored.context.workspace._publication_data_identity('restore_a'))
+        cold_frame, cold_identity = Context().run(read_cold_original)
+        pd.testing.assert_frame_equal(cold_frame,original)
+        assert cold_identity==identity
         # Drop only the historical identity in this independent fixture. The
         # original bytes still exist, but cannot be parsed on cold restoration.
         meta_path=cfg.sessions_resolved/loop.session_id/'workspace_meta.json'
@@ -777,7 +787,7 @@ class TestSessionPersistence:
             with pytest.raises(ReadOnlySessionError):mgr.get_or_create(session_id=legacy)
             assert [m['content'] for m in load_session(legacy)['messages']]==[m['content'] for m in msgs]
             assert load_canonical_history(legacy)==prior
-            current='auto_restore_current';model=_NativeProductModel(msgs[1]['content'],None,None,None,[], authorization_permissions='all')
+            current='auto_restore_current';model=_NativeProductModel(msgs[1]['content'],None,None,None,[], review_original=msgs[0]['content'], authorization_permissions='all')
             original=AgentLoop(client=model,auxiliary_llm_client=model,session_id=current)
             reply=original.run_turn(msgs[0]['content'])
             saved=load_session(current);accepted=read_answer(current,saved['messages'][-1]['answer_ref'])
@@ -1238,7 +1248,9 @@ class TestWorkspaceManagement:
     def test_list_datasets(self, loaded_workspace):
         """列出数据集。"""
         workspace = loaded_workspace[0]
-        ds = workspace.list_datasets()
+        from tests.support.scoped_context import scoped_context
+        with scoped_context(loaded_workspace[1].context, datasets=('main',)):
+            ds = workspace.list_datasets()
         assert "main" in ds
         assert ds["main"]["rows"] == 100
         assert len(ds["main"]["column_names"]) > 0
@@ -1397,7 +1409,11 @@ class _FakeLLM:
     def chat(self, messages, tools=None, system=None):
         if not self._responses:
             raise AssertionError('Finite original author exhausted; no raw-text terminal fallback')
-        return self._responses.pop(0)
+        from data_agent.llm.client import Response
+        original = self._responses.pop(0)
+        return Response(**{key: getattr(original, key) for key in (
+            'text', 'tool_calls', 'finish_reason', 'reasoning_content',
+            'completion_tokens', 'prompt_tokens', 'cached_tokens', 'reasoning_tokens')})
 
     def stream_chat_structured(self, messages, tools=None, system=None):
         """流式接口：模拟同步返回。"""

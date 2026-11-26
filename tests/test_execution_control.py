@@ -124,6 +124,20 @@ def test_duplicate_chart_call_is_treated_as_low_value_exploration():
         raise AssertionError("expected duplicate chart to be blocked")
 
 
+def test_original_preview_duplicate_guard_keeps_first_physical_budget_and_receipt():
+    from data_agent.agent.execution_control import ToolExecutionBudget, TurnExecutionState, BudgetExceeded
+    state = TurnExecutionState(ToolExecutionBudget(profile='analysis'))
+    args = {'name': 'orders', 'n': 3}
+    budget = state.budget
+    state.ensure_can_call('preview_data', args, source_version='original_orders')
+    state.record_tool_call('preview_data', args, source_version='original_orders')
+    before = (state.tool_calls, list(state._call_order), set(state.successful_calls))
+    with pytest.raises(BudgetExceeded, match='Low-value duplicate tool call for preview_data') as caught:
+        state.ensure_can_call('preview_data', args, source_version='original_orders')
+    assert caught.value.code == 'execution_guard' and state.budget is budget
+    assert (state.tool_calls, state._call_order, state.successful_calls) == before
+
+
 def test_transform_duplicate_is_scoped_to_source_version():
     state = TurnExecutionState(ToolExecutionBudget(profile="analysis", max_tool_calls=20))
     args = {"name": "sales", "operation": "group_aggregate", "group_by": ["channel"]}

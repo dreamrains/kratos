@@ -46,7 +46,14 @@ def test_part_scoped_directories_keep_the_foreign_curve_handle_unusable():
         verify_literal({'ref': foreign}, catalog, '18.2%', context_text=narrower['parts'][1]['text'])
     # Reference-sharing must not change the original accepting arithmetic path.
     from tests.support.audit_return import bind, document, review_parts
-    original = scoped_request(dict(request('D7/D1约为18.2%。'), answer_context={'nodes': []}))
+    from data_agent.agent.publication.answer_references import compile_literal_references
+    original = request('D7/D1约为18.2%。')
+    refs = operands(original)
+    original['parts'][0].update(compile_literal_references(original['parts'][0]['text'],
+        [{'start': 7, 'end': 12, 'value': {'expression': {'op': 'ratio',
+            'inputs': [{'ref': refs[7]}, {'ref': refs[1]}]}}}],
+        part_reference_catalog(original, original['parts'][0])))
+    original = scoped_request(dict(original, answer_context={'nodes': []}))
     raw = document(original, [{'part_id': 'p', 'disposition': 'accept', 'reason': 'Fixed ratio witness.'}])
     result, status = review_parts(original, lambda actual: bind(actual, raw))
     assert status == 'reviewed' and result['p']['disposition'] == 'accept'
@@ -113,7 +120,11 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
     from data_agent.agent.publication import runtime
     _, cfg = engine
     main = _NativeProductModel('', 'orders', 'describe_dataset',
-        {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, [], expected_result_available=True, authorization_permissions='all')
+        {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, [],
+        preparatory_calls=[('start_analysis', {'datasets': ['orders']})],
+        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'},
+                         {'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'sum', 'metric': 'amount'}],
+        expected_result_available=True, authorization_permissions='all')
     reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True, authorization_permissions='all')
     app, manager = _app(main, reviewer)
     sid = 'bounded_native_continuation'
@@ -135,7 +146,9 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         assert first_outcome['status'] == 'answered' and first_answer['audit_status'] == 'reviewed'
         assert first_requirement['source_request'] == '加载附件为orders；给出记录数和amount合计，保留未知单位与限制。'
         follow = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
-            expected_result_available=True, preparatory_calls=[('continue_analysis', {'task_id': owner})], authorization_permissions='all')
+            expected_result_available=True, preparatory_calls=[('continue_analysis', {'task_id': owner})],
+            product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'},
+                             {'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'sum', 'metric': 'amount'}], authorization_permissions='all')
         active.client = follow
         review_count = len(reviewer.audit_requests)
         host_review_count = len(host_reviews)
@@ -189,6 +202,9 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
     seed(loop)
     first = _NativeProductModel('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':['amount']}, [],
+        preparatory_calls=[('start_analysis', {'datasets': ['orders']})],
+        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'},
+                         {'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'sum', 'metric': 'amount'}],
         expected_result_available=True, authorization_permissions='all')
     loop.client = first
     loop.auxiliary_llm_client = first
@@ -213,7 +229,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
     assert read_answer(loop.session_id, old_ref)==old
 
 
-def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_reset(engine, tmp_path):
+def test_duplicate_proposals_reuse_existing_results_without_retry_or_budget_reset(engine, tmp_path):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app, _events, _cold_refresh_answer
     _, cfg = engine
@@ -233,13 +249,17 @@ def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_re
                 'receipt_ids': list(state.tool_receipt_ids), 'successful_calls': sorted(state.successful_calls)})
         def chat(self, messages, system='', tools=None, **kw):
             self.observe_budget()
-            if any(m.get('role') == 'tool' and 'Low-value duplicate tool call for preview_data' in str(m.get('content'))
+            if any(m.get('role') == 'tool' and m.get('name') == 'preview_data'
+                   and 'already_executed' in str(m.get('content'))
                    for m in messages):
                 self.stopped_on_refusal = True
                 self.actions = []  # One authored final proposal using already public products.
             return super().chat(messages, system=system, tools=tools, **kw)
     main = Main('', 'orders', None, {}, [], expected_root_kind='result', expected_result_available=True,
-        preparatory_calls=[('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}),
+        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'},
+                         {'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'sum', 'metric': 'amount'}],
+        preparatory_calls=[('start_analysis', {'datasets': ['orders']}),
+            ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}),
             ('preview_data', {'name': 'orders', 'n': 3}), ('preview_data', {'name': 'orders', 'n': 3}),
             ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})], authorization_permissions='all')
     reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True, authorization_permissions='all')
@@ -255,8 +275,9 @@ def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_re
         (tmp_path / 'refusal-budget.original.json').write_text(json.dumps(main.budget_samples), 'utf-8')
         events = _events(response)
         assert [v['status'] for k, v in events if k == 'turn_end'] == ['completed']
-        issue = next(v for k, v in events if k == 'tool_issue' and v['code'] == 'execution_guard')
-        assert issue['name'] == 'preview_data' and issue['tool_call_id']
+        issue = next(v for k, v in events if k == 'tool_result' and v.get('name') == 'preview_data'
+                     and v.get('web', {}).get('status') == 'already_executed')
+        assert issue['tool_call_id']
         source = cfg.sessions_resolved / sid / 'conversation.json'
         assert source.resolve().is_relative_to((cfg.sessions_resolved / sid).resolve())
         raw = source.read_bytes()
@@ -265,12 +286,11 @@ def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_re
         rejected = [m for m in messages if m.get('role') == 'tool'
                     and m.get('tool_call_id') == issue['tool_call_id']]
         assert len(rejected) == 1
-        internal_issue = rejected[0]['tool_issue']
-        assert internal_issue['code'] == issue['code']
-        assert internal_issue['recoverability'] == 'finalize'
+        assert json.loads(rejected[0]['content'])['status'] == 'already_executed'
+        assert not rejected[0].get('tool_receipt_ref')
         assert not [v for k, v in events if k == 'error']
         loop = manager.get(sid)
-        assert loop._turn_finalization_mode and loop._turn_budget_exhaustion['code'] == 'execution_guard'
+        assert not loop._turn_budget_exhaustion
         samples = main.budget_samples
         assert samples[0]['budget'] == asdict(ToolExecutionBudget(profile='analysis'))
         assert samples[0]['tool_calls'] == 0 and samples[0]['receipt_ids'] == []
@@ -286,12 +306,12 @@ def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_re
         assert samples[-1]['receipt_ids'] == [r['id'] for r in receipts]
         assert [r['tool_name'] for r in receipts] == samples[-1]['call_order']
         assert main.stopped_on_refusal and main.calls.count('preview_data') == 2
-        assert main.calls.count('describe_dataset') == 1
+        assert main.calls.count('describe_dataset') == 2
         assert len(reviewer.authorization_requests) == len(reviewer.audit_requests) == 1
         saved, answer = _saved(cfg, sid)
         values = [c['value'] for c in answer['source_snapshot']['claims']]
         assert 12 in values and 120 in values
-        assert any('duplicate tool call' in str(m.get('content')) for m in loop.messages if m.get('role') == 'tool')
+        assert sum('already_executed' in str(m.get('content')) for m in loop.messages if m.get('role') == 'tool') == 2
     cold = _cold_refresh_answer(cfg, sid, saved, answer)
     (tmp_path / 'refusal-tail-qualified.json').write_text(json.dumps({
         'answer_id': answer['answer_id'], 'answer_ref': saved['answer_ref'],

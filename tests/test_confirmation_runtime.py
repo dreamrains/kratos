@@ -734,6 +734,7 @@ def test_resume_turn_is_idempotent_for_same_runtime_answer(tmp_path, monkeypatch
 
 
 def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatch):
+    from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.confirmation.models import ConfirmationStatus
     from data_agent.llm.client import Response
 
@@ -745,7 +746,6 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
     # This fixture tests a genuine goal-selection continuation, not pure knowledge consultation.
     suspended = _request_runtime_question(loop)
 
-    from tests.support.publication_runtime import _NativeProductModel
     model=_NativeProductModel('done',None,None,None,[], authorization_permissions='all')
     loop.client=loop.auxiliary_llm_client=model
     from tests.support.publication_runtime import declare_review_original

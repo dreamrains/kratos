@@ -367,9 +367,8 @@ def test_unreadable_analysis_state_preserves_exact_published_history_and_refuses
         assert '原文件与对话仍保留' in data['read_only_reason']
         message=next(m for m in data['messages'] if m.get('answer_ref')==reference)
         assert message['content']==answer['body']
-        for suffix in ['analysis','trust']:
-            failed=http.get('/api/sessions/'+loop.session_id+'/'+suffix)
-            assert failed.status_code==422 and failed.get_json()['code']=='analysis_state_original'
+        failed=http.get('/api/sessions/'+loop.session_id+'/analysis')
+        assert failed.status_code==422 and failed.get_json()['code']=='analysis_state_original'
         failed=http.post('/api/chat',json={'session_id':loop.session_id,'message':'继续原分析。'})
         assert failed.status_code==422 and failed.get_json()['requires_new_session']
     assert not calls

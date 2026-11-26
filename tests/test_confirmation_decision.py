@@ -311,7 +311,7 @@ class TestLoopDirectAskIntegration:
         from data_agent.agent.confirmation.decision import decision_context_from_payload
 
         from tests.test_confirmation_runtime import _s3_bound_question_fixture
-        loop, _ = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="ic2_reuse_ask")
+        loop = _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="ic2_reuse_ask")
         service = confirmation_runtime.confirmation_service(loop)
 
         ask = {
