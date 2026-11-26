@@ -22,9 +22,25 @@ def _host_answer(host,payload=None,*,auditor=None):
     return compose_component(PublicationService(host,auditor=auditor),sections=document['sections']).as_dict()
 
 
-def _claim_override(host,**fields):
-    raw=json.loads(_v2_draft(host));raw['sections'][0]['parts'][0].update(fields)
-    return _host_answer(host,raw)
+def _claim_override(loop,host,**fields):
+    """Attempt the original forbidden value/unit write at today's author entry."""
+    from copy import deepcopy
+    import pytest
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.llm.client import Response,ToolCall
+    before=deepcopy(loop.context.analysis_state.tool_receipts)
+    original=host.as_dict()
+    runtime.publication_prompt(loop)
+    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
+    proposal={'content':[],'products':[],**fields}
+    response=Response(tool_calls=[ToolCall('forbidden_fact_override','submit_answer',proposal)]);response.request_frame=frame
+    with pytest.raises(ContractError) as rejected:prepare_terminal_draft(loop,response)
+    assert rejected.value.code=='typed_terminal_schema' and rejected.value.path==[next(iter(fields))]
+    assert response.tool_calls[0].arguments==proposal
+    assert host.as_dict()==original and loop.context.analysis_state.tool_receipts==before
+    return rejected.value
 
 
 def _python_result(engine,data,*,content='解释原计算范围',code=None,dataset='original'):
@@ -92,11 +108,15 @@ def _open_answer(host,text,disposition,*,claim_refs=None,runs=None,expect_error=
     return answer,calls
 
 
-def _curve_actual(engine,*,name='渠道 A',days=7,scenarios=True):
+def _curve_input(days=7):
     import pandas as pd
-    loop,cfg=engine
     values=[round(.5*day**(-.4),4) for day in range(1,days+1)]
-    persist_original_data(loop,name,pd.DataFrame({'day':range(1,days+1),'retention':values}))
+    return pd.DataFrame({'day':range(1,days+1),'retention':values})
+
+
+def _curve_actual(engine,*,name='渠道 A',days=7,scenarios=True):
+    loop,cfg=engine
+    persist_original_data(loop,name,_curve_input(days))
     _v2_request(loop,'解释 '+name+' D1 至 D'+str(days)+' 的原观测及 D30 边界',[{'kind':k,'scope':{'datasets':[name],**({'quantity':'value'} if k=='measurement' else {})}} for k in ['series','fit','measurement']+(['scenario'] if scenarios else [])],purposes=['interpretation'])
     args={'name':name,'x_col':'day','y_col':'retention'}
     if scenarios:args['scenario_points']=[30]

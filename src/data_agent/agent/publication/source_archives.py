@@ -20,6 +20,7 @@ def _read_operation(context, receipt):
 
 def _reload_archive(context, history, owner, change, dataset, target):
     from data_agent.session.uploads import _object_ticket
+    from data_agent.agent.execution_authorization import verify_recorded_source_change
 
     state = context.analysis_state
     request_id = change['source_message_ref']
@@ -142,6 +143,8 @@ def load_filter_historical_basis(claim, receipt_id):
     result_sha = structured_result_digest(payload)
     if result_sha != receipt.get('structured_result_sha256') or result_sha != proof['producer_result_sha256']:
         raise ContractError('filter_historical_basis', '历史筛选结构化原件摘要与原回执不一致。')
+    from data_agent.tools.result_reference import verify_result_identity
+    verify_result_identity(receipt, receipt['detail_ref']['path'], result_sha)
     identities = receipt['data_identities']
     source = proof['source_dataset']
     before = receipt.get('operation_binding', {})
@@ -751,79 +754,4 @@ def verify_publication_source_trust(state, rows, *, metadata_selection):
 from data_agent.agent.publication.contracts import digest, encode
 from data_agent.agent.request_requirements import _upload_origins
 
-def _create_recorded_source_reader():
-    # Historical proof uses the same original reader as current permission,
-    # captured once; public module replacement cannot substitute a verdict.
-    from data_agent.agent.publication.facts import read_authorization_record
-    from data_agent.agent.publication.contracts import ContractError
-    def verify_recorded_source_change(context, root, original, receipts):
-        """Verify authorization provenance of completed same-request effects."""
-        from types import SimpleNamespace
-        from data_agent.config import get_config
-        from data_agent.agent.authorization_contracts import SCOPED_SCHEMA
-        from data_agent.agent.operation_contracts import operation_spec
 
-        if any(fn.__code__ is not code for fn, code in proof_reader_codes):
-            raise ContractError('execution_authorization_owner', '原来源变更证明的读取代码身份已变化。')
-
-        authorization = root.get('execution_authorization')
-        if root.get('original_text') != original:
-            return False
-        operations = []
-        for receipt in receipts:
-            name = receipt.get('tool_name')
-            if (name not in {'load_data', 'reload_data', 'replace_current_analysis_source'}
-                    or receipt.get('request_requirement_id') != root['id']
-                    or root['id'] not in receipt.get('requirement_ids', ()) or receipt.get('exploration_only')):
-                return False
-            action = operation_spec(name, receipt['method_parameters'])
-            before = receipt.get('operation_binding', {})
-            if before.get('session_id') != context.session_id or before.get('operation') != action:
-                return False
-            operations.append({'name': name, 'action': action})
-        if not operations:
-            return False
-        if not isinstance(authorization, dict) or authorization.get('schema') != SCOPED_SCHEMA:
-            return False
-        cfg = get_config()
-        binding = {'session_id': context.session_id, 'request_id': root['source_message_ref'],
-                   'source_sha256': digest(original), 'project_name': context.project_name,
-                   'project_root': str(cfg.project_resolved.resolve()),
-                   'sessions_root': str(cfg.sessions_resolved.resolve())}
-        record = read_authorization_record(context.session_id, root, binding)
-        if record is None or record['status'] != 'decided':
-            return False
-        from data_agent.agent.publication.facts import load_execution_binding
-        from data_agent.tools.data_io import _resolve_source
-        scope=record['business_scope']
-        if scope['decision']!='allow':return False
-        if root.get('business_requirement_id') not in (None,root['id']) and root['business_requirement_id'] not in scope['businesses']:
-            return False
-        catalog=record['request_original']['tool_catalog_original']
-        for receipt in receipts:
-            dispatch=load_execution_binding(context,receipt)
-            if dispatch.get('execution_authorization_ref')!=record['request_ref']:return False
-            rows=[r for r in catalog.values() if r['name']==receipt['tool_name']]
-            if len(rows)!=1:return False
-            contract=rows[0]['contract'];domain=contract['execution_domain']
-            if domain not in scope['operations'] or any(limit['operation']==domain and receipt['tool_name'] not in limit['methods'] for limit in scope.get('method_limits',[])):return False
-            args=dispatch['method_parameters']
-            if args.get('task_id') not in (None,root['id']) and args['task_id'] not in scope['businesses']:
-                return False
-            for limit in scope['parameter_limits']:
-                if limit['tool']!=receipt['tool_name']:continue
-                value=args.get(limit['parameter'])
-                if ('values' in limit and not any(encode(value)==encode(v) for v in limit['values'])
-                        or 'minimum' in limit and (type(value) not in {int,float} or value<limit['minimum'])
-                        or 'maximum' in limit and (type(value) not in {int,float} or value>limit['maximum'])):return False
-            if receipt['tool_name'] in {'load_data','reload_data'}:
-                before=dispatch['operation_binding']['input_file']
-                matches=[file for file in scope['files'] if file['sha256']==before['sha256']
-                    and digest(str(_resolve_source(file['path']).resolve()))==before['source_id']]
-                if len(matches)!=1:return False
-        return True
-    proof_reader_codes=tuple((fn,fn.__code__) for fn in (read_authorization_record,))
-    return verify_recorded_source_change
-
-verify_recorded_source_change = _create_recorded_source_reader()
-del _create_recorded_source_reader

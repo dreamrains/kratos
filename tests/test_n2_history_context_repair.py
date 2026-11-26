@@ -1,4 +1,5 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import compose_component
@@ -35,7 +36,7 @@ def test_archived_answer_component_excludes_old_products_and_preserves_originals
         with ZipFile('artifacts/n2-natural-20261110-r3/natural-run.zip') as z:sealed=z.read(member)
         assert json.loads(sealed)==original
         stale=next(t for t in original['render_trace'] if t['kind']=='text' and t.get('part_id')=='s19p0')
-        assert len(stale['claim_refs'])==72 and '独立图表均已随本答案交付' in stale['rendered_text']
+        assert len(stale['claim_refs'])==72 and '独立图表均已随本答案交付' in span_text(original, stale)
         assert len(original['artifact_refs'])==6
         # This is an immutable compositor probe over the archived AA, not
         # a new request or a runtime snapshot of that historical session.
@@ -52,7 +53,7 @@ def test_archived_answer_component_excludes_old_products_and_preserves_originals
             data_identities=host['data_identities'],plan_id=host['plan_id'],uses_result_context=True)
         answer=compose_component(PublicationService(snapshot),sections=[]).as_dict()
     assert not answer['artifact_refs']
-    assert stale['rendered_text'] not in answer['body']
+    assert span_text(original, stale) not in answer['body']
     assert not any(t.get('semantic_reviewed') and t.get('prior_part_id')=='s19p0' for t in answer['render_trace'])
     assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
     # Whole-answer replay is retired: an empty draft re-renders no historical
@@ -197,7 +198,7 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
     member = 'tmp/n2-real-1110-r3a/sessions/992d3925939e/analyses/answer_da9799b2ec019aca65c37e28.json'
     with ZipFile('artifacts/n2-natural-20261110-r3/natural-run.zip') as archive:
         original = json.loads(archive.read(member))
-    prose={t['part_id']:t['rendered_text'] for t in original['render_trace'] if t['kind']=='text'}
+    prose={t['part_id']:span_text(original, t) for t in original['render_trace'] if t['kind']=='text'}
     class Review(RemainingReview):
         follow=False
         def chat(self,messages,system='',**kw):

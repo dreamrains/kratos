@@ -1,3 +1,5 @@
+from tests.support.source_units import external_source_write
+from tests.support.rendered_text import span_text
 from tests.support.publication_runtime import declare_review_original
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
@@ -215,7 +217,7 @@ def test_group_comparison_preserves_all_groups_including_new_group(engine):
     import pandas as pd
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"day":pd.to_datetime(["2026-09-01"]*4+["2026-09-07"]*5),"group":["A","B","C","D","A","B","C","D","NEW"],"amount":[1,2,3,999,2,4,6,1998,8]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":pd.to_datetime(["2026-09-01"]*4+["2026-09-07"]*5),"group":["A","B","C","D","A","B","C","D","NEW"],"amount":[1,2,3,999,2,4,6,1998,8]}))
     from tests.support.publication_inputs import persist_original_data
     assert loop.context.workspace.persist_dataset(loop.session_id,'orders')
     loop.context.workspace.save_meta(loop.session_id)
@@ -712,7 +714,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
             # Fault injection never supplies semantic decisions from host state.
             terminal=any(c.name=='submit_answer' for c in response.tool_calls)
             if not self.fired and status=='old_version' and terminal:
-                loop.context.workspace.add('orders',pd.DataFrame({'amount':[1,1]}));self.fired=True
+                external_source_write(loop,'orders',pd.DataFrame({'amount':[1,1]}),restore=True);self.fired=True
             if not self.fired and status=='inconclusive' and terminal:
                 loop.context.analysis_state.evidence_records=[];self.fired=True
             if not self.fired and status=='precommit_artifact' and is_publication_review(system):
@@ -741,7 +743,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     assert not any(c.get('unit')=='hypothesis_status' for c in answer['source_snapshot']['claims'])
     trace=next(t for t in answer['render_trace'] if t.get('kind')=='hypothesis' and t['ref']==hid)
     assert trace['semantic_reviewed'] is True and trace['relation']==('supported' if positive else 'unresolved')
-    assert ('支持' if positive else '未决') in trace['rendered_text']
+    assert ('支持' if positive else '未决') in span_text(answer, trace)
     current=next(r for r in answer['source_snapshot']['requirements'] if r['text']=='检验当前假设 h1')
     assert (next(o for o in answer['requirement_outcomes'] if o['requirement_id']==current['id'])['status']=='answered')==positive
     if status=='postcommit_artifact':artifact.write_text('{}',encoding='utf-8')
@@ -751,7 +753,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
         assert hid not in verified
         pending=next(p for p in view['pending_findings'] if p['id']==hid)
         assert pending['status']==('stale' if status=='postcommit_artifact' else 'evidence_insufficient')
-        if status!='postcommit_artifact':assert pending['relation']=='unresolved' and pending['gap']==trace['rendered_text']
+        if status!='postcommit_artifact':assert pending['relation']=='unresolved' and pending['gap']==span_text(answer, trace)
     assert read_answer(loop.session_id,ref)['body']==answer['body']
     assert original_path.read_bytes()==original_bytes
 

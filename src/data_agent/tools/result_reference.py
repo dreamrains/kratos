@@ -3,6 +3,18 @@ import hashlib
 import json
 
 
+def structured_result_identity(tool_call_id: str, data) -> tuple[str, str]:
+    """Return a bounded content address and the canonical payload digest."""
+    payload_digest = structured_result_digest(data)
+    return _structured_result_name(tool_call_id, payload_digest), payload_digest
+
+
+def _structured_result_name(tool_call_id, payload_digest):
+    call_digest = hashlib.sha256(str(tool_call_id).encode("utf-8")).hexdigest()
+    return f"result-{call_digest[:12]}-{payload_digest.removeprefix('sha256:')[:12]}"
+
+
+
 def load_result_reference(reference, *, expected_receipt_id=None):
     from data_agent.tools.file_ops import _safe_path
     from data_agent.agent.context import get_current_context
@@ -31,9 +43,17 @@ def structured_result_digest(payload):
     return "sha256:" + hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
 
 
-def verify_result_binding(context, receipt, payload, reference, digest):
+def verify_result_identity(receipt, reference, digest):
     if receipt.get("structured_result_sha256") != digest:
         raise ValueError("Result file does not match its successful tool receipt")
+    key = _structured_result_name(receipt.get('tool_call_id') or receipt['tool_name'], digest)
+    if str(reference).replace('\\','/') != 'tool_outputs/'+key+'_detail.json':
+        from data_agent.agent.publication.contracts import ContractError
+        raise ContractError('result_contract_mismatch','原结果内容地址与实际调用及完整结果不一致。')
+
+
+def verify_result_binding(context, receipt, payload, reference, digest):
+    verify_result_identity(receipt, reference, digest)
     identities = receipt.get("data_identities", {})
     for name, identity in identities.items():
         # Comparing an existing host receipt does not expose raw data. A

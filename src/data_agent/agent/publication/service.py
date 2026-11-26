@@ -4,6 +4,7 @@ This service has no tool executor, planner, storage or Provider transport. The
 application owns receipt resolution, the one turn instance and durable commit.
 """
 from copy import deepcopy
+from data_agent.agent.delivery_contracts import OPEN_KINDS
 from data_agent.agent.publication.audit import review_parts, source_gap_products
 from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, encode,
@@ -375,6 +376,14 @@ class PublicationService:
                 **{key:artifacts[ref]['target']['chart_binding'][key] for key in ('metadata_ref','metadata_sha256')}}}
             for (kind,ref),owners in product_owners.items() if kind=='artifact' and ref not in prior_charts
             and artifacts[ref].get('type')=='chart']
+        retained_charts={row['artifact']['id']:row for row in self.retained_presentation
+            if row.get('purpose')=='chart_presentation'}
+        for part in chart_parts:
+            ref=part['chart_artifact']['ref']
+            prior=retained_charts.get(ref)
+            if (prior is not None and prior['artifact']==artifacts[ref]
+                    and set(prior['requirement_ids'])==set(part['requirement_ids'])):
+                part['_retained_chart_presentation']=True
         scale_groups = {}
         for (kind, ref), owners in product_owners.items():
             if kind != 'claim':
@@ -473,7 +482,7 @@ class PublicationService:
         readonly={position['slot'] for position in positions if position.get('readonly')}
         if any(row.get('readonly') or row['slot'] in readonly or row.get('role')=='execution_data' for row in proposals):
             raise ContractError('readonly_execution_data','实际执行数据只由宿主提供，终稿不能改写或拼接。')
-        retained_positions={encode(row['source_binding']):row for row in self.retained_presentation}
+        retained_positions={encode(row['source_binding']):row for row in self.retained_presentation if 'source_binding' in row}
         for position in positions:
             if not position.get('open_default') or position['slot'] in proposed_slots:
                 continue
@@ -590,7 +599,7 @@ class PublicationService:
             'support_refs':[row['binding']['requirement_id']],
             'report_title_binding':deepcopy(row['binding']),'report_source':deepcopy(row['source'])}
             for row in self.report_titles if row['binding']['requirement_id'] in active]
-        audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts + chart_parts + scale_parts + [
+        audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts + [part for part in chart_parts if not part.get('_retained_chart_presentation')] + scale_parts + [
             part for part in presentation_parts if not part.get('_retained_execution_data')]
         audit_parts += [part for part in report_parts
             if self._accepted_report_titles.get(encode(part['report_title_binding']))!=title_context]
@@ -673,6 +682,10 @@ class PublicationService:
         else:
             decisions={p['part_id']:{'disposition':'unassessed','reason':self.model_view_issue['reason']} for p in audit_parts}
             audit_status='unavailable'
+        for part in chart_parts:
+            if part.get('_retained_chart_presentation'):
+                decisions[part['part_id']]={'disposition':'accept',
+                    'reason':'同一规则、披露范围及准确图原件的原审核决定保留。'}
         for part in presentation_parts:
             if part.get('_retained_execution_data'):
                 decisions[part['part_id']]={'disposition':'accept','reason':'同份披露范围与准确执行原件的原接受内容保留。',
@@ -762,7 +775,7 @@ class PublicationService:
             decision=decisions[part['part_id']]
             if decision['disposition']!='accept':
                 for rid in part['requirement_ids']:coverage_gaps[rid].append(decision['reason'])
-            renderer.add(None,part_id=part['part_id'],kind='constraint',requirement_ids=part['requirement_ids'],
+            renderer.add(None,part_id=part['part_id'],kind='constraint',purpose='chart_presentation',requirement_ids=part['requirement_ids'],
                 disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
                 reason=decision['reason'],semantic_reviewed=not bool(decision.get('issue')))
         accepted_scales = [part['declaration'] for part in carried_scale_parts]
@@ -957,7 +970,7 @@ class PublicationService:
                 delivery_ids=list(dict.fromkeys(formal_deliveries.get(part['part_id'], ()))))
         for part in self.retained_text:
             owners = part['requirement_ids']
-            renderer.add(part['rendered_text'], part_id=(part['part_id'] if part['kind']=='hypothesis' else 'retained:' + part['part_id']), kind=part['kind'], ref=part.get('ref'),
+            renderer.add(part['text'], part_id=(part['part_id'] if part['kind']=='hypothesis' else 'retained:' + part['part_id']), kind=part['kind'], ref=part.get('ref'),
                          requirement_ids=owners, purpose=part['purpose'], claim_refs=part.get('claim_refs', ()),
                          semantic_reviewed=True, reason=part['reason'],
                          source_turns=[active[rid]['source_turn'] for rid in owners])
@@ -1080,6 +1093,21 @@ class PublicationService:
                     reason = " ".join(dict.fromkeys(reasons))
                     displayed = dict(req, reviewed_missing_spans=reviewed_missing_spans[rid],
                                      undelivered_claims=[claims[ref] for ref in sorted(missing_claims)])
+                    pending=list(displayed.get('pending_deliveries',()))
+                    for origin in req.get('obligation_origins',()):
+                        delivery=origin.get('proposed_delivery')
+                        if delivery is None or origin.get('products'):continue
+                        if delivery['kind'] in OPEN_KINDS:continue
+                        if any(delivery['id'] in values for values in formal_deliveries.values()):continue
+                        reviewed=decisions.get('business_obligation:'+delivery['id'],{})
+                        if reviewed.get('disposition')!='accept' or reviewed.get('issue'):continue
+                        if any(row['id']==delivery['id'] for row in pending):continue
+                        scope=delivery['scope']
+                        pending.append({'id':delivery['id'],'kind':delivery['kind'],
+                            'datasets':list(scope.get('datasets',())), 'metrics':list(scope.get('metrics',())),
+                            'hypothesis_ids':list(scope.get('hypothesis_ids',())), 'quantity':scope.get('quantity',''),
+                            'status':gap['status'] if gap else 'not_computed'})
+                    displayed['pending_deliveries']=pending
                     public_gaps.append((displayed,status,missing_purposes | unreviewed_purposes[rid],
                                         coverage_gaps[rid],reason))
             if rid in preserved_outcomes:
@@ -1131,9 +1159,24 @@ class PublicationService:
                         and owner['ref'] in part.get('scope_claims',())
                     or 'requirement_id' in owner and part['kind']=='gap' and part.get('ref')==owner['requirement_id'])]
         delivered_artifacts={aid for member in delivered.values() for aid in member['artifact']}
+        saved_trace=[]
+        span_digests={}
+        for row in renderer.trace:
+            span=(row['start'],row['end'])
+            value=row['rendered_text']
+            if span not in span_digests:
+                if value is not None and final_body[span[0]:span[1]]!=value:
+                    raise ContractError('answer_detail_binding','正式成员的原正文区间不一致。')
+                span_digests[span]=(value,digest(value) if isinstance(value,str) else None)
+            original,checksum=span_digests[span]
+            if value!=original:
+                raise ContractError('answer_detail_binding','同一原正文区间的成员文字不一致。')
+            saved_trace.append(dict({key:value for key,value in row.items() if key!='rendered_text'},
+                                    content_sha256=checksum))
         payload = {"schema":SCHEMA,"session_id":host["session_id"],"turn_id":host["turn_id"],
                    "snapshot_digest":self.snapshot.digest,"draft_digest":raw_digest,"source_snapshot":host,
-                   "body":final_body,"content_sha256":digest(final_body),"render_trace":renderer.trace,
+                   "body":final_body,"content_sha256":digest(final_body),
+                   "render_trace":saved_trace,
                    "requirement_outcomes":outcomes,"audit_status":audit_status,"issues":issues,
                    "artifact_refs":[artifacts[aid] for aid in sorted(delivered_artifacts)],
                    "review_context":{"schema":AUDIT_REQUEST_SCHEMA,"rule_context":deepcopy(self.rule_context)}}

@@ -1,7 +1,8 @@
 """Original hypothesis receipts, competing explanations, evidence, and current plans."""
 
 from __future__ import annotations
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
@@ -156,7 +157,8 @@ def test_original_q14_normal_competing_hypotheses_actual_evidence_and_unresolved
 
 def _h_bind_original_business(loop,route,names,content,*,proposals=()):
     from tests.support.publication_runtime import native_tool_receipt
-    from data_agent.agent.publication.turns import current_business_owner
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.request_requirements import request_business_owners
     from data_agent.session.history import load_canonical_history
     original=next(m for m in reversed(load_canonical_history(loop.session_id).messages) if m.get('role')=='user' and m.get('request_id'))
     assert original['content']==content
@@ -169,14 +171,19 @@ def _h_bind_original_business(loop,route,names,content,*,proposals=()):
     assert rid and started['status']=='started',started
     if proposals:
         kernel_request_frame(loop,[name for name,_ in proposals],proposed=calls[1:])
-    owner=current_business_owner(loop)
+    root=current_request_root(loop.context.analysis_state,loop.messages)
+    assert root is not None
+    owner,=request_business_owners(loop.context.analysis_state,root).values()
     assert owner and owner['id']==started['business_requirement_id'] and owner['original_text']==content
     return owner
 
 
 def assert_hypothesis_duties(loop,content):
-    from data_agent.agent.publication.turns import current_business_owner
-    owner=current_business_owner(loop)
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.agent.request_requirements import request_business_owners
+    root=current_request_root(loop.context.analysis_state,loop.messages)
+    assert root is not None
+    owner,=request_business_owners(loop.context.analysis_state,root).values()
     assert owner and owner['original_text']==content
     assert not hasattr(loop.context.analysis_state,'analysis_plan')
     assert all(d['kind']=='hypothesis' for r in loop.context.analysis_state.answer_requirements if r['id']==owner['id'] for d in r.get('necessary_deliveries',[]))
@@ -373,7 +380,7 @@ def _h_publish_original_once(loop,content,*,permitted_unknown=False,review_propo
     for claim in selected:
         spans = [t for t in answer['render_trace'] if t.get('kind') == 'claim' and t.get('ref') == claim['id']
                  and t.get('disposition') == 'accepted']
-        assert spans and all(answer['body'][t['start']:t['end']] == t['rendered_text'] for t in spans)
+        assert spans and all(answer['body'][t['start']:t['end']] == span_text(answer, t) for t in spans)
     if host.get('hypotheses'):
         assert review.calls == 1
     assert not any(c.get('target', {}).get('statistic') == 'hypothesis_status' for c in answer['source_snapshot']['claims'])
@@ -732,7 +739,7 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
         scope, = [r for r in answer['source_snapshot']['requirements'] if r['source_request'] == content]
         assert scope['request_root'] and reviewer.calls == 1
         assert not any(c['target'].get('statistic') == 'hypothesis_status' for c in answer['source_snapshot']['claims'])
-        actual_advice = {t['rendered_text'] for t in answer['render_trace'] if t.get('purpose') == 'conditional_action'
+        actual_advice = {span_text(answer, t) for t in answer['render_trace'] if t.get('purpose') == 'conditional_action'
                          and t['disposition'] == 'accepted'}
         assert actual_advice == set(advice)
         assert '未决' in answer['body'] and '已排除' not in answer['body']
@@ -1014,7 +1021,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
                  if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
     assert delivered == totals
     assert not any(c.get('target',{}).get('statistic')=='hypothesis_status' for c in answer['source_snapshot']['claims'])
-    assert '120' in answer['body'] and '130' in answer['body'] and '支持与反证冲突' in trace['rendered_text']
+    assert '120' in answer['body'] and '130' in answer['body'] and '支持与反证冲突' in span_text(answer, trace)
     assert interpretation in answer['body'] and '外部真实性' in answer['body']
     root=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'))
     coverage=next(t for t in answer['render_trace'] if t['kind']=='request' and root['id'] in t['requirement_ids'])
@@ -1031,7 +1038,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     cold = _h_original_cold_downloads(loop, answer, [statement, interpretation, '120', '130'])
     conflict, = [row for row in cold['pending_findings'] if row['id'] == hid]
     assert conflict['answer_id'] == answer['answer_id'] and conflict['relation'] == 'contested'
-    assert statement in conflict['claim'] and trace['rendered_text'] == conflict['basis']
+    assert statement in conflict['claim'] and span_text(answer, trace) == conflict['basis']
     assert totals <= {row['id'] for row in cold['verified_conclusions']}
     (tmp_path/'h08-current-same-proposition-conflict.json').write_text(json.dumps(dict(
         input=content,source=[dict(row,day=row['day'].isoformat()) for row in frame.to_dict('records')],report_order=report_order,answer=answer,

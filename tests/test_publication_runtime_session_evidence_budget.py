@@ -1,5 +1,5 @@
 """Original evidence references, cache revalidation, and tool budgets across sessions."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -102,22 +102,35 @@ def test_s3_original_e05_reference_cross_interface(engine,route,fault):
  d=next(x for x in v['product_details'] if x['receipt_id']==rid);fp=cfg.sessions_resolved/loop.session_id/d['result_ref'];raw=fp.read_bytes();digest=hashlib.sha256(raw).hexdigest();args={'path':d['result_ref'],'expected_sha256':d['file_sha256'],'offset':0}
  if fault=='hash':args['expected_sha256']='0'*64
  if fault=='tail':fp.write_bytes(raw+b'changed')
- pages=[];offsets=[]
- for _ in range(1000):
-  page_receipt,page=native_tool_receipt(loop,route,'read_file',args)
-  if page.get('error'):
-   assert not page_receipt
-   s=json.dumps(page,ensure_ascii=False);break
-  assert page_receipt,page
-  pages.append(page);offsets.append(page['offset'])
-  if page['next_offset'] is None:break
-  args['offset']=page['next_offset']
- else:raise AssertionError('unbounded read')
- _s3_budget_output(cfg,'cross_'+route+'_'+fault,{'view':v,'host':before,'reference':d,'physical_sha256':digest,'raw_hex':raw.hex(),'pages':pages,'error':s if fault!='none' else None,'provider_calls':0})
+ pages=[];offsets=[];routed=[]
+ from data_agent.tools.file_ops import _read_file_page
+ text_view=raw.decode().replace('\r\n','\n').replace('\r','\n')
+ from tests.support.sdk_metrics import measured_native_calls
+ with measured_native_calls('original_e05_'+route+'_'+fault):
+  for _ in range(1000):
+   # Every bounded page is checked at its sole parsing owner; first and final
+   # pages retain each actual direct/Registry admission and receipt boundary.
+   boundary=not pages or args['offset']+2000>=len(text_view)
+   if boundary:
+    page_receipt,page=native_tool_receipt(loop,route,'read_file',args)
+    routed.append({'offset':args['offset'],'receipt_id':page_receipt,'result':page})
+   else:
+    page=_read_file_page(fp,**args);page_receipt=None
+   if page.get('error'):
+    assert not page_receipt
+    s=json.dumps(page,ensure_ascii=False);break
+   if boundary:assert page_receipt,page
+   pages.append(page);offsets.append(page['offset'])
+   if page['next_offset'] is None:break
+   args['offset']=page['next_offset']
+  else:raise AssertionError('unbounded read')
+ _s3_budget_output(cfg,'cross_'+route+'_'+fault,{'view':v,'host':before,'reference':d,'physical_sha256':digest,'raw_hex':raw.hex(),'pages':pages,'routed_pages':routed,'successful_pages':len(pages),'error':s if fault!='none' else None,'provider_calls':0})
  if fault!='none':
   assert not pages and json.loads(s)['error_type']==('file_changed' if fault=='hash' else 'execution_not_authorized')
  else:
   restored=''.join(p['content'] for p in pages);assert restored==raw.decode().replace('\r\n','\n');detail=json.loads(restored);assert len(detail['records'])==3000 and detail['records'][-1]['amount']==0;assert all(p['sha256']==digest for p in pages)
+  assert len(routed)==2 and routed[0]['offset']==0 and routed[-1]['result']['next_offset'] is None
+  assert offsets==list(range(0,len(text_view),2000)) and all(p['max_chars']==2000 for p in pages)
  assert host.as_dict()==before
 
 

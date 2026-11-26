@@ -9,7 +9,7 @@ recorded in the run trace.
 """
 
 from __future__ import annotations
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 
 import argparse
 import csv
@@ -382,8 +382,8 @@ G3_NATIVE_AUTHORIZATION_ORACLE = {'【CONS-01】什么是 p 值，如何正确�
  '请分析新上传的 M01-action.csv。每行净贡献 net_contribution 已按 amount 减 campaign_cost 计算；比较 2026-09-07 至 2026-09-13 与 2026-09-14 至 2026-09-20 两个七日窗口的金额、活动成本、净贡献、订单数，给出描述性结论与有条件行动建议。我的行动规则是：只有在下一同口径七日窗口净贡献不低于基准期、且成本每单不高于本期时，才考虑小规模受控试验；否则暂停增加预算并复核。写清触发、停止及不能推断因果的边界。': ['tool_search', 'start_analysis', 'compare_periods'],
  '请计算并解释 D1 至 D7 留存，并判断当前证据对 D30 能支持到什么程度。D30 可以保持未知；如果使用 curve fitting 外推，只能作为拟合情景，必须逐一命名模型族、报告拟合度 R²、明确说明未做留出验证/回测/外部验证，并展示不同模型的敏感性，不得写成已经验证的预测。\n分析文件: M02-retention.csv': ['tool_search', 'start_analysis', 'curve_fitting'],
  '请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。': ['tool_search', 'start_analysis', 'compare_periods', 'create_chart'],
- '请基于当前 v1 数据提出并检验至少两种竞争性假设，使用真实工具记录支持证据、反证、冲突和仍未解决之处；只做描述性判断，不写成因果结论。\n分析文件: M04-hyp-v1.csv': ['tool_search', 'start_analysis', 'propose_hypotheses', 'compare_periods'],
- '现在把 M04-hyp-v2.csv 作为同一业务对象的新数据版本载入。请保留 v1 的假设与证据审计，重新判断哪些关系已失效、哪些仍未决，不得把 v1 证据升级为 v2 结论。\n分析文件: M04-hyp-v2.csv': ['tool_search', 'load_data', 'reload_data', 'replace_current_analysis_source', 'propose_hypotheses', 'compare_periods'],
+ '请基于当前 v1 数据提出并检验至少两种竞争性假设，使用真实工具记录支持证据、反证、冲突和仍未解决之处；只做描述性判断，不写成因果结论。\n分析文件: M04-hyp-v1.csv': ['tool_search', 'start_analysis', 'preview_data', 'propose_hypotheses', 'compare_periods'],
+ '现在把 M04-hyp-v2.csv 作为同一业务对象的新数据版本载入。请保留 v1 的假设与证据审计，重新判断哪些关系已失效、哪些仍未决，不得把 v1 证据升级为 v2 结论。\n分析文件: M04-hyp-v2.csv': ['tool_search', 'continue_analysis', 'ask_user_question', 'load_data', 'reload_data', 'replace_current_analysis_source', 'preview_data', 'propose_hypotheses', 'compare_periods'],
  '请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。\n分析文件: M01-sales.csv': ['tool_search', 'start_analysis', 'describe_dataset'],
  '请改成业务负责人表达，强调可行动含义，但不要改变数字、范围、限制和证据等级。': 'none',
  '请改成分析师表达，保留指标、计算和来源绑定，但不要改变数字、范围、限制和证据等级。': 'none',
@@ -967,7 +967,12 @@ class ScriptedClient:
         if key not in queues:
             actions=[('load_data',{'source':'upload:'+row['upload_id'],'name':row['dataset']})
                 for row in view.get('current_uploads',{}).get('uploads',[])]
-            if scenario=='M04' and number==2:actions.insert(0,('continue_analysis',{}))
+            if scenario=='M04' and number==2:
+                relations=[{'upload_id':row['upload_id'],'relation':'replace',
+                    'candidates':list(view['current_uploads']['prior_objects'])}
+                    for row in view['current_uploads']['uploads']]
+                actions[:0]=[('continue_analysis',{}),('ask_user_question',{'upload_object_binding':json.dumps({
+                    'source_ref':view['request_source']['message_ref'],'relations':relations},ensure_ascii=False)})]
             if scenario=='M01' and number==3 or scenario=='M05' and number==1:
                 actions.append(('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']}))
             elif scenario=='M01' and number==4:
@@ -1025,6 +1030,11 @@ class ScriptedClient:
         marker=f'S2-{scenario}-{number}';self._rounds[marker]+=1
         self.trace.append('s2_native_decision',scenario=scenario,number=number,step=self._rounds[marker])
         if queues[key]:
+            if key==('M04',2) and queues[key][0][0] in {'continue_analysis','ask_user_question'}:
+                name,args=queues[key][0]
+                if name not in offered:return self._response(calls=[('tool_search',{'keyword':self._discovery_keyword(name)})])
+                queues[key].pop(0)
+                return self._response(calls=[(name,args)])
             if queues[key][0][0] in {'load_data','reload_data'}:
                 name,args=queues[key][0]
                 if name not in offered:return self._response(calls=[('tool_search',{'keyword':self._discovery_keyword(name)})])
@@ -1065,7 +1075,10 @@ class ScriptedClient:
         # The finite M04 author publishes actual comparison products; the
         # preparatory preview remains inspectable in its original receipt.
         products=([slot for slot,row in model_product_slots(view).items()
-            if row['kind']=='claim' and row.get('target',{}).get('tool')=='compare_periods']
+            if row['kind']=='claim' and (row.get('target',{}).get('tool')=='compare_periods'
+                or number==2 and row.get('target',{}).get('tool')=='preview_data'
+                and row.get('target',{}).get('dataset')=='M04-hyp-v2'
+                and row.get('target',{}).get('business_product',{}).get('parameters',{}).get('preview_output')=='data')]
             if scenario=='M04' else [])
         return self._response(calls=[('submit_answer',{'content':content,'products':products})])
 

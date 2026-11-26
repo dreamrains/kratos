@@ -28,7 +28,7 @@ def curve_business_parameters(arguments):
 
 
 def _curve_parameters(mode, arguments):
-    """The original applied curve configuration, shared with source verification."""
+    """The original applied curve configuration."""
     parameters={'mode':mode,'zero_values':arguments.get('zero_values','exclude')}
     for key,default in (('weight_col',''),('mature_through_col',''),('value_scale','unknown'),('compare_weights',False)):
         value=arguments.get(key,default)
@@ -53,8 +53,8 @@ def _curve_series_columns(series_columns):
     return [item.strip() for item in series_columns.split(',') if item.strip()]
 
 
-def curve_method(result, arguments):
-    """The verified producer's same method metadata for every actual member."""
+def _curve_method(result, arguments):
+    """The original producer's same method metadata for every actual member."""
     from copy import deepcopy
     wide=bool(arguments.get('series_columns'))
     values=list(dict.fromkeys(point['column'] for point in result['points'])) if wide else [arguments['y_col']]
@@ -407,9 +407,14 @@ def curve_fitting(name: str, series_columns: str = "", x_col: str = "", y_col: s
     if compare_weights:
         receipt["sensitivity"] = _weight_sensitivity(points)
     receipt['observed_x_range']=observed_range
+    def finish(summary):
+        receipt['curve_observation']=_curve_method(receipt,dict(series_columns=series_columns,
+            x_col=x_col,y_col=y_col,value_scale=value_scale,compare_weights=compare_weights,
+            weight_col=weight_col,mature_through_col=mature_through_col))
+        return ToolResult(summary=summary,data=receipt)
     if len(points) < 5:
         receipt.update(reason_code="insufficient_points", points=points, fits=[])
-        return ToolResult(summary="可用拟合点不足（至少需要 5 个不同 x）", data=receipt)
+        return finish("可用拟合点不足（至少需要 5 个不同 x）")
     x = np.asarray([point["x"] for point in points], dtype=float)
     y = np.asarray([point["y"] for point in points], dtype=float)
     fits, excluded = [], {}
@@ -440,4 +445,4 @@ def curve_fitting(name: str, series_columns: str = "", x_col: str = "", y_col: s
         receipt["scenarios"]=scenarios
     receipt['chart_data'],receipt['chart_columns']=curve_chart_data(receipt)
     summary = f"最佳描述曲线: {receipt['best_family'] or '无'}；有效点 {len(points)}。"
-    return ToolResult(summary=summary, data=receipt)
+    return finish(summary)

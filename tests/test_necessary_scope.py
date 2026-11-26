@@ -1,3 +1,4 @@
+from tests.support.source_units import external_source_write
 """Original intent through real tools, the original card and durable choices."""
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -266,7 +267,7 @@ def test_scope_card_cannot_authorize_after_relevant_identity_changes(engine,chan
     active=confirmation_runtime.suspend_confirmation(loop, signal,turn_id='scope',frame=frame)
     record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,active.confirmation_id)
     scope=loop.context.workspace_scope
-    if change=='source_version':loop.context.workspace.add('orders',pd.DataFrame({'amount':[999]}))
+    if change=='source_version':external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}),restore=True)
     else:scope=replace(scope,phase='execution',allowed_datasets=frozenset())
     assert not confirmation_binding_is_current(record,context=loop.context,scope=scope)
     assert not any(r.get('confirmed_necessary_scope') for r in effective(loop))
@@ -448,7 +449,7 @@ def test_resolved_choice_keeps_only_selected_source_applicability_without_rewrit
     assert set(record.resolution_params['necessary_scope_binding']['objects'])=={'A','B'}
     scope=loop.context.workspace_scope
     if fault=='version':
-        loop.context.workspace.add(changed,pd.DataFrame({'amount':[20,30,40,50]}))
+        external_source_write(loop,changed,pd.DataFrame({'amount':[20,30,40,50]}),restore=True)
         loop.context.workspace.persist_dataset(loop.session_id,changed)
         loop.context.workspace.save_meta(loop.session_id)
     else:
@@ -471,7 +472,7 @@ def test_pending_choices_keep_all_dependencies_and_a_cached_resolved_flag_does_n
     record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,active.confirmation_id)
     scope=loop.context.workspace_scope
     if fault=='version':
-        loop.context.workspace.add('B',pd.DataFrame({'amount':[99]}))
+        external_source_write(loop,'B',pd.DataFrame({'amount':[99]}),restore=True)
         loop.context.workspace.persist_dataset(loop.session_id,'B')
         loop.context.workspace.save_meta(loop.session_id)
     else:scope=replace(scope,phase='execution',allowed_datasets=frozenset({'A'}))

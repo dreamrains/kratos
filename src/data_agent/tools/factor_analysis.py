@@ -118,6 +118,13 @@ def _factor_result(frame, name, target, features, unit_col, time_col, identity):
     def finish(reason):
         receipt["reason_code"]=reason
         receipt["top_drivers"]=receipt["estimates"] or receipt["bivariate_associations"]
+        from copy import deepcopy
+        receipt['attribution_method']=dict(deepcopy(receipt['parameters']),method=receipt['method'],
+            status=receipt['status'],reason_code=reason,claim_ceiling=receipt['claim_ceiling'],
+            effective_n=receipt['effective_n'],source_rows=receipt['observation']['source_rows'],
+            excluded_rows=receipt['observation']['excluded_rows'],excluded_features=deepcopy(receipt['excluded_features']),
+            unstable_features=deepcopy(receipt['unstable_features']),
+            filter_fields=[column for column,audit in receipt['observation']['columns'].items() if audit['used_for_filter']])
         return receipt
     def unknown_estimates():
         return [{"feature":c,"coefficient":None,"confidence_interval_95":[None,None],"p_value":None,"p_value_holm":None,"vif":None,"reliable":None} for c in usable]

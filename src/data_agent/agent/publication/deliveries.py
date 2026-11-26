@@ -58,8 +58,6 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None, reuse=(), unchang
         declared=producing_ids(p["receipt_id"] for p in claim["basis_refs"])
         derivation=claim.get("derivation",{})
         members=[claim["id"]]
-        if target.get("tool")=="curve_fitting" and path==["points"]:
-            members.extend(c["id"] for c in claims if c["id"]!=claim["id"] and c["basis_refs"][0]["receipt_id"]==claim["basis_refs"][0]["receipt_id"] and c["basis_refs"][0]["result_path"][:1]==["points"])
         rows.append({"id":claim["id"],"kind":kind,"claim_ids":members,"artifact_ids":[],
             "catalog_binding":deepcopy(claim["basis_refs"][0].get("catalog_binding")),
             "file_binding":deepcopy(claim["basis_refs"][0].get("file_binding")),

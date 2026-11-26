@@ -1,4 +1,4 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import persist_original_data
 """Request display and local settlement through the normal loop and saved AA.
 

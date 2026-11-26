@@ -1,4 +1,5 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import native_method_result
 from tests.support.publication_inputs import persist_original_data,load_original_input
 from data_agent.tools.registry import registry
@@ -188,9 +189,9 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine,mon
   def caption_visible(markdown):
    parsed=CaptionHTML();parsed.feed(_markdown_to_html(markdown));return ''.join(parsed.parts)
   span,=[t for t in answer['render_trace'] if t['kind']=='artifact' and t['ref']==published['id'] and t['disposition']=='accepted']
-  caption_block,separator,_=span['rendered_text'].partition('\n\n')
-  assert separator and caption_visible(caption_block).strip()==caption and span['rendered_text'].count('/api/files/sessions/'+sid+'/'+published['path'])==1
-  assert answer['body'][span['start']:span['end']]==span['rendered_text']
+  caption_block,separator,_=span_text(answer, span).partition('\n\n')
+  assert separator and caption_visible(caption_block).strip()==caption and span_text(answer, span).count('/api/files/sessions/'+sid+'/'+published['path'])==1
+  assert answer['body'][span['start']:span['end']]==span_text(answer, span)
   assert caption_visible(answer['body']).count(caption)==1 and ''.join(v['text'] for k,v in events if k=='text_delta')==answer['body']
   assert any(m.get('content')==answer['body'] and m.get('answer_ref')==msg['answer_ref'] for m in refresh['messages'])
   assert caption in caption_visible((root/'reports'/md['artifact_path'].split('/')[-1]).read_text(encoding='utf-8'))
@@ -275,7 +276,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine,mon
    assert accepted['target']['receipt_id']==chart_receipt['id'] and accepted['target']['parameters']==registry.get(accepted['target']['tool']).effective_arguments(chart_receipt['arguments'])
    assert accepted['target']['data_identities']==chart_receipt['data_identities']
    spans=[t for t in answer['render_trace'] if t['kind']=='artifact' and t['ref']==accepted['id'] and t['disposition']=='accepted']
-   assert spans and all(answer['body'][t['start']:t['end']]==t['rendered_text'] and chart.name in t['rendered_text'] for t in spans)
+   assert spans and all(answer['body'][t['start']:t['end']]==span_text(answer, t) and chart.name in span_text(answer, t) for t in spans)
    assert len(auxiliary.audit_requests)==1 and not model.audit_requests
    assert meta['static_image']['status']=='failed' and meta['static_image']['attempts']==1 and meta['static_image']['exception_type']=='RuntimeError'
    markdown=root/'reports'/md['artifact_path'].split('/')[-1];markdown_raw=markdown.read_bytes();markdown_text=markdown_raw.decode('utf-8')

@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Original diag08 proposal and complete responsibility boundaries, no Provider."""
 from copy import deepcopy
 import json
@@ -19,11 +20,11 @@ def original_request(engine):
     # no historical session, data or receipt is modified or trusted as current.
     user = json.loads(Path('tests/fixtures/s5-refactor-diag08/original-request.json').read_text('utf-8'))
     args = json.loads(Path('tests/fixtures/s5-refactor-diag08/original-plan-03.json').read_text('utf-8'))
-    loop = AgentLoop(client=object(),session_id='0b92c60fe9c1')
+    loop = AgentLoop(client=object(),session_id='0b92c60fe9c1',auxiliary_llm_client=engine[0].auxiliary_llm_client)
     with use_agent_context(loop.context):
         from data_agent.tools.data_io import _record_trust_workflow
         data = pd.read_csv('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
-        loop.context.workspace.add('M01-sales',data)
+        persist_original_data(loop,'M01-sales',data)
         _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='M01-sales',
             df=data,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
         loop._reset_turn_tracking()

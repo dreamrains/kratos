@@ -87,7 +87,7 @@ def _merge_keys(parameters,left_columns,right_columns):
     return left,right
 
 
-def transform_method(arguments,schemas):
+def _transform_method(arguments,schemas):
     """The existing transform's actual configuration, without unused JSON.
 
     Schemas come from this execution's exact input versions. This describes
@@ -735,7 +735,7 @@ def transform_data(
         ensure_ascii=False,
     ) if p else ""
     sources=list(dict.fromkeys([name,other_name])) if operation=="merge" else [name]
-    method=(transform_method(locals(),{name:list(df.columns),**({other_name:list(other_df.columns)} if operation=='merge' else {})})
+    method=(_transform_method(locals(),{name:list(df.columns),**({other_name:list(other_df.columns)} if operation=='merge' else {})})
         if operation not in {'filter','resample'} else None)
     derive_result = (workspace.derive_multi(sources,target_name,result,expression=f"{operation}: {expression}")
         if operation=="merge" else workspace.derive(name,target_name,result,expression=f"{operation}: {expression}"))

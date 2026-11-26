@@ -1,7 +1,10 @@
 """Original request scope, authorization, confirmation, budgets, and decision logs."""
 
 from __future__ import annotations
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.source_units import external_source_write
+from tests.support.publication_inputs import persist_original_data
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import load_original_input,read_original_frame
 from tests.support.publication_runtime import native_tool_receipt,native_method_call
 from data_agent.tools.registry import registry
@@ -59,7 +62,7 @@ def test_original_i07_i08_joint_quality_dependency_cross_interfaces(engine,tmp_p
         name="dataset_contracts" if form in {"missing_contract","missing_target_contract"} else "cleaning_logs"
         ref=next(r for r in getattr(state,name) if r["dataset"]==("sales" if form=="missing_target_contract" else "other"))
         ref["artifact_path"]=str(Path(ref["artifact_path"]).with_name("missing-original.json"))
-    elif form=="changed_version":loop.context.workspace.add("other",pd.DataFrame({"amount":[1.,2.]}))
+    elif form=="changed_version":external_source_write(loop,"other",pd.DataFrame({"amount":[1.,2.]}),restore=True)
     text="报告sales销售额；同时尝试依赖sales和other的合并金额，坏表及其原证据缺口不得被当前sales掩盖。"
     from data_agent.llm.client import ToolCall
     own_args={'code':"result={'销售额':float(get_dataset('sales')['amount'].sum())}",'inputs':['sales'],'outputs':[{'key':'销售额','kind':'measurement'}]}
@@ -202,7 +205,7 @@ def test_original_i03_decline_and_advice_cross_interfaces(engine,tmp_path,route,
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_runtime import request
-    loop,_=engine;frame,args,spec=_p1_comparison();loop.context.workspace.add("sales",frame)
+    loop,_=engine;frame,args,spec=_p1_comparison();persist_original_data(loop,"sales",frame)
     request(loop,"请分析收入下降原因并给出分析建议；比较2026-09-01至2026-09-06与2026-09-07至2026-09-12的amount，只能作描述性观察，原因缺少对照时保持证据不足。",[spec],purposes=["interpretation","conditional_action"])
     rid,raw,summary=_p1_original_call(loop,route,"compare_periods",args);assert rid,summary
     audits=[]
@@ -235,7 +238,7 @@ def test_original_i12_data_column_and_pending_risk_cross_interfaces(engine,tmp_p
     from tests.test_trusted_publication_runtime import request,draft
     loop,_=engine;frame,args,spec=_p1_comparison()
     if case=="no_data":loop.context.workspace.remove("orders")
-    else:loop.context.workspace.add("sales",frame.drop(columns="amount") if case=="missing_column" else frame)
+    else:persist_original_data(loop,"sales",frame.drop(columns="amount") if case=="missing_column" else frame)
     if case=="high_risk":
         state=loop.context.analysis_state;state.set_active_dataset("sales");state.active_scope["active_mode"]="data_loaded"
         _record_trust_workflow(session_id=loop.session_id,state=state,dataset="sales",df=loop.context.workspace.get("sales"),applied=[],needs_confirm=[{"column":"amount","action":"ambiguous_numeric","requires_confirmation":True,"reason":"Amount unit requires business confirmation."}],quality={"quality_score":90},interpretation_data={"columns_classified":{"time_columns":["day"],"key_metrics":["amount"]}},detail_path="")
@@ -470,7 +473,7 @@ def test_original_blocked_distribution_preserves_only_verified_empty_diagnostic(
     _joint_trust_original(loop,"diagnostic",frame,True)
     if case=="missing_original":
         ref=loop.context.analysis_state.dataset_contracts[-1];ref["artifact_path"]=str(Path(ref["artifact_path"]).with_name("missing-original.json"))
-    elif case=="changed_version":loop.context.workspace.add("diagnostic",frame.assign(amount=[1.,3.]))
+    elif case=="changed_version":external_source_write(loop,"diagnostic",frame.assign(amount=[1.,3.]),restore=True)
     request(loop,"报告当前amount分布诊断，统计量未知保持未知；源数据blocked不代表数据可用于正式推断。",[{"kind":"table","scope":{"datasets":["diagnostic"],"metrics":["amount"]}},{"kind":"measurement","scope":{"datasets":["diagnostic"],"metrics":["amount"],"quantity":"mean"}}])
     rid,raw,summary=_p1_original_call(loop,route,"distribution_analysis",{"name":"diagnostic","columns":"amount"});assert rid,summary
     if case=="tampered":raw["amount"]["mean"]=999.;_tamper(loop,engine[1],rid,raw)
@@ -491,7 +494,7 @@ def test_original_blocked_distribution_preserves_only_verified_empty_diagnostic(
 def test_original_q07_explicit_classification_keeps_checks_without_name_approval(engine,tmp_path,route,case):
     from tests.support.native_method_cases import _ml_frame
     from tests.test_trusted_publication_runtime import request
-    loop,_=engine;loop.context.workspace.add('modeldata',_ml_frame(True,labels=(2,3)))
+    loop,_=engine;persist_original_data(loop,'modeldata',_ml_frame(True,labels=(2,3)))
     args={'name':'modeldata','target_col':'target','features':'x,z' if case=='ready' else 'absent','method':'logistic'}
     request(loop,'已授权用modeldata的x,z预测分类target，只报告当前随机留出评估，分类名称不需要额外审批。',{'kind':'fit','scope':{'datasets':['modeldata'],'metrics':['target'],'parameters':{'classification_method':'logistic','model_output':'metrics','cv_folds':0}}})
     rid,raw,summary=_p1_original_call(loop,route,'classification',args)
@@ -625,7 +628,7 @@ def test_original_blocked_source_native_diagnostics_are_not_method_readiness(eng
         raw['column_diagnostics']=[] if tool=='detect_data_quality' else {};_tamper(loop,cfg,rid,raw)
     elif case=='missing_original':
         original=Path(next(r['artifact_path'] for r in loop.context.analysis_state.dataset_contracts if r.get('dataset')=='diagnostic'));original.rename(original.with_suffix('.preserved'))
-    elif case=='changed_version':loop.context.workspace.add('diagnostic',pd.DataFrame({'amount':[100.,200.],'x':[1.,2.]}))
+    elif case=='changed_version':external_source_write(loop,'diagnostic',pd.DataFrame({'amount':[100.,200.],'x':[1.,2.]}),restore=True)
     elif case=='analysis_value':
         request(loop,'同时报告diagnostic当前amount均值；诊断不能让数值分析绕过质量门。',{'kind':'measurement','scope':{'datasets':['diagnostic'],'metrics':['amount'],'quantity':'mean'}})
         _p1_original_call(loop,route,'describe_dataset',{'name':'diagnostic'})
@@ -901,7 +904,7 @@ def test_original_o03_o04_decision_logs_follow_actual_scope_and_suspension(tmp_p
     if case in {'reused','stale'}:
         invoke(payload);service=confirmation_runtime.confirmation_service(loop);original=service.checkpoint(loop.session_id);service.respond(loop.session_id,original.confirmation_id,payload['options'][0]['value'],original.version,'answer_once')
         if case=='stale':
-            with use_agent_context(loop.context):loop.context.workspace.add('orders',pd.DataFrame(dict(day=pd.date_range('2026-10-08',periods=7),amount=[20]*7)))
+            with use_agent_context(loop.context):external_source_write(loop,'orders',pd.DataFrame(dict(day=pd.date_range('2026-10-08',periods=7),amount=[20]*7)),restore=True)
         loop._publication_turn_id='next_occurrence'
     if case=='advisory':
         from data_agent.agent.confirmation.models import ConfirmationContractError
@@ -995,7 +998,7 @@ def test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_detai
     assert table_claim['id'] in set(root.get('claim_ids',[]))|set(root.get('product_claim_ids',[]))
     table_spans=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==table_claim['id'] and t.get('disposition')=='accepted'];assert table_spans
     for span in table_spans:
-        shown=span['rendered_text'];assert answer['body'][span['start']:span['end']]==shown and root['id'] in span['requirement_ids']
+        shown=span_text(answer, span);assert answer['body'][span['start']:span['end']]==shown and root['id'] in span['requirement_ids']
         tables=[table for table in table_rows(shown) if table and table[0]==['name','count','revenue']]
         assert len(tables)==1 and len(tables[0])==n+1 and [row[0] for row in tables[0][1:]]==frame['name'].tolist()
         assert all(has_record(shown,row) for row in expected_rows)

@@ -1,3 +1,5 @@
+from tests.support.source_units import external_source_write
+from tests.support.publication_inputs import persist_original_data
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_candidate, component_draft, component_snapshot, confirmed_component_snapshot
@@ -25,18 +27,15 @@ def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool
     from tests.test_trusted_publication_semantics import execute
     from tests.test_r3_comparison_host_claims import _actual_comparisons
     loop,cfg=_actual_comparisons(engine)
-    component_ids=list(loop.context.turn_requirement_ids)
-    loop.context.workspace.add("sales",_source())
+    persist_original_data(loop,"sales",_source())
     request(loop,"保留分组各计数和金额",{'kind':'table','scope':{'datasets':['sales'],'parameters':{
         'transform_operation':'group_aggregate','transform_parameters':{'group_by':['channel'],'agg':{'amount':['sum','count','size'],'order_id':['nunique']}},'transform_output':'measurement_records'}}})
     rid,result=execute(loop,"transform_data",{"name":"sales","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":"amount","functions":["sum","count","size"]},{"column":"order_id","functions":["nunique"]}]})
-    component_ids.extend(loop.context.turn_requirement_ids)
     request(loop,"辅助 Python 描述",{'kind': 'measurement', 'scope': {'datasets': ['sales'],'quantity':'value','parameters':{'python_output':'rows'}}})
     auxiliary_id,auxiliary=execute(loop,"run_python",{"code":"df=get_dataset('sales'); result={'rows':len(df)}","purpose":"preserve auxiliary result",'inputs':['sales'],'outputs':[{'key':'rows','kind':'measurement'}]})
-    loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
     first=result["measurement_records"][0]
     assert first=={"channel":"A","amount_sum":20.0,"amount_count":2,"amount_size":3,"order_id_nunique":2}
-    host=component_snapshot(loop);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(draft(host)).get('sections', []));assert error is None
+    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(draft(host)).get('sections', []));assert error is None
     assert "amount_sum" in visible_text(body) and has_number(body, 'amount：后期', 11)
     raw_rows=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==auxiliary_id and c['basis_refs'][0]['result_path']==['result_data','rows'])
     assert raw_rows['value']==auxiliary['result_data']['rows']==4 and raw_rows['target'].get('completion_gap')
@@ -46,7 +45,7 @@ def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==auxiliary_req['id'])['status']!='answered'
     from data_agent.agent.publication.facts import _safe_path
     _safe_path(loop.context.analysis_state.tool_receipts[-2]["detail_ref"]["path"]).write_text("corrupt",encoding="utf-8")
-    changed=component_snapshot(loop);body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(draft(changed)).get('sections', []));assert error is None
+    changed=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(draft(changed)).get('sections', []));assert error is None
     assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in changed.as_dict()["claims"])
     assert has_number(body, 'amount：后期', 11) and "结果表（sales）：证据不足" in body
     grouped_req=next(r for r in changed.as_dict()['requirements'] if r['text']=='保留分组各计数和金额')
@@ -100,7 +99,7 @@ def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
     assert "2026-09-01 00:00:00" in body and "2026-09-04 00:00:00" in body
     assert (has_pair(body, '源观测日期含首尾日数', '4 天') or '源观测日期含首尾日数：4 天' in visible_text(body))
     frame=loop.context.workspace.get("sales"); frame.loc[0,"date"]=pd.Timestamp("2026-08-31")
-    loop.context.workspace.add("sales",frame)
+    external_source_write(loop,"sales",frame)
     changed=component_snapshot(loop)
     assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in changed.as_dict()["claims"])
     body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(draft(changed)).get('sections', [])); assert error is None
@@ -141,10 +140,8 @@ def test_current_presentation_request_changes_only_the_verified_aggregate_claim(
 
 def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(engine):
     loop,cfg,rid,result=_grouped(engine)
-    component_ids=list(loop.context.turn_requirement_ids)
     request(loop,"请给出有条件行动建议。",kind="conditional_action")
-    loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
-    snap=component_snapshot(loop);req=next(r for r in snap.as_dict()["requirements"] if r["text"]=="请给出有条件行动建议。")
+    snap=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);req=next(r for r in snap.as_dict()["requirements"] if r["text"]=="请给出有条件行动建议。")
     # Inspect missing-content handling through an isolated no-auditor service.
     # This is not a first runtime publication: the real loop below still owns
     # exactly one review, for the rejected action proposal under this root.
@@ -167,10 +164,8 @@ def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(
 
 def test_confirmed_partial_result_keeps_observation_and_itemizes_missing_result(engine):
     loop,cfg,candidate,service,rid,result=_formula(engine,choice="both",columns=["order_amount"])
-    component_ids=list(loop.context.turn_requirement_ids)
     request(loop,"判断促销增量是否成立",kind="gap")
-    loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
-    snap=confirmed_component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
+    snap=confirmed_component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
     assert result["measurement_records"]==[{"channel":"all","order_amount_sum":120}]
     assert has_number(body, 'order_amount_sum', 120) and "账面净收益：未计算" in body and "判断促销增量是否成立：证据不足" in body
     assert not any(c.get("target",{}).get("statistic")=="accounting_net" for c in snap.as_dict()["claims"])
@@ -192,11 +187,10 @@ def test_partial_scope_requires_resolved_same_session_business_confirmation(engi
     if fault=="changed_scope": _change_record(loop,cfg,service,candidate,spec_version="changed_spec")
     if fault=="missing_response_id": _change_record(loop,cfg,service,candidate,response_id="")
     if fault=="changed_source":
-        frame=loop.context.workspace.get("promo");frame.loc[0,"increment"]+=1;loop.context.workspace.add("promo",frame)
-        from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
-        from data_agent.session.history import load_canonical_history
-        candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id=candidate.turn_id,workspace=loop.context.workspace,canonical_history=load_canonical_history(loop.session_id),**candidate.resolution_params["measurement_mapping"])
-        current=ConfirmationRequest.from_candidate(candidate)
+        frame=loop.context.workspace.get("promo");frame.loc[0,"increment"]+=1
+        external_source_write(loop,"promo",frame,restore=True)
+        # The original card must fail against this real successor version;
+        # rebuilding a card would change the identity under examination.
     if fault=="corrupt":
         from data_agent.agent.confirmation.store import ConfirmationStore
         ConfirmationStore(cfg.sessions_resolved,loop.session_id).events_path.write_text('broken',encoding='utf-8')
@@ -237,7 +231,7 @@ def test_selected_formula_is_visible_in_the_real_business_choice(engine,fault):
 def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(engine,choice,expected):
     loop,cfg,candidate,service,rid,result=_formula(engine,choice="both" if choice in {"missing_cost","old_version"} else choice,missing=choice=="missing_cost")
     if choice=="old_version":
-        frame=loop.context.workspace.get("promo");frame.loc[0,"order_amount"]+=1;loop.context.workspace.add("promo",frame)
+        frame=loop.context.workspace.get("promo");frame.loc[0,"order_amount"]+=1;external_source_write(loop,"promo",frame)
     snap=confirmed_component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
     owned=[c for c in snap.as_dict()["claims"] if c.get("target",{}).get("statistic")=="accounting_net"]
     if expected is None:
@@ -272,7 +266,7 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     if fault=="changed_source":
         with use_agent_context(loop.context):
-            frame=loop.context.workspace.get("sales");frame.loc[0,"amount"]=99;loop.context.workspace.add("sales",frame)
+            frame=loop.context.workspace.get("sales");frame.loc[0,"amount"]=99;external_source_write(loop,"sales",frame)
     if fault=="missing_answer": (cfg.sessions_resolved/loop.session_id/ref["path"]).unlink()
     if fault in {"changed_source","missing_answer"}:
         with use_agent_context(loop.context),pytest.raises((ContractError,ValueError,OSError)):
@@ -313,7 +307,7 @@ def test_stale_source_or_wrong_derived_row_cannot_bind(engine,fault):
     if fault in {"changed_derived","changed_source"}:
         name="by_channel" if fault=="changed_derived" else "sales"
         frame=loop.context.workspace.get(name);frame.loc[0,"amount_sum" if fault=="changed_derived" else "amount"]=99
-        loop.context.workspace.add(name,frame)
+        external_source_write(loop,name,frame,restore=True)
     else:
         from tests.test_r3_comparison_host_claims import _tamper
         result["dataset"]="foreign_derived";_tamper(loop,cfg,rid,result)
@@ -324,7 +318,7 @@ def test_stale_source_or_wrong_derived_row_cannot_bind(engine,fault):
 
 
 def test_auto_named_grouped_result_requires_one_recorded_derived_identity(engine):
-    loop,cfg=engine;loop.context.workspace.add("sales",_source())
+    loop,cfg=engine;persist_original_data(loop,"sales",_source())
     request(loop,"计算自动命名分组结果",{'kind': 'table', 'scope': {'datasets': ['sales']}})
     rid,result=execute(loop,"transform_data",{"name":"sales","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":"amount","functions":["sum","count","size"]},{"column":"order_id","functions":["nunique"]}]})
     target=result["dataset"]
@@ -342,13 +336,11 @@ def test_auto_named_grouped_result_requires_one_recorded_derived_identity(engine
 
 def test_proven_old_source_is_local_gap_beside_current_grouped_result(engine):
     loop,cfg,old_rid,result=_grouped(engine)
-    component_ids=list(loop.context.turn_requirement_ids)
-    loop.context.workspace.add("current_sales",_source())
+    persist_original_data(loop,"current_sales",_source())
     request(loop,"保留独立当前分组结果",{'kind': 'table', 'scope': {'datasets': ['current_sales']}})
-    loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
     rid,result=execute(loop,"transform_data",{"name":"current_sales","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":"amount","functions":["sum","count","size"]},{"column":"order_id","functions":["nunique"]}]})
-    frame=loop.context.workspace.get("sales");frame.loc[0,"amount"]=99;loop.context.workspace.add("sales",frame)
-    snap=component_snapshot(loop);claims=snap.as_dict()["claims"]
+    frame=loop.context.workspace.get("sales");frame.loc[0,"amount"]=99;external_source_write(loop,"sales",frame)
+    snap=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);claims=snap.as_dict()["claims"]
     assert claims and all(c["basis_refs"][0]["receipt_id"]==rid for c in claims)
     assert not any(c["basis_refs"][0]["receipt_id"]==old_rid for c in claims)
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
@@ -426,7 +418,7 @@ def _grouped(engine, *, dated=False):
     loop, cfg=engine
     frame=_source()
     if dated: frame["date"]=pd.date_range("2026-09-01",periods=4)
-    loop.context.workspace.add("sales",frame)
+    persist_original_data(loop,"sales",frame)
     # The oracle names both subjects before execution. Source rows live in
     # source_observation; the derived row count must never satisfy sales/rows.
     transform_parameters={'group_by':['channel'],'agg':{'amount':['sum','count','size'],'order_id':['nunique']}}
@@ -482,9 +474,8 @@ def _formula(engine,*,choice="both",columns=None,missing=False):
     loop,cfg=engine
     frame=pd.DataFrame({"channel":["all"]*4,"order_amount":[20,25,35,40],"increment":[20,30,25,35],"coupon":[3,4,2,5],"channel_cost":[2,3,4,1]})
     if missing: frame["channel_cost"]=float("nan")
-    loop.context.workspace.add("promo",frame)
+    persist_original_data(loop,"promo",frame)
     request(loop,"计算账面净收益",{'kind': 'measurement', 'scope': {'datasets': ['promo'], 'metrics': ['账面净收益'], 'quantity': 'value'}})
-    component_ids=list(loop.context.turn_requirement_ids)
     history=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="aggregate_turn",workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]["request_id"],exact_span="账面净收益",dataset="promo",column="increment",cost_scopes=[["coupon"],["coupon","channel_cost"]])
     assert candidate is not None
@@ -495,7 +486,6 @@ def _formula(engine,*,choice="both",columns=None,missing=False):
         service.respond(loop.session_id,candidate.confirmation_id,response,record.version,"aggregate_choice")
     if columns is not None:
         request(loop,"报告已观测的订单金额原列合计",{'kind':'table','scope':{'datasets':['promo']}})
-        loop.context.turn_requirement_ids=component_ids+loop.context.turn_requirement_ids
     rid,result=execute(loop,"transform_data",{"name":"promo","save_as":"promo_group","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":col,"functions":["sum"]} for col in (columns if columns is not None else ["order_amount","increment","coupon","channel_cost"])]})
     return loop,cfg,candidate,service,rid,result
 

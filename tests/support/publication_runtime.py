@@ -1,6 +1,6 @@
 """Public-input model and session fixtures shared by publication contract tests."""
-from data_agent.agent.publication.runtime import model_product_slots
-from data_agent.agent import operation_effects
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import json
@@ -8,7 +8,6 @@ from copy import deepcopy
 from data_agent.agent.publication.contracts import digest, encode
 from types import SimpleNamespace
 from data_agent.agent.loop import AgentLoop as _NativeScopeLoop
-_native_scope_guard = _NativeScopeLoop._current_execution_scope_guard
 
 
 def reference_slots(request):
@@ -62,10 +61,8 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     if loop.context.turn_state is None:
         from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
         loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
-    # The original canonical request must exist before any permission-aware
-    # tool view is built. Kernel tests exercise other owners with an explicit
-    # maximum-permission semantic oracle, through the same typed front call.
-    # Normal SDK/app authors retain their own independent purpose branch.
+    # Persist the original before building any permission-aware tool view.
+    # The test or its fixture supplies the independent authorization author.
     save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
     ensure_request_root(loop)
@@ -89,15 +86,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     if proposed:
         frame.bind_proposed_actions(proposed)
         from data_agent.agent.execution_authorization import authorize_proposed_actions
-        from tests.support.execution_authorization import FixedAuthorizationClient
-        oracle=FixedAuthorizationClient(permitted='all')
-        auxiliary=loop.auxiliary_llm_client
-        try:
-            loop.auxiliary_llm_client=oracle
-            list(authorize_proposed_actions(loop,frame,proposed,0))
-        finally:
-            loop.auxiliary_llm_client=auxiliary
-        assert len(oracle.requests)<=1
+        list(authorize_proposed_actions(loop,frame,proposed,0))
     return frame
 
 
@@ -108,7 +97,7 @@ def kernel_response(loop, calls):
     with bind_request_frame(frame):
         return Response(tool_calls=calls)
 
-def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_guard,*,call_id=None,before_execute=None,result_kind="data"):
+def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=None,result_kind="data"):
     """Cross-interface kernel fixture with real admission, never a fixture plan."""
     import json
     from data_agent.llm.client import ToolCall
@@ -116,7 +105,8 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
     from data_agent.agent.publication.turns import admit_native_call, bind_turn_owner
     from data_agent.agent.publication.contracts import ContractError
     from uuid import uuid4
-    call=ToolCall(call_id or 'cross_interface_'+uuid4().hex,name,arguments)
+    arguments=deepcopy(arguments)
+    call=ToolCall(call_id or 'cross_interface_'+uuid4().hex,name,deepcopy(arguments))
     try:
         frame=kernel_request_frame(loop,[name], proposed=[call])
     except ContractError as error:
@@ -144,31 +134,13 @@ def native_tool_receipt(loop,route,name,arguments,_scope_guard=_native_scope_gua
     with loop._input_preparation_transaction(frame, call) as (retain, finish):
         executing=False
         try:
-            frame.validate_admission(loop)
-            from data_agent.agent.execution_authorization import require_tool_permission
-            require_tool_permission(loop,name,arguments)
             admission=admit_native_call(loop,frame,call,registry.get(name),arguments,
                 on_input_preparation=retain)
             from data_agent.agent.confirmation.models import SuspendedForConfirmation
             if isinstance(admission,SuspendedForConfirmation):
                 return '',{'status':'suspended',**loop._suspended_event(admission)}
-            error=_scope_guard(loop,name,arguments)
-            if error:return '',json.loads(error)
-            definition = registry.get(name)
-            if admission is not True and definition.input_fields is not None:
-                declarations = admission.get('execution_deliveries', []) if isinstance(admission, dict) else []
-                suspension = loop._confirm_native_input_fields(definition, arguments, declarations,
-                    guarded_scope=loop.context.workspace_scope)
-                if suspension is not None:
-                    return '', {'status': 'suspended', **loop._suspended_event(suspension)}
-            binding=operation_effects.capture_execution_binding(loop, name,arguments,admission=admission)
-            root=next(r for r in loop.context.analysis_state.answer_requirements
-                if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
-            binding['request_requirement_id']=root['id']
-            binding['requirement_ids']=list(dict.fromkeys([root['id']]+binding.get('requirement_ids',[])))
-            binding=operation_effects.seal_execution_binding(loop,binding)
-            frame.accept_admission(loop, binding)
-            with bind_turn_owner(loop,frame):
+            binding=admission
+            with loop._AgentLoop__context_operation('use'), bind_turn_owner(loop,frame):
                 if before_execute is not None:before_execute()
                 executing=True
                 result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
@@ -234,7 +206,8 @@ def native_operation_request(loop, content, tool_names, *, proposed=()):
     frame=kernel_request_frame(loop,tool_names,content,proposed=proposed)
     loop._publication_turn_id=frame.request_id
     if type(loop.client) is object:
-        loop.client=_NativeProductModel('',None,None,{},[],expected_root_kind='operation')
+        loop.client=_NativeProductModel('',None,None,{},[],expected_root_kind='operation',
+            authorization_permissions='none')
     return ensure_request_root(loop)
 
 
@@ -246,6 +219,8 @@ def request(loop,content,delivery=None,kind="result",purposes=None):
     """
     from tests.support.source_units import unit_request
     root=unit_request(loop,content,delivery)
+    if purposes is None and kind in {'knowledge','interpretation','limitation','conditional_action'}:
+        purposes=[kind]  # Explicit component oracle, never inferred from prose.
     if purposes:
         root['purposes']=deepcopy(purposes)
         loop.context.analysis_state.save()
@@ -852,7 +827,7 @@ def assert_native_call_refusal(loop,events,tool,answer,*,code,arguments,original
     assert outcomes[0]['status'] in {'failed','not_computed'}
     kept=[part for part in answer['render_trace'] if part['disposition']=='accepted']
     assert kept and all(part['kind']=='gap' and part['requirement_ids']==[roots[0]['id']]
-        and answer['body'][part['start']:part['end']]==part['rendered_text'] for part in kept)
+        and answer['body'][part['start']:part['end']]==span_text(answer, part) for part in kept)
 
 
 def public_product_slots(view, filters=None):
@@ -864,9 +839,6 @@ def public_product_slots(view, filters=None):
     selected=[]
     for slot,p in model_product_slots(view).items():
         target=deepcopy(p.get('target',{}))
-        parameters=view.get('catalog_context',{}).get('parameters',[])
-        product=target.get('business_product',{})
-        if 'parameters_ref' in product:product['parameters']=parameters[product['parameters_ref']]
         if callable(filters):
             if filters(dict(p,target=target)):
                 selected.append(slot)

@@ -16,6 +16,7 @@ from tests.support.primary_text import exact_ref
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request
 from tests.test_s5_retained_publication import fixed_review
+from tests.support.publication_inputs import persist_original_data
 
 
 def _program_snapshot(loop,dataset,keys):
@@ -24,15 +25,20 @@ def _program_snapshot(loop,dataset,keys):
     context=[c['id'] for c in host['claims'] if c['scope']['dataset']==dataset
         and c['basis_refs'][0]['result_path'] in [['result_data',key] for key in keys]]
     assert len(context)==len(keys)
-    binding={key:deepcopy(requirement[key]) for key in
-        ('claim_ids','artifact_ids','effect_ids','gap','pending_deliveries','open_purposes') if key in requirement}
-    binding['context_claim_ids']=context
-    return component_snapshot(loop,bindings={requirement['id']:binding})
+    # These bounded-expression cases own a rootless component oracle. Keep
+    # actual producer claims and method gaps; do not retarget a live root.
+    from data_agent.agent.publication.snapshots import freeze_host_snapshot
+    host.pop('schema')
+    host['requirements']=[dict(id=requirement['id'],text=requirement['text'],
+        source_turn=requirement['source_turn'],source_request=requirement['source_request'],
+        claim_ids=context,artifact_ids=[],effect_ids=[],open_purposes=['interpretation'],withdrawn=False,
+        gap={'status':'evidence_insufficient','reason':'原程序输出没有专业业务方法的独立证明。'})]
+    return freeze_host_snapshot(**host)
 
 
 def original_program(engine,*,zero=False):
     loop,_=engine
-    loop.context.workspace.add('program_source',pd.DataFrame({'baseline':[0 if zero else .16803],'comparison':[.1708]}))
+    persist_original_data(loop,'program_source',pd.DataFrame({'baseline':[0 if zero else .16803],'comparison':[.1708]}))
     request(loop,'保留当前程序算术及方法未核边界。',[
         {'kind':'table','scope':{'datasets':['program_source'],'parameters':{'python_output':key}}}
         for key in ('published','neighbor')],purposes=['interpretation'])
@@ -137,7 +143,7 @@ def test_non_program_producer_cannot_borrow_program_arithmetic_authority(engine)
 def test_original_unqualified_cp24_sentence_still_fails_forced_accept(engine):
     from tests.support.slice3_original_inputs import _original_cp_numeric_input
     loop,_=engine;frame,code,literal,texts=_original_cp_numeric_input()
-    loop.context.workspace.add('numeric_source',frame)
+    persist_original_data(loop,'numeric_source',frame)
     request(loop,'按当前原表计算两组人数乘积/整数显示、比例差/百分点/相对变化，并保留日期/版本及用户引文原文；未知不冒充正确。',
         [{'kind':'table','scope':{'datasets':['numeric_source']}}],purposes=['interpretation'])
     _,result=execute(loop,'run_python',{'code':code+"\nresult={'calculation':result}",

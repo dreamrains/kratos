@@ -7,7 +7,8 @@ normal-HTTP end-to-end witness. The v7 professional-check unit witnesses
 were retired with their model-side channel; host-side quantity/rule binding
 stays covered by the answer_references and review_rules suites.
 """
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from copy import deepcopy
 import json
@@ -253,7 +254,7 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
         item=comparison['value']['amount']
         assert item['exact_aggregates']=={'period_a':10,'period_b':40,'diff':30}
         assert item['daily_avg_a']==10 and item['daily_avg_b']==20
-        math_trace=next(t for t in a['render_trace'] if t.get('rendered_text')==GOOD_MATH)
+        math_trace=next(t for t in a['render_trace'] if span_text(a, t)==GOOD_MATH)
         assert math_trace['semantic_reviewed'] and not math_trace['professional_proofs']
         assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
         from data_agent.agent.publication.review_contract import PROTOCOL

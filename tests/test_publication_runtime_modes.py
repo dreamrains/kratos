@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 from tests.support.source_units import unit_request as native_request,external_source_write
 from tests.support.publication_inputs import persist_original_data
@@ -193,7 +194,7 @@ def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, s
     request(loop,"请评估预测缺口并解释当前观察",{"kind":"forecast","scope":bounds})
     name = "orders"
     if scope == "other_dataset":
-        name = "other"; loop.context.workspace.add(name, pd.DataFrame({"amount": [999]}))
+        name = "other"; persist_original_data(loop,name, pd.DataFrame({"amount": [999]}))
     execute(loop, "describe_dataset", {"name": name})
     snap = component_snapshot(loop); host = snap.as_dict(); req = host["requirements"][0]
     row = next(c for c in host["claims"] if c["label"] == "记录数")
@@ -599,7 +600,7 @@ def test_original_m04_rules_preserve_each_unmeasured_competitor_and_current_dire
     assert answer['requirement_outcomes'][-1]['status']=='partial'
     assert answer['requirement_outcomes'][-1]['reason']
     assert set(missing)<=set(traces)
-    assert all('未决' in traces[hid]['rendered_text'] and traces[hid]['rendered_text'] in answer['body'] for hid in missing)
+    assert all('未决' in span_text(answer, traces[hid]) and span_text(answer, traces[hid]) in answer['body'] for hid in missing)
     assert len(loop.context.analysis_state.hypothesis_sets)==1
 
 
@@ -1111,7 +1112,7 @@ def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves
     else:
         frame=pd.DataFrame({"day":[i for i in range(1,9) for _ in range(2)],"retention":[v for y in observed for v in (y,0)]})
         args={"x_col":"day","y_col":"retention"};metrics=["retention"]
-    loop.context.workspace.add("observations",frame)
+    persist_original_data(loop,"observations",frame)
     request(loop,"比较含零观测的曲线",{"kind":"series","scope":{"datasets":["observations"],"metrics":metrics,"parameters":{"zero_values":policy}}})
     rid,result=execute(loop,"curve_fitting",{"name":"observations","zero_values":policy,**args})
     expected=observed[:-1] if policy=="exclude" else [v/2 for v in observed]
@@ -1145,7 +1146,7 @@ def test_curve_zero_policy_filters_observations_before_aggregation_and_preserves
     assert traces
     for trace in traces:
         shown=accepted['body'][trace['start']:trace['end']]
-        assert shown==trace['rendered_text'] and shown
+        assert shown==span_text(accepted, trace) and shown
         cells=[cell for table in table_rows(shown) for row in table for cell in row]
         for point in result['points']:
             assert all(('未知' if value is None else str(value)) in cells for value in point.values())
@@ -1166,7 +1167,7 @@ def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault
     from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
     from tests.test_r3_comparison_host_claims import _tamper
     loop,cfg=engine
-    loop.context.workspace.add("observations",pd.DataFrame({"day":[i for i in range(1,8) for _ in range(2)],"retention":[v for y in [.55,.42,.31,.24,.18,.13,.10] for v in (y,0)]}))
+    persist_original_data(loop,"observations",pd.DataFrame({"day":[i for i in range(1,8) for _ in range(2)],"retention":[v for y in [.55,.42,.31,.24,.18,.13,.10] for v in (y,0)]}))
     request(loop,"按排除零值口径交付留存序列",{"kind":"series","scope":{"datasets":["observations"],"metrics":["retention"],"parameters":{"zero_values":"exclude"}}})
     policy="keep" if fault=="wrong_policy" else "exclude"
     rid,result=execute(loop,"curve_fitting",{"name":"observations","x_col":"day","y_col":"retention","zero_values":policy})

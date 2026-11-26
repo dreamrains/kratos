@@ -62,10 +62,25 @@ def test_original_family_selection_reaches_receipted_delivery(engine,monkeypatch
     persist_original_data(loop,'orders',frame)
     seed(loop)
     args=arguments if tool=='create_chart' else dict(name='orders',**arguments)
-    model=_NativeProductModel('计算原方法的完整结果','orders',tool,args,[])
+    class FamilyAuthor(_NativeProductModel):
+        def chat(self,messages,system='',tools=None,**kwargs):
+            if '</accepted_answer_contract>\n' in system and self.actions and self.actions[0][0]=='create_chart':
+                from tests.support.component_drafts import model_product_slots
+                import json
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                proof,=[row['ref'] for row in model_product_slots(view).values()
+                        if row.get('target',{}).get('statistic')=='rows']
+                self.actions[0][1]['evidence_ids']=proof
+            return super().chat(messages,system=system,tools=tools,**kwargs)
+    preparation=[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})] if tool=='create_chart' else []
+    if tool=='create_chart':args=dict(args,purpose='evidence')
+    model=FamilyAuthor('计算原方法的完整结果','orders',tool,args,[],preparation,
+        batch_actions=False,product_filters=[{'kind':'artifact' if tool=='create_chart' else 'claim','tool':tool,'dataset':'orders'}])
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='请实际执行orders的'+tool+'，完整交付结果及限制。')
-    result=loop.run_turn_structured('请实际执行orders的'+tool+'，完整交付结果及限制。')
+    from tests.support.sdk_metrics import measured_native_calls
+    with measured_native_calls('family_'+tool):
+        result=loop.run_turn_structured('请实际执行orders的'+tool+'，完整交付结果及限制。')
     state=loop.context.analysis_state
     assert state.accepted_answers,result
     answer=read_answer(loop.session_id,state.accepted_answers[-1])

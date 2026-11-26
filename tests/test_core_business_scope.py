@@ -1,5 +1,6 @@
+from tests.support.rendered_text import span_text
 """Business-scope authorization and direct native calculation regressions."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from data_agent.agent.publication.renderer import expand_presentation_slots
 from copy import deepcopy
 from tests.support.publication_inputs import persist_original_data
@@ -117,7 +118,9 @@ def test_ordinary_count_and_sum_deliver_without_start_plan_or_task(engine,monkey
     author=AppClient(loop,'describe_dataset',{'name':'orders','sum_columns':['amount']})
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
-    events=list(loop.stream_turn(original))
+    from tests.support.sdk_metrics import measured_native_calls
+    with measured_native_calls('ordinary_count_sum'):
+        events=list(loop.stream_turn(original))
     assert not [e for e in events if e['type'] in {'error','suspended'}],events
     state=loop.context.analysis_state
     assert not hasattr(state,'analysis_plan')
@@ -589,7 +592,7 @@ def test_ordinary_known_rows_remain_partial_without_discharge_of_unexecuted_repo
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
     author,_=run(loop,'报告orders全表记录数，并保存本次完整报告；本轮没有完成报告保存。',
-        [('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],partial=True)
+        [('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],partial=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     state=loop.context.analysis_state
     assert not hasattr(state,'analysis_plan')
     assert all(r['tool_name']!='start_analysis' for r in state.tool_receipts)
@@ -613,7 +616,9 @@ def test_plain_full_profile_delivers_complete_real_products_with_current_selecti
     author.actions=[('describe_dataset',{'name':'orders'})]
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
-    loop.run_turn_structured(original)
+    from tests.support.sdk_metrics import measured_native_calls
+    with measured_native_calls('complete_profile'):
+        loop.run_turn_structured(original)
     state=loop.context.analysis_state
     actual,=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
     assert actual['execution_deliveries']==[] and actual['arguments']=={'name':'orders'}
@@ -817,7 +822,7 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     original='Compute the sum of amount. Keep person values private; the individual record table is not requested.'
     actions=[('preview_data',{'name':'private_orders','n':3}),
              ('describe_dataset',{'name':'private_orders','record_count':False,'sum_columns':['amount']})]
-    author=PublicModel(actions,batch_actions=False)
+    author=PublicModel(actions,batch_actions=False,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'private_orders','statistic':'sum','metric':'amount'}])
     author.content=original
     author.review_originals.add(original)
     allowed=scope(datasets=('private_orders',),operations=('inspection',))
@@ -1429,7 +1434,7 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     if window=='unknown_date':original.loc[1,'when']=None
     if mode=='direct_time':original['when']=pd.to_datetime(original['when'])
     persist_original_data(loop,'date_source',original)
-    methods=['create_chart'] if mode!='curve_result' else ['curve_fitting','create_chart']
+    methods=(['top_n','create_chart'] if window=='union' else ['create_chart']) if mode!='curve_result' else ['curve_fitting','create_chart']
     native_operation_request(loop,'Compute the original chart; disclose values only within these exact two date windows, using when as the date column.',methods)
     permission=scope(datasets=('date_source',),operations=('description','chart'))
     rows={'period_a':'2026-09-01~2026-09-01',
@@ -1438,18 +1443,30 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     fields=['age','value'] if mode=='curve_result' else ['amount','when'] if mode=='direct_time' else ['amount']
     permission['output_limits']=[{'source_ref':'date_source','fields':fields,'row_scope':rows,
         'granularities':['records'] if mode=='direct_default' else ['aggregate','records'] if mode=='direct_time' else ['aggregate']}]
-    args={'chart_type':'line','data':'date_source','purpose':'exploratory','title':'Original observations'}
-    if mode=='direct_time':args.update(x_col='when',y_col='amount')
-    first={'name':'date_source','x_col':'age','y_col':'value','zero_values':'keep'} if mode=='curve_result' else args
+    args={'chart_type':'line','data':'date_source','purpose':'evidence' if window=='union' else 'exploratory','title':'Original observations'}
+    if mode=='direct_time':args.update(x_col='when',y_col='amount',aggregation='sum')
+    first={'name':'date_source','x_col':'age','y_col':'value','zero_values':'keep'} if mode=='curve_result' else {'name':'date_source','sort_by':'amount','ascending':True,'n':3,'columns':'when,amount' if mode=='direct_time' else 'amount'}
     author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
-        proposed=[ToolCall('actual_first',methods[0],first)])
+        proposed=[ToolCall('actual_first',methods[0],first if methods[0]!='create_chart' else args)])
     if mode=='curve_result':
         rid,curve=native_tool_receipt(loop,'registry','curve_fitting',first)
         assert [point['y'] for point in curve['points']]==[10,20,40,80,160]
         producer=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
         args.update(result_ref=producer['detail_ref']['path'],x_col='x',y_col='actual')
+    elif window=='union':
+        producer_id,ranking=native_tool_receipt(loop,'registry','top_n',first)
+        assert producer_id and [row['amount'] for row in ranking['records']]==[10,20,30]
+        producer=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==producer_id)
+    if window=='union':
+        from data_agent.agent.publication import runtime
+        from data_agent.agent.publication.products import read_products
+        proofs,_=read_products(loop.context.analysis_state,producer)
+        proof,=[row for row in proofs if row['basis_refs'][0]['result_path']==(['points'] if mode=='curve_result' else ['records'])]
+        runtime.publication_prompt(loop)
+        assert any(row['ref']==proof['id'] for row in model_product_slots(loop._publication_request_view).values())
+        args['evidence_ids']=proof['id']
     rid,result=native_tool_receipt(loop,'registry','create_chart',args,result_kind='tool')
-    assert rid and not result.is_error and result.artifacts
+    assert rid and not result.is_error and result.artifacts,result
     meta_path=cfg.sessions_resolved/loop.session_id/result.data['chart_metadata_ref']
     raw=meta_path.read_bytes();metadata=json.loads(raw)
     plotted=[_plot_array_values(trace['y']) for trace in metadata['figure']['data']]
@@ -2873,10 +2890,8 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
         assert not any(row and row[0] in {'完整有效历史覆盖','原始源行数','留出残差样本标准差'}
             for table in table_rows(body) for row in table)
     assert len(author.requests)==1 and len(reviewer.audit_requests)<=1 and len(fits)==2
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1]
-    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
-    answer=read_answer(loop.session_id,reference);paths=accepted_product_detail_paths(answer,'claim',product['id'])
+    answer=loop._accepted_answer
+    paths=accepted_product_detail_paths(answer,'claim',product['id'])
     assert (['target','forecast_method','date_range'] in paths)==(disclosure!='future')
     assert ['target','forecast_method','interval','future_uncertainty_validated'] in paths
     # Necessary method/sample/range stays before the folded audit. The latter
@@ -2896,6 +2911,13 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     if product['basis_refs'][0]['result_path']==['forecast']:
         assert all(['value',i,'date'] in paths for i in range(len(result['forecast'])))
     public,_=build_view(answer,'turn');assert 'Alice' not in encode(public)
+    assert len(fits)==2
+    if route!='registry':
+        return  # Registry covers every original disclosure/method branch and its repeated cold/export consumers.
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     assert Context().run(lambda:read_products(loop.context.analysis_state,receipt))==read_products(loop.context.analysis_state,receipt)
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
@@ -3589,15 +3611,18 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
     assert error is None and text in body and len(author.requests)==len(reviewer.audit_requests)==1
     assert not any(row['kind']=='claim' and row.get('ref')==parent['id'] and row['disposition']=='accepted' for row in loop._accepted_answer['render_trace'])
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1]
-    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
-    answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     assert next(claim for claim in answer['source_snapshot']['claims'] if claim['id']==parent['id'])['value']==result['aligned_data']
     public,catalog=build_view(answer,'turn')
     assert not any(claim['id']==parent['id'] for claim in public['claims'])
     assert public['method_detail_status']=='partial'  # value/expression allowed; necessary date metadata is withheld
     assert legal in catalog and late not in catalog and other not in catalog
+    if route!='registry':
+        return  # Registry covers every original disclosure/method branch and its repeated cold/export consumers.
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     pages=[];offset=0
     while True:
@@ -3739,7 +3764,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
             previous['review_context']['rule_context'],state=loop.context.analysis_state,
             execution_texts=read.execution_texts,current_disclosure=read.review_context.get('current_disclosure'),
             quantity_refs=tuple(key for key in read.quantity_refs if key not in dropped),product_detail_paths=read.product_detail_paths)
-        assert kept['rendered_text']==texts[0] and len(kept['method_contexts'])==2
+        assert kept['text']==texts[0] and len(kept['method_contexts'])==2
         for context in kept['method_contexts']:
             assert all(row['path']==[0,'a'] and row['part_id']==kept['part_id'] for row in context['scope_bindings'])
             assert all(path[:2]!=['target','synthesis_contributions'] or path[2:4]==[0,'a'] for path in context['product_detail_paths'])
@@ -3747,10 +3772,10 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
             {'code':'repair_capacity_refusal','reason':'Component recovery of two exact day values with shared method.'},
             {'schema':SCHEMA,'sections':[],'issues':[]},retain_from=previous,require_product=True)
         body=retained['body'];new_contexts=[row for row in retained['render_trace'] if row.get('scope_bindings')]
-        assert [row['rendered_text'] for row in new_contexts]==[row['rendered_text'] for row in old_contexts]
+        assert [span_text(retained,row) for row in new_contexts]==[span_text(previous,row) for row in old_contexts]
         shared,=[row for row in new_contexts if row['part_id'].endswith(':common')]
         assert len(shared['scope_bindings'])==2 and len({row['part_id'] for row in shared['scope_bindings']})==2
-        assert body.count(shared['rendered_text'])==1 and all(text in body for text in texts)
+        assert body.count(span_text(retained,shared))==1 and all(text in body for text in texts)
     assert len(author.requests)==len(reviewer.audit_requests)==1
     assert 'Alice_private_sample' not in body and not any(has_numeric_literal(body,n) for n in (100,200,999))
     assert runtime.commit(loop,{'role':'assistant'},body) is None
@@ -3762,7 +3787,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     assert len(contexts)==len(indices)+1 and not public['claims']
     assert {tuple(row['path']) for row in common['scope_bindings']}=={(index,'a') for index in indices}
     assert not any(path[:2]==['target','synthesis_contributions'] for path in common['product_detail_paths'])
-    assert body.count(common['rendered_text'])==1
+    assert body.count(span_text(answer,common))==1
     for index in indices:
         context,=[row for row in specific if row['scope_bindings'][0]['path']==[index,'a']]
         member={'kind':'quantity','claim_id':parent['id'],'path':[index,'a']}
@@ -3771,15 +3796,15 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
         assert ([*base,'effective_rows'] in actual)==(disclosure!='value_only')
         assert all(path[:2]!=['target','synthesis_contributions'] or path[2:4]==[index,'a'] for path in actual)
         if disclosure!='value_only':
-            assert has_numeric_literal(context['rendered_text'],2 if index==0 else 3)
-            assert times[0 if index==0 else 2] in context['rendered_text']
-        else:assert '详情尚未完整交付' in context['rendered_text'] and not any(time in context['rendered_text'] for time in times)
+            assert has_numeric_literal(span_text(answer,context),2 if index==0 else 3)
+            assert times[0 if index==0 else 2] in span_text(answer,context)
+        else:assert '详情尚未完整交付' in span_text(answer,context) and not any(time in span_text(answer,context) for time in times)
         value_part,=[row for row in answer['render_trace'] if row['part_id']==context['scope_bindings'][0]['part_id']]
         assert member in quantity_members(value_part['host_bindings'])
-        assert context['rendered_text'] in _basis_text(answer,[value_part],parent['id'])
-        assert common['rendered_text'] in _basis_text(answer,[value_part],parent['id'])
+        assert span_text(answer,context) in _basis_text(answer,[value_part],parent['id'])
+        assert span_text(answer,common) in _basis_text(answer,[value_part],parent['id'])
         for other_context in specific:
-            if other_context is not context:assert other_context['rendered_text'] not in _basis_text(answer,[value_part],parent['id'])
+            if other_context is not context:assert span_text(answer,other_context) not in _basis_text(answer,[value_part],parent['id'])
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     scope_view=workbench_answer_scope(answer,{})
     assert not scope_view['claims'] and len(scope_view['references'])==len(indices)
@@ -3788,10 +3813,10 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     for workbench in workbenches:
         rows=[row for row in workbench['verified_conclusions'] if row.get('confidence')=='reference_bound']
         assert len(rows)==len(indices) and not workbench['reviewed_guidance']
-        assert all(common['rendered_text'] in row['summary'] for row in rows)
+        assert all(span_text(answer,common) in row['summary'] for row in rows)
         for context in specific:
-            row,=[row for row in rows if context['rendered_text'] in row['summary']]
-            assert all(other['rendered_text'] not in row['summary'] for other in specific if other is not context)
+            row,=[row for row in rows if span_text(answer,context) in row['summary']]
+            assert all(span_text(answer,other) not in row['summary'] for other in specific if other is not context)
         assert all(row['id']!=parent['id'] for row in rows)
     pages=[];offset=0
     while True:
@@ -3806,7 +3831,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
         content=(cfg.sessions_resolved.parent/exported['artifact_path']).read_text(encoding='utf-8')
-        if fmt=='markdown':assert all(context['rendered_text'] in content for context in contexts)
+        if fmt=='markdown':assert all(span_text(answer,context) in content for context in contexts)
         elif disclosure!='value_only':assert '有效贡献行数' in content
         assert 'Alice_private_sample' not in content and not any(has_numeric_literal(content,n,html=(fmt=='html')) for n in (100,200,999))
     assert path.read_bytes()==raw
@@ -3896,7 +3921,10 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
         if selection=='coordinate' else [{'text':'Permitted final curve value: '},{'ref':slot,'display':{'style':'raw','decimals':1}}]
         +([{'text':' at coordinate '},{'ref':coordinate,'display':{'style':'raw','decimals':0}}] if selection=='both' else [])+[{'text':'.'}])
     if selection!='quantity':assert coordinate is not None
-    response=Response(tool_calls=[ToolCall('curve_point_method','submit_answer',{'products':[],'content':[{'purpose':'interpretation','runs':runs}]})]);response.request_frame=frame
+    required_point_ids={claim['id'] for claim in claims if claim['basis_refs'][0]['result_path']==['points',6,'y']}
+    selected=[key for key,row in model_product_slots(view).items()
+              if row['kind']=='claim' and row['ref'] in required_point_ids] if selection=='coordinate' else []
+    response=Response(tool_calls=[ToolCall('curve_point_method','submit_answer',{'products':selected,'content':[{'purpose':'interpretation','runs':runs}]})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
     assert error is None and text in body and len(author.requests)==len(reviewer.audit_requests)==1 and len(fits)==3
     assert '| 纳入坐标点数 |' not in body and '| 该点实际纳入观测数 | 2 |' in body
@@ -3905,23 +3933,23 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     if disclosure=='y_only':assert weight not in body and maturity not in body and '该点实际x坐标' not in body
     if retain:
         candidate=deepcopy(loop._accepted_answer)
-        old=[row['rendered_text'] for row in candidate['render_trace'] if row.get('scope_bindings')]
+        old=[span_text(candidate,row) for row in candidate['render_trace'] if row.get('scope_bindings')]
         retained=runtime._publish_fallback(loop,loop._publication_runtime.snapshot,
             {'code':'repair_capacity_refusal','reason':'Component recovery of exact quantity and coordinate methods.'},
             {'schema':SCHEMA,'sections':[],'issues':[]},retain_from=candidate,require_product=True)
         body=retained['body']
-        assert [row['rendered_text'] for row in retained['render_trace'] if row.get('scope_bindings')]==old
+        assert [span_text(retained,row) for row in retained['render_trace'] if row.get('scope_bindings')]==old
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     answer=read_answer(loop.session_id,reference);contexts=[row for row in answer['render_trace'] if row.get('scope_bindings')]
     assert len(contexts)==(3 if selection=='both' else 2) and len({row['part_id'] for row in contexts})==len(contexts)
     common,=[row for row in contexts if row['part_id'].endswith(':common')]
-    assert len(common['scope_bindings'])==(2 if selection=='both' else 1) and body.count(common['rendered_text'])==1
+    assert len(common['scope_bindings'])==(2 if selection=='both' else 1) and body.count(span_text(answer,common))==1
     for context in contexts:
         for binding in context['scope_bindings']:
             assert binding['path']==[6,'y']
             if binding['kind']=='coordinate':
-                assert '该点实际纳入观测数' not in context['rendered_text'] and '400' not in context['rendered_text']
+                assert '该点实际纳入观测数' not in span_text(answer,context) and '400' not in span_text(answer,context)
             if retain:assert binding['part_id'].startswith('retained:')
     kind='coordinate' if selection=='coordinate' else 'quantity'
     actual=accepted_product_detail_paths(answer,'claim',parent['id'],members=[{'kind':kind,'claim_id':parent['id'],'path':[6,'y']}])
@@ -3938,7 +3966,7 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     for workbench in [build_workbench_view(loop.context.analysis_state),Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))]:
         visible=[row for row in workbench['verified_conclusions'] if row.get('confidence')=='reference_bound']
-        assert len(visible)==1 and all(context['rendered_text'] in visible[0]['summary'] for context in contexts) and not workbench['reviewed_guidance']
+        assert len(visible)==1 and all(span_text(answer,context) in visible[0]['summary'] for context in contexts) and not workbench['reviewed_guidance']
         if disclosure=='y_only':assert weight not in encode(workbench) and maturity not in encode(workbench)
     pages=[];offset=0
     while True:
@@ -4089,7 +4117,7 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
             {'schema':SCHEMA,'sections':[],'issues':[]},retain_from=original_candidate,require_product=True)
         body=retained['body']
         new_contexts=[row for row in retained['render_trace'] if row.get('scope_bindings')]
-        assert [row['rendered_text'] for row in new_contexts]==[row['rendered_text'] for row in old_contexts]
+        assert [span_text(retained,row) for row in new_contexts]==[span_text(original_candidate,row) for row in old_contexts]
         assert all(binding['part_id'].startswith('retained:') for row in new_contexts for binding in row['scope_bindings'])
         assert not runtime._published_product_refs(retained)['claim'] and runtime._published_quantities(retained)
     assert runtime.commit(loop,{'role':'assistant'},body) is None and len(calls)==2
@@ -4108,14 +4136,14 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     for row in contexts:
         assert method_context_members(answer,row)==members and row['kind']=='limitation' and row['scope_claims']==[parent['id']]
     assert (heading_text in body)==accept_heading
-    assert '请求未来期数' in common['rendered_text'] and '请求未来期数' not in context['rendered_text']
+    assert '请求未来期数' in span_text(answer,common) and '请求未来期数' not in span_text(answer,context)
     paths=accepted_product_detail_paths(answer,'claim',parent['id'],members=members)
     assert paths==common['product_detail_paths']+context['product_detail_paths'] and ['value',0,'date'] not in paths and ['value',2,'date'] not in paths
     allowed=disclosure=='history_and_selected'
     assert (['value',1,'date'] in paths)==allowed
     assert (['target','forecast_method','backtest_split','training_points'] in paths)==allowed
     if allowed:
-        assert '2026-10-02T00:00:00' in context['rendered_text'] and '| 回测拟合训练点数 | 27 |' in body and '| 留出验证点数 | 3 |' in body
+        assert '2026-10-02T00:00:00' in span_text(answer,context) and '| 回测拟合训练点数 | 27 |' in body and '| 留出验证点数 | 3 |' in body
     else:assert '日期定位未获本轮披露资格' in body and '回测拟合训练点数' not in body
     assert '未来不确定性已验证' in body and 'false' in body.lower()
     public,_=build_view(answer,'turn')
@@ -4143,13 +4171,13 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     assert json.loads(''.join(page['content'] for page in pages))==public
     assert all(page['view_sha256']==digest(encode(public)) for page in pages) and len(calls)==2
     value_trace=next(row for row in answer['render_trace'] if row['kind']=='text' and row.get('host_bindings'))
-    assert all(row['rendered_text'] in _basis_text(answer,[value_trace],parent['id']) for row in contexts)
+    assert all(span_text(answer,row) in _basis_text(answer,[value_trace],parent['id']) for row in contexts)
     sibling=deepcopy(value_trace);sibling['host_bindings'][0]['proof']['path']=[0,'yhat']
-    assert all(row['rendered_text'] not in _basis_text(answer,[sibling],parent['id']) for row in contexts)
+    assert all(span_text(answer,row) not in _basis_text(answer,[sibling],parent['id']) for row in contexts)
     for workbench in [build_workbench_view(loop.context.analysis_state),
             Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))]:
         rows=[row for row in workbench['verified_conclusions'] if row.get('confidence')=='reference_bound']
-        assert len(rows)==1 and all(row['rendered_text'] in rows[0]['summary'] for row in contexts)
+        assert len(rows)==1 and all(span_text(answer,row) in rows[0]['summary'] for row in contexts)
         assert rows[0]['id']!=parent['id'] and not workbench['reviewed_guidance'] and len(calls)==2
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
@@ -4281,10 +4309,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     assert len(author.requests)==1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python'])==1
     if case=='unavailable':assert not reviewer.audit_requests
     else:assert len(reviewer.audit_requests)==1
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1]
-    original_raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
-    answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     assert next(row for row in answer['source_snapshot']['effects'] if row['id']==effect['id'])['details']['outputs']=={'report':expected}
     paths=accepted_product_detail_paths(answer,'effect',effect['id'])
     assert (['details','outputs'] in paths) is accepted
@@ -4292,12 +4317,17 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     assert metadata==({'fields','rows','row_scopes'} if case=='metadata' else {'fields','rows'} if case=='metadata_gap' else set())
     public,_=build_view(answer,'turn')
     assert (prose in encode(public)) is accepted
-    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
-    saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
-    for fmt in ('markdown','html'):
-        export=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
-        assert export['status']=='exported' and (prose in (cfg.sessions_resolved.parent/export['artifact_path']).read_text(encoding='utf-8')) is accepted
-    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_raw
+    if route=='registry':
+        assert runtime.commit(loop,{'role':'assistant'},body) is None
+        reference=loop.context.analysis_state.accepted_answers[-1]
+        original_raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+        assert read_answer(loop.session_id,reference)==answer
+        assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+        saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
+        for fmt in ('markdown','html'):
+            export=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
+            assert export['status']=='exported' and (prose in (cfg.sessions_resolved.parent/export['artifact_path']).read_text(encoding='utf-8')) is accepted
+        assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_raw
     if case=='accept':
         from data_agent.agent.publication.service import PublicationService
         from tests.support.component_drafts import compose_component,component_draft
@@ -4305,15 +4335,15 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
         owners={('effect',effect['id']):[root['id']]}
         disclosure=read.review_context['current_disclosure']
         rules=getattr(loop,'_publication_rule_context',{})
-        kept=runtime._retained_execution_presentations(answer,read.snapshot,owners,disclosure,read.product_detail_paths,rule_context=rules)
+        kept=runtime._retained_product_presentations(answer,read.snapshot,owners,disclosure,read.product_detail_paths,rule_context=rules)
         assert len(kept)==1 and kept[0]['text']==encode({'report':expected})
         changed=deepcopy(disclosure);changed['output_limits'][0]['fields']=[]
-        assert runtime._retained_execution_presentations(answer,read.snapshot,owners,changed,read.product_detail_paths,rule_context=rules)==[]
+        assert runtime._retained_product_presentations(answer,read.snapshot,owners,changed,read.product_detail_paths,rule_context=rules)==[]
         for fault in ('content_sha256','product_sha256','receipt_id'):
             broken=deepcopy(answer)
             part=next(row for row in broken['render_trace'] if row.get('presentation_position',{}).get('readonly'))
             part['presentation_position']['source_binding'][fault]='wrong-original'
-            assert runtime._retained_execution_presentations(broken,read.snapshot,owners,disclosure,read.product_detail_paths,rule_context=rules)==[]
+            assert runtime._retained_product_presentations(broken,read.snapshot,owners,disclosure,read.product_detail_paths,rule_context=rules)==[]
         # Component recovery is separate from the normal commit-failure entry:
         # preserve the accepted output without a second semantic call.
         service=PublicationService(read.snapshot,prior_context=read.review_context,retained_presentation=kept,rule_context=rules,
@@ -4347,7 +4377,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
             'prompt':'<project_rules>\n'+'\n---\n'.join(row['text'] for row in layers if row['text'].strip())+'\n</project_rules>'})
         try:
             loop._publication_rule_context=changed_rules
-            assert runtime._retained_execution_presentations(answer,read.snapshot,owners,disclosure,
+            assert runtime._retained_product_presentations(answer,read.snapshot,owners,disclosure,
                 read.product_detail_paths,rule_context=changed_rules)==[]
             withheld=runtime._publish_fallback(loop,read.snapshot,issue,document,retain_from=answer,require_product=True)
             assert prose not in withheld['body'] and 'Python程序输出：' not in withheld['body']
@@ -4414,9 +4444,7 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     assert ('1 条日期缺失或无法解析的记录已排除' in body) is metadata
     assert ('部分日期记录已排除' in body) is (not metadata)
     assert len(author.requests)==len(reviewer.audit_requests)==1
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1]
-    answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     actual=accepted_product_detail_paths(answer,'claim',table['id'])
     assert (['target','resample_audit','excluded_rows'] in actual) is metadata
     assert (['target','resample_audit','method','frequency'] in actual) is metadata
@@ -4427,6 +4455,12 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     assert original['target']['resample_audit']['excluded_rows']==1
     public,_=build_view(answer,'turn')
     assert ('输入行数' in public['body']) is metadata
+    assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='transform_data'])==1
+    if route!='registry':
+        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    assert read_answer(loop.session_id,reference)==answer
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
@@ -4485,12 +4519,15 @@ def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_sco
     assert error is None and has_number(body,rows['label'],2)
     assert marker not in body and 'Bob' not in body and 'Carol' not in body and '表达式保留在原执行依据' in body
     assert len(author.requests)==len(reviewer.audit_requests)==1
+    answer=loop._accepted_answer
+    assert marker in encode(next(row for row in answer['source_snapshot']['claims'] if row['id']==rows['id'])['target']['parameters'])
+    public,_=build_view(answer,'turn');assert marker not in encode(public)
+    if route!='registry':
+        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     ref=loop.context.analysis_state.accepted_answers[-1]
     raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
-    answer=read_answer(loop.session_id,ref)
-    assert marker in encode(next(row for row in answer['source_snapshot']['claims'] if row['id']==rows['id'])['target']['parameters'])
-    public,_=build_view(answer,'turn');assert marker not in encode(public)
+    assert read_answer(loop.session_id,ref)==answer
     assert Context().run(lambda:build_view(read_answer(loop.session_id,ref),'turn'))[0]==public
     saved=load_session(loop.session_id);reply=next(row for row in saved['messages'] if row.get('answer_ref')==ref)
     for fmt in ('markdown','html'):
@@ -4557,13 +4594,16 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     assert error is None and ('Python程序输出：' in body) is allowed
     if not allowed:assert '输出尚缺符合本轮披露范围的证明' in body
     assert len(author.requests)==1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python'])==1
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1]
-    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
-    answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     assert next(row for row in answer['source_snapshot']['effects'] if row['id']==effect['id'])['details']['outputs']=={'total':30.0}
     public,_=build_view(answer,'turn')
     assert ('Python程序输出：' in encode(public)) is allowed
+    if route!='registry':
+        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
 
@@ -4719,10 +4759,7 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     assert marker not in body and '2099-01-01' not in body and 'PRIVATE_RECORD_' not in body and '实际变换方法' in body
     assert ('部分变换配置详情未获' in body) is (not metadata)
     assert len(author.requests)==len(reviewer.audit_requests)==1
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1]
-    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
-    answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     for kind,ref,prefix in [('claim',count['id'],'target')]+([('effect',effect['id'],'details')] if metadata and not inline else []):
         actual=accepted_product_detail_paths(answer,kind,ref)
         assert [prefix,'transform_method','operation'] in actual
@@ -4732,6 +4769,17 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     assert private['target']['transform_method']==expected and marker in private['scope']['time_scope']
     public,_=build_view(answer,'turn')
     assert marker not in encode(public) and '2099-01-01' not in encode(public) and 'PRIVATE_RECORD_' not in encode(public)
+    pd.testing.assert_frame_equal(read_original_frame(loop,'orders'),original_frame)
+    if route!='registry':
+        # All eight method/configuration/disclosure pairs and all actual
+        # admission routes retain their original formal-answer assertions.
+        # Persistence has one owner after route-specific production closes;
+        # the complete matrix reaches it once per method/disclosure pair.
+        return
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     if inline:
         from data_agent.agent.workbench_view import build_workbench_view
@@ -4885,13 +4933,17 @@ def test_transform_from_daily_child_keeps_original_clock_for_count_and_configura
     response=Response(tool_calls=[ToolCall('original_clock_count','submit_answer',{'products':selected,'content':[]})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
     assert error is None and ('实际变换方法' in body) is allowed
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1]
-    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
-    answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     assert next(row for row in answer['source_snapshot']['claims'] if row['id']==count['id'])['value']==1
     assert ([*prefix,'by',0] in accepted_product_detail_paths(answer,'claim',count['id'])) is allowed
     public=build_view(answer,'turn')[0]
+    assert len(author.requests)==1
+    if route!='registry':
+        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
     assert len(author.requests)==1
@@ -5015,15 +5067,19 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(engine,
     from tests.support.rendered_text import visible_text
     assert 'sort_values' in visible_text(body) and ('请求前 '+str(n)+' 条记录' in body) is metadata
     assert ('部分排序方法详情未获' in body) is (case in {'hidden_sort','records_only'})
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
-    answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     actual=accepted_product_detail_paths(answer,'claim',claim['id']);prefix=['target','ranking_method']
     assert ([*prefix,'requested_n'] in actual) is metadata and ([*prefix,'source_rows'] in actual) is metadata
     assert ([*prefix,'sort_by'] in actual) is (metadata and case!='hidden_sort')
     assert all('parameters' not in member for member in actual)
     public=build_view(answer,'turn')[0]
     assert marker not in encode(public) and private not in encode(public)
+    assert len(author.requests)==len(reviewer.audit_requests)==1
+    if route!='registry':
+        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     if inline:
         from data_agent.agent.workbench_view import build_workbench_view
@@ -5089,11 +5145,16 @@ def test_topn_observation_uses_metadata_and_original_source_range(engine,route,c
     response=Response(tool_calls=[ToolCall('formal_source_diagnostic','submit_answer',{'products':selected,'content':[]})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
     assert error is None and ('源表记录数' in body) is allowed
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1];answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     assert next(row for row in answer['source_snapshot']['claims'] if row['id']==observation['id'])['value']=={'source_rows':3,'returned_rows':1}
     public=build_view(answer,'turn')[0]
     assert ('源表记录数' in public['body']) is allowed
+    assert len(author.requests)==1
+    if route!='registry':
+        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    assert read_answer(loop.session_id,reference)==answer
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     assert len(author.requests)==1
 
@@ -5182,9 +5243,7 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     response=Response(tool_calls=[ToolCall('formal_cluster_or_cohort','submit_answer',{'products':selected,'content':[]})]);response.request_frame=frame
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
     assert error is None and marker not in body and ('部分方法详情未获' in body) is (not metadata and allowed)
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
-    answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     if diagnostic:
         assert next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])['value']==result['observation']
         assert any(row['kind']=='claim' and row.get('ref')==claim['id'] and row['disposition']=='accepted'
@@ -5193,7 +5252,13 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     assert (['target',key,'source_rows'] in paths) is metadata and (['target',key,'effective_rows'] in paths) is metadata
     assert not any('parameters' in p for p in paths)
     public=build_view(answer,'turn')[0]
-    assert marker not in encode(public) and Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    assert marker not in encode(public)
+    assert len(author.requests)==1
+    if route!='registry':return
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     reply=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
@@ -5291,15 +5356,19 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     assert error is None and marker not in body
     if member!='diagnostic':assert private_time not in body and private_unit not in body
     assert ('部分方法详情未获' in body) is (allowed and member=='result')
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
-    answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     assert next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])['value']==result[output]
     actual=accepted_product_detail_paths(answer,'claim',claim['id'])
     assert (['target',key,'source_rows'] in actual) is (allowed and metadata)
     if member=='result':assert ['target',key,'date_col' if tool=='analyze_time_series' else 'time_col'] not in actual
     public=build_view(answer,'turn')[0]
-    assert marker not in encode(public) and Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    assert marker not in encode(public)
+    assert len(author.requests)==len(reviewer.audit_requests)==1
+    if route!='registry':return
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     reply=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
@@ -5396,9 +5465,7 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member(engine,
     body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
     assert error is None and marker not in body and ('部分方法详情未获' in body) is (allowed and not metadata)
     if not table:assert statement in body
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
-    answer=read_answer(loop.session_id,reference)
+    answer=loop._accepted_answer
     actual=accepted_product_detail_paths(answer,'claim',claim['id']);base=['target','funnel_method']
     assert ([*base,'overall_operands','denominator'] in actual) is allowed
     config_key='user_col' if case in {'events','sets'} else 'count_col' if case in {'aggregate','inferred'} else 'rate_cols'
@@ -5406,7 +5473,13 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member(engine,
     assert (config_path in actual) is (allowed and metadata)
     if not table:assert next(row for row in answer['source_snapshot']['claims'] if row['id']==claim['id'])['value']==expected
     public=build_view(answer,'turn')[0]
-    assert marker not in encode(public) and Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
+    assert marker not in encode(public)
+    assert len(author.requests)==len(reviewer.audit_requests)==1
+    if route!='registry':return
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     reply=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
@@ -5503,18 +5576,23 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(engi
     assert (first in displayed and second in displayed) is fields_allowed
     if unit_column!='row':assert (unit_column in displayed) is (metadata and fields_allowed)
     assert ('部分组身份／单位字段详情未获' in body) is (not fields_allowed or not metadata)
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
-    answer=read_answer(loop.session_id,reference);paths=accepted_product_detail_paths(answer,'claim',claim['id']);base=['target','ab_method']
+    answer=loop._accepted_answer
+    paths=accepted_product_detail_paths(answer,'claim',claim['id']);base=['target','ab_method']
     assert [*base,'method'] in paths and [*base,'design'] in paths and [*base,'unit_aggregation'] in paths
     assert ([*base,'analysis_unit'] in paths) is (metadata and fields_allowed)
     assert ([*base,'group_order',0] in paths) is fields_allowed
     public=build_view(answer,'turn')[0]
-    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     if not fields_allowed:assert first not in encode(public) and second not in encode(public)
     if unit_column!='row':
         assert (unit_column in visible_text(public['body'])) is (metadata and fields_allowed)
         if not (metadata and fields_allowed):assert unit_column not in encode(public)
+    assert len(author.requests)==len(reviewer.audit_requests)==1
+    if route!='registry':
+        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
+    assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     reply=next(row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref')==reference)
     for fmt in ('markdown','html'):
         exported=export_assistant_reply(loop.session_id,reply_id=reply['reply_id'],format=fmt)
@@ -5604,13 +5682,17 @@ def test_group_source_calendar_days_keeps_its_own_field_endpoints_and_same_answe
         assert not has_numeric_literal(body,5) and '2026-09-05' not in body
         assert any(row['status']!='answered' for row in loop._accepted_answer['requirement_outcomes'])
     assert len(author.requests)==1 and len(reviewer.audit_requests)<=1
-    assert runtime.commit(loop,{'role':'assistant'},body) is None
-    reference=loop.context.analysis_state.accepted_answers[-1]
-    file=cfg.sessions_resolved/loop.session_id/reference['path'];raw=file.read_bytes()
-    answer=read_answer(loop.session_id,reference);paths=accepted_product_detail_paths(answer,'claim',days['id'])
+    answer=loop._accepted_answer
+    paths=accepted_product_detail_paths(answer,'claim',days['id'])
     assert (['target','observed_date_columns','columns','when'] in paths)==allowed
     assert not any('PRIVATE_DATE_Alice' in path for path in paths)
     public,_=build_view(answer,'turn');assert public['body']==body
+    if route!='registry':
+        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
+    assert runtime.commit(loop,{'role':'assistant'},body) is None
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    file=cfg.sessions_resolved/loop.session_id/reference['path'];raw=file.read_bytes()
+    assert read_answer(loop.session_id,reference)==answer
     assert Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     warm=build_workbench_view(loop.context.analysis_state);cold=Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))
     if allowed:assert '2026-09-05' in encode(warm) and '2026-09-05' in encode(cold)
@@ -5746,9 +5828,16 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(e
     assert error is None and has_numeric_literal(body,160 if gap else 40) and len(fits)==3
     assert len(author.requests)==1 and len(review.audit_requests)<=1
     if gap:assert any(row['status']!='answered' for row in loop._accepted_answer['requirement_outcomes'])
+    answer=loop._accepted_answer
+    public,_=build_view(answer,'turn')
+    assert len(fits)==3
+    assert public['body']==body
+    assert accepted_product_detail_paths(answer,'claim',selected['id'])
+    if route!='registry':
+        return  # Registry covers every original disclosure/method branch and its repeated cold/export consumers.
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];file=cfg.sessions_resolved/loop.session_id/reference['path'];raw=file.read_bytes()
-    answer=read_answer(loop.session_id,reference);public,_=build_view(answer,'turn')
+    assert read_answer(loop.session_id,reference)==answer
     assert public['body']==body and Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))[0]==public
     assert accepted_product_detail_paths(answer,'claim',selected['id'])
     assert selected['id'] in encode(build_workbench_view(loop.context.analysis_state))

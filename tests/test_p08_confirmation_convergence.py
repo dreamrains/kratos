@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Current no-data recovery and durable confirmation resume hints."""
 from tests.support.publication_runtime import declare_review_original
 
@@ -57,7 +58,7 @@ class TestP08NoDataRecovery:
         monkeypatch.setattr(cfg, 'workspace_dir', tmp_path / 'workspace')
         loop = AgentLoop(client=object(), session_id="p08_with_data")
         with use_agent_context(loop.context):
-            loop.context.workspace.add('sales', pd.DataFrame({'amount': [1, 2, 3, 4, 5], 'orders': [1, 1, 1, 1, 1]}))
+            persist_original_data(loop,'sales', pd.DataFrame({'amount': [1, 2, 3, 4, 5], 'orders': [1, 1, 1, 1, 1]}))
             loop.context.workspace.persist_dataset(loop.session_id, 'sales')
             loop.context.workspace.save_meta(loop.session_id)
             assert loop.context.workspace.get('sales').shape == (5, 2)

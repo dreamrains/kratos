@@ -1,5 +1,6 @@
 """Capture ordinary and corrective input at the SDK boundary."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -304,7 +305,7 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
     old_sum, = [c for c in published['source_snapshot']['claims'] if c['target'].get('statistic')=='sum'
                 and any(b['receipt_id']==receipts[1]['id'] for b in c['basis_refs'])]
     assert old_sum['value']==180 and old_sum['basis_refs'][0]['receipt_id']==receipts[1]['id']
-    assert any(t.get('ref')==old_sum['id'] and t['disposition']=='accepted' and t.get('rendered_text')
+    assert any(t.get('ref')==old_sum['id'] and t['disposition']=='accepted' and span_text(published, t)
                for t in published['render_trace'])
     if same_business:
         rows=anchor_mode=='rows_minimal'

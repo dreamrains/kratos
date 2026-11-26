@@ -379,7 +379,7 @@ def review_view(request):
         'products': [product_slots[ref] for kind, refs in row['products'].items() for ref in refs
                      if ref in product_slots and products[ref]['kind']==kind],
         **({'outcome': deepcopy(row['outcome'])} if 'outcome' in row else {}),
-        'text': [p['rendered_text'] for p in row.get('text_parts', ())]} for row in history]
+        'text': [p['text'] for p in row.get('text_parts', ())]} for row in history]
     if request.get('prior_context'):
         result['prior_context'] = deepcopy(request['prior_context'])
     if request.get('current_disclosure') is not None:

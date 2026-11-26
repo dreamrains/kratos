@@ -208,7 +208,7 @@ def test_list_data_same_alias_in_other_session_cannot_leak_or_reuse_catalog(engi
     loop, _ = engine
     _list_catalog_fixture(loop)
     rid, before = execute(loop, "list_data", {})
-    other = AgentLoop(client=object(), session_id="catalog_other_session")
+    other = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('list_data',)), session_id="catalog_other_session")
     with use_agent_context(other.context):
         persist_original_data(other,'catalog',pd.DataFrame({'foreign_marker':[123]}))
         _,current=execute(other,'list_data',{})

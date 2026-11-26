@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """diag06 unchanged typed proposals against original owned results, no Provider."""
 from data_agent.agent.publication.snapshots import snapshot_for_turn
 from data_agent.agent.publication import runtime as _publication_owner
@@ -165,7 +166,7 @@ def test_nonempty_main_content_cannot_bypass_original_once_audit(engine):
     from tests.support.m05_transport import M05Transport
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
-    loop.context.workspace.add('orders',pd.DataFrame({'amount':[10]*12}))
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
     loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')

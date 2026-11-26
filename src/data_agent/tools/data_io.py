@@ -398,6 +398,25 @@ def _validate_native_input_commit(action, arguments):
     require_tool_permission(loop, action, arguments)
 
 
+class _FailedInputResult(Exception):
+    def __init__(self, result):
+        self.result = result
+
+
+def _commit_input_result(produce):
+    """The existing ingestion transaction closes on the full producer result."""
+    from data_agent.tools.registry import _to_tool_result
+    def commit():
+        result = produce()
+        if _to_tool_result(result).is_error:
+            raise _FailedInputResult(result)
+        return result
+    try:
+        return workspace.commit_ingestion(commit)
+    except _FailedInputResult as failure:
+        return failure.result
+
+
 def _load_data(
     source: str,
     name: str = "main",
@@ -561,7 +580,7 @@ def _load_data(
                     interpretation_data={},
                     detail_path="",
                 )
-                # Both installed objects are public, real inputs. Their
+                # Both installed objects retain real input contracts. Their
                 # contracts belong to this ingestion transaction; a later
                 # native call must not invent the raw parent's contract or
                 # borrow the parsed child's cleaning/method assumptions.
@@ -623,7 +642,7 @@ def _load_data(
                 'raw_dataset':raw_dataset_name,'raw_identity':workspace.get_data_identity(raw_dataset_name),
                 'archived_dataset':archived_dataset_name,'source_writes':installed['source_writes'],
                 'message':'\n'.join(summary_parts)},ensure_ascii=False)
-        return workspace.commit_ingestion(commit)
+        return commit()
     except ContractError as exc:
         return json.dumps(exc.as_tool_error(phase='admission'),ensure_ascii=False)
     except Exception as e:
@@ -742,7 +761,7 @@ def load_sql(connection_string: str, query: str, name: str = "main") -> str:
                 'raw_dataset':installed['raw_dataset'],'raw_identity':workspace.get_data_identity(installed['raw_dataset']),
                 'archived_dataset':installed['archived_dataset'],'source_writes':installed['source_writes'],
                 'message':message},ensure_ascii=False)
-        return workspace.commit_ingestion(commit)
+        return commit()
     except Exception as e:
         # pandas and SQLAlchemy may both wrap the DBAPI exception. Inspect
         # structured SQLite codes through the exception chain, never its prose.

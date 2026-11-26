@@ -3,7 +3,7 @@
 Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from data_agent.tools.registry import registry
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
@@ -629,7 +629,7 @@ class _LiteralProductViewMain:
             else:
                 wanted = (target.get('dataset') == self.dataset and target.get('statistic') == 'mean'
                           and target.get('metric') == 'amount'
-                          and target.get('source_scope', {}).get('parameters') == self.parameters)
+                          and target.get('business_product', {}).get('parameters', {}) == self.parameters)
             if wanted:
                 selected.append(slot)
         assert len(selected) == 1, ('One exact public product is required', selected, model_product_slots(view))
@@ -718,10 +718,6 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
             assert loop.context.analysis_state.answer_requirements == original_requirements
             observations.save('ordinary-submit-cannot-borrow-sealed-reference', code=denied.value.code, ref=sealed_only[0], normal_slots=model_product_slots(view), attempted_slot='product_999999')
     prepared = turns.prepare_terminal_draft(loop, response)
-    if main.baseline_answer_id is not None:
-        assert prepared is None
-        response = _issue_real_product_view_response(loop, main, reviewer, observations)
-        prepared = turns.prepare_terminal_draft(loop, response)
     observations.save('prepared-terminal', draft=prepared.as_dict())
     if main.baseline_answer_id is not None:
         assert not hasattr(turns,'current_baseline_metadata_selection'), 'No implicit response capability survives admission.'
@@ -769,23 +765,23 @@ def _publish_real_product_view(loop, cfg, main, reviewer, observations, *, commi
 
 def _confirm_real_product_scope(loop, scope, observations):
     """The original visible card, exact durable user choice and Store replay."""
-    from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.agent.request_requirements import load_confirmed_scope_requirements
     from data_agent.session.history import load_canonical_history
-    from tests.support.publication_runtime import kernel_request_frame
+    from tests.support.publication_runtime import kernel_request_frame, native_tool_receipt
     frame = kernel_request_frame(loop, ['ask_user_question'])
     original = json.loads(frame.request_source_json)['message_ref']
     proposal = {'results': [{'source_ref': original, 'meaning': '本原请求明确要求的原范围结果',
                              'scope': deepcopy(scope)}], 'explicit_limit_refs': [original]}
-    with pytest.raises(UserConfirmationRequired) as raised:
-        registry.get('ask_user_question').func(necessary_scope=json.dumps(proposal, ensure_ascii=False))
-    observations.save('actual-card-before-binding', workspace_scope=vars(loop.context.workspace_scope),
+    receipt, active = native_tool_receipt(loop,'automatic','ask_user_question',
+        {'necessary_scope':json.dumps(proposal,ensure_ascii=False)})
+    assert not receipt and active['status']=='suspended',active
+    frame=loop._active_request_frame
+    observations.save('actual-suspended-card', workspace_scope=vars(loop.context.workspace_scope),
                       requirements=loop.context.analysis_state.answer_requirements,
-                      actual_receipts=loop.context.analysis_state.tool_receipts)
-    active = confirmation_runtime.suspend_confirmation(loop, raised.value, turn_id=frame.turn_id, frame=frame)
+                      actual_receipts=loop.context.analysis_state.tool_receipts, active=active)
     service = confirmation_runtime.confirmation_service(loop)
-    record = service.respond(session_id=loop.session_id, confirmation_id=active.confirmation_id,
-        expected_version=active.version, idempotency_key='product-view-' + active.confirmation_id,
+    record = service.respond(session_id=loop.session_id, confirmation_id=active['confirmation_id'],
+        expected_version=active['version'], idempotency_key='product-view-' + active['confirmation_id'],
         answer='confirm_scope')
     effective = load_confirmed_scope_requirements(loop.context.analysis_state, load_canonical_history(loop.session_id))
     owner = next(r for r in effective if r['id'] == record.resolution_params['necessary_scope']['requirement_id'])
@@ -832,9 +828,11 @@ def _real_dual_subject_baselines(engine, observations):
     assert native_mean['target']['business_product']['parameters'] == {}
     reviewer_a = _LiteralMeanViewReview('native_child', {}, (_VIEW_CHILD_ORIGINAL,))
     child = _publish_real_product_view(loop, cfg, _LiteralProductViewMain(dataset='native_child', parameters={}), reviewer_a, observations)
-    root_b = native_operation_request(loop, _VIEW_PARENT_ORIGINAL, ['continue_analysis', 'ask_user_question'],
-        proposed=[ToolCall('continue_proposal', 'continue_analysis', {}),
-                  ToolCall('scope_card_permission', 'ask_user_question', {})])
+    root_b = native_operation_request(loop, _VIEW_PARENT_ORIGINAL, ['continue_analysis', 'ask_user_question'])
+    from tests.support.execution_authorization import authorize_existing_request
+    authorize_existing_request(loop,permitted=('continue_analysis','ask_user_question'),
+        source_refs=('original','native_child'),proposed=[ToolCall('continue_proposal','continue_analysis',{}),
+            ToolCall('scope_card_permission','ask_user_question',{})])
     continued, result = native_tool_receipt(loop, 'automatic', 'continue_analysis', {})
     observations.save('actual-continue-parent-owner', receipt_id=continued, result=result, root=root_b)
     assert continued and result['status'] == 'continued'
@@ -1031,8 +1029,9 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                 denied,foreign_owner=Context().run(foreign_read)
                 assert denied.code=='filter_scope_current'
                 assert get_current_context() is original_owner is loop.context and loop.context.workspace_scope==original_scope
-                with pytest.raises(PermissionError,match='workspace_context_mutation'):
-                    with use_agent_context(foreign_owner):pass
+                # This exact-rewrite request is idle. The execution-phase
+                # replacement refusal is exercised with the same foreign
+                # filter reader in test_actual_filter_proof_fresh_fence_rejects_original_changes.
                 assert get_current_context() is original_owner
                 # The retired compressed-reference wire can no longer be exercised through
                 # a production decode; the same obligation now lands at the frame boundary:

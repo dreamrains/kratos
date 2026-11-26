@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import pytest
 import pandas as pd
-from tests.support.publication_inputs import persist_original_data,load_original_input,input_original_result
+from tests.support.publication_inputs import persist_original_data,load_original_input,input_original_result,read_original_frame
 from tests.support.publication_runtime import native_operation_request,native_method_call,native_tool_receipt
 from tests.support.real_data_manifest import reference_data_path
 from data_agent.session.workspace import Workspace
@@ -103,9 +103,9 @@ def test_safe_type_conversion_creates_an_analysis_version_without_replacing_raw(
     native_operation_request(loop,'将cross_promotion.revenue转换numeric，坏值保缺失，保留原表及新分析版本。',['apply_type_conversion'])
     payload=json.loads(native_method_call(loop,'apply_type_conversion','cross_promotion',column='revenue',target_type='numeric'))
     assert payload['source_dataset']=='cross_promotion'
-    assert store.get('cross_promotion').equals(raw)
-    assert store.get(payload['dataset'])['revenue'].isna().sum()==1
-    assert store.get_data_identity(payload['dataset'])['role']=='analysis'
+    assert read_original_frame(loop,'cross_promotion').equals(raw)
+    assert read_original_frame(loop,payload['dataset'])['revenue'].isna().sum()==1
+    assert loop.context.workspace._publication_data_identity(payload['dataset'])['role']=='analysis'
 
 
 def test_d04_before_after_orders_use_the_paired_user_level_path(storage_engine):
@@ -132,7 +132,7 @@ def test_d04_exact_duplicates_are_retained_until_deduplication_is_explicit(stora
     assert not any(a['action']=='deduplicate' for a in retained['actions'])
     assert deduplicated['final_rows']==6738
     assert any(a['action']=='deduplicate' and a['removed']==468 for a in deduplicated['actions'])
-    pd.testing.assert_frame_equal(store.get('d04_orders'),raw)
+    pd.testing.assert_frame_equal(read_original_frame(loop,'d04_orders'),raw)
 
 
 def test_d05_mixed_revenue_is_parsed_in_a_derived_analysis_version_with_failures_visible():
@@ -189,9 +189,10 @@ def test_top_n_can_create_a_copy_on_write_dataset_for_a_following_chart(storage_
     native_operation_request(loop,'按cross.revenue取前2行保存cross_top2，保原值及父源，供后续实际制图。',['top_n'])
     result=json.loads(native_method_call(loop,'top_n','cross',sort_by='revenue',n=2,save_as='cross_top2'))
     assert result['dataset']=='cross_top2' and result['source_dataset']=='cross'
-    pd.testing.assert_frame_equal(store.get('cross'),raw)
-    assert store.get('cross_top2')['revenue'].tolist()==[30,20]
-    assert store.get_data_identity('cross_top2')['parent_version_ids']==[store.get_data_identity('cross')['version_id']]
+    pd.testing.assert_frame_equal(read_original_frame(loop,'cross'),raw)
+    assert read_original_frame(loop,'cross_top2')['revenue'].tolist()==[30,20]
+    assert loop.context.workspace._publication_data_identity('cross_top2')['parent_version_ids']==[
+        loop.context.workspace._publication_data_identity('cross')['version_id']]
 
 
 def test_low_cardinality_numeric_group_is_explicitly_safe_for_a_bar_chart_axis():

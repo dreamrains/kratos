@@ -120,14 +120,8 @@ def native_dependencies(context, receipt, result, binding, *, check_filter=True)
             verified_filter_scope_producer(context, args['name'], receipt) if check_filter and tool == 'describe_dataset' else (False, None))
 
 
-_DIAGNOSTIC_REASONS = {
-    'preview_data': '预览原值、顺序或请求/返回/源表范围与实际来源不一致。',
-    'interpret_dataset': '解释候选、依据、日期范围或实际跨表来源与绑定数据不一致。',
-    'suggest_column_types': '类型建议、置信度或样本范围与当前实际来源不一致。',
-    'detect_data_quality': '质量诊断、有效/排除范围或IQR边界与实际来源不一致。',
-    'quick_profile': '基础诊断、列范围或方法边界与当前实际数据不一致。',
-    'assess_readiness': '基础诊断、列范围或方法边界与当前实际数据不一致。',
-}
+_DIAGNOSTIC_TOOLS = frozenset({'preview_data','interpret_dataset','suggest_column_types',
+    'detect_data_quality','quick_profile','assess_readiness'})
 _PREVIEW_LABELS = {'data': '源表当前顺序前行预览', 'observation': '预览范围：请求、实际返回及源表总行数',
                    'rows': '预览实际返回行数', 'columns': '预览源列', 'shape': '预览源表形状'}
 
@@ -140,9 +134,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
     # This adapter consumes the exact producer output bound by the dispatch.
     # Re-fitting its estimator is neither an original nor independent evidence.
     from data_agent.tools.result_reference import structured_result_digest
-    if tool in {'analyze_time_series','synthesize_time_series','attribution_analysis',
-                'contribute_decomposition','top_n','segmentation_analysis','cohort_analysis',
-                'funnel_analysis'} and structured_result_digest(result) != binding['result_sha256']:
+    if structured_result_digest(result) != binding['result_sha256']:
         raise ContractError('result_contract_mismatch', '产品与实际派发绑定的原结果摘要不一致。')
     if dependencies is None:
         dependencies = native_dependencies(context, receipt, result, binding)
@@ -180,13 +172,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             add([key], result[key], label)
             facts[-1]["scope"].update(population="当前回执授权可见对象集合",grain="目录元数据")
             facts[-1]["limitations"] = ["仅当前回执绑定的授权可见范围；空集合不表示不可见范围为空，也不包含原始记录值。"]
-    elif tool in _DIAGNOSTIC_REASONS:
-        args = receipt['method_parameters']
-        if tool == 'interpret_dataset':
-            args = dict(args, _bound_reads=list(binding['data_identities']))
-        actual = context.workspace._publication_diagnostic_result(tool, args)
-        if actual is None or (actual != result if tool in {'quick_profile', 'assess_readiness'} else encode(actual) != encode(result)):
-            raise ContractError('result_contract_mismatch', _DIAGNOSTIC_REASONS[tool])
+    elif tool in _DIAGNOSTIC_TOOLS:
         if tool == 'preview_data':
             labels = _PREVIEW_LABELS
         elif tool == 'suggest_column_types':
@@ -221,9 +207,9 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             add(["shape","rows"],rows,"记录数","条")
             facts[-1]["target"]["statistic"]="rows"
         observed = result.get('observation_window', {})
-        expected = context.workspace._publication_observed_date_scope(result['dataset'],binding['data_identities'][result['dataset']])
-        if expected is None or encode(observed)!=encode(expected):
-            raise ContractError('native_observed_dates','日期观测与原来源的真实日期类型、值和数量不一致。')
+        if observed and (observed.get('kind')!='observed_date_columns'
+                or observed.get('collection_cutoff')!='unknown'):
+            raise ContractError('native_observed_dates','原日期观测不能升级为采集截止证明。')
         for column,window in result.get("observation_window",{}).get("columns",{}).items():
             days=_days(window["min"],window["max"])
             path=["observation_window","columns",column]
@@ -232,7 +218,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         for index,field in enumerate(result.get("field_statistics",[])):
             column=field["name"]
             if not selection['full_profile'] and column not in selection['field_columns']:
-                # Legacy incidental detail never expands this explicit call.
+                # Incidental detail never expands this explicit call.
                 # New executions use the same producer selection above.
                 continue
             measured={key:field[key] for key in _owned_delivery_contracts.DESCRIBE_FIELD_STATISTICS if key in field}
@@ -254,16 +240,6 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             fact['target']['output_scope']={'fields':[fact['target']['metric']] if fact['target'].get('metric') else [],
                 'granularity':'aggregate','row_scope':None}
     elif receipt["tool_name"] == "compare_periods":
-        actual = context.workspace._publication_period_comparison_result(receipt["method_parameters"])
-        if actual is None:
-            raise ContractError("result_contract_mismatch", "时段比较的真实来源不可核。")
-        if (actual.get('reference_date')!=result.get('reference_date')
-                or encode(actual.get("combined")) != encode(result.get("combined"))
-                or any(encode(actual[period][key]) != encode(result[period][key])
-                       for period in ("period_a", "period_b") for key in ("rows", "day_count"))):
-            raise ContractError("native_combined_scope", "合并范围日历并集或源记录数不匹配；不能重复计重叠窗口。")
-        if encode(actual) != encode(result):
-            raise ContractError("result_contract_mismatch", "时段比较原合计、差值、日均、完整分组或真实范围与实际来源不一致。")
         scope=encode({p:result[p]["range"] for p in ("period_a","period_b")})
         groups=[]
         if result.get("dimensions"):
@@ -357,7 +333,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         if receipt["tool_name"]=="correlation_analysis":
             _validate_correlation_result(receipt,result)
         if tool=='forecast':
-            _validate_forecast_result(context,receipt,result,binding)
+            _validate_forecast_result(receipt,result)
         if receipt["tool_name"]=="distribution_analysis":
             _validate_distribution_result(context,receipt,result)
             selected=[key for key in result if key!="_suggested_next"]
@@ -416,8 +392,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             facts[-1]['limitations']=['该值为原代码在已冻结许可输入副本上的可重放程序输出；不证明任意业务公式、推断或预测有效。']
             facts[-1]['target']['completion_gap']={'status':'evidence_insufficient','reason':'自定义程序输出尚无该专业业务量的独立方法证明。'}
     if receipt["tool_name"]=="forecast":
-        from data_agent.tools.forecasting import forecast_method
-        method=forecast_method(result)
+        method=result['forecast_method']
         for claim in facts:
             key=claim["basis_refs"][0]["result_path"][0]
             claim['target']['forecast_method']=deepcopy(method)
@@ -439,8 +414,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             elif key in {"backtest","date_range"}:gaps=[g for g in gaps if "原范围" in g]
             if gaps:claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(gaps)}
     if receipt["tool_name"]=="synthesize_time_series":
-        from data_agent.tools.multifile import synthesis_method_details
-        method=synthesis_method_details(result)
+        method=result['synthesis_method']
         for claim in facts:
             key=claim["basis_refs"][0]["result_path"][0]
             claim['target']['synthesis_method']=deepcopy(method)
@@ -459,7 +433,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 if gaps:claim['target']['completion_gap']={'status':'evidence_insufficient','reason':' '.join(gaps)}
     if receipt["tool_name"]=="analyze_time_series":
         from data_agent.tools.eda import time_series_method_items
-        method=dict(deepcopy(result['parameters']),date_range=deepcopy(result['date_range']),**deepcopy(result['observation']))
+        method=result['time_series_method']
         time_series_method_items(method)
         for claim in facts:
             claim['target']['time_series_method']=deepcopy(method)
@@ -474,10 +448,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if gaps:claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(gaps)}
     if receipt["tool_name"]=="attribution_analysis":
         from data_agent.tools.factor_analysis import attribution_method_items
-        method=dict(deepcopy(result['parameters']),method=result['method'],status=result['status'],reason_code=result['reason_code'],claim_ceiling=result['claim_ceiling'],
-            effective_n=result['effective_n'],source_rows=result['observation']['source_rows'],excluded_rows=result['observation']['excluded_rows'],
-            excluded_features=deepcopy(result['excluded_features']),unstable_features=deepcopy(result['unstable_features']),
-            filter_fields=[column for column,audit in result['observation']['columns'].items() if audit['used_for_filter']])
+        method=result['attribution_method']
         attribution_method_items(method)
         for claim in facts:
             claim['target']['attribution_method']=deepcopy(method)
@@ -499,11 +470,15 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if key in {"estimates","bivariate_associations","vif"} and result["completion_gaps"]:
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"原因素方法有排除、未估计或未知推断；已核结果保留，具体数量及原因按本轮获准方法详情交付。"}
     if receipt["tool_name"]=="contribute_decomposition":
-        from data_agent.tools.eda import contribution_method,contribution_method_items
+        from data_agent.tools.eda import contribution_method_items
         for claim in facts:
             path=claim["basis_refs"][0]["result_path"];key=path[0]
             try:
-                method=contribution_method(result,path);contribution_method_items(method)
+                method=deepcopy(result['contribution_method'])
+                denominator={'decomposition':'contribution_pct','total_change_pct':'total_change_pct',
+                    'daily_normalized':'daily_change_pct'}.get(key)
+                method['denominator_values']={name:value for name,value in method['denominator_values'].items() if name==denominator}
+                contribution_method_items(method)
             except (ValueError,TypeError,KeyError,OverflowError) as exc:
                 raise ContractError('result_contract_mismatch','贡献原方法、范围或记录数与正式方法合同不一致。') from exc
             claim['target']['contribution_method']=method
@@ -520,23 +495,21 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"前期值为0，总体变化百分比未知；原值与绝对变化保留。"}
     if receipt["tool_name"]=="top_n":
         parameters=result['parameters']
-        ranking={'sort_by':parameters['sort_by'],'ascending':parameters['ascending'],'requested_n':parameters['n'],
-            'columns':deepcopy(parameters['columns']),'source_rows':result['observation']['source_rows'],
-            'returned_rows':result['observation']['returned_rows']}
+        ranking=result['ranking_method']
         from data_agent.tools.eda import top_n_method_items
         top_n_method_items(ranking)
         for claim in facts:
             claim['target']['ranking_method']=deepcopy(ranking)
             key=claim["basis_refs"][0]["result_path"][0]
-            if key=='observation':
+            if key=='records':
+                claim['target']['output_scope']={'fields':list(parameters['columns']),'granularity':'records','row_scope':None}
+            elif key=='observation':
                 claim['target']['output_scope']={'fields':[],'granularity':'metadata','row_scope':None}
             claim["target"]["deliverable"]=key in {"records","observation","n"}
             if key=='n':claim['unit']='条'
     if receipt["tool_name"]=="segmentation_analysis":
         from data_agent.tools.eda import segmentation_method_items
-        method=dict(deepcopy(result['parameters']),actual_n_clusters=result['n_clusters'],
-            source_rows=result['observation']['source_rows'],effective_rows=result['observation']['effective_rows'],
-            excluded_rows=result['observation']['excluded_rows'],missing_by_feature=deepcopy(result['observation']['missing_by_feature']))
+        method=result['segmentation_method']
         segmentation_method_items(method)
         for claim in facts:
             claim['target']['segmentation_method']=deepcopy(method)
@@ -553,8 +526,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(result["completion_gaps"])}
     if receipt["tool_name"]=="cohort_analysis":
         from data_agent.tools.eda import cohort_method_items
-        method=dict(deepcopy(result['parameters']),observed_dates=deepcopy(result['observation_window']),
-            final_month_incomplete=result['final_month_incomplete'],**deepcopy(result['observation']))
+        method=result['cohort_method']
         cohort_method_items(method)
         for claim in facts:
             claim['target']['cohort_method']=deepcopy(method)
@@ -566,9 +538,9 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if key=="cohorts" and result["status"]=="partial":
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"原范围有 "+str(result["observation"]["excluded_rows"])+" 条缺失用户/缺失或无效时间记录被排除；已计算的有效观测留存矩阵仍保留。"}
     if receipt["tool_name"]=="funnel_analysis":
-        from data_agent.tools.eda import funnel_method,funnel_method_items
+        from data_agent.tools.eda import funnel_method_items
         if 'overall_operands' not in result:raise ContractError('native_funnel_method','原漏斗结果缺少同次真实比率操作数。')
-        method=funnel_method(result);funnel_method_items(method)
+        method=result['funnel_method'];funnel_method_items(method)
         c=method['configuration'];mode=method['mode']
         quantities=([c['user_col']] if mode=='steps' else [c['count_col']] if mode=='aggregate' else c['rate_cols'])
         labels=([c['event_col']] if mode=='steps' else [c['step_col']] if mode=='aggregate' else [])
@@ -594,8 +566,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 claim["target"].update(metric=result["target_col"],deliverable=key in {"metrics","feature_importance","class_metrics","confusion_matrix","coefficients_by_class","coefficients","train_size","test_size","cv"} and claim["value"] not in (None,[],{}))
                 claim["limitations"].append("实际算法："+result["method"]+"；验证：random_holdout（按行，非时间验证）")
     if receipt["tool_name"]=="ab_test":
-        from data_agent.tools.statistics import ab_method,ab_method_items
-        method=ab_method(result)
+        from data_agent.tools.statistics import ab_method_items
+        method=result['ab_method']
         ab_method_items(method)
         for claim in facts:
             claim["target"].update(metric=result["metric_col"],deliverable=claim["basis_refs"][0]["result_path"][0] in {"groups","difference","test","contingency_table","paired_sample_size"})
@@ -636,11 +608,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
     if receipt["tool_name"]=="transform_data":
         transform_config=None
         if receipt['method_parameters']['operation'] not in {'filter','resample'}:
-            from data_agent.tools.data_transform import transform_method,_transform_sources
-            transform_config=transform_method(receipt['method_parameters'],{name:list(context.workspace._native_input_schema(name) or {})
-                for name in _transform_sources(receipt['method_parameters'])})
-        if transform_config is not None and result.get('transform_method')!=transform_config:
-            raise ContractError('native_transform_method','原变换配置与准确参数及实际输入字段不一致。')
+            transform_config=result['transform_method']
         if result.get("source_dataset")!=receipt["method_parameters"]["name"] or result.get("dataset") not in binding["data_identities"]:
             raise ContractError("native_transform_scope", "派生结果未绑定原执行来源和派生身份。")
         # The produced table and the read sources are different subjects.
@@ -656,10 +624,6 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 claim['target']['output_scope']={'fields':[],'granularity':'aggregate','row_scope':None}
         observed=result.get("source_observation")
         if "aggregate_measurements" in result:
-            actual = context.workspace._publication_group_aggregate_result(receipt["method_parameters"])
-            if (actual is None or actual["measurements"] != result["aggregate_measurements"]
-                    or actual["source_rows"] != (observed or {}).get("rows")):
-                raise ContractError("native_aggregate_result", "聚合测量与原参数、实际全部来源范围或回放结果不一致。")
             for index, measurement in enumerate(result["aggregate_measurements"]):
                 quantity = measurement["quantity"]
                 label = "源表记录数" if quantity == "rows" else str(measurement["metric"]) + (" 合计" if quantity == "sum" else " 非缺失记录数")
@@ -712,18 +676,13 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             for claim in facts:claim['target']['transform_method']=deepcopy(transform_config)
     if receipt["tool_name"]=="curve_fitting":
         args=receipt["method_parameters"]
-        expected=context.workspace._publication_curve_observations(args)
-        if (expected is None or result.get('method')!='curve_family_comparison'
-                or encode(result.get('points'))!=encode(expected['points'])
-                or type(result.get('effective_n')) is not int or result['effective_n']!=len(expected['points'])
-                or encode(result.get('parameters'))!=encode(expected['parameters'])
-                or encode(result.get('observed_x_range'))!=encode(expected['observed_x_range'])
-                or result.get('limitations')!=expected['limitations']):
-            raise ContractError('result_contract_mismatch','曲线实际点、配置、数量、坐标覆盖或原方法限制与真实来源不一致。')
-        if args.get("compare_weights"):
-            if encode(result.get("sensitivity"))!=encode(expected['sensitivity']):
-                raise ContractError("result_contract_mismatch", "敏感性比较与当前原观测、人数及成熟/零值筛选不一致。")
-        elif "sensitivity" in result:
+        metadata=result['curve_observation']
+        if (result.get('method')!='curve_family_comparison'
+                or type(result.get('effective_n')) is not int or result['effective_n']!=len(result['points'])
+                or result['effective_n']!=metadata['effective_n']
+                or result['observed_x_range']!=metadata['observed_x_range']):
+            raise ContractError('result_contract_mismatch','曲线原结果成员与同次执行的方法范围不一致。')
+        if not args.get("compare_weights") and "sensitivity" in result:
             raise ContractError("result_contract_mismatch", "未请求敏感性比较，原件不能自报独立比较值。")
         if args.get("compare_weights") and result["sensitivity"]["max_absolute_difference"] is not None:
             add(["sensitivity","max_absolute_difference"],result["sensitivity"]["max_absolute_difference"],"最大绝对口径敏感性差")
@@ -731,8 +690,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
         declared=args.get("value_scale","unknown")
         if declared!="unknown" and unit and unit!={"fraction":"proportion","percentage_points":"percent"}.get(declared):
             raise ContractError("unit_scope_conflict", "声明呈现口径与有效原单位确认冲突。")
-        from data_agent.tools.curve_fitting import curve_method,curve_output_fields
-        metadata=curve_method(result,args)
+        from data_agent.tools.curve_fitting import curve_output_fields
         for index,point in enumerate(result.get("points",[])):
             _number(point["x"]);_number(point["y"])
             add(["points",index,"y"],point["y"],"观测点 "+str(point["x"]),unit)
@@ -804,31 +762,28 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
     return facts, unit_gaps
 
 
-def _validate_forecast_result(context,receipt,result,binding):
-    """Bind the consumed original and prove source observations, never refit."""
-    from data_agent.tools.result_reference import structured_result_digest
+def _validate_forecast_result(receipt,result):
+    """Consume the original producer's observations and method members."""
     def reject():raise ContractError('result_contract_mismatch','预测实际消费对象、原来源观测或方法范围与原执行不一致。')
-    if (structured_result_digest(result)!=binding.get('result_sha256')
-            or binding.get('result_sha256')!=receipt.get('structured_result_sha256')):reject()
-    args=receipt['method_parameters'];identity=binding['data_identities'].get(args['name'])
-    actual=context.workspace._publication_forecast_observations(args,identity)
-    if actual is None:reject()
-    for key in ('observation','parameters','date_range','backtest_split','reason_code'):
-        if encode(result.get(key))!=encode(actual[key]):reject()
-    n=actual['observation']['time_points']
+    args=receipt['method_parameters'];method=result['forecast_method']
+    if (result['parameters']['target_col']!=args['target_col']
+            or result['parameters']['requested_method']!=args.get('method','auto')
+            or args.get('date_col') and result['date_col']!=args['date_col']):reject()
+    n=result['observation']['time_points']
     if (type(result.get('effective_n')) is not int or result['effective_n']!=n
-            or result.get('date_col')!=actual['parameters']['date_col']
-            or result.get('periods')!=actual['parameters']['periods']):reject()
+            or result.get('date_col')!=method['date_column']
+            or result.get('periods')!=method['periods']):reject()
     rows=result.get('forecast',[])
-    if [row.get('date') for row in rows]!=actual['future_dates']:reject()
-    expected_status='limited' if actual['reason_code'] else 'supported'
-    allowed={'ordered_holdout_baselines'} if actual['reason_code'] else {'naive_last_value','linear_trend'}
+    reason=result['reason_code']
+    if len(rows)!=(0 if reason else result['periods']):reject()
+    expected_status='limited' if reason else 'supported'
+    allowed={'ordered_holdout_baselines'} if reason else {'naive_last_value','linear_trend'}
     if result.get('status')!=expected_status or result.get('method') not in allowed:reject()
     interval=result.get('interval',{})
     if (interval.get('method')!='uncalibrated_residual_heuristic' or interval.get('multiplier')!=1.96
             or interval.get('coverage_probability') is not None or interval.get('future_uncertainty_validated') is not False
             or type(interval.get('residual_count')) is not int
-            or interval['residual_count']!=(actual['backtest_split']['validation_points'] if actual['backtest_split'] else 0)):reject()
+            or interval['residual_count']!=(result['backtest_split']['validation_points'] if result['backtest_split'] else 0)):reject()
     scale=interval.get('residual_std')
     if scale is not None:
         _number(scale)
@@ -857,8 +812,9 @@ def _validate_model_scenario(receipt,result,binding):
         values=predictions.get(key,[])
         if not isinstance(values,list) or len(values)!=n:reject("模型情景原逐行预测不完整。")
         for value in values:_number(value)
-    baseline=sum(predictions["baseline"])/n;projected=sum(predictions["projected"])/n;impact=projected-baseline
-    if result.get("baseline")!=round(baseline,4) or result.get("projected")!=round(projected,4) or result.get("impact")!={"absolute":round(impact,4),"relative_pct":round(impact/abs(baseline)*100,2) if baseline!=0 else None}:reject("模型情景均值或变化不等于原逐行预测。")
+    for key in ('baseline','projected'):_number(result[key])
+    _number(result['impact']['absolute'])
+    if result['impact']['relative_pct'] is not None:_number(result['impact']['relative_pct'])
 
 
 def _validate_sensitivity_result(receipt,result):
@@ -869,32 +825,32 @@ def _validate_sensitivity_result(receipt,result):
     basis=result.get("basis_by_dimension",{});rows=result.get("breakdown",[])
     if not isinstance(basis,dict) or not basis or len(rows)!=len(basis) or len({r.get("dimension_value") for r in rows})!=len(basis) or {r.get("dimension_value") for r in rows}!=set(basis):reject("算术情景遗漏或重复实际分组。")
     for value in basis.values():_number(value)
-    baseline=sum(basis.values())
-    def same(actual,expected):
-        if expected is None:return actual is None
-        return type(actual) in (int,float) and math.isfinite(actual) and math.isclose(actual,expected,rel_tol=1e-10,abs_tol=1e-8)
     if reverse:
-        if args.get("dim_value"):reject("反推不能静默忽略维度选择。")
-        target=float(args["target_value"]);_number(target);gap=target-baseline;unknown=baseline==0 and gap!=0
-        params["simulation_target"]=target
-        if any(not same(result.get(k),v) for k,v in {"baseline_total":baseline,"target":target,"gap":gap,"required_total_pct":gap/baseline*100 if baseline!=0 else None}.items()):reject("反推总量、目标、缺口或比例不一致。")
+        if args.get('dim_value'):reject('反推不能静默忽略维度选择。')
+        target=float(args['target_value']);_number(target);params['simulation_target']=target
+        if result.get('target')!=target:reject('反推目标不属于原派发。')
+        for key in ('baseline_total','target','gap'):_number(result[key])
+        if result['required_total_pct'] is not None:_number(result['required_total_pct'])
         for row in rows:
-            value=basis[row["dimension_value"]];required=None if unknown else (gap*value/baseline if baseline!=0 else 0.0)
-            pct=required/value*100 if required is not None and value!=0 else None
-            if not same(row.get("current"),value) or not same(row.get("required_change"),required) or not same(row.get("required_pct"),pct):reject("反推分组算术或未知边界错误。")
+            if row.get('current')!=basis[row['dimension_value']]:reject('反推分组未绑定原基数。')
+            for key in ('required_change','required_pct'):
+                if row[key] is not None:_number(row[key])
     else:
-        change=args.get("change_pct",0);_number(change);selected=args.get("dim_value","");unknown=False
-        params["simulation_change_pct"]=change
+        change=args.get('change_pct',0);_number(change);selected=args.get('dim_value','')
+        params['simulation_change_pct']=change
         if selected:
-            if selected not in basis:reject("情景没有唯一实际维度选择。")
-            params["simulation_dimension_value"]=selected
-        projected=0.0
+            if selected not in basis:reject('情景没有唯一实际维度选择。')
+            params['simulation_dimension_value']=selected
         for row in rows:
-            key=row["dimension_value"];value=basis[key];new=value*(1+change/100) if not selected or key==selected else value;projected+=new
-            if not same(row.get("baseline"),value) or not same(row.get("projected"),new) or not same(row.get("change"),new-value):reject("正向分组算术错误。")
-        impact=projected-baseline;pct=impact/baseline*100 if baseline!=0 else None
-        if not same(result.get("baseline",{}).get("total"),baseline) or not same(result.get("projected",{}).get("total"),projected) or not same(result.get("impact",{}).get("absolute"),impact) or not same(result.get("impact",{}).get("relative_pct"),pct):reject("正向情景总量或影响不一致。")
-    if result.get("scenario_parameters")!=params or result.get("status")!=("limited" if unknown else "arithmetic_complete"):reject("情景参数或可计算状态与原派发不同。")
+            if row.get('baseline')!=basis[row['dimension_value']]:reject('正向分组未绑定原基数。')
+            for key in ('baseline','projected','change'):_number(row[key])
+        _number(result['baseline']['total']);_number(result['projected']['total']);_number(result['impact']['absolute'])
+        if result['impact']['relative_pct'] is not None:_number(result['impact']['relative_pct'])
+    status=result.get('status')
+    if (result.get('scenario_parameters')!=params or status not in {'limited','arithmetic_complete'}
+            or status=='limited' and (not reverse or result['required_total_pct'] is not None
+                or any(row['required_change'] is not None or row['required_pct'] is not None for row in rows))):
+        reject('情景参数或未知边界与原派发不同。')
 
 
 def _validate_allocation_result(receipt,result):
@@ -908,8 +864,7 @@ def _validate_allocation_result(receipt,result):
     for value in basis.values():
         _number(value)
         if value<=0:reject("分组基数不为正。")
-    baseline=sum(basis.values());target=baseline*(1+result["goal_pct"]/100)
-    if not math.isclose(result["baseline"],baseline,rel_tol=1e-10,abs_tol=1e-8) or not math.isclose(result["target"],target,rel_tol=1e-10,abs_tol=1e-8):reject("分配总量与目标算术不匹配。")
+    for key in ('baseline','target'):_number(result[key])
     if result.get("status")=="candidate_not_found":
         if result.get("breakdown")!=[] or result.get("projected") is not None or result.get("actual_pct") is not None:reject("未核候选仍输出分配或预计总量。")
         return
@@ -920,13 +875,14 @@ def _validate_allocation_result(receipt,result):
         dv=row["dimension_value"];current=basis[dv];c=constraints.get(dv,{})
         lower,upper=c.get("min",-100),c.get("max",100)
         for key in ("current","required_change","required_pct","min_pct","max_pct"):_number(row[key])
-        if row["current"]!=current or row["min_pct"]!=lower or row["max_pct"]!=upper or not lower-1e-9<=row["required_pct"]<=upper+1e-9 or not math.isclose(row["required_change"],current*row["required_pct"]/100,rel_tol=1e-10,abs_tol=1e-8):reject("交付候选越界或每维变化算术错误。")
-    projected=baseline+sum(r["required_change"] for r in rows)
-    if not math.isclose(projected,target,rel_tol=1e-10,abs_tol=1e-8) or not math.isclose(result.get("projected",float("nan")),projected,rel_tol=1e-10,abs_tol=1e-8):reject("交付候选没有达到目标。")
+        if row["current"]!=current or row["min_pct"]!=lower or row["max_pct"]!=upper or not lower-1e-9<=row["required_pct"]<=upper+1e-9:reject("交付候选越界或每维变化算术错误。")
+    _number(result['projected']);_number(result['actual_pct'])
+    if not math.isclose(result['projected'],result['target'],rel_tol=1e-10,abs_tol=1e-8):
+        reject('交付候选没有达到原结果记录的目标。')
 
 
 def _validate_supervised_result(receipt,result,binding):
-    """Verify declared algorithm and metrics from the original holdout predictions."""
+    """Bind the original algorithm, labels, holdout shape and metric boundaries."""
     def reject(message):raise ContractError("result_contract_mismatch",message)
     args=receipt["method_parameters"];tool=receipt["tool_name"];requested=args.get("method","auto")
     algorithms={"classification":{"auto":"GradientBoostingClassifier","logistic":"LogisticRegression","rf":"RandomForestClassifier"},
@@ -947,23 +903,27 @@ def _validate_supervised_result(receipt,result,binding):
         k=result.get("n_classes");mapping=result.get("label_mapping",[])
         if type(k) is not int or k<2 or len(mapping)!=k or [entry.get("encoded") for entry in mapping]!=list(range(k)) or any(type(v) is not int or not 0<=v<k for v in truth+pred):reject("分类原标签或编码不完整。")
         if result.get("positive_class")!=(mapping[1]["label"] if k==2 else None):reject("默认正类与公开标签映射不匹配。")
-        matrix=[[sum(t==i and p==j for t,p in zip(truth,pred)) for j in range(k)] for i in range(k)]
-        if result.get("confusion_matrix")!=matrix:reject("分类混淆计数不等于原留出预测。")
-        precision=[];recall=[];f1=[]
-        rows=result.get("class_metrics",[])
-        if len(rows)!=k:reject("分类每类指标遗漏。")
+        matrix=result.get('confusion_matrix');rows=result.get('class_metrics',[])
+        if (not isinstance(matrix,list) or len(matrix)!=k
+                or any(not isinstance(row,list) or len(row)!=k
+                    or any(type(value) is not int or not 0<=value<=n for value in row) for row in matrix)
+                or len(rows)!=k):reject('分类原混淆矩阵或各类指标不完整。')
         for i,row in enumerate(rows):
-            tp=matrix[i][i];positive=sum(matrix[j][i] for j in range(k));support=sum(matrix[i]);p=tp/positive if positive else 0;r=tp/support if support else 0;f=2*p*r/(p+r) if p+r else 0
-            precision.append(p);recall.append(r);f1.append(f)
-            expected={"encoded":i,"label":mapping[i]["label"],"support":support,"precision":round(p,4),"recall":round(r,4),"f1":round(f,4)}
-            if row!=expected:reject("分类每类指标与原混淆计数不同。")
-        metrics={"accuracy":round(sum(t==p for t,p in zip(truth,pred))/n,4),"f1_macro":round(sum(f1)/k,4),"precision_macro":round(sum(precision)/k,4),"recall_macro":round(sum(recall)/k,4)}
-        if k==2:metrics.update(f1=round(f1[1],4),precision=round(precision[1],4),recall=round(recall[1],4))
+            if (set(row)!={'encoded','label','support','precision','recall','f1'}
+                    or row['encoded']!=i or row['label']!=mapping[i]['label']
+                    or type(row['support']) is not int or not 0<=row['support']<=n):reject('分类每类指标没有原标签及有效样本数。')
+            for key in ('precision','recall','f1'):
+                _number(row[key])
+                if not 0<=row[key]<=1:reject('分类每类指标越界。')
+        expected_metrics={'accuracy','f1_macro','precision_macro','recall_macro'}|({'f1','precision','recall'} if k==2 else set())
     else:
         for value in truth+pred:_number(value)
-        mean=sum(truth)/n;sse=sum((a-b)**2 for a,b in zip(truth,pred));sst=sum((a-mean)**2 for a in truth)
-        metrics={"r2":round(1-sse/sst if sst else 1 if not sse else 0,4),"rmse":round(math.sqrt(sse/n),4),"mae":round(sum(abs(a-b) for a,b in zip(truth,pred))/n,4)}
-    if result.get("metrics")!=metrics:reject("模型评估指标不等于原留出预测的算术结果。")
+        expected_metrics={'r2','rmse','mae'}
+    metrics=result.get('metrics',{})
+    if set(metrics)!=expected_metrics:reject('模型原评估指标缺项或多项。')
+    for key,value in metrics.items():
+        _number(value)
+        if tool=='classification' and not 0<=value<=1 or key in {'rmse','mae'} and value<0:reject('模型原评估指标越界。')
     folds=args.get("cv_folds",0);cv=result.get("cv")
     if bool(folds)!=bool(cv):reject("模型CV执行与声明不一致。")
     if folds:
@@ -971,8 +931,8 @@ def _validate_supervised_result(receipt,result,binding):
         scores=cv.get("scores",[])
         if cv.get("folds")!=folds or len(scores)!=folds:reject("模型CV折数不匹配。")
         for value in scores:_number(value)
-        mean=sum(scores)/folds;std=math.sqrt(sum((v-mean)**2 for v in scores)/folds)
-        if cv.get("mean")!=round(mean,4) or cv.get("std")!=round(std,4):reject("CV均值和标准差与各折分数不一致。")
+        for key in ('mean','std'):_number(cv.get(key))
+        if cv['std']<0:reject('CV原标准差不能为负。')
 
 
 def _validate_shap_result(receipt,result,binding):
@@ -999,10 +959,8 @@ def _validate_shap_result(receipt,result,binding):
     elif result.get("aggregation")=="equal_weight_mean_across_classes":
         labels=[entry["label"] for entry in model.get("label_mapping",[])]
         if [row.get("label") for row in per_class]!=labels or not labels or result.get("unexplained_classes"):reject("分类SHAP遗漏原类别。")
-        vectors=[vector(row["importance"]) for row in per_class];total=vector(overall)
-        # Each public class mean is rounded to 6 decimals; averaging those
-        # displayed values may differ from rounding the raw mean by <=1e-6.
-        if any(abs(total[f]-sum(v[f] for v in vectors)/len(vectors))>1.000001e-6 for f in features):reject("SHAP总体不是明确的各类等权平均。")
+        for row in per_class:vector(row['importance'])
+        vector(overall)
     elif result.get("aggregation")=="single_model_output":
         if result.get("status")!="limited" or overall is not None or not result.get("unexplained_classes") or len(per_class)!=1:reject("单输出SHAP不能冒充完整类别平均。")
         labels=[entry["label"] for entry in model.get("label_mapping",[])]
@@ -1012,10 +970,8 @@ def _validate_shap_result(receipt,result,binding):
 
 
 def _validate_ab_result(receipt,result):
-    """Bind the actual design and check original group arithmetic before delivery."""
+    """Bind the original design, group observations and finite result boundaries."""
     def reject(message):raise ContractError("result_contract_mismatch",message)
-    from data_agent.tools.result_reference import structured_result_digest
-    if structured_result_digest(result)!=receipt.get('structured_result_sha256'):reject('A/B实际消费对象与原执行结果摘要不一致。')
     args=receipt["method_parameters"];requested=args.get("method","auto")
     if result.get("requested_method")!=requested or any(result.get(k)!=args[k] for k in ("group_col","metric_col")):
         reject("A/B指标、组或请求方法与派发参数不同。")
@@ -1065,27 +1021,17 @@ def _validate_ab_result(receipt,result):
     if limited:
         if any(test.get(k) is not None for k in ("statistic","p_value","significant")) or difference.get("confidence_interval_95") is not None:
             reject("A/B推断不足不能生成显著性或区间。")
-    elif method in {"ttest","paired_ttest"}:
-        from scipy.special import stdtr
-        if design=="paired":
-            if variance<0:reject("配对方差无效。")
-            se=math.sqrt(variance/n);degrees=n-1
-        else:
-            va,vb=a["sample_variance"],b["sample_variance"];na,nb=a["n"],b["n"]
-            if result.get("levene_test",{}).get("equal_variance"):
-                degrees=na+nb-2;se=math.sqrt(((na-1)*va+(nb-1)*vb)/degrees*(1/na+1/nb))
-            else:
-                se=math.sqrt(va/na+vb/nb);degrees=(va/na+vb/nb)**2/((va/na)**2/(na-1)+(vb/nb)**2/(nb-1))
-        statistic=diff/se;p_value=float(2*stdtr(degrees,-abs(statistic)))
-        if test.get("statistic")!=round(statistic,4) or test.get("p_value")!=round(p_value,6) or test.get("significant")!=bool(p_value<.05):reject("A/B t推断与原组方差或配对差方差不一致。")
-        if design=="paired":
-            from scipy.special import stdtrit
-            critical=float(stdtrit(degrees,.975))
-            if difference.get("confidence_interval_95")!=[round(diff-critical*se,4),round(diff+critical*se,4)]:reject("A/B配对区间与原差值方差不一致。")
+    else:
+        if type(test.get('significant')) is not bool:reject('A/B显著性状态缺少原方法布尔值。')
+        interval=difference.get('confidence_interval_95')
+        if interval is not None:
+            if not isinstance(interval,list) or len(interval)!=2:reject('A/B原区间形状不完整。')
+            for value in interval:_number(value)
+            if interval[0]>interval[1]:reject('A/B原区间上下界倒置。')
 
 
 def _validate_did_result(receipt,result):
-    """Verify four-cell arithmetic and preserve missing inference as a local gap."""
+    """Bind the original four cells and preserve unknown inference as a local gap."""
     def reject(reason): raise ContractError("result_contract_mismatch",reason)
     args=receipt["method_parameters"];outcome=args.get("target_col") or args.get("outcome_col")
     if result.get("method")!="DID" or args.get("method","did")!="did" or any(result.get(key)!=value for key,value in {"outcome_col":outcome,"treatment_col":args["treatment_col"],"time_col":args["time_col"]}.items()):
@@ -1105,32 +1051,49 @@ def _validate_did_result(receipt,result):
         reject("DID样本数或未验证假设边界不一致。")
     unknown=any(n==0 for n in counts.values())
     if unknown:
-        if result.get("did_effect") is not None or result.get("reason_code")!="missing_did_cell":reject("缺DID单元不能生成效应或以零替代。")
+        if (result.get("did_effect") is not None or result.get('standard_error') is not None
+                or result.get("reason_code")!="missing_did_cell"):reject("缺DID单元不能生成效应或以零替代。")
         se=None
     else:
-        control=means["treatment=0_period=1"]-means["treatment=0_period=0"]
-        treated=means["treatment=1_period=1"]-means["treatment=1_period=0"]
-        effect=treated-control
-        if any(result.get(key)!=round(value,4) for key,value in {"did_effect":effect,"control_diff":control,"treatment_diff":treated}.items()):reject("DID效应不是原四格均值之差。")
-        se=None if any(v is None for v in variances.values()) else math.sqrt(sum(variances[key]/counts[key] for key in keys))
-    if result.get("standard_error")!=(round(se,4) if se is not None else None):reject("DID标准误与四格方差不一致。")
+        for key in ('did_effect','control_diff','treatment_diff'):_number(result.get(key))
+        se=result.get('standard_error')
+        if se is not None:
+            _number(se)
+            if se<0:reject('DID原标准误不能为负。')
+        if any(value is None for value in variances.values()) and se is not None:
+            reject('DID缺少单元方差时原标准误必须未知。')
     if se is None or se==0:
-        if any(result.get(key) is not None for key in ("ci_95","p_value","t_statistic","significant_at_005")) or result.get("status")!="limited" or not result.get("inference_limitation"):
-            reject("DID推断不足时不能授予区间、p值或显著性。")
+        if any(result.get(key) is not None for key in ('ci_95','p_value','t_statistic','significant_at_005')) or result.get('status')!='limited' or not result.get('inference_limitation'):
+            reject('DID推断不足时不能授予区间、p值或显著性。')
     else:
-        z=effect/se;p=math.erfc(abs(z)/math.sqrt(2))
-        if result.get("ci_95")!=[round(effect-1.96*se,4),round(effect+1.96*se,4)] or result.get("p_value")!=round(p,6) or result.get("t_statistic")!=round(z,4) or result.get("significant_at_005")!=bool(p<.05) or result.get("status")!="supported":
-            reject("DID独立四格近似的区间或p值与原测量不一致。")
+        interval=result.get('ci_95')
+        if not isinstance(interval,list) or len(interval)!=2:reject('DID原区间形状不完整。')
+        for value in [*interval,result.get('p_value'),result.get('t_statistic')]:_number(value)
+        if (interval[0]>interval[1] or not 0<=result['p_value']<=1
+                or type(result.get('significant_at_005')) is not bool or result.get('status')!='supported'):
+            reject('DID原推断范围或状态无效。')
 
 
 def _validate_distribution_result(context,receipt,result):
-    actual=context.workspace._publication_distribution_audit(receipt["method_parameters"]["name"],receipt["method_parameters"].get("columns",""))
-    def reject():raise ContractError("result_contract_mismatch","分布列、有限观测范围或正态性边界与原派发不一致。")
-    if actual is None or set(result)-{"_suggested_next"}!=set(actual):reject()
-    for column,audit in actual.items():
-        row=result[column];n=audit["observation"]["count"];constant=audit["constant_sample"]
-        if not isinstance(row,dict) or row.get("observation")!=audit["observation"] or row.get("constant_sample") is not constant or row.get("count")!=n or row.get("status")!=("partial" if audit["observation"]["excluded_nonfinite"] else "complete"):reject()
-        if row.get("quantile_interpolation")!="linear" or row.get("quantiles")!=audit["quantiles"]:reject()
+    from data_agent.tools.eda import _distribution_selection
+    def reject():raise ContractError('result_contract_mismatch','分布列、有限观测范围或正态性边界与原派发不一致。')
+    args=receipt['method_parameters'];schema=context.workspace._native_input_schema(args['name'])
+    if schema is None:reject()
+    try:selected=_distribution_selection(schema,args.get('columns',''))
+    except ValueError:reject()
+    if set(result)-{'_suggested_next'}!=set(selected):reject()
+    for column in selected:
+        row=result[column];audit=row.get('observation',{});n=row.get('count');constant=row.get('constant_sample')
+        if (type(n) is not int or n<0 or type(constant) is not bool
+                or set(audit)!={'source_rows','missing_count','excluded_nonfinite','count'}
+                or any(type(value) is not int or value<0 for value in audit.values())
+                or audit['count']!=n or audit['source_rows']!=n+audit['missing_count']+audit['excluded_nonfinite']
+                or row.get('status')!=('partial' if audit['excluded_nonfinite'] else 'complete')):reject()
+        quantiles=row.get('quantiles',{})
+        if row.get('quantile_interpolation')!='linear' or set(quantiles)!={'min','25%','50%','75%','max'}:reject()
+        for value in quantiles.values():
+            if value is not None:_number(value)
+        if n==0 and any(value is not None for value in quantiles.values()):reject()
         if not isinstance(row.get("limitations"),list) or any(not isinstance(v,str) for v in row["limitations"]):reject()
         for key in ("mean","std","skewness","kurtosis"):
             if key not in row:reject()

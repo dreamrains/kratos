@@ -1,7 +1,9 @@
 """Original publication authority, verified snapshots, charts, display, and export."""
 
 from __future__ import annotations
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.publication_inputs import persist_original_data
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from data_agent.tools.registry import registry
 
 from data_agent.agent import operation_effects
@@ -288,7 +290,7 @@ def test_original_cp02_same_receipt_changed_semantics_cannot_reuse_old_answer(en
     from tests.support.review_observation import observed_turn,observe_commit
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.publication import runtime
-    from data_agent.agent.loop import _structured_detail_identity
+    from data_agent.tools.result_reference import structured_result_identity
     from data_agent.tools._utils import persist_detail
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.session.history import load_session
@@ -310,7 +312,7 @@ def test_original_cp02_same_receipt_changed_semantics_cannot_reuse_old_answer(en
         if change=='value':next(c for c in changed['field_statistics'] if c['name']=='amount')['stats']['sum']=999
         elif change=='limitations':changed['limitations']=['New explicit unresolved limitation;not causal verification']
         else:changed['validation']={'status':'model_claims_verified_without_new_method'}
-        key,sha=_structured_detail_identity('coherent_semantic_'+change,changed)
+        key,sha=structured_result_identity('coherent_semantic_'+change,changed)
         path=persist_detail(loop.session_id,key,changed)
         receipt['detail_ref']={'path':'tool_outputs/'+path.name,'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}
         receipt['structured_result_sha256']=sha
@@ -498,7 +500,7 @@ def test_original_p5_ac13_invalid_detail_keeps_independent_answer_without_recomp
 @pytest.mark.parametrize('route',['direct','registry'])
 def test_original_p5_ac16_program_outputs_do_not_force_body_or_complete_original_quantities(engine,tmp_path,route):
     from data_agent.agent.publication.contracts import encode
-    loop,_=engine;loop.context.workspace.add('sales',pd.DataFrame({'user':['a','a','b','c','c'],'amount':[10,20,30,15,25]}))
+    loop,_=engine;persist_original_data(loop,'sales',pd.DataFrame({'user':['a','a','b','c','c'],'amount':[10,20,30,15,25]}))
     for metric in ['收入','复购率']:request(loop,metric,{'kind':'measurement','scope':{'datasets':['sales'],'metrics':[metric],'quantity':'value'}})
     rid,result,_=_p1_original_call(loop,route,'run_python',{'code':"d=get_dataset('sales');n=d.groupby('user').size();result={'收入':float(d['amount'].sum()),'复购率':float((n>1).sum())/len(n)}",'inputs':['sales'],'outputs':[{'key':'收入','kind':'measurement'},{'key':'复购率','kind':'measurement'}]})
     snap=component_snapshot(loop);host=snap.as_dict()
@@ -509,7 +511,7 @@ def test_original_p5_ac16_program_outputs_do_not_force_body_or_complete_original
     assert result['result_data']=={'收入':100.,'复购率':2/3}
     assert all(x['status']!='answered' for x in answer['requirement_outcomes'])
     assert all(c['target'].get('completion_gap') for c in host['claims'] if c['basis_refs'][0]['tool_name']=='run_python')
-    assert '0.6666666666666666' not in body and not any(t['kind']=='claim' and t.get('rendered_text') for t in answer['render_trace'])
+    assert '0.6666666666666666' not in body and not any(t['kind']=='claim' and span_text(answer, t) for t in answer['render_trace'])
 
 
 @pytest.mark.parametrize('case',['both_results','budget_missing','invalid_detail'])
@@ -603,7 +605,7 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
         assert any(row['repeat_flag_mean']==pytest.approx(2/3) for c in answer['source_snapshot']['claims']
             if c['target'].get('dataset')=='p5_repeat' and c['basis_refs'][0]['result_path']==['data'] for row in c['value'])
         assert '0.6666666666666666' not in body
-        assert not any(t['kind']=='claim' and t.get('rendered_text') and 'repeat_flag_mean' in t['rendered_text'] for t in answer['render_trace'])
+        assert not any(t['kind']=='claim' and span_text(answer, t) and 'repeat_flag_mean' in span_text(answer, t) for t in answer['render_trace'])
     if case=='budget_missing':
         assert len(budget_origin)==len(budget_witness)==1
         turn,started=budget_origin[0];assert budget_witness==[(turn,2,2,started)] and loop.context.turn_state is turn
@@ -862,9 +864,10 @@ def test_original_ac33_real_chart_legacy_references_preserve_neighbors_and_rejec
     first = artifacts[0]; filename = Path(first["path"]).name
     unknown = re.sub(r"_[a-f0-9]{6}\.html$", "_ffffff.html", filename)
     if unknown == filename: unknown = unknown.replace("ffffff", "000000")
-    other = AgentLoop(client=object(), session_id="ac33_foreign_"+route)
+    other = AgentLoop(client=loop.client, auxiliary_llm_client=loop.auxiliary_llm_client,
+        session_id="ac33_foreign_"+route)
     with use_agent_context(other.context):
-        other.context.workspace.add("orders", pd.DataFrame({"day":["2026-09-01","2026-09-02"],"amount":[999.,999.]}))
+        persist_original_data(other,"orders",pd.DataFrame({"day":["2026-09-01","2026-09-02"],"amount":[999.,999.]}))
         request(other,"展示异会话原图",{"kind":"chart","scope":{"datasets":["orders"]}})
         _, foreign, _ = _original_chart_receipt_call(other, route, dict(chart_type="bar", data="orders", x_col="day", y_col="amount", title="foreign_plot"))
     foreign_art = dict(path=foreign["artifact_path"], type="chart", description="foreign_plot")
@@ -934,8 +937,8 @@ def _original_ac35_input():
 def test_original_ac35_whole_chart_rejection_and_wrong_scope_keep_real_table_or_specific_gap(engine, tmp_path, monkeypatch, route, case):
     import plotly.graph_objects as go
     from tests.test_trusted_publication_runtime import request, draft
-    loop,cfg=engine;frame,table_args,specs=_original_ac35_input();loop.context.workspace.add("sales",frame)
-    loop.context.workspace.add("other",pd.DataFrame({"group":["X","Y"],"amount":[999.,999.]}))
+    loop,cfg=engine;frame,table_args,specs=_original_ac35_input();persist_original_data(loop,"sales",frame)
+    persist_original_data(loop,"other",pd.DataFrame({"group":["X","Y"],"amount":[999.,999.]}))
     def no_png(*a,**kw):raise RuntimeError("AC35 first static renderer unavailable")
     monkeypatch.setattr(go.Figure,"to_image",no_png)
     request(loop,"交付sales原值排序表和sales散点图，其他对象的图不能代替当前图",specs)

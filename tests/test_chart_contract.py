@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import _NativeProductModel
 import json
 import pytest
 from data_agent.agent.context import use_agent_context
@@ -558,7 +559,7 @@ def test_chart_session_comes_from_each_real_call_context(detached_engine):
     import plotly.graph_objects as go
     import pytest
     loop,cfg=detached_engine
-    other=AgentLoop(client=object(),session_id='other_chart_owner')
+    other=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart',)),session_id='other_chart_owner')
     assert not hasattr(charts,'set_chart_session') and not hasattr(charts,'_current_session_id')
     with use_agent_context(loop.context):
         assert current_session_id()==loop.session_id

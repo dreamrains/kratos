@@ -1,3 +1,5 @@
+from tests.support.publication_inputs import persist_original_data
+from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -99,7 +101,7 @@ def test_finalization_returns_host_rendered_body_not_appendix_only(engine):
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
-    loop.context.workspace.add('retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
+    persist_original_data(loop,'retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
     request(loop, '展示未验证的 D30 参数情景', {'kind': 'scenario', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     rid, result = execute(loop, 'curve_fitting', {'name': 'retention', 'x_col': 'day', 'y_col': 'rate', 'scenario_points': [30]})
     host = component_snapshot(loop)
@@ -114,7 +116,7 @@ def test_malformed_receipt_fails_closed_without_publishing_placeholder(engine):
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
-    loop.context.workspace.add('retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
+    persist_original_data(loop,'retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
     request(loop, '展示未验证的 D30 参数情景', {'kind': 'scenario', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     rid, result = execute(loop, 'curve_fitting', {'name': 'retention', 'x_col': 'day', 'y_col': 'rate', 'scenario_points': [30]})
     receipt = loop.context.analysis_state.tool_receipts[-1]
@@ -134,7 +136,7 @@ def test_placeholder_without_valid_binding_is_never_published(engine):
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
-    loop.context.workspace.add('retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
+    persist_original_data(loop,'retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
     request(loop, '展示未验证的 D30 参数情景', {'kind': 'scenario', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     rid, result = execute(loop, 'curve_fitting', {'name': 'retention', 'x_col': 'day', 'y_col': 'rate', 'scenario_points': [30]})
     host = component_snapshot(loop)
@@ -162,7 +164,7 @@ def test_persisted_reply_and_publication_hash_bind_the_host_rendered_body(engine
     from data_agent.session.history import load_session
     import pandas as pd
     loop, cfg = engine
-    loop.context.workspace.add('retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
+    persist_original_data(loop,'retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
     request(loop, '展示未验证的 D30 参数情景', {'kind': 'scenario', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     rid, result = execute(loop, 'curve_fitting', {'name': 'retention', 'x_col': 'day', 'y_col': 'rate', 'scenario_points': [30]})
     host = component_snapshot(loop)
@@ -184,7 +186,7 @@ def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(en
     import pandas as pd
     import math
     loop, cfg = engine
-    loop.context.workspace.add('retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
+    persist_original_data(loop,'retention', pd.DataFrame({'day': list(range(1, 8)), 'rate': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]}))
     request(loop, '展示三个曲线族的未验证 D30 参数情景', {'kind': 'scenario', 'scope': {'datasets': ['retention'], 'parameters': {'scenario_points': [30]}}})
     rid, result = execute(loop, 'curve_fitting', {'name': 'retention', 'x_col': 'day', 'y_col': 'rate', 'scenario_points': [30]})
     assert {r['family'] for r in result['scenarios']} == {'exponential', 'logarithmic', 'power'}
@@ -228,7 +230,7 @@ def test_explicit_unvalidated_scenario_from_original_tool_result_is_available(en
     assert traces
     for trace in traces:
         shown=body[trace['start']:trace['end']]
-        assert shown==trace['rendered_text'] and shown
+        assert shown==span_text(answer, trace) and shown
         cells=[cell for table in table_rows(shown) for row in table for cell in row]
         for row in result['scenarios']:
             assert has_record(shown,{'模型族':row['family'],'x（原值）':30,'情景值（原值）':row['value']})

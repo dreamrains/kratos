@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_inputs import verified_dispatch_original
 """Original data previews, diagnostics, and the boundary of method readiness."""
 from data_agent.tools.registry import registry
@@ -76,7 +77,7 @@ def test_preview_original_values_order_and_explicit_requested_returned_source_sc
     import pandas as pd
     loop, _ = engine
     frame = pd.DataFrame({"row_id": range(total), "amount": [0.423456789012345] * total})
-    loop.context.workspace.add("preview_source", frame)
+    persist_original_data(loop,"preview_source", frame)
     identity = loop.context.workspace.get_data_identity("preview_source")
     args = {"name": "preview_source"}
     if n is not None: args["n"] = n

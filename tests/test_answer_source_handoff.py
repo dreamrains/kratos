@@ -1,6 +1,7 @@
+from tests.support.rendered_text import span_text
 from data_agent.agent.publication.answer_references import expand_reference_tables
 """D: source delivery and execution are distinct; real guards remain owners."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from data_agent.agent.publication.renderer import expand_presentation_slots
 from copy import deepcopy
 import hashlib
@@ -151,7 +152,8 @@ def test_source_view_uses_saved_quantity_identity_and_never_internal_read_claims
     from data_agent.agent.publication.accepted_answers import read_answer
     seed(loop)
     run(loop,'报告 orders 的 amount 均值和中位数，并保留原来源。',
-        [('describe_dataset',{'name':'orders','record_count':False,'sum_columns':None})])
+        [('describe_dataset',{'name':'orders','record_count':False,'sum_columns':None})],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','metric':'amount','statistic':statistic} for statistic in ('mean','50%')])
     old=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     view, catalog = build_view(old, 'turn')
     assert view['body'] == old['body'] and view['content_sha256'] == old['content_sha256']
@@ -205,7 +207,7 @@ def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compacti
                     assert ''.join(p['content'] for p in ordered)==text
             return super().chat(messages,system=system,**kwargs)
     model=PagedAuthor('',None,'read_file',actions[-1][1],[_file_spec(tool,**args) for tool,args in actions],
-        actions[:-1],authorization_permissions=('read_file','tool_search'))
+        actions[:-1],authorization_permissions=('read_file','tool_search'),product_filters=[{'kind':'claim','tool':'read_file'}])
     model.authorization_files=[{'path':str(path),'sha256':'sha256:'+sha}]
     model.batch_page_counts=[];sdk=[]
     loop.client=fixed_client(model,sdk);loop.auxiliary_llm_client=fixed_client(model,sdk)
@@ -257,7 +259,7 @@ def test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope(en
         expected.append(row)
     assert material['claims']==expected
     style=[r['answer_style'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')]
-    assert any(s['scope']==read_scope and s['audience']=='plain' for s in style)
+    assert any(s['scope']==read_scope and s['style']=='plain' for s in style)
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
 
 
@@ -341,7 +343,7 @@ def test_exact_original_rewrite_excludes_a_later_unpublished_python_result(engin
     assert author.source_material['body']==old['body']
     assert author.submitted_text in latest['body']
     assert any(part['kind']=='text' and part['disposition']=='accepted'
-               and part['rendered_text']==author.submitted_text for part in latest['render_trace'])
+               and span_text(latest, part)==author.submitted_text for part in latest['render_trace'])
     assert 'unbound_text_quantity' not in json.dumps(loop.messages[message_count:],ensure_ascii=False)
     assert set(published_refs(latest,'claim'))==set(published_refs(old,'claim'))
     assert produced['id'] not in {b['receipt_id'] for c in latest['source_snapshot']['claims'] for b in c['basis_refs']}
@@ -404,7 +406,7 @@ def test_saved_leaf_source_view_does_not_expand_to_other_unselected_original_row
     answer=compose_component(service,sections=[{'requirement_ids':[owner],'parts':parts}],
         selected={('claim',claim['id']):[owner]} if whole_product else {}).as_dict()
     assert len(reviewed)==1
-    assert any(row.get('kind')=='claim' and row.get('ref')==claim['id'] and row.get('rendered_text') for row in answer['render_trace']) is whole_product
+    assert any(row.get('kind')=='claim' and row.get('ref')==claim['id'] and span_text(answer, row) for row in answer['render_trace']) is whole_product
     loop._publication_service=service;loop._accepted_answer=answer
     assert commit(loop,{'role':'assistant','reply_id':uuid4().hex},answer['body']) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
@@ -777,7 +779,7 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     assert len(texts)==int(accept_code) and (marker in encode(public)) is accept_code
     if accept_code:
         assert texts[0]['text']==code and texts[0]['origin']['execution_binding_ref']==receipt['execution_binding_ref']
-        trace,=[row for row in answer['render_trace'] if row.get('rendered_text')==quoted]
+        trace,=[row for row in answer['render_trace'] if span_text(answer, row)==quoted]
         assert trace['mechanical_sources']['products']==[{'kind':product_kind,'ref':total['id']}]
         assert trace['mechanical_sources']['claims']==[]
     cold=Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn'))

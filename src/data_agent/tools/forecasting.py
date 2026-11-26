@@ -1,4 +1,4 @@
-"""One original ordered-holdout forecast owner, shared with storage verification."""
+"""One original ordered-holdout forecast owner and its output member roles."""
 from __future__ import annotations
 import numpy as np
 import pandas as pd
@@ -99,27 +99,12 @@ def _forecast_arguments(frame, arguments):
     return periods,date_col,method
 
 
-def _forecast_observations(frame, arguments):
-    """Source-owned observation/configuration proof, with no model fitting."""
-    periods,column,requested=_forecast_arguments(frame,arguments)
-    data,observation,deltas,equal=_forecast_input(frame,arguments['target_col'],column)
-    parameters={'date_col':column,'target_col':arguments['target_col'],'periods':periods,'requested_method':requested}
-    reason='insufficient_time_points' if len(data)<max(20,periods*3) else 'missing_time_intervals' if not equal else ''
-    split=None;future=[]
-    if not reason:
-        horizon=min(periods,max(3,len(data)//5));_,_,split=_forecast_split(data,horizon)
-        parameters.update(validation_points=horizon,backtest_scheme='ordered_holdout')
-        future=[value.isoformat() for value in pd.date_range(data.date.iloc[-1]+deltas.iloc[0],periods=periods,freq=deltas.iloc[0])]
-    return {'observation':observation,'parameters':parameters,'reason_code':reason,'backtest_split':split,
-        'date_range':{'start':data.date.iloc[0].isoformat(),'end':data.date.iloc[-1].isoformat()} if len(data) else None,
-        'future_dates':future}
-
-
 def _forecast_result(frame, arguments, identity):
     periods,date_col,method=_forecast_arguments(frame,arguments)
     r=_backtested_forecast_result(frame,arguments["name"],arguments["target_col"],date_col,periods,identity)
     r["parameters"]["requested_method"]=method
     r.update(periods=periods,date_col=date_col,fallback_used=False,diagnostics={"mae":r["backtest"].get("mae"),"backtest_scheme":r["parameters"].get("backtest_scheme")})
+    r['forecast_method']=_forecast_method(r)
     return r
 
 
@@ -133,7 +118,7 @@ _FORECAST_OBSERVATION_ITEMS=(
     ('equal_intervals','有效序列等间隔',('date','value')),('interval','实际历史时间步长',('date','value')))
 
 
-def forecast_method(result):
+def _forecast_method(result):
     """The original execution's compact method, not its full timestamp ledger."""
     from copy import deepcopy
     return {'method':result['method'],'status':result['status'],'reason_code':result['reason_code'],
@@ -207,8 +192,9 @@ def forecast_publication_times(method, path):
     """Exact time members of this result, never an input permission."""
     if path==['parameters']:return []  # method/field configuration has no cell rows
     if path[:1]==['forecast']:
-        if len(path)==1:return method['forecast_dates']
-        if len(path)>1 and type(path[1]) is int and 0<=path[1]<len(method['forecast_dates']):return [method['forecast_dates'][path[1]]]
+        dates=[row['date'] for row in method.get('forecast',[])]
+        if len(path)==1:return dates
+        if len(path)>1 and type(path[1]) is int and 0<=path[1]<len(dates):return [dates[path[1]]]
         return None
     history=[row['date'] for row in method['observation']['timestamp_aggregation']]
     split=method['backtest_split']

@@ -1,4 +1,4 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
@@ -240,7 +240,7 @@ def test_metadata_lookup_cannot_inherit_a_producer_step_or_deliveries(engine):
     assert lookup['requirement_ids'] == [state.answer_requirements[0]['id']]
 
 
-@pytest.mark.parametrize('fault',[None,'cursor','foreign_business','withdrawn','exploration','receipt_owner','plan','source','bytes'])
+@pytest.mark.parametrize('fault',[None,'cursor','foreign_business','withdrawn','exploration','receipt_owner','dispatch','source','bytes'])
 def test_metadata_reuse_requires_current_business_and_original_receipt_without_read_grant(engine,fault):
     from data_agent.agent.publication.source_archives import _receipt_bound_metadata_current
     loop,_=engine;seed(loop)
@@ -256,7 +256,7 @@ def test_metadata_reuse_requires_current_business_and_original_receipt_without_r
     elif fault=='withdrawn':state.answer_requirements[0]['lifecycle_status']='withdrawn'
     elif fault=='exploration':receipt['exploration_only']=True
     elif fault=='receipt_owner':receipt['requirement_ids']=['other-request']
-    elif fault=='plan':receipt['plan_sha256']='sha256:'+'f'*64
+    elif fault=='dispatch':receipt['execution_binding_ref']['sha256']='sha256:'+'f'*64
     elif fault=='source':identity['fingerprint']='sha256:'+'f'*64
     elif fault=='bytes':receipt['detail_ref']['sha256']='sha256:'+'f'*64
     scope=deepcopy(vars(ctx.workspace_scope))
@@ -274,11 +274,11 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     loop, _ = engine
     text = '请分析名为 missing_orders 的数据集；如果不存在，请明确说明缺口，并只给一个具体下一步动作，不要列出多个替代路径，不要编造结果或宣称完成。'
     loop.client = ReceiptAuthor([missing_orders_action()], lambda row: False,
-                                [{'purpose': 'knowledge', 'text': '尚未取得数据，原分析未完成。'}])
+                                [{'purpose': 'knowledge', 'text': '尚未取得数据，原分析未完成。请上传 missing_orders 的原始数据文件。'}])
     review = RemainingReview()
     loop.auxiliary_llm_client = review
     review.review_originals.add(text)
-    review.review_texts.update(['尚未取得数据，原分析未完成。'])
+    review.review_texts.update(['尚未取得数据，原分析未完成。请上传 missing_orders 的原始数据文件。'])
     declare_review_original(loop,original=text)
     loop.run_turn_structured(text)
     state = loop.context.analysis_state
@@ -310,7 +310,8 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     # Absence is a live storage observation; a later object is not still absent.
     import pandas as pd
     loop.prepare_for_bound_upload()
-    loop.context.workspace.add('missing_orders', pd.DataFrame({'amount':[10]}))
+    from tests.support.publication_inputs import persist_original_data
+    persist_original_data(loop,'missing_orders',pd.DataFrame({'amount':[10]}))
     lookups = source_lookups(loop, load_canonical_history(loop.session_id), root['source_turn'])
     assert lookups and all(item['kind']=='dataset_presence' for item in lookups)
     sealed = [item for item in answer_baselines(loop) if item['answer_id'] == answer['answer_id']]
@@ -348,7 +349,7 @@ def test_unbound_preview_cannot_create_a_business_or_be_adopted_later(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
-    run(loop, '先查看orders结构，尚未选择业务。', [('preview_data', {'name':'orders','n':2})])
+    run(loop, '先查看orders结构，尚未选择业务。', [('preview_data', {'name':'orders','n':2})],authorized_sources=[])
     state = loop.context.analysis_state
     assert not state.active_business_requirement_id
     assert not any(r.get('business_requirement_id') for r in state.answer_requirements)
@@ -465,7 +466,7 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     from tests.support.publication_runtime import NativeRewriteModel
     loop,cfg=engine
     frame=loop.context.workspace.get('orders').copy();frame['amount']=10
-    loop.context.workspace.add('orders',frame)
+    persist_original_data(loop,'orders',frame)
     loop.context.workspace.persist_dataset(loop.session_id,'orders');seed(loop)
     class Partial(PublicModel):
         def chat(self,messages,system='',**kwargs):
@@ -488,6 +489,7 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     assert {row['status'] for row in original['requirement_outcomes']}=={'partial'}
     receipts=deepcopy(state.tool_receipts)
     rewrite=NativeRewriteModel('business')
+    rewrite.review_originals.add('报告当前总额并验证未来增长。')
     rewrite.terminal_content=[{'purpose':'interpretation',
         'text':'负责人可核对当前原总额；未来窗口未观测，增长验证仍未完成。'}]
     loop.client=loop.auxiliary_llm_client=rewrite
@@ -510,7 +512,8 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     old_requirement=next(r for r in answer['source_snapshot']['requirements'] if r['id'] in prior)
     visible={c['id'] for c in answer['source_snapshot']['claims']}
     assert not _published_obligation_checks(answer,old_requirement,visible)
-    follow=PublicModel([('continue_analysis',{})],partial=True)
+    follow=PublicModel([('continue_analysis',{})],partial=True,root_kind='result')
+    follow.review_originals.update({'报告当前总额并验证未来增长。','请向负责人改写原答，保留数值与未完成项。'})
     follow.terminal_content=[{'purpose':'limitation','text':'未来窗口仍未观测；保留原增长验证缺口。'}]
     loop.client=loop.auxiliary_llm_client=follow
     declare_review_original(loop,original='继续原业务，保留未完成项，不新增计算。')
@@ -545,6 +548,8 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
     second=ContinueMain();second.actions.append(('describe_dataset',{
         'name':'orders','record_count':False,'sum_columns':['amount']}))
     second.authorization_permissions=('continue_analysis','describe_dataset');second.batch_actions=True
+    second.expected_root_kind='result'
+    second.review_originals.add('请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。')
     second.product_filters=[{'kind':'claim','tool':'describe_dataset','quantity':'sum'}]
     second.terminal_content=[{'purpose':'limitation','text':'金额单位仍未知。'}]
     loop.client=loop.auxiliary_llm_client=second
@@ -554,6 +559,9 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
     assert next(o for o in selected['requirement_outcomes'] if o['requirement_id']==owner)['status']=='answered'
     receipts=deepcopy(state.tool_receipts)
     class Exact(NativeRewriteModel):
+        def __init__(self):
+            super().__init__()
+            self.terminal_content=[{'purpose':'limitation','text':'保留原记录数和原总额；金额单位仍未知。'}]
         def chat(self,messages,system='',tools=None,**kwargs):
             if is_authorization_request(tools):
                 request=json.loads(messages[-1]['content']);self.authorization_requests.append(request)
@@ -563,9 +571,11 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
             from tests.support.rewrite_author import rewrite_response
             slot, = [slot for slot,aid in view['answer_slots'].items() if aid==selected['answer_id']]
             return rewrite_response(view,source_answer=slot,audience='plain',scope='turn',
-                content=[{'purpose':'limitation','text':'保留原记录数和原总额；金额单位仍未知。'}],call_id='exact_write')
+                content=deepcopy(self.terminal_content),call_id='exact_write')
     for prompt in ('准确改写刚才补齐的原答。','再次准确改写刚才原答。'):
-        author=Exact();loop.client=loop.auxiliary_llm_client=author
+        author=Exact()
+        author.review_originals.update({'请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。','继续原业务，只补算尚缺的 amount 合计，保留前次记录数。','准确改写刚才补齐的原答。','再次准确改写刚才原答。'})
+        loop.client=loop.auxiliary_llm_client=author
         declare_review_original(loop,original=prompt)
         result=loop.run_turn_structured(prompt)
         current=read_answer(loop.session_id,state.accepted_answers[-1])
@@ -588,7 +598,8 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
     from tests.support.publication_runtime import is_publication_review,public_product_slots
     loop,cfg=engine
     frame=loop.context.workspace.get('orders').copy();frame['other']=7
-    loop.context.workspace.add('orders',frame);seed(loop)
+    from tests.support.publication_inputs import persist_original_data
+    persist_original_data(loop,'orders',frame);seed(loop)
     original_text='请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。'
     first=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
     first.expected_root_outcome='missing';first.expected_result_available=False
@@ -604,8 +615,10 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
           'sum_columns':['amount'] if calculation.startswith('missing_total') else ['other'] if calculation=='unrelated_total' else []}
     class Combined(PublicModel):
         def __init__(self):
-            super().__init__([('continue_analysis',{}),('describe_dataset',args)])
+            super().__init__([('continue_analysis',{}),('describe_dataset',args)],partial=calculation!='missing_total_merge')
             self.added_read=False
+            self.review_originals.add(original_text)
+            self.terminal_content=[{'purpose':'limitation','text':'合并保留原记录数与本轮保留的结果；金额单位仍未知。'}]
         def chat(self,messages,system='',tools=None,**kwargs):
             if is_authorization_request(tools):
                 request=json.loads(messages[-1]['content']);self.authorization_requests.append(request)
@@ -627,7 +640,7 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
             if calculation!='missing_total':filters.append({'kind':'claim','statistic':'sum'})
             return Response(tool_calls=[ToolCall('merged_current_delivery','submit_answer',{
                 'products':public_product_slots(view,filters),
-                'content':[{'purpose':'limitation','text':'合并保留原记录数与本轮保留的结果；金额单位仍未知。'}]})])
+                'content':deepcopy(self.terminal_content)})])
     author=Combined();loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original='继续原业务，补算尚缺的 amount 合计，并按原答改写；保留记录数与限制。')
     result=loop.run_turn_structured('继续原业务，补算尚缺的 amount 合计，并按原答改写；保留记录数与限制。')
@@ -644,7 +657,8 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
         total, = [c for c in current['source_snapshot']['claims'] if c['target'].get('statistic')=='sum'
                   and c['target'].get('metric')=='amount']
         requirement=next(r for r in current['source_snapshot']['requirements'] if r['id']==owner)
-        assert total['id'] in requirement['claim_ids'] and total['value']==180
+        assert total['id'] not in requirement['claim_ids'] and total['value']==180
+        assert next(o for o in current['requirement_outcomes'] if o['requirement_id']==owner)['status']=='partial'
         assert not any(t['kind']=='claim' and t['ref']==total['id'] and t['disposition']=='accepted'
                        for t in current['render_trace'])
         assert any(r['tool_name']=='describe_dataset' and r['arguments'].get('sum_columns')==['amount']
@@ -716,7 +730,8 @@ def test_business_registration_failure_preserves_original_owner(engine,monkeypat
             captured.update(state=deepcopy(state.__dict__),disk=state_path.read_bytes(),
                 owners=list(loop.context.turn_requirement_ids),revision=loop.context.requirement_revision)
             original=state.save
-            def failing_save(*args,**kwargs):
+            def failing_save(target,*args,**kwargs):
+                assert target is state
                 if fault=='save':
                     fired.append('before_save')
                     raise OSError('fixed save failure')
@@ -728,7 +743,7 @@ def test_business_registration_failure_preserves_original_owner(engine,monkeypat
             if fault=='cancel':
                 fired.append('before_producer_cancel')
                 loop._interrupt_event.set()
-            else:local.setattr(state,'save',failing_save)
+            else:local.setattr(type(state),'save',failing_save)
         try:
             if fault in {'save','after_save'}:
                 with pytest.raises(OSError,match='save failure|actual business state write'):
@@ -776,7 +791,8 @@ def test_source_replacement_save_failure_rolls_back_actual_business_and_preserve
             captured.update(state=deepcopy(state.__dict__), raw=path.read_bytes(),
                             owners=list(loop.context.turn_requirement_ids), revision=loop.context.requirement_revision)
             save = state.save
-            def fail_save(*values, **options):
+            def fail_save(target,*values, **options):
+                assert target is state
                 writes.append('replacement')
                 assert any(row.get('business_changes', [{}])[-1].get('operation') == 'replace_source'
                            for row in state.answer_requirements if row.get('business_changes'))
@@ -784,7 +800,7 @@ def test_source_replacement_save_failure_rolls_back_actual_business_and_preserve
                     save(*values, **options)
                     assert path.read_bytes() != captured['raw']
                 raise OSError('replacement state persistence failure')
-            local.setattr(state, 'save', fail_save)
+            local.setattr(type(state), 'save', fail_save)
         with pytest.raises(OSError, match='replacement state persistence failure'):
             native_tool_receipt(loop, 'direct', 'replace_current_analysis_source', args,
                                 before_execute=before_execute)
@@ -891,6 +907,10 @@ def test_one_response_admits_only_its_verified_source_effects(engine,stream,oper
         actions=[('reload_data' if operation=='reload' else 'load_data',
             {'source':str(directory/f'input{n}.csv'),'name':'orders' if operation=='reload' else f'loaded_{n}'}) for n in (1,2)]
     model=_NativeProductModel('',None,actions[-1][0],actions[-1][1],[],actions[:-1],expected_result_available=False)
+    if operation!='derive':
+        import hashlib
+        model.authorization_files=[{'path':str(directory/f'input{n}.csv'),
+            'sha256':'sha256:'+hashlib.sha256((directory/f'input{n}.csv').read_bytes()).hexdigest()} for n in (1,2)]
     loop.client=model
     if stream:
         declare_review_original(loop,original='按原参数执行两个数据操作，保留原来源及历史。')
@@ -923,7 +943,8 @@ def test_one_response_admits_only_its_verified_source_effects(engine,stream,oper
             assert [r['amount_sum'] for r in payload['measurement_records']]==[10]*6+[20]*6
             assert workspace._publication_data_identity(payload['dataset'])==receipt['data_identities'][payload['dataset']]
     else:
-        assert workspace.get('orders' if operation=='reload' else 'loaded_2')['amount'].sum()==5
+        from tests.support.publication_inputs import read_original_frame
+        assert read_original_frame(loop,'orders' if operation=='reload' else 'loaded_2')['amount'].sum()==5
         for receipt in receipts:
             payload=json.loads((cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_text('utf8'))
             assert len(payload['source_writes'])==(3 if operation=='reload' else 2)
@@ -974,13 +995,17 @@ def test_same_response_producer_cannot_adopt_unowned_source_changes(engine,monke
         list(loop.stream_turn('计算原orders总额，不能改原输入或额外新增无关对象。'))
     else:loop.run_turn('计算原orders总额，不能改原输入或额外新增无关对象。')
     assert len(executed)==1
-    assert not loop._accepted_answer
+    assert not loop.context.analysis_state.accepted_answers
+    from data_agent.session.history import load_session
+    assert not any(message.get('answer_ref') for message in load_session(loop.session_id)['messages'])
     assert loop.context.workspace.get('derived_two') is None
     workspace=loop.context.workspace
     if fault=='replace_input':assert workspace.get('orders')['amount'].tolist()==[999]
     elif fault=='delete_input':assert workspace.get('orders') is None
     elif fault=='unrelated_object':assert 'unrelated' in workspace._publication_source_identities()
-    else:assert workspace.get('derived_one') is not None
+    else:
+        from tests.support.publication_inputs import read_original_frame
+        assert read_original_frame(loop,'derived_one') is not None
     issues=[m.get('tool_issue',{}) for m in loop.messages]
     assert any(i.get('recoverability')=='stop' for i in issues)
 
@@ -1372,12 +1397,14 @@ def test_default_chart_source_keeps_replaced_business_owner_and_other_original(e
     run(loop,'独立业务甲：载入main并报告原记录数。',[
         ('load_data',{'source':str(directory/'first.csv'),'name':'main'}),
         ('start_analysis',{'datasets':['main']}),
-        ('describe_dataset',{'name':'main','record_count':True})])
+        ('describe_dataset',{'name':'main','record_count':True})],authorized_files=(directory/'first.csv',),
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'main','statistic':'rows'}])
     state=loop.context.analysis_state;business=state.active_business_requirement_id
     first_ref=deepcopy(state.accepted_answers[-1]);first=read_answer(loop.session_id,first_ref)
     other=None
     if other_business:
-        run(loop,'独立业务乙：报告orders的原记录数。',[('describe_dataset',{'name':'orders','record_count':True})])
+        run(loop,'独立业务乙：报告orders的原记录数。',[('describe_dataset',{'name':'orders','record_count':True})],
+            product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
         other=deepcopy(next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id))
         other_ref=deepcopy(state.accepted_answers[-1]);other_answer=read_answer(loop.session_id,other_ref)
     from tests.test_n2_multiturn_context import ReturnAuthor
@@ -1388,6 +1415,9 @@ def test_default_chart_source_keeps_replaced_business_owner_and_other_original(e
         ('create_chart',{'chart_type':'line','x_col':'day','y_col':'amount','title':'Current original business'})]
     model=ReturnAuthor(prompt,actions,[name for name,_ in actions],[],
         select='独立业务甲：载入main并报告原记录数。')
+    import hashlib
+    model.authorization_files=[{'path':str(directory/'second.csv'),
+        'sha256':'sha256:'+hashlib.sha256((directory/'second.csv').read_bytes()).hexdigest()}]
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=prompt)
     result=loop.run_turn_structured(prompt)
@@ -1666,7 +1696,8 @@ def test_named_file_alias_binding_requires_its_actual_request_input(engine,tmp_p
     if current:
         receipt,result=native_tool_receipt(loop,'automatic','load_data',load)
         assert receipt and result['status']=='loaded',result
-        assert loop.context.workspace.get(alias)['amount'].tolist()==[10]
+        from tests.support.publication_inputs import read_original_frame
+        assert read_original_frame(loop,alias)['amount'].tolist()==[10]
     args={'datasets':[alias],'obligations':[{'kind':'measurement',
         'scope':{'datasets':[alias],'metrics':['amount'],'quantity':'sum'}}]}
     receipt,result=native_tool_receipt(loop,'automatic','start_analysis',args)
@@ -1863,7 +1894,10 @@ def test_actual_upload_origins_and_complete_request_constrain_proposed_source_qu
         assert identities[alias]==identities['A']
     quote=f'报告{name}原记录数'
     root=native_operation_request(loop,quote+'；'+ban+'。',['start_analysis'])
-    assert set(root['request_upload_sources'])=={'A','B'}
+    offered=root['request_upload_sources']
+    assert len(offered)==2 and {row['filename'] for row in offered.values()}=={'A.csv','B.csv'}
+    offered_a,=[row for row in offered.values() if row['filename']=='A.csv']
+    assert offered_a['identity']['source_origins']==identities['A']['source_origins']
     args={'datasets':[name]}
     if explicit:args['obligations']=[{'kind':'measurement','scope':{'datasets':[name],'quantity':'rows'}}]
     from tests.support.execution_authorization import authorize_existing_request
@@ -1944,7 +1978,15 @@ def test_rewind_removed_continuation_does_not_block_new_original(engine):
     loop, cfg, _, _, _ = scope_request(engine, content='计算orders的真实记录数。')
     original = deepcopy(current_request_root(loop.context.analysis_state, loop.messages))
     continued = native_operation_request(loop, '继续原orders业务。', ['continue_analysis'])
-    receipt_id, result = native_tool_receipt(loop, 'registry', 'continue_analysis', {})
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
+    args={'task_id':original['id']}
+    authorize_existing_request(loop,permitted=('continue_analysis',),proposed=[ToolCall('continue_original','continue_analysis',args)],
+        business_scope={'decision':'allow','businesses':[original['id']],
+            'sources':[{'source_ref':'orders','operations':['business_change'],'fields':None,'row_scope':None,'allow_derived':False}],
+            'operations':['business_change'],'method_limits':[{'operation':'business_change','methods':['continue_analysis']}],
+            'parameter_limits':[],'files':[],'answer_refs':[],'output_limits':[]})
+    receipt_id, result = native_tool_receipt(loop, 'registry', 'continue_analysis', args)
     assert receipt_id and result['status'] == 'continued'
     assert result['business_requirement_id'] == original['id']
     receipt = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == receipt_id)
@@ -2074,11 +2116,25 @@ def test_rewind_research_records_retains_prior_values_and_exact_saved_originals(
             payload=_evidence_record_payload('upsert');payload['id']=identity
             return {'record_json':payload}
         return _planning_args(tool,_planning_payload(tool,identity))
-    native_operation_request(loop,'保存保留轮次的研究记录，不把备注当作已核事实。',[tool])
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
+    def prepare(original):
+        methods=[tool,'describe_dataset'] if tool=='record_evidence_record' else [tool]
+        native_operation_request(loop,original,methods)
+        first='describe_dataset' if tool=='record_evidence_record' else tool
+        first_args={'name':'orders','record_count':True,'sum_columns':[]} if first=='describe_dataset' else args('kept_record')
+        authorize_existing_request(loop,permitted=methods,proposed=[ToolCall('record_preparation',first,first_args)])
+        if first=='describe_dataset':
+            rid,actual=native_tool_receipt(loop,'registry',first,first_args)
+            assert rid and actual['shape']['rows']==12
+            return rid
+    kept_measurement=prepare('核orders真实记录数并保存保留轮次研究记录；备注不替代事实。' if tool=='record_evidence_record' else '保存保留轮次的研究记录，不把备注当作已核事实。')
     kept_id,kept=native_tool_receipt(loop,'registry',tool,args('kept_record'))
     assert kept_id and 'error' not in kept,kept
     before=deepcopy(getattr(loop.context.analysis_state,field))
-    root=native_operation_request(loop,'保存本轮新增研究记录，不代替原计算证据。',[tool])
+    prepare('核orders真实记录数并保存本轮新增研究记录；备注不替代事实。' if tool=='record_evidence_record' else '保存本轮新增研究记录，不代替原计算证据。')
+    from data_agent.agent.request_context import current_request_root
+    root=current_request_root(loop.context.analysis_state,loop.messages)
     if not has_preimage:
         # An old dispatch original lacks a predecessor. Construct it before
         # sealing; never rewrite a persisted original or waive its digest.
@@ -2098,7 +2154,7 @@ def test_rewind_research_records_retains_prior_values_and_exact_saved_originals(
     cold=load_analysis_state(loop.session_id)
     assert getattr(cold,field)==before
     assert all(r['id']!=root['id'] for r in cold.answer_requirements)
-    assert {r['id'] for r in cold.tool_receipts}=={kept_id}
+    assert {r['id'] for r in cold.tool_receipts}==({kept_id,kept_measurement} if kept_measurement else {kept_id})
     assert all(path.read_bytes()==content for path,content in raw.items())
 
 
@@ -2145,13 +2201,21 @@ def test_native_calculation_permission_does_not_confuse_disclosure_and_source_li
     from functools import wraps
     from data_agent.tools.registry import registry
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    import pandas as pd
+    from tests.support.publication_inputs import read_original_frame
     loop,_=engine
+    source_frame=read_original_frame(loop,'orders')
     original='读取orders，计算orders的amount合计；'+limit
     root=native_operation_request(loop,original,['describe_dataset'])
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
+    proposal={'name':'orders','record_count':False,'sum_columns':['amount']}
     definition=registry.get('describe_dataset');producer=definition.func;entered=[]
     @wraps(producer)
     def observed(*a,**kw):entered.append(kw);return producer(*a,**kw)
     monkeypatch.setattr(definition,'func',observed)
+    author=authorize_existing_request(loop,permitted=('describe_dataset',),source_refs=['orders'] if allowed else [],
+        proposed=[ToolCall('actual_calculation','describe_dataset',proposal)])
     rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})
     assert bool(rid)==bool(entered)==allowed,result
     if allowed:
@@ -2159,4 +2223,4 @@ def test_native_calculation_permission_does_not_confuse_disclosure_and_source_li
         assert amount['stats']['sum']==180
     else:
         assert result['code']=='execution_not_authorized',result
-    assert root['original_text']==original
+    assert root['original_text']==original and len(author.requests)==1

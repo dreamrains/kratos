@@ -12,6 +12,7 @@
 """
 
 from __future__ import annotations
+from tests.support.publication_runtime import _NativeProductModel
 from tests.test_trusted_publication_semantics import engine
 
 import json
@@ -63,7 +64,7 @@ def analysis_env(tmp_path):
     old=config._config
     config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
     try:
-        discover_tools();store=Workspace();loop=AgentLoop(client=object(),session_id='quality_test')
+        discover_tools();store=Workspace();loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ab_test', 'analyze_time_series', 'causal_analysis', 'compare_periods', 'load_data', 'record_analysis_spec', 'record_evidence_record', 'run_python', 'transform_data')),session_id='quality_test')
         loop.context.workspace=store
         with use_agent_context(loop.context):yield loop,store,tmp_path
     finally:config._config=old

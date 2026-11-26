@@ -17,6 +17,7 @@
 """
 
 from __future__ import annotations
+from tests.support.publication_runtime import _NativeProductModel
 
 import json
 import time
@@ -108,7 +109,7 @@ class TestContextBloating:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(),session_id='opt_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='opt_test')
             with use_agent_context(loop.context):
                 yield loop
         finally:
@@ -258,7 +259,7 @@ class TestToolOutputCompaction:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(),session_id='compact_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='compact_test')
             with use_agent_context(loop.context):
                 yield loop, loop.context
         finally:
@@ -598,7 +599,7 @@ class TestWorkspaceDataLoss:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(),session_id='workspace_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='workspace_test')
             with use_agent_context(loop.context):
                 yield loop, tmp_path
         finally:
@@ -655,7 +656,7 @@ class TestOldSessionIssues:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(),session_id='old_session_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='old_session_test')
             with use_agent_context(loop.context):
                 yield loop, tmp_path
         finally:
@@ -720,7 +721,7 @@ class TestFullPipelineComparison:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(),session_id='pipeline_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='pipeline_test')
             with use_agent_context(loop.context):
                 yield loop, tmp_path
         finally:
@@ -794,7 +795,7 @@ class TestAnalysisQualityTools:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(),session_id='quality_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='quality_test')
             with use_agent_context(loop.context):
                 yield loop, tmp_path
         finally:

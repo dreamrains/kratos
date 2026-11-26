@@ -1,7 +1,8 @@
 """Original observation scope, inference limits, and bounded review outcomes."""
 
 from __future__ import annotations
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import load_original_input,read_original_frame
 from tests.support.publication_runtime import native_tool_receipt,native_method_call
 from data_agent.tools.registry import registry
@@ -540,17 +541,21 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
         traces=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==actual_series['id'] and t.get('disposition')=='accepted'];assert traces
         labels={'x':'x（原值）','y':'观测值（原值）','n_observed':'有效观测数','n_excluded_zeros':'排除零值数','n_excluded_invalid':'排除无效值数','n_excluded_immature':'排除未成熟数','weight_sum':'权重合计'}
         for trace in traces:
-            shown=trace['rendered_text'];assert answer['body'][trace['start']:trace['end']]==shown and request_root['id'] in trace['requirement_ids']
+            shown=span_text(answer, trace);assert answer['body'][trace['start']:trace['end']]==shown and request_root['id'] in trace['requirement_ids']
             assert all(has_record(shown,{labels.get(key,key):value for key,value in point.items()}) for point in expected)
         assert any('成熟度未知' in note for note in actual_series['limitations']) and any('不能解释为总体人数加权留存' in note for note in actual_series['limitations'])
         assert all(any(m.get('answer_ref')==message['answer_ref'] and m.get('content')==answer['body'] for m in view['messages']) for view in [transport['refresh'],lifecycle['refresh'],lifecycle['cold']])
         answer_bytes=(root/message['answer_ref']['path']).read_bytes()
         assert 'sha256:'+hashlib.sha256(answer_bytes).hexdigest()==message['answer_ref']['sha256'] and json.loads(answer_bytes)==answer
+        assert all('rendered_text' not in row for row in answer['render_trace'])
+        storage_bytes={key:len(json.dumps(answer[key],ensure_ascii=False,separators=(',',':')).encode('utf-8'))
+                       for key in ('source_snapshot','render_trace')}
+        storage_bytes.update(accepted_answer=len(answer_bytes),body=len(answer['body'].encode('utf-8')))
         assert 'sha256:'+hashlib.sha256(answer['body'].encode()).hexdigest()==answer['content_sha256']==message['answer_sha256']
         exported=lifecycle['export'];assert exported['status']=='exported' and exported['format']=='markdown'
         markdown=root/'reports'/exported['artifact_path'].split('/')[-1];markdown_bytes=markdown.read_bytes();markdown_text=markdown_bytes.decode('utf-8')
         assert answer['body'].replace('\r\n','\n') in markdown_text.replace('\r\n','\n') and answer['answer_id'] in markdown_text
-        (tmp_path/'curve365-http-complete.json').write_text(json.dumps(dict(session_id=sid,source_csv_hex=source_raw.hex(),source_ticket=ticket,args=args,precalls=precalls,receipt=receipt,result=result,binding=binding,dispatch_originals=dispatch_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(detail_bytes).hexdigest(),expected_points=expected,accepted_product=actual_series,accepted_spans=traces,events=events,answer=answer,saved_message=message,refresh=transport['refresh'],cold=lifecycle['cold'],auxiliary_audit_requests=auxiliary.audit_requests,export=exported,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0,scope='original365 normalHTTP/SSE/save/refresh/cold-AA/MD only; no browser or Provider'),ensure_ascii=False,indent=2),encoding='utf-8')
+        (tmp_path/'curve365-http-complete.json').write_text(json.dumps(dict(session_id=sid,source_csv_hex=source_raw.hex(),source_ticket=ticket,args=args,precalls=precalls,receipt=receipt,result=result,binding=binding,dispatch_originals=dispatch_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(detail_bytes).hexdigest(),expected_points=expected,accepted_product=actual_series,accepted_spans=traces,events=events,answer=answer,saved_message=message,refresh=transport['refresh'],cold=lifecycle['cold'],auxiliary_audit_requests=auxiliary.audit_requests,export=exported,markdown_path=str(markdown),storage_bytes=storage_bytes,markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0,scope='original365 normalHTTP/SSE/save/refresh/cold-AA/MD only; no browser or Provider'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize('route',['direct','registry'])

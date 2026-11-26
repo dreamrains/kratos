@@ -10,6 +10,91 @@ from __future__ import annotations
 
 
 
+def _create_authorization_original_reader():
+    import hashlib
+    from data_agent.agent.publication.contracts import ContractError
+    from contextlib import contextmanager
+    from contextvars import ContextVar
+    from copy import deepcopy
+    from types import SimpleNamespace
+    from data_agent.agent.authorization_contracts import validate_record_header, validate_record_originals
+    from data_agent.agent.publication.contracts import strict_loads
+
+    _dispatch_originals = ContextVar('dispatch_authorization_originals', default=None)
+
+    @contextmanager
+    def execution_originals():
+        """Share immutable proof checks while each admission verifies live bindings and bytes."""
+        token = _dispatch_originals.set(({}, {}))
+        try:
+            yield
+        finally:
+            _dispatch_originals.reset(token)
+
+    def authorization_session_root(loop):
+        from data_agent.config import get_config
+        base = get_config().sessions_resolved.resolve()
+        root = (base / loop.session_id).resolve()
+        if not root.is_relative_to(base):
+            raise ContractError('execution_authorization_path', '授权原件会话路径越界。')
+        return root
+
+    def read_authorization_original(loop, reference):
+        if (not isinstance(reference, dict) or set(reference) != {'path', 'sha256'}
+                or not all(isinstance(reference[k], str) for k in reference)):
+            raise ContractError('execution_authorization_original', '授权原件引用无效。')
+        phase = 'execution_authorization_original_resolve'
+        try:
+            root = authorization_session_root(loop)
+            path = (root / reference['path']).resolve()
+            if not path.is_relative_to(root / 'request_execution_authorization') or path.suffix != '.json':
+                raise ContractError('execution_authorization_path', '授权原件引用越界。')
+            phase = 'execution_authorization_original_read'
+            raw = path.read_bytes()
+        except OSError as exc:
+            raise ContractError('execution_authorization_storage', '授权原件读取未完成。',
+                                path=[reference['path']], phase=phase) from exc
+        if 'sha256:' + hashlib.sha256(raw).hexdigest() != reference['sha256']:
+            raise ContractError('execution_authorization_original', '授权原件SHA不一致。')
+        # Request originals are already bounded by the real request-capacity owner;
+        # do not silently add a smaller context cap to this read-only copy.
+        dispatch = _dispatch_originals.get()
+        if dispatch is None:
+            return strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
+        decoded = dispatch[0]
+        key = (path, reference['sha256'])
+        if key not in decoded:
+            decoded[key] = strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
+        return decoded[key]
+
+    def read_authorization_record(session_id, root, binding):
+        record = root.get('execution_authorization')
+        if record is None:
+            return None
+        validate_record_header(record, binding)
+        loop = SimpleNamespace(session_id=session_id)
+        original = read_authorization_original(loop, record.get('request_ref'))
+        dispatch = _dispatch_originals.get()
+        verified = dispatch[1] if dispatch is not None else {}
+        previous = verified.get(id(original))
+        if previous is not None and previous[0] == record:
+            read_authorization_original(loop, record['response_ref'])
+            return previous[1]
+        response = (read_authorization_original(loop, record.get('response_ref'))
+                    if record['status'] in {'decided', 'rejected'} else None)
+        failure = (read_authorization_original(loop, record.get('failure_ref'))
+                   if record['status'] == 'unavailable' else None)
+        checked = validate_record_originals(record, binding, original, response=response, failure=failure)
+        if record['status'] == 'decided':
+            verified[id(original)] = (deepcopy(record), checked)
+        return checked
+
+    return execution_originals, authorization_session_root, read_authorization_original, read_authorization_record
+
+(execution_originals, authorization_session_root, read_authorization_original, read_authorization_record) = _create_authorization_original_reader()
+del _create_authorization_original_reader
+
+
 def _create_execution_authorization_owner():
     from copy import deepcopy
     from dataclasses import asdict, dataclass, replace
@@ -23,7 +108,9 @@ def _create_execution_authorization_owner():
     from .execution_control import ToolExecutionBudget as BudgetDefinition
     from .execution_scope import dataset_arguments_for_tool
     from .authorization_contracts import SCOPED_SCHEMA, CHANNEL, MAX_RESPONSE_BYTES, INSTRUCTION_PREFIX, BUDGET_POLICY_SCHEMA, BUDGET_SELECTION_SCHEMA, BUDGET_PROFILES, BUDGET_INSTRUCTIONS, _budget_policy, _request_instructions, _reason_schema, _selected_budget, _catalog_view, _source_view, _offered_answer_refs, tool_definition, _parse_decisions, _business_scope
-    from .publication.facts import authorization_session_root as _session_root, read_authorization_original as _read_original, read_authorization_record
+    _session_root = authorization_session_root
+    _read_original = read_authorization_original
+    _read_record = read_authorization_record
 
 
 
@@ -225,7 +312,6 @@ def _create_execution_authorization_owner():
 
     def tool_contract_fingerprints(names):
         """The same real-owner contract at the main request and its C14."""
-        _validate_permission_owner()
         from data_agent.tools.registry import registry
         return {name:digest(encode(_tool_contract(registry.get(name))))
                 for name in names if registry.get(name) is not None}
@@ -575,7 +661,7 @@ def _create_execution_authorization_owner():
 
     def _current_record(loop, canonical=None):
         _, root, _, binding = canonical or _canonical(loop)
-        return read_authorization_record(loop.session_id, root, binding)
+        return _read_record(loop.session_id, root, binding)
 
 
     @dataclass(frozen=True)
@@ -662,6 +748,18 @@ def _create_execution_authorization_owner():
         return arguments
 
 
+    def _method_parameters_permitted(scope, name, args, *, defer_periods=True):
+        from data_agent.tools._utils import PERIOD_PARAMETERS
+        for limit in scope['parameter_limits']:
+            if limit['tool']!=name or defer_periods and limit['parameter'] in PERIOD_PARAMETERS.get(name,()):continue
+            value=args.get(limit['parameter'])
+            if ('values' in limit and not any(encode(value)==encode(v) for v in limit['values'])
+                    or 'minimum' in limit and (type(value) not in {int,float} or value<limit['minimum'])
+                    or 'maximum' in limit and (type(value) not in {int,float} or value>limit['maximum'])):
+                return False
+        return True
+
+
     def _scoped_permitted(loop, root, tool, arguments, record, *, sources, grants):
         scope=record['business_scope']
         if scope['decision']!='allow' or tool.execution_domain not in scope['operations']:
@@ -714,16 +812,7 @@ def _create_execution_authorization_owner():
             return False
         if sources is not None and any(not loop.context.workspace._receipt_identity_matches(n,sources.get(n)) for n in names):
             raise ContractError('stale_request_source','实际读取来源版本与本请求已核范围不一致。',fault_scope='call',recoverability='correct_proposal')
-        from data_agent.tools._utils import PERIOD_PARAMETERS
-        for limit in scope['parameter_limits']:
-            if limit['tool']!=tool.name:continue
-            if limit['parameter'] in PERIOD_PARAMETERS.get(tool.name, ()):
-                continue  # Same actual date adapter checks this after source/field binding below.
-            value=args.get(limit['parameter'])
-            if ('values' in limit and not any(encode(value)==encode(v) for v in limit['values'])
-                    or 'minimum' in limit and (type(value) not in {int,float} or value<limit['minimum'])
-                    or 'maximum' in limit and (type(value) not in {int,float} or value>limit['maximum'])):
-                return False
+        if not _method_parameters_permitted(scope,tool.name,args):return False
         if tool.name in {'read_file','load_data','reload_data'} and not (tool.name=='read_file' and args.get('view')=='accepted_answer'):
             from .publication.contracts import digest
             from data_agent.tools.file_ops import _safe_path
@@ -1103,7 +1192,7 @@ def _create_execution_authorization_owner():
                 if name in DATASET_OPERATIONS:
                     grants[effect['object']['name']]=derived_source_grants(loop.context,receipt,effect,grants)
                 else:
-                    grants.update(source_scope_grants(loop.context,root,record,expected,input_writes=set(writes)))
+                    grants.update(source_scope_grants(loop.context,root,record,expected,input_effect=effect))
         return expected,grants
 
 
@@ -1175,7 +1264,6 @@ def _create_execution_authorization_owner():
 
     def restore_request_scope(loop):
         """Restore this original C14's current sources, without a new decision."""
-        _validate_permission_owner()
         canonical=_canonical(loop)
         record=_current_record(loop,canonical)
         if record is None or record['status']!='decided' or record['business_scope']['decision']!='allow':
@@ -1316,7 +1404,7 @@ def _create_execution_authorization_owner():
         binding={'session_id':context.session_id,'request_id':root['source_message_ref'],
                  'source_sha256':digest(original),'project_name':context.project_name,
                  'project_root':str(cfg.project_resolved.resolve()),'sessions_root':str(cfg.sessions_resolved.resolve())}
-        record=read_authorization_record(context.session_id,root,binding)
+        record=_read_record(context.session_id,root,binding)
         if (record is None or record['status']!='decided' or record['business_scope']['decision']!='allow'
                 or receipt.get('execution_authorization_ref')!=record['request_ref']):
             raise ContractError('product_disclosure_origin','当前产品没有同一原C14的披露依据。')
@@ -1337,6 +1425,66 @@ def _create_execution_authorization_owner():
         return {'source_message_ref':record['binding']['request_id'],
                 'status':'rejected', 'error_code':record['error_code']}
 
+    def verify_recorded_source_change(context, root, original, receipts):
+        """Verify authorization provenance of completed same-request effects."""
+        from types import SimpleNamespace
+        from data_agent.config import get_config
+        from data_agent.agent.authorization_contracts import SCOPED_SCHEMA
+        from data_agent.agent.operation_contracts import operation_spec
+
+        authorization = root.get('execution_authorization')
+        if root.get('original_text') != original:
+            return False
+        operations = []
+        for receipt in receipts:
+            name = receipt.get('tool_name')
+            if (name not in {'load_data', 'reload_data', 'replace_current_analysis_source'}
+                    or receipt.get('request_requirement_id') != root['id']
+                    or root['id'] not in receipt.get('requirement_ids', ()) or receipt.get('exploration_only')):
+                return False
+            action = operation_spec(name, receipt['method_parameters'])
+            before = receipt.get('operation_binding', {})
+            if before.get('session_id') != context.session_id or before.get('operation') != action:
+                return False
+            operations.append({'name': name, 'action': action})
+        if not operations:
+            return False
+        if not isinstance(authorization, dict) or authorization.get('schema') != SCOPED_SCHEMA:
+            return False
+        cfg = get_config()
+        binding = {'session_id': context.session_id, 'request_id': root['source_message_ref'],
+                   'source_sha256': digest(original), 'project_name': context.project_name,
+                   'project_root': str(cfg.project_resolved.resolve()),
+                   'sessions_root': str(cfg.sessions_resolved.resolve())}
+        record = _read_record(context.session_id, root, binding)
+        if record is None or record['status'] != 'decided':
+            return False
+        from data_agent.agent.publication.facts import load_execution_binding
+        from data_agent.tools.data_io import _resolve_source
+        scope=record['business_scope']
+        if scope['decision']!='allow':return False
+        if root.get('business_requirement_id') not in (None,root['id']) and root['business_requirement_id'] not in scope['businesses']:
+            return False
+        catalog=record['request_original']['tool_catalog_original']
+        for receipt in receipts:
+            dispatch=load_execution_binding(context,receipt)
+            if dispatch.get('execution_authorization_ref')!=record['request_ref']:return False
+            rows=[r for r in catalog.values() if r['name']==receipt['tool_name']]
+            if len(rows)!=1:return False
+            contract=rows[0]['contract'];domain=contract['execution_domain']
+            if domain not in scope['operations'] or any(limit['operation']==domain and receipt['tool_name'] not in limit['methods'] for limit in scope.get('method_limits',[])):return False
+            args=dispatch['method_parameters']
+            if args.get('task_id') not in (None,root['id']) and args['task_id'] not in scope['businesses']:
+                return False
+            if not _method_parameters_permitted(scope,receipt['tool_name'],args,defer_periods=False):return False
+            if receipt['tool_name'] in {'load_data','reload_data'}:
+                before=dispatch['operation_binding']['input_file']
+                matches=[file for file in scope['files'] if file['sha256']==before['sha256']
+                    and digest(str(_resolve_source(file['path']).resolve()))==before['source_id']]
+                if len(matches)!=1:return False
+        return True
+
+
     def _record_identity(record):
         if record is None:
             return None
@@ -1345,13 +1493,11 @@ def _create_execution_authorization_owner():
 
     def permission_identity(loop):
         """Pin existing originals, never a cached permission decision."""
-        _validate_permission_owner()
         record = _current_record(loop)
         return _record_identity(record)
 
     def inspect_permission(loop, pinned, name):
         """Separate a stable closed non-permission from an altered contract."""
-        _validate_permission_owner()
         canonical = _canonical(loop)
         record = _current_record(loop, canonical)
         identity = _record_identity(record)
@@ -1372,25 +1518,10 @@ def _create_execution_authorization_owner():
         return digest(encode(contract)) == row['contract_sha256']
 
 
-    def _validate_permission_owner():
-        if any(fn.__code__ is not code for fn, code in permission_owner_codes):
-            raise ContractError('execution_authorization_owner', '真实执行许可所有者已变化，不能恢复提议。')
-
-    # Only immutable code identities are pinned; records/sources/contracts are
-    # re-read on every inspection. Public module aliases confer no authority.
-    permission_owner_codes = tuple((fn,fn.__code__) for fn in
-        (permission_identity,inspect_permission,_validate_permission_owner,require_tool_permission,
-         _canonical,_current_record,_read_original,_tool_contract,_same_tool_contract,tool_contract_fingerprints,
-         authorized_business_ids,require_historical_business,publication_output_scope,receipt_output_scope,restore_request_scope,
-         canonical_action_arguments,_action,_check_action_scope,_scoped_permitted,_advance_request_sources,dataset_arguments_for_tool,
-         _parse_decisions,_business_scope,_record_identity,read_authorization_record,_session_root,
-         _budget_policy,_request_instructions,_reason_schema,_selected_budget,_catalog_view,_source_view,
-         _offered_answer_refs,tool_definition))
-
-    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope, restore_request_scope, tool_contract_fingerprints
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope, restore_request_scope, tool_contract_fingerprints, verify_recorded_source_change
 
 
-(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope, restore_request_scope, tool_contract_fingerprints) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope, restore_request_scope, tool_contract_fingerprints, verify_recorded_source_change) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner
 
 

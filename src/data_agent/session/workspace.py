@@ -358,8 +358,8 @@ class Workspace:
     def persist_dataset(self, session_id: str, name: str) -> str | None:
         """Save DataFrame backup for restore.
 
-        Parquet is preferred when an engine is installed. Pickle is a local
-        fallback so session restore still works in lightweight environments.
+        Object and zoned datetime columns use the existing local pickle format
+        so Arrow cannot infer a different dtype. Other columns prefer Parquet.
         """
         _validate_persistence_alias(name, self._datasets)
         df = self._datasets.get(name)
@@ -370,12 +370,16 @@ class Workspace:
         data_dir.mkdir(exist_ok=True)
         path = data_dir / f"{name}.parquet"
         payload = BytesIO()
-        try:
-            df.to_parquet(payload, index=None)
-        except (ImportError, ValueError, TypeError, OverflowError, NotImplementedError):
-            # Valid original mixed object columns need not be representable by
-            # Arrow. Preserve their exact values/dtypes using the existing
-            # local snapshot format; filesystem/atomic-write errors propagate.
+        use_pickle = any(pd.api.types.is_object_dtype(dtype) or isinstance(dtype, pd.DatetimeTZDtype)
+                         for dtype in df.dtypes)
+        if not use_pickle:
+            try:
+                df.to_parquet(payload, index=None)
+            except (ImportError, ValueError, TypeError, OverflowError, NotImplementedError):
+                use_pickle = True
+        if use_pickle:
+            # Preserve exact local values/dtypes; I/O and atomic-write errors
+            # propagate to the existing ingestion transaction.
             path = data_dir / f"{name}.pkl"
             payload = BytesIO()
             df.to_pickle(payload)
@@ -576,32 +580,64 @@ class Workspace:
     def commit_ingestion(self, commit, state=None):
         """One ingestion owner for memory, participating files and trust state."""
         from data_agent.utils.atomic_files import rollback_atomic_writes
-        before_state = copy.deepcopy(state.__dict__) if state is not None else None
+        trust_fields=('data_state','data_pool','dataset_bundles','active_bundle_id','dataset_contracts',
+            'data_understanding_bundles','route_proposals','cleaning_logs','preview_digests','active_scope','updated_at')
+        before_state={key:copy.deepcopy(getattr(state,key)) for key in trust_fields} if state is not None else None
+        meta=None;before_meta=None
+        if state is not None:
+            from data_agent.session.history import _session_dir
+            meta=_session_dir(state.session_id)/'workspace_meta.json'
+            before_meta=meta.read_bytes() if meta.exists() else None
         try:
             with self._namespace_transaction(), rollback_atomic_writes():
                 return commit()
         except BaseException:
             if state is not None:
-                state.__dict__.clear()
-                state.__dict__.update(before_state)
+                for key,value in before_state.items():setattr(state,key,value)
+                # Participating disk writes have already rolled back. A
+                # different durable namespace now belongs to an independent
+                # writer; restoring the old RAM namespace would erase that
+                # observed effect and falsely reopen the old input authority.
+                current_meta=meta.read_bytes() if meta.exists() else None
+                if current_meta!=before_meta:
+                    self._lineage_known=False
+                    try:
+                        from .workspace_metadata import decode_workspace_metadata
+                        datasets,_=decode_workspace_metadata(json.loads(current_meta))
+                        restored=Workspace()
+                        for name in datasets:
+                            if not restored.restore_persisted_snapshot(state.session_id,name):
+                                raise ValueError('External input snapshot cannot be restored')
+                        if not restored.restore_persisted_namespace_metadata(state.session_id):
+                            raise ValueError('External input namespace cannot be restored')
+                        from data_agent.agent.analysis_state import load_analysis_state
+                        durable=load_analysis_state(state.session_id)
+                    except (OSError,ValueError,TypeError,KeyError):
+                        # Preserve the original failure and unknown lineage;
+                        # the outer input owner fences the changed durable basis.
+                        pass
+                    else:
+                        self._datasets,self._metadata=restored._datasets,restored._metadata
+                        self._derived_lineage,self._transform_log,self._lineage_known=(
+                            restored._derived_lineage,restored._transform_log,restored._lineage_known)
+                        for key in trust_fields:setattr(state,key,copy.deepcopy(getattr(durable,key)))
             raise
 
-    def install_loaded_data(self, name, raw_df, analysis_df, source_origin, expression, replace_existing=False):
-        """Commit raw parent, active analysis and optional history together."""
+    def _install_loaded_data(self, name, raw_df, analysis_df, source_origin, expression, replace_existing=False):
+        """Install this input inside commit_ingestion's existing transaction."""
         validate_dataset_alias(name)
         exists = name in self._datasets
         if replace_existing and not exists:
             raise ValueError(f"数据集 '{name}' 不存在；reload_data 只更新已有数据集。")
         if exists and not replace_existing:
             raise ValueError(f"数据集 '{name}' 已存在；请指定新的数据集名称以避免覆盖已有分析版本。")
-        with self._namespace_transaction():
-            archived = self.archive_version(name) if exists else ""
-            if archived.startswith("Error:"): raise ValueError(archived)
-            raw_name = self.next_analysis_name(name, "raw")
-            raw_message = self.add(raw_name, raw_df, source_origin=source_origin)
-            if raw_message.startswith("Error:"): raise ValueError(raw_message)
-            derived_message = self.derive(raw_name, name, analysis_df, expression=expression)
-            if derived_message.startswith("Error:"): raise ValueError(derived_message)
+        archived = self.archive_version(name) if exists else ""
+        if archived.startswith("Error:"): raise ValueError(archived)
+        raw_name = self.next_analysis_name(name, "raw")
+        raw_message = self.add(raw_name, raw_df, source_origin=source_origin)
+        if raw_message.startswith("Error:"): raise ValueError(raw_message)
+        derived_message = self.derive(raw_name, name, analysis_df, expression=expression)
+        if derived_message.startswith("Error:"): raise ValueError(derived_message)
         return {"raw_dataset": raw_name, "archived_dataset": archived,
                 "raw_message": raw_message, "derived_message": derived_message,
                 "source_writes": {key: copy.deepcopy(self.get_data_identity(key))
@@ -884,44 +920,6 @@ def _create_workspace_registry(
             return catalog_snapshot(storage,owner,captured)
         if operation == "publication_identity":
             return storage.get_data_identity(args[0])
-        if operation == "publication_conversion_audit":
-            source_name, target_name, requests = args
-            source, target = storage.get(source_name), storage.get(target_name)
-            if source is None or target is None or not source.index.equals(target.index) or list(source.columns)!=list(target.columns):return None
-            from data_agent.tools.data_clean import _conversion_audit
-            audits=[]
-            for request in requests:
-                column, kind, error = request
-                if column not in source.columns:return None
-                if error and not source[column].equals(target[column]):return None
-                audits.append(_conversion_audit(source[column],target[column],target_type=kind,error=error))
-            return audits
-        if operation == "publication_diagnostic_result":
-            tool,arguments=args;frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.data_understand import _quick_profile_result,_readiness_result,_preview_result,_quality_result
-            if tool=="interpret_dataset":
-                from data_agent.tools.data_understand import _interpret_result
-                peers={}
-                for name in arguments.get("_bound_reads",[]):
-                    if name==arguments["name"]:continue
-                    other=storage.get(name)
-                    if other is None:return None
-                    peers[name]=other
-                try:return _interpret_result(frame,arguments["name"],peers)
-                except (ValueError,TypeError,OverflowError):return None
-            if tool=="suggest_column_types":
-                from data_agent.tools.data_clean import _type_suggestions_result
-                try:return _type_suggestions_result(frame,arguments["name"])
-                except (ValueError,TypeError,OverflowError):return None
-            if tool=="detect_data_quality":
-                try:return _quality_result(frame,arguments["name"])
-                except (ValueError,TypeError,OverflowError):return None
-            if tool=="preview_data":
-                try:return _preview_result(frame,arguments["name"],arguments.get("n",10))
-                except (ValueError,TypeError,OverflowError):return None
-            try:return _quick_profile_result(frame,arguments["name"],arguments.get("compact",False)) if tool=="quick_profile" else _readiness_result(frame,arguments["name"],arguments.get("intent",""))
-            except (ValueError,TypeError,OverflowError):return None
         if operation == "publication_source_unit_observation":
             name,expected,metric,column,tool,result=args
             if storage.get_data_identity(name)!=expected:
@@ -937,28 +935,19 @@ def _create_workspace_registry(
             payload = storage.get_metadata(name, "_column_algebra")
             return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False,
                                              allow_nan=False).encode("utf-8")).hexdigest()
-        if operation == "publication_period_comparison_result":
-            arguments=args[0];frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.eda import _period_comparison_result
-            try:return _period_comparison_result(frame,arguments,storage.get_metadata(arguments["name"],"_column_algebra"))
-            except (ValueError,TypeError,OverflowError):return None
-        if operation in {"publication_forecast_observations","publication_forecast_records_within"}:
+        if operation == "publication_forecast_records_within":
             arguments,identity=args[:2];frame=storage.get(arguments["name"])
             if (frame is None or not isinstance(identity,dict) or storage.get_data_identity(arguments['name'])!=identity
                     or storage._frame_fingerprint(frame)!=identity.get('fingerprint')):
-                return None if operation=='publication_forecast_observations' else [None]*len(args[3])
-            from data_agent.tools.forecasting import _forecast_observations,forecast_publication_times
+                return [None]*len(args[3])
+            from data_agent.tools.forecasting import forecast_publication_times
             try:
-                actual=_forecast_observations(frame,arguments)
-                if operation=='publication_forecast_observations':return actual
                 from data_agent.agent.publication.source_scope import frame_row_scope_contains,row_scope_intervals
                 from data_agent.tools.forecasting import _forecast_selection
                 import numpy as np
-                scope,paths,originals,output_column=args[2:];result=[]
+                scope,paths,originals,output_column,actual=args[2:];result=[]
                 within=_publication_record_check(storage,owner,originals,scope)
-                actual['forecast_dates']=actual['future_dates']
-                column=actual['parameters']['date_col']
+                column=actual['date_col']
                 dates,_,valid=_forecast_selection(frame,arguments['target_col'],column)
                 global_keys={'source_rows','excluded_rows','missing_date','invalid_date','missing_value','non_numeric_value','nonfinite_value'}
                 for path in paths:
@@ -990,7 +979,7 @@ def _create_workspace_registry(
                         result.append(within(arguments['name'],identity,np.flatnonzero(selected.to_numpy())) if selected.any() else None)
                 return result
             except (AssertionError,ValueError,TypeError,KeyError,OverflowError,AttributeError,OSError):
-                return None if operation=='publication_forecast_observations' else [None]*len(args[3])
+                return [None]*len(args[3])
         if operation == 'publication_synthesis_records_within':
             arguments,identities,source,scope,paths,originals=args
             unknown=[None]*len(paths)
@@ -1038,18 +1027,6 @@ def _create_workspace_registry(
                     result.append(within(source,identities[source],positions))
                 return result
             except (AssertionError,ValueError,TypeError,KeyError,OverflowError,AttributeError,OSError):return unknown
-        if operation == "publication_curve_observations":
-            arguments=args[0];frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.curve_fitting import _curve_points, _weight_sensitivity, _curve_parameters, _curve_limitations
-            try:
-                points,mode=_curve_points(frame, **{key:arguments[key] for key in ("series_columns","x_col","y_col","zero_values","weight_col","mature_through_col","compare_weights") if key in arguments})
-                parameters=_curve_parameters(mode,arguments)
-                observed=[min(p['x'] for p in points),max(p['x'] for p in points)] if points else None
-                return dict(points=points,parameters=parameters,observed_x_range=observed,
-                    limitations=_curve_limitations(parameters,observed,scenario_points=arguments.get('scenario_points') if len(points)>=5 else None),
-                    sensitivity=_weight_sensitivity(points) if arguments.get('compare_weights') else None)
-            except (ValueError,TypeError,OverflowError):return None
         if operation == "persisted_identity_matches":
             if owner is None:return False
             name,identity,archived_from=args;snapshot=_read_persisted_snapshot(owner.session_id,name)
@@ -1153,34 +1130,11 @@ def _create_workspace_registry(
                     detail_path=receipt["detail_ref"]["path"],producer_receipt_id=receipt_id)
                 return True
             return storage.commit_ingestion(register_child,owner.analysis_state)
-        if operation == "publication_group_aggregate_result":
-            arguments = args[0]
-            frame = storage.get(arguments["name"])
-            if frame is None or arguments.get("operation") != "group_aggregate":
-                return None
-            from data_agent.tools.data_transform import _group_aggregate_result, _transform_parameters
-            try:
-                _, measurements = _group_aggregate_result(frame, _transform_parameters(arguments))
-                return {"source_rows": len(frame), "measurements": measurements}
-            except (ValueError, TypeError, KeyError):
-                return None
         if operation == "publication_chart_count_matches":
             name,identity,arguments,metadata=args
             if storage.get_data_identity(name)!=identity:return False
             from data_agent.tools.visualization import _count_chart_matches
             return _count_chart_matches(storage.get(name),arguments,metadata)
-        if operation == "publication_distribution_audit":
-            name,columns=args;frame=storage.get(name)
-            if frame is None:return None
-            from data_agent.tools.eda import _distribution_columns,_distribution_observations,_distribution_quantiles
-            import numpy as np
-            try:selected=_distribution_columns(frame,columns)
-            except ValueError:return None
-            audits={}
-            for column in selected:
-                values,observation=_distribution_observations(frame[column])
-                audits[column]={"observation":observation,"constant_sample":bool(len(values) and np.all(values==values[0])),"quantiles":_distribution_quantiles(values)}
-            return audits
         if operation == 'publication_curve_records_within':
             arguments,identity,row_scope,paths,originals=args
             name=arguments['name'];unknown=[None for _ in paths]
@@ -1195,32 +1149,6 @@ def _create_workspace_registry(
                     else:result.append(within(name,identity,positions))
                 return result
             except (AssertionError,ValueError,TypeError,KeyError,OverflowError,AttributeError,OSError):return unknown
-        if operation == "publication_observed_date_scope":
-            name,identity=args
-            frame=storage.get(name)
-            if (frame is None or storage.get_data_identity(name)!=identity
-                    or storage._frame_fingerprint(frame)!=identity.get('fingerprint')):return None
-            from data_agent.tools.data_understand import _observed_date_scope
-            return _observed_date_scope(frame)
-        if operation == "publication_resample_audit":
-            name,parameters=args;frame=storage.get(name)
-            date_col=parameters.get('date_col','')
-            if frame is None or date_col not in frame.columns:return None
-            from data_agent.tools.data_transform import _resample_input
-            return _resample_input(frame,parameters)[1]
-        if operation == "publication_cleaning_state":
-            name, columns, deduplicate = args
-            frame = storage.get(name)
-            if frame is None: return None
-            original_rows = len(frame)
-            if deduplicate: frame = frame.drop_duplicates()
-            selected = columns or list(frame.columns)
-            if any(c not in frame.columns for c in selected): return None
-            return {"original_rows":original_rows, "rows": len(frame),
-                "rows_without_selected_missing":int(frame[selected].notna().all(axis=1).sum()), "columns": [
-                {"column": c, "missing": int(frame[c].isna().sum()),
-                 "numeric_fill":bool(pd.api.types.is_numeric_dtype(frame[c]) and not pd.api.types.is_bool_dtype(frame[c]))}
-                for c in selected]}
         if operation == "publication_exists":
             # Host-only existence check for an exact canonical target.
             # No names, identities, columns or raw values are returned.
@@ -1298,7 +1226,7 @@ def _create_workspace_registry(
             binding=native_input(owner)
             if current['binding']!=binding or args[0]!=binding['method_parameters'].get('name','main'):
                 raise PermissionError('input_dispatch_target_changed')
-            result=storage.install_loaded_data(*args)
+            result=storage._install_loaded_data(*args)
             if current is not None and current['storage'] is storage:
                 current['identities'].update(copy.deepcopy(result['source_writes']))
             return result
@@ -1479,14 +1407,6 @@ class WorkspaceProxy:
         """Host chart default selection can compare scoped identities and sizes."""
         return self.__operate("publication_chart_sources")
 
-    def _publication_group_aggregate_result(self, arguments):
-        """Host replay of producer-declared whole-source aggregates."""
-        return self.__operate("publication_group_aggregate_result", arguments)
-
-    def _publication_conversion_audit(self, source, target, requests):
-        """Host-only type effects; no frames or raw values leave storage."""
-        return self.__operate("publication_conversion_audit", source, target, requests)
-
     def _publication_export_scope(self,name,identity):
         """Host metadata for the complete original export; grants no raw reads."""
         return self.__operate('publication_export_scope',name,identity)
@@ -1503,9 +1423,6 @@ class WorkspaceProxy:
         """Host metadata proof for exactly the existing receipt-bound objects."""
         return self.__operate("publication_catalog_result", binding)
 
-    def _publication_diagnostic_result(self,tool,arguments):
-        return self.__operate("publication_diagnostic_result",tool,arguments)
-
     def _publication_source_unit_observation(self,name,identity,metric,column,tool,result):
         """Host-only bounded source units;does not grant any model frame access."""
         return self.__operate("publication_source_unit_observation",name,identity,metric,column,tool,result)
@@ -1513,28 +1430,15 @@ class WorkspaceProxy:
     def _publication_comparison_input_binding(self, name, identity):
         return self.__operate("publication_comparison_input_binding", name, identity)
 
-    def _publication_period_comparison_result(self, arguments):
-        """Storage-owned period sums and original ratios, without frame exposure."""
-        return self.__operate("publication_period_comparison_result", arguments)
-
-    def _publication_forecast_observations(self, arguments, identity):
-        """Original source observations and split; never refit an old forecast."""
-        return self.__operate("publication_forecast_observations", arguments, identity)
-
-    def _publication_forecast_records_within(self, arguments, identity, row_scope, result_paths, *, originals=None, output_column=None):
+    def _publication_forecast_records_within(self, arguments, identity, row_scope, result_paths, result, *, originals=None, output_column=None):
         """Batched exact forecast members; no fitted model or private row list."""
-        return self.__operate('publication_forecast_records_within',arguments,identity,row_scope,result_paths,originals or {arguments['name']:identity},output_column)
+        return self.__operate('publication_forecast_records_within',arguments,identity,row_scope,result_paths,originals or {arguments['name']:identity},output_column,result)
 
 
     def _publication_synthesis_records_within(self, arguments, identities, source, row_scope, result_paths, *, originals=None):
         """Original per-source contributions/diagnostics; only booleans leave."""
         return self.__operate('publication_synthesis_records_within',arguments,identities,source,row_scope,result_paths,originals or {source:identities[source]})
 
-
-
-    def _publication_curve_observations(self, arguments):
-        """Storage-owned exact curve observations/configuration; no raw frame grant."""
-        return self.__operate("publication_curve_observations", arguments)
 
 
     def _publication_persisted_identity_matches(self, name, identity, *, archived_from=None):
@@ -1557,25 +1461,10 @@ class WorkspaceProxy:
         """Host-only original record-count equality;no frame or read grant."""
         return self.__operate("publication_chart_count_matches",name,identity,arguments,metadata)
 
-    def _publication_distribution_audit(self, name, columns):
-        """Host-only finite observation counts; no frame or cell values."""
-        return self.__operate("publication_distribution_audit", name, columns)
 
     def _publication_curve_records_within(self, arguments, identity, row_scope, result_paths, *, originals=None):
         """Batched exact member rows; private masks never leave the source owner."""
         return self.__operate('publication_curve_records_within',arguments,identity,row_scope,result_paths,originals or {arguments['name']:identity})
-
-    def _publication_observed_date_scope(self, name, identity):
-        """Exact typed date observations; never an execution window or a grant."""
-        return self.__operate('publication_observed_date_scope', name, identity)
-
-    def _publication_resample_audit(self, name, parameters):
-        """Host-only date exclusions and applied method; no frame/cell values."""
-        return self.__operate("publication_resample_audit", name, parameters)
-
-    def _publication_cleaning_state(self, name, columns=(), deduplicate=False):
-        """Host-only operation counts; never returns a frame or cell values."""
-        return self.__operate("publication_cleaning_state", name, columns, deduplicate)
 
     def _publication_dataset_exists(self, name: str) -> bool:
         """Host publication checks presence without widening model reads."""

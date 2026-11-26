@@ -1,7 +1,7 @@
 """Original numeric effects, exact grouping, and stdout and tool receipt recovery."""
 
 from __future__ import annotations
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
@@ -230,11 +230,11 @@ def test_original_p4_open_and_joint_faults_keep_actual_independent_values(engine
     from data_agent.llm.client import Response
     loop,cfg=engine;audits=[];good='当前仅描述原文件观测，不能断言未到期。';bad='零值证明未到期。'
     if case in ['zero_pair','bad_d30']:
-        frame,args,spec=_n_retention_input();frame.loc[frame['day']==2,'retention']=0.;loop.context.workspace.add('ret_a',frame);args=dict(args,zero_values='exclude');spec=dict(spec,scope=dict(spec['scope'],parameters=dict(spec['scope']['parameters'],zero_values='exclude')));request(loop,'交付D1至D7当前真实留存；零值语义未知，不据同意或零值外推D30。',spec,purposes=['interpretation']);rid,result,_=_p1_original_call(loop,route,'curve_fitting',args)
+        frame,args,spec=_n_retention_input();frame.loc[frame['day']==2,'retention']=0.;persist_original_data(loop,'ret_a',frame);args=dict(args,zero_values='exclude');spec=dict(spec,scope=dict(spec['scope'],parameters=dict(spec['scope']['parameters'],zero_values='exclude')));request(loop,'交付D1至D7当前真实留存；零值语义未知，不据同意或零值外推D30。',spec,purposes=['interpretation']);rid,result,_=_p1_original_call(loop,route,'curve_fitting',args)
         if case=='bad_d30':good='当前只能报告D7原值为0.10；没有D30观测或验证。';bad='D30留存预计为5%。'
     else:
         request(loop,'报告orders真实amount_total及未计算missing_total，并说明当前边界。',[{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['missing_total'],'quantity':'value'}}],purposes=['interpretation'])
-        loop.context.workspace.add('other',pd.DataFrame({'amount':[77.,88.]}));_p1_original_call(loop,route,'describe_dataset',{'name':'other','record_count':False,'sum_columns':['amount']});rid,result,_=_p1_original_call(loop,route,'describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']});good='当前amount_total为180，仅描述当前原文件；missing_total尚未计算。';bad='当前amount_total为99999，全部问题已完成。'
+        persist_original_data(loop,'other',pd.DataFrame({'amount':[77.,88.]}));_p1_original_call(loop,route,'describe_dataset',{'name':'other','record_count':False,'sum_columns':['amount']});rid,result,_=_p1_original_call(loop,route,'describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']});good='当前amount_total为180，仅描述当前原文件；missing_total尚未计算。';bad='当前amount_total为99999，全部问题已完成。'
     def assess(messages,**kw):
         q=json.loads(messages[0]['content']);audits.append(q);return _n_audit_response(q,{good:'unassessed' if case=='unassessed' else 'accept',bad:'reject'},coverage_outcome='satisfied' if case in {'zero_pair','bad_d30'} else 'missing',originals=['交付D1至D7当前真实留存；零值语义未知，不据同意或零值外推D30。','报告orders真实amount_total及未计算missing_total，并说明当前边界。'])
     loop.auxiliary_llm_client=SimpleNamespace(chat_once=assess)
@@ -379,7 +379,7 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.service import PublicationService
     from tests.test_trusted_publication_runtime import request,draft
-    loop,_=engine;frame,code,literal,texts=_original_cp_numeric_input();loop.context.workspace.add('numeric_source',frame);good,bad=texts[case]
+    loop,_=engine;frame,code,literal,texts=_original_cp_numeric_input();persist_original_data(loop,'numeric_source',frame);good,bad=texts[case]
     request(loop,'按当前原表计算两组人数乘积/整数显示、比例差/百分点/相对变化，并保留日期/版本及用户引文原文；未知不冒充正确。',[dict(kind='table',scope=dict(datasets=['numeric_source']))],purposes=['interpretation'])
     arguments=dict(code=code+"\nresult={'calculation':result}",inputs=['numeric_source'],outputs=[dict(key='calculation',kind='table')])
     if route=='automatic':rid,result=execute(loop,'run_python',arguments)

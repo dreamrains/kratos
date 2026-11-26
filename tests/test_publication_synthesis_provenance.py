@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Source provenance, bounded language, and unsupported descriptions of original data."""
 from tests.support.component_drafts import component_snapshot
 
@@ -133,7 +134,7 @@ def test_provenance_question_is_not_misread_as_an_asserted_origin(engine):
 def test_ordinary_sample_size_language_is_not_a_provenance_classification(engine):
     import pandas as pd
     loop,_=engine
-    loop.context.workspace.add('observations',pd.DataFrame({'amount':[10]*7}))
+    persist_original_data(loop,'observations',pd.DataFrame({'amount':[10]*7}))
     _v2_request(loop,'说明当前七条观测的样本量与不确定性。',{'kind':'measurement',
         'scope':{'datasets':['observations'],'quantity':'rows'}},purposes=['interpretation'])
     _,receipt=_v2_execute(loop,'describe_dataset',{'name':'observations','record_count':True})

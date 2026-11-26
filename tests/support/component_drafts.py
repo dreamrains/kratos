@@ -5,6 +5,20 @@ from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, PreparedDraft, SCHEMA, encode
 
 
+def model_product_slots(view):
+    """Resolve exact public target indices; this grants no product selection."""
+    slots=deepcopy(view.get('product_slots',{}))
+    targets=view.get('catalog_context',{}).get('targets',[])
+    for row in slots.values():
+        if 'target_ref' in row:row['target']=deepcopy(targets[row['target_ref']])
+        target=row.get('target',{})
+        for metadata in (target,target.get('business_product',{})):
+            if 'parameters_ref' in metadata:
+                metadata['parameters']=deepcopy(view['catalog_context']['parameters'][metadata['parameters_ref']])
+    return slots
+
+
+
 def component_draft(snapshot, *, sections=(), selected=None, issues=(), rule_context=None, execution_texts=()):
     from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
     from data_agent.agent.publication.deliveries import formal_product_owners, product_admissions
@@ -36,6 +50,13 @@ def component_draft(snapshot, *, sections=(), selected=None, issues=(), rule_con
             kept.append(part)
         section['parts']=kept
     admissions=product_admissions(host['requirements'],_product_maps(host['claims'],host['artifacts'],host['effects']))
+    if selected is None:
+        selected={}
+        for section in sections:
+            for part in section['parts']:
+                if part.get('kind') in {'claim','artifact','effect'} and isinstance(part.get('ref'),str):
+                    owners=selected.setdefault((part['kind'],part['ref']),[])
+                    owners.extend(rid for rid in section['requirement_ids'] if rid not in owners)
     return PreparedDraft(encode({'schema':SCHEMA,'sections':sections,'issues':list(issues)}),
         snapshot.digest,snapshot=snapshot,product_admissions=admissions,
         product_owners=formal_product_owners(admissions,selected=selected))
@@ -46,7 +67,7 @@ def compose_component(service, *, sections=(), selected=None, issues=()):
         issues=issues,rule_context=service.rule_context,execution_texts=service.execution_texts))
 
 
-def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, _save=True):
+def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, requirement_ids=None, _save=True):
     from data_agent.agent.publication.contracts import HostSnapshot
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.requirements import project_requirements
@@ -55,14 +76,24 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
     from data_agent.session.history import load_canonical_history
 
     state=loop.context.analysis_state
-    if current_request_root(state,loop.messages):
+    if requirement_ids is None and current_request_root(state,loop.messages):
         from data_agent.agent.publication.snapshots import snapshot_for_turn
         assert bindings is None and not confirmation_refs and not hypotheses and not verified_limits and data_identities is None
         return snapshot_for_turn(loop,_save=_save)
     if _save:loop._auto_save()
     history=load_canonical_history(loop.session_id)
+    receipt_ids={r['id'] for r in state.tool_receipts}
+    if requirement_ids is not None:
+        # A component author can select exact original requirement records.
+        # This projects no live request/permission and is never a terminal path.
+        from copy import copy
+        selected=set(requirement_ids)
+        state=copy(state)
+        state.answer_requirements=[r for r in state.answer_requirements if r['id'] in selected]
+        assert {r['id'] for r in state.answer_requirements}==selected
+        receipt_ids={r['id'] for r in state.tool_receipts if selected.intersection(r.get('requirement_ids',[]))}
     claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id,
-        receipt_ids={r['id'] for r in state.tool_receipts},hypothesis_refs=state.hypothesis_sets)
+        receipt_ids=receipt_ids,hypothesis_refs=state.hypothesis_sets)
     _,projection=project_deliveries(state.answer_requirements,claims,artifacts,
         effects=effects,product_gaps=gaps,state=state)
     if bindings is None:
@@ -105,9 +136,9 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
         confirmation_refs=list(confirmation_refs))
 
 
-def confirmed_component_snapshot(loop):
+def confirmed_component_snapshot(loop, *, requirement_ids=None):
     from data_agent.agent.request_context import current_request_root
-    if current_request_root(loop.context.analysis_state,loop.messages):
+    if requirement_ids is None and current_request_root(loop.context.analysis_state,loop.messages):
         return component_snapshot(loop)
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.snapshots import current_confirmation_refs
@@ -116,7 +147,7 @@ def confirmed_component_snapshot(loop):
           if c.get('derivation',{}).get('operator')=='confirmed_sum_difference'}
     refs=[ref for ref in current_confirmation_refs(loop,current_request=False)
           if (ref['confirmation_id'],ref['response_id']) in used]
-    return component_snapshot(loop,confirmation_refs=refs)
+    return component_snapshot(loop,confirmation_refs=refs,requirement_ids=requirement_ids)
 
 
 def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()):

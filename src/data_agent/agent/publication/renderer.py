@@ -20,9 +20,12 @@ def _presentation_key(owner, path, role):
 
 
 @contextmanager
-def _presenting(owner, *, labels=None, collect=None, identity='', detail_paths=None, shown_details=None):
-    token = _presentation.set({'owner':owner, 'labels':labels or {}, 'collect':collect, 'identity':identity,
-                              'detail_paths':detail_paths,'shown_details':shown_details})
+def _presenting(owner, *, labels=None, collect=None, identity='', detail_paths=None, shown_details=None,
+                include_execution_data=True):
+    slot_prefix=('ps_'+digest(encode(identity)).removeprefix('sha256:')[:16]+digest(encode(owner)).removeprefix('sha256:')[:16]) if collect is not None else None
+    token = _presentation.set({'owner':owner, 'labels':labels or {}, 'collect':collect, 'slot_prefix':slot_prefix,
+                              'detail_paths':detail_paths,'shown_details':shown_details,
+                              'include_execution_data':include_execution_data,'product_digests':{}})
     try:
         yield
     finally:
@@ -37,8 +40,7 @@ def _present(path, original, role='caption', *, open_default=False, fallback='',
     path = path.split('.') if isinstance(path, str) else list(path)
     key = _presentation_key(current['owner'], path, role)
     if current['collect'] is not None:
-        slot = 'ps_' + ''.join(digest(encode(value)).removeprefix('sha256:')[:16]
-            for value in (current['identity'],current['owner'],[path,role]))
+        slot = current['slot_prefix']+digest(encode([path,role])).removeprefix('sha256:')[:16]
         row = {'slot':slot, 'owner':current['owner'], 'path':path,
                'original_text':original, 'role':role}
         if open_default:
@@ -54,12 +56,21 @@ def _present(path, original, role='caption', *, open_default=False, fallback='',
 
 def _execution_data(product,path,value):
     """Offer actual execution data to the once reviewer, never to an author."""
+    current=_presentation.get()
+    if current is not None and current['collect'] is not None and not current['include_execution_data']:
+        return '|'  # Slot discovery exposes no mutable execution-data position.
     effect=product.get('action')=='run_python'
     basis=product if effect else product['basis_refs'][0]
     original=encode(value)
+    if current is None:
+        product_sha=digest(encode(product))
+    else:
+        hashes=current['product_digests']
+        if product['id'] not in hashes:hashes[product['id']]=digest(encode(product))
+        product_sha=hashes[product['id']]
     binding={'product_kind':'effect' if effect else 'claim','product_ref':product['id'],
         'receipt_id':basis['receipt_id'],'result_sha256':basis['result_sha256'],
-        'product_sha256':digest(encode(product)),'path':list(path),'content_sha256':digest(original)}
+        'product_sha256':product_sha,'path':list(path),'content_sha256':digest(original)}
     shown=_present(path,original,'execution_data',open_default=True,source_binding=binding)
     if shown:_displayed_detail(path,value)
     return _cell(shown) if shown else ''
@@ -81,6 +92,11 @@ def compact_presentation_slots(rows):
         oi,pi=owner_index[encode(owner)],position_index[encode(position)]
         if not groups or groups[-1][:2]!=[prefix,oi]:groups.append([prefix,oi,[]])
         groups[-1][2].append(pi)
+    shared_groups=[]
+    for prefix,owner,indices in groups:
+        if shared_groups and shared_groups[-1][0]==prefix and shared_groups[-1][2]==indices:
+            shared_groups[-1][1].append(owner)
+        else:shared_groups.append([prefix,[owner],indices])
     texts,roles=[],[]
     for row in positions:
         for key,table in (('original_text',texts),('role',roles)):
@@ -89,7 +105,7 @@ def compact_presentation_slots(rows):
     fields=['key','path','original_text','role']
     return {'owners':owners,'position_fields':fields,
         'positions':[[row[field] for field in fields]+[{k:v for k,v in row.items() if k not in fields}]
-            for row in positions], 'texts':texts,'roles':roles,'groups':groups}
+            for row in positions], 'texts':texts,'roles':roles,'groups':shared_groups}
 
 
 def expand_presentation_slots(view):
@@ -102,12 +118,13 @@ def expand_presentation_slots(view):
         position['original_text']=table['texts'][position['original_text']]
         position['role']=table['roles'][position['role']]
     result=[]
-    for prefix,owner_index,indices in table['groups']:
-        owner=owners[owner_index]
-        for index in indices:
-            position=positions[index]
-            result.append({'slot':'ps_'+prefix+owner['key']+position['key'],
-                'owner':deepcopy(owner['owner']),**{k:deepcopy(v) for k,v in position.items() if k!='key'}})
+    for prefix,owner_indices,indices in table['groups']:
+        for owner_index in owner_indices:
+            owner=owners[owner_index]
+            for index in indices:
+                position=positions[index]
+                result.append({'slot':'ps_'+prefix+owner['key']+position['key'],
+                    'owner':deepcopy(owner['owner']),**{k:deepcopy(v) for k,v in position.items() if k!='key'}})
     return result
 
 
@@ -129,7 +146,8 @@ def _heading(path, original):
     return _present(path, original, 'column_label')
 
 
-def presentation_slots(host, products, *, identity, product_detail_paths=None, reference_members=()):
+def presentation_slots(host, products, *, identity, product_detail_paths=None, reference_members=(),
+                       include_execution_data=True):
     """Offer positions for every admitted product, before optional selection."""
     slots = {}
     available = {kind:{row['id']:row for row in host.get(name, ())}
@@ -138,7 +156,8 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None, r
         kind,ref = selection['kind'],selection['ref']
         product = available[kind][ref]
         with _presenting({'kind':kind,'ref':ref}, collect=slots, identity=identity,
-                detail_paths=product_detail_paths.get(ref, []) if product_detail_paths is not None else None):
+                detail_paths=product_detail_paths.get(ref, []) if product_detail_paths is not None else None,
+                include_execution_data=include_execution_data):
             if kind == 'claim':
                 claim_text(product, context=host['claims'])
                 if type(product['value']) in (int,float,type(None)):
@@ -170,7 +189,8 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None, r
         claim=available['claim'].get(ref)
         if claim is None:continue
         with _presenting({'kind':'claim','ref':ref}, collect=slots, identity=identity,
-                detail_paths=product_detail_paths.get(ref,[]) if product_detail_paths is not None else None):
+                detail_paths=product_detail_paths.get(ref,[]) if product_detail_paths is not None else None,
+                include_execution_data=include_execution_data):
             for portion in ('common','specific'):
                 reference_context_text(claim,[member for member in reference_members if member['claim_id']==ref],portion=portion)
     for requirement in host.get('requirements', ()):
@@ -318,6 +338,10 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
 
 def _cell(value):
     """Escape a canonical value for Markdown without changing its precision."""
+    current=_presentation.get()
+    if current is not None and current['collect'] is not None:
+        if value is None:return _present(['value','unknown'], '未知', 'status_text')
+        return value if isinstance(value,str) else '|'
     text = _present(['value','unknown'], '未知', 'status_text') if value is None else value if isinstance(value, str) else encode(value)
     text = escape(text, quote=True).replace("\\", "\\\\")
     for char in "|`*_[]":
@@ -530,6 +554,9 @@ def _curve_declared_note(claim):
 
 
 def _declared_curve_number(value, scale):
+    current=_presentation.get()
+    if current is not None and current['collect'] is not None:
+        return _present(['value'], '原值 ', 'caption')
     multiplier=100 if scale=="fraction" else 1
     shown=format(Decimal(str(value))*multiplier,"f")
     if "." in shown:shown=shown.rstrip("0").rstrip(".")
@@ -545,6 +572,9 @@ def _shown_claim_value(claim, *, for_table=False):
         shown = label(_present(['value'], '未知', 'status_text'))
     elif literal_unit:
         shown = label(value)
+    elif (_presentation.get() is not None and _presentation.get()['collect'] is not None
+            and unit!='hypothesis_status'):
+        shown='|'
     elif type(value) in {int,float} and unit == "proportion":
         shown = format(Decimal(str(value))*100,"f")
         if "." in shown:
@@ -633,7 +663,7 @@ def _observed_date_caption(scope):
             or not isinstance(scope["columns"], dict)):
         return None
     parts = []
-    shown = lambda value: _present(['scope','time_scope'],'未知','status_text') if value is None else _cell(str(value))
+    shown = lambda value: _present(['scope','time_scope'],'未知','status_text') if value is None else str(value)
     for name, row in scope["columns"].items():
         if (not isinstance(name, str) or not isinstance(row, dict)
                 or set(row) != {"min", "max", "non_null_rows", "distinct_values"}
@@ -642,7 +672,7 @@ def _observed_date_caption(scope):
                        for k in ("non_null_rows", "distinct_values"))):
             return None
         path=['scope','time_scope','columns',name]
-        parts.append(_present(path,'观测日期列 ') + _cell(name) + '：' + shown(row['min']) + _present([*path,'max'],' 至 ') + shown(row['max'])
+        parts.append(_present(path,'观测日期列 ') + name + '：' + shown(row['min']) + _present([*path,'max'],' 至 ') + shown(row['max'])
                      + _present([*path,'non_null_rows'],'；有效日期记录：') + shown(row['non_null_rows'])
                      + _present([*path,'distinct_values'],'；不重复日期数：') + shown(row['distinct_values']))
     return '；'.join((parts or [_present(['scope','time_scope','columns'],'日期列观测范围：未提供','status_text')]) + [_present(['scope','time_scope','collection_cutoff'],'采集截止：未知','limitation')])
@@ -660,7 +690,7 @@ def _observed_date_details(observed):
         projected=dict(observed,columns=columns)
         if columns:
             caption=_observed_date_caption(projected)
-            pieces.append(caption if caption is not None else _cell(encode(projected)))
+            pieces.append(_cell(caption if caption is not None else encode(projected)))
             if caption is not None:
                 for name,row in columns.items():_displayed_detail(['target','observed_date_columns','columns',name],row)
         else:
@@ -1898,10 +1928,10 @@ class Renderer:
         pid='retained:'+context['part_id']
         previous=next((trace for trace in self.trace if trace['part_id']==pid and trace['kind']=='limitation'),None)
         if previous is None:
-            self.add(context['rendered_text'],part_id=pid,kind='limitation',ref=context.get('ref'),requirement_ids=requirement_ids)
+            self.add(context['text'],part_id=pid,kind='limitation',ref=context.get('ref'),requirement_ids=requirement_ids)
             previous=self.trace[-1]
             previous.update(scope_claims=[],product_detail_paths=deepcopy(context['product_detail_paths']),scope_bindings=[])
-        elif previous['rendered_text']!=context['rendered_text'] or previous['product_detail_paths']!=context['product_detail_paths']:
+        elif previous['rendered_text']!=context['text'] or previous['product_detail_paths']!=context['product_detail_paths']:
             raise ContractError('answer_detail_binding','同一原方法段的保留内容不一致。')
         previous['scope_claims']=list(dict.fromkeys([*previous['scope_claims'],*context['scope_claims']]))
         previous['requirement_ids']=list(dict.fromkeys([*previous['requirement_ids'],*requirement_ids]))
@@ -1913,7 +1943,8 @@ class Renderer:
             pid='retained:'+original['part_id']
             previous=next((trace for trace in self.trace if trace['part_id']==pid and trace['kind']=='constraint'),None)
             if previous is None:
-                previous=dict(deepcopy(original),part_id=pid,owner_ranges=[],requirement_ids=list(requirement_ids))
+                previous=dict(deepcopy(original),part_id=pid,owner_ranges=[],requirement_ids=list(requirement_ids),
+                              start=None,end=None,rendered_text=None)
                 self.trace.append(previous)
             if location not in previous['owner_ranges']:previous['owner_ranges'].append(dict(location))
 
@@ -2054,12 +2085,34 @@ class Renderer:
         return "\n\n".join(self._pieces)
 
 
+def rendered_text(answer, row):
+    """Read a member's exact Unicode span from its one accepted public body."""
+    start, end = row.get('start'), row.get('end')
+    if start is None and end is None:
+        return None
+    body = answer['body']
+    if (type(start) is int and start==end and 0<=start<=len(body)
+            and (row.get('content_sha256')==digest('') or row.get('rendered_text')=='')):
+        return None
+    if (type(start) is not int or type(end) is not int
+            or not 0 <= start < end <= len(body)):
+        raise ContractError('answer_detail_binding', '正式成员的原正文区间无效。')
+    value = body[start:end]
+    # Old immutable originals remain data. Their redundant copy, when present,
+    # must agree with the same body/span; no retired writer is resumed.
+    if 'rendered_text' in row and row['rendered_text'] != value:
+        raise ContractError('answer_detail_binding', '正式成员的原正文区间不一致。')
+    if row.get('content_sha256')!=digest(value) and 'rendered_text' not in row:
+        raise ContractError('answer_detail_binding', '正式成员的原正文区间摘要不一致。')
+    return value
+
+
 def accepted_render_rows(answer, kinds=None, *, visible=False):
     """Read the producer's accepted trace in saved order."""
     return (row for row in answer.get('render_trace', ())
             if row.get('disposition') == 'accepted'
             and (kinds is None or row.get('kind') in kinds)
-            and (not visible or row.get('rendered_text')))
+            and (not visible or rendered_text(answer, row)))
 
 def rendered_product_refs(answer):
     products = {kind: set() for kind in ('claim', 'artifact', 'effect')}

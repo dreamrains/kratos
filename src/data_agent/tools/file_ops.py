@@ -159,7 +159,7 @@ def _file_catalog(pattern):
     if context is not None and context.session_id==sid:
         from data_agent.agent.request_context import current_request_root
         from data_agent.session.history import load_canonical_history
-        from data_agent.agent.publication.facts import read_authorization_record
+        from data_agent.agent.execution_authorization import read_authorization_record
         root=current_request_root(context.analysis_state,load_canonical_history(sid).messages)
         stored=(root or {}).get('execution_authorization')
         if stored:

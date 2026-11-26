@@ -1,5 +1,5 @@
 """Original file and SQL sources, bound delivery, replacement, and restart."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent import operation_effects

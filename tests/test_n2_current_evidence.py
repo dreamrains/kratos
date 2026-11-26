@@ -1,5 +1,6 @@
 """Current evidence through the normal loop, not a model quality oracle."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
@@ -289,7 +290,7 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     assert any(c['value']==12 for q in follow.audit_requests for c in q['claims'])
     prior, = [p for r in latest['source_snapshot']['requirements'] for p in r.get('prior_deliveries', ())]
     assert prior['answer_id'] == original['answer_id'] and prior['products']['claim'] == [product]
-    assert not any(t.get('ref') == product and t.get('rendered_text') for t in latest['render_trace'])
+    assert not any(t.get('ref') == product and span_text(latest, t) for t in latest['render_trace'])
     assert all(r['status']=='answered' for r in latest['requirement_outcomes'])
     assert read_answer(loop.session_id, reference) == original
 

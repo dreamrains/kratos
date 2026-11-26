@@ -62,7 +62,7 @@ def test_audit_accepts_only_one_whole_json_envelope(envelope):
     from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
     from data_agent.agent.publication.audit import review_frame
     from tests.support.audit_return import review_parts, admit_review
-    from data_agent.agent.publication.historical_documents import read_review_document
+    from tests.support.sdk_roundtrip import read_review_document
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.llm.client import Response,bind_request_frame,bind_request_purpose
     from tests.support.audit_return import document

@@ -5,7 +5,7 @@ from data_agent.agent.publication.contracts import ContractError, encode, digest
 from data_agent.agent.request_requirements import _necessary_scope_owner, necessary_scope_choices, selected_business_owners
 
 
-def source_scope_grants(context, root, record, sources, *, input_writes=()):
+def source_scope_grants(context, root, record, sources, *, input_effect=None):
     """Resolve exact original sources and verified descendant versions.
 
     ``sources`` is the execution owner's receipt-verified inventory, not the
@@ -15,6 +15,9 @@ def source_scope_grants(context, root, record, sources, *, input_writes=()):
     scope=record['business_scope']
     if scope['decision']!='allow':return {}
     grants={row['source_ref']:row for row in scope['sources']}
+    input_writes=input_effect.get('source_writes',{}) if input_effect is not None else {}
+    input_object=(input_effect['object']['name'] if input_effect is not None
+                  and input_effect['object']['kind']=='dataset' else None)
     resolved={name:[grants[name]] for name,identity in original['source_identities_original'].items()
               if name in grants and sources.get(name)==identity}
     from pathlib import Path
@@ -27,7 +30,7 @@ def source_scope_grants(context, root, record, sources, *, input_writes=()):
         sha=ticket['sha256'].removeprefix('sha256:')
         for name,identity in sources.items():
             origins=identity.get('source_origins',[])
-            if (name in input_writes and origins and all(o.get('kind')=='uploaded_file' and o.get('session_id')==context.session_id
+            if (name==input_object and name in input_writes and origins and all(o.get('kind')=='uploaded_file' and o.get('session_id')==context.session_id
                     and o.get('source_id')==source_id and o.get('file_sha256','').removeprefix('sha256:')==sha for o in origins)
                     and identity!=original['source_identities_original'].get(name)):
                 if grant not in resolved.setdefault(name,[]):resolved[name].append(grant)
@@ -36,7 +39,7 @@ def source_scope_grants(context, root, record, sources, *, input_writes=()):
         if grant is None:continue
         for name,identity in sources.items():
             origins=identity.get('source_origins',[])
-            if (name in input_writes and identity!=original['source_identities_original'].get(name) and origins
+            if (name==input_object and name in input_writes and identity!=original['source_identities_original'].get(name) and origins
                     and all(o.get('kind')=='sql_query' and o.get('source_id')==source['source_id']
                             and o.get('read_only_mode')=='sqlite_query_only_verified' for o in origins)):
                 if grant not in resolved.setdefault(name,[]):resolved[name].append(grant)

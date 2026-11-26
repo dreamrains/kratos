@@ -96,10 +96,11 @@ def original_m04_model(trace):
                 request=json.loads(messages[-1]['content'])
                 assert request['current_request']['text'] in self._s2_inputs()['M04']['prompts']
                 self.original_authorization_requests=getattr(self,'original_authorization_requests',[])+[deepcopy(request)]
-                permitted=('load_data','tool_search','describe_dataset','preview_data','start_analysis','continue_analysis','replace_current_analysis_source','propose_hypotheses','compare_periods')
+                permitted=('load_data','tool_search','describe_dataset','preview_data','start_analysis','continue_analysis','ask_user_question','replace_current_analysis_source','propose_hypotheses','compare_periods')
                 self.trace.append('scripted_execution_authorization',request_id=request['binding']['request_id'],
                     permitted=list(permitted),provider_calls=0)
-                return authorization_response(request,permitted=permitted)
+                return authorization_response(request,permitted=permitted,
+                    source_refs=('M04-hyp-v1','M04-hyp-v2'))
             if '</accepted_answer_contract>\n' in (system or ''):
                 self.trace.append('diag18_replacement_main_call',provider_calls=0)
                 if not self.prefix_used:
@@ -151,6 +152,10 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
             result = http.post('/api/chat', json={'session_id': sid, 'message': prompt, 'uploads': [ticket]})
             events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1]))
                 for b in result.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+            if number==2:
+                from tests.support.session_publication import m04_original_source_choice
+                (tmp_path/'original-m04-source-choice.json').write_text(json.dumps(events,ensure_ascii=False,indent=2),'utf8')
+                events=m04_original_source_choice(http,app.config['agent_manager'],sid,'M04-hyp-v1')
             (tmp_path / f'original-m04-turn-{number}.json').write_text(json.dumps(events, ensure_ascii=False, indent=2), 'utf-8')
             state = load_analysis_state(sid)
             tools = [m for m in http.get(f'/api/sessions/{sid}').get_json()['messages'] if m.get('role') == 'tool']
@@ -378,7 +383,11 @@ def test_all_loaded_object_contracts_share_original_ingestion_rollback(engine, m
         disk={p.relative_to(cfg.sessions_resolved).as_posix():p.read_bytes()
             for p in cfg.sessions_resolved.rglob('*') if p.is_file()}
         try:return actual_commit(store,commit,state)
-        except OSError:
+        except module._FailedInputResult as failure:
+            # The unchanged injected OSError is returned by the input producer
+            # as its actual failed result. The transaction owns that result
+            # through _FailedInputResult and must already have restored state.
+            assert 'original raw contract durability failure' in str(failure.result)
             assert store.list_datasets()==namespace and state.to_dict()==state_before
             assert {p.relative_to(cfg.sessions_resolved).as_posix():p.read_bytes()
                 for p in cfg.sessions_resolved.rglob('*') if p.is_file()}==disk

@@ -1,3 +1,5 @@
+from tests.support.publication_inputs import persist_original_data
+from tests.support.rendered_text import span_text
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
@@ -82,7 +84,7 @@ def test_rewrite_baseline_requires_exact_offered_current_accepted_object(engine,
     from data_agent.tools.data_io import _record_trust_workflow
     loop, cfg = engine
     df = pd.DataFrame({'amount':[10]*12})
-    loop.context.workspace.add('orders', df)
+    persist_original_data(loop,'orders', df)
     loop.context.workspace.save_meta(loop.session_id)
     with use_agent_context(loop.context):
         _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset='orders',
@@ -119,7 +121,8 @@ def test_rewrite_baseline_requires_exact_offered_current_accepted_object(engine,
         path.write_bytes(path.read_bytes()+b' ')
     elif fault == 'source_changed':
         loop.prepare_for_bound_upload()
-        assert not loop.context.workspace.add('orders', pd.DataFrame({'amount':[999]})).startswith('Error:')
+        from tests.support.source_units import external_source_write
+        external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}),restore=True)
     # Metadata-envelope faults keep their original exact layer. A real source
     # change must use the actual active frame, never a copied owner that would
     # fail request_frame before reaching the current-source fence.
@@ -219,7 +222,7 @@ def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loo
     from data_agent.tools.data_io import _record_trust_workflow
     loop, _ = engine
     df = pd.DataFrame({'amount':[10]*12})
-    loop.context.workspace.add('orders',df); loop.context.workspace.save_meta(loop.session_id)
+    persist_original_data(loop,'orders',df); loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
         df=df,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     from data_agent.agent.publication.live_review import INSTRUCTIONS
@@ -279,7 +282,7 @@ def test_diag12_upgrade_rejection_keeps_independent_valid_delivery_on_normal_loo
     assert BUSINESS_CONTENT[2]['text'] in second['body']
     facts = [t for t in second['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted']
     assert len(facts) == 2 and len({(t['start'], t['end']) for t in facts}) == 1
-    assert '12 条' in facts[0]['rendered_text'] and '120（单位未知）' in facts[1]['rendered_text']
+    assert '12 条' in span_text(second, facts[0]) and '120（单位未知）' in span_text(second, facts[1])
     assert '业务实体去重' in second['body']
     assert any(o['status']!='answered' for o in second['requirement_outcomes'])
     assert len(transport.audit_requests)==2

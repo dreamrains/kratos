@@ -16,7 +16,7 @@ def test_aggregate_result_rows_describe_the_child_not_the_original_source(engine
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.deliveries import catalogue, matches
     loop, _ = engine
-    loop.context.workspace.add("orders", pd.DataFrame({"channel": ["all"] * 12, "amount": [10] * 12}))
+    persist_original_data(loop,"orders", pd.DataFrame({"channel": ["all"] * 12, "amount": [10] * 12}))
     rid, result = execute(loop, "transform_data", {"name": "orders", "operation": "group_aggregate",
         "group_by": ["channel"], "aggregations": [{"column": "amount", "functions": ["sum"]}], "save_as": "totals"})
     claims = resolve_native_products(session_id=loop.session_id, receipt_id=rid)[0]
@@ -400,7 +400,7 @@ def test_producer_aggregates_bind_exact_measured_source_not_table_shape(engine, 
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
     loop, _ = engine
-    loop.context.workspace.add("orders", pd.DataFrame({"channel": ["A"] * 6 + (["B"] * 6 if case == "groups" else ["A"] * 6), "amount": [10] * 6 + [20] * 6}))
+    persist_original_data(loop,"orders", pd.DataFrame({"channel": ["A"] * 6 + (["B"] * 6 if case == "groups" else ["A"] * 6), "amount": [10] * 6 + [20] * 6}))
     name = "orders"
     if case == "filtered":
         _, filtered = execute(loop, "transform_data", {"name": name, "operation": "filter", "condition": "amount == 10", "save_as": "part"})
@@ -447,7 +447,7 @@ def test_aggregate_does_not_promote_text_or_nonfinite_sum_to_completed_numeric_f
     from data_agent.agent.publication.native import resolve_native_products
     loop, _ = engine
     dtype = "float64" if values[0] is None else None
-    loop.context.workspace.add("orders", pd.DataFrame({"group": ["all", "all"], "amount": pd.Series(values, dtype=dtype)}))
+    persist_original_data(loop,"orders", pd.DataFrame({"group": ["all", "all"], "amount": pd.Series(values, dtype=dtype)}))
     rid, _ = execute(loop, "transform_data", {"name": "orders", "operation": "group_aggregate", "group_by": ["group"],
         "aggregations": [{"column": "amount", "functions": ["sum", "count", "size"]}]})
     claims = resolve_native_products(session_id=loop.session_id, receipt_id=rid)[0]

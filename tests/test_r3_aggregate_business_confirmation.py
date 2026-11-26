@@ -1,3 +1,5 @@
+from tests.support.source_units import external_source_write
+from tests.support.publication_inputs import persist_original_data
 """Original business-name mapping must bind a real current grouped receipt."""
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
@@ -15,7 +17,7 @@ from data_agent.agent.publication.native import resolve_native_products
 
 def scenario(engine,response):
     loop,cfg=engine
-    loop.context.workspace.add("sales",pd.DataFrame({"channel":["all","all"],"amount":[10,10]}))
+    persist_original_data(loop,"sales",pd.DataFrame({"channel":["all","all"],"amount":[10,10]}))
     request(loop,"请汇总当前销售额，先让我确认它与 amount 列的关系",{'kind': 'measurement', 'scope': {'datasets': ['sales'], 'metrics': ['销售额'], 'quantity': 'value'}})
     history=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=history,
@@ -60,7 +62,7 @@ def test_current_user_choice_controls_aggregate_business_name(engine,response,co
 
 def test_source_version_change_invalidates_prior_business_mapping(engine):
     loop,rid,_,_=scenario(engine,"raw")
-    loop.context.workspace.add("sales",pd.DataFrame({"channel":["all"],"amount":[99]}))
+    external_source_write(loop,"sales",pd.DataFrame({"channel":["all"],"amount":[99]}),restore=True)
     with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     fresh,_=execute(loop,"transform_data",{"name":"sales","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":"amount","functions":["sum","count"]}]})
     facts=resolve_native_products(session_id=loop.session_id,receipt_id=fresh)[0]

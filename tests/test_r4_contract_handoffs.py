@@ -1,4 +1,4 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from data_agent.agent.publication.snapshots import snapshot_for_turn

@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """The accepted plan, actual SDK tool view and invocation must agree."""
 from copy import deepcopy
 import json
@@ -224,7 +225,7 @@ def test_real_compound_query_does_not_offer_unrelated_admin_contracts(engine):
     from data_agent.tools.data_io import _record_trust_workflow
     loop, _ = engine
     data=pd.read_csv('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
-    loop.context.workspace.add('M01-sales',data)
+    persist_original_data(loop,'M01-sales',data)
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='M01-sales',
         df=data,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     original='查看当前数据可用的曲线拟合工具与完整参数合同，不执行拟合。'

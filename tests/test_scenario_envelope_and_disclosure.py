@@ -1,3 +1,5 @@
+from tests.support.publication_inputs import persist_original_data
+from tests.support.rendered_text import span_text
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -22,7 +24,7 @@ from data_agent.agent.publication.contracts import encode
 @pytest.fixture
 def scope(engine):
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"day":range(1,8),"rate":[.55,.42,.31,.24,.18,.13,.10]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":range(1,8),"rate":[.55,.42,.31,.24,.18,.13,.10]}))
     request(loop,"计算 D30 参数情景并解释范围",[{'kind':k,'scope':{'datasets':['orders'],'parameters':{'scenario_points':[30]}}} for k in ['series','fit','scenario']],kind="result",purposes=["interpretation"])
     rid,result=execute(loop,"curve_fitting",{"name":"orders","x_col":"day","y_col":"rate","scenario_points":[30]})
     snapshot=component_snapshot(loop)
@@ -100,8 +102,8 @@ class TestBidirectionalPairing:
         answer,calls=_publish(scope,text=text,reverse=reverse)
         assert len(calls)==1 and text in answer["body"]
         trace=next(t for t in answer["render_trace"] if t["ref"]==scope[2]["id"])
-        assert answer["body"][trace["start"]:trace["end"]]==trace["rendered_text"]
-        assert all(has_record(trace["rendered_text"], {'模型族':row['family'], '情景值（原值）':row['value'], '验证状态':row['validation']}) for row in scope[2]['value'])
+        assert answer["body"][trace["start"]:trace["end"]]==span_text(answer, trace)
+        assert all(has_record(span_text(answer, trace), {'模型族':row['family'], '情景值（原值）':row['value'], '验证状态':row['validation']}) for row in scope[2]['value'])
 
     def test_value_before_family_wrong_number_rejects(self,scope):
         # A model cannot supply its own value even with a legitimate host ID.

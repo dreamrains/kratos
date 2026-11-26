@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Original replenishment numbers and missing-member isolation on actual receipts."""
 import pandas as pd
 import pytest
@@ -9,9 +10,9 @@ from tests.support.plan_inputs import declare_goal_deliveries
 
 def prepare(loop,*,missing_retention=False):
     from data_agent.tools.data_io import _record_trust_workflow
-    loop.context.workspace.add('orders',pd.DataFrame({'revenue_per_user':[12.5]*24}))
+    persist_original_data(loop,'orders',pd.DataFrame({'revenue_per_user':[12.5]*24}))
     if missing_retention:
-        loop.context.workspace.add('retention',pd.DataFrame({'unrelated':[.2]*24}))
+        persist_original_data(loop,'retention',pd.DataFrame({'unrelated':[.2]*24}))
     names=['orders','retention'] if missing_retention else ['orders']
     for name in names:
         frame=loop.context.workspace.get(name)

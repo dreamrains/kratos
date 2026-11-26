@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 from tests.support.component_drafts import component_snapshot
@@ -86,7 +87,7 @@ def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine
     from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.contracts import encode
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"D1":[.5,0],"D2":[.4,0],"D3":[.3,0],"D4":[.2,0],"D5":[.15,0],"D6":[.12,0],"D7":[.1,0]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"D1":[.5,0],"D2":[.4,0],"D3":[.3,0],"D4":[.2,0],"D5":[.15,0],"D6":[.12,0],"D7":[.1,0]}))
     request(loop,"拟合观测并解释限制",{'kind': 'series', 'scope': {'datasets': ['orders']}},kind="result",purposes=["interpretation"])
     _,result=execute(loop,"curve_fitting",{"name":"orders","series_columns":"D1,D2,D3,D4,D5,D6,D7","zero_values":"exclude"})
     assert result["zero_value_semantics"]=="unknown" and result["claim_ceiling"]=="descriptive"
@@ -188,7 +189,7 @@ def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivere
     from data_agent.agent.publication.service import PublicationService
     import pytest
     loop,_ = engine
-    loop.context.workspace.add("original_cohorts",pd.DataFrame({"cohort_size":[1,3],"D1":[.17634,.16526],"D7":[.05244,.04956]}))
+    persist_original_data(loop,"original_cohorts",pd.DataFrame({"cohort_size":[1,3],"D1":[.17634,.16526],"D7":[.05244,.04956]}))
     for field in ("D1","D7","maximum_difference"):
         request(loop,"交代"+field+"普通与加权口径差异",{'kind': 'measurement' if field=='maximum_difference' else 'table', 'scope': {'datasets': ['original_cohorts'], 'quantity':'value','parameters':{'python_output':field}}})
     rid,result=execute(loop,"run_python",{"code":
@@ -402,7 +403,7 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
     assert body == owner['content'] and body in md
     assert next(m for m in refreshed['messages'] if m.get('answer_ref')==owner['answer_ref'])['content'] == body
     actual_trace,=[t for t in answer['render_trace'] if t.get('ref')==claim['id'] and t['disposition']=='accepted']
-    assert conclusion['summary'] == actual_trace['rendered_text'] and conclusion['summary'] in body
+    assert conclusion['summary'] == span_text(answer, actual_trace) and conclusion['summary'] in body
     assert '"period_a"' not in visible and '"period_b"' not in visible
     assert '前期：2026-09-01—2026-09-06' in visible and '后期：2026-09-07—2026-09-12' in visible
 
@@ -465,7 +466,7 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import AppClient, _NativeProductModel
     loop, cfg = engine
-    loop.context.workspace.add('curve_readable', pd.DataFrame({'day':range(1,8),'retention':[.55,.42,.31,.24,.18,.13,.1]}))
+    persist_original_data(loop,'curve_readable', pd.DataFrame({'day':range(1,8),'retention':[.55,.42,.31,.24,.18,.13,.1]}))
     loop.context.workspace.persist_dataset(loop.session_id, 'curve_readable')
     loop.context.workspace.save_meta(loop.session_id)
     AppClient(loop, authorization_permissions=())  # Same original dataset-contract setup as the normal fixture owner.
@@ -585,7 +586,7 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
         assert traces
         for trace in traces:
             shown=answer['body'][trace['start']:trace['end']]
-            assert shown==trace['rendered_text'] and shown
+            assert shown==span_text(answer, trace) and shown
             cells=Cells();cells.feed(mistune.create_markdown(plugins=['table'])(shown))
             assert all(value in cells.cells for value in leaves(claim['value']))
         assert claim['target']['tool']=='curve_fitting' and claim['target']['dataset']=='curve_readable'

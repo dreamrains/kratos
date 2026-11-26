@@ -1,5 +1,6 @@
 """Source roles remain separate from product selection and completion."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from copy import deepcopy
 
@@ -129,7 +130,7 @@ def test_explicit_empty_semantic_selection_never_selects_scope_or_reason_default
     slot, = [part for part in wire['parts'].values() if part['kind'] == 'text']
     assert slot['sources'] == [] and not slot.get('products')
     trace, = [part for part in answer['render_trace'] if part['kind'] == 'text']
-    assert trace['disposition'] == 'accepted' and trace['rendered_text'] == '原值与边界。'
+    assert trace['disposition'] == 'accepted' and span_text(answer, trace) == '原值与边界。'
     assert trace['mechanical_sources']['claims'] == trace['claim_refs'] == []
 
 

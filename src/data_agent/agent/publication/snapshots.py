@@ -227,7 +227,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 if (not isinstance(part, dict) or part.get('kind') not in {'text','hypothesis'} or part.get('disposition') != 'accepted'
                         or part.get('semantic_reviewed') is not True or req['id'] not in part.get('requirement_ids', ())):
                     raise ContractError('prior_delivery', '旧文字不是同一原问的实际已审核交付。')
-                text(part.get('rendered_text'), limit=16000)
+                text(part.get('text'), limit=16000)
                 if part['kind']=='hypothesis':
                     if (part.get('relation') not in {'supported','refuted','contested','unresolved'}
                             or not set(refs(part.get('claim_refs', ()))) <= {claim['id'] for claim in claims}

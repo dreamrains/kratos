@@ -23,7 +23,6 @@ from data_agent.agent.artifact_refs import (
     normalize_declared_field_uses,
 )
 from data_agent.agent.publication.contracts import ContractError
-from data_agent.agent.publication.turns import admit_native_call
 from data_agent.llm.client import ToolCall
 from data_agent.tools.registry import registry
 
@@ -54,12 +53,13 @@ def _begin(loop, content=CONTENT):
     assert receipt and started['status'] == 'started', started
 
 
-def _admit(loop, arguments=ARGS):
+def _field_inputs(loop, arguments=ARGS):
     frame = kernel_request_frame(loop, ['causal_analysis'])
     definition = registry.get('causal_analysis')
-    admitted = admit_native_call(loop, frame, ToolCall('fixed_binary_declare', 'causal_analysis', dict(arguments)),
-                                 definition, dict(arguments))
-    assert admitted['method']==definition.name and admitted['method_parameters']==definition.effective_arguments(arguments),admitted
+    from data_agent.agent.execution_authorization import require_tool_permission
+    frame.require_offered_tool(loop,registry,definition.name)
+    require_tool_permission(loop,definition.name,dict(arguments))
+    assert not definition.argument_errors(arguments)
     raw = definition.input_fields(loop.context, dict(arguments))
     assert any(type(atom) is FixedBinaryDimensionUse
                for values in raw['experiment'].values() for atom in values)
@@ -100,7 +100,7 @@ def test_nonbinary_values_keep_original_method_rejection_before_any_extra_card(e
     _begin(loop)
     before = [r['id'] for r in loop.context.analysis_state.tool_receipts]
     with pytest.raises(ContractError) as refused:
-        _admit(loop)
+        _field_inputs(loop)
     assert refused.value.code == 'invalid_did_input'
     assert str(refused.value) == 'treatment_col 与 time_col 必须使用 0/1，不能截断或忽略其他组/期。'
     assert [r['id'] for r in loop.context.analysis_state.tool_receipts] == before
@@ -133,7 +133,7 @@ def test_shared_method_input_owner_preserves_empty_missing_and_bool_boundaries(e
 def test_actual_parameter_change_requires_fresh_bound_proof(engine):
     loop, _ = _source(engine)
     _begin(loop)
-    definition, raw, decisions = _admit(loop)
+    definition, raw, decisions = _field_inputs(loop)
     assert _question(loop, definition, raw, decisions=decisions) is None
     changed = dict(ARGS, method='did')  # Same native default, distinct actual argument bytes.
     assert _question(loop, definition, raw, arguments=changed, decisions=decisions) is not None
@@ -145,9 +145,9 @@ def test_actual_parameter_change_requires_fresh_bound_proof(engine):
 def test_new_original_request_does_not_reuse_previous_proof_even_with_forged_scope_retarget(engine):
     loop, _ = _source(engine)
     _begin(loop)
-    definition, old, _ = _admit(loop)
+    definition, old, _ = _field_inputs(loop)
     _begin(loop, CONTENT + '这是新的同源数学对比请求。')
-    definition, fresh, decisions = _admit(loop)
+    definition, fresh, decisions = _field_inputs(loop)
     assert _question(loop, definition, old, decisions=decisions) is not None
     scope = loop.context.workspace_scope
     stale = {dataset: {column: {replace(atom, scope=scope) if type(atom) is FixedBinaryDimensionUse else atom
@@ -166,7 +166,7 @@ def test_changed_source_version_rejects_old_proof_before_reading_new_rows(engine
     from data_agent.session.workspace import _read_persisted_snapshot
     loop,cfg=_source(engine)
     _begin(loop)
-    definition,raw,decisions=_admit(loop)
+    definition,raw,decisions=_field_inputs(loop)
     frame=read_original_frame(loop,'experiment')
     previous=loop.context.workspace._publication_data_identity('experiment')
     root=cfg.sessions_resolved/loop.session_id
@@ -188,7 +188,7 @@ def test_changed_source_version_rejects_old_proof_before_reading_new_rows(engine
 def test_original_permission_revocation_rejects_old_proof_without_source_reads(engine, monkeypatch):
     loop, _ = _source(engine)
     _begin(loop)
-    definition, raw, decisions = _admit(loop)
+    definition, raw, decisions = _field_inputs(loop)
     from tests.support.workspace_scope import authorize_scope
     native_operation_request(loop,'仅咨询方法；此请求不读取任何数据。',['ask_user_question'])
     authorize_scope(loop,datasets=())
@@ -203,7 +203,7 @@ def test_original_permission_revocation_rejects_old_proof_without_source_reads(e
 def test_same_stat_risk_artifact_tampering_cannot_reuse_bound_proof(engine):
     loop, _ = _source(engine)
     _begin(loop)
-    definition, raw, decisions = _admit(loop)
+    definition, raw, decisions = _field_inputs(loop)
     record = next(r for r in loop.context.analysis_state.cleaning_logs if r['dataset'] == 'experiment')
     path = Path(record['artifact_path'])
     before = path.read_bytes()
@@ -222,7 +222,7 @@ def test_same_stat_risk_artifact_tampering_cannot_reuse_bound_proof(engine):
 def test_unproved_same_column_use_is_not_swallowed_by_one_fixed_binary_use(engine, extra):
     loop, _ = _source(engine)
     _begin(loop)
-    definition, raw, decisions = _admit(loop)
+    definition, raw, decisions = _field_inputs(loop)
     raw['experiment']['treat'].add(extra)
     question = _question(loop, definition, raw, decisions=decisions)
     assert question and 'treat' in question['risk_fields']
@@ -234,7 +234,7 @@ def test_other_typed_risks_still_use_the_actual_original_card(engine):
     from tests.support.publication_inputs import read_original_frame
     loop, _ = _source(engine)
     _begin(loop)
-    _admit(loop)
+    _field_inputs(loop)
     _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
         dataset='experiment', df=read_original_frame(loop,'experiment'), applied=[],
         needs_confirm=[{'column': 'treat', 'suggested_type': 'ambiguous_numeric',
@@ -252,7 +252,7 @@ def test_other_typed_risks_still_use_the_actual_original_card(engine):
 def test_wire_shaped_or_unissued_proof_cannot_authorize_a_dimension(engine):
     loop, _ = _source(engine)
     _begin(loop)
-    definition, raw, decisions = _admit(loop)
+    definition, raw, decisions = _field_inputs(loop)
     real = next(atom for atom in raw['experiment']['treat'] if type(atom) is FixedBinaryDimensionUse)
     forged = replace(real, _issuer=object())
     for value in ({'role': 'dimension', 'literal_values': [0, 1]}, {forged},
@@ -268,7 +268,7 @@ def test_wire_shaped_or_unissued_proof_cannot_authorize_a_dimension(engine):
 def test_genuine_atom_cannot_be_relabelled_or_rebound_to_another_same_log_column(engine):
     loop, _ = _source(engine)
     _begin(loop)
-    definition, raw, decisions = _admit(loop)
+    definition, raw, decisions = _field_inputs(loop)
     real = next(atom for atom in raw['experiment']['treat'] if type(atom) is FixedBinaryDimensionUse)
     issued = json.loads(real.binding_json)
     assert issued['proved_column'] == real.column and real.column in issued['columns']
@@ -296,7 +296,7 @@ def test_same_source_file_different_registered_producer_cannot_borrow_a_proof(en
     import inspect
     loop, _ = _source(engine)
     _begin(loop)
-    definition, raw, decisions = _admit(loop)
+    definition, raw, decisions = _field_inputs(loop)
     foreign = registry.get('ab_test').input_fields
     assert foreign is not definition.input_fields
     assert inspect.getsourcefile(foreign) == inspect.getsourcefile(definition.input_fields)
@@ -313,7 +313,7 @@ def test_original_callable_code_replacement_requires_fresh_proof(engine, monkeyp
     from data_agent.tools import statistics
     loop, _ = _source(engine)
     _begin(loop)
-    definition, raw, decisions = _admit(loop)
+    definition, raw, decisions = _field_inputs(loop)
     owner = statistics._did_partition_input
     original_code = owner.__code__
     # Return/algorithm preserving code-object change; a file hash alone misses it.

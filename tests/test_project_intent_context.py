@@ -1,3 +1,4 @@
+from tests.support.publication_runtime import _NativeProductModel
 from tests.test_trusted_publication_semantics import engine
 import json
 import sys
@@ -16,7 +17,7 @@ from data_agent.tools.registry import registry
 
 def test_workspace_is_isolated_by_agent_context(engine):
     origin,_=engine;origin._reset_turn_tracking()
-    a=AgentLoop(client=object(),session_id='ctx_a');b=AgentLoop(client=object(),session_id='ctx_b')
+    a=AgentLoop(client=object(),auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('list_data',)),session_id='ctx_a');b=AgentLoop(client=object(),auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('list_data',)),session_id='ctx_b')
     for loop,name,column in [(a,'a_only','a'),(b,'b_only','b')]:
         with use_agent_context(loop.context):persist_original_data(loop,name,pd.DataFrame({column:[1 if column=='a' else 2]}))
     for loop,name,other in [(a,'a_only','b_only'),(b,'b_only','a_only'),(a,'a_only','b_only')]:
@@ -214,7 +215,7 @@ def test_unbound_session_state_and_artifacts_use_global_sessions_dir(tmp_path):
 
     old_cfg = config._config
     config._config = AgentConfig(WORKSPACE_DIR=tmp_path / "workspace", SESSIONS_DIR=tmp_path / "sessions")
-    loop=AgentLoop(client=object(),session_id='unbound_session',project_name=None)
+    loop=AgentLoop(client=object(),auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('record_data_requirement',)),session_id='unbound_session',project_name=None)
     ctx=loop.context
     try:
         sid = save_session([{"role": "user", "content": "hello"}], "unbound_session")
@@ -329,7 +330,7 @@ def test_analysis_state_records_requirement_and_spec(tmp_path):
 
     old_cfg = config._config
     config._config = AgentConfig(PROJECT_DIR=tmp_path / "project", SESSIONS_DIR=tmp_path / "sessions")
-    loop=AgentLoop(client=object(),session_id='analysis_state_test',project_name='savings_card')
+    loop=AgentLoop(client=object(),auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('record_data_requirement', 'record_analysis_spec')),session_id='analysis_state_test',project_name='savings_card')
     ctx=loop.context
     try:
         with use_agent_context(ctx):

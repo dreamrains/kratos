@@ -554,10 +554,20 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
     _s1_register(loop,"交付未来三期amount",[spec])
     if fault=="post_dispatch":
         args={"name":"orders","date_col":"day","target_col":"amount","periods":3}
+        from tests.support.execution_authorization import authorize_existing_request
+        from data_agent.llm.client import ToolCall
+        authorize_existing_request(loop,permitted=('describe_dataset','forecast'),source_refs=['orders'],
+            proposed=[ToolCall('original_forecast_scope','forecast',args)])
+        _, observed=execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
+        assert observed['shape']['rows']==30
         before=deepcopy(loop.context.analysis_state.tool_receipts)
         with pytest.raises(ContractError) as rejected:registry.execute("forecast",args)
         assert rejected.value.code=='request_frame'
         assert loop.context.analysis_state.tool_receipts==before
+        from tests.test_native_publication_statistics import _declared_delivery_gap
+        assert _declared_delivery_gap(loop)=='not_computed'
+        rid,result=execute(loop,'forecast',args)
+        assert [row['yhat'] for row in result['forecast']]==[31.,32.,33.]
     else:
         rid,result=execute(loop,"forecast",{"name":"orders","date_col":"day","target_col":"amount","periods":2 if fault=="parameter" else 3})
     native_calls=[]
@@ -570,14 +580,27 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
         # read_products invokes the actual native owner; this witnesses only
         # consumer propagation of that owner's contract failure, not forecasting.
         monkeypatch.setattr("data_agent.agent.publication.native._native_products",broken)
+    elif fault=='post_dispatch':
+        from data_agent.agent.publication import native
+        original_adapter=native._native_products
+        def missing_sequence(context,receipt,payload,binding,**kwargs):
+            claims,gaps=original_adapter(context,receipt,payload,binding,**kwargs)
+            if receipt['id']==rid:
+                actual=[claim for claim in claims if claim['target'].get('business_product',{}).get('kind')=='forecast']
+                assert actual and actual[0]['value']==result['forecast']
+                native_calls.append({'session_id':context.session_id,'receipt_id':receipt['id']})
+                claims=[claim for claim in claims if claim not in actual]
+            return claims,gaps
+        monkeypatch.setattr(native,'_native_products',missing_sequence)
     req=component_snapshot(loop).as_dict()["requirements"][0]
     if fault=="internal_contract":
         assert native_calls and all(c['session_id']==loop.session_id and c['receipt_id']==rid for c in native_calls)
     if fault=="post_dispatch":
         from tests.test_native_publication_statistics import _declared_delivery_gap
+        assert native_calls and all(call['receipt_id']==rid for call in native_calls)
         assert _declared_delivery_gap(loop)=='evidence_insufficient' and not req['claim_ids']
         assert '没有实际预测序列' in req['gap']['reason']
-        assert not any(r['tool_name']=='forecast' for r in loop.context.analysis_state.tool_receipts)
+        assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='forecast'])==1
     else:
         from tests.test_native_publication_statistics import _declared_delivery_gap
         assert _declared_delivery_gap(loop)=='failed',req

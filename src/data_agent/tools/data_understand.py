@@ -53,7 +53,7 @@ def _observed_date_scope(df: pd.DataFrame) -> dict:
 def describe_selection(arguments, schema):
     """One producer-owned selection; metadata only, never reads cell values.
 
-    Omitted/None sum_columns preserves the legacy full profile. An explicit
+    Omitted/None sum_columns selects the original full profile. An explicit
     array selects exactly those numeric columns; [] consumes no numeric field.
     Required execution deliveries remain a subset of available diagnostics.
     """
@@ -197,7 +197,7 @@ def describe_dataset(name: str, record_count: bool = False, sum_columns: list[st
 
 
 def _quality_result(df: pd.DataFrame, name: str) -> dict:
-    """One diagnostic implementation for execution and source-owner verification."""
+    """The original diagnostic producer and its complete observation scope."""
     rows = len(df)
     issues, diagnostics = [], []
     for position, column in enumerate(df.columns):

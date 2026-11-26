@@ -1,4 +1,5 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.source_units import external_source_write
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import persist_original_data
 """Original-loop proposal faults; fixed authors do not certify natural meaning."""
 from tests.support.publication_runtime import declare_review_original
@@ -437,7 +438,7 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
             if fault == 'capacity_source_change':
                 changed = loop.context.workspace.get('orders').copy()
                 changed.loc[0, 'amount'] = 999
-                loop.context.workspace.add('orders', changed)
+                external_source_write(loop,'orders', changed,restore=True)
             raise RequestCapacityError('request_context_capacity', 'Explicit local refusal before any repair SDK dispatch')
         return original()
     monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
@@ -509,7 +510,7 @@ def test_feedback_aggregates_all_parts_and_never_refreshes_allowance_or_fences(e
                 if fault == 'source_change':
                     changed = loop.context.workspace.get('orders').copy()
                     changed.loc[0, 'amount'] = 999
-                    loop.context.workspace.add('orders', changed)
+                    external_source_write(loop,'orders', changed,restore=True)
                 if fault == 'cancel':
                     loop._interrupt_event.set()
                 return Response(tool_calls=[ToolCall('all_part_repair', 'submit_answer', {
@@ -551,7 +552,8 @@ def _shared_reference_fixture():
     from data_agent.agent.publication.answer_references import compact_reference_tables
     values=[{'segment':f'segment_{i}','zero':0,'signed':-i,'unknown':None} for i in range(150)]
     references={f'opaque-{name}-{i}':{'kind':'quantity','claim_id':'c-actual-table',
-        'path':[i,name],'value':row[name],'unit':None,'role_ref':0}
+        'path':[i,name],'value':row[name],'unit':None,'role_ref':0,
+        'product_slots':['original_product_'+str(i)]}
         for i,row in enumerate(values) for name in ('zero','signed')}
     view={'claim_fields':['id','value'],'claims':[['c-actual-table',values]],
         'reference_roles':[{'kind':'observed_value','producer':'exact test producer'}],
@@ -576,14 +578,18 @@ def test_shared_reference_table_preserves_all_opaque_cells_and_independent_decod
 
 @pytest.mark.parametrize('fault',['boolean_slot','duplicate_slot','foreign_claim','boolean_field',
     'duplicate_field','row_width','duplicate_column','boolean_value','unknown_value','infinite_value',
-    'boolean_role','negative_role','string_role','both_roles','foreign_path','boolean_path','missing_coordinate'])
+    'boolean_role','negative_role','string_role','both_roles','foreign_path','boolean_path','missing_coordinate',
+    'foreign_product_slot','invalid_product_links','overwritten_product_links'])
 def test_shared_reference_table_strict_contract_rejects_forged_cells(fault):
     from data_agent.agent.publication.answer_references import expand_reference_tables
     from data_agent.agent.publication.contracts import ContractError
     view,_=_shared_reference_fixture()
     family=view['answer_reference_tables'][0]
     columns=family['columns']
-    if fault=='foreign_path':family['path']=['absent']
+    if fault=='foreign_product_slot':family['slot_products']['unoffered']=['original_product_0']
+    elif fault=='invalid_product_links':family['slot_products'][family['row_slots'][0][0]]=True
+    elif fault=='overwritten_product_links':columns[0]['reference']['product_slots']=['different_product']
+    elif fault=='foreign_path':family['path']=['absent']
     elif fault=='boolean_path':family['path']=[True]
     elif fault=='missing_coordinate':columns[0]['coordinate_from_row']=True
     elif fault=='boolean_slot':family['row_slots'][0][0]=True

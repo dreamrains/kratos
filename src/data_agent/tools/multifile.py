@@ -146,6 +146,7 @@ def _time_synthesis_result(frames, identities, arguments):
                         '未观测值保持未知；真实观测零保留零；不推断业务 join、跨来源可加性或因果。'],
         'claim_ceiling': 'descriptive',
     }
+    result['synthesis_method']=_synthesis_method_details(result)
     return aligned, result
 
 
@@ -162,7 +163,7 @@ def synthesis_deliveries(context, arguments):
     return deliveries
 
 
-def synthesis_method_details(result):
+def _synthesis_method_details(result):
     """The same verified method summary for results and the saved-object effect."""
     from copy import deepcopy
     method={'method':'calendar_day_sum_outer_alignment','status':result['status'],

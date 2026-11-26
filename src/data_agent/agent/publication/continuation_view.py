@@ -216,7 +216,7 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None,
                         validate_host_bindings({'claims':list(product_maps['claim'].values()),
                             'requirements':list(current.values()),'rule_context':rule_context or {},
                             'execution_texts':execution_texts},
-                            dict(part,text=part['rendered_text']))
+                            part)
                         valid_texts.append(part)
                     except ContractError:
                         pass  # A changed rule invalidates only its dependent prose.

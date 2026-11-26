@@ -261,10 +261,10 @@ def test_ab_never_ignores_groups_changes_explicit_method_or_accepts_invalid_meas
 
 
 @pytest.mark.parametrize("aggregation",["sum","mean"])
-def test_ab_unit_aggregation_precedes_independent_or_paired_design(engine,aggregation):
-    from data_agent.tools.statistics import ab_test
-    loop,_=engine;persist_original_data(loop, "orders",_ab_frame("unpaired_units"))
-    result=json.loads(native_method_call(loop, 'ab_test', "orders","group","amount",method="ttest",unit_col="unit",unit_aggregation=aggregation))
+def test_ab_unit_aggregation_precedes_independent_or_paired_design(aggregation):
+    from data_agent.tools.statistics import _ab_test_result
+    frame=_ab_frame("unpaired_units")
+    result=json.loads(_ab_test_result(frame,"group","amount",method="ttest",unit_col="unit",unit_aggregation=aggregation))
     assert result["design"]=="independent" and result["analysis_unit"]=="unit"
     assert result["groups"]["A"]["n"]==result["groups"]["B"]["n"]==2
     expected=4.5 if aggregation=="sum" else 3.5
@@ -273,10 +273,10 @@ def test_ab_unit_aggregation_precedes_independent_or_paired_design(engine,aggreg
 
 
 @pytest.mark.parametrize("case",["paired","one_pair","degenerate"])
-def test_ab_paired_or_degenerate_sample_does_not_fabricate_inference(engine,case):
-    from data_agent.tools.statistics import ab_test
-    loop,_=engine;persist_original_data(loop, "orders",_ab_frame(case))
-    result=json.loads(native_method_call(loop, 'ab_test', "orders","group","amount",method="ttest",unit_col="unit" if case!="degenerate" else ""))
+def test_ab_paired_or_degenerate_sample_does_not_fabricate_inference(case):
+    from data_agent.tools.statistics import _ab_test_result
+    frame=_ab_frame(case)
+    result=json.loads(_ab_test_result(frame,"group","amount",method="ttest",unit_col="unit" if case!="degenerate" else ""))
     assert result["difference"]["absolute"]==({"paired":3,"one_pair":1,"degenerate":1}[case])
     json.dumps(result,allow_nan=False)
     if case=="paired":
@@ -295,13 +295,12 @@ def test_ab_paired_or_degenerate_sample_does_not_fabricate_inference(engine,case
 
 
 @pytest.mark.parametrize("method",["auto","ttest","mannwhitneyu","chi2"])
-def test_ab_each_public_method_has_independent_numeric_oracle_and_actual_method(engine,method):
+def test_ab_each_public_method_has_independent_numeric_oracle_and_actual_method(method):
     import math,itertools
-    from data_agent.tools.statistics import ab_test
-    loop,_=engine;frame=_ab_frame()
+    from data_agent.tools.statistics import _ab_test_result
+    frame=_ab_frame()
     if method=="chi2":frame=pd.DataFrame({"group":["A"]*10+["B"]*10,"amount":[0]*8+[1]*2+[0]*2+[1]*8})
-    persist_original_data(loop, "orders",frame)
-    result=json.loads(native_method_call(loop, 'ab_test', "orders","group","amount",method=method))
+    result=json.loads(_ab_test_result(frame,"group","amount",method=method))
     assert result["requested_method"]==method and result["design"]=="independent"
     assert result["metric_col"]=="amount" and result["test"]["p_value"] is not None
     if method in {"auto","ttest"}:
@@ -758,7 +757,7 @@ def test_diagnostic_closed_source_guard_rejects_forged_counts_or_method_validati
             "result_sha256":binding["result_sha256"],"original_result":original_result,"mutated_result":result})
         return ctx,receipt,result,binding
     monkeypatch.setattr(native,"load_receipt_result",changed)
-    with pytest.raises(ValueError,match="实际数据") as rejected:native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    with pytest.raises(ContractError) as rejected:native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     _save_native_case_observation(tmp_path,loop,"diagnostic-source-rejection-"+tool,fault=fault,mutations=mutations,
         rejected_type=type(rejected.value).__name__,rejected_code=getattr(rejected.value,"code",None))
     assert mutations, "The real original receipt must be loaded and changed before rejection."

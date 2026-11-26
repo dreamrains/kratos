@@ -1,3 +1,5 @@
+from tests.support.source_units import external_source_write
+from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_inputs import verified_dispatch_original
 """Exact JSON and Excel exports, download identity, and atomic recovery."""
 
@@ -28,7 +30,7 @@ def test_json_export_exact_finite_time_missing_and_native_values(engine, tool):
         "integer": pd.Series([9007199254740993, -9007199254740993, None], dtype="Int64"),
         "time": [stamp, pd.NaT, stamp], "flag": pd.Series([True, False, None], dtype="boolean"),
         "text": ["中文", "", None], "object": [date(2026, 10, 11), datetime(2026, 10, 11, 12, 34, 56, 123456, tzinfo=timezone.utc), time(12, 34, 56, 123456, tzinfo=timezone.utc)]})
-    loop.context.workspace.add("exact", frame)
+    persist_original_data(loop,"exact", frame)
     args = {"name": "exact", "path": str(cfg.workspace_resolved / "data/exact.json"), "fmt": "json"}
     result = registry.execute(tool, args); data = result.data or json.loads(result.summary)
     assert "error" not in data, data
@@ -55,7 +57,7 @@ def test_json_export_refuses_lossy_values_before_file_or_download(engine, tool, 
     frame = pd.DataFrame({"value": [values.get(case, 1)]})
     if case == "column_type": frame.columns = [1]
     if case == "duplicate_columns": frame = pd.DataFrame([[1, 2]], columns=["value", "value"])
-    loop.context.workspace.add("lossy", frame)
+    persist_original_data(loop,"lossy", frame)
     destination = cfg.workspace_resolved / "data/existing.json"; destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(b"old immutable working contents")
     before = deepcopy(load_session(loop.session_id))
@@ -102,7 +104,7 @@ def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(
     if case == "excel_bytes": frame["raw_bytes"] = [b"abc", b"def"]
     if case in {"positive_inf","negative_inf"}: frame["amount"] = [float("inf") if case == "positive_inf" else -float("inf"), 2.5]
     with use_agent_context(loop.context):
-        loop.context.workspace.add("experiment", frame)
+        persist_original_data(loop,"experiment", frame)
         identity = loop.context.workspace._publication_data_identity("experiment")
         from data_agent.tools.data_io import _record_trust_workflow
         _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset="experiment", df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path="")
@@ -184,7 +186,7 @@ def test_excel_export_numeric_text_mapping_and_literal_strings(engine, tool):
     frame = pd.DataFrame({"amount": [1.2345678901234567, 2.5, -0.0],
         "large": pd.Series([9007199254740993, 42, None], dtype="Int64"),
         "text": ["=1+1", "plain", "中文"], "decimal": [Decimal("1.234567890123456789"), Decimal("2.5"), None]})
-    loop.context.workspace.add("excel_exact", frame)
+    persist_original_data(loop,"excel_exact", frame)
     args = {"name": "excel_exact", "path": str(cfg.workspace_resolved / "data/exact.xlsx"), "fmt": "excel"}
     result = registry.execute(tool, args); data = result.data or json.loads(result.summary)
     assert "error" not in data, data
@@ -210,7 +212,7 @@ def test_excel_export_refuses_silent_text_truncation_before_overwrite(engine, to
     import pandas as pd
     from data_agent.tools.registry import registry
     loop, cfg = engine
-    loop.context.workspace.add('long_text', pd.DataFrame({'text': ['x' * 33000]}))
+    persist_original_data(loop,'long_text', pd.DataFrame({'text': ['x' * 33000]}))
     destination = cfg.workspace_resolved / 'data/old.xlsx';destination.parent.mkdir(parents=True, exist_ok=True);destination.write_bytes(b'old contents')
     args = {'name': 'long_text', 'path': str(destination), 'fmt': 'excel'}
     result = registry.execute(tool, args);data = result.data or json.loads(result.summary)
@@ -229,7 +231,7 @@ def test_excel_temporal_roundtrip_and_undefined_type_refusal(engine, tmp_path, t
     loop,cfg=engine
     values={"nanoseconds":pd.Timestamp("2026-10-11T12:34:56.123456789"),"aware":pd.Timestamp("2026-10-11T12:34:56.123456789+08:00"),"microseconds":datetime(2026,10,11,12,34,56,123456),"time":time(12,34,56,123456),"duration":pd.Timedelta("1 days 00:00:00.123456789"),"native_datetime":datetime(2026,10,11,12,34,56,123000),"native_date":date(2026,10,11),"native_time":time(12,34,56,123000),"missing":None,"bytes":b"abc","complex":1+2j,"period":pd.Period("2026-10",freq="M")}
     value=values[case];frame=pd.DataFrame({"value":pd.Series([value],dtype=object)})
-    loop.context.workspace.add("temporal",frame)
+    persist_original_data(loop,"temporal",frame)
     destination=cfg.workspace_resolved/"data/temporal.xlsx";destination.parent.mkdir(parents=True,exist_ok=True);destination.write_bytes(b"old destination")
     args={"name":"temporal","path":str(destination),"fmt":"excel"}
     result=registry.execute(tool,args)
@@ -335,7 +337,7 @@ def test_export_failure_preserves_previous_bytes_artifacts_and_source(engine, mo
     previous = destination.read_bytes() if existing else None
     changed = loop.context.workspace.get("orders").copy(deep=True)
     changed["amount"] += 1
-    loop.context.workspace.add("orders", changed)
+    external_source_write(loop,"orders", changed,restore=True)
     frame = loop.context.workspace.get("orders").copy(deep=True)
     identity = loop.context.workspace.get_data_identity("orders")
     with monkeypatch.context() as fault:
@@ -371,7 +373,14 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
     def install(values):
         frame = pd.DataFrame({"amount": values, "text": ["中文", "original"]})
         with use_agent_context(loop.context):
-            loop.context.workspace.add("experiment", frame)
+            if not loop.context.workspace._publication_data_identity('experiment'):
+                persist_original_data(loop,"experiment",frame)
+            else:
+                from tests.support.publication_inputs import load_original_input
+                source=cfg.workspace_resolved/'inbox'/'experiment-version.csv'
+                source.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(source,index=False)
+                loaded,result=load_original_input(loop,source,'experiment',action='reload_data')
+                assert loaded and result['status']=='loaded',result
             _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset="experiment", df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path="")
     install([10, 20])
     app = app_with_manager(manager)

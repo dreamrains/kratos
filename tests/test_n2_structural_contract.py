@@ -1,4 +1,5 @@
 """Bounded regression for the new owners using the saved N2 originals."""
+from tests.support.rendered_text import span_text
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -34,11 +35,11 @@ def test_original_selected_comparisons_share_context_without_losing_source_or_tr
         assert body.count('来源与口径：'+source+'；') == 1
         own = [t for t in renderer.trace if next(c for c in claims if c['id']==t['ref'])['scope']['dataset']==source]
         assert own and len({(t['start'],t['end']) for t in own}) == 1
-        assert source in own[0]['rendered_text']
-        assert str(number*10)+'.0' in own[0]['rendered_text']
-        assert str(number*11)+'.0' in own[0]['rendered_text']
-        assert '10.0%' in own[0]['rendered_text']
-        assert all(body[t['start']:t['end']]==t['rendered_text'] for t in own)
+        assert source in span_text(answer, own[0])
+        assert str(number*10)+'.0' in span_text(answer, own[0])
+        assert str(number*11)+'.0' in span_text(answer, own[0])
+        assert '10.0%' in span_text(answer, own[0])
+        assert all(body[t['start']:t['end']]==span_text(answer, t) for t in own)
 
 
 @pytest.mark.parametrize('fault', ['none', 'missing_table', 'wrong_chart_source', 'added_explanation'])
@@ -110,7 +111,7 @@ def test_saved_mixed_request_settles_products_only_and_keeps_open_obligation(cas
     snapshot = saved['source_snapshot']
     root, = [req for req in snapshot['requirements'] if req.get('request_root')]
     selected = {row['ref'] for row in saved['render_trace'] if row['kind'] in {'claim', 'artifact'}
-                and row['disposition'] == 'accepted' and row.get('rendered_text')}
+                and row['disposition'] == 'accepted' and span_text(saved, row)}
     if wrong_source:
         identity, = root['business_context']['source_data_identities'].values()
         identity['version_id'] = 'wrong_source_version'

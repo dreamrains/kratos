@@ -1,5 +1,6 @@
 """diag05 originals and the main SDK's typed terminal/host product boundary."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.component_drafts import component_snapshot
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
@@ -372,7 +373,7 @@ def test_same_terminal_presentation_keeps_default_facts_and_optional_product_own
     assert facts=={'rows':12,'sum':120}
     if selection=='selected':
         trace=next(row for row in answer['render_trace'] if row['kind']=='claim' and row.get('ref')==b['ref'])
-        assert (' records' in trace['rendered_text'])==(not reject)
+        assert (' records' in span_text(answer, trace))==(not reject)
         original=next(claim for claim in answer['source_snapshot']['claims'] if claim['id']==b['ref'])
         assert len(original['value'])==3 and [row['amount'] for row in original['value']]==[10,10,10]
     assert loop.context.analysis_state.tool_receipts==before

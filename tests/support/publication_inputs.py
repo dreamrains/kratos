@@ -38,7 +38,7 @@ def persist_original_data(loop,name,frame):
         # input namespace; later version changes must enter a new real request.
         assert not loop.messages and not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers, 'Use changed_original_data for a subsequent source version'
     external_source_write(loop, name, frame)
-    if existing:
+    if existing or not loop.messages:
         loop._reset_turn_tracking()
         store=Workspace()
         directory=get_config().sessions_resolved/loop.session_id

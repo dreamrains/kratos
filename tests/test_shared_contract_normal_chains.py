@@ -3,7 +3,7 @@
 These are deterministic contract witnesses, not natural semantic or browser
 acceptance. The original 180/77 and adjacent numerical matrices remain required.
 """
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review, decode_review_request
 from contextvars import Context
@@ -165,13 +165,14 @@ class _Reviewer:
     model_id = "private/shared-contract-independent-review"
     max_tokens = 65536
 
-    def __init__(self, original, checks, permitted, *, prior_texts=(), baseline=None, texts=()):
+    def __init__(self, original, checks, permitted, *, prior_texts=(), baseline=None, texts=(),output_limits=()):
         self.original = original
         self.checks = deepcopy(checks)
         self.permitted = tuple(permitted)
         self.prior_texts = tuple(prior_texts)
         self.baseline = baseline
         self.texts = tuple(texts)
+        self.output_limits=deepcopy(list(output_limits))
         self.authorization_requests = []
         self.audit_requests = []
 
@@ -237,7 +238,12 @@ class _Reviewer:
             assert request["current_request"]["text"] == self.original
             self._qualification_session_id=request['binding']['session_id']
             self.authorization_requests.append(deepcopy(request))
-            return authorization_response(request, permitted=self.permitted)
+            response=authorization_response(request, permitted=self.permitted)
+            if self.output_limits:
+                call,=response.tool_calls
+                call.arguments['business_scope']['output_limits']=deepcopy(self.output_limits)
+                call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
+            return response
         assert is_publication_review(system), "Auxiliary author received an unexpected purpose."
         self.audit_requests.append(deepcopy(request))
         decisions = self._decisions(request)
@@ -645,13 +651,18 @@ def _count_checks(mean):
             _claim("amount均值", "orders", "mean", mean, metric="amount")]
 
 
-def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engine, tmp_path):
+@pytest.mark.parametrize('prompt',[
+    '分析 orders-v1.csv。统计 orders-v1.csv 的记录数和 amount 均值。说明统计范围。',
+    '统计 orders-v1.csv 的 amount 平均数和记录数，并说明原表统计范围。',
+    '请给出 orders-v1.csv 的记录数、amount 均数及其统计范围。',
+    'Compute the row count and average of amount in orders-v1.csv. Explain the statistical scope.',
+])
+def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engine, tmp_path, prompt):
     from tests.test_n2_publication_simplification import ReceiptAuthor
     from tests.test_n2_request_delivery import RemainingReview
 
     _, cfg = engine
     dataset = "orders-v1"
-    prompt = "分析 orders-v1.csv。统计 orders-v1.csv 的记录数和 amount 均值。说明统计范围。"
     note = "这些统计量的范围为当前上传的原表。"
     # Request the row/profile intent emitted by this author, with exact
     # original obligations below; do not additionally request amount sum.
@@ -708,13 +719,15 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
     review, = reviewer.wire
     check_public_inputs(review)
     faults = []
-    for fault in ("value", "missing_field", "unknown_part"):
+    for fault in ("value", "missing_field", "unknown_part", "statistic"):
         request = deepcopy(review)
         mean = next(c for c in request["claims"] if c["label"] == "amount：mean")
         if fault == "value":
             mean["value"] = 999
         elif fault == "missing_field":
             mean.pop("dataset")
+        elif fault == 'statistic':
+            mean['label']='amount：sum'
         else:
             request["parts"]["foreign"] = {"text":"This part has no frozen oracle."}
         with pytest.raises(AssertionError) as rejected:
@@ -1241,9 +1254,12 @@ def test_normal_allowed_sum_preserves_original_disclosure_limit_through_review_a
     # Preserve this independent input before its first normal HTTP request.
     engine[0]._auto_save()
     original=f'读取orders，计算orders的amount合计，不要{verb}orders的原始明细。'
-    main=_Main([('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
+    main=_Main([('preview_data',{'name':'orders','n':12}),
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
         [{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}])
-    reviewer=_Reviewer(original,[_claim('amount合计','orders','sum',180,metric='amount')],('tool_search','describe_dataset'))
+    limits=[{'source_ref':'orders','fields':None,'row_scope':None,'granularities':['aggregate']}]
+    reviewer=_Reviewer(original,[_claim('amount合计','orders','sum',180,metric='amount')],
+        ('tool_search','preview_data','describe_dataset'),output_limits=limits)
     app,manager=_app(main,reviewer)
     sid=engine[0].session_id
     with app.test_client() as http:
@@ -1254,7 +1270,16 @@ def test_normal_allowed_sum_preserves_original_disclosure_limit_through_review_a
         assert any(part.get('kind')=='request' and part.get('text')==original
                    for part in reviewer.audit_requests[0]['parts'].values())
         assert any(c['value']==180 and c.get('target',{}).get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
-        assert not any(row['tool_name']=='preview_data' for row in loop.context.analysis_state.tool_receipts)
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.agent.context import use_agent_context
+        preview,=[row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='preview_data']
+        with use_agent_context(loop.context):
+            result=load_receipt_result(session_id=sid,receipt_id=preview['id'])[2]
+        assert result['rows']==12 and [row['amount'] for row in result['data']]==[10]*6+[20]*6
+        assert reviewer.audit_requests[0]['current_disclosure']['output_limits']==limits
+        from tests.support.component_drafts import model_product_slots
+        assert main.public_views and not any(row['kind']=='claim' and row.get('target',{}).get('tool')=='preview_data'
+            for row in model_product_slots(main.public_views[-1]).values())
         # No selected native preview table can disclose individual records.
         accepted_tables={row['ref'] for row in answer['render_trace'] if row.get('kind')=='claim' and row.get('disposition')=='accepted'}
         assert not any(table['id'] in accepted_tables and table.get('target',{}).get('tool')=='preview_data'

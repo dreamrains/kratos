@@ -1,3 +1,4 @@
+from tests.support.source_units import external_source_write
 """Original diag04 failures and the same host-owned proposal at both interfaces."""
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
@@ -124,7 +125,7 @@ def test_bad_refs_and_typed_changes_fail_without_partial_state(engine, fault):
     loop._prepare_analysis_turn('只改变表达。')
     if fault == 'stale_version':
         import pandas as pd
-        loop.context.workspace.add('M01-sales', pd.DataFrame({'amount': [999]}))
+        external_source_write(loop,'M01-sales', pd.DataFrame({'amount': [999]}),restore=True)
     frame = _actual_frame(loop)
     proposal = {'intent_type': 'result_followup', 'changes': [{'local_ref': 'r', 'op': 'reuse', 'target_ref': target}]}
     if fault == 'old_ref':

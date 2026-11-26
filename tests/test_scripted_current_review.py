@@ -1,5 +1,5 @@
 """Closed fixed-author review inputs; no natural-model acceptance witness."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from copy import deepcopy
 import json
 

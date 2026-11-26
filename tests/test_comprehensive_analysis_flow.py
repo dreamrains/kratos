@@ -101,7 +101,7 @@ def clean_workspace(tmp_project):
     from data_agent.tools import discover_tools
     discover_tools()
     store = Workspace()
-    loop = AgentLoop(client=object(), session_id="test_session")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ab_test', 'analyze_time_series', 'ask_user_question', 'compare_periods', 'create_chart', 'describe_dataset', 'detect_data_quality', 'export_data', 'get_analysis_summary', 'list_data', 'load_data', 'record_analysis_spec', 'record_data_requirement', 'record_evidence_record', 'start_analysis', 'transform_data')), session_id="test_session")
     loop.context.workspace = store
     with use_agent_context(loop.context):
         yield store, loop

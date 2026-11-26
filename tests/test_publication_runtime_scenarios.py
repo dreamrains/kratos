@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 from tests.support.publication_inputs import verified_dispatch_original
 """App publication of sensitivity and model scenarios with their original inputs and limitations."""
@@ -47,7 +48,7 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
         traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
         assert traces
         for trace in traces:
-            text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
+            text=span_text(answer, trace);assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
             if isinstance(expected,list):
                 assert len(table_rows(text)[0])==len(expected)+1
                 for row in expected:assert has_record(text,row)
@@ -200,7 +201,7 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
         traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
         assert traces
         for trace in traces:
-            text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
+            text=span_text(answer, trace);assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
             if isinstance(expected,list):
                 assert len(table_rows(text)[0])==len(expected)+1
                 for row in expected:assert has_record(text,row)
@@ -285,7 +286,7 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,"claim")];visible_products=[]
     for path,value in expected.items():
         product=next(c for c in claims if c["basis_refs"][0]["result_path"]==[path]);visible_products.append(inspect_product(product,path,value,receipt))
-        for trace in visible_products[-1]["traces"]:assert all(limit in visible_text(trace["rendered_text"]) for limit in raw["limitations"])
+        for trace in visible_products[-1]["traces"]:assert all(limit in visible_text(span_text(answer, trace)) for limit in raw["limitations"])
     assert registry.get("regression_analysis").func is original_train and registry.get("what_if_simulation").func is original_scenario and ml._classification_training_origin is original_c15_owner
     assert response.status_code==200 and not any(e=="error" for e,d in events)
     assert model is not auxiliary and manager.get(sid).client is model and manager.get(sid).auxiliary_llm_client is auxiliary

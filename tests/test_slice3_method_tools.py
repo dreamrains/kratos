@@ -1,6 +1,7 @@
 """Real-data tool oracles and F2 curve, sensitivity, and forecast contracts."""
 
 from __future__ import annotations
+from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 
 from tests.support.publication_inputs import observed_dispatch_original,verified_dispatch_original,persist_original_data,load_original_input,read_original_frame
@@ -375,7 +376,7 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
             spans=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==claim['id'] and t.get('disposition')=='accepted']
             assert spans
             for span in spans:
-                shown=span['rendered_text'];assert answer['body'][span['start']:span['end']]==shown and root['id'] in span['requirement_ids']
+                shown=span_text(answer, span);assert answer['body'][span['start']:span['end']]==shown and root['id'] in span['requirement_ids']
                 if path==['points']:
                     for point in value:
                         row={labels.get(k,k):v for k,v in point.items()}
@@ -810,7 +811,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,t
             spans=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==claim['id'] and t.get('disposition')=='accepted']
             assert spans
             for span in spans:
-                shown=span['rendered_text'];assert answer['body'][span['start']:span['end']]==shown and root['id'] in span['requirement_ids']
+                shown=span_text(answer, span);assert answer['body'][span['start']:span['end']]==shown and root['id'] in span['requirement_ids']
                 if path==['points']:
                     for point in value:
                         row={labels.get(k,k):v for k,v in point.items()}

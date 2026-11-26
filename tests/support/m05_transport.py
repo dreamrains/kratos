@@ -3,7 +3,7 @@
 The replay reads only the actual public Provider request to resolve opaque IDs.
 Business goals/specs below are fixed independently of runtime state/products.
 """
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from data_agent.agent.publication.renderer import expand_presentation_slots
 import json
 from pathlib import Path

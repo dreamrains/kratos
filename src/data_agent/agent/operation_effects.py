@@ -368,6 +368,13 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
         'requirement_ids':offered.get('requirement_ids',[]),
         'required_delivery_ids':offered.get('required_delivery_ids',[]),
         'execution_deliveries':offered.get('execution_deliveries',[])})
+    if 'source_scale_declaration' in offered:
+        binding['source_scale_declaration']=deepcopy(offered['source_scale_declaration'])
+    frame=loop._active_request_frame
+    request=next(r for r in state.answer_requirements
+                 if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
+    binding['request_requirement_id']=request['id']
+    binding['requirement_ids']=list(dict.fromkeys([request['id']]+binding.get('requirement_ids',[])))
     return binding
 
 

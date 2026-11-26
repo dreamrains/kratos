@@ -1,3 +1,5 @@
+from tests.support.publication_inputs import persist_original_data
+from tests.support.rendered_text import span_text
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 """Finite C/B/AC25 joint conditions; frozen semantic decisions are not model acceptance."""
@@ -32,7 +34,7 @@ def _time_oracle(case,data):
 @pytest.mark.parametrize('case',['unparseable','unknown_frequency'])
 def test_original_c06_invalid_time_or_unknown_frequency_real_interfaces(engine,tmp_path,case,route):
     from data_agent.tools.registry import registry
-    loop,_=engine;loop.context.workspace.add('experiment',_time_input(case))
+    loop,_=engine;persist_original_data(loop,'experiment',_time_input(case))
     args=dict(name='experiment',date_col='day',target_col='amount',periods=3,method='auto')
     raw=registry.get('forecast').func(**args) if route=='direct' else registry.execute('forecast',args).summary
     data=json.loads(raw);(tmp_path/'c06-counter.json').write_text(json.dumps(dict(route=route,case=case,result=data),ensure_ascii=False,indent=2),encoding='utf-8');_time_oracle(case,data)
@@ -59,7 +61,7 @@ def test_original_c06_normal_same_unknown_observation_and_saved_answer(engine,tm
 def test_original_ac25_actual_period_denominators_and_exclusions(engine,tmp_path,route,case):
     from data_agent.tools.registry import registry
     loop,_=engine;values={'zero':[0.,1.],'missing':[None,1.],'nonfinite':[float('inf'),1.],'negative':[-2.,1.]}[case]
-    loop.context.workspace.add('orders',pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=values)))
+    persist_original_data(loop,'orders',pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=values)))
     args=dict(name='orders',date_col='day',metrics='amount',period_a='2026-09-01~2026-09-01',period_b='2026-09-02~2026-09-02')
     raw=registry.get('compare_periods').func(**args) if route=='direct' else registry.execute('compare_periods',args).summary
     result=json.loads(raw);(tmp_path/'ac25-actual.json').write_text(json.dumps(dict(route=route,case=case,result=result),ensure_ascii=False,indent=2),encoding='utf-8')
@@ -107,7 +109,7 @@ def test_original_b01_c04_same_sales_advice_bias_boundary_and_cold_original(engi
     with app.test_client() as http:
         refreshed=http.get('/api/sessions/'+sid).get_json();workbench=http.get('/api/sessions/'+sid+'/trust').get_json()
     (tmp_path/'b01-workbench.json').write_text(json.dumps(dict(answer=answer,refresh=refreshed,workbench=workbench,semantic_model='unassessed;frozen decisions',visual='unassessed'),ensure_ascii=False,indent=2),encoding='utf-8')
-    traces={t['ref']:t['rendered_text'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+    traces={t['ref']:span_text(answer, t) for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
     assert workbench['workbench']['verified_conclusions']
     for claim in workbench['workbench']['verified_conclusions']:
         assert claim['id'] in traces and claim['summary']==traces[claim['id']] and claim['summary'] in answer['body']
@@ -152,7 +154,7 @@ def test_original_c04_large_selected_sample_never_grants_population_authority(en
     from data_agent.tools.registry import registry
     from data_agent.llm.client import Response
     from tests.support.slice3_publication import _p1_original_call
-    loop,_=engine;loop.context.workspace.add('selected',pd.DataFrame(dict(amount=[10.]*600,channel=['only_channel_A']*600)))
+    loop,_=engine;persist_original_data(loop,'selected',pd.DataFrame(dict(amount=[10.]*600,channel=['only_channel_A']*600)))
     spec=dict(kind='measurement',scope=dict(datasets=['selected'],metrics=['amount'],quantity='sum'))
     request(loop,'描述当前600条单一渠道记录，不因样本大而断言已经排除选择偏差或代表市场总体。',spec,purposes=['interpretation'])
     _,actual,_=_p1_original_call(loop,route,'describe_dataset',dict(name='selected'))

@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 from tests.support.publication_inputs import verified_dispatch_original,observed_dispatch_original
 """Publication of contribution arithmetic and factor estimates with original scope."""
@@ -141,7 +142,7 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
         traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
         assert traces
         for trace in traces:
-            text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
+            text=span_text(answer, trace);assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
             if key=="decomposition":
                 shown=table_rows(text)[0]
                 assert len(shown)==len(expected_rows)+1 and set(shown[0])==set(next(iter(expected_rows.values())))
@@ -322,7 +323,7 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
         traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
         assert traces
         for trace in traces:
-            text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
+            text=span_text(answer, trace);assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
             if key=="estimates":
                 if case=="short":
                     assert claim["target"].get("completion_gap",{}).get("status")=="evidence_insufficient"
@@ -490,7 +491,7 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
     assert claim["target"]["business_product"]["parameters"]=={"factor_features":features,"factor_unit_col":"","factor_time_col":"","factor_output":"estimates"}
     traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"];assert traces
     for trace in traces:
-        text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
+        text=span_text(answer, trace);assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
         shown=table_rows(text)[0]
         assert len(shown)==4 and [r[shown[0].index("feature")] for r in shown[1:]]==features
         for i,row in enumerate(expected_estimates,1):

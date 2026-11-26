@@ -3,6 +3,7 @@
 The normal AgentLoop, native tools, audit, save and cold read are exercised.
 Fixed reviewers supply semantics; these tests do not claim Provider evidence.
 """
+from tests.support.rendered_text import span_text
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -156,7 +157,7 @@ def completed_original(loop, cfg):
     original = '请报告 orders 的 amount 合计，并保留原来源。'
     run(loop, original, [('start_analysis', {'datasets': ['orders']}),
                          ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})],
-        batch_actions=True)
+        batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}])
     reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     answer = read_answer(loop.session_id, reference)
     owner = loop.context.analysis_state.active_business_requirement_id
@@ -445,7 +446,7 @@ def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor
     assert model.source_material['body'].startswith(model.paragraph)
     assert model.submitted_text in rewritten['body']
     assert any(part['kind']=='text' and part['disposition']=='accepted'
-               and part['rendered_text']==model.submitted_text for part in rewritten['render_trace'])
+               and span_text(rewritten, part)==model.submitted_text for part in rewritten['render_trace'])
     assert 'unbound_text_quantity' not in json.dumps(loop.messages[message_count:],ensure_ascii=False)
     assert not any(r['tool_name'] in {'describe_dataset','transform_data','run_python','compare_periods'}
                    for r in loop.context.analysis_state.tool_receipts[len(receipts_before):])

@@ -642,6 +642,7 @@ def clean_data(
             "action": "deduplicate",
             "removed": removed_dedup,
         })
+    rows_after_deduplicate=len(df)
 
     # Count actual changes at the imputation stage; row deletion is not filling.
     missing_before = df[target_cols].isna().sum().to_dict()
@@ -652,6 +653,7 @@ def clean_data(
         report["actions"].append({"action": "missing_drop", "removed_rows": before-len(df)})
     for col in target_cols:
         count = int(missing_before[col]); reason = ""
+        numeric_fill=pd.api.types.is_numeric_dtype(df[col]) and not pd.api.types.is_bool_dtype(df[col])
         if count and missing_strategy.startswith("fill_"):
             value = None
             try:
@@ -678,8 +680,15 @@ def clean_data(
         after = int(df[col].isna().sum())
         filled = count-after if missing_strategy.startswith("fill_") else 0
         if count and missing_strategy == "keep": reason = "按明确选择保留缺失"
+        reason_state=None
+        if reason:
+            if missing_strategy=='keep':reason_state='retained_missing'
+            elif missing_strategy in {'fill_mean','fill_median'} and not numeric_fill:reason_state='unsupported_original_dtype'
+            elif missing_strategy in {'fill_mean','fill_median','fill_mode'} and count==rows_after_deduplicate:reason_state='no_observed_value'
+            elif missing_strategy=='fill_constant' and not fill_value:reason_state='missing_fill_value'
+            else:reason_state='open_reason'
         handling["columns"].append({"column": col, "missing_before": count,
-            "filled": filled, "missing_after_strategy": after, "reason": reason})
+            "filled": filled, "missing_after_strategy": after, "reason": reason,'reason_state':reason_state})
     handling["filled"] = sum(r["filled"] for r in handling["columns"])
     handling["rows_after_strategy"] = len(df)
     if missing_strategy != "drop":
@@ -721,6 +730,13 @@ def clean_data(
     report["status"] = "partial" if missing_strategy != "keep" and handling["remaining"] else "complete"
     report["final_rows"] = len(df)
     report["rows_removed"] = report["original_rows"] - len(df)
+    report['row_audit']={'original_rows':report['original_rows'],
+        'rows_after_deduplicate':rows_after_deduplicate,
+        'duplicate_rows_removed':report['original_rows']-rows_after_deduplicate,
+        'rows_after_missing_strategy':handling['rows_after_strategy'],
+        'missing_rows_removed':rows_after_deduplicate-handling['rows_after_strategy'],
+        'outlier_rows_removed':handling['rows_after_strategy']-len(df),
+        'final_rows':len(df),'rows_removed':report['rows_removed']}
 
     target_name = workspace.next_analysis_name(name, "cleaned")
     derive_result = workspace.derive(

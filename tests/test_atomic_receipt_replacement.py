@@ -72,6 +72,25 @@ def test_atomic_text_preserves_declared_utf8_bytes_and_line_endings(tmp_path):
     assert path.read_bytes() == content.encode('utf-8')
 
 
+@pytest.mark.parametrize('successor',['replace','delete','create'])
+def test_failed_atomic_owner_preserves_independent_successor_and_rolls_back_own_other_file(tmp_path,successor):
+    from contextvars import Context
+    from data_agent.utils.atomic_files import rollback_atomic_writes,write_bytes_atomic,unlink_with_rollback
+    shared,owned=tmp_path/'shared',tmp_path/'owned'
+    shared.write_bytes(b'original-shared');owned.write_bytes(b'original-owned')
+    with pytest.raises(RuntimeError,match='independent successor'):
+        with rollback_atomic_writes():
+            write_bytes_atomic(owned,b'owned-change')
+            if successor=='create':unlink_with_rollback(shared)
+            else:write_bytes_atomic(shared,b'this-owner')
+            if successor=='delete':Context().run(lambda:shared.unlink())
+            else:Context().run(lambda:write_bytes_atomic(shared,b'independent-original'))
+            raise OSError('original producer failure')
+    assert owned.read_bytes()==b'original-owned'
+    if successor=='delete':assert not shared.exists()
+    else:assert shared.read_bytes()==b'independent-original'
+
+
 def test_trust_metadata_reuses_old_windows_bytes_without_overwriting(tmp_path, monkeypatch):
     from data_agent.config import get_config
     from data_agent.tools.data_io import _persist_trust_record

@@ -1,5 +1,5 @@
 """Local contracts of the approved composition replacement; no natural sign-off."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import hashlib

@@ -10,7 +10,6 @@ import pandas as pd
 from tests.support.real_data_manifest import REFERENCE_DATA_DIR
 from tests.test_trusted_publication_semantics import engine
 
-from data_agent.agent.analysis_quality_rubric import score_analysis_quality
 
 
 MANIFEST_PATH = Path(__file__).with_name("scenario_manifest.json")

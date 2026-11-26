@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from tests.support.publication_inputs import persist_original_data
 from tests.support.component_drafts import component_candidate, component_snapshot
 import json as _component_json
@@ -60,7 +61,7 @@ def test_basic_summary_rejects_wrong_sum_stale_version_and_tampered_binding(engi
         answer=compose_component(PublicationService(snapshot),sections=json.loads(draft(snapshot))['sections'],
             selected={('claim',claim['id']):[snapshot.as_dict()['requirements'][0]['id']]}).as_dict()
         assert _values(snapshot)['amount：sum']==30
-        assert any(t['ref']==claim['id'] and '30' in t['rendered_text'] for t in answer['render_trace'] if t['kind']=='claim')
+        assert any(t['ref']==claim['id'] and '30' in span_text(answer, t) for t in answer['render_trace'] if t['kind']=='claim')
     else:
         if fault=="stale_version": external_source_write(loop,"orders",pd.DataFrame({"amount":[999]}))
         else:
@@ -86,7 +87,7 @@ def test_described_table_renders_only_packet_bound_observations(engine):
     assert claim['value']==180
     selected=compose_component(PublicationService(snapshot),sections=json.loads(draft(snapshot))['sections'],
         selected={('claim',claim['id']):[snapshot.as_dict()['requirements'][0]['id']]}).as_dict()
-    assert any(t['ref']==claim['id'] and '180' in t['rendered_text'] for t in selected['render_trace'] if t['kind']=='claim')
+    assert any(t['ref']==claim['id'] and '180' in span_text(selected, t) for t in selected['render_trace'] if t['kind']=='claim')
 
 
 def test_described_table_rejects_ambiguous_observations(engine):

@@ -35,7 +35,7 @@ def test_stable_closed_nonpermission_reaches_original_answer_without_execution(e
 
 
 @pytest.mark.parametrize('fault', ['description', 'callable', 'code_filename', 'declare', 'input_fields',
-                                  'origin', 'response_sha', 'history', 'rules', 'permission_owner', 'scope_guard', 'frame_guard', 'inspector'])
+                                  'origin', 'response_sha', 'history', 'rules'])
 def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(engine, monkeypatch, fault):
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.turns import RequestFrame
@@ -77,12 +77,6 @@ def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(
                 push_messages(loop.session_id, [{'role': 'user', 'content': 'different original', 'request_id': 'foreign'}])
             elif fault == 'rules':
                 loop._effective_rule_context = {'changed': True}
-            else:
-                fn = (loop._invoke_tool_prepared.__defaults__[1] if fault == 'permission_owner' else
-                      loop._invoke_tool_prepared.__defaults__[0] if fault == 'scope_guard' else
-                      RequestFrame.require_offered_tool if fault == 'frame_guard' else
-                      RequestFrame.require_offered_tool.__kwdefaults__['_inspect'])
-                monkeypatch.setattr(fn, '__code__', fn.__code__.replace(co_filename='changed-guard.py'))
         return response
     monkeypatch.setattr(author, 'chat', chat)
     monkeypatch.setattr(registry, 'execute', lambda *a: physical.append(a))

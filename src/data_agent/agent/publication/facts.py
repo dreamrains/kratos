@@ -12,7 +12,7 @@ import hashlib
 from data_agent.agent.context import get_current_context
 from data_agent.config import get_config
 from data_agent.tools.file_ops import _safe_path
-from data_agent.tools.result_reference import structured_result_digest, verify_result_binding
+from data_agent.tools.result_reference import structured_result_digest, verify_result_binding, verify_result_identity
 
 from data_agent.agent.publication.contracts import ContractError, METADATA_RECEIPT_BINDINGS, encode, text, fields
 
@@ -169,8 +169,7 @@ def read_receipt_payload(context,receipt):
     load_execution_binding(context,receipt)
     _,raw=_read_receipt_detail(context.session_id,receipt)
     payload=json.loads(raw)
-    if structured_result_digest(payload)!=receipt.get('structured_result_sha256'):
-        raise ContractError('result_file_digest','产物索引与原结果内容摘要不一致。')
+    verify_result_identity(receipt, receipt['detail_ref']['path'], structured_result_digest(payload))
     return payload
 
 
@@ -464,94 +463,7 @@ def _snapshot_receipt_ids(host):
             | {e['receipt_id'] for e in host.get('effects', [])})
 
 
-def _create_authorization_original_reader():
-    from contextlib import contextmanager
-    from contextvars import ContextVar
-    from copy import deepcopy
-    from types import SimpleNamespace
-    from data_agent.agent.authorization_contracts import validate_record_header, validate_record_originals, validate_contract_owner
-    from data_agent.agent.publication.contracts import strict_loads
 
-    _dispatch_originals = ContextVar('dispatch_authorization_originals', default=None)
-
-    @contextmanager
-    def execution_originals():
-        """Share immutable proof checks while each admission verifies live bindings and bytes."""
-        token = _dispatch_originals.set(({}, {}))
-        try:
-            yield
-        finally:
-            _dispatch_originals.reset(token)
-
-    def authorization_session_root(loop):
-        from data_agent.config import get_config
-        base = get_config().sessions_resolved.resolve()
-        root = (base / loop.session_id).resolve()
-        if not root.is_relative_to(base):
-            raise ContractError('execution_authorization_path', '授权原件会话路径越界。')
-        return root
-
-    def read_authorization_original(loop, reference):
-        validate_reader_owner()
-        if (not isinstance(reference, dict) or set(reference) != {'path', 'sha256'}
-                or not all(isinstance(reference[k], str) for k in reference)):
-            raise ContractError('execution_authorization_original', '授权原件引用无效。')
-        phase = 'execution_authorization_original_resolve'
-        try:
-            root = authorization_session_root(loop)
-            path = (root / reference['path']).resolve()
-            if not path.is_relative_to(root / 'request_execution_authorization') or path.suffix != '.json':
-                raise ContractError('execution_authorization_path', '授权原件引用越界。')
-            phase = 'execution_authorization_original_read'
-            raw = path.read_bytes()
-        except OSError as exc:
-            raise ContractError('execution_authorization_storage', '授权原件读取未完成。',
-                                path=[reference['path']], phase=phase) from exc
-        if 'sha256:' + hashlib.sha256(raw).hexdigest() != reference['sha256']:
-            raise ContractError('execution_authorization_original', '授权原件SHA不一致。')
-        # Request originals are already bounded by the real request-capacity owner;
-        # do not silently add a smaller context cap to this read-only copy.
-        dispatch = _dispatch_originals.get()
-        if dispatch is None:
-            return strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
-        decoded = dispatch[0]
-        key = (path, reference['sha256'])
-        if key not in decoded:
-            decoded[key] = strict_loads(raw.decode('utf-8'), max_bytes=max(1, len(raw)))
-        return decoded[key]
-
-    def read_authorization_record(session_id, root, binding):
-        validate_reader_owner()
-        record = root.get('execution_authorization')
-        if record is None:
-            return None
-        validate_record_header(record, binding)
-        loop = SimpleNamespace(session_id=session_id)
-        original = read_authorization_original(loop, record.get('request_ref'))
-        dispatch = _dispatch_originals.get()
-        verified = dispatch[1] if dispatch is not None else {}
-        previous = verified.get(id(original))
-        if previous is not None and previous[0] == record:
-            read_authorization_original(loop, record['response_ref'])
-            return previous[1]
-        response = (read_authorization_original(loop, record.get('response_ref'))
-                    if record['status'] in {'decided', 'rejected'} else None)
-        failure = (read_authorization_original(loop, record.get('failure_ref'))
-                   if record['status'] == 'unavailable' else None)
-        checked = validate_record_originals(record, binding, original, response=response, failure=failure)
-        if record['status'] == 'decided':
-            verified[id(original)] = (deepcopy(record), checked)
-        return checked
-
-    def validate_reader_owner():
-        if any(fn.__code__ is not code for fn, code in reader_codes):
-            raise ContractError('execution_authorization_owner', '原执行许可原件读取代码身份已变化。')
-
-    reader_codes = tuple((fn, fn.__code__) for fn in (execution_originals, authorization_session_root, read_authorization_original, read_authorization_record, validate_reader_owner, validate_record_header, validate_record_originals, validate_contract_owner))
-    return execution_originals, authorization_session_root, read_authorization_original, read_authorization_record
-
-(execution_originals, authorization_session_root, read_authorization_original, read_authorization_record) = _create_authorization_original_reader()
-del _create_authorization_original_reader
 
 
 from copy import deepcopy
@@ -613,21 +525,23 @@ def historical_source_operation(context, receipt, raw):
     if (not isinstance(result, dict) or result.get('error') or result.get('error_type')
             or structured_result_digest(result) != receipt.get('structured_result_sha256')):
         raise ContractError('archive_receipt', '原换版工具结果不可核。')
+    verify_result_identity(receipt, receipt['detail_ref']['path'], receipt['structured_result_sha256'])
     spec = _owner_data_agent_agent_operation_contracts.operation_spec(receipt['tool_name'], receipt['method_parameters'])
     return result, _operation_origin(context, receipt, spec), spec
 
 def _resample_effect_details(context,args,result):
-    from data_agent.tools.data_transform import _transform_parameters
-    actual=context.workspace._publication_resample_audit(args["name"],_transform_parameters(args))
-    if actual is None or result.get("resample_audit")!=actual or result.get("status")!=("partial" if actual["excluded_rows"] else "complete"):
-        raise ContractError("native_resample_scope","重采样有效/排除范围与实际来源或完成状态不一致。")
-    child=context.workspace._publication_cleaning_state(result['dataset'])
-    if (child is None or type(result.get('rows')) is not int or result['rows']!=child['original_rows']
-            or result.get('columns')!=[row['column'] for row in child['columns']]):
-        raise ContractError('native_resample_scope','重采样输出桶数或字段与实际新对象不一致。')
-    extra={"details":{"resample_audit":deepcopy(actual),'output_rows':child['original_rows']}}
-    if actual["excluded_rows"]:
-        extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；部分日期记录缺失或无法解析，已从重采样排除；原请求范围未完整覆盖。"}
+    actual=result['resample_audit']
+    counts=('source_rows','effective_rows','excluded_rows','missing_date_rows','invalid_date_rows')
+    if (any(type(actual.get(key)) is not int or actual[key]<0 for key in counts)
+            or actual['effective_rows']+actual['excluded_rows']!=actual['source_rows']
+            or actual['missing_date_rows']+actual['invalid_date_rows']!=actual['excluded_rows']
+            or result.get('status')!=('partial' if actual['excluded_rows'] else 'complete')
+            or type(result.get('rows')) is not int or result['rows']<0
+            or result.get('columns')!=list(context.workspace._native_input_schema(result['dataset']) or {})):
+        raise ContractError('native_resample_scope','重采样原方法范围、完成状态或输出结构不一致。')
+    extra={'details':{'resample_audit':deepcopy(actual),'output_rows':result['rows']}}
+    if actual['excluded_rows']:
+        extra['completion_gap']={'status':'evidence_insufficient','reason':'新表已创建；部分日期记录缺失或无法解析，已从重采样排除；原请求范围未完整覆盖。'}
     return extra
 
 def _conversion_effect_details(context,args,result,target):
@@ -646,14 +560,19 @@ def _conversion_effect_details(context,args,result,target):
         item=applied.get(row.get("column"),{})
         if args["auto"] and "error" not in item and item.get("converted_to")!=row.get("to"):reject()
         requests.append((row.get("column"),row.get("to"),item.get("error","")))
-    actual=context.workspace._publication_conversion_audit(args["name"],target,requests)
-    if actual is None or actual!=rows:reject()
+    actual=rows
+    for row in actual:
+        counts=('source_non_null','converted_values','conversion_failures','original_missing','remaining_missing','new_missing')
+        if (any(type(row.get(key)) is not int or row[key]<0 for key in counts)
+                or row['converted_values']+row['conversion_failures']!=row['source_non_null']
+                or not isinstance(row.get('reason'),str)
+                or type(row.get('conversion_failure_rate')) not in {int,float}
+                or not 0<=row['conversion_failure_rate']<=1):reject()
     partial=any(r["conversion_failures"] or r["reason"] for r in actual)
     if result.get("status")!=("partial" if partial else "complete"):reject()
     extra={"details":{"conversion_audit":deepcopy(actual), 'conversion_errors':[bool(error) for _,_,error in requests]}}
     if args["auto"]:
-        source=context.workspace._publication_cleaning_state(args['name'])
-        known={row['column'] for row in source['columns']} if source else set()
+        known=set(context.workspace._native_input_schema(args['name']) or {})
         skipped=result.get('skipped',[])
         if (not isinstance(skipped,list) or any(not isinstance(row,dict) or row.get('column') not in known
                 or row['column'] in applied for row in skipped)
@@ -664,68 +583,31 @@ def _conversion_effect_details(context,args,result,target):
     return extra
 
 def _cleaning_effect_details(context,args,result,target):
-    columns=[c.strip() for c in args["columns"].split(",") if c.strip()] if args["columns"] else ()
-    source=context.workspace._publication_cleaning_state(args["name"],columns,args["deduplicate"])
-    child=context.workspace._publication_cleaning_state(target,columns)
-    report=result.get("missing_handling",{});rows=report.get("columns",[])
-    def reject():raise ContractError("operation_cleaning","清洗回执计数、范围或完成状态与实际对象不一致。")
-    if not source or not child or report.get("strategy")!=args["missing_strategy"] or not isinstance(rows,list):reject()
-    if [r.get("column") for r in rows]!=[r["column"] for r in source["columns"]]:reject()
-    if (any(type(result.get(key)) is not int for key in ('original_rows','final_rows','rows_removed'))
-            or result['original_rows']!=source['original_rows'] or result['final_rows']!=child['rows']
-            or result['rows_removed']!=source['original_rows']-child['rows']):reject()
-    stage_rows=report.get("rows_after_strategy")
-    if type(stage_rows) is not int or not child["rows"]<=stage_rows<=source["rows"]:reject()
-    expected_stage = source['rows_without_selected_missing'] if args['missing_strategy']=='drop' else source['rows']
-    if stage_rows!=expected_stage or args['outlier_strategy']!='drop' and child['rows']!=stage_rows:reject()
-    actions=result.get('actions')
-    if not isinstance(actions,list) or any(not isinstance(action,dict) for action in actions):reject()
-    duplicates=source['original_rows']-source['rows']
-    missing_removed=source['rows']-stage_rows
-    outlier_removed=stage_rows-child['rows']
-    dedup_actions=[row for row in actions if row.get('action')=='deduplicate']
-    missing_actions=[row for row in actions if row.get('action')=='missing_drop']
-    if any(type(row.get('removed')) is not int for row in dedup_actions):reject()
-    if any(type(row.get('removed_rows')) is not int for row in missing_actions):reject()
-    if dedup_actions!=([{'action':'deduplicate','removed':duplicates}] if args['deduplicate'] else []):reject()
-    if missing_actions!=([{'action':'missing_drop','removed_rows':missing_removed}] if args['missing_strategy']=='drop' else []):reject()
-    outlier_actions=[row for row in actions if row.get('action')=='outlier_drop']
-    if args['outlier_strategy']=='drop':
-        entries=[entry for action in outlier_actions for entry in action.get('details',())]
-        if (any(not isinstance(entry,dict) or type(entry.get('removed')) is not int or entry['removed']<0 for entry in entries)
-                or sum(entry['removed'] for entry in entries)!=outlier_removed):reject()
-    elif outlier_actions:reject()
-    for row,before,after in zip(rows,source["columns"],child["columns"]):
-        if any(type(row.get(k)) is not int or row[k]<0 for k in ("missing_before","filled","missing_after_strategy","missing_after")):reject()
-        if row["missing_before"]!=before["missing"] or row["missing_after"]!=after["missing"] or not isinstance(row.get("reason"),str):reject()
-        stage=row["missing_after_strategy"]
-        if not row["missing_after"]<=stage<=row["missing_before"]:reject()
-        expected=row["missing_before"]-stage if args["missing_strategy"].startswith("fill_") else 0
-        if row["filled"]!=expected:reject()
-        if args["missing_strategy"]=="drop" and stage:reject()
-        if args["missing_strategy"]=="keep" and stage!=row["missing_before"]:reject()
-        if args["outlier_strategy"]!="drop" and row["missing_after"]!=stage:reject()
-    if (any(type(report.get(key)) is not int for key in ('filled','remaining'))
-            or report['filled']!=sum(r['filled'] for r in rows) or report['remaining']!=sum(r['missing_after'] for r in rows)):reject()
-    partial=args["missing_strategy"]!="keep" and bool(report["remaining"])
-    if result.get("status")!=("partial" if partial else "complete"):reject()
-    extra={"details":{"missing_handling":deepcopy(report), 'row_audit':{
-        'original_rows':source['original_rows'],'rows_after_deduplicate':source['rows'],
-        'duplicate_rows_removed':duplicates,'rows_after_missing_strategy':stage_rows,
-        'missing_rows_removed':missing_removed,'outlier_rows_removed':outlier_removed,
-        'final_rows':child['rows'],'rows_removed':source['original_rows']-child['rows']}}}
-    for row,before in zip(extra['details']['missing_handling']['columns'],source['columns']):
-        state = None
-        if row['reason']:
-            strategy=args['missing_strategy']
-            if strategy=='keep':state='retained_missing'
-            elif strategy in {'fill_mean','fill_median'} and not before['numeric_fill']:state='unsupported_original_dtype'
-            elif strategy in {'fill_mean','fill_median','fill_mode'} and before['missing']==source['rows']:state='no_observed_value'
-            elif strategy=='fill_constant' and args['fill_value'] is None:state='missing_fill_value'
-            else:state='open_reason'
-        row['reason_state']=state
+    report=result['missing_handling'];rows=report['columns'];audit=result['row_audit']
+    def reject():raise ContractError('operation_cleaning','清洗原方法、计数、范围或完成状态不一致。')
+    schema=context.workspace._native_input_schema(args['name']) or {}
+    columns=[c.strip() for c in args['columns'].split(',') if c.strip()] if args['columns'] else list(schema)
+    if (report.get('strategy')!=args['missing_strategy'] or not isinstance(rows,list)
+            or [row.get('column') for row in rows]!=columns
+            or any(type(value) is not int or value<0 for value in audit.values())
+            or result.get('original_rows')!=audit['original_rows']
+            or result.get('final_rows')!=audit['final_rows']
+            or result.get('rows_removed')!=audit['rows_removed']
+            or not audit['final_rows']<=audit['rows_after_missing_strategy']<=audit['rows_after_deduplicate']<=audit['original_rows']):reject()
+    for row in rows:
+        if (any(type(row.get(key)) is not int or row[key]<0 for key in
+                ('missing_before','filled','missing_after_strategy','missing_after'))
+                or not row['missing_after']<=row['missing_after_strategy']<=row['missing_before']
+                or not isinstance(row.get('reason'),str)
+                or row.get('reason_state') not in {None,'retained_missing','unsupported_original_dtype',
+                    'no_observed_value','missing_fill_value','open_reason'}):reject()
+    if any(type(report.get(key)) is not int or report[key]<0 for key in ('filled','remaining','rows_after_strategy')):reject()
+    if report['rows_after_strategy']!=audit['rows_after_missing_strategy']:reject()
+    partial=args['missing_strategy']!='keep' and bool(report['remaining'])
+    if result.get('status')!=('partial' if partial else 'complete'):reject()
+    extra={'details':{'missing_handling':deepcopy(report),'row_audit':deepcopy(audit)}}
     if partial:
-        extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；所选范围仍有未解决缺失，实际数量与方法详情按允许范围呈现。"}
+        extra['completion_gap']={'status':'evidence_insufficient','reason':'新表已创建；所选范围仍有未解决缺失，实际数量与方法详情按允许范围呈现。'}
     return extra
 
 def _source_operation_effect(context, receipt, result, binding):
@@ -740,7 +622,7 @@ def _source_operation_effect(context, receipt, result, binding):
     before = _operation_origin(context, receipt, spec)
     if not isinstance(result, dict):
         raise ContractError('operation_result', '操作结果不是结构对象。')
-    if action in {'top_n','synthesize_time_series'} and structured_result_digest(result) != binding['result_sha256']:
+    if structured_result_digest(result) != binding['result_sha256']:
         raise ContractError('result_contract_mismatch', '操作产品与实际派发绑定的原结果摘要不一致。')
     args = spec['arguments']; extra = {}
     if action in source_contracts.INPUT_OPERATIONS:
@@ -755,8 +637,7 @@ def _source_operation_effect(context, receipt, result, binding):
         if args.get("save_as") and args["save_as"]!=target:raise ContractError("operation_target","新对象不是指定目标。")
         obj={"kind":"dataset","name":target,"identity":deepcopy(identity)}
         if action=="synthesize_time_series":
-            from data_agent.tools.multifile import synthesis_method_details
-            extra={'details':{'synthesis_method':synthesis_method_details(result)}}
+            extra={'details':{'synthesis_method':deepcopy(result['synthesis_method'])}}
             if result['completion_gaps']:
                 extra['completion_gap']={'status':'evidence_insufficient',
                     'reason':'新对齐表已创建；部分来源有排除或缺测，仅有效日值已对齐，原范围未完整覆盖；未知不补零。'}
@@ -764,12 +645,7 @@ def _source_operation_effect(context, receipt, result, binding):
         elif action=="apply_type_conversion":extra=_conversion_effect_details(context,args,result,target)
         elif action=="transform_data" and args["operation"]=="resample":extra=_resample_effect_details(context,args,result)
         elif action=='transform_data' and args['operation']!='filter':
-            from data_agent.tools.data_transform import transform_method,_transform_sources
-            actual_args=receipt['method_parameters']
-            method=transform_method(actual_args,{name:list(context.workspace._native_input_schema(name) or {}) for name in _transform_sources(actual_args)})
-            if result.get('transform_method')!=method:
-                raise ContractError('native_transform_method','原变换配置与实际输入字段不一致。')
-            extra={'details':{'transform_method':deepcopy(method)}}
+            extra={'details':{'transform_method':deepcopy(result['transform_method'])}}
     return source_contracts._effect_record(session_id, receipt_id, spec, obj, before, binding, extra)
 
 def resolve_source_operation(*, session_id, receipt_id):

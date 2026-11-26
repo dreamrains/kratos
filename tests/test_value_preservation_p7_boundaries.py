@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
@@ -108,7 +109,7 @@ def _p7_source_answer(snapshot,text,reject):
     if bpoint:
         assert bpoint["value"]==.08 and bpoint["unit"]=="proportion"
         trace=next(t for t in answer["render_trace"] if t["ref"]==bpoint["id"] and t["disposition"]=="accepted")
-        assert "8%" in visible_text(trace["rendered_text"]) and "channel_B" in visible_text(trace["rendered_text"])
+        assert "8%" in visible_text(span_text(answer, trace)) and "channel_B" in visible_text(span_text(answer, trace))
     assert not any(c["scope"]["dataset"]=="channel_A" and c["basis_refs"][0]["result_path"]==["points",29,"y"] for c in host["claims"])
     return answer
 
@@ -191,19 +192,22 @@ def test_p7r1_supplementary_source_binding(engine,text,should_reject):
 def test_p7r1_same_name_different_ranges_treated_ambiguous(engine):
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
-    loop.context.workspace.add("retention_v2",pd.DataFrame({"day":range(1,31),"retention":[.08]*30}))
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.source_units import changed_original_data
+    persist_original_data(loop,"retention_v2",pd.DataFrame({"day":range(1,31),"retention":[.08]*30}))
     request(loop,"当前 retention_v2 的留存边界",{'kind': 'series', 'scope': {'datasets': ['retention_v2'], 'metrics': ['retention']}})
     old_rid,_=execute(loop,"curve_fitting",{"name":"retention_v2","x_col":"day","y_col":"retention"})
-    loop.context.workspace.add("retention_v2",pd.DataFrame({"day":range(1,8),"retention":[.08]*7}))
-    execute(loop,"curve_fitting",{"name":"retention_v2","x_col":"day","y_col":"retention"})
-    with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=old_rid)[0]
-    snapshot=component_snapshot(loop)
-    assert not any(c["basis_refs"][0]["receipt_id"]==old_rid for c in snapshot.as_dict()["claims"])
-    assert not any(c["basis_refs"][0]["result_path"]==["points",29,"y"] for c in snapshot.as_dict()["claims"])
-    row=snapshot.as_dict()["requirements"][0]
-    answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,
-        "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"claim","ref":"old-same-name-D30"}]}]})).get('sections', [])).as_dict()
-    assert any(i["code"]=="unknown_claim_ref" for i in answer["issues"])
+    with changed_original_data(loop,"retention_v2",pd.DataFrame({"day":range(1,8),"retention":[.08]*7})) as loop:
+        request(loop,"当前 retention_v2 的留存边界",{'kind': 'series', 'scope': {'datasets': ['retention_v2'], 'metrics': ['retention']}})
+        execute(loop,"curve_fitting",{"name":"retention_v2","x_col":"day","y_col":"retention"})
+        with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=old_rid)[0]
+        snapshot=component_snapshot(loop)
+        assert not any(c["basis_refs"][0]["receipt_id"]==old_rid for c in snapshot.as_dict()["claims"])
+        assert not any(c["basis_refs"][0]["result_path"]==["points",29,"y"] for c in snapshot.as_dict()["claims"])
+        row=snapshot.as_dict()["requirements"][0]
+        answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(encode({"schema":CURRENT_ANSWER_SCHEMA,
+            "sections":[{"requirement_ids":[row["id"]],"parts":[{"kind":"claim","ref":"old-same-name-D30"}]}]})).get('sections', [])).as_dict()
+        assert any(i["code"]=="unknown_claim_ref" for i in answer["issues"])
 
 
 @pytest.mark.parametrize('delta',[float('nan'),float('inf')],ids=['nan','infinite'])

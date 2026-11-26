@@ -402,7 +402,7 @@ def test_authorized_original_normal_count_still_runs_native_method_and_once_revi
 @pytest.mark.parametrize('tamper', [False, True])
 def test_loop_and_registry_share_decoding_but_recheck_actual_authorization_bytes(engine, tmp_path, monkeypatch, caplog, tamper):
     from inspect import getclosurevars
-    from data_agent.agent.publication.facts import read_authorization_original
+    from data_agent.agent.execution_authorization import read_authorization_original
     _dispatch_originals = getclosurevars(read_authorization_original).nonlocals['_dispatch_originals']
     from data_agent.tools.registry import registry
     from io import BytesIO

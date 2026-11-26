@@ -98,32 +98,6 @@ def _derived_companion(row, obligations, expected):
         for name, identity in identities.items())
 
 
-def _measure_refs(scope, rows, expected):
-    """Direct refs for one host-bound measurement, only when it is unambiguous."""
-    datasets = set(scope.get('datasets') or ())
-    metrics = set(scope.get('metrics') or ())
-    window_keys = ('period_a', 'period_b', 'start_date', 'end_date', 'filters')
-    candidates = []
-    for row in rows:
-        if (row.get('completion_gap') or row['kind'] not in {'table', 'measurement'}
-                or row.get('quantity') != scope.get('quantity')
-                or set(row.get('metrics') or ()) != metrics
-                or set(row.get('data_identities') or ()) != datasets
-                or any(row['data_identities'].get(name) != expected.get(name) for name in datasets)):
-            continue
-        parameters = row.get('parameters') or {}
-        if any(parameters.get(key) != value for key, value in scope.get('parameters', {}).items()):
-            continue
-        if any(parameters.get(key) not in (None, '', [], {}) and key not in scope.get('parameters', {})
-               for key in window_keys):
-            continue
-        candidates.append(row)
-    if len(candidates) != 1:
-        return []
-    row, = candidates
-    return list(dict.fromkeys(row['claim_ids'] + row['artifact_ids']))
-
-
 def _companion_comparison(row, obligations, owners, expected):
     """Permit an exact whole-window table alongside its confirmed measurement."""
     from data_agent.agent.publication.deliveries import matches
@@ -804,6 +778,14 @@ def _forecast_product_rows_within(context,product,target,row,identities,scope,ch
     args=target['parameters'];key=encode(['forecast',context.session_id,args,identity,scope,originals,dependencies,output_column])
     known=checks.setdefault(key,{})
     if encode(path) not in known:
+        from .facts import read_receipt_payload
+        receipt_id=product['basis_refs'][0]['receipt_id']
+        original_key=encode(['forecast_original',key,receipt_id])
+        if original_key not in checks:
+            receipts=[receipt for receipt in context.analysis_state.tool_receipts if receipt['id']==receipt_id]
+            if len(receipts)!=1 or receipts[0]['tool_name']!='forecast':return None
+            checks[original_key]=read_receipt_payload(context,receipts[0])
+        original=checks[original_key]
         paths=[['forecast'],['backtest'],['interval'],['observation'],['date_range'],['parameters']]
         paths += [['observation',key] for key in method['observation']]
         paths += [['backtest_split',key] for key in ('training_points','training_range','validation_points','validation_range')]
@@ -812,7 +794,8 @@ def _forecast_product_rows_within(context,product,target,row,identities,scope,ch
             paths += [['forecast',index,key] for index in range(len(product['value']))
                 for key in ('date','yhat','yhat_lower','yhat_upper')]
         if path not in paths:paths.append(path)
-        values=context.workspace._publication_forecast_records_within(args,identity,scope,paths,originals=originals,output_column=output_column)
+        values=context.workspace._publication_forecast_records_within(args,identity,scope,paths,original,
+            originals=originals,output_column=output_column)
         known.update((encode(path),value) for path,value in zip(paths,values))
     return known.get(encode(path))
 

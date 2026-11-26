@@ -1,3 +1,5 @@
+from tests.support.source_units import external_source_write
+from tests.support.publication_inputs import persist_original_data
 from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -19,7 +21,7 @@ def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_miss
     import pandas as pd
     loop,_=engine
     column=pd.Series(values,dtype="float64") if total is None else pd.Series(values)
-    loop.context.workspace.add("orders",pd.DataFrame({"amount":column}))
+    persist_original_data(loop,"orders",pd.DataFrame({"amount":column}))
     request(loop,"金额原值合计",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}})
     _,original=execute(loop,"describe_dataset",{"name":"orders"})
     measured=original["field_statistics"][0]["stats"]["sum"]
@@ -58,7 +60,7 @@ def test_uncomputed_selected_cost_and_insufficient_incremental_effect_have_disti
 def test_original_description_statistics_do_not_round_or_float_cast_observed_endpoints(engine,values,statistic,expected):
     import pandas as pd
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"amount":values}))
+    persist_original_data(loop,"orders",pd.DataFrame({"amount":values}))
     request(loop,"该指标的原统计值",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': statistic}})
     _,result=execute(loop,"describe_dataset",{"name":"orders"})
     value=result["field_statistics"][0]["stats"][statistic]
@@ -124,7 +126,7 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine,monke
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"group":["a"]*6+["b"]*6,"amount":[10]*12,"coupon":[2]*12,"channel":[1]*10+[0]*2}))
+    persist_original_data(loop,"orders",pd.DataFrame({"group":["a"]*6+["b"]*6,"amount":[10]*12,"coupon":[2]*12,"channel":[1]*10+[0]*2}))
     # The same original metric mapping now travels through the real public
     # question producer, preserving the canonical request and continuation.
     content="计算账面净收益"
@@ -140,7 +142,7 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine,monke
     service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,suspended.confirmation_id)
     assert record.source=='host_measurement_mapping.v1' and record.resolution_params['measurement_mapping']['exact_span']=='账面净收益'
     response="skipped" if choice=="skipped" else "unconfirmed" if choice=="unconfirmed" else record.options[0 if choice=="coupon" else 1].value
-    if choice=="changed_data": loop.context.workspace.add("orders",pd.DataFrame({"group":["c"],"amount":[100],"coupon":[2],"channel":[1]}))
+    if choice=="changed_data": external_source_write(loop,"orders",pd.DataFrame({"group":["c"],"amount":[100],"coupon":[2],"channel":[1]}))
     args={"name":"orders","operation":"group_aggregate","group_by":["group"],"aggregations":[{"column":col,"functions":["sum"]} for col in ["amount","coupon","channel"]]}
     calculation_author=AppClient(loop,"transform_data",args)
     calculation_author.native.expected_result_available=expected is not None
@@ -184,7 +186,7 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     from data_agent.session.history import load_canonical_history
     from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures
     loop,cfg=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry())
     previous=None
     for i,content in enumerate(["首次账面净收益","重新计算账面净收益"]):
@@ -278,7 +280,7 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
     content="计算账面净收益"
     mapping={"exact_span":"账面净收益","dataset":"orders","column":"amount","cost_scopes":[["coupon"],["coupon","channel"]]}
     if prior_message:
@@ -430,7 +432,7 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
             projection=project_requirements(SimpleNamespace(answer_requirements=original),load_canonical_history(child_id),{})
             assert projection[0]["gap"]["status"]=="not_computed"
         import pandas as pd
-        child.context.workspace.add("orders",pd.DataFrame({"amount":[99]}))
+        persist_original_data(child,"orders",pd.DataFrame({"amount":[99]}))
         request(child,"计算分支记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
         execute(child,"describe_dataset",{"name":"orders"})
         current=component_snapshot(child)

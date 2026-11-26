@@ -1,4 +1,6 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.source_units import external_source_write
+from tests.support.publication_inputs import persist_original_data
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import json as _component_json
@@ -464,12 +466,12 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
 def test_multi_input_python_field_uses_all_actual_dependencies_and_cannot_claim_unread_source(engine,fault):
     import pandas as pd
     loop,cfg=engine
-    loop.context.workspace.add("costs",pd.DataFrame({"cost":[10,20]}))
-    loop.context.workspace.add("unread",pd.DataFrame({"amount":[999]}))
+    persist_original_data(loop,"costs",pd.DataFrame({"cost":[10,20]}))
+    persist_original_data(loop,"unread",pd.DataFrame({"amount":[999]}))
     request(loop,"计算当前净额",{'kind': 'measurement', 'scope': {'datasets': ['unread'] if fault == 'unread_source' else ['orders','costs'], 'quantity': 'value','parameters':{'python_output':'net'}}})
     execute(loop,"describe_dataset",{"name":"orders"})
     rid,result=execute(loop,"run_python",{"code":"sales=get_dataset('orders')\ncosts=get_dataset('costs')\nresult={'net':float(sales['amount'].sum()-costs['cost'].sum())}\nresult",'inputs':['orders','costs'],'outputs':[{'key':'net','kind':'measurement'}]})
-    if fault=="changed_dependency": loop.context.workspace.add("costs",pd.DataFrame({"cost":[99]}))
+    if fault=="changed_dependency": external_source_write(loop,"costs",pd.DataFrame({"cost":[99]}))
     if fault=="tampered_receipt":
         receipt=loop.context.analysis_state.tool_receipts[-1]
         from data_agent.tools.file_ops import _safe_path
@@ -492,11 +494,11 @@ def test_one_multisource_requirement_needs_every_current_source_and_retains_part
     import pandas as pd
     loop,cfg=engine
     datasets=["orders","second","third"]
-    for name,value in [("second",2),("third",3)]: loop.context.workspace.add(name,pd.DataFrame({"amount":[value]}))
+    for name,value in [("second",2),("third",3)]: persist_original_data(loop,name,pd.DataFrame({"amount":[value]}))
     request(loop,"分别计算三个来源的金额",[{"kind":"measurement","scope":{"datasets":[n],"metrics":["amount"],"quantity":"sum"}} for n in datasets])
     for name in datasets:
         if name!="third" or fault!="missing_source": execute(loop,"describe_dataset",{"name":name})
-    if fault=="changed_source": loop.context.workspace.add("third",pd.DataFrame({"amount":[99]}))
+    if fault=="changed_source": external_source_write(loop,"third",pd.DataFrame({"amount":[99]}))
     snap=component_snapshot(loop);req=snap.as_dict()["requirements"][0]
     raw=draft(snap)
     if fault=="foreign_claim":
@@ -640,7 +642,7 @@ def test_semantic_mapping_schedules_current_formula_before_any_model_computation
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     from data_agent.agent.publication.contracts import encode
     loop,cfg=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"amount":[110],"coupon":[14],"channel":[10]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"amount":[110],"coupon":[14],"channel":[10]}))
     content="请先确认当前版本的账面净收益公式，再计算"
     # The model proposes the actual public question. A classifier no longer
     # creates mandatory mappings or bypasses the normal first SDK round.
@@ -1268,7 +1270,7 @@ def test_unfinished_original_target_cannot_silently_bind_new_version(engine,monk
     original_binding=deepcopy(old_req['source_data_identities'])
     assert next(o['status'] for o in original['requirement_outcomes'] if o['requirement_id']==old_req['id'])=='partial'
     loop.prepare_for_bound_upload()
-    loop.context.workspace.add("orders",pd.DataFrame({"amount":[999]}))
+    external_source_write(loop,"orders",pd.DataFrame({"amount":[999]}))
     current="计算新版记录数"
     loop.client=_NativeProductModel('', 'orders', 'describe_dataset', {
         'name':'orders','record_count':True,'sum_columns':[]}, [],
@@ -1304,7 +1306,7 @@ def test_all_material_mappings_are_confirmed_serially_before_computation(engine,
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop,_=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"amount":[10,20],"count":[1,2]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"amount":[10,20],"count":[1,2]}))
     user="先确认金额与次数的尺度，再报告各自均值"
     from tests.support.publication_runtime import _NativeProductModel
     mappings=[{'exact_span':span,'dataset':'orders','column':column} for span,column in [('金额','amount'),('次数','count')]]
@@ -1407,7 +1409,7 @@ def test_actual_tool_load_reuses_one_intent_and_original_requirement(engine,monk
             response=super().chat(messages,system=system,**kw)
             if initial=='partial_changed' and not self.changed and any(c.name=='load_data' for c in response.tool_calls):
                 import pandas as pd
-                self.changed=True;loop.context.workspace.add('orders',pd.DataFrame({'amount':[999]}))
+                self.changed=True;external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
             return response
     AppClient(loop,authorization_permissions=())  # Original preloaded source qualification, shared fixture owner.
     actions=[('load_data',{'source':str(source),'name':'loaded'}),('start_analysis',{'datasets':datasets})]
@@ -1669,7 +1671,7 @@ def test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing
     from data_agent.session.history import load_canonical_history, save_session
     trace=json.loads((Path(__file__).parent/"fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))
     loop,_=engine
-    loop.context.workspace.add("M02-retention",pd.read_csv(StringIO(trace["csv"])))
+    persist_original_data(loop,"M02-retention",pd.read_csv(StringIO(trace["csv"])))
     loop.messages.append({"role":"user","content":trace["user_input"],"request_id":"recorded_m02"})
     save_session(loop.messages,loop.session_id,merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)

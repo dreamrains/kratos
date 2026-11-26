@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 from tests.support.publication_inputs import verified_dispatch_original
 """Publication of trained models, held-out metrics, explanations, and original cross-validation."""
@@ -208,7 +209,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
         assert metric["basis_refs"][0]["receipt_id"]==trained["id"] and metric["basis_refs"][0]["data_identities"]==trained["data_identities"]
         metric_traces=[trace for trace in answer["render_trace"] if trace.get("kind")=="claim" and trace.get("ref")==metric["id"] and trace.get("disposition")=="accepted"];assert metric_traces
         for trace in metric_traces:
-            text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
+            text=span_text(answer, trace);assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
             for key,value in expected_metrics.items():assert has_number(text,key,value)
             assert all(limit in visible_text(text) for limit in raw["limitations"])
         shap_result=None;shap_receipt=None;shap_dispatch=None;expected_overall=None;expected_per_class=[];shap_traces=[]
@@ -255,7 +256,7 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
                 assert product["value"]==(expected_overall if path=="shap_importance" else expected_per_class) and basis["data_identities"]==shap_receipt["data_identities"]
                 traces=[trace for trace in answer["render_trace"] if trace.get("kind")=="claim" and trace.get("ref")==product["id"] and trace.get("disposition")=="accepted"];assert traces
                 for trace in traces:
-                    text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
+                    text=span_text(answer, trace);assert answer["body"][trace["start"]:trace["end"]]==text and req["id"] in trace["requirement_ids"]
                     if path=="shap_importance":
                         if expected_overall is None:assert "\u672a\u77e5" in visible_text(text)
                         else:
@@ -479,7 +480,7 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
             traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
             assert traces
             for trace in traces:
-                text=trace["rendered_text"];assert answer["body"][trace["start"]:trace["end"]]==text and requirement["id"] in trace["requirement_ids"]
+                text=span_text(answer, trace);assert answer["body"][trace["start"]:trace["end"]]==text and requirement["id"] in trace["requirement_ids"]
                 if path=="metrics":
                     for label,value in expected_metrics.items():assert has_number(text,label,value)
                 else:

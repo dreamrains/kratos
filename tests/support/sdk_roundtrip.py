@@ -97,3 +97,17 @@ def assert_valid_roundtrips(rows):
     assert any(len(row['wire_calls']) > 1 for row in rows)
     assert any(row['request'].get('response_format') == {'type':'json_object'} for row in rows)
     assert any(any(ord(c)>127 for c in row['wire_text'] + ''.join(w['arguments'] for w in row['wire_calls'].values())) for row in rows)
+
+
+def read_review_document(response):
+    from data_agent.agent.publication.contracts import ContractError, encode, strict_loads
+    limit = 64000
+    if not isinstance(response, str):
+        return strict_loads(encode(response), max_bytes=limit)
+    if len(response.encode('utf-8')) > limit:
+        raise ContractError('protocol_size', '历史审核原件超过读取大小上限。')
+    raw = response.strip()
+    opener = '```json\r\n' if raw.startswith('```json\r\n') else '```json\n'
+    if raw.startswith(opener) and raw.endswith('\n```'):
+        raw = raw[len(opener):-len('\n```')]
+    return strict_loads(raw, max_bytes=limit)

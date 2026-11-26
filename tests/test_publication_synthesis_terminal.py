@@ -1,3 +1,5 @@
+from tests.support.source_units import external_source_write
+from tests.support.publication_inputs import persist_original_data
 """Terminal and streaming publication, presentation follow-ups, and validator failures."""
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -247,7 +249,7 @@ def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=Fal
     assert loop.context.analysis_state.answer_requirements[-1]["source_answer_id"]==original["answer_id"]
     if check_stale:
         loop.prepare_for_bound_upload()
-        loop.context.workspace.add("orders",pd.DataFrame({"amount":[20,20]}))
+        external_source_write(loop,"orders",pd.DataFrame({"amount":[20,20]}))
         declare_review_original(loop,original=text)
         second=loop.run_turn_structured(text).content
         assert "180块钱" not in second and not _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()["claims"]
@@ -256,7 +258,7 @@ def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=Fal
 def _income_actual(engine):
     """The original 100 is actually summed; copied Python metadata is no proof."""
     import pandas as pd
-    loop,cfg=engine;loop.context.workspace.add('original',pd.DataFrame({'收入':[100]}))
+    loop,cfg=engine;persist_original_data(loop,'original',pd.DataFrame({'收入':[100]}))
     _v2_request(loop,'收入',{'kind':'measurement','scope':{'datasets':['original'],'metrics':['收入'],'quantity':'sum'}})
     _,result=_v2_execute(loop,'describe_dataset',{'name':'original','sum_columns':['收入']})
     assert result['field_statistics'][0]['stats']['sum']==100

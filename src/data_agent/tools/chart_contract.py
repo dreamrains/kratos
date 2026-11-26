@@ -174,6 +174,8 @@ def validate_chart_request(
         for name in referenced
         if name in result.dataframe.columns
     }
+    if chart_type=='line' and x_col and result.semantic_roles.get(x_col)=='time':
+        _drop_missing_required_fields(result,[x_col])
     if chart_type=='line' and x_col and result.semantic_roles.get(x_col)=='measure':
         result.dataframe[x_col]=pd.to_numeric(result.dataframe[x_col],errors='coerce')
     if chart_type == 'line' and x_col in result.dataframe.columns and pd.api.types.is_numeric_dtype(result.dataframe[x_col]):

@@ -6,7 +6,7 @@ The original calls remain input data. Current authors first load the exact
 ticket, then use one business-scope C14 across later rounds. Fixed transport
 verdicts prove wiring only; they do not establish natural-model acceptance.
 """
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 import hashlib

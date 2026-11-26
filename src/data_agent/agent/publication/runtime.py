@@ -13,7 +13,7 @@ from data_agent.agent.execution_authorization import require_tool_permission as 
 from data_agent.session.history import load_canonical_history
 from data_agent.session.public_messages import _expanded_public_history
 from data_agent.agent.publication.contracts import ContractError, PreparedDraft, continuation_requirement_identity, encode, digest, SCHEMA, strict_loads, prior_delivery_records
-from data_agent.agent.publication.renderer import accepted_render_rows, compact_presentation_slots, expand_presentation_slots
+from data_agent.agent.publication.renderer import accepted_render_rows, rendered_text, compact_presentation_slots, expand_presentation_slots
 from data_agent.agent.publication.facts import load_receipt_result
 from data_agent.agent.publication import accepted_answers
 from data_agent.agent.publication.service import PublicationService
@@ -265,6 +265,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         if row['kind'] not in {'quantity','coordinate','window_record'} or key in qualified_quantities}
     positions = presentation_slots(host, context['product_slots'], identity=snapshot.digest,
         product_detail_paths=read.product_detail_paths,
+        include_execution_data=False,
         reference_members=[{key:deepcopy(row[key]) for key in ('kind','claim_id','path')}
             for row in reference_catalog.values() if row['kind'] in {'quantity','coordinate'}])
     context['presentation_slots']=[row for row in positions if not row.get('readonly')]
@@ -306,17 +307,18 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         ' request_source.text_in_history是本次messages（不计单独主system参数）中完整原问的零基位置，text_sha256核其原字节；span按start/end从该用户消息取原文，全部ref仍可用。'
         'answer_request.source_ref及原问字段中的{source_ref:...}均指该完整原问，不缩小回答分母。'
         'answer_references的role_ref为reference_roles零基索引，精确代替producer_role；路径、原值、单位和方法能力未删。')
+    context['model_view_instruction'] += (' source_claim_rows按claims零基行号精确表示source_claim_refs；原产品ID取该行id，不授其他叶或产品。')
     if context.get('answer_reference_tables'):
         context['model_view_instruction'] += ('answer_reference_tables按claim_id和path共享claims原值；path为该claim.value内的精确数组路径，columns列出键及共同引用属性，key=null表示原数组元素；'
-            'row_slots的行号与原表行号相同、列按columns排列；coordinate_from_row=true时coordinate为原产品整行，kind=coordinate的值取该行x，path仍指原列。每个非null槽仍是实际ref，其原值为该claim.value[行号][列key]；null不提供引用。')
+            'row_slots的行号与原表行号相同、列按columns排列；slot_products按实际引用槽保存各点的product_slots连接，不改变共享列描述。coordinate_from_row=true时coordinate为原产品整行，kind=coordinate的值取该行x，path仍指原列。每个非null槽仍是实际ref，其原值为该claim.value[行号][列key]；null不提供引用。')
     if context.get('answer_execution_text_tables'):
-        context['model_view_instruction'] += ('answer_execution_text_tables共享准确执行参数引用描述；每个rows项[实际引用槽,产品ref]使用该表reference及source_product={kind:product_kind,ref:产品ref}，未删引用或原参数。')
+        context['model_view_instruction'] += ('answer_execution_text_tables共享准确执行参数引用描述；每个rows项[实际引用槽,产品ref]使用该表reference及source_product={kind:product_kind,ref:产品ref}。product_rows=true时第二项是claims的零基行号，产品ref取该行id；answer_references中的source_claim_rows同样精确表示source_claim_refs。未删引用、产品或原参数。')
     if rebind_repair:
         from .turns import repair_presentation_positions
         context['presentation_slots'] = repair_presentation_positions(loop, context['presentation_slots'])
     context['presentation_slots']=compact_presentation_slots(context['presentation_slots'])
     context['model_view_instruction'] += ('presentation_slots按owners、positions及groups共享位置。positions每行按position_fields及最后附加字段对象命名；original_text/role分别引用texts/roles数组。'
-        'groups每项[前缀,owner索引,position索引数组]；实际slot为ps_加前缀、owner.key和position.key三段直接拼接。每个位置仍有准确owner、path、原文及角色，不计算摘要或创造位置。')
+        'groups每项[前缀,owner索引数组,position索引数组]；按owner次序逐一展开同一组位置，实际slot为ps_加前缀、owner.key和position.key三段直接拼接。每个位置仍有准确owner、path、原文及角色，不计算摘要或创造位置。')
     # Check the final actual view, including uploads, exact baselines and slots.
     # A capacity gap cannot erase verified products or approve unread prose.
     if measure(context) > policy.input_allowance:
@@ -363,15 +365,6 @@ def _share_slot_claim_metadata(context):
             result[key]=dict(shared,claim_metadata=True)
         else:result[key]=slot
     return result
-
-
-def model_product_slots(view):
-    """Resolve exact public target indices; this grants no product selection."""
-    slots=deepcopy(view.get('product_slots',{}))
-    targets=view.get('catalog_context',{}).get('targets',[])
-    for row in slots.values():
-        if 'target_ref' in row:row['target']=deepcopy(targets[row['target_ref']])
-    return slots
 
 
 def model_publication_context(host, state, owner, *, rows, projection, completed_detail,
@@ -693,7 +686,7 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
             try:
                 validate_host_bindings({'claims':current['claims'], 'requirements':current['requirements'],
                     'rule_context':rule_context, 'execution_texts':execution_texts, '_quantity_refs':quantity_refs},
-                    dict(part,text=part['rendered_text']))
+                    dict(part,text=rendered_text(answer,part)))
             except ContractError:
                 continue
         from .answer_source import method_context_members
@@ -712,13 +705,13 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
                 if trace.get('purpose')=='product_presentation'
                 and trace.get('presentation_position',{}).get('owner',{}).get('ref') in context['scope_claims']
                 and any(row['part_id']==context['part_id'] for row in trace.get('owner_ranges',()))]
-            contexts.append(dict(deepcopy(context),_presentation_traces=decisions))
-        retained.append(dict(deepcopy(part),method_contexts=contexts))
+            contexts.append(dict(deepcopy(context),text=rendered_text(answer,context),_presentation_traces=decisions))
+        retained.append(dict(deepcopy(part),text=rendered_text(answer,part),method_contexts=contexts))
     return retained
 
 
-def _retained_execution_presentations(answer,snapshot,owners,current_disclosure,detail_paths,*,rule_context):
-    """Reuse accepted data only at the same original execution and scope."""
+def _retained_product_presentations(answer,snapshot,owners,current_disclosure,detail_paths,*,rule_context):
+    """Reuse accepted presentations only at the same original product and scope."""
     if answer.get('review_context',{}).get('rule_context',{})!=rule_context:return []
     if answer.get('review_context',{}).get('current_disclosure')!=current_disclosure:return []
     from .renderer import presentation_slots
@@ -727,6 +720,21 @@ def _retained_execution_presentations(answer,snapshot,owners,current_disclosure,
         identity=snapshot.digest,product_detail_paths=detail_paths)
     current={encode(row['source_binding']):row for row in positions if row.get('readonly')}
     retained=[]
+    old_artifacts={row['id']:row for row in answer['source_snapshot']['artifacts']}
+    visible_owners={}
+    for row in accepted_render_rows(answer,{'artifact'},visible=True):
+        visible_owners.setdefault(row['ref'],set()).update(row['requirement_ids'])
+    votes={row['part_id']:row for row in accepted_render_rows(answer,{'constraint'})
+        if row.get('purpose')=='chart_presentation' and row.get('semantic_reviewed') is True}
+    for artifact in host['artifacts']:
+        ref=artifact['id']
+        owned=set(owners.get(('artifact',ref),()))
+        vote=votes.get('chart:'+ref)
+        if (artifact.get('type')=='chart' and owned and old_artifacts.get(ref)==artifact
+                and vote is not None and set(vote['requirement_ids'])==owned
+                and visible_owners.get(ref)==owned):
+            retained.append({'purpose':'chart_presentation','artifact':deepcopy(artifact),
+                'requirement_ids':sorted(owned)})
     for trace in accepted_render_rows(answer,{'constraint'}):
         position=trace.get('presentation_position',{})
         if (not trace.get('semantic_reviewed') or not position.get('readonly')
@@ -738,7 +746,7 @@ def _retained_execution_presentations(answer,snapshot,owners,current_disclosure,
         # An accepted vote without its actual original owner span is no public
         # delivery and cannot seed a failed-commit recovery.
         ranges=trace.get('owner_ranges',())
-        if not any(answer['body'][part['start']:part['end']]==part['rendered_text']
+        if not any(rendered_text(answer,part) is not None
                 and position['path'] in part.get('product_detail_paths',())
                 and any(all(part.get(key)==span.get(key) for key in ('part_id','start','end')) for span in ranges)
                 for part in accepted_render_rows(answer,{position['owner']['kind']},visible=True)
@@ -766,7 +774,7 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
         state=loop.context.analysis_state, execution_texts=read.execution_texts,
         current_disclosure=read.review_context.get('current_disclosure'), quantity_refs=read.quantity_refs,
         product_detail_paths=read.product_detail_paths) if retain_from else []
-    retained_presentation=(_retained_execution_presentations(retain_from,snapshot,owners,
+    retained_presentation=(_retained_product_presentations(retain_from,snapshot,owners,
         read.review_context.get('current_disclosure'),read.product_detail_paths,rule_context=rule_context) if retain_from else [])
     retained_titles=[]
     if (retain_from and retain_from.get('review_context',{}).get('rule_context',{})==rule_context

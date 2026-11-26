@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -22,7 +23,7 @@ VALUES=[.55,.42,.31,.24,.18,.13,.10]
 
 def setup_actual(engine,response="fraction",*,scenarios=False):
     loop,cfg=engine
-    loop.context.workspace.add("ret_a",pd.DataFrame({"day":range(1,8),"retention":VALUES}))
+    persist_original_data(loop,"ret_a",pd.DataFrame({"day":range(1,8),"retention":VALUES}))
     request(loop,"请解释留存序列并判断 D30 证据边界",[{'kind':k,'scope':{'datasets':['ret_a'],'metrics':['retention']}} for k in ['series','fit']+(['scenario'] if scenarios else [])])
     current=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=current,
@@ -60,14 +61,18 @@ def test_real_confirmation_choice_controls_scale(engine,response,unit,expected):
 def test_stale_or_mismatched_receipt_cannot_inherit_confirmation(engine,mutation):
     loop,_,rid,_,_=setup_actual(engine)
     if mutation=="version":
-        loop.context.workspace.add("ret_a",pd.DataFrame({"day":range(1,8),"retention":VALUES[:-1]+[.2]}))
+        from tests.support.source_units import external_source_write
+        external_source_write(loop,"ret_a",pd.DataFrame({"day":range(1,8),"retention":VALUES[:-1]+[.2]}),restore=True)
         with pytest.raises(ValueError): resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
         return
     if mutation=="column":
         # A new actual result for another column cannot borrow the first choice.
-        loop.context.workspace.add("ret_a",pd.DataFrame({"day":range(1,8),"retention":VALUES,"different":VALUES}))
-        rid,_=execute(loop,"curve_fitting",{"name":"ret_a","x_col":"day","y_col":"different"})
-        assert all(c["unit"] is None for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0])
+        from tests.support.source_units import changed_original_data
+        with changed_original_data(loop,"ret_a",pd.DataFrame({"day":range(1,8),"retention":VALUES,"different":VALUES})) as current:
+            request(current,"解释同表另一列different的原留存观测，不沿用retention的单位选择。",[
+                {'kind':kind,'scope':{'datasets':['ret_a'],'metrics':['different']}} for kind in ['series','fit']])
+            rid,_=execute(current,"curve_fitting",{"name":"ret_a","x_col":"day","y_col":"different"})
+            assert all(c["unit"] is None for c in resolve_native_products(session_id=current.session_id,receipt_id=rid)[0])
     else:
         from data_agent.agent.publication.facts import _safe_path
         receipt=loop.context.analysis_state.tool_receipts[-1]

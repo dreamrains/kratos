@@ -107,9 +107,11 @@ def read_products(state, receipt, *, previous=None, for_display=False):
         # owned dataset namespace. Preserve unknown rather than fabricate empty.
         # A cold Workbench read has no live turn. Rehydrate only this receipt's
         # owned persisted inputs into an isolated existing context, then use the
-        # same verifier. No tools, task changes, saves or additional grants.
+        # same verifier. The supplied session state is read-only here; only
+        # this context's private workspace is rehydrated. No tools, task
+        # changes, saves or additional grants justify a whole-state clone.
         context = AgentContext(session_id=state.session_id, project_name=state.project_name,
-                               analysis_state=deepcopy(state),
+                               analysis_state=state,
                                turn_requirement_ids=list(receipt.get('requirement_ids', ())))
         with use_agent_context(context):
             if receipt.get('tool_name') == 'list_data':
@@ -149,7 +151,7 @@ def read_products(state, receipt, *, previous=None, for_display=False):
                 if (not context.workspace._restore_persisted_snapshot(name)
                         or not context.workspace._receipt_identity_matches(name, identity)):
                     raise ContractError('product_source_stale', '原计算来源版本或原件不可核，不能冷读为当前产品。')
-            return read_products(context.analysis_state, receipt, for_display=for_display)
+            return read_products(context.analysis_state, receipt, previous=previous,for_display=for_display)
     from data_agent.agent.publication.facts import load_receipt_result
     original=load_receipt_result(session_id=state.session_id, receipt_id=receipt['id'])
     claims,gaps=_read_current_products(receipt,original,previous=previous)
@@ -254,13 +256,13 @@ def tool_display_projection(context, receipt, public_result):
     return {'summary':'\n\n'.join([body,*links])}
 
 
-def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None):
+def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None, implementation=None):
     from data_agent.agent.publication.native import _native_products, native_dependencies
 
     context, actual_receipt, _, _ = original
     if actual_receipt != receipt:
         raise ContractError('product_receipt_identity', 'Current receipt owner changed.')
-    sealed = verify_product_seal(context, receipt)
+    sealed = verify_product_seal(context, receipt, implementation=implementation)
     if sealed:
         return sealed["claims"], sealed["gaps"]
     _verify_original_frames(context, receipt, original[3], checked_frames if checked_frames is not None else set())
@@ -301,9 +303,10 @@ def verify_product_receipts(context, read, *, receipt_ids=None, originals=None, 
         raise ContractError('publication_receipt', '终局生成后原回执的参数、来源或归属已变化。')
     checked_frames = set()
     originals = originals or {}
+    implementation = _implementation() if any(receipt.get('product_ref') for receipt in receipts) else None
     for receipt in receipts:
         rid = receipt['id']
-        if receipt.get('product_ref') and not verify_product_seal(context, receipt) and rid not in read.native_checks:
+        if receipt.get('product_ref') and not verify_product_seal(context, receipt, implementation=implementation) and rid not in read.native_checks:
             raise ContractError('publication_receipt', '原产品封存的核验实现已变化。')
         if rid not in historical and (rid in read.native_checks or receipt_ids is not None):
             original = originals.get(rid) or load_receipt_result(session_id=context.session_id, receipt_id=rid)
@@ -320,7 +323,7 @@ def verify_product_receipts(context, read, *, receipt_ids=None, originals=None, 
                     raise ContractError('publication_receipt', '终局生成后原生产品的适用条件已变化。')
 
 
-def verify_product_seal(context, receipt):
+def verify_product_seal(context, receipt, *, implementation=None):
     """Check the original seal and its live inputs without projecting products."""
     from data_agent.config import get_config
     from data_agent.session.workspace import persisted_receipt_identity_matches
@@ -343,7 +346,7 @@ def verify_product_seal(context, receipt):
     if (sealed.get("schema") != CONTRACT or sealed.get("session_id") != state.session_id
             or sealed.get("receipt") != sealed_receipt):
         raise ContractError("product_contract", "原回执、归属或核验合同变化。")
-    if sealed.get('implementation') != _implementation():
+    if sealed.get('implementation') != (implementation if implementation is not None else _implementation()):
         # An old seal no longer reuses verification. Rebuild from its original
         # receipt with today's verifier and source/permission fences; never run
         # a tool or trust the sealed payload's historical admission decision.
@@ -379,6 +382,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
     from data_agent.agent.delivery_contracts import RESULT_FIELDS
     receipts = (state.tool_receipts if receipt_originals is None else
                 (original[1] for original in receipt_originals.values()))
+    implementation = None
     for receipt in receipts:
         if receipt.get('exploration_only'): continue
         # Business selection is execution provenance, not an extra public
@@ -406,8 +410,11 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
                     artifact_targets[result['artifact_path']] = _artifact_target(session_id, receipt, result, binding)
             if action == 'create_chart':
                 continue
+            if receipt.get('product_ref') and implementation is None:
+                implementation = _implementation()
             resolved, missing = _read_current_products(receipt, original, native_checks if _with_rows else None,
-                                                        checked_frames, previous_checks.get(rid), effect=effect)
+                                                        checked_frames, previous_checks.get(rid), effect=effect,
+                                                        implementation=implementation)
             measurements[rid] = resolved
             claims.extend(resolved)
             gaps.extend(missing)

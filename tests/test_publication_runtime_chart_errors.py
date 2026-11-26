@@ -1,4 +1,4 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from tests.test_shared_contract_normal_chains import engine as detached_engine
 """Chart failure evidence, original request bindings, and visible reasons."""
 from data_agent.agent import operation_effects

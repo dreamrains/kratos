@@ -174,7 +174,10 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
     offered = json.loads(frame.view_json)['current_uploads']['uploads']
     aliases = {u['upload_id']: u['dataset'] for u in offered}
     assert len(set(aliases.values())) == 2
-    assert all(all(aliases[ticket.upload_id] in option.label for ticket in tickets) for option in candidate.options)
+    # Claimed tickets are not loaded datasets. Same-filename choices identify
+    # the exact two original tickets before either provisional alias is loaded.
+    assert all(all(ticket.upload_id in option.label for ticket in tickets) for option in candidate.options)
+    assert all(tickets[0].filename in option.label for option in candidate.options)
     assert len(candidate.options) == 2
     assert all(len({r['dataset'] for r in json.loads(o.value)}) == 2 for o in candidate.options)
     record = select_binding(loop, candidate, ['m06_promo', 'other'])
@@ -212,8 +215,8 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
     assert len([r for r in state.tool_receipts if r['tool_name'] == 'reload_data']) == 2
     from data_agent.agent.request_context import current_request_root, _source
     from data_agent.session.history import load_canonical_history
-    from data_agent.agent.publication import facts
-    from data_agent.agent.publication.source_archives import verify_recorded_source_change
+    from data_agent.agent import execution_authorization as authorization_owner
+    from data_agent.agent.execution_authorization import verify_recorded_source_change
     from data_agent.agent.publication.contracts import ContractError
     history = load_canonical_history(loop.session_id)
     current = current_request_root(state, history.messages)
@@ -221,7 +224,7 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
     completed = tuple(r for r in state.tool_receipts if r.get('request_requirement_id') == current['id']
                       and r['tool_name'] in {'reload_data', 'replace_current_analysis_source'})
     assert len(completed) == 4 and verify_recorded_source_change(loop.context, current, original, completed)
-    checked = facts.read_authorization_record(loop.session_id, current, current['execution_authorization']['binding'])
+    checked = authorization_owner.read_authorization_record(loop.session_id, current, current['execution_authorization']['binding'])
     # A module alias returning a formerly valid decision cannot replace the
     # captured original reader or excuse changed physical C14 bytes.
     reference = current['execution_authorization']['response_ref']
@@ -229,7 +232,7 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
     try:
         reference['sha256'] = 'sha256:' + '0' * 64
         with monkeypatch.context() as changed_reader:
-            changed_reader.setattr(facts, 'read_authorization_record', lambda *args, **kwargs: checked)
+            changed_reader.setattr(authorization_owner, 'read_authorization_record', lambda *args, **kwargs: checked)
             with pytest.raises(ContractError) as rejected:
                 verify_recorded_source_change(loop.context, current, original, completed)
             assert rejected.value.code == 'execution_authorization_original'

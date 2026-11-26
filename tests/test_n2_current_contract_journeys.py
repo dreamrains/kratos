@@ -1,5 +1,6 @@
 """Current A consumers; original inputs and business oracles stay independent."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import csv
 from copy import deepcopy
@@ -217,7 +218,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
     for trace in published:
         assert [t for t in answer['render_trace'] if t.get('ref')==trace['ref']
             and t['kind']=='claim' and t['disposition']=='accepted']==[trace]
-        assert answer['body'][trace['start']:trace['end']]==trace['rendered_text']
+        assert answer['body'][trace['start']:trace['end']]==span_text(answer, trace)
         if delivery == 'inline':
             assert trace['inline'] and trace['host_binding']['proof']
     assert 'M01-sales' in answer['body'] and '单位未声明' in answer['body']
@@ -285,8 +286,8 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
         if claim['id'] in selected:
             traces = [t for t in answer['render_trace'] if t['kind'] == 'claim' and t['ref'] == claim['id']
                       and t['disposition'] == 'accepted']
-            assert len(traces) == 1 and traces[0]['rendered_text']
-            assert answer['body'][traces[0]['start']:traces[0]['end']] == traces[0]['rendered_text']
+            assert len(traces) == 1 and span_text(answer, traces[0])
+            assert answer['body'][traces[0]['start']:traces[0]['end']] == span_text(answer, traces[0])
             if not isinstance(claim['value'], (dict, list)):
                 assert str(claim['value']) in live
         if limited and quantities[claim['id']] != 'difference' and not isinstance(claim['value'], (dict, list)):

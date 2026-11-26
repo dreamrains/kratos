@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -109,7 +110,7 @@ def test_rendered_result_only_settles_owners_with_a_current_display_binding():
                    source_request='交付指定范围内的结果。', display_product_refs=[])
     snap = snapshot(requirements=[independent, outside], claims=[value])
     answer = publish(snap, draft(snap, [{'kind': 'claim', 'ref': 'total'}], refs=['independent']))
-    rows = [row for row in answer['render_trace'] if row.get('ref') == 'total' and row['rendered_text']]
+    rows = [row for row in answer['render_trace'] if row.get('ref') == 'total' and span_text(answer, row)]
     assert [row['requirement_ids'] for row in rows] == [['independent']]
     assert outcomes(answer)['independent']['status'] == 'answered'
     assert outcomes(answer)['outside']['status'] == 'not_computed'
@@ -306,7 +307,7 @@ def test_snapshot_is_immutable_and_trace_positions_locate_actual_body():
     assert snap.digest == digest and snap.as_dict()["claims"][0]["value"] == 120
     for row in answer["render_trace"]:
         if row["start"] is not None:
-            assert answer["body"][row["start"]:row["end"]] == row["rendered_text"]
+            assert answer["body"][row["start"]:row["end"]] == span_text(answer, row)
 
 
 @pytest.mark.parametrize("invalid", ["duplicate_id", "stale_identity", "other_session", "nonfinite"])
@@ -572,7 +573,7 @@ def test_s4_reviewed_gap_guidance_keeps_host_status_and_one_existing_audit(gap_s
     traces = [t for t in answer["render_trace"] if t["kind"] == "text"]
     assert {t["purpose"] for t in traces} == {"limitation", "conditional_action"}
     assert all(t["semantic_reviewed"] is True and t["requirement_ids"] == ["r1"] for t in traces)
-    assert all(answer["body"][t["start"]:t["end"]] == t["rendered_text"] for t in traces)
+    assert all(answer["body"][t["start"]:t["end"]] == span_text(answer, t) for t in traces)
 
 
 @pytest.mark.parametrize("decision", ["reject", "unassessed"])

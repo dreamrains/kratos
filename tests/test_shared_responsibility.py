@@ -1,5 +1,6 @@
+from tests.support.publication_inputs import persist_original_data
 """Original requests own completion; selected methods own their real products."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 
@@ -229,7 +230,7 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
     from data_agent.agent.workbench_view import build_workbench_view
     loop, _ = engine
     frame = loop.context.workspace.get('orders').copy(); frame['group'] = 'all'
-    loop.context.workspace.add('orders', frame); seed(loop)
+    persist_original_data(loop,'orders', frame); seed(loop)
     run(loop, '按group计算orders的amount原合计。', [('transform_data', {
         'name':'orders', 'operation':'group_aggregate','group_by':['group'],
         'aggregations':[{'column':'amount','functions':['sum']}]} )])

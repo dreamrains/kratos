@@ -3,7 +3,8 @@
 Fixed main/review authors are local contract witnesses, never natural sign-off.
 The sealed 1109 inputs and independent numerical oracles remain separate.
 """
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import declare_review_original
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -19,6 +20,7 @@ from zipfile import ZipFile
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as detached_engine
 from tests.support.publication_runtime import _NativeProductModel, published_refs
 from tests.test_n2_request_delivery import RemainingReview
 
@@ -48,8 +50,6 @@ def comparison_registration(sources, original, *, metric='amount', date_column='
         for kind,scope in (
             ('table',{'datasets':[source],'metrics':[metric],'parameters':{
                 **periods,'comparison_date_col':date_column,'comparison_output':'comparison'}}),
-            ('measurement',{'datasets':[source],'quantity':'rows','parameters':{
-                **periods,'comparison_date_col':date_column,'comparison_output':'measurement'}}),
             ('chart',{'datasets':[source],'metrics':[metric],'parameters':{
                 **periods,'filters':{'date_column':date_column},'chart_type':'line'}}),
         ):
@@ -193,6 +193,7 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
         setup = ('加载附件，将其命名为orders。分析orders.csv。统计orders.csv的记录数。\n'
                  '加载上传文件，将其命名为orders；按指定来源绘制day与amount折线图。\n分析文件: orders.csv')
         reviewer.review_originals.add(setup)
+        reviewer.review_titles.add('current chart')
         produced = _events(http.post('/api/chat', json={'session_id': sid, 'message': setup, 'uploads': [ticket]}))
         (tmp_path / 'chart-producer-http.json').write_text(json.dumps({'events': produced, 'views': main.views,
             'review': reviewer.wire, 'errors': main.errors}, ensure_ascii=False), encoding='utf-8')
@@ -302,17 +303,18 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
                 return Response(text=json.dumps({'command':'submit_review','decisions':decisions}, ensure_ascii=False))
             return super().chat(messages, system=system, **kwargs)
     expected_proposals = [dict(kind=proposal['kind'], scope=deepcopy(proposal['scope']))
-        for proposal in curve_registration(names, prompt)[1]['obligations']] if scenario=='M02' else []
+        for proposal in (curve_registration(names,prompt) if scenario=='M02' else comparison_registration(names,prompt))[1]['obligations']] if scenario in {'M02','M03'} else []
     main, reviewer = ReceiptAuthor(actions, choose, content), Review(proposals=expected_proposals)
     if scenario == 'M03':
         main.coalesce_tools = {'compare_periods'}
+        reviewer.review_titles.update(names)
     app, manager = _app(main, reviewer)
     sdk = []
     if scenario == 'M02' or review_budget is not None:
         from tests.test_n2_multiturn_context import fixed_client
 
         if scenario == 'M02':
-            reviewer.authorization_permissions = ('start_analysis', 'curve_fitting')
+            reviewer.authorization_permissions = ('load_data','start_analysis','curve_fitting')
         manager._client_factory = lambda **_: fixed_client(main, sdk)
         def auxiliary_client():
             client = fixed_client(reviewer, sdk)
@@ -432,15 +434,24 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
         assert uploaded['upload_id'] == tickets[dataset]['upload_id']
         assert uploaded['sha256'].removeprefix('sha256:') == hashlib.sha256(sealed_file(dataset+'.csv')).hexdigest()
         proposal, = wire['proposed_actions'].values()
-        assert proposal['name'] == 'curve_fitting'
-        assert all(proposal['action']['arguments'][key] == value for key, value in actions[1][1].items())
+        assert proposal['name']=='load_data'
+        assert proposal['action']['arguments']=={'source':'upload:'+uploaded['upload_id'],'name':dataset,'fmt':'','context':''}
         registration, = [row for row in loop.context.analysis_state.tool_receipts
                          if row['tool_name'] == 'start_analysis']
-        assert registration['arguments'] == actions[0][1]
+        expected_registration=deepcopy(actions[0][1])
+        for obligation in expected_registration['obligations']:
+            obligation['source_ref']['message_ref']=main.views[0]['request_source']['message_ref']
+        assert registration['arguments']==expected_registration
         fit, = [row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'curve_fitting']
         assert fit['arguments'] == actions[1][1]
         assert fit['data_identities'] == answer['source_snapshot']['data_identities']
-        assert fit['data_identities'][dataset]['version_id'] == wire['source_identities'][dataset]['version_id']
+        assert wire['source_identities']=={}
+        loaded,=[row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='load_data']
+        assert loaded['data_identities'][dataset]==fit['data_identities'][dataset]
+        from tests.support.publication_inputs import verified_dispatch_original
+        binding,_=verified_dispatch_original(loop,fit)
+        assert binding['method_parameters']==fit['method_parameters']
+        assert binding['input_data_identities'][dataset]==loaded['data_identities'][dataset]
     elapsed = time.monotonic()-started
     assert len(main.submissions) == 1
     assert bool(main.submissions[0].get('products')) is explicit_selection
@@ -497,7 +508,8 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
 
 
 @pytest.mark.parametrize('scenario', ['M01', 'M02', 'M03', 'M03-omitted', 'M03-exploratory'])
-def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_path, monkeypatch, scenario):
+def test_original_products_reach_same_formal_object_and_cold_export(detached_engine, tmp_path, monkeypatch, scenario):
+    engine=detached_engine
     from plotly.graph_objects import Figure
     def png_unavailable(*args, **kwargs):
         raise OSError('Optional PNG unavailable; actual HTML remains required.')
@@ -535,8 +547,8 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         omit_m03_comparisons=omit_m03_comparisons, chart_purpose='exploratory' if exploratory_m03 else 'evidence')
     selected = set(published_refs(answer, 'claim'))
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in selected]
-    assert all(answer['body'][t['start']:t['end']] == t['rendered_text'] for t in answer['render_trace']
-               if t['disposition'] == 'accepted' and t.get('rendered_text'))
+    assert all(answer['body'][t['start']:t['end']] == span_text(answer, t) for t in answer['render_trace']
+               if t['disposition'] == 'accepted' and span_text(answer, t))
     if scenario == 'M01':
         from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
         table, = claims
@@ -613,8 +625,9 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         app, warm = _app(interlude, RemainingReview(originals=['什么是右偏分布？'],texts=['右偏分布的尾部朝向较大的取值。']))
         # A single complete turn cannot be archived before a newer user turn.
         with app.test_client() as http:
-            warm_loop = warm.get_or_create(session_id=sid)
             side = _events(http.post('/api/chat', json={'session_id': sid, 'message': '什么是右偏分布？'}))
+            warm_loop = warm.get(sid)
+            assert warm_loop is not None
             assert [r['status'] for e,r in side if e=='turn_end'] == ['completed']
             assert warm_loop.context.analysis_state.tool_receipts == prior
             before = len(load_canonical_history(sid).messages)
@@ -646,6 +659,10 @@ def test_original_products_reach_same_formal_object_and_cold_export(engine, tmp_
         follow = ColdFollow()
         follow.terminal_content = []
         follow.review_originals.update(json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M03']['prompts'])
+        original_matrix=json.loads(MATRIX.read_text('utf-8'))['scenario_inputs']['M03']
+        original_names=[Path(name).stem for name in original_matrix['fixtures']]
+        declare_review_original(follow,original=original_matrix['prompts'][0],
+            proposals=comparison_registration(original_names,original_matrix['prompts'][0])[1]['obligations'])
         dispatches = []
         app, cold = _app(follow, object())
         client = fixed_client(follow, dispatches)
@@ -705,8 +722,15 @@ def test_original_six_source_http_reaches_real_review_capacity(engine, tmp_path,
     def png_unavailable(*args, **kwargs):
         raise OSError('Optional PNG unavailable; actual HTML remains required.')
     monkeypatch.setattr(Figure, 'to_image', png_unavailable)
-    _, _, answer, _, _ = run_original(engine, tmp_path, 'M03', review_budget=1024)
-    assert len(answer['artifact_refs']) == 6 and len(published_refs(answer, 'claim')) == 6
+    loop, _, answer, _, _ = run_original(engine, tmp_path, 'M03', review_budget=1024)
+    assert not answer['artifact_refs'] and len(published_refs(answer, 'claim')) == 6
+    originals=answer['source_snapshot']['artifacts']
+    assert len(originals)==6 and sum(r['tool_name']=='create_chart' for r in loop.context.analysis_state.tool_receipts)==6
+    for chart in originals:
+        raw=(engine[1].sessions_resolved/loop.session_id/chart['path']).read_bytes()
+        assert chart['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+    graph_trace=[row for row in answer['render_trace'] if row['kind']=='artifact']
+    assert len(graph_trace)==6 and all(row['disposition']!='accepted' for row in graph_trace)
     assert all(r['status'] == 'partial' for r in answer['requirement_outcomes'])
     assert '本轮发布前语义审核不可用' in answer['body']
 
@@ -778,7 +802,11 @@ def test_unavailable_single_review_retains_only_chosen_products_with_visible_gap
     original = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]['prompts'][3 if scenario=='M01' else 0]
     current_ids = {r['id'] for r in answer['source_snapshot']['requirements'] if r.get('source_request') == original}
     assert current_ids and all(r['status']=='partial' for r in answer['requirement_outcomes'] if r['requirement_id'] in current_ids)
-    if scenario == 'M03': assert len(answer['artifact_refs']) == 6
+    if scenario == 'M03':
+        assert not answer['artifact_refs'] and len(answer['source_snapshot']['artifacts'])==6
+        for chart in answer['source_snapshot']['artifacts']:
+            raw=(engine[1].sessions_resolved/answer['source_snapshot']['session_id']/chart['path']).read_bytes()
+            assert chart['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
     if scenario == 'M02': assert '实际观测\n\n' in answer['body']
     if scenario == 'M01': assert ACTION not in answer['body']
 
@@ -892,7 +920,8 @@ def test_current_phase_offers_no_raw_contract_but_retains_explicit_resume(engine
     from data_agent.tools import analysis_flow, eda, sandbox
     names = ['describe_dataset', 'preview_data', 'compare_periods', 'continue_analysis', 'run_python']
     tools = [registry.get(n).to_llm_schema() for n in names]
-    projected = tools_for_scope(tools, WorkspaceScopeSnapshot(phase='idle'), registry)
+    assert tools_for_scope(tools,WorkspaceScopeSnapshot(phase='idle'),registry)==tools
+    projected = tools_for_scope(tools, WorkspaceScopeSnapshot(phase='error'), registry)
     assert {d['name'] for d in projected} == {'continue_analysis', 'run_python'}
     assert next(d for d in projected if d['name']=='run_python')['parameters']['properties']['inputs']['maxItems'] == 0
     assert tools_for_scope(tools, WorkspaceScopeSnapshot(phase='execution'), registry) == tools
@@ -937,7 +966,7 @@ def _observe_original_m05_terminal(monkeypatch, observe):
         _answer(http, manager, sid, events)
     assert len(visited) == 1
     assert [call['tools'] for call in transport.calls if call['role'] == 'main'] == [
-        ['start_analysis', 'describe_dataset'], ['submit_answer']]
+        ['load_data'], ['start_analysis', 'describe_dataset'], ['submit_answer']]
 
 
 def test_saved_unconfirmed_description_has_no_candidate_or_default_authority(engine, monkeypatch):
@@ -985,10 +1014,12 @@ def test_only_difference_and_negated_total_do_not_select_other_eligible_products
     assert len(selected) == 1 and selected[0]['value'] == 70
     assert selected[0]['target']['business_product']['quantity'] == 'difference'
     assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
-    # The bound difference is a required result: the host includes exactly it
-    # in the early/default composition.  Optional sums never become defaults.
+    # The existing final author selects the one original difference. Neither
+    # the actual comparison output nor request wording creates a default.
     defaults = [p for p in model_product_slots(main.views[-1]).values() if p['included_by_default']]
-    assert len(defaults) == 1 and defaults[0]['target']['business_product']['quantity'] == 'difference'
+    assert not defaults
+    authored=[model_product_slots(main.views[-1])[slot] for slot in main.submissions[-1]['products']]
+    assert len(authored)==1 and authored[0]['target']['business_product']['quantity']=='difference'
 
 
 @pytest.mark.parametrize('fault', [None,'source','unit','limit','value'])
@@ -1165,6 +1196,7 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
         lambda row: row['kind']=='artifact' or row.get('target',{}).get('statistic')=='rows')
     main.batch_actions = False
     reviewer = Review(originals=[prompt], texts=[text])
+    reviewer.review_titles.add('current orders')
     loop.client, loop.auxiliary_llm_client = main, reviewer
     declare_review_original(loop, original=prompt)
     monkeypatch.setattr(Figure, 'to_image', lambda *a, **k: (_ for _ in ()).throw(OSError('Optional PNG')))
@@ -1204,9 +1236,9 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
     assert (text in answer['body']) is (fault=='optional_chart')
     if retained:
         part, = retained
-        assert part['rendered_text']==text and part['semantic_reviewed'] and part['inline_claim_refs']
+        assert span_text(answer, part)==text and part['semantic_reviewed'] and part['inline_claim_refs']
         for inline in [p for p in answer['render_trace'] if p.get('inline')]:
-            assert answer['body'][inline['start']:inline['end']]==inline['rendered_text']=='12'
+            assert answer['body'][inline['start']:inline['end']]==span_text(answer, inline)=='12'
             assert inline['ref'] in part['inline_claim_refs']
     products = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     assert any(c['value']==3 and c['scope']['dataset']=='peers' for c in products)

@@ -418,6 +418,9 @@ def _time_series_result(df,arguments):
     result["autocorrelation"]=acf
     result["seasonality"]={"strongest_lag":best["lag"] if best else None,"lag_unit":"sorted_observations","autocorrelation":best["autocorrelation"] if best else None,"threshold_exceeded":bool(abs(best["autocorrelation"])>.5) if best else None,"seasonality_validated":False,"interpretation":"heuristic_autocorrelation_candidate"}
     result["suggested_next"]=["correlation_analysis 检查哪些指标与目标变量相关","distribution_analysis 检查目标变量分布特征"]
+    from copy import deepcopy
+    result['time_series_method']=dict(deepcopy(result['parameters']),
+        date_range=deepcopy(result['date_range']),**deepcopy(result['observation']))
     return result
 
 
@@ -615,7 +618,7 @@ def _segmentation_result(frame,arguments):
     if observation["excluded_rows"]:gaps.append(f"原范围有{observation['excluded_rows']}条记录因特征缺失被排除；仅{len(data)}条完整特征记录已聚类。")
     if actual!=requested:gaps.append(f"请求{requested}簇，实际仅{actual}个非空簇；不能制造额外客群差异。")
     if any(v is None for c in clusters for p in c["profile"].values() for v in p.values()):gaps.append("单记录簇的样本标准差或退化描述量未知，可计算均值与人数保留。")
-    return {"requested_n_clusters":requested,"n_clusters":actual,"total_samples":len(data),"clusters":clusters,
+    result={"requested_n_clusters":requested,"n_clusters":actual,"total_samples":len(data),"clusters":clusters,
         "observation":observation,"analysis_unit":"input_record",
         "parameters":{"features":features,"n_clusters":requested,"scaler":"StandardScaler","algorithm":"KMeans","random_state":42,"n_init":10},
         "status":"partial" if gaps else "complete","completion_gaps":gaps,
@@ -623,6 +626,11 @@ def _segmentation_result(frame,arguments):
             "按输入记录聚类，不证明记录等于独立用户；不证明因果、稳定客群差异或预测有效。",
             "仅使用所选特征均非缺失的记录；按列缺失数可能重叠，联合排除只计一次；缺失业务含义未知。",
             "StandardScaler标准化后沿原KMeans(random_state=42,n_init=10)；profile按原尺度计算均值和ddof=1样本标准差，单记录标准差未知。"]}
+    from copy import deepcopy
+    result['segmentation_method']=dict(deepcopy(result['parameters']),actual_n_clusters=actual,
+        source_rows=len(frame),effective_rows=len(data),excluded_rows=len(frame)-len(data),
+        missing_by_feature=deepcopy(observation['missing_by_feature']))
+    return result
 
 
 @registry.register(
@@ -688,7 +696,7 @@ def _cohort_result(frame,arguments):
             count=None if cohort+age>final_period else int(counts.get((cohort,age),0))
             user_counts[key]=count;retention[key]=round(count/size*100,2) if count is not None else None
         rows.append({"cohort":str(cohort),"size":size,"retention":retention,"user_counts":user_counts})
-    return {"cohorts":rows,"age_axis":axis,"analysis_unit":"distinct_user",
+    result={"cohorts":rows,"age_axis":axis,"analysis_unit":"distinct_user",
         "cohort_definition":"first_observed_event_month","parameters":args,"observation":observation,
         "observation_window":[str(data["time"].min().date()),str(observed_end.date())],
         "right_censoring":True,"final_month_incomplete":bool(observed_end.normalize()<final_period.end_time.normalize()),
@@ -698,6 +706,10 @@ def _cohort_result(frame,arguments):
             "末月可能不完整；按实际最后观测日披露，不证明数据完整性或因果关系。",
             "retention为百分比，size/user_counts为逐月去重用户数；event_col仅声明事件列，不筛选事件值。",
             "排除原因可能重叠，excluded_rows为联合排除记录数；缺失的业务含义未知。"]}
+    from copy import deepcopy
+    result['cohort_method']=dict(deepcopy(args),observed_dates=deepcopy(result['observation_window']),
+        final_month_incomplete=result['final_month_incomplete'],**deepcopy(observation))
+    return result
 
 
 def cohort_method_items(method):
@@ -1179,6 +1191,8 @@ def _top_n_selection(frame,arguments):
         "limitations":["按输入记录排序并截取前 n 条；不等于分组贡献或独立用户排行。",
             "沿用原 sort_values 的并列次序和缺失置后规则；缺失与非有限单元格沿原 JSON 口径显示未知，不解释其业务含义。",
             "有限数值使用原值序列化，不预先舍入；当前排行不证明因果、未来表现或总体代表性。"]}
+    result['ranking_method']={'sort_by':sort_by,'ascending':ascending,'requested_n':n,
+        'columns':list(selected),'source_rows':len(frame),'returned_rows':len(top)}
     return top,result
 
 
@@ -1214,17 +1228,15 @@ _CONTRIBUTION_OBSERVATION_ITEMS=(
     ('overlap_rows','两期重叠记录数',('metric','dimension','date_column')))
 
 
-def contribution_method(result, result_path):
+def _contribution_method(result):
     """Exact original windows and unrounded operands for this output member."""
     from copy import deepcopy
-    denominator={'decomposition':'contribution_pct','total_change_pct':'total_change_pct',
-        'daily_normalized':'daily_change_pct'}.get(result_path[0])
     return {'aggregation':result['agg_func'],'metric':result['metric'],'dimension':result['dimension'],
         'date_column':result['parameters']['date_col'],'reference_date':result['reference_date'],
         'periods':{key:{name:deepcopy(result[key][name]) for name,_ in _CONTRIBUTION_PERIOD_ITEMS}
             for key in ('period_a','period_b')},'observation':deepcopy(result['observation']),
         'percentage_denominators':deepcopy(result['percentage_denominators']),
-        'denominator_values':{key:value for key,value in result['percentage_denominator_values'].items() if key==denominator}}
+        'denominator_values':deepcopy(result['percentage_denominator_values'])}
 
 
 def contribution_method_items(method):
@@ -1512,6 +1524,7 @@ def _contribution_result(df,arguments):
     if observation["excluded_rows"]:data["completion_gaps"].append(f"原范围有 {observation['excluded_rows']} 条缺失或无效记录被排除；仅有效范围已计算。")
     if total_change==0:data["completion_gaps"].append("总变化为0，贡献百分比未知；绝对贡献仍保留。")
     data["status"]="partial" if data["completion_gaps"] else "complete"
+    data['contribution_method']=_contribution_method(data)
     json.dumps(data,allow_nan=False,default=str)
     return data
 
@@ -1674,10 +1687,11 @@ def _funnel_result(df,arguments):
         temporal_order_verified=temporal,step_order=order,limitations=limitations,overall_operands=overall_operands)
     unknown=any(row.get("cumulative_rate" if mode=="rates" else "count") is None or (i>0 and row.get("step_conversion") is None) for part in [data]+list((groups or {}).values()) for i,row in enumerate(part["steps"]))
     data["status"]="partial" if unknown or data["overall_conversion"] is None or (mode=="steps" and df[args["user_col"]].isna().any()) else "complete"
+    data['funnel_method']=_funnel_method(data)
     return data
 
 
-def funnel_method(result):
+def _funnel_method(result):
     """Only this actual funnel branch's used configuration and exact operands."""
     from copy import deepcopy
     p=result['parameters'];mode=result['mode']

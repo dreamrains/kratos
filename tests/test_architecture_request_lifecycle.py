@@ -1,4 +1,5 @@
 from __future__ import annotations
+from tests.support.publication_runtime import _NativeProductModel
 
 import json
 import threading
@@ -151,7 +152,7 @@ def test_curve_chart_uses_receipted_values_and_rejects_modified_details(tmp_path
     from data_agent.config import get_config
     from data_agent.tools.result_reference import load_result_reference
     monkeypatch.setattr(get_config(), "sessions_dir", tmp_path / "sessions")
-    loop = AgentLoop(client=object(), session_id="curve-result")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('curve_fitting',)), session_id="curve-result")
     persist_original_data(loop,"retention",pd.DataFrame({"x":range(1,7),"y":[.5,.3,.24,.18,.15,.14]}))
     with use_agent_context(loop.context):
         native_operation_request(loop,'拟合retention原x/y六观测并核原拟合曲线；不借事后手建回执授方法。',['curve_fitting'])

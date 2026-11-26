@@ -104,6 +104,8 @@ def create_pending_upload(filename,stream):
     try:
         destination=temporary/filename
         with destination.open('xb') as output:shutil.copyfileobj(stream,output)
+        if destination.stat().st_size==0:
+            raise UploadBindingError('Empty upload has no input bytes')
         record={'schema_version':1,'upload_id':upload_id,'filename':filename,
             'size':destination.stat().st_size,'sha256':_sha256_file(destination),
             'status':'pending','session_id':'','created_at':_now()}
@@ -733,7 +735,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             return matches[0]
 
         def accepted_record(source, receipt, action):
-            from data_agent.agent.publication.source_archives import verify_recorded_source_change
+            from data_agent.agent.execution_authorization import verify_recorded_source_change
 
             root = root_for(source)
             original = originals[source]

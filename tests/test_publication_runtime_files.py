@@ -143,7 +143,7 @@ def test_normal_app_quality_actual_upload_plan_diagnosis_sse_save_refresh_export
     content="检测上传数据的基础质量，将其命名为experiment；交付问题清单、逐列有效观测与IQR范围、原范围和问题总数，只作诊断，不宣称数据已就绪或记录必然错误。"
     specs=[{"kind":"table","scope":{"datasets":["experiment"],"parameters":{"quality_output":key}}} for key in ["issues","column_diagnostics","observation"]]
     specs.append({"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"count","parameters":{"quality_output":"total_issues"}}})
-    model=_NativeProductModel(content,"experiment","detect_data_quality",{"name":"experiment"},specs)
+    model=_NativeProductModel(content,"experiment","detect_data_quality",{"name":"experiment"},specs,product_filters=[{'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'issues'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'column_diagnostics'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'observation'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'total_issues'}}])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
     sid="s3_quality_"+case;raw=frame.to_csv(index=False).encode("utf-8")
     with app.test_client() as http:
@@ -325,7 +325,7 @@ def test_normal_app_type_advice_upload_plan_sse_save_refresh_export(engine,case,
     origin,cfg=engine;origin._reset_turn_tracking();frame=pd.DataFrame({"value":values})
     content="分析上传数据的类型建议，将其命名为experiment；交付建议和建议所用样本范围。"
     specs=[{"kind":"table","scope":{"datasets":["experiment"],"parameters":{"type_advice_output":key}}} for key in ["suggestions","observation"]]
-    model=_NativeProductModel(content,"experiment","suggest_column_types",{"name":"experiment"},specs)
+    model=_NativeProductModel(content,"experiment","suggest_column_types",{"name":"experiment"},specs,product_filters=[{'kind': 'claim', 'tool': 'suggest_column_types', 'dataset': 'experiment', 'parameters': {'type_advice_output': 'suggestions'}}, {'kind': 'claim', 'tool': 'suggest_column_types', 'dataset': 'experiment', 'parameters': {'type_advice_output': 'observation'}}])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
     sid="s3_type_advice_"+case;raw=frame.to_csv(index=False).encode("utf-8")
     with app.test_client() as http:
@@ -515,7 +515,7 @@ def test_normal_app_interpret_upload_plan_sse_save_refresh_export(engine,case):
     content="分析上传数据，将其命名为experiment；交付列角色、粒度和主题候选及日期解析范围，具体分析仍需核对方法前提。"
     keys=["columns_classified","grain_basis","theme_basis","date_observation","time_range","cross_dataset_hints"]
     specs=[{"kind":"table","scope":{"datasets":["experiment"],"parameters":{"interpret_output":key}}} for key in keys]
-    model=_NativeProductModel(content,"experiment","interpret_dataset",{"name":"experiment"},specs)
+    model=_NativeProductModel(content,"experiment","interpret_dataset",{"name":"experiment"},specs,product_filters=[{'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'columns_classified'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'grain_basis'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'theme_basis'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'date_observation'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'time_range'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'cross_dataset_hints'}}])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
     sid="s3_interpret_"+case;raw=frame.to_csv(index=False).encode("utf-8")
     with app.test_client() as http:
@@ -627,7 +627,7 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
     from data_agent.tools.report import export_assistant_reply
     origin,cfg=engine;origin._reset_turn_tracking();content="解释第一份上传数据，将其命名为experiment；第二份将其命名为peer；交付这两份来源之间的候选共享列与原范围，不直接批准合并。"
     specs=[{"kind":"table","scope":{"datasets":["experiment","peer"],"parameters":{"interpret_output":"cross_dataset_hints"}}}]
-    model=_InterpretMultiModel(content,"experiment","interpret_dataset",{"name":"experiment"},specs)
+    model=_InterpretMultiModel(content,"experiment","interpret_dataset",{"name":"experiment"},specs,product_filters=[{"kind":"claim","tool":"interpret_dataset","dataset":"experiment","parameters":{"interpret_output":"cross_dataset_hints"}}])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
     sid="s3_interpret_two_sources";raws=[b"user_id,amount\n1,3\n2,4\n",b"user_id,visits\n1,2\n2,1\n"]
     with app.test_client() as http:
@@ -641,7 +641,7 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
         operations=sorted({registry.get(name).execution_domain for name in permitted})
         model.authorization_scope={'decision':'allow',
         'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':operations,'fields':None,'row_scope':None,'allow_derived':True} for _source_name in []],
+        'sources':[{'source_ref':'upload:'+ticket['upload_id'],'operations':operations,'fields':None,'row_scope':None,'allow_derived':True} for ticket in tickets],
         'operations':operations,
         'parameter_limits':[],
         'method_limits':[{'operation':operation,'methods':[name for name in permitted
@@ -786,7 +786,7 @@ class _ReadPagingModel(_NativeProductModel):
     """Uses only actual tool messages to request a bounded continuation."""
     def __init__(self,content,args):
         specs=[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}]
-        super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},specs,[("read_file",args)])
+        super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},specs,[("read_file",args)],product_filters=[{"kind":"claim","tool":"describe_dataset","dataset":"experiment","statistic":"rows"}])
         self.reading=False;self.pages=[];self.page_args=args
     def chat(self,messages,system="",tools=None,**kw):
         from tests.support.fixed_compaction import fixed_compaction_response
@@ -931,7 +931,7 @@ def test_file_delivery_normal_app_plan_save_refresh_export(engine,case):
     if case!="empty_catalog":fp.parent.mkdir(parents=True,exist_ok=True);fp.write_bytes(b"" if case=="empty" else b"alpha\nbeta\n")
     tool="list_files" if "catalog" in case else "read_file";args={"pattern":"*.txt"} if tool=="list_files" else {"path":path,"limit":1}
     content="仅交付文件原文片段或文件目录，不计算文件内数据结论。"
-    model=_NativeProductModel(content,None,tool,args,[_file_spec(tool,**args)])
+    model=_NativeProductModel(content,None,tool,args,[_file_spec(tool,**args)],product_filters=[{"kind":"claim","tool":tool}])
     model.authorization_files=([{'path':path,'sha256':'sha256:'+hashlib.sha256(fp.read_bytes()).hexdigest()}] if fp.is_file() else [])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
     with app.test_client() as http:
@@ -1009,7 +1009,7 @@ def test_file_delivery_commit_rechecks_actual_source_after_render(engine,tool):
     source=root/'read.txt';source.write_text('alpha',encoding='utf-8')
     args={'path':'read.txt'} if tool=='read_file' else {'pattern':'*.txt'}
     original='交付文件范围'
-    model=_NativeProductModel(original,None,tool,args,[_file_spec(tool,**args)])
+    model=_NativeProductModel(original,None,tool,args,[_file_spec(tool,**args)],product_filters=[{"kind":"claim","tool":tool}])
     model.authorization_files=[{'path':'read.txt','sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}]
     def change_before_commit(loop,message,body):
         assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
@@ -1130,7 +1130,8 @@ def test_rule_persistence_normal_app_context_read_upload_and_accepted_answer(eng
     assert answer['source_snapshot']['data_identities']['experiment']==meta['data_identity']
     assert script.prompts and all(expected in p and "CURRENT_SESSION_ONLY" in p and "FOREIGN_SESSION_ONLY" not in p for p in script.prompts)
     rule_result=next(d["web"]["summary"] for e,d in events if e=="tool_result" and d["name"]=="show_project_rules")
-    assert expected in rule_result and "CURRENT_SESSION_ONLY" in rule_result and "FOREIGN_SESSION_ONLY" not in rule_result
+    assert expected in script.rule_result and "CURRENT_SESSION_ONLY" in script.rule_result and "FOREIGN_SESSION_ONLY" not in script.rule_result
+    assert rule_result=="工具原件已保存；公开内容以本轮正式答复为准。"
     assert rules.path.read_bytes()==expected.encode("utf-8") and ProjectRules(path=rules.path).content==expected
     assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
     exported=export_assistant_reply(sid,answer["body"],"md");assert exported["status"]=="exported"

@@ -1,3 +1,4 @@
+from tests.support.source_units import external_source_write
 """Unique named-delta guards; original v2, numerical and app matrices remain."""
 from data_agent.tools.registry import registry
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -163,7 +164,7 @@ def test_pending_card_currentness_uses_actual_source_permission_canonical_and_du
     assert confirmation_binding_is_current(record,context=loop.context,scope=scope)
     before=service._store(loop.session_id).events_path.read_bytes()
     if fault=='version':
-        loop.context.workspace.add('orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[99]*12}))
+        external_source_write(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[99]*12}),restore=True)
         loop.context.workspace.persist_dataset(loop.session_id,'orders');loop.context.workspace.save_meta(loop.session_id)
     elif fault=='permission':scope=replace(scope,phase='execution',allowed_datasets=frozenset())
     elif fault=='canonical_origin':
@@ -187,7 +188,7 @@ def test_stale_actual_source_is_rejected_at_original_resume_before_answer_applic
     from data_agent.agent.confirmation.models import ConfirmationStatus
     loop,_,frame,proposal,_=_setup(engine)
     active=_suspend(loop,frame,proposal)
-    loop.context.workspace.add('orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[88]*12}))
+    external_source_write(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[88]*12}),restore=True)
     loop.context.workspace.persist_dataset(loop.session_id,'orders');loop.context.workspace.save_meta(loop.session_id)
     with pytest.raises(ConfirmationVersionConflict):
         confirmation_runtime.resolve_confirmation(loop, active,'confirm_amendment',expected_version=active.version,idempotency_key='actual_stale')

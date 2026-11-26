@@ -95,7 +95,7 @@ def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(e
     raw=encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'effect', 'ref': effect['id']}]}]})
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(raw).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial"
-    assert "操作部分完成" in body and result["dataset"] in body and "text" in body
+    assert "操作部分完成" in visible_text(body) and result["dataset"] in visible_text(body) and "text" in visible_text(body)
 
 
 @pytest.mark.parametrize("fault",["filled","remaining","status","scope","before","child",
@@ -574,7 +574,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
         sections=_component_json.loads(proposal).get('sections', []),selected=selected).as_dict()
     _save_native_case_observation(tmp_path,loop,'published-answer',answer=answer,review_inputs=audits)
     assert len(audits)==1 and answer['audit_status']=='incomplete'
-    assert any(issue['code']=='audit_obligation_missing' for issue in answer['issues'])
+    assert any(issue['code']=='audit_obligation_result' for issue in answer['issues'])
     assert {o['status'] for o in answer['requirement_outcomes']}=={'partial'}
     assert next(c for c in answer['source_snapshot']['claims'] if c['id']==table['id'])['value']==table['value']
     assert any(t['kind']=='claim' and t.get('ref')==table['id'] and t['disposition']=='accepted' for t in answer['render_trace'])
@@ -654,25 +654,29 @@ def test_transform_resample_tampered_scope_is_rejected_for_facts_and_effects(eng
 
 
 @pytest.mark.parametrize("method,expected",[("sum",4.),("mean",2.),("count",2),("size",3),("nunique",2),("min",1.),("max",3.),("median",2.),("std",2**.5)])
-def test_transform_all_public_aggregations_have_independent_actual_values(engine,method,expected):
-    from data_agent.tools.data_transform import transform_data
-    loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"group":["A"]*3,"amount":[1.,3.,None]}))
-    result=json.loads(native_method_call(loop, 'transform_data', "orders","group_aggregate",group_by=["group"],aggregations=[{"column":"amount","functions":[method]}]))
-    assert result["measurement_records"][0]["amount_"+method]==pytest.approx(expected)
+def test_transform_all_public_aggregations_have_independent_actual_values(method,expected):
+    from data_agent.tools.data_transform import _transform_parameters,_transform_result
+    source=pd.DataFrame({"group":["A"]*3,"amount":[1.,3.,None]})
+    args={'name':'orders','operation':'group_aggregate','group_by':['group'],
+        'aggregations':[{'column':'amount','functions':[method]}]}
+    result,_,_=_transform_result(source,'group_aggregate',_transform_parameters(args))
+    assert result.iloc[0]['amount_'+method]==pytest.approx(expected)
+    assert source['amount'].tolist()[:2]==[1.,3.] and pd.isna(source['amount'].iloc[2])
 
 
 @pytest.mark.parametrize("freq,days,values",[("D",["2026-10-01","2026-10-02"],[1.,3.]),("W",["2026-10-04"],[4.]),("ME",["2026-10-31"],[4.]),("QE",["2026-12-31"],[4.]),("YE",["2026-12-31"],[4.]),
     (None,["2026-10-04"],[4.]),("M",["2026-10-31"],[4.]),("Q",["2026-12-31"],[4.]),("Y",["2026-12-31"],[4.])])
-def test_transform_all_public_resample_frequencies_preserve_sum_and_bucket_identity(engine,freq,days,values):
-    from data_agent.tools.data_transform import transform_data
-    loop,_=engine;persist_original_data(loop,"orders",pd.DataFrame({"day":["2026-10-01","2026-10-02"],"amount":[1.,3.]}))
-    result=json.loads(native_method_call(loop, 'transform_data', "orders","resample",date_col="day",freq=freq,resample_agg={"amount":"sum"}))
-    assert [r["day"][:10] for r in result["measurement_records"]]==days
-    assert [r["amount"] for r in result["measurement_records"]]==values
-    assert result["resample_audit"]["excluded_rows"]==0 and result["status"]=="complete"
-    assert result['resample_audit']['method']=={'date_column':'day','frequency':{None:'W','M':'ME','Q':'QE','Y':'YE'}.get(freq,freq),
+def test_transform_all_public_resample_frequencies_preserve_sum_and_bucket_identity(freq,days,values):
+    from data_agent.tools.data_transform import _transform_parameters,_transform_result
+    source=pd.DataFrame({'day':['2026-10-01','2026-10-02'],'amount':[1.,3.]})
+    args={'name':'orders','operation':'resample','date_col':'day','freq':freq,'resample_agg':{'amount':'sum'}}
+    result,_,audit=_transform_result(source,'resample',_transform_parameters(args))
+    assert result['day'].dt.strftime('%Y-%m-%d').tolist()==days
+    assert result['amount'].tolist()==values
+    assert audit['excluded_rows']==0 and audit['effective_rows']==audit['source_rows']==2
+    assert audit['method']=={'date_column':'day','frequency':{None:'W','M':'ME','Q':'QE','Y':'YE'}.get(freq,freq),
         'aggregation':{'amount':'sum'}}
-    assert result['rows']==len(days)
+    assert len(result)==len(days)
 
 
 class _PartialResampleViewReview:
@@ -888,16 +892,20 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         sum_scope={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
         proposal={'results':[{'source_ref':original_source,'meaning':'本原请求明确要求的原范围结果','scope':sum_scope}],
                   'explicit_limit_refs':[original_source]}
+        from data_agent.agent.publication.answer_source import build_view
+        view=json.loads(_publication_owner.publication_prompt(loop).split('</accepted_answer_contract>\n',1)[1])
+        answer_slot,=[slot for slot,identity in view['answer_slots'].items() if identity==original_ref['answer_id']]
+        original_public=build_view(first,'turn')[0]
         read_args={'path':original_ref['path'],'expected_sha256':original_ref['sha256'].removeprefix('sha256:'),
-                   'offset':0,'max_chars':2000}
+                   'view':'accepted_answer','source_answer':answer_slot,'scope':'turn','offset':0,'max_chars':2000}
         from tests.support.execution_authorization import authorize_existing_request
-        authorize_existing_request(loop,permitted='all',files=[{'path':original_ref['path'],'sha256':original_ref['sha256']}],
+        authorize_existing_request(loop,permitted='all',answer_refs=[{'answer_ref':original_ref,'product_refs':None}],
             proposed=[ToolCall('authored-historical-read','read_file',read_args)])
         kernel_request_frame(loop,['continue_analysis','ask_user_question','read_file'],proposed=[
             ToolCall('partial-continue','continue_analysis',{}),
             ToolCall('partial-new-sum-scope','ask_user_question',{'necessary_scope':json.dumps(proposal,ensure_ascii=False)}),
             *[ToolCall('partial-original-read-'+str(offset),'read_file',{**read_args,'offset':offset})
-              for offset in range(0,len(first_raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')),2000)]])
+              for offset in range(0,len(encode(original_public)),2000)]])
         continued, result = native_tool_receipt(loop, 'automatic', 'continue_analysis', {})
         assert continued and result['status'] == 'continued'
         assert current_root['business_requirement_id'] == root['id'] and current_root['id'] != root['id']
@@ -907,11 +915,13 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         pages=[]
         while True:
             read_id,page=native_tool_receipt(loop,'automatic','read_file',read_args)
-            assert read_id and page['schema_version']=='file_page.v1',page
+            assert read_id and page['schema_version']=='accepted_answer_source_page.v1',page
             pages.append(page)
             if page['next_offset'] is None:break
             read_args={**read_args,'offset':page['next_offset']}
-        assert json.loads(''.join(page['content'] for page in pages))==first
+        assert json.loads(''.join(page['content'] for page in pages))==original_public
+        assert original_public['answer_id']==first['answer_id'] and original_public['body']==first['body']
+        assert accepted_answer_owner.read_answer(loop.session_id,original_ref)==first
         observations.save('actual-complete-original-read-for-normal-B',pages=pages)
         traces = {'projection': [], 'binding': [], 'trust': [], 'uses': []}
         actual_projection = deliveries.project_deliveries

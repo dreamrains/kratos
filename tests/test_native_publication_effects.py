@@ -1,3 +1,4 @@
+from tests.support.source_units import external_source_write
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -76,7 +77,7 @@ def test_operation_effect_rejects_mismatched_parameters_parent_object_and_author
     if fault=="changed_object":
         from data_agent.agent.execution_authorization import require_tool_permission
         require_tool_permission(loop,'preview_data',{'name':'features'})
-        loop.context.workspace.add("features",pd.DataFrame({"amount":[1]}))
+        external_source_write(loop,"features",pd.DataFrame({"amount":[1]}))
     with pytest.raises(ValueError):resolve_operation_effect(session_id="other" if fault=="foreign_session" else loop.session_id,receipt_id=rid)
 
 

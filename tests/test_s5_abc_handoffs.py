@@ -1,5 +1,5 @@
 """Bounded A/B/C handoff witnesses; fixed reviews do not prove natural semantics."""
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
 from tests.support.component_drafts import component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner

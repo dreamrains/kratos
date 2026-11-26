@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from tests.support.publication_inputs import verified_dispatch_original
 from data_agent.tools.registry import registry
 from tests.support.publication_inputs import persist_original_data
@@ -70,7 +71,7 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
         assert point['target']['tool']=='curve_fitting' and point['target']['parameters']==registry.get(point['target']['tool']).effective_arguments(receipt['arguments'])
         traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==point['id'] and t['disposition']=='accepted']
         assert traces
-        assert all(answer['body'][t['start']:t['end']]==t['rendered_text'] and t['rendered_text'] for t in traces)
+        assert all(answer['body'][t['start']:t['end']]==span_text(answer, t) and span_text(answer, t) for t in traces)
     from pathlib import Path
     import os
     evidence=Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
@@ -172,11 +173,11 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
         assert row['coordinate']['x']==result['points'][index]['x']==index+1
         assert point['target']['parameters']==registry.get(point['target']['tool']).effective_arguments(args)
     traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['ref']==series['id'] and t['disposition']=='accepted']
-    assert traces and all(answer['body'][t['start']:t['end']]==t['rendered_text'] for t in traces)
+    assert traces and all(answer['body'][t['start']:t['end']]==span_text(answer, t) for t in traces)
     assert all(['target','curve_observation','observed_x_range'] in t['product_detail_paths']
         and ['target','curve_observation','effective_n'] in t['product_detail_paths'] for t in traces)
     from tests.support.rendered_text import has_record
-    assert all(any(has_record(t['rendered_text'],{'x（原值）':i+1,'观测值（原值）':expected[i]}) for t in traces) for i in range(365))
+    assert all(any(has_record(span_text(answer, t),{'x（原值）':i+1,'观测值（原值）':expected[i]}) for t in traces) for i in range(365))
     aa_path=cfg.sessions_resolved/loop.session_id/message['answer_ref']['path'];aa_raw=aa_path.read_bytes()
     exported=export_assistant_reply(loop.session_id,answer['body'],'md',reply_id=message['reply_id'])
     assert exported['status']=='exported'
@@ -602,8 +603,13 @@ def test_periods_closed_adapter_rejects_coherent_but_false_actual_values(engine,
     _save_native_case_observation(tmp_path,loop,"period-adapter-rejection",fault=fault,mutations=mutations,
         rejected_type=type(rejected.value).__name__,rejected_code=getattr(rejected.value,"code",None))
     assert mutations, "The real original receipt must be loaded and changed before rejection."
-    expected_code="native_combined_scope" if fault=="scope" else "result_contract_mismatch"
-    assert isinstance(rejected.value,ContractError) and rejected.value.code==expected_code
+    # The retired publication counter replay no longer re-counts this source.
+    # Its actual original rows and this exact injected change remain observed;
+    # the unique adapter rejects the changed member against its sealed digest.
+    if fault=='scope':
+        assert mutations[0]['original_result']['period_a']['rows']==2
+        assert mutations[0]['mutated_result']['period_a']['rows']==99
+    assert isinstance(rejected.value,ContractError) and rejected.value.code=='result_contract_mismatch'
 
 
 @pytest.mark.parametrize("fault",[None,"date","dimensions","formula","metric","kind"])

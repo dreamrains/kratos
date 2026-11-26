@@ -1,3 +1,5 @@
+from tests.support.source_units import external_source_write
+from tests.support.publication_inputs import persist_original_data
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -34,7 +36,7 @@ def scenario(engine, *, fault=None, fragments=False):
     if fault == "wrong_net": frame.loc[0,"net_contribution"] = 81
     if fault == "zero_denominator": frame.loc[7:,"orders"] = 0
     end = "2026-09-19" if fault == "uneven" else "2026-09-20"
-    loop.context.workspace.add("action_sales", frame)
+    persist_original_data(loop,"action_sales", frame)
     # One scalar native measurement owns one metric. Freeze all four
     # original columns separately; no row may borrow the other three metrics.
     goals=comparison_goal_deliveries('action_sales',['amount','campaign_cost','net_contribution','orders'],
@@ -176,7 +178,7 @@ def test_stale_or_inconsistent_inputs_fail_closed_and_model_prose_has_no_authori
     assert has_number(answer["body"], "net_contribution：差值", 35)
     frame=loop.context.workspace.get("action_sales").copy()
     frame.loc[0,"amount"] += 1
-    loop.context.workspace.add("action_sales",frame)
+    external_source_write(loop,"action_sales",frame,restore=True)
     for old in (rid,calc_id):
         with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=old)[0]
     assert component_snapshot(loop).as_dict()["claims"]==[]

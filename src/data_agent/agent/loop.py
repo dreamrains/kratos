@@ -21,28 +21,20 @@ from data_agent.config import get_config
 from data_agent.llm.client import LLMClient
 from data_agent.agent.execution_authorization import (
     authorization_needed as _authorization_needed,
-    require_tool_permission as _require_execution_permission,
     prompt_hint as _execution_permission_hint,
 )
 from data_agent.agent.request_context import current_request_message
-from data_agent.agent.publication.turns import dispatch_guard_identity as _frame_guard_identity
 
 from data_agent.tools.registry import registry
 from data_agent.utils.logging import get_logger
 from data_agent.agent.compact import CompactState, persist_large_output, micro_compact
 
+from data_agent.tools.result_reference import structured_result_identity
 from data_agent.tools._utils import persist_detail
 
 TOOL_SUMMARY_THRESHOLD = 3000  # chars: auto-persist tool output exceeding this
 
 
-def _structured_detail_identity(tool_call_id: str, data: Any) -> tuple[str, str]:
-    """Return a bounded content address and the canonical payload digest."""
-    payload_digest = hashlib.sha256(
-        json.dumps(data, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
-    ).hexdigest()
-    call_digest = hashlib.sha256(str(tool_call_id).encode("utf-8")).hexdigest()
-    return f"result-{call_digest[:12]}-{payload_digest[:12]}", f"sha256:{payload_digest}"
 
 
 from data_agent.agent.context import AgentContext, _claim_authoritative_scope_controller, get_current_context, set_current_context, use_agent_context
@@ -346,7 +338,7 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
             # C14/offered-contract checks precede this original scope guard.
             from data_agent.agent.publication.turns import qualify_read
             try:
-                qualify_read(loop, loop._active_request_frame, arguments)
+                qualify_read(loop, loop._active_request_frame, arguments,fresh=True)
             except (ValueError, OSError, KeyError, TypeError) as exc:
                 return json_dumps({'error': str(exc), 'error_type': getattr(exc, 'code', 'answer_source_identity')}, ensure_ascii=False)
         try:
@@ -888,7 +880,7 @@ class AgentLoop:
                 detail_ref = f" [detail: {reference['path']}]"
         elif tool_result.data is not None:
             try:
-                detail_key, _ = _structured_detail_identity(tc.id, tool_result.data)
+                detail_key, _ = structured_result_identity(tc.id, tool_result.data)
                 detail_path = persist_detail(self.session_id, detail_key, tool_result.data)
                 detail_ref = f" [detail: tool_outputs/{detail_path.name}]"
             except Exception:
@@ -1234,7 +1226,7 @@ class AgentLoop:
                     # rounds. A fixed-length call hash plus the payload digest
                     # keeps the path stable, bounded, and immutable. The same
                     # helper is used for the reference shown to the model.
-                    detail_key, structured_result_sha256 = _structured_detail_identity(
+                    detail_key, structured_result_sha256 = structured_result_identity(
                         str(tool_call_id or tool_name), structured_data
                     )
                     detail_path = persist_detail(self.session_id, detail_key, structured_data)
@@ -1958,14 +1950,17 @@ class AgentLoop:
         def retain(retirement, sources):
             if prepared:
                 raise ContractError('input_transaction_owner', 'One input call cannot prepare two scope transitions.')
-            prepared.append((copy.deepcopy(retirement), sources,
-                {r['id'] for r in self.context.analysis_state.tool_receipts}, copy.deepcopy(call.arguments)))
+            from data_agent.session.history import _session_dir
+            metadata=_session_dir(self.session_id)/'workspace_meta.json'
+            prepared.append((retirement, sources,
+                {r['id'] for r in self.context.analysis_state.tool_receipts}, copy.deepcopy(call.arguments),
+                (metadata,metadata.read_bytes() if metadata.exists() else None)))
         def finish(receipt_id=None):
             nonlocal closed
             if not prepared:
                 return
             with self._tool_lock:
-                _, _, previous_receipts, arguments = prepared[0]
+                _, _, previous_receipts, arguments, _ = prepared[0]
                 current = next((r for r in self.context.analysis_state.answer_requirements
                     if r.get('request_root') and r.get('lifecycle_status') == 'active'
                     and r.get('source_message_ref') == frame.request_id), None)
@@ -1985,24 +1980,23 @@ class AgentLoop:
         finally:
             if prepared and not closed:
                 with self._tool_lock:
-                    retirement, sources, _, _ = prepared[0]
+                    retirement, sources, _, _, (metadata,original_meta) = prepared[0]
                     # commit_ingestion owns data/file/trust rollback. Surviving
                     # writes without closure must not regain old plan authority.
-                    if encode(self.context.workspace._publication_source_identities()) != sources:
+                    if ((metadata.read_bytes() if metadata.exists() else None)!=original_meta
+                            or encode(self.context.workspace._publication_source_identities()) != sources):
                         raise ContractError('input_rollback_unknown_effect', 'Input outcome changed sources without a closed current effect; old plan was not restored.')
                     self.rollback_bound_upload(retirement)
                     self._native_admission_state = None
 
-    def _invoke_tool(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
-                     _require_permission=_require_execution_permission, *, _admission_error=None,
+    def _invoke_tool(self, tc, round_num, frame, *, _admission_error=None,
                      _carried=False):
         """The normal owner and kernel routes share one input cleanup scope."""
-        from data_agent.agent.publication.facts import execution_originals
+        from data_agent.agent.execution_authorization import execution_originals
 
         before = len(self.messages)
         with execution_originals(), self._input_preparation_transaction(frame, tc) as (retain, finish):
-            events = self._invoke_tool_prepared(tc, round_num, frame, _scope_guard,
-                _require_permission, on_input_preparation=retain, _admission_error=_admission_error)
+            events = self._invoke_tool_prepared(tc, round_num, frame, on_input_preparation=retain, _admission_error=_admission_error)
             if not any(e['type'] in {'error','tool_issue','suspended'} for e in events):
                 finish()
         if _carried:
@@ -2014,10 +2008,7 @@ class AgentLoop:
                                       if message.get('tool_call_id') != tc.id]
         return events
 
-    def _invoke_tool_prepared(self, tc, round_num, frame, _scope_guard=_protected_scope_guard,
-                     _require_permission=_require_execution_permission, *, on_input_preparation=None, _admission_error=None,
-                     _scope_code=_protected_scope_guard.__code__, _permission_code=_require_execution_permission.__code__,
-                     _frame_guards=_frame_guard_identity, _frame_guards_code=_frame_guard_identity.__code__):
+    def _invoke_tool_prepared(self, tc, round_num, frame, *, on_input_preparation=None, _admission_error=None):
         """One admission/execution/receipt owner, independent of scheduling."""
         from copy import deepcopy
         from data_agent.agent.publication.contracts import ContractError, encode
@@ -2035,60 +2026,9 @@ class AgentLoop:
         turn_state = getattr(self.context, "turn_state", None)
         try:
             with self._tool_lock:
-                if (_scope_guard.__code__ is not _scope_code or _require_permission.__code__ is not _permission_code
-                        or _frame_guards.__code__ is not _frame_guards_code
-                        or _frame_guards(type(frame)) != frame.guards_json):
-                    raise ContractError('execution_authorization_owner', '真实派发守卫或许可所有者已变化。')
                 if _admission_error is not None:
                     raise _admission_error
-                pre_scope = self.__context_operation("refresh")
-                if pre_scope.phase == 'error':
-                    raise ContractError(pre_scope.error_type or 'tool_scope', pre_scope.message)
-                if self._interrupt_event.is_set():
-                    raise ContractError("cancelled", "本轮已取消。")
-                frame.validate_admission(self)
-                frame.require_offered_tool(self, registry, tc.name)
-                from data_agent.agent.execution_authorization import canonical_action_arguments
-                args = canonical_action_arguments(self, tc.name, args)
-                definition = registry.get(tc.name)
-                errors = definition.argument_errors(args)
-                if errors:
-                    raise ContractError('invalid_tool_arguments', encode(errors), path=errors[0]['path'],
-                                        fault_scope='call', recoverability='correct_proposal')
-                permission_error = None
-                try:
-                    _require_permission(self, tc.name, args)
-                except ContractError as exc:
-                    if exc.code == 'execution_not_authorized' and turn_state is not None:
-                        turn_state.ensure_can_call(tc.name, args)
-                        budget_checked = True
-                        if turn_state.consecutive_errors >= turn_state.budget.max_consecutive_errors:
-                            raise BudgetExceeded('Consecutive proposal errors reached the original limit.', code='consecutive_tool_errors')
-                        repeats = turn_state.repeated_errors.get(turn_state._error_key(tc.name, args), 0)
-                        if repeats >= turn_state.budget.max_repeated_tool_errors:
-                            raise BudgetExceeded('重复提议同一未获许可动作，保留已核结果。',
-                                                 code='repeated_nonblocking_permission') from exc
-                    if exc.code != 'execution_not_authorized' or tc.name not in {
-                            'describe_dataset', 'compare_periods', 'curve_fitting'}:
-                        raise
-                    permission_error = exc
-                if tc.name not in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis', 'replace_current_analysis_source'}:
-                    suspension = confirmation_runtime.confirmation_checkpoint(self, scope=pre_scope)
-                    if suspension is not None:
-                        self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
-                            'content': 'Suspended for user confirmation. confirmation_id=' + (suspension.confirmation_id or suspension.suspension_id)})
-                        return events + [self._suspended_event(suspension)]
-                from data_agent.agent.publication.continuation_view import repeated_calculation_scope, reject_repeated_calculation
-                repeated_scope = repeated_calculation_scope(self, frame, definition, args)
-                if repeated_scope is not None:
-                    from data_agent.agent.publication.snapshots import snapshot_for_turn
-                    reject_repeated_calculation(repeated_scope, snapshot_for_turn(self).as_dict())
-                if permission_error is not None:
-                    raise permission_error
-                source_version = self._tool_source_version(tc.name, args)
-                if turn_state is not None:
-                    turn_state.ensure_can_call(tc.name, args, source_version=source_version)
-                    budget_checked = True
+                definition=registry.get(tc.name)
                 from data_agent.agent.publication.turns import admit_native_call
                 admission=admit_native_call(self, frame, tc, definition, args,
                     on_input_preparation=on_input_preparation)
@@ -2097,37 +2037,9 @@ class AgentLoop:
                         'content': 'Suspended for user confirmation. confirmation_id=' +
                                    (admission.confirmation_id or admission.suspension_id)})
                     return events + [self._suspended_event(admission)]
-                if admission:
-                    self.__context_operation('refresh')
-                scope_error = _scope_guard(self, tc.name, args)
-                if scope_error:
-                    payload = json.loads(scope_error)
-                    raise ContractError(payload.get("error_type", "tool_scope"), payload.get("error", scope_error))
-                if admission is not True and definition.input_fields is not None:
-                    # Empty/native-metadata declarations create no new formal
-                    # plan. Reuse this invocation's already successful original
-                    # guard checkpoint before any field callback or execution.
-                    declarations = admission.get('execution_deliveries', []) if isinstance(admission, dict) else []
-                    suspension = self._confirm_native_input_fields(definition, args, declarations,
-                        guarded_scope=self.context.workspace_scope)
-                    if suspension is not None:
-                        self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
-                            'content': 'Suspended for user confirmation. confirmation_id=' +
-                                       (suspension.confirmation_id or suspension.suspension_id)})
-                        return events + [self._suspended_event(suspension)]
-                binding=operation_effects.capture_execution_binding(self,tc.name,args,admission=admission)
-                if isinstance(admission, dict):
-                    binding.update({key:value for key,value in admission.items() if key not in {'method','method_parameters'}})
-                request=next(r for r in self.context.analysis_state.answer_requirements
-                    if r.get('request_root') and r.get('source_message_ref')==frame.request_id)
-                binding['request_requirement_id']=request['id']
-                from data_agent.agent.execution_authorization import permission_identity
-                permission = permission_identity(self)
-                if permission is not None:
-                    binding['execution_authorization_ref'] = permission['request_ref']
-                binding['requirement_ids']=list(dict.fromkeys([request['id']]+binding.get('requirement_ids',[])))
-                binding=operation_effects.seal_execution_binding(self,binding)
-                frame.accept_admission(self, binding)
+                binding=admission
+                budget_checked=True
+                source_version=self._tool_source_version(tc.name,args)
                 if turn_state is not None:
                     turn_state.record_tool_call(tc.name, args, source_version=source_version)
             with self.__context_operation("use"), bind_turn_owner(self, frame):
@@ -2273,8 +2185,7 @@ class AgentLoop:
         return {'type':'tool_call','tool_call_id':call.id,'name':call.name,
             'round':round_num,'progress_label':label}
 
-    def _process_tool_calls(self, response, round_num, *, _frame_guards=_frame_guard_identity,
-                            _frame_guards_code=_frame_guard_identity.__code__):
+    def _process_tool_calls(self, response, round_num):
         """Scheduling only; every call passes through _invoke_tool."""
         from contextvars import copy_context
         from concurrent.futures import ThreadPoolExecutor
@@ -2289,9 +2200,6 @@ class AgentLoop:
         with self._tool_lock:
             for index, tc in enumerate(calls):
                 try:
-                    if (_frame_guards.__code__ is not _frame_guards_code
-                            or _frame_guards(type(response.request_frame)) != response.request_frame.guards_json):
-                        raise ContractError('execution_authorization_owner', '本帧真实派发守卫已变化。')
                     response.request_frame.require_offered_tool(self, registry, tc.name)
                 except ContractError as exc:
                     if exc.fault_scope == 'turn' or exc.recoverability == 'stop':
@@ -2846,5 +2754,4 @@ del _create_loop_context_dispatch_descriptor, _create_streaming_context_methods
 
 # Captured entries keep metadata aliases from becoming dispatch authority.
 del _authorization_needed
-del _require_execution_permission, _execution_permission_hint
-del _frame_guard_identity
+del _execution_permission_hint

@@ -18,6 +18,37 @@ def _original_answers(loop, cfg):
             for r in references}
 
 
+def _external_upload_input(loop, amount, filename):
+    """An independent real writer, through the current upload and input owners."""
+    from contextvars import Context
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.test_upload_object_binding import _single_business_upload
+    def ingest():
+        writer=AgentLoop(client=object(),session_id=loop.session_id,auxiliary_llm_client=object())
+        writer._restore_workspace()
+        ticket=_single_business_upload(writer,amount,filename)
+        args={'source':'upload:'+ticket.upload_id,'name':'external_input'}
+        native_operation_request(writer,'Load the independent external-input.csv as external_input; preserve every prior source.',['load_data'])
+        author=authorize_existing_request(writer,permitted=('load_data',),
+            files=[{'path':args['source'],'sha256':ticket.sha256}],
+            proposed=[ToolCall('independent_input','load_data',args)])
+        receipt,result=native_tool_receipt(writer,'registry','load_data',args)
+        assert receipt and result['status']=='loaded' and len(author.requests)==1,result
+        # Materialize the independent writer's actual new durable objects in
+        # the live host; this grants no access to the active model request.
+        before=loop.context.workspace._publication_source_identities()
+        for name,identity in writer.context.workspace._publication_source_identities().items():
+            if name in before:assert before[name]==identity
+            else:assert loop.context.workspace._restore_persisted_snapshot(name)
+        assert loop.context.workspace._restore_persisted_namespace_metadata()
+        original,=[row for row in writer.context.analysis_state.tool_receipts if row['id']==receipt]
+        return ticket,deepcopy(original),result
+    return Context().run(ingest)
+
+
 def _unchanged_state(loop, cfg):
     state = loop.context.analysis_state
     return (deepcopy(loop.context.workspace._publication_source_identities()),
@@ -43,13 +74,9 @@ def test_resolved_object_card_cannot_authorize_an_unowned_input_producer(engine,
     before = _unchanged_state(loop, cfg)
     with pytest.raises(ContractError, match='当前主响应归属'):
         current_turn_owner()
-    if route=='registry':
-        with pytest.raises(ContractError) as refused:
-            _reload_producer(route, {'source': str(tickets[0].path), 'name': 'm06_promo'})
-        assert refused.value.code=='request_frame'
-    else:
-        result = _reload_producer(route, {'source': str(tickets[0].path), 'name': 'm06_promo'})
-        assert result['code'] == 'request_frame' and result['phase'] == 'admission'
+    with pytest.raises(ContractError) as refused:
+        _reload_producer(route, {'source': str(tickets[0].path), 'name': 'm06_promo'})
+    assert refused.value.code=='request_frame'
     assert _unchanged_state(loop, cfg) == before
 
 
@@ -278,13 +305,14 @@ def test_real_external_upload_after_frame_rejects_input_without_another_transiti
     _authorize_existing_business_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
     state=loop.context.analysis_state
     frame = kernel_request_frame(loop, ['reload_data'])
-    external = _single_business_upload(loop, 300, 'external-input.csv')
+    external,external_receipt,external_result = _external_upload_input(loop, 300, 'external-input.csv')
+    assert external_receipt['tool_name']=='load_data' and external_result['status']=='loaded'
     identities = deepcopy(loop.context.workspace._publication_source_identities())
     history = deepcopy(loop.context.analysis_state.regression_history)
     originals = _original_answers(loop, cfg)
     call = ToolCall('original_stale_input','reload_data',{'source':str(source),'name':'m06_promo'})
     events = loop._invoke_tool(call, 0, frame)
-    assert [e['code'] for e in events if e['type']=='error']==['stale_request_source']
+    assert [e['issue']['code'] for e in events if e['type']=='tool_issue']==['stale_request_source']
     assert loop.context.workspace._publication_source_identities()==identities
     assert loop.context.analysis_state.regression_history==history
     assert not any(r.get('tool_call_id')==call.id for r in loop.context.analysis_state.tool_receipts)
@@ -327,14 +355,16 @@ def test_external_upload_during_input_is_retained_without_restoring_old_business
         # Enter at the real producer's read dependency, keeping the already
         # authorized registered callable unchanged. This independent host call
         # still performs original HTTP/ticket ingestion in its own ContextVars.
-        ticket = Context().run(_single_business_upload, loop, 300, 'external-input.csv')
+        ticket,external_receipt,external_result = _external_upload_input(loop, 300, 'external-input.csv')
         external.append(ticket)
         record_bytes = ticket.record_path.read_bytes()
         record = json.loads(record_bytes)
-        assert record['status']=='loaded' and record['sha256']==ticket.sha256
+        assert record['status']=='claimed' and record['sha256']==ticket.sha256
+        assert external_receipt['tool_name']=='load_data' and external_result['status']=='loaded'
         assert ticket.sha256=='sha256:'+hashlib.sha256(ticket.path.read_bytes()).hexdigest()
         namespace = deepcopy(loop.context.workspace._publication_source_identities())
-        name = record['dataset_name'];identity = namespace[name]
+        name = external_result['dataset'];identity = namespace[name]
+        assert external_receipt['data_identities'][name]==external_result['data_identity']==identity
         assert identity==loop.context.workspace._publication_data_identity(name)
         assert read_original_frame(loop,name)['amount'].tolist()==[300]
         assert loop.context.workspace.get(name) is None

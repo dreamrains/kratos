@@ -1,6 +1,7 @@
 """System audit tests for real-data analysis quality and knowledge memory flow."""
 
 from __future__ import annotations
+from tests.support.publication_runtime import _NativeProductModel
 
 import json
 from pathlib import Path
@@ -29,7 +30,7 @@ def audit_env(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(config_module, "_config", cfg)
     from data_agent.tools import discover_tools
     discover_tools()
-    loop=AgentLoop(client=object(),session_id='system_audit',project_name='system-audit')
+    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('analyze_time_series', 'assess_readiness', 'correlation_analysis', 'describe_dataset', 'load_data', 'record_evidence_record')),session_id='system_audit',project_name='system-audit')
     loop.context.workspace=Workspace()
     with use_agent_context(loop.context):yield cfg,loop
 

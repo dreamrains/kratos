@@ -13,7 +13,7 @@ import json
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
-from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+from tests.support.publication_runtime import native_operation_request, native_tool_receipt, _NativeProductModel
 from tests.support.slice3_original_inputs import (
     _f1_card_case, _native_accounting_actions, _native_payment_profile_actions,
 )
@@ -159,7 +159,17 @@ def test_original_f1_product_values_parameters_and_actual_native_lineage(engine,
             assert frames[1]['coupon_cost'].sum() == 6
         if cost == 'both':
             assert frames[1]['channel_cost'].tolist() == [2, 3, 5]
-        loop = AgentLoop(client=object(), session_id='f1_kernel_' + product + '_' + cost + '_' + phase)
+        session_id='f1_kernel_' + product + '_' + cost + '_' + phase
+        source_files={}
+        for name,frame in zip(names,frames):
+            path=cfg.workspace_resolved/'inbox'/(session_id+'_'+name+'.csv')
+            path.parent.mkdir(parents=True,exist_ok=True)
+            raw=frame.to_csv(index=False).encode('utf-8');path.write_bytes(raw)
+            source_files[name]={'path':str(path),'sha256':hashlib.sha256(raw).hexdigest()}
+        author=_NativeProductModel('',None,None,{},[],authorization_permissions=(
+            'load_data','start_analysis','derive_field','transform_data','preview_data'))
+        author.authorization_files=[{'path':row['path'],'sha256':'sha256:'+row['sha256']} for row in source_files.values()]
+        loop = AgentLoop(client=object(), session_id=session_id,auxiliary_llm_client=author)
         actions, target = _product_actions(names, product, 'kernel_' + phase, cost)
         selected_costs = 'coupon_cost和channel_cost' if cost == 'both' else 'coupon_cost'
         text = ('读取四张原始F1表并仅核' + product + '原生生产链；成本仅coupon_cost，'
@@ -169,17 +179,11 @@ def test_original_f1_product_values_parameters_and_actual_native_lineage(engine,
             native_operation_request(loop, text, ['load_data', 'start_analysis',
                                                   'derive_field', 'transform_data', 'preview_data'])
             inputs = {}
-            source_files = {}
             for name, frame in zip(names, frames):
-                path = cfg.workspace_resolved / 'inbox' / (loop.session_id + '_' + name + '.csv')
-                path.parent.mkdir(parents=True, exist_ok=True)
-                raw = frame.to_csv(index=False).encode('utf-8')
-                path.write_bytes(raw)
-                _, result = _call(loop, cfg, 'load_data', {'source': str(path), 'name': name})
+                _, result = _call(loop, cfg, 'load_data', {'source': source_files[name]['path'], 'name': name})
                 assert result.get('status') == 'loaded'
                 inputs[name] = deepcopy(loop.context.workspace._publication_data_identity(name))
                 assert inputs[name]['version_id'] and inputs[name]['fingerprint']
-                source_files[name] = {'path': str(path), 'sha256': hashlib.sha256(raw).hexdigest()}
             _, result = _call(loop, cfg, 'start_analysis', {'datasets': list(names)})
             assert result.get('status') == 'started'
             transfers = []

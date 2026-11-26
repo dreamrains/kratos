@@ -30,7 +30,7 @@ def compile_program_arithmetic(declaration,catalog):
     from jsonschema import Draft7Validator
     from data_agent.agent.publication.numeric_literals import _format, _number, literal_source_available
     from .numeric_literals import numeric_atoms,literal_spec
-    from .answer_expressions import MAX_MAGNITUDE,MIN_MAGNITUDE
+    from .answer_expressions import MAX_MAGNITUDE,MIN_MAGNITUDE,_difference,_ratio,_hundred
 
     def fail(reason):
         raise ContractError('answer_reference_program_arithmetic',reason)
@@ -73,11 +73,11 @@ def compile_program_arithmetic(declaration,catalog):
                 # lexeme/1000-exponent limits without arbitrary expressions.
                 with localcontext() as context:
                     context.prec=1288
-                    value=b-a
-                    if node['op']=='percentage_points':value*=100
+                    value=_difference(b,a)
+                    if node['op']=='percentage_points':value=_hundred(value)
                     elif node['op']=='relative_percent':
                         if a<=0:fail('相对变化的原基期必须为正数。')
-                        value=value/a*100
+                        value=_hundred(_ratio(value,a))
                 if not value.is_finite() or abs(value)>MAX_MAGNITUDE or value and abs(value)<MIN_MAGNITUDE:
                     fail('程序算术结果超过原有限数值边界。')
                 style={'difference':'raw','percentage_points':'percentage_points','relative_percent':'percent'}[node['op']]

@@ -551,6 +551,18 @@ def _project_request_obligations(requirements):
         owner=by_id.get(root.get('business_continuation',{}).get('owner_id',root.get('business_requirement_id')))
         if owner is None:continue
         sources=deepcopy(root.get('source_data_identities',{}))
+        # The business owner advances its current identities at commit, while
+        # these original proposals keep their original scope. Reconstruct their
+        # starting versions from the same committed changes before projecting.
+        for change in reversed(owner.get('business_changes',())):
+            changed_request=by_request.get(change['source_message_ref'])
+            if changed_request is None:
+                raise ContractError('business_origin','业务变更缺少准确规范原请求。')
+            if (change.get('operation')=='replace_source'
+                    and changed_request['source_history_revision']>=root['source_history_revision']
+                    and sources.get(change['replacement'])==change['new_identity']):
+                sources.pop(change['replacement'])
+                sources[change['data']]=deepcopy(change['old_identity'])
         for change in owner.get('business_changes',()):
             original=by_request.get(change['source_message_ref'])
             if original is None:

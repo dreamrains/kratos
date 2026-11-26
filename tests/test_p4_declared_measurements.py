@@ -1,4 +1,6 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.source_units import external_source_write
+from tests.support.component_drafts import model_product_slots
+from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -21,7 +23,7 @@ def declared_input(engine, declaration, *, column='retention', scale='fraction',
     loop, cfg = engine
     frame = pd.DataFrame({'day': range(1, 8), 'retention': [.55, .42, .31, .24, .18, .13, .1],
                           'other': [.55, .42, .31, .24, .18, .13, .1]})
-    loop.context.workspace.add('orders', frame)
+    persist_original_data(loop,'orders',frame)
     loop.context.workspace.persist_dataset(loop.session_id, 'orders')
     seed(loop)
     original = '请分析orders；'+declaration+'；报告orders的实际D1至D7原值，保留D30未验证边界。'
@@ -185,9 +187,9 @@ def test_declaration_read_rechecks_actual_source_and_exact_canonical_text(engine
         loop.prepare_for_bound_upload()
         frame=loop.context.workspace.get('orders').copy()
         frame.loc[0,'retention']=.56
-        loop.context.workspace.add('orders',frame)
-        loop.context.workspace.persist_dataset(loop.session_id,'orders')
-        loop.context.workspace.save_meta(loop.session_id)
+        external_source_write(loop,'orders',frame)
+        from tests.support.publication_inputs import read_original_frame
+        assert read_original_frame(loop,'orders').loc[0,'retention']==.56
     else:
         message=next(m for m in loop.messages if m.get('request_id')==receipt['source_scale_declaration']['source_ref']['message_ref'])
         message['content']=message['content'].replace('retention是小数比例','retention是百分数原值')
@@ -204,7 +206,7 @@ def test_same_valued_other_source_cannot_inherit_a_qualified_declaration(engine)
     loop, cfg = engine
     frame = pd.DataFrame({'day': range(1, 8), 'retention': [.55, .42, .31, .24, .18, .13, .1]})
     for name in ['orders', 'other_orders']:
-        loop.context.workspace.add(name, frame.copy())
+        persist_original_data(loop,name,frame.copy())
         loop.context.workspace.persist_dataset(loop.session_id, name)
     loop.context.workspace.save_meta(loop.session_id);seed(loop)
     from data_agent.tools.data_io import _record_trust_workflow
@@ -233,7 +235,7 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import ContractError
     loop, cfg = engine
-    loop.context.workspace.add('orders', pd.DataFrame({'day': range(1, 8), 'retention': [.55, .42, .31, .24, .18, .13, .1]}))
+    persist_original_data(loop,'orders',pd.DataFrame({'day': range(1, 8), 'retention': [.55, .42, .31, .24, .18, .13, .1]}))
     loop.context.workspace.persist_dataset(loop.session_id, 'orders');seed(loop)
     model = PublicModel([
         ('ask_user_question', {'question': '请确认原字段尺度', 'measurement_mapping': {

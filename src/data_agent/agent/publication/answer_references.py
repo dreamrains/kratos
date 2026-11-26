@@ -419,9 +419,24 @@ def expand_reference_tables(context):
     for row in references.values():
         validate_role(row)
     result = deepcopy(references)
+    claim_rows=context.get('claims',[])
+    claim_fields=context.get('claim_fields',[])
+    def claim_identity(index):
+        if (type(index) is not int or not 0<=index<len(claim_rows) or 'id' not in claim_fields
+                or not isinstance(claim_rows[index],list) or len(claim_rows[index])!=len(claim_fields)):
+            _fail('catalog','原产品行索引不属于本次完整目录。')
+        return claim_rows[index][claim_fields.index('id')]
+    for row in result.values():
+        if 'source_claim_rows' in row:
+            if 'source_claim_refs' in row or not isinstance(row['source_claim_rows'],list):
+                _fail('catalog','原产品引用没有唯一准确表示。')
+            row['source_claim_refs']=[claim_identity(index) for index in row.pop('source_claim_rows')]
     for table in context.get('answer_execution_text_tables', []):
         for slot, product in table['rows']:
             if slot in result:_fail('catalog', '执行原文引用槽重复。')
+            if table.get('product_rows'):
+                if table['product_kind']!='claim':_fail('catalog','原产品行只能指向当前claim。')
+                product=claim_identity(product)
             result[slot]={**deepcopy(table['reference']),
                 'source_product':{'kind':table['product_kind'],'ref':product}}
     if not tables:
@@ -446,7 +461,9 @@ def expand_reference_tables(context):
         'requirement_id', 'source_turn', 'scope_sha256', 'rule_id', 'authority', 'source',
         'source_claim_refs', 'display_styles', 'expression_operations', 'hypothetical_scales', 'role_ref'}
     for family in tables:
-        if not isinstance(family, dict) or set(family) != {'claim_id', 'path', 'columns', 'row_slots'}:
+        if (not isinstance(family, dict)
+                or not {'claim_id', 'path', 'columns', 'row_slots'} <= set(family)
+                or set(family)-{'claim_id', 'path', 'columns', 'row_slots', 'slot_products'}):
             _fail('catalog', '引用表字段不属于当前合同。')
         identity = family['claim_id']
         path=family['path']
@@ -463,6 +480,13 @@ def expand_reference_tables(context):
         except (KeyError,IndexError,TypeError):
             _fail('catalog', '引用表原值路径不存在。')
         columns, slots = family['columns'], family['row_slots']
+        slot_products=family.get('slot_products',{})
+        if (not isinstance(slot_products,dict) or any(
+                not isinstance(slot,str) or not isinstance(products,list)
+                or any(not isinstance(product,str) for product in products)
+                for slot,products in slot_products.items())):
+            _fail('catalog','逐点产品连接须属于原引用槽。')
+        remaining_products=set(slot_products)
         if (not isinstance(value, list) or not value
                 or not isinstance(columns, list) or not columns or not isinstance(slots, list)
                 or len(slots) != len(value)):
@@ -500,6 +524,11 @@ def expand_reference_tables(context):
                 if (not isinstance(slot, str) or not 1 <= len(slot) <= 128 or slot in result
                         or type(cell) not in (int,float)):
                     _fail('catalog', '引用槽重复、缺失或不指向原数值。')
+                if slot in slot_products:
+                    if 'product_slots' in descriptor:
+                        _fail('catalog','逐点产品连接不能覆盖共享列连接。')
+                    descriptor['product_slots']=deepcopy(slot_products[slot])
+                    remaining_products.remove(slot)
                 if column['coordinate_from_row']:
                     if not isinstance(original,dict) or type(original.get('x')) not in (int,float):
                         _fail('catalog', '曲线引用坐标不指向原数值。')
@@ -508,6 +537,8 @@ def expand_reference_tables(context):
                 _owned_numeric_literals._number(cell)
                 result[slot] = {**descriptor, 'claim_id': identity,
                     'path': [*path,index,*([key] if key is not None else [])], 'value': deepcopy(cell)}
+        if remaining_products:
+            _fail('catalog','逐点产品连接包含未提供的引用槽。')
     return result
 
 
@@ -518,15 +549,22 @@ def compact_reference_tables(context):
     if 'id' not in fields or 'value' not in fields:
         return
     claims = {row[fields.index('id')]: row[fields.index('value')] for row in context['claims']}
+    claim_indices={row[fields.index('id')]:index for index,row in enumerate(context['claims'])}
     remaining, families = deepcopy(references), []
+    for row in remaining.values():
+        refs=row.get('source_claim_refs')
+        if isinstance(refs,list) and refs and all(ref in claim_indices for ref in refs):
+            row['source_claim_rows']=[claim_indices[ref] for ref in row.pop('source_claim_refs')]
     text_tables={}
     for slot,row in references.items():
         if row.get('kind')!='execution_text':continue
         descriptor={key:deepcopy(value) for key,value in row.items() if key!='source_product'}
         product=row['source_product']
-        key=encode([descriptor,product['kind']])
-        table=text_tables.setdefault(key,{'reference':descriptor,'product_kind':product['kind'],'rows':[]})
-        table['rows'].append([slot,product['ref']])
+        packed=product['kind']=='claim' and product['ref'] in claim_indices
+        key=encode([descriptor,product['kind'],packed])
+        table=text_tables.setdefault(key,{'reference':descriptor,'product_kind':product['kind'],
+            **({'product_rows':True} if packed else {}),'rows':[]})
+        table['rows'].append([slot,claim_indices[product['ref']] if packed else product['ref']])
         remaining.pop(slot)
     groups={}
     for slot,row in references.items():
@@ -548,12 +586,17 @@ def compact_reference_tables(context):
         except (KeyError,IndexError,TypeError):continue
         if not isinstance(value,list) or not value:continue
         columns = {}
+        slot_products={}
+        column_products={}
         for row,index,key in cells.values():
             if not 0<=index<len(value):break
             original=value[index]
             if key is not None and (not isinstance(original,dict) or key not in original):break
             metadata = {field: deepcopy(item) for field, item in row.items()
                         if field not in {'claim_id', 'path', 'value'}}
+            # Scalar aliases connect individual points to different products;
+            # their exact links vary by cell, while the column method is shared.
+            metadata.pop('product_slots',None)
             from_row=('coordinate' in metadata and isinstance(original,dict)
                 and encode(metadata['coordinate'])==encode({'x':original.get('x')})
                 and type(original.get('x')) in (int,float))
@@ -567,16 +610,24 @@ def compact_reference_tables(context):
                     or identity_key in columns and encode(columns[identity_key]) != encode(column)):
                 break
             columns[identity_key] = column
+            links=column_products.setdefault(identity_key,{})
+            links[encode(row['product_slots']) if 'product_slots' in row else None]=row.get('product_slots')
         else:
+            for column_key,links in column_products.items():
+                if len(links)==1 and None not in links:
+                    columns[column_key]['reference']['product_slots']=deepcopy(next(iter(links.values())))
             keys = sorted(columns,key=lambda key:encode(key))
             slots = [[None for _ in keys] for _ in value]
             for slot,(row,index,key) in cells.items():
                 position = keys.index((key,row['kind']))
                 if slots[index][position] is not None:break
                 slots[index][position] = slot
+                if 'product_slots' in row and 'product_slots' not in columns[key,row['kind']]['reference']:
+                    slot_products[slot]=deepcopy(row['product_slots'])
             else:
                 families.append({'claim_id': identity,'path':prefix,
-                    'columns': [columns[key] for key in keys], 'row_slots': slots})
+                    'columns': [columns[key] for key in keys], 'row_slots': slots,
+                    **({'slot_products':slot_products} if slot_products else {})})
                 for slot in cells:remaining.pop(slot)
     if not families and not text_tables:
         return

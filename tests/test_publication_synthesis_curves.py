@@ -1,4 +1,5 @@
 """Verified retention curve claims, original unit evidence, and bound chart rendering."""
+from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import native_tool_receipt
@@ -45,7 +46,7 @@ def test_three_point_limited_curve_does_not_require_m02_fit_binding(engine):
     assert traces
     for trace in traces:
         shown=body[trace['start']:trace['end']]
-        assert shown==trace['rendered_text'] and shown
+        assert shown==span_text(answer, trace) and shown
         cells=[cell for table in table_rows(shown) for row in table for cell in row]
         assert all(('未知' if value is None else str(value)) in cells for point in points['value'] for value in point.values())
 
@@ -107,7 +108,7 @@ def test_m02_registered_result_bound_chart_survives_host_rendering(engine,monkey
     match=re.search(r'Plotly\.newPlot\s*\(\s*"[^"]+"\s*,\s*',html_raw.decode('utf-8'));assert match
     html_data,_=json.JSONDecoder().raw_decode(html_raw.decode('utf-8')[match.end():]);assert html_data==metadata['figure']['data']
     spans=[t for t in answer['render_trace'] if t['kind']=='artifact' and t['ref']==artifact['id'] and t['disposition']=='accepted']
-    assert spans and all(answer['body'][t['start']:t['end']]==t['rendered_text'] and chart.name in t['rendered_text'] for t in spans)
+    assert spans and all(answer['body'][t['start']:t['end']]==span_text(answer, t) and chart.name in span_text(answer, t) for t in spans)
     assert metadata['static_image']['status']=='failed' and metadata['static_image']['attempts']==1 and metadata['static_image']['exception_type']=='RuntimeError'
     before={'source_receipt':receipt,'source_result':result,'source_raw_sha256':hashlib.sha256(source_raw).hexdigest(),'chart_result':original_chart_result,'metadata':metadata,'metadata_sha256':hashlib.sha256(metadata_raw).hexdigest(),'html_sha256':hashlib.sha256(html_raw).hexdigest(),'html_hex':html_raw.hex(),'answer':answer,'host':host.as_dict(),'published_spans':spans,'scope':'component actual HTML and host publication before real HTML tamper; no HTTP/commit/browser/PNG'}
     (tmp_path/'curve-chart-host-before-tamper.json').write_text(json.dumps(before,ensure_ascii=False,indent=2),encoding='utf-8')
@@ -146,10 +147,9 @@ def test_m02_host_claims_require_real_unit_confirmation_and_current_binding(engi
     loop,_,rid,result=_curve_actual(engine)
     host=component_snapshot(loop)
     for fields in ({'unit':'proportion'},{'unit_status':'confirmed'},{'value':22.96}):
-        answer=_claim_override(host,**fields)
-        assert answer['issues'][0]['code']=='invalid_fields' and answer['source_snapshot']==host.as_dict()
-    raw=json.loads(_v2_draft(host));raw['snapshot_digest']='sha256:stale'
-    assert _host_answer(host,raw)['issues'][0]['code']=='invalid_fields'
+        rejected=_claim_override(loop,host,**fields)
+        assert rejected.code=='typed_terminal_schema'
+    assert _claim_override(loop,host,snapshot_digest='sha256:stale').code=='typed_terminal_schema'
     from data_agent.agent.publication.contracts import PreparedDraft,ContractError
     with pytest.raises(ContractError) as refused:
         PublicationService(host).publish(PreparedDraft(_v2_draft(host),'sha256:stale'))
@@ -164,12 +164,15 @@ def test_m02_host_claims_require_real_unit_confirmation_and_current_binding(engi
 
 def test_m02_host_claims_keep_independent_curve_when_other_source_is_incomplete(engine):
     loop,cfg,a,ra=_curve_actual(engine,name='curve_a')
+    first=list(loop.context.turn_requirement_ids)
     _,_,b,rb=_curve_actual(engine,name='curve_b')
-    host=component_snapshot(loop)
+    selected=first+list(loop.context.turn_requirement_ids)
+    assert {c['scope']['dataset'] for c in component_snapshot(loop).as_dict()['claims']}=={'curve_b'}
+    host=component_snapshot(loop,requirement_ids=selected)
     assert {c['scope']['dataset'] for c in host.as_dict()['claims']}=={'curve_a','curve_b'}
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==b)
     (cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).write_text('corrupt',encoding='utf-8')
-    changed=component_snapshot(loop);answer=_host_answer(changed)
+    changed=component_snapshot(loop,requirement_ids=selected);answer=_host_answer(changed)
     assert {c['scope']['dataset'] for c in changed.as_dict()['claims']}=={'curve_a'}
     assert answer['requirement_outcomes'][-1]['status']=='evidence_insufficient'
     assert changed.as_dict()['requirements'][-1]['claim_ids']==[]

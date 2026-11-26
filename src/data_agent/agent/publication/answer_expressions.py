@@ -109,30 +109,42 @@ def _directed(operation, precision, rounding):
         return _bounded(operation())
 
 
+def _difference(a, b):
+    return a - b
+
+
+def _ratio(a, b):
+    return a / b
+
+
+def _hundred(value):
+    return value * 100
+
+
 def _interval_binary(op, a, b, precision):
     if op == 'difference':
-        low = _directed(lambda: a['low'] - b['high'], precision, ROUND_FLOOR)
-        high = _directed(lambda: a['high'] - b['low'], precision, ROUND_CEILING)
+        low = _directed(lambda: _difference(a['low'], b['high']), precision, ROUND_FLOOR)
+        high = _directed(lambda: _difference(a['high'], b['low']), precision, ROUND_CEILING)
     elif op == 'ratio':
         if b['low'] <= 0 <= b['high']:
             _fail('arithmetic', '比值分母为零或无法在零的同侧定界。')
         pairs = [(x, y) for x in (a['low'], a['high']) for y in (b['low'], b['high'])]
-        low = min(_directed(lambda x=x, y=y: x / y, precision, ROUND_FLOOR) for x, y in pairs)
-        high = max(_directed(lambda x=x, y=y: x / y, precision, ROUND_CEILING) for x, y in pairs)
+        low = min(_directed(lambda x=x, y=y: _ratio(x,y), precision, ROUND_FLOOR) for x, y in pairs)
+        high = max(_directed(lambda x=x, y=y: _ratio(x,y), precision, ROUND_CEILING) for x, y in pairs)
     else:
         raise AssertionError(op)
     with localcontext() as context:
         context.prec = precision
         context.rounding = ROUND_HALF_EVEN
-        value = a['value'] - b['value'] if op == 'difference' else a['value'] / b['value']
+        value = _difference(a['value'],b['value']) if op == 'difference' else _ratio(a['value'],b['value'])
     return _bounded(value), low, high
 
 
 def _multiply_hundred(value, precision):
     result = dict(value)
-    result['value'] = _directed(lambda: value['value'] * 100, precision, ROUND_FLOOR)
-    result['low'] = _directed(lambda: value['low'] * 100, precision, ROUND_FLOOR)
-    result['high'] = _directed(lambda: value['high'] * 100, precision, ROUND_CEILING)
+    result['value'] = _directed(lambda: _hundred(value['value']), precision, ROUND_FLOOR)
+    result['low'] = _directed(lambda: _hundred(value['low']), precision, ROUND_FLOOR)
+    result['high'] = _directed(lambda: _hundred(value['high']), precision, ROUND_CEILING)
     return result
 
 
@@ -309,7 +321,7 @@ def check_assertion(evaluated, assertion, literal):
     if evaluated['unit'] == 'ratio' and literal['unit'] == 'percent':
         with localcontext() as context:
             context.prec = WORK_PRECISIONS[-1] + 8
-            shown_value *= 100
+            shown_value = _hundred(shown_value)
     return {'relation': relation, 'relation_holds': True, 'body_bound': str(bound),
             'literal_unit': literal['unit'], 'notation': literal['notation'],
             'rounding_quantum': str(literal['rounding_quantum']),

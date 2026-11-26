@@ -1,4 +1,5 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import persist_original_data, read_original_frame
 """Host answer ownership across actual SDK input, tool execution and publication."""
 import json
@@ -56,7 +57,7 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
         from tests.support.publication_runtime import public_request_original
         assert public_request_original(view, messages)[1] == original
         assert 'goal_refs' not in view['request_source'] and 'id' not in view['request_source']
-    assert {p['text'] for p in FIRST_CONTENT} <= {p['rendered_text'] for p in first['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
+    assert {p['text'] for p in FIRST_CONTENT} <= {span_text(first, p) for p in first['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
     run('面向业务负责人表达，保持数字、范围与重要限制。')
     assert len(state.accepted_answers)==2
     assert len(transport.authorization_requests)==len(transport.audit_requests)==len(host_reviews)==2
@@ -66,7 +67,7 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
                   for r in host_reviews[1]['requirements'] if r.get('answer_baseline')}.values()
     assert baseline['answer_id'] == first['answer_id']
     assert read_answer(loop.session_id, baseline['answer_ref']) == first
-    assert {p['text'] for p in BUSINESS_CONTENT} <= {p['rendered_text'] for p in second['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
+    assert {p['text'] for p in BUSINESS_CONTENT} <= {span_text(second, p) for p in second['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
     assert sum(r['tool_name']=='describe_dataset' for r in state.tool_receipts)==2
 
 

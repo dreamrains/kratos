@@ -13,6 +13,7 @@
 """
 
 from __future__ import annotations
+from tests.support.publication_runtime import _NativeProductModel
 
 import json
 import tempfile
@@ -60,7 +61,7 @@ def env(tmp_path):
     )
     ws = Workspace()
     discover_tools()
-    loop = AgentLoop(client=object(), session_id="pipeline_test")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ab_test', 'analyze_time_series', 'causal_analysis', 'compare_periods', 'contribute_decomposition', 'correlation_analysis', 'describe_dataset', 'distribution_analysis', 'funnel_analysis', 'get_analysis_summary', 'record_analysis_spec', 'record_data_requirement', 'record_evidence_record', 'top_n', 'transform_data')), session_id="pipeline_test")
     loop.context.workspace = ws
     try:
         with use_agent_context(loop.context):

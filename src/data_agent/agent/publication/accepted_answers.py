@@ -227,7 +227,8 @@ def hypothesis_fragment_current(trace, original, candidate, original_claims, cur
     if (not execution_scope or execution_scope.get('state') != 'current'
             or original is None or candidate is None or trace.get('kind')!='hypothesis'
             or trace.get('disposition')!='accepted' or trace.get('semantic_reviewed') is not True
-            or not trace.get('rendered_text') or trace.get('ref')!=original.get('hypothesis_id')
+            or type(trace.get('start')) is not int or type(trace.get('end')) is not int
+            or trace['start']<0 or trace['end']<=trace['start'] or trace.get('ref')!=original.get('hypothesis_id')
             or trace.get('relation') not in {'supported','refuted','contested','unresolved'}
             or trace.get('part_id')!=original.get('part_id')):
         return False

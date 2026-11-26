@@ -43,6 +43,7 @@ def compile_example(example):
     from jsonschema import Draft7Validator
     from data_agent.agent.publication.numeric_literals import _format
     from .numeric_literals import numeric_atoms
+    from .answer_expressions import _difference,_ratio,_hundred
 
     def fail(reason):
         raise ContractError('answer_reference_example', reason)
@@ -85,16 +86,16 @@ def compile_example(example):
                     with localcontext() as context:
                         context.prec = 90
                         if calculation['op'] == 'sum': value = a + b
-                        elif calculation['op'] == 'difference': value = a - b
+                        elif calculation['op'] == 'difference': value = _difference(a,b)
                         elif calculation['op'] == 'product': value = a * b
-                        elif b: value = a / b
+                        elif b: value = _ratio(a,b)
                         else: fail('示例分母不能为零。')
             except KeyError:
                 fail('示例运算只能引用本地声明的常量。')
             display = run.get('display', {'style': 'raw', 'decimals': None})
             with localcontext() as context:
                 context.prec = 120
-                if display['style'] == 'percent': value *= 100
+                if display['style'] == 'percent': value = _hundred(value)
                 literal, _ = _format(value, display['decimals'], display['style'])
             kind = 'example_arithmetic' if 'calculation' in run else 'example_constant'
         pieces.append(literal)

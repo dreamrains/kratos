@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from tests.support.component_drafts import component_snapshot
 """Current presentation and identity boundaries; lost originals archived."""
 from copy import deepcopy
@@ -75,17 +76,17 @@ def assert_complete_current_presentation(answer, content):
     identity=lambda c:[{k:b[k] for k in ('session_id','receipt_id','result_sha256','data_identities')} for b in c['basis_refs']]
     assert all(identity(c)==identity(facts[0]) and c['scope']==facts[0]['scope']
                and c['limitations']==facts[0]['limitations'] for c in facts)
-    shared=claims[0]['rendered_text']
+    shared=span_text(answer, claims[0])
     for value in ('12 条','120（单位未知）','2026-09-01 00:00:00','2026-09-12 00:00:00'):
         assert value in shared
     assert answer['body'].count('来源与口径：')==1
     assert 'collection\\_cutoff' not in answer['body'] and 'observed\\_date\\_columns' not in answer['body']
     assert all(shared.count(limit)==answer['body'].count(limit)==1 for limit in facts[0]['limitations'])
-    accepted=[t['rendered_text'] for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
+    accepted=[span_text(answer, t) for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
     assert accepted==[p['text'] for p in content]
     assert all(answer['body'].count(p['text'])==1 for p in content)
-    assert all(answer['body'][t['start']:t['end']]==t['rendered_text']
-               for t in answer['render_trace'] if t.get('rendered_text') is not None)
+    assert all(answer['body'][t['start']:t['end']]==span_text(answer, t)
+               for t in answer['render_trace'] if span_text(answer, t) is not None)
 
 
 def assert_current_stored_read_controls(sid, reference, raw, sessions):

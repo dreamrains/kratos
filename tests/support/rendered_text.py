@@ -2,6 +2,16 @@
 from html.parser import HTMLParser
 from decimal import Decimal, InvalidOperation
 
+
+def span_text(answer, row):
+    """Independent presentation observation from the saved body's character span."""
+    start,end=row.get('start'),row.get('end')
+    if start is None and end is None:
+        return None
+    assert type(start) is int and type(end) is int and 0<=start<end<=len(answer['body'])
+    return answer['body'][start:end]
+
+
 class _Visible(HTMLParser):
     def __init__(self):
         super().__init__(); self.parts=[]; self.tables=[]; self.table=None; self.row=None; self.cell=None; self.hidden=0

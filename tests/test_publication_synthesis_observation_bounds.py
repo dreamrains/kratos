@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 """Observed and unobserved windows, scenario estimates, and inference limits."""
 from tests.support.component_drafts import component_snapshot
 
@@ -120,7 +121,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(host,value=5.)['issues'][0]['code']=='invalid_fields'
+        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
 
     def test_n03_scenario_caveats_do_not_rescue_wrong_extrapolation_arithmetic(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
@@ -135,7 +136,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(host,value=5.)['issues'][0]['code']=='invalid_fields'
+        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
 
     def test_n03_prose_disclosures_no_longer_required(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
@@ -148,7 +149,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(host,value=5.)['issues'][0]['code']=='invalid_fields'
+        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
 
     def test_n03_inline_multi_family_sensitivity_recomputes_each_value(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
@@ -168,7 +169,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(host,value=5.)['issues'][0]['code']=='invalid_fields'
+        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
 
     def test_n03_markdown_d30_column_audits_each_row_value(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
@@ -188,7 +189,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(host,value=5.)['issues'][0]['code']=='invalid_fields'
+        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
 
     def test_n03_markdown_d30_column_does_not_bind_another_percentage_column(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
@@ -201,7 +202,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(host,value=5.)['issues'][0]['code']=='invalid_fields'
+        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
 
     def test_n01_boundary_statement_with_d30_publishes(self,engine):
         from tests.test_m02_bounded_semantics import VALUES
@@ -470,7 +471,7 @@ def test_mixed_observed_future_window_cannot_be_labeled_wholly_future(engine):
     import pandas as pd
     loop,_=engine;today=date.today()
     frame=pd.DataFrame({'date':pd.date_range(today-timedelta(days=2),periods=5),'amount':[10]*5})
-    loop.context.workspace.add('mixed',frame)
+    persist_original_data(loop,'mixed',frame)
     _v2_request(loop,'解释窗口',{'kind': 'measurement', 'scope': {'datasets': ['mixed'], 'quantity': 'rows'}},kind="result",purposes=["interpretation"])
     _,result=_v2_execute(loop,'describe_dataset',{'name':'mixed'})
     host=component_snapshot(loop)
@@ -485,7 +486,7 @@ def _actual_inference(engine,*,causal=False):
     import pandas as pd
     loop,cfg=engine
     frame=pd.DataFrame({'revenue':[10+i%7+(i//40)*2 for i in range(80)],'group':['control']*40+['treatment']*40,'campaign':[0]*40+[1]*40,'period':([0]*20+[1]*20)*2})
-    loop.context.workspace.add('experiment',frame)
+    persist_original_data(loop,'experiment',frame)
     tool='causal_analysis' if causal else 'ab_test'
     _v2_request(loop,'解释 campaign 对 revenue 的关系' if causal else '解释 treatment 与 control 的 revenue 检验',{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'value'}},kind="result",purposes=["interpretation"])
     args={'name':'experiment','treatment_col':'campaign','outcome_col':'revenue','time_col':'period','method':'did'} if causal else {'name':'experiment','group_col':'group','metric_col':'revenue','method':'ttest'}
@@ -544,7 +545,7 @@ def _confirmed_observations(engine,name,values):
     from data_agent.agent.confirmation.service import ConfirmationService
     from data_agent.session.history import load_canonical_history
     from data_agent.config import get_config
-    loop,_=engine;loop.context.workspace.add(name,pd.DataFrame({'day':range(1,len(values)+1),'retention':values}))
+    loop,_=engine;persist_original_data(loop,name,pd.DataFrame({'day':range(1,len(values)+1),'retention':values}))
     content=f'解释{name}的留存D{len(values)}及D30边界。'
     _v2_request(loop,content,[{'kind':kind,'scope':{'datasets':[name],**({'quantity':'value'} if kind=='measurement' else {})}}
         for kind in ('series','measurement')],purposes=['interpretation'])

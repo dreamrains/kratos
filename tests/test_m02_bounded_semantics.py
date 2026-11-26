@@ -1,4 +1,4 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from tests.support.component_drafts import component_snapshot
 import json as _component_json

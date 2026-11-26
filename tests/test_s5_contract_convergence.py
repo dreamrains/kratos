@@ -1,4 +1,4 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from data_agent.agent.publication.snapshots import snapshot_for_turn
 """diag07 unedited arguments and cross-interface responsibility boundaries."""
 from copy import deepcopy

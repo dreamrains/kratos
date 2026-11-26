@@ -7,7 +7,7 @@ import json
 import pandas as pd
 import pytest
 
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine
 from data_agent.agent.context import AgentContext, use_agent_context
 from data_agent.session.workspace import Workspace, workspace
 
@@ -69,14 +69,31 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
         'catalog_scope': 'current_visible', 'catalog_output': output}}} for output in ('datasets', 'transform_history')]
     # Capture the authorized metadata before the factual task completes; this
     # does not force the later synthesis window to grant raw/metadata reads.
-    precalls = [('list_data', {})]
     args = {'name': 'orders', 'record_count': True}
     # The original full visible catalog includes this same upload's raw and
     # analysis objects. Select both through the existing public business call;
     # the numerical method below still reads only orders, never raw values.
     business_sources = ['orders','orders__raw']
-    main = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls)
-    auxiliary = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls)
+    precalls=[('start_analysis',{'datasets':business_sources}),('list_data',{})]
+    selection=[{'kind':'claim','tool':'describe_dataset','dataset':'orders'},
+        {'kind':'claim','tool':'list_data','parameters':{'catalog_scope':'current_visible','catalog_output':'datasets'}},
+        {'kind':'claim','tool':'list_data','parameters':{'catalog_scope':'current_visible','catalog_output':'transform_history'}}]
+    main = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls,product_filters=selection)
+    class CatalogAuthor(_NativeProductModel):
+        def chat(self,messages,system='',tools=None,**kwargs):
+            from tests.support.execution_authorization import is_authorization_request
+            response=super().chat(messages,system=system,tools=tools,**kwargs)
+            if is_authorization_request(tools):
+                original=json.loads(messages[-1]['content'])
+                upload,=original['current_uploads']['uploads']
+                assert upload['filename']=='orders.csv'
+                call,=response.tool_calls
+                permission=call.arguments['business_scope']
+                permission['sources'].append({'source_ref':'upload:'+upload['upload_id'],
+                    'operations':list(permission['operations']),'fields':None,'row_scope':None,'allow_derived':True})
+                call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
+            return response
+    auxiliary = CatalogAuthor(content, 'orders', 'describe_dataset', args, specs, precalls)
     loop, answer = _joint_http_answer(engine, tmp_path, main, ['orders'],
         [pd.DataFrame({'amount': [1, 2]})], sid, auxiliary_client=auxiliary)
     assert not main.audit_requests and len(auxiliary.audit_requests) == 1 and main is not auxiliary
@@ -88,7 +105,7 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
     upload_contexts = [m['content'] for m in loop.messages if m.get('role') == 'system'
         and '<uploaded_data_context>' in m.get('content', '')]
     assert len(upload_contexts) == 1
-    assert "orders.csv" in upload_contexts[0] and "host_intake" in upload_contexts[0]
+    assert "orders.csv" in upload_contexts[0] and "Their contents have not been read or loaded" in upload_contexts[0]
     assert 'sha256:' + hashlib.sha256(pd.DataFrame({'amount': [1, 2]}).to_csv(index=False).encode('utf8')).hexdigest() in upload_contexts[0]
     actual_catalogs = [c for c in answer['source_snapshot']['claims']
         if c['target'].get('tool') == 'list_data' and isinstance(c['value'], dict)]
@@ -191,9 +208,6 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
     _, cfg = engine
     from data_agent.agent.loop import AgentLoop
     sid = 'catalog_scoped_derive'
-    # AgentContext captures this manager's immutable capabilities at creation.
-    # Bind the empty real owner first; later tasks use this same instance.
-    loop = AgentLoop(client=object(), session_id=sid)
     saves, actual_owners = [], []
     original_save = Workspace.save_meta
     def observe_save(store, actual_sid, *args, **kwargs):
@@ -210,14 +224,19 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
         return value
     monkeypatch.setattr(Workspace, 'save_meta', observe_save)
     frame = pd.DataFrame({'row':[1,2],'amount': [1, 2]})
-    with use_agent_context(loop.context):
-        workspace.add('left', frame)
-        workspace.add('hidden', pd.DataFrame({'secret': [17]}))
-        if multi:
-            workspace.add('right', pd.DataFrame({'row':[1,2],'amount': [3, 4]}))
-        loop._auto_save()  # Genuine full host checkpoint creates the known baseline.
-    assert actual_owners and all(owner is actual_owners[0] for owner in actual_owners)
-    store = actual_owners[0]
+    # Construct the independent complete host input before binding the live
+    # controller. Idle model scope cannot create this baseline namespace.
+    store = Workspace()
+    store.add('left', frame)
+    store.add('hidden', pd.DataFrame({'secret': [17]}))
+    if multi:
+        store.add('right', pd.DataFrame({'row':[1,2],'amount': [3, 4]}))
+    _persist_all(store, sid)
+    from contextvars import Context
+    loop = Context().run(AgentLoop,client=object(),session_id=sid)
+    Context().run(loop._restore_workspace)
+    saves.clear()
+    actual_owners.clear()
     path = cfg.sessions_resolved / sid / 'workspace_meta.json'
     old_datasets, old = _metadata(path)
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
@@ -246,6 +265,8 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
         assert ctx.workspace_scope.phase == 'execution' and workspace.get('hidden') is None
         assert set(ctx.workspace_scope.allowed_datasets) == set(['left', 'right'] if multi else ['left'])
         loop._auto_save()  # Actual unchanged narrow host checkpoint before any derive.
+        assert actual_owners and all(owner is actual_owners[0] for owner in actual_owners)
+        store = actual_owners[0]
         narrow = [s for s in saves if s['names'] is not None and set(s['names']) < set(s['all_names'])]
         assert narrow and all(s['known'] and s['actual_ram_known'] for s in narrow)
         assert all(s['persisted']['lineage'] == s['actual_lineage']

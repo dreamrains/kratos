@@ -4,6 +4,7 @@ The full first answer and exact cold rewrite retain all seven public tables.
 Versioned per-product native consumers carry the changed profile matrix; this
 same-session lifecycle retains income replacement and all historical bytes.
 """
+from tests.support.rendered_text import span_text
 from tests.support.rewrite_author import rewrite_response
 import json
 import pandas as pd
@@ -327,7 +328,7 @@ def _f1_native_lifecycle(engine,tmp_path,monkeypatch):
             actual_parts = [p for p in request['parts'] if p.get('kind') == 'text']
             assert [(p['purpose'], p['text']) for p in actual_parts] == [(p['purpose'], p['text']) for p in expected_parts]
             retained = [t for t in answer['render_trace'] if t['kind'] == 'text' and t['disposition'] == 'accepted']
-            assert [(t['purpose'], t['rendered_text']) for t in retained] == [(p['purpose'], p['text']) for p in expected_parts]
+            assert [(t['purpose'], span_text(answer, t)) for t in retained] == [(p['purpose'], p['text']) for p in expected_parts]
             assert all((t['semantic_reviewed'] for t in retained))
             assert all((answer['body'].count(p['text']) == 1 for p in expected_parts))
         from data_agent.agent.execution_control import _META_TOOLS

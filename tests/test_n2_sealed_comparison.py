@@ -56,13 +56,15 @@ def test_sealed_comparison_keeps_current_original_fences(engine, monkeypatch, fa
         path.write_bytes(raw)
         receipt['product_ref']['sha256'] = 'sha256:'+hashlib.sha256(raw).hexdigest()
     elif fault == 'method':
-        monkeypatch.setattr(products, '_implementation', lambda: 'changed-method')
+        from data_agent.tools.registry import registry
+        def changed_method(*args, **kwargs):
+            raise AssertionError('A reader must never execute a changed producer.')
+        monkeypatch.setattr(registry.get('compare_periods'), 'func', changed_method)
     else:
         path=session/receipt['execution_binding_ref']['path']
         assert path.is_file()
         path.write_bytes(path.read_bytes()+b' ')
-    # A different verifier cannot reuse the seal. Its real reconstruction is
-    # deliberately blocked by no_reaggregation here; the paired positive
-    # consumer witness verifies reconstruction without executing another tool.
-    with pytest.raises(AssertionError if fault=='method' else (ContractError, ValueError)):
+    # The actual method contract must reject drift before execution. The paired
+    # consumer witness covers a changed verifier rebuilding without aggregation.
+    with pytest.raises((ContractError, ValueError)):
         read_products(state, receipt)

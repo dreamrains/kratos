@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from tests.support.publication_inputs import persist_original_data, read_original_frame
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -194,7 +195,7 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
         rejected, = [t for t in second['render_trace'] if t['kind'] == 'text' and t['disposition'] == 'reject'
                      and t['part_id'] == optional['part_id']]
         assert digest(optional['text']) == digest(rewritten['content'][-1]['text']) == digest(OPTIONAL_REJECTED_TEXT)
-        assert rejected['start'] is rejected['end'] is rejected['rendered_text'] is None
+        assert rejected['start'] is rejected['end'] is span_text(second, rejected) is None
         style, = [t for t in second['render_trace'] if t['kind'] == 'style']
         assert style['disposition'] == 'accepted' and optional['part_id'] not in style['evidence_refs']
         baseline, = {r['answer_baseline']['answer_id']:r['answer_baseline']

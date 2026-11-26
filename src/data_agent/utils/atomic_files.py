@@ -26,16 +26,23 @@ def rollback_atomic_writes():
         _pending_writes.reset(token)
         token = None
         errors = []
-        for path, original in reversed(tuple(before.items())):
+        conflicts=[]
+        for path, (original,published) in reversed(tuple(before.items())):
             try:
+                current=path.read_bytes() if path.exists() else None
+                if current!=published:
+                    conflicts.append(path)
+                    continue  # This context does not own a successor's bytes.
                 if original is None:
                     path.unlink(missing_ok=True)
-                elif not path.exists() or path.read_bytes() != original:
+                elif current != original:
                     write_bytes_atomic(path, original)
             except OSError as error:
                 errors.append(error)
         if errors:
             raise RuntimeError("durable file rollback incomplete") from failure
+        if conflicts:
+            raise RuntimeError('durable file rollback observed independent successor writes') from failure
         raise
     finally:
         if token is not None:
@@ -47,36 +54,42 @@ def _remember_destination(destination):
     if before is not None:
         path = destination.resolve()
         if path not in before:
-            before[path] = path.read_bytes() if path.exists() else None
+            original=path.read_bytes() if path.exists() else None
+            before[path]=[original,original]
+        return before[path]
 
 
 
 def write_text_atomic(destination: Path, content: str) -> None:
     """Publish a complete UTF-8 snapshot using a unique sibling temporary file."""
-    _remember_destination(destination)
+    tracked=_remember_destination(destination)
+    raw=content.encode('utf-8')
     temporary = destination.with_name(".atomic-" + uuid.uuid4().hex[:16] + ".tmp")
     try:
-        temporary.write_bytes(content.encode("utf-8"))
+        temporary.write_bytes(raw)
         replace_file(temporary, destination)
+        if tracked is not None:tracked[1]=raw
     finally:
         temporary.unlink(missing_ok=True)
 
 
 def write_bytes_atomic(destination: Path, content: bytes) -> None:
     """Restore exact bytes without newline or encoding transformations."""
-    _remember_destination(destination)
+    tracked=_remember_destination(destination)
     temporary = destination.with_name(".atomic-" + uuid.uuid4().hex[:16] + ".tmp")
     try:
         temporary.write_bytes(content)
         replace_file(temporary,destination)
+        if tracked is not None:tracked[1]=content
     finally:
         temporary.unlink(missing_ok=True)
 
 
 def unlink_with_rollback(destination: Path) -> None:
     """Remove a file, retaining its bytes in the existing rollback context."""
-    _remember_destination(destination)
+    tracked=_remember_destination(destination)
     destination.unlink(missing_ok=True)
+    if tracked is not None:tracked[1]=None
 
 
 def replace_file(source: Path, destination: Path, *, attempts: int = 40) -> None:

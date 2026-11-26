@@ -1153,6 +1153,9 @@ def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None, da
             proposed=[ToolCall('current_question','ask_user_question',{'question':content})],**options)
         assert len(author.requests)==1
         assert reopened._publication_turn_id==root['source_message_ref']
+        from data_agent.agent.execution_authorization import require_tool_permission
+        require_tool_permission(reopened,'ask_user_question',{'question':content})
+        reopened.context.turn_requirement_ids=([root['id']] if delivery else list(requirement_ids))
     return reopened
 
 
@@ -1476,6 +1479,23 @@ def test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result(tmp_p
     loop.messages=[]
     with use_agent_context(loop.context):
         request(loop,"仅计算orders全表记录数，不筛选时间。",{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}})
+        from tests.support.execution_authorization import authorize_existing_request
+        from data_agent.llm.client import ToolCall
+        from tests.support.publication_runtime import kernel_request_frame
+        source=json.loads(kernel_request_frame(loop,['ask_user_question']).request_source_json)['message_ref']
+        proposal={'results':[{'source_ref':source,
+            'meaning':'orders全表记录数，不筛选时间','scope':{'datasets':['orders'],'quantity':'rows'}}],
+            'explicit_limit_refs':[source]}
+        args={'question':'确认只需全表行数，无需时间窗口。','necessary_scope':json.dumps(proposal,ensure_ascii=False)}
+        authorize_existing_request(loop,permitted=('ask_user_question',),source_refs=['orders'],
+            proposed=[ToolCall('confirm_original_rows','ask_user_question',args)])
+        with pytest.raises(UserConfirmationRequired) as signal:
+            native_tool_receipt(loop,route,'ask_user_question',args)
+        frame=loop._active_request_frame
+        active=confirmation_runtime.suspend_confirmation(loop,signal.value,turn_id=frame.request_id,frame=frame)
+        service=confirmation_runtime.confirmation_service(loop)
+        service.respond(session_id=loop.session_id,confirmation_id=active.confirmation_id,
+            expected_version=active.version,idempotency_key='original_rows_scope',answer='confirm_scope')
         child={"question":"所有操作都必须先选近7天或近30天窗口？", "confirmation_type":"time_window",
                "options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],
                "dataset_ref":"another_session/private", "affected_operations":["*"], "blocked_surfaces":["*"]}
@@ -1528,7 +1548,9 @@ def test_s3_q12_host_irrelevance_requires_exact_original_count_scope(tmp_path,mo
         request(loop,"计算orders指定业务范围的记录数，范围仍需确定。",{"kind":"measurement","scope":scope})
         required=loop.context.analysis_state.answer_requirements[0]
         if mode=="missing_delivery":required["necessary_deliveries"]=[]
-        if mode=="mixed_deliveries":required["necessary_deliveries"].append({"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}})
+        if mode=='mixed_deliveries':
+            from tests.support.plan_inputs import declare_goal_deliveries
+            declare_goal_deliveries(loop,[(required['id'],'measurement',{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'})])
         if mode=="changed_source":required["source_data_identities"]["orders"]["fingerprint"]="forged_current_source"
         args={"question":"比较窗口选择近7天还是近30天？","confirmation_type":"time_window","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]}
         if mode=="state_action":args["state_updates"]='{"stage":"scope"}'
@@ -1570,7 +1592,7 @@ def test_s3_r09_concurrent_bound_adapters_have_one_pending_card(tmp_path, monkey
             if route == "automatic":
                 return confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="time_window")
             from copy import deepcopy
-            return confirmation_runtime.suspend_confirmation(loop,deepcopy(question),turn_id=frame.request_id,frame=frame)
+            return confirmation_runtime.suspend_confirmation(loop,UserConfirmationRequired(**deepcopy(vars(question))),turn_id=frame.request_id,frame=frame)
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures=[pool.submit(copy_context().run,arrive,index) for index in range(2)]
         results=[f.result(timeout=20) for f in futures]
@@ -1634,9 +1656,14 @@ def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission
     args={"question":"模型称可以使用默认值直接计算。","options":[{"label":"伪造自动答案","value":"fraction"}],"state_updates":json.dumps({"stage":"complete"}),"measurement_mapping":json.dumps(target,ensure_ascii=False)}
     with use_agent_context(loop.context):
         before=loop.context.workspace._publication_data_identity("orders")
-        try:native_tool_receipt(loop,route,'ask_user_question',args)
-        except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="top_fields")
-        else:raise AssertionError("original question signal missing")
+        try:
+            receipt,result=native_tool_receipt(loop,route,'ask_user_question',args)
+        except UserConfirmationRequired as question:
+            frame=loop._active_request_frame
+            result=confirmation_runtime.suspend_confirmation(loop,question,turn_id=frame.request_id,frame=frame)
+        else:
+            assert fault in {'extra_authority','wrong_dataset','wrong_permission'}
+            assert not receipt and result['fault_scope']=='call' and result['recoverability']=='correct_proposal'
         after=loop.context.workspace._publication_data_identity("orders")
     records=confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])

@@ -225,7 +225,9 @@ def test_normal_canonical_self_consistent_note_cannot_replace_actual_sum(engine,
     from data_agent.agent.publication.source_archives import hydrate_refs
     from data_agent.llm.client import Response,ToolCall
     content='加载附件将其命名为sales；只报告当前amount真实合计，canonical记录及其自洽算式仍须有实际工具原测量。';spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum'))
-    model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec])
+    model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'sales',
+                          'statistic':'sum','metric':'amount'}])
     for total in (1000.,999.):
         payload=_canonical_evidence()
         payload.update(dataset='sales',dataset_contract_id='unverified_model_declaration',method='describe_dataset',tool_calls=['describe_dataset'],measurements=[_measurement('amount',999.,'unknown')],derived_measurements=[dict(id='model_total',operation='sum',operand_refs=['amount'],result=total,unit='unknown',scale=1,rounding='none',scope_ref='sales_current')])
@@ -323,7 +325,13 @@ def test_six_entry_original_quote_is_preserved_without_new_measurement_or_scope(
         payload=_evidence_record_payload('upsert');payload['claim']=quote;result=_evidence_record_invoke(loop,payload,route);field='evidence_records'
     else:
         payload=_planning_payload(action,'quoted_'+action);payload['goal']=quote;result=_planning_invoke(loop,action,payload,route);field='data_requirements' if action=='record_data_requirement' else 'analysis_spec'
-    assert result.get('saved') and state.tool_receipts==receipts and state.answer_requirements==goals
+    assert result.get('saved') and state.answer_requirements==goals
+    assert state.tool_receipts[:len(receipts)]==receipts
+    added=state.tool_receipts[len(receipts):]
+    assert len(added)==1 and added[0]['tool_name']==action
+    assert added[0]['execution_binding_ref'] and added[0]['detail_ref']['sha256']
+    assert not any(row['tool_name']=='describe_dataset' for row in added)
+    assert all(delivery['kind']=='operation' for delivery in added[0]['execution_deliveries'])
     value=getattr(state,field);original=hydrate_refs(value if isinstance(value,list) else [value]);assert any(x.get('claim' if action=='record_evidence_record' else 'goal')==quote for x in original)
     root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};cold=load_analysis_state(loop.session_id);assert getattr(cold,field)==value and all(p.read_bytes()==raw for p,raw in originals.items())
     snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
@@ -342,7 +350,7 @@ def test_record_argument_correction_preserves_original_computation_and_one_saved
     payload=(_evidence_record_payload('upsert') if action=='record_evidence_record' else _planning_payload(action,'corrected_original'))
     _,result=run(loop,'报告orders真实记录数；保存研究注记，注记不授予事实或新的必要项。',[
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}),
-        (action,{field:invalid}),(action,{field:json.dumps(payload,ensure_ascii=False)})],batch_actions=True)
+        (action,{field:invalid}),(action,{field:json.dumps(payload,ensure_ascii=False)})],batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
     issues=[m['tool_issue'] for m in loop.messages if m.get('tool_issue',{}).get('tool_name')==action]
     assert len(issues)==1 and issues[0]['phase']=='admission' and issues[0]['fault_scope']=='call' and issues[0]['recoverability']=='correct_proposal'

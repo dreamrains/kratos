@@ -15,7 +15,7 @@ def source_unit_disclosures(loop):
         if gap.get('public_context',{}).get('kind')=='source_unit']
 
 
-def external_source_write(loop,name,frame):
+def external_source_write(loop,name,frame,*,restore=False):
     """Independent real persisted producer; grants no model read permission."""
     from contextvars import Context
     def write():
@@ -34,6 +34,11 @@ def external_source_write(loop,name,frame):
         assert not result.startswith('Error:')
         assert writer.persist_dataset(loop.session_id,name)
         writer.save_meta(loop.session_id)
+        if restore:
+            # This independent host producer exposes its complete new owned
+            # namespace to the observed loop. The response frame, scope and
+            # C14 original remain unchanged and must reject stale authority.
+            loop.context.workspace=writer
     Context().run(write)
 
 
@@ -57,7 +62,8 @@ def changed_original_data(loop,name,frame):
     # this independent source-version context exits.
     loop._reset_turn_tracking()
     external_source_write(loop,name,frame)
-    reopened=AgentLoop(client=object(),session_id=loop.session_id)
+    reopened=AgentLoop(client=loop.client,session_id=loop.session_id,
+        auxiliary_llm_client=loop.auxiliary_llm_client)
     reopened.messages=deepcopy(loop.messages)
     reopened._last_jsonl_idx=len(reopened.messages)
     reopened._restore_workspace()

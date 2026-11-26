@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
@@ -122,7 +123,7 @@ def test_diag19_documented_main_call_shapes_through_current_sdk(engine, group):
 def test_sealed_diag11_review_neighbor_is_readable_without_any_live_decision():
     from data_agent.agent.publication.audit import review_parts
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.historical_documents import read_review_document
+    from tests.support.sdk_roundtrip import read_review_document
     from tests.test_s5_whole_answer_contract import original as diag11
 
     wire, response = (diag11('0007-' + kind + '.json') for kind in ('request', 'response'))
@@ -207,7 +208,7 @@ def test_current_scoped_return_keeps_independent_neighbor(ref):
     assert q==before
 
 def test_diag19_original_review_is_readonly_and_current_return_preserves_same_owner_fact():
-    from data_agent.agent.publication.historical_documents import read_review_document
+    from tests.support.sdk_roundtrip import read_review_document
     from data_agent.agent.publication.audit import review_parts
     from data_agent.agent.publication.contracts import digest,encode
     request,response=review19()
@@ -228,7 +229,7 @@ def test_diag19_original_review_is_readonly_and_current_return_preserves_same_ow
 
 @pytest.mark.parametrize('ref',['foreign-session-fact','other-business-fact'])
 def test_review_scope_does_not_become_all_visible_or_cross_business_evidence(ref):
-    from data_agent.agent.publication.historical_documents import read_review_document
+    from tests.support.sdk_roundtrip import read_review_document
     request,response=review19()
     assert read_review_document(response)==response
     # Original namespace and good-neighbor identity stay readable. Live source
@@ -282,7 +283,7 @@ def _assert_three_requirements_share_one_gap(source_snapshot, *, historical_layo
     assert all(r['source_turn']==root['source_turn'] and r['source_request']==root['source_request'] for r in returned_requirements)
     root_gaps=[t for t in answer['render_trace'] if t['kind']=='gap' and t['ref']==root['id']]
     assert len(root_gaps)==1 and root_gaps[0]['requirement_ids']==[root['id']]
-    public_gap = root_gaps[0]['rendered_text']
+    public_gap = span_text(answer, root_gaps[0])
     if historical_layout:
         assert public_gap=='原请求：部分完成；原请求仍有未完成或未核的交付。'
         assert '| 记录数 | 3 条 |' in answer['body'] and '| amount：sum | 30（单位未知） |' in answer['body']
@@ -290,11 +291,11 @@ def _assert_three_requirements_share_one_gap(source_snapshot, *, historical_layo
         assert public_gap.startswith('原请求：部分完成；')
         assert public_gap.endswith('原请求仍有未完成或未核的交付。')
         assert '记录数：3 条' in answer['body'] and 'amount：sum：30（单位未知）' in answer['body']
-    assert answer['body'].count(root_gaps[0]['rendered_text'])==1
+    assert answer['body'].count(span_text(answer, root_gaps[0]))==1
     assert all(o['status']=='partial' for o in answer['requirement_outcomes'])
     gaps=[t for t in answer['render_trace'] if t['kind']=='gap']
     assert len(gaps)==3 and len({(t['start'],t['end']) for t in gaps})==1
-    for t in gaps:assert answer['body'][t['start']:t['end']]==t['rendered_text']
+    for t in gaps:assert answer['body'][t['start']:t['end']]==span_text(answer, t)
     assert {o['requirement_id'] for o in answer['requirement_outcomes']}=={r['id'] for r in source_snapshot['requirements']}
 
 def test_original_domain_records_are_visible_to_main_and_original_once_review(engine, monkeypatch):

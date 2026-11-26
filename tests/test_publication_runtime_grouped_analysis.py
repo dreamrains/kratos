@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from tests.support.publication_inputs import verified_dispatch_original
 """App publication of funnels, cohorts, segmentation, and ranked results."""
 
@@ -71,10 +72,10 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     if args.get("dimension"):assert set(values["dimension_funnels"])=={"X","Y"}
     step_names=["A","B"]
     step_claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==["steps"])
-    step_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==step_claim["id"] and t.get("disposition")=="accepted")
+    step_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==step_claim["id"] and t.get("disposition")=="accepted")
     assert step_trace in answer["body"]
     overall_claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==["overall_conversion"])
-    overall_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==overall_claim["id"] and t.get("disposition")=="accepted")
+    overall_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==overall_claim["id"] and t.get("disposition")=="accepted")
     assert overall_trace in answer["body"]
     assert "overall_conversion：未知" in visible_text(overall_trace) if overall is None else has_number(overall_trace,"overall_conversion",overall)
     for label,count in zip(step_names,expected):assert has_record(step_trace,{"step":label,"count":count})
@@ -83,7 +84,7 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     group_sections={}
     if args.get("dimension"):
         group_claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==["dimension_funnels"])
-        group_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==group_claim["id"] and t.get("disposition")=="accepted")
+        group_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==group_claim["id"] and t.get("disposition")=="accepted")
         assert group_trace in answer["body"]
         assert group_trace.count("\n\nX\n\n")==group_trace.count("\n\nY\n\n")==1
         group_sections={"X":group_trace.split("\n\nX\n\n",1)[1].split("\n\nY\n\n",1)[0],"Y":group_trace.split("\n\nY\n\n",1)[1]}
@@ -186,7 +187,7 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     if case=="single_month":expected_rows=[{"cohort":"2026-01","size":2,"retention":{"month_0":100.},"user_counts":{"month_0":2}}]
     assert rows==expected_rows
     matrix_claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==["cohorts"])
-    matrix_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==matrix_claim["id"] and t.get("disposition")=="accepted")
+    matrix_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==matrix_claim["id"] and t.get("disposition")=="accepted")
     assert matrix_trace in answer["body"] and bool(matrix_claim["target"].get("completion_gap"))==(case=="excluded")
     assert table_rows(matrix_trace)[0]==[["cohort","size"]]+[[r["cohort"],str(r["size"])] for r in expected_rows]
     visible_sections=[]
@@ -211,7 +212,7 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
         "missing_user_rows":2 if case=="excluded" else 0,"missing_time_rows":1 if case=="excluded" else 0,"invalid_time_rows":2 if case=="excluded" else 0}
     assert audit==expected_audit
     audit_claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==["observation"])
-    audit_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==audit_claim["id"] and t.get("disposition")=="accepted")
+    audit_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==audit_claim["id"] and t.get("disposition")=="accepted")
     assert audit_trace in answer["body"]
     for field,value in expected_audit.items():assert has_number(audit_trace,field,value)
     window=["2026-01-01","2026-01-15" if case=="single_month" else "2026-03-31" if case=="month_end" else "2026-03-01"]
@@ -303,7 +304,7 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     elif case=="single_cluster":expected_profiles=[{"size":3,"percentage":100.,"profile":{"x":{"mean":2.,"std":1.},"y":{"mean":3.,"std":1.}}}]
     assert [{k:c[k] for k in ("size","percentage","profile")} for c in sorted(clusters,key=lambda c:c["profile"]["x"]["mean"])]==expected_profiles
     cluster_claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==["clusters"])
-    cluster_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==cluster_claim["id"] and t.get("disposition")=="accepted")
+    cluster_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==cluster_claim["id"] and t.get("disposition")=="accepted")
     assert cluster_trace in answer["body"] and bool(cluster_claim["target"].get("completion_gap"))==(case in {"constant","singletons","missing"})
     outer=table_rows(cluster_trace)[0]
     assert set(outer[0])=={"cluster_id","percentage","size"} and len(outer)==len(clusters)+1
@@ -327,11 +328,11 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     assert len(set(displayed_ids))==len(clusters) and set(displayed_ids)==set(source_by_id)
     for key,value in [("requested_n_clusters",requested),("n_clusters",expected)]:
         count_claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==[key])
-        count_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==count_claim["id"] and t.get("disposition")=="accepted")
+        count_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==count_claim["id"] and t.get("disposition")=="accepted")
         assert count_trace in answer["body"] and has_number(count_trace.split("\n\n",1)[0],key,value)
         assert not count_claim["target"].get("completion_gap"), "Known requested/actual cluster counts retain their independent availability."
     audit_claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==["observation"])
-    audit_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==audit_claim["id"] and t.get("disposition")=="accepted")
+    audit_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==audit_claim["id"] and t.get("disposition")=="accepted")
     assert audit_trace in answer["body"]
     assert not audit_claim["target"].get("completion_gap"), "The truthful exclusion audit remains available when cluster descriptions are partial."
     for key in ("source_rows","effective_rows","excluded_rows"):assert has_number(audit_trace,key,values["observation"][key])
@@ -512,7 +513,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
                 traces=[t for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==claim["id"] and t.get("disposition")=="accepted"]
                 assert traces
                 for trace in traces:
-                    rendered=trace["rendered_text"]
+                    rendered=span_text(answer, trace)
                     assert req["id"] in trace["requirement_ids"] and answer["body"][trace["start"]:trace["end"]]==rendered
                     if output=="records":
                         shown=table_rows(rendered)[0]
@@ -555,7 +556,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
             else:assert actual_owner["id"]==reads[0]["id"]
             assert rank_claim["id"] in set(req.get("claim_ids",[])+req.get("product_claim_ids",[]))
             assert req["id"] in next(t["requirement_ids"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==rank_claim["id"] and t.get("disposition")=="accepted")
-            rank_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==rank_claim["id"] and t.get("disposition")=="accepted")
+            rank_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==rank_claim["id"] and t.get("disposition")=="accepted")
             assert rank_trace in answer["body"] and rank_claim["target"]["business_product"]["parameters"]==dict(params,topn_output="records")
             shown=table_rows(rank_trace)[0]
             assert shown[0]==selected and len(shown)==len(expected_records)+1
@@ -564,10 +565,10 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
                 if "amount" in selected:assert Decimal(displayed[selected.index("amount")])==Decimal(str(expected_row["amount"]))
             assert ("升序" if ascending else "降序") in rank_trace and "请求前 "+str(n)+" 条记录" in rank_trace
             observation_claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==["observation"])
-            observation_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==observation_claim["id"] and t.get("disposition")=="accepted")
+            observation_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==observation_claim["id"] and t.get("disposition")=="accepted")
             assert observation_trace in answer["body"] and has_record(observation_trace,{"源表记录数":4,"实际返回记录数":min(n,4)})
             number_claim=next(c for c in claims if c["basis_refs"][0]["result_path"]==["n"])
-            number_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==number_claim["id"] and t.get("disposition")=="accepted")
+            number_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="claim" and t.get("ref")==number_claim["id"] and t.get("disposition")=="accepted")
             assert number_trace in answer["body"] and has_number(number_trace.split("\n\n",1)[0],"n",min(n,4))
             for claim in [rank_claim,observation_claim,number_claim]:
                 owner=receipt_by_id[claim["basis_refs"][0]["receipt_id"]]
@@ -581,7 +582,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
         write_receipt=writes[0]
         assert effect["receipt_id"]==write_receipt["id"] and write_receipt["arguments"]==args and effect["permission_scope"]=="current_task_dataset"
         assert effect["before"]["source_data_identities"]["experiment"]==write_receipt["data_identities"]["experiment"]
-        effect_trace=next(t["rendered_text"] for t in answer["render_trace"] if t.get("kind")=="effect" and t.get("ref")==effect["id"] and t.get("disposition")=="accepted")
+        effect_trace=next(span_text(answer, t) for t in answer["render_trace"] if t.get("kind")=="effect" and t.get("ref")==effect["id"] and t.get("disposition")=="accepted")
         assert effect_trace in answer["body"] and "ranked" in visible_text(effect_trace)
         if case=="save":assert all(owner["data_identities"]["experiment"]==effect["before"]["source_data_identities"]["experiment"] for owner in rank_owners)
         from data_agent.agent.context import use_agent_context

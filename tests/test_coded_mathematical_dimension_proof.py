@@ -22,7 +22,6 @@ from data_agent.agent.artifact_refs import (
     normalize_declared_field_uses,
 )
 from data_agent.agent.publication.contracts import ContractError
-from data_agent.agent.publication.turns import admit_native_call
 from data_agent.llm.client import ToolCall
 from data_agent.tools.registry import registry
 
@@ -81,11 +80,13 @@ def _method(family):
              'sensitivity':('what_if_simulation',GROUP_ARGS)})[family]
 
 
-def _admit(loop, family):
+def _field_inputs(loop, family):
     name,args=_method(family);args=dict(args)
     frame=kernel_request_frame(loop,[name]);definition=registry.get(name)
-    admitted=admit_native_call(loop,frame,ToolCall('original_code_proof',name,args),definition,args)
-    assert admitted['method']==definition.name and admitted['method_parameters']==definition.effective_arguments(args),admitted
+    from data_agent.agent.execution_authorization import require_tool_permission
+    frame.require_offered_tool(loop,registry,name)
+    require_tool_permission(loop,name,args)
+    assert not definition.argument_errors(args)
     raw=definition.input_fields(loop.context,args)
     proofs=[atom for values in raw['experiment'].values() for atom in values
             if type(atom) is CodedMathematicalDimensionUse]
@@ -123,7 +124,7 @@ def test_shap_uses_actual_current_cached_model_and_original_training_receipt_for
     loop=_source(engine,'shap')
     training,trained=native_tool_receipt(loop,route,'classification',dict(CLASS_ARGS))
     assert training and trained['label_mapping']==[{'encoded':i,'label':i+2} for i in range(3)],trained
-    definition,args,raw,decisions,proof=_admit(loop,'shap')
+    definition,args,raw,decisions,proof=_field_inputs(loop,'shap')
     assert _question(loop,definition,args,raw,decisions) is None
     key=ml._model_key('experiment','classification','target')
     origin=ml._classification_training_origin(loop.context,key,ml._trained_models[key],ml._trained_model_metadata[key])
@@ -172,7 +173,7 @@ def test_numeric_literal_group_keeps_original_arithmetic_and_zero_unknown(engine
 @pytest.mark.parametrize('extra',['dimension','unknown'])
 def test_same_column_ordinary_or_unknown_use_stays_on_original_card(engine,family,extra):
     loop=_prepared(engine,family)
-    definition,args,raw,decisions,proof=_admit(loop,family)
+    definition,args,raw,decisions,proof=_field_inputs(loop,family)
     raw['experiment'][proof.column].add(extra)
     question=_question(loop,definition,args,raw,decisions)
     assert question and question['risk_fields']==[proof.column]
@@ -191,7 +192,7 @@ def test_other_real_typed_risk_still_suspends_before_any_new_method_receipt(engi
         # SHAP read domain, without executing SHAP, retraining or granting a
         # synthetic scope. Only then may the original producer bind a risk.
         before_admission=[r['id'] for r in loop.context.analysis_state.tool_receipts]
-        _admit(loop,family)
+        _field_inputs(loop,family)
         assert [r['id'] for r in loop.context.analysis_state.tool_receipts]==before_admission
         assert loop.context.workspace_scope.phase=='execution'
         assert 'experiment' in loop.context.workspace_scope.allowed_datasets
@@ -217,7 +218,7 @@ def test_other_real_typed_risk_still_suspends_before_any_new_method_receipt(engi
 @pytest.mark.parametrize('family',['classification','shap','sensitivity'])
 def test_seal_binds_coded_use_purpose_column_and_original_producer(engine,family):
     loop=_prepared(engine,family)
-    definition,args,raw,decisions,proof=_admit(loop,family)
+    definition,args,raw,decisions,proof=_field_inputs(loop,family)
     assert _question(loop,definition,args,raw,decisions) is None
     other='current_model_class_labels' if proof.purpose!='current_model_class_labels' else 'encoded_classification_labels'
     for forged in (replace(proof,purpose=other),replace(proof,column='not_the_original'),replace(proof,binding_json='[]')):
@@ -234,7 +235,7 @@ def test_seal_binds_coded_use_purpose_column_and_original_producer(engine,family
 @pytest.mark.parametrize('family',['classification','shap','sensitivity'])
 def test_actual_parameter_or_c14_read_revocation_cannot_reuse_old_coded_proof(engine,family,monkeypatch):
     loop=_prepared(engine,family)
-    definition,args,raw,decisions,proof=_admit(loop,family)
+    definition,args,raw,decisions,proof=_field_inputs(loop,family)
     changed=dict(args,**({'cv_folds':0} if family=='classification' else
                           {'model_kind':'auto'} if family=='shap' else {'change_pct':20}))
     assert _question(loop,definition,changed,raw,decisions) is not None
@@ -252,7 +253,7 @@ def test_actual_parameter_or_c14_read_revocation_cannot_reuse_old_coded_proof(en
 @pytest.mark.parametrize('fault',['source_version','original_risk_sha'])
 def test_coded_proof_rechecks_real_source_and_original_risk_artifact(engine,family,fault,monkeypatch):
     loop=_prepared(engine,family)
-    definition,args,raw,decisions,proof=_admit(loop,family)
+    definition,args,raw,decisions,proof=_field_inputs(loop,family)
     if fault=='source_version':
         from tests.support.publication_inputs import read_original_frame
         from tests.support.source_units import external_source_write
@@ -280,7 +281,7 @@ def test_coded_proof_rechecks_real_source_and_original_risk_artifact(engine,fami
 def test_shap_does_not_derive_current_model_classes_from_dataset_or_corrupt_origin(engine,fault,monkeypatch):
     from data_agent.tools import ml
     loop=_prepared(engine,'shap')
-    definition,args,raw,decisions,proof=_admit(loop,'shap')
+    definition,args,raw,decisions,proof=_field_inputs(loop,'shap')
     key=ml._model_key('experiment','classification','target')
     metadata=ml._trained_model_metadata[key]
     if fault=='mapping':

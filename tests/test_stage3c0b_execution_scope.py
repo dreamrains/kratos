@@ -396,9 +396,12 @@ def test_create_chart_without_dataset_is_forced_to_unique_current_scope_dataset(
     loop = AgentLoop(client=object(), session_id="s1")
     loop._AgentLoop__context_operation('bind_dispatch',snapshot)
     persist_original_data(loop,"banner", pd.DataFrame({"x": [1]}))
+    loop._AgentLoop__context_operation('bind_dispatch',snapshot)
     arguments = {"chart_type": "bar"}
 
-    with scoped_context(loop.context, datasets=["banner"]):
+    with loop._AgentLoop__context_operation('use'):
+        from data_agent.agent.execution_authorization import canonical_action_arguments
+        arguments = canonical_action_arguments(loop, 'create_chart', arguments)
         error = loop._current_execution_scope_guard("create_chart", arguments)
 
     assert error == ""
@@ -434,8 +437,9 @@ def test_create_chart_cannot_fall_back_when_scoped_dataset_is_unavailable(
     loop = AgentLoop(client=object(), session_id="s1")
     loop._AgentLoop__context_operation('bind_dispatch',snapshot)
     persist_original_data(loop,"iap", pd.DataFrame({"x": [1]}))
+    loop._AgentLoop__context_operation('bind_dispatch',snapshot)
 
-    with scoped_context(loop.context, datasets=["banner"]):
+    with loop._AgentLoop__context_operation('use'):
         error = loop._current_execution_scope_guard(
             "create_chart",
             {"chart_type": "bar", "data": "banner"},

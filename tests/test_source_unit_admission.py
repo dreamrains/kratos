@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data
 from tests.support.source_units import unit_request
 from tests.support.source_units import source_unit_disclosures
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
@@ -31,7 +32,7 @@ def test_ac25_current_raw_unit_column_never_grants_verified_currency(engine,tmp_
         answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
         host=answer['source_snapshot'];body=answer['body'];error=None
     else:
-        loop.context.workspace.add('sales',frame)
+        persist_original_data(loop,'sales',frame)
         unit_request(loop,content,dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum')))
         _p1_original_call(loop,route,'describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount']))
         snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));host=snap.as_dict();answer=loop._accepted_answer
@@ -57,7 +58,7 @@ def test_ac25_normal_mixed_currency_formal_total_requires_original_unit_binding(
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('case',['same','mixed','missing'])
 def test_ac25_bound_source_units_across_real_interfaces(engine,tmp_path,route,case):
-    loop,_=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency={'same':['CNY','CNY'],'mixed':['CNY','USD'],'missing':['CNY',None]}[case]));loop.context.workspace.add('sales',frame)
+    loop,_=engine;frame=pd.DataFrame(dict(amount=[10.,20.],currency={'same':['CNY','CNY'],'mixed':['CNY','USD'],'missing':['CNY',None]}[case]));persist_original_data(loop,'sales',frame)
     specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]
     unit_request(loop,'amount源单位来自currency，混币或缺失币种只保留金额缺口及独立行数。',specs)
     _p1_original_call(loop,route,'describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount'],source_unit_columns={'amount':'currency'}))
@@ -77,7 +78,7 @@ def test_ac25_actual_comparison_source_unit_scope_and_original_identity(engine,t
     frame=pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.],currency=units))
     if case=='outside_window':frame=pd.concat([frame,pd.DataFrame(dict(day=['2026-09-03','bad-date'],amount=[100.,100.],currency=['USD','USD']))],ignore_index=True)
     if case=='missing_column':frame=frame.drop(columns=['currency'])
-    loop.context.workspace.add('sales',frame)
+    persist_original_data(loop,'sales',frame)
     scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))
     scope['parameters'].update(comparison_date_col='day',period_a='2026-09-01~2026-09-01',period_b='2026-09-02~2026-09-02')
     unit_request(loop,'比较两个指定日历窗口的amount，单位来自currency；不借窗口外单位或旧版本完成。',[dict(kind='measurement',scope=scope),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows',parameters={k:v for k,v in scope['parameters'].items() if k!='source_unit_columns'}))])
@@ -112,7 +113,7 @@ def test_ac25_actual_comparison_source_unit_scope_and_original_identity(engine,t
 
 def test_ac25_original_unit_scope_cannot_be_omitted_from_actual_delivery(engine):
     loop,_=engine
-    loop.context.workspace.add('sales',pd.DataFrame(dict(amount=[1],currency=['CNY'])))
+    persist_original_data(loop,'sales',pd.DataFrame(dict(amount=[1],currency=['CNY'])))
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
     unit_request(loop,'amount原单位字段为currency，必须交付同单位总额。',spec)
     _,raw,_=_p1_original_call(loop,'registry','describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount']))
@@ -177,7 +178,7 @@ def test_ac25_unit_authority_is_rechecked_before_commit(engine,tmp_path,change):
 
 @pytest.mark.parametrize('label',['proportion','percent','hypothesis_status'])
 def test_ac25_source_unit_label_cannot_invoke_renderer_protocol_or_rescale(engine,label):
-    loop,_=engine;loop.context.workspace.add('sales',pd.DataFrame(dict(amount=[10.,20.],currency=[label,label])))
+    loop,_=engine;persist_original_data(loop,'sales',pd.DataFrame(dict(amount=[10.,20.],currency=[label,label])))
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))
     unit_request(loop,'源单位标签只原样保留，不授予比例缩放或假设状态协议。',spec)
     _p1_original_call(loop,'registry','describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount'],source_unit_columns={'amount':'currency'}));snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []))

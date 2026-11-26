@@ -273,14 +273,25 @@ def test_frame_change_cannot_create_native_step_or_execute(engine, fault):
     loop.messages = [{'role':'user','content':'计算记录数及amount合计','request_id':'original'}]
     loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
     loop._publication_request_source = request_source_view(loop)
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
+    authorize_existing_request(loop,permitted=('describe_dataset',),proposed=[ToolCall('original_count','describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})])
     loop._get_system_prompt()
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = frame
-    if fault == 'source': persist_original_data(loop,'orders',pd.DataFrame({'amount':[999]}))
+    if fault == 'source':
+        from tests.support.source_units import external_source_write
+        external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
     if fault == 'cancel': loop._interrupt_event.set()
     if fault == 'owner': frame = replace(frame,session_id='foreign')
     events = loop._invoke_tool(SimpleNamespace(name='describe_dataset',id='bad',arguments={'name':'orders','record_count':True,'sum_columns':['amount']}),0,frame)
-    assert any(e['type']=='error' for e in events)
+    if fault=='source':
+        issue,=[event for event in events if event['type']=='tool_issue']
+        assert issue['issue']['code']=='stale_request_source' and issue['issue']['recoverability']=='correct_proposal',events
+        from tests.support.publication_inputs import read_original_frame
+        assert read_original_frame(loop,'orders')['amount'].tolist()==[999]
+    else:assert any(event['type']=='error' for event in events),events
+    assert not loop.context.analysis_state.tool_receipts
     assert not any(r.get('parent_request_id') for r in loop.context.analysis_state.answer_requirements)
 
 
@@ -329,7 +340,7 @@ def test_original_non_describe_native_choices_reach_real_products(engine,streami
     persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=30),
         'x':range(1,31),'amount':range(1,31)}))
     loop.context.workspace.save_meta(loop.session_id)
-    model=_NativeProductModel('计算当前原方法的完整结果','orders',tool,args,[])
+    model=_NativeProductModel('计算当前原方法的完整结果','orders',tool,args,[],product_filters=[{'kind':'claim','tool':tool}])
     loop.client=model;loop.auxiliary_llm_client=model
     text='请列出当前会话可见数据；找不到 missing_orders 时只说明缺口。' if tool=='list_data' else '请实际计算当前orders的'+tool+'完整结果，保留方法边界。'
     declare_review_original(loop,original=text)
@@ -373,8 +384,15 @@ def test_native_empty_catalog_is_bound_metadata_and_does_not_fabricate_data(engi
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
-    loop.context.workspace.remove('orders')
-    for i in range(count):persist_original_data(loop,'visible_'+str(i),pd.DataFrame({'amount':[i]}))
+    from data_agent.session.workspace import Workspace
+    loop._reset_turn_tracking()
+    store=Workspace()
+    for i in range(count):
+        name='visible_'+str(i)
+        store.add(name,pd.DataFrame({'amount':[i]}))
+        assert store.persist_dataset(loop.session_id,name)
+    store.save_meta(loop.session_id)
+    loop.context.workspace=store
     model=_NativeProductModel('核当前可见目录',None,'list_data',{},[])
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='核当前可见数据目录；没有文件时说明缺口。')
@@ -412,7 +430,7 @@ def test_completed_requests_do_not_consume_future_execution_plan_capacity(engine
     loop,_=engine
     originals=[]
     for turn in range(13):
-        model=_NativeProductModel('本次只核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[])
+        model=_NativeProductModel('本次只核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
         loop.client=model;loop.auxiliary_llm_client=model
         declare_review_original(loop,original=f'第{turn+1}个独立请求，请核orders当前记录数。')
         result=loop.run_turn_structured(f'第{turn+1}个独立请求，请核orders当前记录数。')

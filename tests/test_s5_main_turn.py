@@ -1,4 +1,7 @@
+from tests.support.source_units import external_source_write
+from tests.support.publication_inputs import persist_original_data
 """Current main-client -> original plan/tool/receipt -> public M05 contracts."""
+from tests.support.rendered_text import span_text
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 import io
@@ -100,9 +103,9 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         assert_complete_current_presentation(answer2, BUSINESS_CONTENT)
         published = [t for t in answer2['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted']
         assert len(published) == 2 and published[0]['start'] == published[1]['start']
-        assert 'M01-sales' in published[0]['rendered_text']
+        assert 'M01-sales' in span_text(answer2, published[0])
         assert not any(label in answer2['body'] for label in ('原工具计算粒度', '来源版本 M01-sales'))
-        assert '12 条' in published[0]['rendered_text'] and '120（单位未知）' in published[1]['rendered_text']
+        assert '12 条' in span_text(answer2, published[0]) and '120（单位未知）' in span_text(answer2, published[1])
         assert '新版来源' not in answer2['body']
         assert all(o['status'] == 'answered' for o in answer2['requirement_outcomes'])
         requirements=answer2['source_snapshot']['requirements']
@@ -369,8 +372,8 @@ def test_frame_rejects_wrong_owner_and_changes_before_acceptance(engine, fault):
     loop._active_request_frame = frame
     if fault == 'session': loop.session_id = 'wrong'
     elif fault == 'cancel': loop.request_interrupt()
-    elif fault == 'source': loop.context.workspace.add('orders', pd.DataFrame({'amount': [999]}))
-    elif fault == 'extra_source': loop.context.workspace.add('other', pd.DataFrame({'amount': [999]}))
+    elif fault == 'source': external_source_write(loop,'orders', pd.DataFrame({'amount': [999]}),restore=True)
+    elif fault == 'extra_source': external_source_write(loop,'other', pd.DataFrame({'amount': [999]}),restore=True)
     elif fault == 'revision': loop.context.analysis_state.requirement_revision += 1
     else: loop._active_request_frame = deepcopy(frame)
     with pytest.raises(ContractError): frame.validate(loop)
@@ -407,7 +410,7 @@ def test_original_m05_does_not_bind_arbitrary_attachment_when_orders_are_ambiguo
                            content_type='multipart/form-data')
         assert ticket.status_code == 200
     stage_bound_uploads(loop, bind_uploads_to_session(loop.session_id, [ticket.get_json()]))
-    loop.context.workspace.add('other_orders', pd.DataFrame({'order_id': ['O02'], 'amount': [999]}))
+    persist_original_data(loop,'other_orders', pd.DataFrame({'order_id': ['O02'], 'amount': [999]}))
     question = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text(
         encoding='utf-8'))['scenario_inputs']['M05']['prompts'][0]
     author = ReturnAuthor(question, [('start_analysis', {'datasets': ['M01-sales']}),
@@ -436,7 +439,7 @@ def test_sync_and_stream_use_same_main_plan_product_and_terminal_path(engine, st
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     frame = pd.DataFrame({'date': pd.date_range('2026-09-01', periods=12), 'amount': [10] * 12})
-    loop.context.workspace.add('orders', frame)
+    persist_original_data(loop,'orders', frame)
     loop.context.workspace.save_meta(loop.session_id)
     _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state, dataset='orders',
         df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
@@ -464,7 +467,7 @@ def test_topn_parameter_is_not_a_measured_record_count(engine):
     from tests.test_trusted_publication_semantics import execute
     from data_agent.agent.publication.native import resolve_native_products
     loop, _ = engine
-    loop.context.workspace.add('orders', pd.DataFrame({'amount': [1, None, 2]}))
+    persist_original_data(loop,'orders', pd.DataFrame({'amount': [1, None, 2]}))
     receipt, result = execute(loop, 'top_n', {'name': 'orders', 'sort_by': 'amount', 'n': 12})
     assert len(result['records']) == 3 and result['n'] == 3 and result['parameters']['n'] == 12
     claims = resolve_native_products(session_id=loop.session_id, receipt_id=receipt)[0]

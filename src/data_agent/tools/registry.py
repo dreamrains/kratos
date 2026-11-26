@@ -707,7 +707,6 @@ class ToolRegistry:
             from functools import wraps
             signature = inspect.signature(func)
             require_call = self._require_current_call
-            guard_code = require_call.__func__.__code__
 
             @wraps(func)
             def native_entry(*args, **kwargs):
@@ -715,12 +714,13 @@ class ToolRegistry:
                 # calls recheck the original request before any source read or
                 # effect, including the actual timeout worker's entry.
                 if tool_name != 'tool_search':
-                    if require_call.__func__.__code__ is not guard_code:
-                        from data_agent.agent.publication.contracts import ContractError
-                        raise ContractError('execution_authorization_owner', '原生执行边界已变化。')
                     bound = signature.bind(*args, **kwargs)
                     bound.apply_defaults()
                     require_call(tool_name, dict(bound.arguments))
+                from data_agent.agent.operation_contracts import INPUT_OPERATIONS
+                if tool_name in INPUT_OPERATIONS:
+                    from data_agent.tools.data_io import _commit_input_result
+                    return _commit_input_result(lambda: func(*args, **kwargs))
                 return func(*args, **kwargs)
 
             self._tools[tool_name] = ToolDefinition(
@@ -792,7 +792,6 @@ class ToolRegistry:
         from data_agent.agent.publication.contracts import ContractError,encode
         from data_agent.agent.publication.turns import current_turn_owner
         loop, frame = current_turn_owner()
-        frame.validate_admission(loop)
         frame.require_offered_tool(loop, self, name)
         if name != 'tool_search':
             admission = getattr(loop, '_native_admission_state', None)

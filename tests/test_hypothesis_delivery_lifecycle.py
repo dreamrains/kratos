@@ -4,6 +4,7 @@ Offline fixtures use no Provider calls.
 The fixture checks original means 20/30 and six exact rows independently;
 the fixed reviewer supplies only finite semantic votes on its actual request.
 """
+from tests.support.rendered_text import span_text
 from copy import deepcopy
 import json
 
@@ -191,7 +192,7 @@ def test_current_hypothesis_window_dependency_and_cold_proofs(engine,tmp_path,ca
         assert not answer['artifact_refs']
     elif case=='wrong_window':
         assert trace['relation'] not in {'supported','refuted','contested'} and not trace.get('delivery_ids')
-        assert trace.get('rendered_text') is None
+        assert span_text(answer, trace) is None
         assert answer['source_snapshot']['hypotheses'][0]['text'] not in answer['body']
         assert any(row['status']!='answered' for row in answer['requirement_outcomes'])
     else:
@@ -279,7 +280,7 @@ def test_current_hypothesis_commit_recovery_keeps_the_same_formal_fragment_witho
     loop, cfg, _, _, answer, _, inputs = _window_subject(engine, tmp_path, lose_optional_chart=True)
     trace, = [part for part in answer['render_trace'] if part['kind']=='hypothesis']
     assert trace['ref'] and trace['disposition']=='accepted' and trace['semantic_reviewed'] is True
-    assert trace['relation']=='supported' and inputs['statement'] in trace['rendered_text']
+    assert trace['relation']=='supported' and inputs['statement'] in span_text(answer, trace)
     assert trace['delivery_ids'] and not answer['artifact_refs']
     assert all(ref in {claim['id'] for claim in answer['source_snapshot']['claims']} for ref in trace['claim_refs'])
     reference = loop.context.analysis_state.accepted_answers[-1]

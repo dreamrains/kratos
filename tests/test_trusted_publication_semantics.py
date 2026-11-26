@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from data_agent.agent import operation_effects
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 import json as _component_json
@@ -66,7 +67,12 @@ def engine(tmp_path,monkeypatch):
     cfg=get_config()
     monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
     monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
-    loop=AgentLoop(client=object(),session_id="native_contract")
+    from tests.support.publication_runtime import _NativeProductModel
+    # These component tests choose maximum permission as independent input.
+    # Scope/adversarial tests replace it explicitly; the dispatch helper never
+    # derives grants from the actual proposed action.
+    loop=AgentLoop(client=object(),session_id="native_contract",
+        auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions='all'))
     from data_agent.session.workspace import Workspace
     store = Workspace()
     store.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[10]*6+[20]*6}))
@@ -557,7 +563,7 @@ def test_one_native_curve_receipt_across_sections_has_one_complete_visible_produ
     traces=[t for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
     assert {t['ref'] for t in traces}==active
     for t in traces:
-        assert answer['body'][t['start']:t['end']]==t['rendered_text']
+        assert answer['body'][t['start']:t['end']]==span_text(answer, t)
     assert len({(t['start'],t['end']) for t in traces})==1
 
 

@@ -1,4 +1,4 @@
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import persist_original_data
 from tests.support.source_units import unit_request as request
 from tests.support.publication_runtime import native_tool_receipt

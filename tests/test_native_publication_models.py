@@ -15,6 +15,23 @@ from tests.support.native_publication_cases import _s1_register, _save_native_ca
 from tests.test_trusted_publication_semantics import engine, execute
 
 
+@pytest.fixture
+def original_rejections(monkeypatch):
+    """Observe the real immutable-result boundary, without replacing a verdict."""
+    from data_agent.tools import result_reference
+    from data_agent.agent.publication.contracts import ContractError
+    actual=result_reference.verify_result_identity
+    rows=[]
+    def observe(receipt,reference,digest):
+        try:return actual(receipt,reference,digest)
+        except ContractError as error:
+            rows.append({'receipt_id':receipt['id'],'reference':reference,
+                         'result_sha256':digest,'code':error.code,'reason':str(error)})
+            raise
+    monkeypatch.setattr(result_reference,'verify_result_identity',observe)
+    return rows
+
+
 
 @pytest.mark.parametrize("fault",["missing_model","stale_model"])
 def test_actual_shap_keeps_model_prerequisite_and_current_identity(engine,monkeypatch,fault):
@@ -172,7 +189,9 @@ def test_trained_models_are_owned_by_session_even_for_identical_dataset_names_an
     from data_agent.agent.loop import AgentLoop
     # End the first controlled component turn before selecting another owner.
     loop._reset_turn_tracking()
-    other=AgentLoop(client=object(),session_id='other_model_owner')
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    other=AgentLoop(client=object(),session_id='other_model_owner',
+        auxiliary_llm_client=FixedAuthorizationClient(permitted=('shap_analysis','what_if_simulation')))
     persist_original_data(other,'orders',frame)
     with use_agent_context(other.context):
         result=json.loads(native_method_call(other, 'shap_analysis', "orders","target"))
@@ -226,7 +245,7 @@ def test_ml_formal_plan_actual_method_product_and_persisted_answer(engine,tool,m
 
 
 @pytest.mark.parametrize("fault",["method","metric","metrics","predictions","cv","positive_class"])
-def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,fault,tmp_path,monkeypatch):
+def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,fault,tmp_path,monkeypatch,original_rejections):
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
     from copy import deepcopy
@@ -277,14 +296,15 @@ def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,f
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
         from tests.test_native_publication_statistics import _declared_delivery_gap
         assert not [c for c in actual_snapshot['claims'] if c['id'] in declared_product_ids(actual_snapshot)] and _declared_delivery_gap(loop)=="failed",req
-        target_rejections=[o for o in native_observations if o["arguments"].get("receipt_id")==rid and o["status"]=="rejected"]
-        assert target_rejections and all(o["code"]=="result_contract_mismatch" for o in target_rejections)
+        target_rejections=[row for row in original_rejections if row['receipt_id']==rid]
+        assert target_rejections and all(row['code']=='result_contract_mismatch' for row in target_rejections)
+        assert not any(row['arguments'].get('receipt_id')==rid for row in native_observations)
     finally:
-        _save_native_case_observation(tmp_path,loop,"ml-real-artifact-"+fault,fault=fault,receipt_id=rid,detail_path=str(detail_path),before_bytes_hex=before_bytes.hex(),before_raw_sha256=hashlib.sha256(before_bytes).hexdigest(),before_payload=before_payload,before_receipt=before_receipt,after_bytes_hex=after_bytes.hex(),after_raw_sha256=hashlib.sha256(after_bytes).hexdigest(),after_payload=after_payload,after_receipt=after_receipt,changed_path=changed_path,before_value=before_value,after_value=after_value,actual_snapshot=actual_snapshot,native_observations=native_observations)
+        _save_native_case_observation(tmp_path,loop,"ml-real-artifact-"+fault,fault=fault,receipt_id=rid,detail_path=str(detail_path),before_bytes_hex=before_bytes.hex(),before_raw_sha256=hashlib.sha256(before_bytes).hexdigest(),before_payload=before_payload,before_receipt=before_receipt,after_bytes_hex=after_bytes.hex(),after_raw_sha256=hashlib.sha256(after_bytes).hexdigest(),after_payload=after_payload,after_receipt=after_receipt,changed_path=changed_path,before_value=before_value,after_value=after_value,actual_snapshot=actual_snapshot,native_observations=native_observations,original_rejections=original_rejections)
 
 
 @pytest.mark.parametrize("fault",["identity","model_key","kind","labels","aggregation","overall","observations"])
-def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(engine,fault,tmp_path,monkeypatch):
+def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(engine,fault,tmp_path,monkeypatch,original_rejections):
     from data_agent.agent.publication import native
     from data_agent.agent.publication.contracts import ContractError
     from copy import deepcopy
@@ -337,13 +357,15 @@ def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(e
     try:
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
         from tests.test_native_publication_statistics import _declared_delivery_gap
-        assert _declared_delivery_gap(loop,delivery_id=declared['deliveries'][1]['id'])==("evidence_insufficient" if fault=="identity" else "failed"),req
+        assert _declared_delivery_gap(loop,delivery_id=declared['deliveries'][1]['id'])=='failed',req
+        assert after_receipt['data_identities']==before_receipt['data_identities'], 'This changes the original artifact; actual-source staleness has its separate witness.'
         assert all(c["basis_refs"][0]["tool_name"]!="shap_analysis" for c in actual_snapshot["claims"])
         assert any(c["basis_refs"][0]["tool_name"]=="classification" for c in [c for c in actual_snapshot['claims'] if c['id'] in declared_product_ids(actual_snapshot)])
-        target_rejections=[o for o in native_observations if o["arguments"].get("receipt_id")==rid and o["status"]=="rejected"]
-        assert target_rejections and all(o["code"]==("native_method_identity" if fault=="identity" else "result_contract_mismatch") for o in target_rejections)
+        target_rejections=[row for row in original_rejections if row['receipt_id']==rid]
+        assert target_rejections and all(row['code']=='result_contract_mismatch' for row in target_rejections)
+        assert not any(row['arguments'].get('receipt_id')==rid for row in native_observations)
     finally:
-        _save_native_case_observation(tmp_path,loop,"shap-real-artifact-"+fault,fault=fault,receipt_id=rid,detail_path=str(detail_path),before_bytes_hex=before_bytes.hex(),before_raw_sha256=hashlib.sha256(before_bytes).hexdigest(),before_payload=before_payload,before_receipt=before_receipt,after_bytes_hex=after_bytes.hex(),after_raw_sha256=hashlib.sha256(after_bytes).hexdigest(),after_payload=after_payload,after_receipt=after_receipt,changed_path=changed_path,before_value=before_value,after_value=after_value,actual_snapshot=actual_snapshot,native_observations=native_observations)
+        _save_native_case_observation(tmp_path,loop,"shap-real-artifact-"+fault,fault=fault,receipt_id=rid,detail_path=str(detail_path),before_bytes_hex=before_bytes.hex(),before_raw_sha256=hashlib.sha256(before_bytes).hexdigest(),before_payload=before_payload,before_receipt=before_receipt,after_bytes_hex=after_bytes.hex(),after_raw_sha256=hashlib.sha256(after_bytes).hexdigest(),after_payload=after_payload,after_receipt=after_receipt,changed_path=changed_path,before_value=before_value,after_value=after_value,actual_snapshot=actual_snapshot,native_observations=native_observations,original_rejections=original_rejections)
 
 
 def test_ml_current_subset_features_are_reused_by_predict_and_stale_model_is_not_selected(engine):

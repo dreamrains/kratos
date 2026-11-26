@@ -1,13 +1,13 @@
 """Workbench projection of exact accepted answers and explicit gaps."""
 from data_agent.agent.publication.accepted_answers import read_answer, _claim_current_identities
 from data_agent.agent.publication.contracts import METADATA_RECEIPT_BINDINGS
-from data_agent.agent.publication.renderer import accepted_render_rows
+from data_agent.agent.publication.renderer import accepted_render_rows, rendered_text
 from data_agent.agent.publication.renderer import STATUS_LABELS
 
 
 def _basis_text(answer, traces, claim_id):
     """Read saved product text and its saved shared boundaries without authoring."""
-    text = [trace['rendered_text'] for trace in traces]
+    text = [rendered_text(answer, trace) for trace in traces]
     from data_agent.agent.publication.answer_references import quantity_members
     from data_agent.agent.publication.answer_source import method_context_members
     members=quantity_members([binding for trace in traces for binding in
@@ -15,9 +15,9 @@ def _basis_text(answer, traces, claim_id):
     for trace in accepted_render_rows(answer,{'limitation'},visible=True):
         if 'scope_bindings' in trace:
             if any(row['claim_id']==claim_id and row in members for row in method_context_members(answer,trace)):
-                text.append(trace['rendered_text'])
+                text.append(rendered_text(answer, trace))
         elif claim_id in trace.get('limitation_scope',{}).get('claims',()) or claim_id in trace.get('scope_claims',()):
-            text.append(trace['rendered_text'])
+            text.append(rendered_text(answer, trace))
     return '\n\n'.join(dict.fromkeys(text))
 
 
@@ -37,7 +37,7 @@ def _reviewed_guidance(answer, requirement, current_claim_ids, requirement_curre
     if not requirement_current:
         return result
     for trace in accepted_render_rows(answer, {'text'}, visible=True):
-        value = trace.get("rendered_text")
+        value = rendered_text(answer, trace)
         start, end = trace.get("start"), trace.get("end")
         refs = trace.get("claim_refs")
         if (trace.get("semantic_reviewed") is not True
@@ -65,7 +65,7 @@ def _quantity_text_rows(answer):
     for trace in accepted_render_rows(answer,{'text'},visible=True):
         start,end=trace.get('start'),trace.get('end')
         if (trace.get('semantic_reviewed') is not True or type(start) is not int or type(end) is not int
-                or not 0<=start<end<=len(answer['body']) or answer['body'][start:end]!=trace.get('rendered_text')):continue
+                or not 0<=start<end<=len(answer['body']) or answer['body'][start:end]!=rendered_text(answer, trace)):continue
         members=quantity_members(trace.get('host_bindings',()))
         for cid in dict.fromkeys(row['claim_id'] for row in members if row['claim_id'] not in formal):
             selected=[row for row in members if row['claim_id']==cid]
@@ -83,7 +83,7 @@ def workbench_answer_scope(answer, receipt_owners):
                  if req.get('request_root') and outcomes.get(req['id']) == 'answered'}
     references=[row[0] for row in _quantity_text_rows(answer)]
     return {
-        'visible': [row['ref'] for row in claims if row.get('rendered_text')]
+        'visible': [row['ref'] for row in claims if rendered_text(answer, row)]
                    + [row['ref'] for row in accepted_render_rows(answer,{'hypothesis'},visible=True)
                        if row.get('semantic_reviewed') is True]+references,
         'references':references,
@@ -263,7 +263,7 @@ def build_workbench_view(state, *, current_request=None):
                 metadata_unknown = any(unknown_metadata(c['basis_refs']) for c in support)
                 reviewed_current = current and fresh and semantic_accepted
                 if reviewed_current and trace['relation'] in {'supported', 'refuted'}:
-                    conclusions.append({'id': hid, 'claim': part['text'], 'summary': trace['rendered_text'],
+                    conclusions.append({'id': hid, 'claim': part['text'], 'summary': rendered_text(answer, trace),
                         'confidence': 'semantic_reviewed', 'relation': trace['relation'], 'dataset': part['dataset'],
                         'answer_id': answer['answer_id']})
                 else:
@@ -271,8 +271,8 @@ def build_workbench_view(state, *, current_request=None):
                         'status': 'unassessed' if metadata_unknown else 'stale' if not current else 'evidence_insufficient' if reviewed_current else 'unassessed',
                         'status_label': ('元数据当前性未核实' if metadata_unknown else '失效历史候选关系' if not current else
                             ('候选关系有争议' if trace['relation']=='contested' else '证据不足') if reviewed_current else '候选关系待审核'),
-                        'basis': trace.get('rendered_text', ''),
-                        'gap': '缺少同会话实际元数据运行所有者；原关系仅作历史' if metadata_unknown else trace['rendered_text'] if reviewed_current else '来源/业务已变化' if not current else execution_issue or '测量快照变化或原关系未审核',
+                        'basis': rendered_text(answer, trace) or '',
+                        'gap': '缺少同会话实际元数据运行所有者；原关系仅作历史' if metadata_unknown else rendered_text(answer, trace) if reviewed_current else '来源/业务已变化' if not current else execution_issue or '测量快照变化或原关系未审核',
                         'relation': trace.get('relation'), 'answer_id': answer['answer_id'], 'next_step': ''})
             for cid in sorted(accepted.keys() & claims.keys(), key=claim_order.__getitem__):
                 if cid in seen:
@@ -295,7 +295,7 @@ def build_workbench_view(state, *, current_request=None):
                     continue
                 bases[claim['id']] = _basis_text(answer,[trace],cid)
                 conclusions.append({"id": claim["id"], "claim": label,
-                    "summary": bases[claim['id']] if trace.get('inline') else trace['rendered_text'], "confidence": "host_verified",
+                    "summary": bases[claim['id']] if trace.get('inline') else rendered_text(answer, trace), "confidence": "host_verified",
                     "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
             for identity,cid,value_trace,members in _quantity_text_rows(answer):
                 if identity in seen or cid not in claims:continue
@@ -367,7 +367,7 @@ def build_workbench_view(state, *, current_request=None):
                         basis = "该需求尚无已核且已接受的结果；具体证据缺口见下方。"
                     explanations = [g["text"] for g in guidance if g["purpose"] == "limitation"]
                     actions = [g["text"] for g in guidance if g["purpose"] == "conditional_action"]
-                    saved_gap='\n\n'.join(dict.fromkeys(trace['rendered_text'] for trace in accepted_render_rows(answer,{'gap'},visible=True)
+                    saved_gap='\n\n'.join(dict.fromkeys(rendered_text(answer, trace) for trace in accepted_render_rows(answer,{'gap'},visible=True)
                         if rid in trace['requirement_ids']))
                     pending.append({"id": rid, "claim": req["text"], "status": outcome["status"],
                         "status_label": _saved_status_label(answer,rid,outcome['status']), "basis": basis,

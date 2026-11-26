@@ -1,4 +1,5 @@
 """Approved business contracts through the same actual native call kernel."""
+from tests.support.rendered_text import span_text
 from tests.support.publication_runtime import declare_review_original
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.publication_runtime import is_publication_review
@@ -68,7 +69,7 @@ def test_integer_parameters_refuse_noninteger_json_before_execution(engine,monke
 
 
 class PublicModel(_NativeProductModel):
-    def __init__(self, actions, *, partial=False, root_kind=None, batch_actions=True):
+    def __init__(self, actions, *, partial=False, root_kind=None, batch_actions=True, product_filters=None):
         proposals=[]
         for name,arguments in actions:
             if name not in {'start_analysis','continue_analysis'}:continue
@@ -85,7 +86,7 @@ class PublicModel(_NativeProductModel):
                     proposals.append({'kind':'operation','scope':{
                         **({'datasets':sources} if sources else {}),'operation':operation}})
         super().__init__('', 'orders', actions[-1][0], actions[-1][1], [], actions[:-1],
-            expected_root_kind=root_kind or ('operation' if actions[-1][0]=='run_python' and not actions[-1][1].get('inputs') else None),batch_actions=batch_actions,review_proposals=proposals)
+            expected_root_kind=root_kind or ('operation' if actions[-1][0]=='run_python' and not actions[-1][1].get('inputs') else None),batch_actions=batch_actions,review_proposals=proposals,product_filters=product_filters)
         self.partial = partial
         self.constraint_verdicts={}
         from uuid import uuid4
@@ -116,12 +117,12 @@ class PublicModel(_NativeProductModel):
         return response
 
 
-def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, batch_actions=True, authorized_files=(), review_originals=(),authorized_sources=None,authorized_source_limits=None,constraint_verdicts=None,execution_data=()):
+def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, batch_actions=True, authorized_files=(), review_originals=(),authorized_sources=None,authorized_source_limits=None,constraint_verdicts=None,execution_data=(),product_filters=None):
     from data_agent.tools.registry import registry
     for name,args in actions:
         assert registry.get(name) is not None, name
         assert not registry.get(name).argument_errors(args), (name,registry.get(name).argument_errors(args))
-    model = PublicModel(actions, partial=partial, root_kind=root_kind, batch_actions=batch_actions)
+    model = PublicModel(actions, partial=partial, root_kind=root_kind, batch_actions=batch_actions, product_filters=product_filters)
     # Author the actual original message; scope references never come from a tool result.
     model.content = text
     model.constraint_verdicts=deepcopy(constraint_verdicts or {})
@@ -536,7 +537,7 @@ def test_explicit_hypotheses_keep_actual_candidate_and_causal_relation_unresolve
         pending=next(p for p in view['pending_findings'] if p['id']==causal)
         assert pending['status']=='evidence_insufficient' and pending['relation']=='unresolved'
         original=next(t for t in answer['render_trace'] if t.get('ref')==causal)
-        assert pending['gap']==original['rendered_text'] and pending['answer_id']==answer['answer_id']
+        assert pending['gap']==span_text(answer, original) and pending['answer_id']==answer['answer_id']
 
 
 def test_python_declares_exact_inputs_and_keeps_exploratory_output_boundary(engine):
@@ -637,7 +638,8 @@ def test_failed_original_delivery_is_reused_on_continue_without_rewriting_receip
     assert required and owner in original_dispatches[0][2]['requirement_ids']
     monkeypatch.setattr(data_understand,'get_df',original)
     model,result=run(loop,'继续完成原任务。',[('continue_analysis',{}),
-        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],review_originals=('计算orders记录数。',))
+        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],review_originals=('计算orders记录数。',),
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     assert all(message in loop.messages for message in failed_messages)
     assert all(path.read_bytes()==raw for path,raw,_ in original_dispatches)
     successful=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset' and not r.get('error')]
@@ -687,7 +689,8 @@ def test_python_without_data_is_a_program_result_not_a_dataset_measurement(engin
     loop,_=engine
     _,result=run(loop,'执行给定日期计算并显示结果。',[('run_python',{
         'code':"result={'calendar':{'days':calendar.monthrange(2024,2)[1]}}",'inputs':[],
-        'outputs':[{'key':'calendar','kind':'table'}]})],execution_data=[{'calendar':{'days':29}}])
+        'outputs':[{'key':'calendar','kind':'table'}]})],execution_data=[{'calendar':{'days':29}}],
+        product_filters=[{'kind':'effect','action':'run_python'}])
     assert loop.context.analysis_state.accepted_answers,(result,loop.messages[-4:])
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     effect=next(e for e in answer['source_snapshot']['effects'] if e['action']=='run_python')
@@ -741,7 +744,7 @@ def test_program_execution_effect_keeps_inputs_and_output_kind_out_of_method_str
     _,result=run(loop,'执行这段原程序并交付其输出，不声明该值为业务统计或预测。',[('run_python',{
         'code':code,'inputs':inputs,'outputs':[{'key':'value','kind':'measurement'}],
         'business_parameters':{'start_date':'2026-09-01','end_date':'2026-09-30'}})],root_kind='operation',
-        execution_data=[{'value':7}])
+        execution_data=[{'value':7}],product_filters=[{'kind':'effect','action':'run_python'}])
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     effect=next(e for e in answer['source_snapshot']['effects'] if e['action']=='run_python')
     assert effect['details']['outputs']=={'value':7} and not effect.get('completion_gap')
@@ -756,17 +759,24 @@ def test_program_execution_effect_keeps_inputs_and_output_kind_out_of_method_str
     from data_agent.agent.publication.facts import load_receipt_result
     from tests.test_r3_comparison_host_claims import _tamper
     import hashlib
-    _,_,actual,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'],operation=True)
+    original_context,original_record,actual,original_binding=load_receipt_result(
+        session_id=loop.session_id,receipt_id=receipt['id'],operation=True)
     detail=engine[1].sessions_resolved/loop.session_id/receipt['detail_ref']['path']
     original_bytes=detail.read_bytes();original_receipt=deepcopy(receipt)
     changed=deepcopy(actual);changed['business_parameters']={'start_date':'2026-01-01','end_date':'2026-01-31'}
+    # The operation owner still has its independent parameter assertion. The
+    # file reader now rejects the physical forgery before this owner is called.
+    from data_agent.agent.operation_effects import _operation_effect
+    with pytest.raises(ValueError) as parameter_rejected:
+        _operation_effect(original_context,deepcopy(original_record),changed,original_binding)
+    assert parameter_rejected.value.code=='operation_python'
     try:
         _tamper(loop,engine[1],receipt['id'],changed)
         (engine[1].sessions_resolved/loop.session_id/'program-rehashed-parameters.json').write_text(json.dumps({
             'original_receipt':original_receipt,'original_sha256':hashlib.sha256(original_bytes).hexdigest(),
             'changed_result':changed,'changed_receipt':receipt,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
         with pytest.raises(ValueError) as rejected:resolve_operation_effect(session_id=loop.session_id,receipt_id=receipt['id'])
-        assert rejected.value.code=='operation_python'
+        assert rejected.value.code=='result_contract_mismatch'
     finally:
         detail.write_bytes(original_bytes);receipt.clear();receipt.update(original_receipt)
 
@@ -774,7 +784,9 @@ def test_program_execution_effect_keeps_inputs_and_output_kind_out_of_method_str
 def test_withdraw_one_original_scope_preserves_sibling_delivery_and_history(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
-    run(loop,'计算orders记录数和总额。',[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})])
+    run(loop,'计算orders记录数和总额。',[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'},
+                         {'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}])
     state=loop.context.analysis_state
     original=read_answer(loop.session_id,state.accepted_answers[-1])
     owner=next(r for r in state.answer_requirements if r.get('request_root'))
@@ -925,6 +937,9 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                                content_type='multipart/form-data')
             response = upload if upload.status_code != 200 else http.post('/api/chat', json={
                 'session_id': session_id, 'message': prompt, 'uploads': [upload.get_json()]})
+            (tmp_path/f'm04-turn-{index}-http.json').write_text(json.dumps({
+                'status':response.status_code,'content_type':response.content_type,
+                'body':response.get_data(as_text=True)},ensure_ascii=False),'utf-8')
             if index == 2 and bad_replacement is True:
                 assert response.status_code in {400, 422}, response.get_json()
                 assert state.accepted_answers == previous_refs and state.tool_receipts == previous_receipts
@@ -933,6 +948,10 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                 return
             assert upload.status_code == 200, upload.get_json()
             events = _events(response)
+            if index==2:
+                from tests.support.session_publication import m04_original_source_choice
+                (tmp_path/'m04-source-choice-events.json').write_text(json.dumps(events,ensure_ascii=False,indent=2),'utf8')
+                events=m04_original_source_choice(http,manager,session_id,'M04-hyp-v1')
             (tmp_path / f'm04-turn-{index}-events.json').write_text(json.dumps(events, ensure_ascii=False, indent=2), 'utf-8')
             terminal, = [data for event, data in events if event == 'turn_end']
             if index == 2 and bad_replacement == 'stale-conflict':
@@ -1070,7 +1089,8 @@ def test_same_response_native_chain_uses_real_outputs_and_one_original_owner(eng
     actions=[('transform_data',{'name':'orders','operation':'filter','condition':'amount > 10','save_as':'selected'}),
         ('derive_field',{'name':'selected','field_name':'scaled','expression':'amount * 2'}),
         ('describe_dataset',{'name':'selected_scaled','record_count':True,'sum_columns':['scaled']})]
-    model,result=run(loop,'按当前orders筛出amount大于10的记录，乘2后报告scaled合计；源表保留。',actions,batch_actions=True)
+    model,result=run(loop,'按当前orders筛出amount大于10的记录，乘2后报告scaled合计；源表保留。',actions,batch_actions=True,
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'selected_scaled','statistic':'sum','metric':'scaled'}])
     assert any([c['function']['name'] for c in m.get('tool_calls',[])]==[a[0] for a in actions] for m in loop.messages),model.calls
     state=loop.context.analysis_state
     assert len(state.answer_requirements)==1 and state.answer_requirements[0]['request_root']
@@ -1119,7 +1139,9 @@ def test_failed_real_predecessor_keeps_independent_result_and_allows_owned_repai
     if recover:actions.extend(chain)
     actions.append(deepcopy(independent))
     model,result=run(loop,'筛选orders中amount大于10的记录，乘2后报告scaled合计；独立交付源表记录数，保留源表。',
-        actions,partial=not recover,batch_actions=batched)
+        actions,partial=not recover,batch_actions=batched,
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'},
+                         {'kind':'claim','tool':'describe_dataset','dataset':'selected_scaled','statistic':'sum','metric':'scaled'}])
     state=loop.context.analysis_state
     assert len(model.authorization_requests)==1
     assert len(model.audit_requests)==1 and len(state.accepted_answers)==1,result
@@ -1241,6 +1263,8 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
     def turn(text,actions,proposal=None):
         model=InterludeAuthor(actions,root_kind='result',batch_actions=True)
         model.content=text
+        if text!=original_text and selection.startswith('new_business'):
+            model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':other_name,'statistic':'rows'}]
         if disjoint and text != original_text:
             model.dataset = other_name
             model.authorization_scope={'decision':'allow',

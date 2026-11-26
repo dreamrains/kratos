@@ -204,6 +204,11 @@ def ab_test(
     df, err = get_df(name)
     if err:
         return err
+    return _ab_test_result(df,group_col,metric_col,method,unit_col,unit_aggregation)
+
+
+def _ab_test_result(df,group_col,metric_col,method='auto',unit_col='',unit_aggregation='sum'):
+    """The original statistical calculation, independent of host admission."""
     def reject(code,message):
         return json.dumps({"error":message,"error_type":code},ensure_ascii=False)
     if method not in {"auto","ttest","mannwhitneyu","chi2"}:
@@ -269,6 +274,7 @@ def ab_test(
                       expected_counts={str(g):{str(c):float(expected[table.index.get_loc(str(g)),i]) for i,c in enumerate(table.columns)} for g in groups},
                       method="chi2",test={"statistic":round(float(stat),4),"p_value":round(float(p_value),6),"dof":int(dof),"significant":bool(p_value<.05),"correction":"Yates" if dof==1 else "none"})
         limits.append("卡方使用独立单位列联表；小期望频数可能不满足渐近近似，未改用其他检验。")
+        result['ab_method']={key:result[key] for key in _AB_METHOD_FIELDS}
         return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
     a,b=[np.asarray(v,dtype=float) for v in arrays]
     if not all(np.isfinite(v).all() for v in (a,b)):
@@ -333,15 +339,13 @@ def ab_test(
                 result["test"]["statistic_reference"]="first_group_U"
             result["test"].update(statistic=round(float(stat),4),p_value=round(float(p_value),6),significant=bool(p_value<.05))
         if result["status"]=="limited":limits.append("组样本不足或t方差退化；保留可计算均值和差值，推断未知。")
+    result['ab_method']={key:result[key] for key in _AB_METHOD_FIELDS}
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
 
 
 _AB_METHOD_FIELDS=('method','design','analysis_unit','unit_aggregation','group_col','metric_col','group_order')
 
 
-def ab_method(result):
-    from copy import deepcopy
-    return {key:deepcopy(result[key]) for key in _AB_METHOD_FIELDS}
 
 
 def ab_method_items(method):

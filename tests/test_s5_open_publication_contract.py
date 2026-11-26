@@ -48,7 +48,7 @@ def current_request(frozen):
 @pytest.mark.parametrize('number,lengths', [(5,[732,626]),(7,[541,463])])
 def test_diag10_exact_historical_decisions_remain_data_and_raw_is_not_executable(number,lengths):
     from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
-    from data_agent.agent.publication.historical_documents import read_review_document
+    from tests.support.sdk_roundtrip import read_review_document
     from tests.support.audit_return import review_parts, admit_review
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.llm.client import Response, ToolCall

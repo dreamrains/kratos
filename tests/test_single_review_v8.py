@@ -1,3 +1,4 @@
+from tests.support.rendered_text import span_text
 from tests.support.publication_runtime import expand_answer_references as _current_answer_references
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
@@ -143,7 +144,7 @@ def test_unknown_source_unit_keeps_dimensionless_ratio_and_literal_precision(tex
 @pytest.mark.parametrize('purpose',['knowledge','interpretation','limitation','conditional_action'])
 def test_actual_accepted_m02_scale_error_cannot_hide_in_semantic_only(purpose):
     fixture=json.loads(Path('tests/fixtures/review-contract-20261104/originals.json').read_text(encoding='utf-8'))
-    actual=next(t['rendered_text'] for t in fixture['records']['M02-turn1']['render_trace']
+    actual=next(span_text(fixture['records']['M02-turn1'], t) for t in fixture['records']['M02-turn1']['render_trace']
                 if t['part_id']=='s8p0')
     assert '0.55=55%' in actual
     q=scoped(actual);q['parts'][0]['purpose']=purpose

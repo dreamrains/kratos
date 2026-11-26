@@ -1,3 +1,5 @@
+from tests.support.publication_inputs import persist_original_data
+from tests.support.rendered_text import span_text
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
 from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
@@ -65,23 +67,14 @@ def host_reviews(monkeypatch):
 
 def _setup(engine):
     loop,cfg=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[10]*12}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[10]*12}))
     request(loop,"解释当前记录和观察边界",[{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': q}} for q in ['rows','sum','calendar_days']],kind="result",purposes=["interpretation"])
     rid,_=execute(loop,"describe_dataset",{"name":"orders"})
     return loop,cfg,rid,_explanation_snapshot(loop)
 
 
 def _explanation_snapshot(loop):
-    snapshot=component_snapshot(loop).as_dict()
-    bindings={r['id']:{key:deepcopy(r[key]) for key in
-        ('claim_ids','artifact_ids','effect_ids','pending_deliveries','gap','open_purposes','context_claim_ids') if key in r}
-        for r in snapshot['requirements']}
-    for r in snapshot['requirements']:
-        if r['text'] in {'解释当前记录和观察边界','解释当前结果'}:
-            # These fixture requests explicitly explain their own rows/sum/day
-            # deliveries. Other requests and context retain their original scope.
-            bindings[r['id']]['context_claim_ids']=list(r['claim_ids'])
-    return component_snapshot(loop,bindings=bindings)
+    return component_snapshot(loop)
 
 
 def _raw(snapshot,*texts):
@@ -107,7 +100,7 @@ def test_audit_view_locates_latest_reused_answer_without_changing_publication(en
     assert loop.context.analysis_state.accepted_answers==[ref] and len(loop.client.calls)==1
     assert accepted["source_snapshot"]["claims"]==host.as_dict()["claims"]
     for row in accepted["render_trace"]:
-        if row["rendered_text"] is not None:assert body[row["start"]:row["end"]]==row["rendered_text"]
+        if span_text(accepted, row) is not None:assert body[row["start"]:row["end"]]==span_text(accepted, row)
 
 
 @pytest.mark.parametrize("fault",["body","trace"])
@@ -119,7 +112,7 @@ def test_audit_view_rejects_changed_answer_or_trace_identity(engine,fault):
     path=cfg.sessions_resolved/loop.session_id/ref["path"]
     accepted=json.loads(path.read_text(encoding="utf-8"))
     if fault=="body":accepted["body"]+="!"
-    else:accepted["render_trace"][0]["rendered_text"]="另一答案"
+    else:accepted["render_trace"][0]["content_sha256"]="sha256:"+"f"*64
     path.write_text(encode(accepted),encoding="utf-8")
     with pytest.raises(ValueError,match="摘要"):read_answer(loop.session_id,ref)
 
@@ -172,7 +165,7 @@ def test_prepublication_view_uses_same_trace_without_persisting_candidate(engine
     assert [p["text"] for p in audited["parts"].values() if p["kind"]=="text"]==["当前正确描述已保留。","这个解释仍需核对。"]
     assert "当前正确描述已保留。" in body and "这个解释仍需核对。" not in body
     for row in loop._accepted_answer["render_trace"]:
-        if row["rendered_text"] is not None:assert body[row["start"]:row["end"]]==row["rendered_text"]
+        if span_text(loop._accepted_answer, row) is not None:assert body[row["start"]:row["end"]]==span_text(loop._accepted_answer, row)
 
 
 def test_semantically_wrong_profit_and_action_reach_the_same_review_after_quantity_checks(engine):

@@ -273,9 +273,10 @@ def test_cold_web_compact_restores_saved_session_and_preserves_sources(tmp_path,
     client = MagicMock()
     client.chat.return_value = SimpleNamespace(text='Earlier answers remain in their original transcript.')
     original = AgentLoop(client=client, session_id='cold_compact')
+    from tests.support.publication_inputs import persist_original_data
+    persist_original_data(original,'orders',pd.DataFrame({'amount':[10,20]}))
     original.messages = _multi_turn_messages()[:message_count]
     original._last_data_file = 'original-orders.csv'
-    original.context.workspace.add('orders', pd.DataFrame({'amount': [10, 20]}))
     with use_agent_context(original.context):
         original._auto_save()
     directory = sessions / original.session_id

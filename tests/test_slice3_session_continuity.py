@@ -1,7 +1,8 @@
 """Original session isolation, cold recovery, compaction, and follow-up delivery."""
 
 from __future__ import annotations
-from data_agent.agent.publication.runtime import model_product_slots
+from tests.support.rendered_text import span_text
+from tests.support.component_drafts import model_product_slots
 from tests.support.publication_inputs import load_original_input,read_original_frame
 from tests.support.publication_runtime import native_tool_receipt,native_method_call
 from tests.support.publication_runtime import declare_review_original
@@ -353,7 +354,7 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
     sid=loop.session_id;root=cfg.sessions_resolved/sid;msg=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));ref=msg['answer_ref'];raw=(root/ref['path']).read_bytes();before=load_canonical_history(sid)
     for _ in range(2):assert _publication_owner.commit(loop,dict(role='assistant'),original['body']) is None
     assert load_canonical_history(sid)==before and len(loop.context.analysis_state.accepted_answers)==1
-    traces=[t['rendered_text'] for t in original['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'];assert len(traces)==1 and original['body'].count(traces[0])==1
+    traces=[span_text(original, t) for t in original['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'];assert len(traces)==1 and original['body'].count(traces[0])==1
     factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config['agent_manager']=factory();captures=[]
     def events(response):return [(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
