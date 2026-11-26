@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data, read_original_frame
 import json as _component_json
 from tests.support.component_drafts import compose_component
 """Retained-body coverage through the real publication and typed SDK boundary.
@@ -146,15 +147,15 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
     from data_agent.tools.data_io import _record_trust_workflow
     from tests.support.m05_transport import BUSINESS_CONTENT, M05Transport, OPTIONAL_REJECTED_TEXT
     loop, _ = engine
-    loop.context.workspace.add('orders',pd.DataFrame({'amount':[10]*12}))
-    loop.context.workspace.save_meta(loop.session_id)
+    from tests.support.publication_inputs import persist_original_data
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        df=read_original_frame(loop,'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     replay=M05Transport(fault='unsupported_open' if required_missing else 'retained_optional', original_calculation='请计算记录数与amount总额并解释证据限制。')
     loop.client=LLMClient(model_id='private/retained-loop',max_tokens=65536,transport=replay,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     loop.run_turn_structured('请计算记录数与amount总额并解释证据限制。')
-    assert loop.context.analysis_state.accepted_answers, loop.messages[-1].get('content')
+    assert loop.context.analysis_state.accepted_answers, loop.messages[-1]
     first_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     first = read_answer(loop.session_id, first_ref)
     if required_missing:

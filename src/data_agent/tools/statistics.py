@@ -468,8 +468,10 @@ def shap_analysis(name: str, target_col: str, model_kind: str = "auto") -> str:
     if model_kind not in {"auto","regression","classification"}:
         return json.dumps({"error":"不支持的model_kind","error_type":"invalid_model_kind"},ensure_ascii=False)
     current,stale=_current_shap_models(name,target_col,model_kind,workspace.get_data_identity(name))
-    if len(current)>1:return json.dumps({"error":"当前目标同时存在回归和分类模型；请显式选择model_kind。","error_type":"ambiguous_current_model"},ensure_ascii=False)
-    if not current:return json.dumps({"error":f"当前会话和数据版未找到目标'{target_col}'的已训练模型。请先训练。","error_type":"stale_model_data_identity" if stale else "missing_current_model"},ensure_ascii=False)
+    if len(current)>1:return json.dumps({"error":"当前目标同时存在回归和分类模型；请显式选择model_kind。","error_type":"ambiguous_current_model",
+        "phase":"admission","fault_scope":"call","recoverability":"correct_proposal"},ensure_ascii=False)
+    if not current:return json.dumps({"error":f"当前会话和数据版未找到目标'{target_col}'的已训练模型。请先训练。","error_type":"stale_model_data_identity" if stale else "missing_current_model",
+        "phase":"admission","fault_scope":"call","recoverability":"correct_proposal"},ensure_ascii=False)
     kind,model_key,model,metadata=current[0]
     df,err=get_df(name)
     if err:return err

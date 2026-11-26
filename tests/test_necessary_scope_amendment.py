@@ -60,8 +60,9 @@ def _setup(engine):
 
 def _suspend(loop,frame,proposal):
     with pytest.raises(UserConfirmationRequired) as raised:
-        native_tool_receipt(loop,'registry','ask_user_question',{'question':'只确认原公开引用的本次具名变更',
+        unexpected=native_tool_receipt(loop,'registry','ask_user_question',{'question':'只确认原公开引用的本次具名变更',
             'necessary_scope':json.dumps(proposal,ensure_ascii=False)})
+        pytest.fail('Original scope amendment did not reach its question: '+repr(unexpected))
     frame=loop._active_request_frame
     return confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id=frame.request_id,frame=frame)
 
@@ -136,7 +137,17 @@ def test_nonoffered_sources_changed_subject_overlap_and_capacity_reject_before_c
     if fault=='overlap':proposal['amendments'].append(deepcopy(proposal['amendments'][0]))
     if fault=='capacity':proposal['amendments'][0]['after']*=33
     before=deepcopy(loop.context.analysis_state.answer_requirements)
-    with pytest.raises(ContractError) as rejected:_suspend(loop,frame,proposal)
+    if fault=='capacity':
+        # The public contract rejects the same complete oversized proposal
+        # before execution. Also retain the original owner-level capacity
+        # assertion, with the valid card candidate above as its precondition.
+        receipt,error=native_tool_receipt(loop,'registry','ask_user_question',{
+            'question':'只确认原公开引用的本次具名变更','necessary_scope':json.dumps(proposal,ensure_ascii=False)})
+        assert not receipt and error['code']=='invalid_tool_arguments' and error['phase']=='admission'
+        with pytest.raises(ContractError) as rejected:
+            build_necessary_scope_candidate(loop,loop._active_request_frame,proposal,turn_id=frame.request_id)
+    else:
+        with pytest.raises(ContractError) as rejected:_suspend(loop,frame,proposal)
     assert rejected.value.code==code
     assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
     assert loop.context.analysis_state.answer_requirements==before

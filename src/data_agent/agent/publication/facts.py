@@ -728,28 +728,6 @@ def _cleaning_effect_details(context,args,result,target):
         extra["completion_gap"]={"status":"evidence_insufficient","reason":"新表已创建；所选范围仍有未解决缺失，实际数量与方法详情按允许范围呈现。"}
     return extra
 
-_EXACT_WORKSPACE_RESULTS = {
-    "analyze_time_series": ("_publication_time_series_result", "时间序列原统计、逐记录趋势、完整窗口、自相关候选或有效范围与实际来源不一致。"),
-    "synthesize_time_series": ("_publication_time_synthesis_result", "多来源日聚合原值、有限范围、参数、来源身份或实际派生对象与原回执不一致。"),
-    "attribution_analysis": ("_publication_factor_result", "因素系数、HC3/Holm 推断、VIF、真实筛样或单位/时间范围与原来源不一致。"),
-    "contribute_decomposition": ("_publication_contribution_result", "贡献分解的原算法、均值/条数、窗口、百分比分母或排除范围与真实来源不一致。"),
-    "top_n": ("_publication_top_n_result", "TopN 原值、排序范围、参数或真实派生对象与来源不一致。"),
-    "segmentation_analysis": ("_publication_segmentation_result", "分群实际簇数、原特征/算法参数、样本描述或缺失排除范围与真实来源不一致。"),
-    "cohort_analysis": ("_publication_cohort_result", "留存月份轴、原参数、去重人数/比例或观测排除范围与真实来源不一致。"),
-    "funnel_analysis": ("_publication_funnel_result", "漏斗路径、总体/分组、计数/比例与原派发和实际范围不一致。"),
-}
-
-def _validate_workspace_result(context, receipt, result):
-    tool = receipt["tool_name"]
-    owner, reason = _EXACT_WORKSPACE_RESULTS[tool]
-    actual = getattr(context.workspace, owner)(receipt["method_parameters"])
-    if tool == "funnel_analysis":
-        result = {key: value for key, value in result.items() if key != "_suggested_next"}
-    same=(encode(result)==encode(actual) if tool=='synthesize_time_series' else result==actual)
-    if actual is None or not same or (tool == "cohort_analysis" and "error" in actual):
-        raise ContractError("result_contract_mismatch", reason)
-
-
 def _source_operation_effect(context, receipt, result, binding):
     from data_agent.agent import operation_contracts as source_contracts
     session_id, receipt_id = context.session_id, receipt['id']
@@ -762,6 +740,8 @@ def _source_operation_effect(context, receipt, result, binding):
     before = _operation_origin(context, receipt, spec)
     if not isinstance(result, dict):
         raise ContractError('operation_result', '操作结果不是结构对象。')
+    if action in {'top_n','synthesize_time_series'} and structured_result_digest(result) != binding['result_sha256']:
+        raise ContractError('result_contract_mismatch', '操作产品与实际派发绑定的原结果摘要不一致。')
     args = spec['arguments']; extra = {}
     if action in source_contracts.INPUT_OPERATIONS:
         obj, extra = source_contracts._input_effect(action, args, before, result, context.workspace._receipt_identity_matches)
@@ -769,8 +749,6 @@ def _source_operation_effect(context, receipt, result, binding):
         target=result.get("dataset");identity=binding["data_identities"].get(target)
         sources=before.get("source_data_identities",{});names=source_contracts.operation_sources(action,args)
         if action=="transform_data":source_contracts._validate_transform_result(receipt,result,binding)
-        if action in {"top_n", "synthesize_time_series"}:
-            _validate_workspace_result(context, receipt, result)
         source_matches=(result.get("source_datasets")==names if action=="synthesize_time_series" else result.get("source_dataset")==args["name"])
         if not identity or target in before.get("existing_objects",[]) or not source_matches or not sources or set(sources)!=set(names) or identity.get("parent_version_ids")!=[sources.get(n,{}).get("version_id") for n in names] or any(binding["data_identities"].get(n)!=i for n,i in sources.items()):
             raise ContractError("operation_parent","实际新对象与执行前来源/父版本不一致。")

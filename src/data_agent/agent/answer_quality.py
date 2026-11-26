@@ -92,7 +92,8 @@ def measure_evidence(answer_text: str, state, *, answer_ref=None, oracles=(), cr
             if answer['body']!=answer_text:raise ValueError('answer body differs')
             def read_formal_members():
                 context=AgentContext(session_id=state.session_id,project_name=state.project_name,
-                    analysis_state=deepcopy(state))
+                    analysis_state=deepcopy(state),
+                    turn_requirement_ids=[row['id'] for row in answer['source_snapshot']['requirements']])
                 loop=SimpleNamespace(session_id=state.session_id,context=context)
                 with use_agent_context(context):
                     for name in answer['source_snapshot']['data_identities']:

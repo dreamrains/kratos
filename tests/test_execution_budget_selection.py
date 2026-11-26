@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine
 from tests.test_execution_authorization import (
     ANALYSIS, CONCEPT, CHOICE_REQUEST, PermissionClient, AppClient,
     _confirmation_author, accepted, install, run,
@@ -114,7 +114,7 @@ def test_explicit_deep_budget_reaches_real_native_producer_on_same_execution_obj
     answer = accepted(loop)
     state = loop.context.turn_state
     assert [(n, p, cap, count) for n, _, p, cap, count in dispatched] == [
-        ('start_analysis', 'deep', 200, 1), ('describe_dataset', 'deep', 200, 2)]
+        ('describe_dataset', 'deep', 200, 1)]
     assert all(s is state for _, s, _, _, _ in dispatched)
     assert len(author.authorizations) == len(main.native.audit_requests) == 1
     assert body == answer['body'] and any(c['value'] == 12 and c['target'].get('statistic') == 'rows'
@@ -255,7 +255,7 @@ def test_actual_confirmation_checkpoint_keeps_selected_profile_counts_elapsed_an
     assert current.elapsed_seconds >= checkpoint['elapsed_seconds']
     assert next(r['execution_authorization'] for r in loop.context.analysis_state.answer_requirements if r.get('request_root')) == original
     assert len(author.authorizations)==1
-    assert len(author.main.native.audit_requests)==0
+    assert len(author.main.native.audit_requests)==1
     assert accepted(loop)['requirement_outcomes'][0]['status'] == 'answered'
 
 

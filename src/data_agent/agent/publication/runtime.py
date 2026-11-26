@@ -835,7 +835,6 @@ def retain_verified_results(loop, reason, *, frame=None):
         message = {'role': 'assistant', 'content': retained['body']}
         if commit(loop, message, retained['body']) is not None:
             return None
-        loop._close_ledger_for_published_turn()
         return loop._accepted_answer['body']
     except (ValueError, OSError, TypeError, KeyError):
         return None

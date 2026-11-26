@@ -128,12 +128,13 @@ def test_declined_source_change_keeps_independent_knowledge_without_data_executi
     assert loop.context.turn_state.tool_calls==0
 
 
-def _kernel(loop, monkeypatch, tools, permitted):
-    from tests.support import execution_authorization as support
+def _kernel(loop, tools, permitted, proposed):
+    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import kernel_request_frame
-    original = support.FixedAuthorizationClient
-    monkeypatch.setattr(support, 'FixedAuthorizationClient', lambda **kw: original(permitted=permitted))
-    return kernel_request_frame(loop, tools, '执行明确获准的文件操作；禁止当前数据计算。')
+    kernel_request_frame(loop, tools, '执行明确获准的文件操作；禁止当前数据计算。')
+    author = authorize_existing_request(loop, permitted=permitted, proposed=proposed)
+    assert len(author.requests) == 1
+    return kernel_request_frame(loop, tools)
 
 
 def _response(loop, frame, calls):
@@ -149,11 +150,11 @@ def test_batch_hard_fence_prevents_even_an_earlier_independent_dispatch(engine, 
     from data_agent.tools.registry import registry
     from data_agent.llm.client import ToolCall
     loop, _ = engine
-    frame = _kernel(loop, monkeypatch, ['describe_dataset', 'list_files'], ('describe_dataset', 'list_files'))
-    tool = registry.get('describe_dataset')
-    monkeypatch.setattr(tool, 'description', tool.description + ' changed')
     calls = [ToolCall('files', 'list_files', {'pattern': '*.txt'})]
     calls.insert(position, ToolCall('changed', 'describe_dataset', {'name': 'orders'}))
+    frame = _kernel(loop, ['describe_dataset', 'list_files'], ('describe_dataset', 'list_files'), calls)
+    tool = registry.get('describe_dataset')
+    monkeypatch.setattr(tool, 'description', tool.description + ' changed')
     physical = []
     monkeypatch.setattr(registry, 'execute', lambda *a: physical.append(a))
     events = list(loop._process_tool_calls(_response(loop, frame, calls), 1))
@@ -170,13 +171,13 @@ def test_local_refusal_preserves_independent_metadata_and_real_model_prerequisit
     from data_agent.tools import ml
     monkeypatch.setattr(ml,'_trained_models',{})
     monkeypatch.setattr(ml,'_trained_model_metadata',{})
-    frame=_kernel(loop,monkeypatch,['shap_analysis','list_data'],('shap_analysis','list_data'))
     calls=[ToolCall('denied','describe_dataset',{'name':'orders'}),
            ToolCall('no_model','shap_analysis',{'name':'orders','target_col':'amount'}),
            ToolCall('independent','list_data',{})]
+    frame=_kernel(loop,['shap_analysis','list_data'],('shap_analysis','list_data'),calls)
     events=list(loop._process_tool_calls(_response(loop,frame,calls),1))
     assert not any(r['tool_name']=='shap_analysis' for r in loop.context.analysis_state.tool_receipts)
-    assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['list_data']
+    assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['list_data'], events
     refused=next(m for m in loop.messages if m.get('tool_call_id')=='denied')
     assert refused['tool_issue']['code']=='execution_not_authorized'
     missing=next(m for m in loop.messages if m.get('tool_call_id')=='no_model')
@@ -189,7 +190,7 @@ def test_local_refusal_preserves_independent_metadata_and_real_model_prerequisit
 def test_repeated_closed_refusals_keep_the_original_error_limit_without_physical_calls(engine, monkeypatch):
     from data_agent.llm.client import ToolCall
     loop, _ = engine
-    frame = _kernel(loop, monkeypatch, [], ())
+    frame = _kernel(loop, [], (), [ToolCall('0', 'describe_dataset', {'name': 'orders'})])
     for i in range(3):
         events = loop._invoke_tool(ToolCall(str(i), 'describe_dataset', {'name': 'orders'}), 1, frame)
     assert loop.context.turn_state.tool_calls == 0 and not loop.context.analysis_state.tool_receipts
@@ -238,5 +239,9 @@ def test_hard_stop_preserves_only_independent_pinned_verified_products(engine, m
         assert any(e['type'] == 'finalized' for e in events)
         answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
         assert '180' in answer['body'] and '999' not in answer['body']
+        assert len(loop.context.analysis_state.accepted_answers) == 1
+        saved, = [message for message in loop.messages if message.get('answer_id') == answer['answer_id']]
+        assert saved['content'] == answer['body']
+        assert read_answer(loop.session_id, saved['answer_ref']) == answer
         assert any(r['status'] != 'answered' for r in answer['requirement_outcomes'])
         assert answer['audit_status'] != 'reviewed'

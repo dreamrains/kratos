@@ -279,6 +279,21 @@ def _cell(value):
 
 
 def _table(columns, rows):
+    current = _presentation.get()
+    if current is not None and current['collect'] is not None:
+        # Follow the same lazy rows so their heading/readonly positions stay
+        # visible. Fact cell escaping and Markdown assembly belong to rendering.
+        unknown = False
+        for value in columns:
+            if value is None and not unknown:
+                _present(['value','unknown'], '未知', 'status_text')
+                unknown = True
+        for row in rows:
+            for value in row:
+                if value is None and not unknown:
+                    _present(['value','unknown'], '未知', 'status_text')
+                    unknown = True
+        return '|'
     lines = ["| " + " | ".join(_cell(c) for c in columns) + " |",
              "| " + " | ".join("---" for _ in columns) + " |"]
     lines.extend("| " + " | ".join(_cell(v) for v in row) + " |" for row in rows)

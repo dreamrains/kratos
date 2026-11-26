@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine
 from tests.support.publication_runtime import _NativeProductModel
 
 

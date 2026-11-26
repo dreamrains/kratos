@@ -49,11 +49,32 @@ def test_complete_live_catalogue_matches_original_contract(engine, monkeypatch, 
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.contracts import encode
     original, current, _, identity = _owners(monkeypatch)
+    def reference_contract(definition):
+        # Preserve the sealed executable-code oracle. The current dispatch
+        # contract also binds the actual domain, signature defaults and both
+        # the registered entry wrapper and its real implementation.
+        row = original['_tool_contract'](definition)
+        row['execution_domain'] = definition.execution_domain
+        row['defaults'] = {name: parameter.default
+            for name, parameter in inspect.signature(definition.func).parameters.items()
+            if parameter.default is not inspect.Parameter.empty}
+        for name in ('func', 'declare', 'input_fields'):
+            value = getattr(definition, name)
+            if value is None:
+                continue
+            value = getattr(value, '__func__', value)
+            wrapped_code = getattr(value, '__code__', None)
+            implementation_code = getattr(inspect.unwrap(value), '__code__', wrapped_code)
+            if wrapped_code is not None and implementation_code is not wrapped_code:
+                hashes = [hashlib.sha256(encode(original['_code_identity'](code)).encode()).hexdigest()
+                          for code in (wrapped_code, implementation_code)]
+                row['owners'][name]['code_sha256'] = hashlib.sha256(encode(hashes).encode()).hexdigest()
+        return row
     names = sorted(registry.tool_names)
     assert names
     rows = {}
     times = {}
-    for label, contract in [('original', original['_tool_contract']), ('current', current)]:
+    for label, contract in [('original', reference_contract), ('current', current)]:
         started = time.perf_counter()
         rows[label] = [{name: contract(registry.get(name)) for name in names} for _ in range(2)]
         times[label] = time.perf_counter() - started

@@ -331,9 +331,10 @@ def necessary_scope_binding(context, scope, payload, *, history=None, current_re
     root = by_id.get(payload['requirement_id'])
     owner,request_owned=_necessary_scope_owner(state,root,payload['business_requirement_id'])
     current=current_request_root(state,history.messages) if current_request else root
-    continuing=(not request_owned and current is not None
+    continuing=(current is not None and current!=root
                 and current.get('business_request',{}).get('action')=='continue_analysis'
-                and current.get('business_requirement_id')==payload['business_requirement_id'])
+                and owner is not None
+                and owner['id'] in selected_business_owners(state,[current['id']]))
     if (root is None or owner is None
             or (current_request and (current is None or (current!=root and not continuing)
                 or (not request_owned and owner['id'] not in selected_business_owners(state,[current['id']]))))):
@@ -347,9 +348,10 @@ def necessary_scope_binding(context, scope, payload, *, history=None, current_re
         if (source['source_message_ref'] != root['source_message_ref'] or type(a) is not int
                 or type(b) is not int or not 0<=a<b<=len(original) or original[a:b]!=source['original_text']):return None
     names = sorted({n for c in choices for result in c['results'] for n in result['scope'].get('datasets',[])})
-    # Request-owned cards freeze only currently permission-visible real
-    # source metadata. They do not copy a previous business's identity map.
-    expected=(context.workspace._publication_source_identities() if request_owned
+    # The same request can ask before its first calculation. Continuing its
+    # self-owned root later must still use the original business's source map;
+    # a new request's visible sources cannot refresh an old card's identity.
+    expected=(context.workspace._publication_source_identities() if request_owned and not continuing
               else owner.get('source_data_identities',{}))
     if scope is None or scope.phase == 'error' or not set(names).issubset(expected):return None
     if not set(names).issubset(scope.allowed_datasets):return None

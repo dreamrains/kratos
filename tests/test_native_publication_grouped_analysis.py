@@ -369,6 +369,17 @@ def test_segmentation_existing_scaler_kmeans_and_original_profile_oracle(engine,
     loop,_=engine;persist_original_data(loop, "orders",pd.DataFrame({"x":[0.,0.,10.,10.],"y":[1.,3.,11.,13.]}))
     r=json.loads(native_method_call(loop, 'segmentation_analysis', "orders"," x, y ",2))
     assert calls==[{"n_clusters":2,"random_state":42,"n_init":10}]
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.config import get_config
+    receipt,=[row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='segmentation_analysis']
+    stages=[{'reader':'producer','fits':len(calls)}]
+    for reader in ('first_projection','repeat_projection'):
+        claims,_=resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])
+        assert next(c for c in claims if c['basis_refs'][0]['result_path']==['clusters'])['value']==r['clusters']
+        stages.append({'reader':reader,'fits':len(calls)})
+    (get_config().sessions_resolved/loop.session_id/'segmentation-read-counts.json').write_text(
+        json.dumps(stages,ensure_ascii=False,indent=2),encoding='utf8')
+    assert stages==[{'reader':'producer','fits':1},{'reader':'first_projection','fits':1},{'reader':'repeat_projection','fits':1}],stages
     assert r["status"]=="complete" and r["requested_n_clusters"]==r["n_clusters"]==2
     profiles=sorted(r["clusters"],key=lambda c:c["profile"]["x"]["mean"])
     assert [(c["size"],c["percentage"],c["profile"]["x"]["mean"],c["profile"]["y"]["mean"]) for c in profiles]==[(2,50.,0.,2.),(2,50.,10.,12.)]
@@ -696,7 +707,8 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
         assert effect["receipt_id"]==rid and effect["object"]["name"]=="ranked" and effect["permission_scope"]=="current_request_dataset"
         assert effect["before"]["source_data_identities"]["orders"]==source_identity and effect["object"]["identity"]["parent_version_ids"]==[source_identity["version_id"]]
         assert len(result["records"])==2 and [r["amount"] for r in result["records"]]==[20,20] and result["observation"]=={"source_rows":12,"returned_rows":2}
-        assert loop.context.workspace._publication_top_n_result(args)==result
+        from data_agent.agent.publication.facts import load_receipt_result
+        assert load_receipt_result(session_id=loop.session_id,receipt_id=rid)[2]==result
         assert loop.context.workspace._publication_persisted_identity_matches("ranked",effect["object"]["identity"])
         loop.auxiliary_llm_client=_NativeProductModel('explicit TopN effect mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
         body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None

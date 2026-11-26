@@ -167,7 +167,8 @@ def test_explicit_native_parameters_keep_defaults_and_actual_topn_result(engine)
     response.request_frame=frame
     events=_dispatch(loop,response,2)
     assert not any(e['type']=='tool_issue' for e in events),events
-    assert not loop.client.transport.authorization_requests
+    transport = getattr(loop.client.transport, '_sdk_metrics_original', loop.client.transport)
+    assert not transport.authorization_requests
     assert [r['execution_authorization'] for r in loop.context.analysis_state.answer_requirements if r.get('execution_authorization')]==[grant]
     assert sum(bool(r.get('execution_authorization')) for r in loop.context.analysis_state.answer_requirements)==1
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='top_n')

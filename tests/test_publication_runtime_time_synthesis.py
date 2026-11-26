@@ -213,7 +213,11 @@ def test_normal_synthesis_real_snapshot_and_restart_s3_time_synthesis(engine,tmp
    metadata_bytes=(root/'workspace_meta.json').read_bytes();meta=workspace_metadata_datasets(json.loads(metadata_bytes))
    identity=restored.context.workspace._publication_data_identity('aligned')
    scoped_frame=restored.context.workspace.get('aligned')
-   restored_result=restored.context.workspace._publication_time_synthesis_result(e['input'])
+   from data_agent.agent.publication.facts import load_receipt_result
+   original_receipt,=[r for r in restored.context.analysis_state.tool_receipts if r['tool_name']=='synthesize_time_series']
+   restored.context.turn_requirement_ids=list(original_receipt['requirement_ids'])
+   restored_result=load_receipt_result(session_id=restored.session_id,receipt_id=original_receipt['id'])[2]
+   assert original_receipt['arguments']==e['input']
    actual_snapshot=_read_persisted_snapshot(e['answer']['session_id'],'aligned')
    frame=actual_snapshot[1] if actual_snapshot is not None else None
    return meta,identity,scoped_frame,restored_result,frame,hashlib.sha256(metadata_bytes).hexdigest(),restored.context.session_id

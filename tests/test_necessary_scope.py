@@ -20,15 +20,16 @@ def withdraw_original(loop,business,scope):
     from tests.support.execution_authorization import authorize_existing_request
     from data_agent.llm.client import ToolCall
     args={'scope':scope}
-    authorize_existing_request(loop,permitted=('withdraw_current_analysis',),
+    authorize_existing_request(loop,permitted=('withdraw_current_analysis','ask_user_question'),
         proposed=[ToolCall('withdraw_original','withdraw_current_analysis',args)],
         business_scope={'decision':'allow',
         'businesses':[business],
-        'sources':[{'source_ref':_source_name,'operations':['business_change'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(scope.get('datasets',[]))],
-        'operations':['business_change'],
+        'sources':[{'source_ref':_source_name,'operations':['business_change','confirmation'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(scope.get('datasets',[]))],
+        'operations':['business_change','confirmation'],
         'parameter_limits':[],
         'files':[],
-        'method_limits':[{'operation':'business_change','methods':['withdraw_current_analysis']}],
+        'method_limits':[{'operation':'business_change','methods':['withdraw_current_analysis']},
+                         {'operation':'confirmation','methods':['ask_user_question']}],
         'answer_refs':[],
         'output_limits':[]})
     return native_tool_receipt(loop,'registry','withdraw_current_analysis',args)
@@ -83,6 +84,16 @@ def test_current_root_scope_confirmation_does_not_grant_or_require_a_separate_bu
         proposal={'results':[dict(source_ref=source,meaning=content,scope={'datasets':['orders'],'quantity':'rows'})],
                   'explicit_limit_refs':[source]}
         signal.necessary_scope=json.dumps(proposal,ensure_ascii=False)
+        from tests.support.execution_authorization import authorize_existing_request
+        from data_agent.llm.client import ToolCall
+        authorize_existing_request(loop,permitted=('ask_user_question','describe_dataset'),source_refs=['orders'],
+            proposed=[ToolCall('root_scope','ask_user_question',{'question':signal.question,
+                'necessary_scope':signal.necessary_scope})])
+        with pytest.raises(UserConfirmationRequired) as raised:
+            native_tool_receipt(loop,route,'ask_user_question',{'question':signal.question,
+                'necessary_scope':signal.necessary_scope})
+        signal=raised.value
+        frame=loop._active_request_frame
     state=loop.context.analysis_state;root=current_request_root(state,loop.messages)
     assert not root.get('business_requirement_id') and root['id']!=prior
     before=deepcopy(state.answer_requirements);receipts=deepcopy(state.tool_receipts)
@@ -726,7 +737,7 @@ def test_typed_scope_card_keeps_original_question_and_reason_across_reuse(engine
     assert record.resolution_params['necessary_scope']['results'][0]['scope'] == {
         'datasets':['orders'],'quantity':'rows'}
     before = record.to_dict()
-    changed = deepcopy(signal)
+    changed = UserConfirmationRequired(**deepcopy(vars(signal)))
     changed.question = '不能用后来的显示文本替换原卡'
     changed.blocking_reason = '不能改写首次理由'
     reused = confirmation_runtime.suspend_confirmation(loop, changed, turn_id='same_scope', frame=frame)
@@ -748,7 +759,7 @@ def test_current_business_task_scope_comes_from_original_card_in_warm_and_cold_v
         answer(loop,active,choice)
     root=next(r for r in loop.context.analysis_state.answer_requirements
               if r.get('request_root') and r.get('business_requirement_id')==r['id']
-              and r['source_message_ref']==json.loads(frame.request_source_json)['message_ref'])
+              and r['source_message_ref']==frame.request_id)
     raw=deepcopy(loop.context.analysis_state.answer_requirements)
     native_operation_request(loop,'继续先前orders业务；确认口径须沿原卡，不能由旧答摘要代替。',['continue_analysis'])
     view=business_task_binding(loop.context)

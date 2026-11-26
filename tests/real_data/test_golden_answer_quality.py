@@ -386,7 +386,7 @@ def _checked_measurement_unit(monkeypatch,answer_text,value):
     state.accepted_answers=[ref]
     product={'id':'actual_growth','value':value,'target':{'tool':'compare_periods','statistic':'relative_change'},
              'basis_refs':[{'receipt_id':'receipt_exact','result_path':['metrics','growth']} ]}
-    answer={'body':answer_text,'source_snapshot':{'data_identities':{}},'requirement_outcomes':[]}
+    answer={'body':answer_text,'source_snapshot':{'data_identities':{},'requirements':[]},'requirement_outcomes':[]}
     monkeypatch.setattr(answers,'read_answer',lambda session,reference:answer if reference==ref else None)
     monkeypatch.setattr(sources,'_baseline_product_views',lambda *args,**kwargs:{'claim':{'actual_growth':product},'artifact':{},'effect':{}})
     monkeypatch.setattr(sources,'build_view',lambda *args,**kwargs:({'claims':[{'id':product['id'],'value':value}], 'body':answer_text},{}))

@@ -11,6 +11,35 @@ from data_agent.agent.publication.renderer import Renderer, claim_text
 from tests.test_trusted_publication_semantics import engine
 
 
+def test_slot_collection_preserves_full_table_positions_without_formatting_fact_cells(monkeypatch, tmp_path):
+    from tests.test_trusted_publication_pipeline import claim
+    from data_agent.agent.publication import renderer
+    rows=[{'record':f'original row {i}', 'amount':i+0.25, 'missing':None} for i in range(3000)]
+    product=claim('complete_table',rows)
+    seen=[]
+    cell=renderer._cell
+
+    def observed(value):
+        if isinstance(value,(float,int)) or isinstance(value,str) and value.startswith('original row '):
+            seen.append(value)
+        return cell(value)
+
+    monkeypatch.setattr(renderer,'_cell',observed)
+    positions=renderer.presentation_slots({'claims':[product]},
+        {'table':{'kind':'claim','ref':product['id']}},identity='independent full table')
+    collection_calls=len(seen)
+    body=renderer.claim_text(product)
+    rendered_calls=len(seen)-collection_calls
+    (tmp_path/'table-slot-cost.json').write_text(json.dumps({
+        'rows':3000,'collection_fact_cell_calls':collection_calls,
+        'render_fact_cell_calls':rendered_calls,'positions':positions,
+        'body_sha256':hashlib.sha256(body.encode()).hexdigest()},ensure_ascii=False,indent=2),encoding='utf8')
+    assert all(f'original row {i}' in body and str(i+0.25) in body for i in range(3000))
+    assert '未知' in body and any(p['path']==['value','unknown'] for p in positions)
+    assert rendered_calls==6000
+    assert collection_calls==0
+
+
 
 
 def assert_complete_current_presentation(answer, content):

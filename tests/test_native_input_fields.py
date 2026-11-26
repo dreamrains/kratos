@@ -7,6 +7,7 @@ routes supplement the original Q12 HTTP producer/resume/export scenario; they
 do not sign natural-model semantic or browser acceptance.
 """
 from data_agent.agent.confirmation import runtime as confirmation_runtime
+from copy import deepcopy
 import json
 
 import pandas as pd

@@ -1038,32 +1038,6 @@ def _create_workspace_registry(
                     result.append(within(source,identities[source],positions))
                 return result
             except (AssertionError,ValueError,TypeError,KeyError,OverflowError,AttributeError,OSError):return unknown
-        if operation == "publication_time_synthesis_result":
-            from data_agent.tools.multifile import _synthesis_parameters, _time_synthesis_result
-            arguments=args[0]
-            try:
-                names,_=_synthesis_parameters(arguments)
-                aligned,result=_time_synthesis_result({n:storage.get(n) for n in names},
-                    {n:storage.get_data_identity(n) for n in names},arguments)
-                target=arguments.get("save_as")
-                if target:
-                    child=storage.get(target)
-                    if child is None or not child.equals(aligned):return None
-                    result.update(dataset=target,derived_dataset=target,derived_identity=storage.get_data_identity(target))
-                return result
-            except (ValueError,TypeError,OverflowError):return None
-        if operation == "publication_time_series_result":
-            arguments=args[0];frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.eda import _time_series_result
-            try:return _time_series_result(frame,arguments)
-            except (ValueError,TypeError,OverflowError):return None
-        if operation == "publication_factor_result":
-            arguments=args[0];frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.factor_analysis import _attribution_result
-            try:return _attribution_result(frame,arguments,storage.get_data_identity(arguments["name"]))
-            except (ValueError,TypeError):return None
         if operation == "publication_curve_observations":
             arguments=args[0];frame=storage.get(arguments["name"])
             if frame is None:return None
@@ -1076,12 +1050,6 @@ def _create_workspace_registry(
                     limitations=_curve_limitations(parameters,observed,scenario_points=arguments.get('scenario_points') if len(points)>=5 else None),
                     sensitivity=_weight_sensitivity(points) if arguments.get('compare_weights') else None)
             except (ValueError,TypeError,OverflowError):return None
-        if operation == "publication_contribution_result":
-            arguments=args[0];frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.eda import _contribution_result
-            try:return _contribution_result(frame,arguments)
-            except (ValueError,TypeError):return None
         if operation == "persisted_identity_matches":
             if owner is None:return False
             name,identity,archived_from=args;snapshot=_read_persisted_snapshot(owner.session_id,name)
@@ -1185,18 +1153,6 @@ def _create_workspace_registry(
                     detail_path=receipt["detail_ref"]["path"],producer_receipt_id=receipt_id)
                 return True
             return storage.commit_ingestion(register_child,owner.analysis_state)
-        if operation == "publication_top_n_result":
-            arguments=args[0];frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.eda import _top_n_selection
-            try:top,result=_top_n_selection(frame,arguments)
-            except (ValueError,TypeError):return None
-            target=arguments.get("save_as")
-            if target:
-                child=storage.get(target)
-                if child is None or not child.equals(top):return None
-                result.update(dataset=target,source_dataset=arguments["name"])
-            return result
         if operation == "publication_group_aggregate_result":
             arguments = args[0]
             frame = storage.get(arguments["name"])
@@ -1208,24 +1164,6 @@ def _create_workspace_registry(
                 return {"source_rows": len(frame), "measurements": measurements}
             except (ValueError, TypeError, KeyError):
                 return None
-        if operation == "publication_segmentation_result":
-            arguments=args[0];frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.eda import _segmentation_result
-            try:return _segmentation_result(frame,arguments)
-            except (ValueError,TypeError):return None
-        if operation == "publication_cohort_result":
-            arguments=args[0];frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.eda import _cohort_result
-            try:return _cohort_result(frame,arguments)
-            except (ValueError,TypeError):return None
-        if operation == "publication_funnel_result":
-            arguments=args[0];frame=storage.get(arguments["name"])
-            if frame is None:return None
-            from data_agent.tools.eda import _funnel_result
-            try:return _funnel_result(frame,arguments)
-            except (ValueError,TypeError,OverflowError):return None
         if operation == "publication_chart_count_matches":
             name,identity,arguments,metadata=args
             if storage.get_data_identity(name)!=identity:return False
@@ -1587,29 +1525,17 @@ class WorkspaceProxy:
         """Batched exact forecast members; no fitted model or private row list."""
         return self.__operate('publication_forecast_records_within',arguments,identity,row_scope,result_paths,originals or {arguments['name']:identity},output_column)
 
-    def _publication_time_synthesis_result(self, arguments):
-        """Host-only original multi-parent daily result; no model raw-read grant."""
-        return self.__operate("publication_time_synthesis_result", arguments)
 
     def _publication_synthesis_records_within(self, arguments, identities, source, row_scope, result_paths, *, originals=None):
         """Original per-source contributions/diagnostics; only booleans leave."""
         return self.__operate('publication_synthesis_records_within',arguments,identities,source,row_scope,result_paths,originals or {source:identities[source]})
 
-    def _publication_time_series_result(self, arguments):
-        """Storage-owned original time-series arithmetic, without frame exposure."""
-        return self.__operate("publication_time_series_result", arguments)
 
-    def _publication_factor_result(self, arguments):
-        """Storage-owned original OLS association, without raw frame exposure."""
-        return self.__operate("publication_factor_result", arguments)
 
     def _publication_curve_observations(self, arguments):
         """Storage-owned exact curve observations/configuration; no raw frame grant."""
         return self.__operate("publication_curve_observations", arguments)
 
-    def _publication_contribution_result(self, arguments):
-        """Storage-owned original decomposition; no raw frame exposure."""
-        return self.__operate("publication_contribution_result", arguments)
 
     def _publication_persisted_identity_matches(self, name, identity, *, archived_from=None):
         """Host verifies an exact owned durable snapshot; no raw frame leaves storage."""
@@ -1623,21 +1549,9 @@ class WorkspaceProxy:
         """Host binds source metadata through its exact successful producer receipt."""
         return self.__operate("register_dataset_contract", receipt_id)
 
-    def _publication_top_n_result(self, arguments):
-        """Host verifies selected records and actual child without exposing a frame."""
-        return self.__operate("publication_top_n_result", arguments)
 
-    def _publication_segmentation_result(self, arguments):
-        """Storage-owned cluster measurements; no frame or raw observations leave storage."""
-        return self.__operate("publication_segmentation_result", arguments)
 
-    def _publication_cohort_result(self, arguments):
-        """Storage-owned monthly measurements; no frame or raw events leave storage."""
-        return self.__operate("publication_cohort_result", arguments)
 
-    def _publication_funnel_result(self, arguments):
-        """Storage-owned funnel measurements; no frame or raw events leave storage."""
-        return self.__operate("publication_funnel_result", arguments)
 
     def _publication_chart_count_matches(self,name,identity,arguments,metadata):
         """Host-only original record-count equality;no frame or read grant."""

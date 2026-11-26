@@ -137,6 +137,13 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
     if receipt["tool_name"] in _owner_data_agent_agent_operation_contracts.DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
     binding=dict(binding,session_id=session_id)
     if not isinstance(result,dict): raise ContractError("native_shape", "原生结果不是结构化对象。")
+    # This adapter consumes the exact producer output bound by the dispatch.
+    # Re-fitting its estimator is neither an original nor independent evidence.
+    from data_agent.tools.result_reference import structured_result_digest
+    if tool in {'analyze_time_series','synthesize_time_series','attribution_analysis',
+                'contribute_decomposition','top_n','segmentation_analysis','cohort_analysis',
+                'funnel_analysis'} and structured_result_digest(result) != binding['result_sha256']:
+        raise ContractError('result_contract_mismatch', '产品与实际派发绑定的原结果摘要不一致。')
     if dependencies is None:
         dependencies = native_dependencies(context, receipt, result, binding)
     _, _, scale_binding, aggregate_inputs, (filtered, filter_proof) = dependencies
@@ -351,8 +358,6 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             _validate_correlation_result(receipt,result)
         if tool=='forecast':
             _validate_forecast_result(context,receipt,result,binding)
-        if tool in _owner_data_agent_agent_publication_facts._EXACT_WORKSPACE_RESULTS and (effect is None or tool not in {"top_n", "synthesize_time_series"}):
-            _owner_data_agent_agent_publication_facts._validate_workspace_result(context, receipt, result)
         if receipt["tool_name"]=="distribution_analysis":
             _validate_distribution_result(context,receipt,result)
             selected=[key for key in result if key!="_suggested_next"]

@@ -1,3 +1,4 @@
+from tests.support.publication_inputs import persist_original_data, read_original_frame
 """Host answer ownership across actual SDK input, tool execution and publication."""
 import json
 
@@ -23,10 +24,9 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
     monkeypatch.setattr(replay,'FIRST_CONTENT',[dict(p,purpose='knowledge') if i==0 else dict(p) for i,p in enumerate(FIRST_CONTENT)])
 
     loop, _ = engine
-    loop.context.workspace.add('orders',pd.DataFrame({'amount':[10]*12}))
-    loop.context.workspace.save_meta(loop.session_id)
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        df=read_original_frame(loop,'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     original = '请计算记录数与amount总额，并给出证据限制。'
     transport = M05Transport(fault='split_calls', original_calculation=original)
     loop.client = LLMClient(model_id='private/ownership-offline',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
@@ -97,10 +97,9 @@ def test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_prod
     submitted={'content':[dict(p,goal_refs=['synthetic_old_parent','synthetic_old_child']) for p in FIRST_CONTENT]}
     untouched=deepcopy(submitted['content'])
     loop,_=engine
-    loop.context.workspace.add('orders',pd.DataFrame({'amount':[10]*12}))
-    loop.context.workspace.save_meta(loop.session_id)
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
     _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=loop.context.workspace.get('orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+        df=read_original_frame(loop,'orders'),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     replay=M05Transport(original_calculation=original)
     repair_requests=[]
     def author(**kwargs):

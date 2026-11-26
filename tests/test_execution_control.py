@@ -462,9 +462,8 @@ def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop
     }
     ctx.analysis_state = state
     client = _EvidenceThenFinalClient(bad_proposal=bad_proposal)
-    if not bad_proposal:
-        client.native.actions=[]
-        client.native.content="未计算留存公式；没有可核结果，无法验证函数关系。"
+    client.native.actions=[]
+    client.native.terminal_content=[{'purpose':'limitation','text':'未计算留存公式；没有可核结果，无法验证函数关系。'}]
     loop = AgentLoop(client=client, auxiliary_llm_client=client, session_id="loop_synthesis_policy")
     loop.context = ctx
     client.loop=loop

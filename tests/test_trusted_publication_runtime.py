@@ -7,6 +7,8 @@ from data_agent.agent.publication import accepted_answers as accepted_answer_own
 from tests.support.publication_runtime import is_publication_review
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.rendered_text import has_numeric_literal
+from tests.support.publication_inputs import persist_original_data
+from tests.support.source_units import changed_original_data
 from tests.test_trusted_publication_semantics import engine
 """Publication contract tests: runtime. Shared fixtures have one owner."""
 from data_agent.agent.publication.contracts import encode
@@ -104,12 +106,19 @@ def test_requirement_original_source_survives_actual_compaction_and_tamper_is_lo
     loop,cfg=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     for i in range(12):
-        loop.messages.extend([{"role":"assistant","content":"已说明"},{"role":"user","content":"后续咨询"+str(i),"request_id":"later_"+str(i)}])
+        loop.messages.extend([{"role":"assistant","content":"已说明方法及其适用限制。"*80},{"role":"user","content":"后续咨询"+str(i),"request_id":"later_"+str(i)}])
     fake=SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="已讨论方法，无新结论。"))
     compacted=compact_history(loop.session_id,fake,loop.messages,CompactState())
     save_session(compacted,loop.session_id,merge_protect=False)
     projected=component_snapshot(loop,_save=False).as_dict()["requirements"]
-    assert projected[0]["gap"]["status"]=="not_computed"
+    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.request_requirements import business_delivery_proposals
+    original=loop.context.analysis_state.answer_requirements[0]
+    delivery,=business_delivery_proposals(original)
+    projection=project_deliveries(loop.context.analysis_state.answer_requirements,[],state=loop.context.analysis_state)[1]
+    assert projection[delivery['id']]['gap']['status']=='not_computed'
+    assert not projected[0]['claim_ids']
+    assert compacted[0].get('context_kind')=='compaction_summary'
     reference=compacted[0]["canonical_transcript"]
     archive=cfg.sessions_resolved/loop.session_id/"transcripts"/reference["filename"]
     archive.write_text("tampered",encoding="utf-8")
@@ -214,6 +223,25 @@ def test_group_comparison_preserves_all_groups_including_new_group(engine):
     assert next(row for row in result["comparisons"] if row["dimension"]=="NEW")["amount"]["exact_aggregates"]=={"a":None,"b":8,"diff":None}
 
 
+def _current_curve_mapping(loop):
+    from data_agent.agent.confirmation import runtime as confirmation_runtime
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_tool_receipt
+    arguments={'question':'确认留存序列的原数据尺度', 'measurement_mapping':{
+        'exact_span':'留存序列','dataset':'orders','column':'retention',
+        'x_column':'day','x_start':1,'x_end':7}}
+    authorize_existing_request(loop,permitted=('ask_user_question','curve_fitting'),
+        proposed=[ToolCall('original_curve_mapping','ask_user_question',arguments)])
+    receipt,result=native_tool_receipt(loop,'automatic','ask_user_question',arguments,
+        call_id='original_curve_mapping')
+    assert not receipt and result.get('status')=='suspended',result
+    service=confirmation_runtime.confirmation_service(loop)
+    candidate=service.checkpoint(loop.session_id)
+    assert candidate.source=='host_measurement_mapping.v1'
+    return service,candidate
+
+
 @pytest.mark.parametrize("response,unit,shown",[("fraction","proportion","10%"),("percentage_points","percent","0.1%"),("skipped",None,"单位未知")])
 def test_actual_curve_points_use_only_current_durable_scale(engine,response,unit,shown):
     from data_agent.agent.confirmation.runtime import build_action_registry
@@ -224,21 +252,18 @@ def test_actual_curve_points_use_only_current_durable_scale(engine,response,unit
     from data_agent.agent.publication.renderer import claim_text
     import pandas as pd
     loop,cfg=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"day":range(1,8),"retention":[.55,.42,.31,.24,.18,.13,.1]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":range(1,8),"retention":[.55,.42,.31,.24,.18,.13,.1]}))
     request(loop,"解释留存序列",{'kind': 'series', 'scope': {'datasets': ['orders'], 'metrics': ['retention']}})
-    current=load_canonical_history(loop.session_id)
-    candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=current,source_message_ref=current.messages[-1]["request_id"],exact_span="留存序列",dataset="orders",column="retention",x_column="day",x_start=1,x_end=7)
-    assert candidate is not None
-    service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry())
-    service.request(candidate);version=service.checkpoint(loop.session_id).version
+    service,candidate=_current_curve_mapping(loop)
+    version=candidate.version
     if response=="skipped": service.skip(loop.session_id,candidate.confirmation_id,version,"scale_skip")
     else: service.respond(loop.session_id,candidate.confirmation_id,response,version,"scale_answer")
     rid,_=execute(loop,"curve_fitting",{"name":"orders","x_col":"day","y_col":"retention"})
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     point=next(c for c in claims if c["basis_refs"][0]["result_path"]==["points",6,"y"])
     assert point["value"]==.1 and point["unit"]==unit and shown in claim_text(point)
-    loop.context.workspace.add("orders",pd.DataFrame({"day":range(1,8),"retention":[.5]*7}))
-    with pytest.raises(ValueError): resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    with changed_original_data(loop,"orders",pd.DataFrame({"day":range(1,8),"retention":[.5]*7})):
+        with pytest.raises(ValueError): resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
 @pytest.mark.parametrize("streaming",[False,True])
@@ -288,6 +313,7 @@ def _current_evidence_chart(loop):
     # This does not replace the separately exercised ordinary AgentLoop chain.
     from data_agent.agent.publication.turns import bind_turn_owner
     from tests.support.publication_runtime import kernel_request_frame
+    (loop.auxiliary_llm_client or loop.client).review_titles.add('Chart')
     kernel_request_frame(loop,['create_chart'])
     execute(loop,'describe_dataset',{'name':'orders','record_count':True})
     claims=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()['claims']
@@ -321,7 +347,21 @@ def test_forecast_status_without_forecast_does_not_complete_requirement(engine):
     request(loop,"预测未来三期金额",{'kind': 'forecast', 'scope': {'datasets': ['orders'], 'metrics': ['amount']}})
     execute(loop,"forecast",{"name":"orders","target_col":"amount","date_col":"day","periods":3})
     snapshot=component_snapshot(loop)
-    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
+    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.request_requirements import business_delivery_proposals
+    root=loop.context.analysis_state.answer_requirements[0]
+    delivery,=business_delivery_proposals(root)
+    host=snapshot.as_dict()
+    projection=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],state=loop.context.analysis_state)[1]
+    assert projection[delivery['id']]['gap']['status']=='evidence_insufficient'
+    assert '实际预测序列' in projection[delivery['id']]['gap']['reason']
+    # Missing-result disclosure is authored and reviewed once. An unconfirmed
+    # producer proposal does not install a second mandatory host denominator.
+    limitation='当前来源没有实际预测序列；预测仍未完成。'
+    loop.client.review_texts.add(limitation)
+    sections=_component_json.loads(draft(snapshot))['sections']
+    sections[0]['parts'].append({'kind':'text','purpose':'limitation','text':limitation,'claim_refs':[]})
+    body,error=component_candidate(loop,snapshot=snapshot,sections=sections);assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="evidence_insufficient"
     assert "实际预测序列" in body
 
@@ -341,7 +381,8 @@ def test_different_result_goals_cannot_share_one_identical_candidate_mapping(eng
         if c.get('target',{}).get('statistic')!='max']
     projection=project_deliveries(loop.context.analysis_state.answer_requirements,facts,
         state=loop.context.analysis_state)[1]
-    mean,maximum=root['necessary_deliveries']
+    from data_agent.agent.request_requirements import business_delivery_proposals
+    mean,maximum=business_delivery_proposals(root)
     assert projection[mean['id']]['claim_ids'] and projection[mean['id']]['gap'] is None
     assert not projection[maximum['id']]['claim_ids']
     assert projection[maximum['id']]['gap']['status']=='not_computed'
@@ -448,7 +489,7 @@ def test_workbench_invalidates_only_claims_using_changed_source(engine):
     from data_agent.agent.workbench_view import build_workbench_view
     import pandas as pd
     loop,_=engine
-    loop.context.workspace.add("independent",pd.DataFrame({"value":[1,2,3]}))
+    persist_original_data(loop,"independent",pd.DataFrame({"value":[1,2,3]}))
     request(loop,"计算两个来源各自的记录数",[{"kind":"measurement","scope":{"datasets":[n],"quantity":"rows"}} for n in ["orders","independent"]])
     execute(loop,"describe_dataset",{"name":"orders"})
     execute(loop,"describe_dataset",{"name":"independent"})
@@ -458,8 +499,8 @@ def test_workbench_invalidates_only_claims_using_changed_source(engine):
     independent={c["id"] for c in initial["verified_conclusions"] if c["dataset"]=="independent"}
     orders={c["id"] for c in initial["verified_conclusions"] if c["dataset"]=="orders"}
     assert independent and orders
-    loop.context.workspace.add("orders",pd.DataFrame({"amount":[99]}))
-    view=build_workbench_view(loop.context.analysis_state)
+    with changed_original_data(loop,"orders",pd.DataFrame({"amount":[99]})) as changed:
+        view=build_workbench_view(changed.context.analysis_state)
     assert {c["id"] for c in view["verified_conclusions"]}==independent
     assert {r["id"] for r in view["pending_findings"] if r["status"]=="stale"}==orders
 
@@ -473,13 +514,11 @@ def test_curve_scale_original_confirmation_survives_compaction(engine):
     from data_agent.agent.publication.native import resolve_native_products
     import pandas as pd
     loop,cfg=engine
-    loop.context.workspace.add("orders",pd.DataFrame({"day":range(1,8),"retention":[.55,.42,.31,.24,.18,.13,.1]}))
+    persist_original_data(loop,"orders",pd.DataFrame({"day":range(1,8),"retention":[.55,.42,.31,.24,.18,.13,.1]}))
     request(loop,"解释留存序列",{'kind': 'series', 'scope': {'datasets': ['orders'], 'metrics': ['retention']}})
-    current=load_canonical_history(loop.session_id)
-    candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=current,source_message_ref=current.messages[-1]["request_id"],exact_span="留存序列",dataset="orders",column="retention",x_column="day",x_start=1,x_end=7)
-    service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry());service.request(candidate)
+    service,candidate=_current_curve_mapping(loop)
     service.respond(loop.session_id,candidate.confirmation_id,"fraction",service.checkpoint(loop.session_id).version,"scale_answer")
-    for i in range(12): loop.messages.extend([{"role":"assistant","content":"已说明"},{"role":"user","content":"后续咨询"+str(i),"request_id":"later_"+str(i)}])
+    for i in range(12): loop.messages.extend([{"role":"assistant","content":"已说明方法及其适用限制。"*80},{"role":"user","content":"后续咨询"+str(i),"request_id":"later_"+str(i)}])
     compacted=compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="只保留方法摘要。")),loop.messages,CompactState())
     save_session(compacted,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v2"},merge_protect=False)
     loop.messages[:]=compacted;loop._last_jsonl_idx=len(compacted)

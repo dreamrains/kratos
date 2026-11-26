@@ -595,7 +595,9 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
             assert actual.to_dict("records")==child_records and context.workspace._publication_persisted_identity_matches("ranked",effect["object"]["identity"])
             if case=="save":assert values["records"]==child_records
             with context.bind_workspace_scope(WorkspaceScopeSnapshot(phase="idle",session_id=sid,allowed_datasets=frozenset())):
-                stored=context.workspace._publication_top_n_result(args)
+                from data_agent.agent.publication.facts import load_receipt_result
+                original_receipt,=[r for r in context.analysis_state.tool_receipts if r['tool_name']=='top_n']
+                stored=load_receipt_result(session_id=sid,receipt_id=original_receipt['id'])[2]
                 assert [r["amount"] for r in stored["records"]]==[.423456789012345,.323456789012345]
                 assert context.workspace.get("ranked") is None
     else:assert published_refs(answer,'effect')==[]
