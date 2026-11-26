@@ -13,6 +13,7 @@ from data_agent.tools._utils import get_df
 from data_agent.tools.registry import registry, field_uses
 from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
 from data_agent.agent.delivery_contracts import CV_FOLDS_SCHEMA
+from data_agent.agent.publication.contracts import ContractError
 
 
 # 存储trained models
@@ -164,7 +165,9 @@ def _supervised_data(name,target_col,features,method,allowed,cv_folds):
     """One input contract shared by the existing supervised producers."""
     def error(code,message):return None,None,json.dumps({"error":message,"error_type":code},ensure_ascii=False)
     parameter_error = _supervised_parameter_error(method, allowed, cv_folds)
-    if parameter_error:return error(parameter_error['error_type'], parameter_error['error'])
+    if parameter_error:
+        return None,None,json.dumps(ContractError(parameter_error['error_type'],parameter_error['error'],
+            fault_scope='call',recoverability='correct_proposal').as_tool_error(phase='execution'),ensure_ascii=False)
     df,err=get_df(name)
     if err:return error("missing_dataset",err)
     return _supervised_frame(df,target_col,features,cv_folds)
@@ -172,7 +175,8 @@ def _supervised_data(name,target_col,features,method,allowed,cv_folds):
 
 def _supervised_frame(df,target_col,features,cv_folds):
     """Original post-read input owner shared with the label-use observation."""
-    def error(code,message):return None,None,json.dumps({"error":message,"error_type":code},ensure_ascii=False)
+    def error(code,message):return None,None,json.dumps(ContractError(code,message,
+        fault_scope='call',recoverability='correct_proposal').as_tool_error(phase='execution'),ensure_ascii=False)
     columns, selection_error = _supervised_selection(df, target_col, features)
     if selection_error:return error(selection_error['error_type'], selection_error['error'])
     data=df[columns+[target_col]].dropna().copy()
@@ -192,9 +196,12 @@ def _classification_target(data, target_col, cv_folds):
         labels=[v.item() if isinstance(v,np.generic) else v for v in encoder.classes_]
         json.dumps(labels,allow_nan=False)
     except (TypeError,ValueError) as exc:
-        return None,None,json.dumps({"error":f"分类标签类型不一致或不支持: {exc}","error_type":"invalid_class_labels"},ensure_ascii=False)
-    if len(labels)<2:return None,None,json.dumps({"error":"目标变量只有1个类别","error_type":"insufficient_classes"},ensure_ascii=False)
-    if cv_folds and min(np.bincount(y))<cv_folds:return None,None,json.dumps({"error":"每类有效观测不足以支持指定分层CV折数","error_type":"invalid_cv_folds"},ensure_ascii=False)
+        return None,None,json.dumps(ContractError('invalid_class_labels',f'分类标签类型不一致或不支持: {exc}',
+            fault_scope='call',recoverability='correct_proposal').as_tool_error(phase='execution'),ensure_ascii=False)
+    if len(labels)<2:return None,None,json.dumps(ContractError('insufficient_classes','目标变量只有1个类别',
+        fault_scope='call',recoverability='correct_proposal').as_tool_error(phase='execution'),ensure_ascii=False)
+    if cv_folds and min(np.bincount(y))<cv_folds:return None,None,json.dumps(ContractError('invalid_cv_folds','每类有效观测不足以支持指定分层CV折数',
+        fault_scope='call',recoverability='correct_proposal').as_tool_error(phase='execution'),ensure_ascii=False)
     return y,labels,None
 
 

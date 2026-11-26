@@ -11,7 +11,7 @@ from tests.support.publication_runtime import (
     published_refs,
     upload_csv,
 )
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine
 
 
 @pytest.mark.parametrize("case",["classification_auto","classification_logistic","classification_rf","regression_auto","regression_linear","regression_rf","regression_gbrt","shap_binary","shap_multiclass","shap_regression","shap_single_output"])
@@ -134,7 +134,11 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
                     vectors=[{r["feature"]:r["mean_abs_shap"] for r in row["importance"]} for row in by_class["value"]]
                     assert [row["label"] for row in by_class["value"]]==([2,3,4] if case=="shap_multiclass" else [2,3])
                     assert all(abs(row["mean_abs_shap"]-sum(v[row["feature"]] for v in vectors)/len(vectors))<=1.000001e-6 for row in overall["value"])
-        assert [name for name in script.calls if name!="tool_search"]==[trainer]+(["shap_analysis"] if is_shap else [])
+        assert [name for name in script.calls if name!="tool_search"]==['load_data',trainer]+(["shap_analysis"] if is_shap else [])
+        loaded,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
+        verified_dispatch_original(loop,loaded)
+        assert loaded['method_parameters']['source']=='upload:'+ticket['upload_id']
+        assert all(o['file_sha256']==ticket['sha256'] for o in loaded['data_identities']['experiment']['source_origins'])
         assert trained["execution_binding_ref"] and trained["required_delivery_ids"]
         assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
         with use_agent_context(loop.context):exported=export_assistant_reply(sid,answer["body"],"md")
@@ -382,7 +386,11 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
         assert saved["answer_ref"]["answer_id"]==answer["answer_id"] and answer["audit_status"]=="reviewed"
         assert loop.client is script and loop.auxiliary_llm_client is auxiliary and script is not auxiliary
         assert len(auxiliary.audit_requests)==1 and not script.audit_requests
-        assert [name for name in script.calls if name!="tool_search"]==[trainer]
+        assert [name for name in script.calls if name!="tool_search"]==['load_data',trainer]
+        loaded,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
+        verified_dispatch_original(loop,loaded)
+        assert loaded['method_parameters']['source']=='upload:'+ticket['upload_id']
+        assert all(o['file_sha256']==ticket['sha256'] for o in loaded['data_identities']['experiment']['source_origins'])
         assert registry.get(trainer).func is original_trainer and ml._classification_training_origin is original_origin
         assert len(precall)==1 and precall[0]["session_id"]==sid and precall[0]["arguments"]==train_args and "features" not in precall[0]["arguments"]
         receipts=[r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]==trainer];assert len(receipts)==1

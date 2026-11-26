@@ -45,9 +45,24 @@ def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(
     author = PermissionClient(bad=('describe_dataset', {'name': 'orders'}))
     actual = author.chat
     changed = []
+    if fault=='response_sha':
+        from data_agent.agent import execution_authorization
+        authorize=execution_authorization.authorize_proposed_actions
+        def tamper_after_original(*args,**kwargs):
+            yield from authorize(*args,**kwargs)
+            root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('execution_authorization'))
+            record=root['execution_authorization']
+            assert record['status']=='decided' and len(author.authorizations)==1
+            path=cfg.sessions_resolved/loop.session_id/record['response_ref']['path']
+            original=path.read_bytes()
+            import hashlib
+            assert 'sha256:'+hashlib.sha256(original).hexdigest()==record['response_ref']['sha256']
+            path.write_bytes(original+b' ')
+            changed.append(fault)
+        monkeypatch.setattr(execution_authorization,'authorize_proposed_actions',tamper_after_original)
     def chat(messages, system='', tools=None, **kwargs):
         response = actual(messages, system=system, tools=tools, **kwargs)
-        if response.tool_calls and response.tool_calls[0].name == 'describe_dataset' and not changed:
+        if fault!='response_sha' and response.tool_calls and response.tool_calls[0].name == 'describe_dataset' and not changed:
             changed.append(fault)
             tool = registry.get('describe_dataset')
             if fault in {'description', 'origin'}:
@@ -58,10 +73,6 @@ def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(
                 monkeypatch.setattr(tool.func, '__code__', tool.func.__code__.replace(co_filename='changed-owner.py'))
             elif fault in {'declare', 'input_fields'}:
                 monkeypatch.setattr(tool, fault, lambda *a, **kw: [])
-            elif fault == 'response_sha':
-                root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('execution_authorization'))
-                p = cfg.sessions_resolved / loop.session_id / root['execution_authorization']['response_ref']['path']
-                p.write_bytes(p.read_bytes() + b' ')
             elif fault == 'history':
                 push_messages(loop.session_id, [{'role': 'user', 'content': 'different original', 'request_id': 'foreign'}])
             elif fault == 'rules':

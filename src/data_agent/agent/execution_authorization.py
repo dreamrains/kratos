@@ -223,6 +223,13 @@ def _create_execution_authorization_owner():
                                          'contract_sha256': digest(encode(contract))}
         return rows
 
+    def tool_contract_fingerprints(names):
+        """The same real-owner contract at the main request and its C14."""
+        _validate_permission_owner()
+        from data_agent.tools.registry import registry
+        return {name:digest(encode(_tool_contract(registry.get(name))))
+                for name in names if registry.get(name) is not None}
+
 
 
 
@@ -1373,17 +1380,17 @@ def _create_execution_authorization_owner():
     # re-read on every inspection. Public module aliases confer no authority.
     permission_owner_codes = tuple((fn,fn.__code__) for fn in
         (permission_identity,inspect_permission,_validate_permission_owner,require_tool_permission,
-         _canonical,_current_record,_read_original,_tool_contract,_same_tool_contract,
+         _canonical,_current_record,_read_original,_tool_contract,_same_tool_contract,tool_contract_fingerprints,
          authorized_business_ids,require_historical_business,publication_output_scope,receipt_output_scope,restore_request_scope,
          canonical_action_arguments,_action,_check_action_scope,_scoped_permitted,_advance_request_sources,dataset_arguments_for_tool,
          _parse_decisions,_business_scope,_record_identity,read_authorization_record,_session_root,
          _budget_policy,_request_instructions,_reason_schema,_selected_budget,_catalog_view,_source_view,
          _offered_answer_refs,tool_definition))
 
-    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope, restore_request_scope
+    return authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope, restore_request_scope, tool_contract_fingerprints
 
 
-(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope, restore_request_scope) = _create_execution_authorization_owner()
+(authorization_needed, authorize_once, require_tool_permission, prompt_hint, validate_execution_budget, rejected_publication_boundary, authorize_proposed_actions, permission_identity, inspect_permission, require_resolved_reference, require_historical_business, authorize_rewrite, canonical_action_arguments, verified_rewrite_selection, authorized_business_ids, publication_output_scope, receipt_output_scope, restore_request_scope, tool_contract_fingerprints) = _create_execution_authorization_owner()
 del _create_execution_authorization_owner
 
 

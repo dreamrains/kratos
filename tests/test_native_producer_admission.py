@@ -45,7 +45,7 @@ def test_internal_method_choice_is_not_a_business_confirmation_license(engine,to
 def test_original_family_selection_reaches_receipted_delivery(engine,monkeypatch,tool,arguments,path):
     import pandas as pd
     from tests.support.publication_runtime import _NativeProductModel
-    from data_agent.tools.data_io import _record_trust_workflow
+    from tests.test_native_business_contracts import seed
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     if tool=='create_chart':
@@ -60,8 +60,7 @@ def test_original_family_selection_reaches_receipted_delivery(engine,monkeypatch
         'treatment':[(i//2)%2 for i in range(60)],'post':[i%2 for i in range(60)],
         'stage':['A','B','C']*20,'volume':[3,2,1]*20})
     persist_original_data(loop,'orders',frame)
-    _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-        df=frame,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
+    seed(loop)
     args=arguments if tool=='create_chart' else dict(name='orders',**arguments)
     model=_NativeProductModel('计算原方法的完整结果','orders',tool,args,[])
     loop.client=model;loop.auxiliary_llm_client=model

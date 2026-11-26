@@ -90,19 +90,21 @@ def measure_evidence(answer_text: str, state, *, answer_ref=None, oracles=(), cr
         try:
             answer=read_answer(state.session_id,reference)
             if answer['body']!=answer_text:raise ValueError('answer body differs')
-            context=AgentContext(session_id=state.session_id,project_name=state.project_name,
-                analysis_state=deepcopy(state))
-            loop=SimpleNamespace(session_id=state.session_id,context=context)
-            with use_agent_context(context):
-                for name in answer['source_snapshot']['data_identities']:
-                    context.workspace._restore_persisted_snapshot(name)
-                context.workspace._restore_persisted_namespace_metadata()
-                products=_baseline_product_views(loop,reference,answer=answer)
-                view,_=build_view(answer,'turn')
-                # The same accepted public members, not hashes in place of
-                # evidence or a dump of private execution context. The answer
-                # body is already a separate judge input and is not copied.
-                formal_members={key:deepcopy(value) for key,value in view.items() if key!='body'}
+            def read_formal_members():
+                context=AgentContext(session_id=state.session_id,project_name=state.project_name,
+                    analysis_state=deepcopy(state))
+                loop=SimpleNamespace(session_id=state.session_id,context=context)
+                with use_agent_context(context):
+                    for name in answer['source_snapshot']['data_identities']:
+                        context.workspace._restore_persisted_snapshot(name)
+                    context.workspace._restore_persisted_namespace_metadata()
+                    products=_baseline_product_views(loop,reference,answer=answer)
+                    view,_=build_view(answer,'turn')
+                    return products,{key:deepcopy(value) for key,value in view.items() if key!='body'}
+            # Saved-answer inspection owns an isolated read context, as in
+            # public history; it cannot replace a live execution owner.
+            from contextvars import Context
+            products,formal_members=Context().run(read_formal_members)
             observation(checked,'accepted_answer','exact_bytes_and_current_formal_members',answer_ref=deepcopy(reference))
             for kind,members in products.items():
                 for ref,member in members.items():

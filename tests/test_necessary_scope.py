@@ -61,8 +61,8 @@ def scope_request(engine, *, results=None, route='direct',content='计算orders�
     from data_agent.tools.registry import registry
     args={'question':'这段问句不能自己生成必要范围','necessary_scope':json.dumps(proposal,ensure_ascii=False)}
     with pytest.raises(UserConfirmationRequired) as raised:
-        if route=='direct':registry.get('ask_user_question').func(**args)
-        else:registry.execute('ask_user_question',args)
+        native_tool_receipt(loop,route,'ask_user_question',args)
+    frame=loop._active_request_frame
     return loop,cfg,frame,proposal,raised.value
 
 
@@ -404,8 +404,9 @@ def two_source_scope_request(engine, *, prior_b=False):
     def card(proposal,frame,turn):
         from data_agent.tools.registry import registry
         with pytest.raises(UserConfirmationRequired) as raised:
-            registry.execute('ask_user_question',{'question':'请选择本次完整必要范围',
+            native_tool_receipt(loop,'registry','ask_user_question',{'question':'请选择本次完整必要范围',
                 'necessary_scope':json.dumps(proposal,ensure_ascii=False)})
+        frame=loop._active_request_frame
         return confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id=turn,frame=frame)
     previous=None
     if prior_b:

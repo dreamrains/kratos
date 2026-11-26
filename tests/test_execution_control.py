@@ -686,6 +686,43 @@ def test_confirmation_checkpoint_does_not_reset_elapsed_time_after_restart(monke
     assert restored.elapsed_seconds==20 and error.value.code=='elapsed_time'
 
 
+@pytest.mark.parametrize('streaming',[False,True])
+@pytest.mark.parametrize('fault',['invalid_tool_arguments','tool_not_offered'])
+def test_early_proposal_failures_consume_original_error_allowance_without_execution(engine,monkeypatch,streaming,fault):
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.test_native_business_contracts import seed
+    from data_agent.tools.registry import registry
+    loop,_=engine;seed(loop)
+    content='仅报告orders的原记录数；不能执行的部分保留准确缺口。'
+    final=_NativeProductModel(content,'orders',None,None,[],expected_result_available=False)
+    proposals=[];physical=[]
+    class OriginalAuthor:
+        def for_purpose(self,**kwargs):return self
+        def chat(self,messages,system='',tools=None,**kwargs):
+            if '</accepted_answer_contract>\n' in system and len(proposals)<3:
+                index=len(proposals);proposals.append(index)
+                name='describe_dataset' if fault=='invalid_tool_arguments' else 'not_a_current_tool'
+                args={'name':'orders','record_count':'false'} if fault=='invalid_tool_arguments' else {}
+                return Response(tool_calls=[ToolCall('original-invalid-'+str(index),name,args)])
+            return final.chat(messages,system=system,tools=tools,**kwargs)
+        def stream_chat_structured(self,*args,**kwargs):
+            from data_agent.llm.client import StreamComplete
+            yield StreamComplete(self.chat(*args,**kwargs))
+    author=OriginalAuthor();loop.client=loop.auxiliary_llm_client=author
+    monkeypatch.setattr(registry,'execute',lambda *args:physical.append(args))
+    declare_review_original(loop,original=content)
+    if streaming:events=list(loop.stream_turn(content))
+    else:loop.run_turn_structured(content);events=[]
+    state=loop.context.turn_state
+    assert len(proposals)==state.budget.max_repeated_tool_errors+1==3
+    issues=[m['tool_issue'] for m in loop.messages if m.get('tool_issue')]
+    assert [r['code'] for r in issues[:2]]==[fault,fault]
+    assert issues[-1]['code']=='execution_guard' and issues[-1]['recoverability']=='finalize'
+    assert loop._turn_budget_exhaustion['code']=='execution_guard'
+    assert not physical and state.tool_calls==0 and not loop.context.analysis_state.tool_receipts
+    assert len(final.audit_requests)<=1
+
+
 @pytest.mark.parametrize('fault',['counter','limit','time','unknown'])
 def test_confirmation_checkpoint_rejects_corruption_without_new_allowance(fault):
     from data_agent.agent.execution_control import TurnExecutionState

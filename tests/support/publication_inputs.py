@@ -45,10 +45,11 @@ def persist_original_data(loop,name,frame):
         import json
         names=workspace_metadata_datasets(json.loads((directory/'workspace_meta.json').read_bytes()))
         for source in names:assert store.restore_persisted_snapshot(loop.session_id,source)
-        store.restore_persisted_namespace_metadata(loop.session_id)
+        assert store.restore_persisted_namespace_metadata(loop.session_id)
         loop.context.workspace=store
     else:
         assert loop.context.workspace._restore_persisted_snapshot(name)
+        assert loop.context.workspace._restore_persisted_namespace_metadata()
     actual = loop.context.workspace._publication_data_identity(name)
     from data_agent.session.workspace import Workspace
     assert actual['fingerprint'] == Workspace._frame_fingerprint(frame)

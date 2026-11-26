@@ -31,7 +31,7 @@ def _owners(monkeypatch):
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, name, module)
     spec.loader.exec_module(module)
-    contract = inspect.getclosurevars(module.require_tool_permission).nonlocals['_tool_contract']
+    contract = inspect.getclosurevars(module.tool_contract_fingerprints).nonlocals['_tool_contract']
     code_digest = inspect.getclosurevars(contract).nonlocals['_code_digest']
     identity = inspect.getclosurevars(code_digest).nonlocals['_code_identity']
     return original, contract, code_digest, identity

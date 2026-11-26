@@ -651,10 +651,8 @@ def record_analysis_spec(spec_json: str) -> str:
         "Use the exact tool result and data version; parameter errors require correcting the record, not recomputing."
     ),
     schema_overrides={"record_json": {
-        **EVIDENCE_INPUT_SCHEMA,
-        "type": ["object", "string"],
+        "oneOf": [EVIDENCE_INPUT_SCHEMA, {"type": "string"}],
         "description": "Research annotation with original receipts. Candidate derived_measurements require complete canonical operands and declared arithmetic. Saved annotations never grant fact or obligation authority.",
-        "properties": EVIDENCE_INPUT_SCHEMA["properties"],
     }},
 )
 def record_evidence_record(record_json: str | dict) -> str:

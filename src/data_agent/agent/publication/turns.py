@@ -14,6 +14,7 @@ from data_agent.session.history import load_canonical_history
 
 from data_agent.agent.publication.contracts import ContractError, SCHEMA, encode, strict_loads, prior_delivery_products, digest
 from data_agent.agent.execution_authorization import permission_identity as _permission_identity, inspect_permission as _inspect_permission
+from data_agent.agent.execution_authorization import tool_contract_fingerprints as _tool_contract_fingerprints
 
 _owner = ContextVar("main_response_owner", default=None)
 
@@ -335,6 +336,7 @@ class RequestFrame:
     rules_json: str = "{}"
     permission_json: str = "null"
     guards_json: str = "{}"
+    tool_contracts_json: str = "{}"
     checked_starts: set = field(default_factory=set, init=False, compare=False, repr=False)
     proposed_actions_original: tuple = field(default=(), init=False, compare=False, repr=False)
 
@@ -355,7 +357,8 @@ class RequestFrame:
             object.__setattr__(self, 'proposed_actions_original', proposed)
 
     @classmethod
-    def capture(cls, loop, *, tools=None, _permission=_permission_identity, _guards=dispatch_guard_identity):
+    def capture(cls, loop, *, tools=None, _permission=_permission_identity, _guards=dispatch_guard_identity,
+                _contracts=_tool_contract_fingerprints):
         from data_agent.tools.registry import registry
         history = load_canonical_history(loop.session_id)
         view = getattr(loop, "_publication_request_view", {})
@@ -373,7 +376,7 @@ class RequestFrame:
                    encode(source), encode(goals), encode(getattr(loop, '_publication_terminal_products', {})),
                    encode(getattr(loop, '_publication_terminal_requirements', [])),
                    encode(getattr(loop,"_effective_rule_context",{})), encode(_permission(loop)),
-                   _guards(cls))
+                   _guards(cls), tool_contracts_json=encode(_contracts([t['name'] for t in tools or []])))
 
     def source_span(self, source_ref=None):
         import json
@@ -495,7 +498,8 @@ class RequestFrame:
         return deepcopy(row)
 
     def require_offered_tool(self, loop, registry, name, *, _inspect=_inspect_permission,
-                             _inspect_code=_inspect_permission.__code__):
+                             _inspect_code=_inspect_permission.__code__,
+                             _contracts=_tool_contract_fingerprints, _contracts_code=_tool_contract_fingerprints.__code__):
         """Admit against this actual request, without activating any tool group.
 
         Registry execution retains argument validation, hooks and permissions.
@@ -503,7 +507,7 @@ class RequestFrame:
         """
         import json
         self.validate_admission(loop)
-        if _inspect.__code__ is not _inspect_code:
+        if _inspect.__code__ is not _inspect_code or _contracts.__code__ is not _contracts_code:
             raise ContractError('execution_authorization_owner', '真实许可检查所有者已变化。')
         _inspect(loop, json.loads(self.permission_json), name)
         current = registry.get(name)
@@ -514,6 +518,8 @@ class RequestFrame:
         current_view = next((t for t in loop._tools_for_current_round() if t['name'] == name), None)
         if current is None or encode(current_view) != encode(offered):
             raise ContractError('tool_contract_changed', '本次提供的工具合同已变化。')
+        if json.loads(self.tool_contracts_json).get(name) != _contracts([name]).get(name):
+            raise ContractError('tool_contract_changed', '本次提供的真实工具执行者或私有合同已变化。')
     def _validate_owner(self, loop):
         if (getattr(loop, "_active_request_frame", None) is not self
                 or self.session_id != loop.session_id or self.turn_id != loop._publication_turn_id

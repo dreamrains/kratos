@@ -90,12 +90,14 @@ def _necessary_scope_owner(state, root, owner_id):
 
     The existing v2 payload's owner identity may name that same request root.
     This read-only resolution never creates a business or an execution grant.
-    Once a real business is selected, only that actual owner is applicable.
+    A native input may link the root to itself before any calculation. It is
+    still this request's owner; a distinct selected business keeps its own
+    frozen source map.
     """
     if not root or not root.get('request_root') or root.get('lifecycle_status')!='active':
         return None, False
     linked=root.get('business_requirement_id')
-    if linked:
+    if linked and linked != root['id']:
         owner=next((r for r in state.answer_requirements if r['id']==linked),None)
         return (owner,False) if owner and owner['id']==owner_id and owner.get('lifecycle_status')=='active' else (None,False)
     return (root,True) if owner_id==root['id'] else (None,False)

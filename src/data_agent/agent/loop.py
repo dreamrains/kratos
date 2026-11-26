@@ -2031,6 +2031,7 @@ class AgentLoop:
         binding = {}
         denial_proof = None
         source_gap = None
+        budget_checked = False
         turn_state = getattr(self.context, "turn_state", None)
         try:
             with self._tool_lock:
@@ -2060,6 +2061,7 @@ class AgentLoop:
                 except ContractError as exc:
                     if exc.code == 'execution_not_authorized' and turn_state is not None:
                         turn_state.ensure_can_call(tc.name, args)
+                        budget_checked = True
                         if turn_state.consecutive_errors >= turn_state.budget.max_consecutive_errors:
                             raise BudgetExceeded('Consecutive proposal errors reached the original limit.', code='consecutive_tool_errors')
                         repeats = turn_state.repeated_errors.get(turn_state._error_key(tc.name, args), 0)
@@ -2086,6 +2088,7 @@ class AgentLoop:
                 source_version = self._tool_source_version(tc.name, args)
                 if turn_state is not None:
                     turn_state.ensure_can_call(tc.name, args, source_version=source_version)
+                    budget_checked = True
                 from data_agent.agent.publication.turns import admit_native_call
                 admission=admit_native_call(self, frame, tc, definition, args,
                     on_input_preparation=on_input_preparation)
@@ -2149,14 +2152,24 @@ class AgentLoop:
                     self.messages.append({"role": "tool", "tool_call_id": tc.id,
                         "content": "Suspended for user confirmation. confirmation_id=" + (suspension.confirmation_id or suspension.suspension_id)})
                     return events + [self._suspended_event(suspension)]
-        except BudgetExceeded as exc:
-            self._close_tools_on_budget_exhaustion(exc)
-            result = ToolResult.from_str(json.dumps({"error": str(exc), "error_type": exc.code,
-                "code": exc.code, "phase": "admission", "fault_scope": "call", "recoverability": "finalize"}))
-        except ContractError as exc:
-            denial_proof = getattr(exc, 'closed_denial_proof', None)
-            source_gap = getattr(exc, 'source_gap', None)
-            result = ToolResult.from_str(json.dumps(exc.as_tool_error(phase="admission"), ensure_ascii=False))
+        except (BudgetExceeded, ContractError) as exc:
+            # Schema, frame and permission corrections can fail before the
+            # normal budget checkpoint. Settle them against the same existing
+            # counters; early refusal must not create unlimited retries.
+            if (isinstance(exc,ContractError) and exc.fault_scope=='call'
+                    and exc.recoverability=='correct_proposal' and turn_state is not None and not budget_checked):
+                try:
+                    turn_state.ensure_can_call(tc.name,args)
+                except BudgetExceeded as exhausted:
+                    exc=exhausted
+            if isinstance(exc,BudgetExceeded):
+                self._close_tools_on_budget_exhaustion(exc)
+                result = ToolResult.from_str(json.dumps({"error": str(exc), "error_type": exc.code,
+                    "code": exc.code, "phase": "admission", "fault_scope": "call", "recoverability": "finalize"}))
+            else:
+                denial_proof = getattr(exc, 'closed_denial_proof', None)
+                source_gap = getattr(exc, 'source_gap', None)
+                result = ToolResult.from_str(json.dumps(exc.as_tool_error(phase="admission"), ensure_ascii=False))
         except Exception as exc:
             # Metadata lookup and admission use the same fail-closed owner as
             # the original scope guard. No scheduling lookup may escape it.

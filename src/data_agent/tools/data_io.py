@@ -331,7 +331,7 @@ def _register_loaded_data_bundle(
     from data_agent.agent.data_bundle import stable_file_id
 
     field_roles = contract.get("field_roles") if isinstance(contract.get("field_roles"), dict) else {}
-    data_identity = workspace.get_data_identity(dataset)
+    data_identity = workspace._publication_data_identity(dataset)
     source_path = str(workspace.get_metadata(dataset, "_source_path") or path.resolve())
     file_id = stable_file_id(path.name, dataset)
     previous_bundle = state.active_bundle()

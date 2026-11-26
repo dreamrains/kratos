@@ -60,8 +60,9 @@ def _setup(engine):
 
 def _suspend(loop,frame,proposal):
     with pytest.raises(UserConfirmationRequired) as raised:
-        registry.execute('ask_user_question',{'question':'只确认原公开引用的本次具名变更',
+        native_tool_receipt(loop,'registry','ask_user_question',{'question':'只确认原公开引用的本次具名变更',
             'necessary_scope':json.dumps(proposal,ensure_ascii=False)})
+    frame=loop._active_request_frame
     return confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id=frame.request_id,frame=frame)
 
 

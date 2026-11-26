@@ -37,9 +37,16 @@ def _cohorts(loop, layout='long', *, numeric_risk=None):
         pending = [{'column': 'day', 'suggested_type': numeric_risk,
                     'reason': 'Authored unresolved interpretation; the prose is not a policy input.'}]
     persist_original_data(loop,'f2',cleaned)
-    _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
-        dataset='f2', df=cleaned, applied=applied, needs_confirm=pending,
-        quality={}, interpretation_data={}, detail_path='')
+    from dataclasses import replace
+    prior=loop.context.workspace_scope
+    loop._AgentLoop__context_operation('bind_dispatch',replace(prior,
+        phase='execution',allowed_datasets=frozenset({'f2'})))
+    try:
+        _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
+            dataset='f2', df=cleaned, applied=applied, needs_confirm=pending,
+            quality={}, interpretation_data={}, detail_path='')
+    finally:
+        loop._AgentLoop__context_operation('bind_dispatch',prior)
     original = next(record for record in loop.context.analysis_state.cleaning_logs
                     if record['dataset'] == 'f2')
     path = Path(original['artifact_path'])
@@ -135,9 +142,16 @@ def test_nonnull_count_preserves_presence_and_every_actual_grouping_use(engine, 
         pending = [{'column': 'population', 'suggested_type': 'ambiguous_numeric',
                     'reason': 'Unresolved original numeric interpretation.'}]
     persist_original_data(loop,'f2',frame)
-    _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
-        dataset='f2', df=frame, applied=applied, needs_confirm=pending,
-        quality={}, interpretation_data={}, detail_path='')
+    from dataclasses import replace
+    prior=loop.context.workspace_scope
+    loop._AgentLoop__context_operation('bind_dispatch',replace(prior,
+        phase='execution',allowed_datasets=frozenset({'f2'})))
+    try:
+        _record_trust_workflow(session_id=loop.session_id, state=loop.context.analysis_state,
+            dataset='f2', df=frame, applied=applied, needs_confirm=pending,
+            quality={}, interpretation_data={}, detail_path='')
+    finally:
+        loop._AgentLoop__context_operation('bind_dispatch',prior)
     original = next(record for record in loop.context.analysis_state.cleaning_logs if record['dataset'] == 'f2')
     path = Path(original['artifact_path'])
     raw = path.read_bytes()

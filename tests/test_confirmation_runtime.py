@@ -582,7 +582,6 @@ def _request_runtime_question(loop):
     from tests.support.publication_runtime import kernel_request_frame
     call=_ToolCall()
     frame=kernel_request_frame(loop,[call.name],content='Which metric should be used for the requested calculation?',proposed=[call])
-    loop._publication_turn_id=frame.request_id
     import json
     loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
         'function':{'name':call.name,'arguments':json.dumps(call.arguments)}}]})
@@ -665,7 +664,6 @@ def test_direct_question_does_not_write_legacy_pending_confirmation(tmp_path,mon
     _configure_question_runtime(monkeypatch,tmp_path)
     loop=AgentLoop(client=None,session_id="loop_no_legacy_pending")
     call=_ToolCall();frame=kernel_request_frame(loop,[call.name],content='Which metric should be used?',proposed=[call])
-    loop._publication_turn_id=frame.request_id
     import json
     loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
         'function':{'name':call.name,'arguments':json.dumps(call.arguments)}}]})
@@ -1114,7 +1112,6 @@ def _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="bound_question
         metadata_receipt,metadata=native_tool_receipt(loop,'registry','list_data',{})
         assert metadata_receipt and metadata['datasets']['orders']['rows']==7
     loop.context.analysis_state.save()
-    loop._publication_turn_id=loop._active_request_frame.request_id
     return loop
 
 

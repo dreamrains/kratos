@@ -7,6 +7,7 @@ from typing import Optional, Literal
 
 from data_agent.config import get_config
 from data_agent.tools.registry import registry
+from data_agent.agent.publication.contracts import ContractError
 
 
 def _safe_path(p: str) -> Path:
@@ -42,7 +43,8 @@ def _read_file_page(fp: Path, path: str, *, limit=None, offset=0, max_chars=2000
     raw = fp.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if expected_sha256 and expected_sha256 != digest:
-        raise ValueError("file_changed: restart reading from offset 0")
+        raise ContractError('file_changed', 'File changed: restart reading from offset 0.',
+                            fault_scope='call', recoverability='correct_proposal')
     content = raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     if offset > len(content): raise ValueError("offset exceeds total_chars")
     page = content[offset:offset + max_chars]
@@ -92,6 +94,8 @@ def read_file(path: str, limit: Optional[int] = None, offset: int = 0, max_chars
         if view != 'raw' or source_answer or scope != 'turn':
             raise ValueError('raw读取不能夹带旧答选择或其他scope')
         return json.dumps(_read_file_page(fp,path,limit=limit,offset=offset,max_chars=max_chars,expected_sha256=expected_sha256),ensure_ascii=False)
+    except ContractError as error:
+        return json.dumps(error.as_tool_error(phase='execution'),ensure_ascii=False)
     except Exception as e:
         return f"Error: {e}"
 
