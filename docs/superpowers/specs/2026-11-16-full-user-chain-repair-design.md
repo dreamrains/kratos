@@ -1,6 +1,6 @@
 # 完整用户链与收敛验收设计
 
-更新：2026-11-24（Asia/Shanghai）。本设计规定简化后正常使用、保留产品结果与独立验证；职责、模块／测试取舍及删除见[核心设计](2026-11-18-n2c-core-delivery-improvement-design.md)。依据[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)与原 [VP](../validation/2026-09-06-analysis-value-preservation-acceptance.md)／[IC](../validation/2026-09-07-intent-clarification-acceptance.md)／[CP](../validation/2026-09-08-answer-content-acceptance.md)。状态／授权只归[唯一计划 §7](../plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。
+更新：2026-11-26（Asia/Shanghai）。本设计规定简化后正常使用、保留产品结果与独立验证；职责、模块／测试取舍及删除见[核心设计](2026-11-18-n2c-core-delivery-improvement-design.md)。依据[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)与原 [VP](../validation/2026-09-06-analysis-value-preservation-acceptance.md)／[IC](../validation/2026-09-07-intent-clarification-acceptance.md)／[CP](../validation/2026-09-08-answer-content-acceptance.md)。状态／授权只归[唯一计划 §7](../plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。
 
 用户已认可普通计算不强制完整计划和任务图、C14 改业务范围授权、证据／竞争假设／建议核心保留及项目收敛方向。实施按唯一计划与当前用户授权持续推进，不做兼容。用户已授权外围具体删除按建议执行，确定范围见核心设计 §6／原 77 变更表，新会话无需重复确认同一范围。旧文档前像保留于 Git `60c531227d27f33fa44f8de1b26b0fefc9857ded` 和既有冻结原件。
 
@@ -127,3 +127,28 @@
 图文件内audit／聚合hover／证据等级与必要限制归原P4-03／P4-10／P5-17同包迁移：原create_chart同次可选chart_text给稳定位置的自然文字，宿主保全部真实值／数组／计数／scope／方法／等级和必要说明，原一次审核核文字与事实一致；参数、全部生产／reader与独有HTML／真实PNG下载见证见核心设计§3.3.2。AA外层槽不冒图内完成，无语言字段／偏好、翻译调用、第三图系统、发布后另写或读取时改旧图；合同已明确但实施／验收仍待证，撤销设计不记通过。
 
 原M／C／H、六保留样本、180／77、全部算法／声明模式／数值／权限／缺原件仍是分母；局部例、结构检查、删符号或单次模型回包不能替代同候选整包验收。按唯一计划§5／§7实施和授权。
+
+### 6.3 消费者迁移与评审反例的独立见证（2026-11-26）
+
+以下并入原SEM／M01—M06、C01—C12、H01—H12和原96行，不增分母或测试平台；候选／失败归因／实施状态见唯一计划§7.1。
+
+| 原职责／原行 | 正常正例 | 必须保留的反例与实际消费者 |
+| --- | --- | --- |
+| SEM03／08；P1-07／12／15、P5-24 | 上传后、首个计算前让用户选全表记录数或amount均值；同次C14，选后真实3／20，暖／冷resume及重放一次效果；不额外start | 未选、卡生成失败不签已选择／原问完整；错版／错源／跨会话／旧卡与独立项保留；实际HTTP／SSE、浏览器原卡／刷新与同AA导出 |
+| SEM01／06／10；P3-08／P4-07、P5-13／14／24 | 仅全表计数时允许内部准备，但正式结果不自动附诊断表；明确完整profile／日数／全组时全部交付，原方法／范围／必要限制保持 | 不让execution_deliveries扩大原问、不因未选删必答；B／局部拒绝／容量／保留／冷AA／MDHTMLPDF同一组成，未请求完整审计仍可按准确原件恢复 |
+| SEM01／08／10；P5-14／16／20／23／24 | 独立输入完整恢复namespace；直接与Registry合法派发有frame／call；HTTP／冷恢复和导出隔离组件活scope | 真缺frame、外来活scope、坏namespace／字节／SHA、旧权限、错call仍拒且原效果不变；每个负例须到目标边界，不能让setup先错冒通过 |
+| 原14族；P5-14—28 | 固定C14收到独立作者的实际proposed动作／准确源／文件SHA及方法范围；当前字段／回执消费者不依退休协议 | 同一原数值／方法／权限／故障oracle保留；公开summary不当raw JSON，旧plan字段不裁新资格；缺历史原件／环境／作者／实现／未到分列，注入异常核真实回滚／未公开 |
+
+共用准备故障可放大成很多参数化失败；修复后仍要核每个原业务断言真正到达，不能把症状消失当原需求全过。完整相关／全库保实际collection、setup／call／teardown及未到／中断分母，记录新故障第一偏离与当次真实SDK原件；未录下的旧请求不补造。原完整浏览器和真实下载出口保持，不以固定作者、test_client或字符串检查替代。
+
+### 6.4 成本收敛的独立见证（2026-11-26）
+
+成本收敛不减SEM／M／C／H及180／77原分母；唯一计划§7.2.13—19负责实施，§7.2.20—21负责现有完整验证路线，不在本文复制当前状态。
+
+| 既有职责 | 必须观察的实现行为 | 不能代替的原独立见证 |
+| --- | --- | --- |
+| 原预算／修正与必要卡 | 同根因拒绝按原上限及时结束，合法技术修正继续；继续旧业务卡不因无关当前请求变expired | 原真实Loop反馈repair、3／20首次选择冷热四支、继续旧业务sync／stream两支、取消／并行／耗尽及原C14次数 |
+| 原结果读取 | 已接受原结果经刷新、冷读、改写和导出不增加分析fit／predict／聚合执行，原生产次数独立计数 | 原forecast2次／curve3次、KMeans／因素方法及原结果数值，源变／方法漂移／坏SHA拒复用；原AA字节不变 |
+| 原自然呈现 | 收集槽位不完整格式化事实单元格，正式组成仍保全部所选值、方法和限制 | 3000记录／365点／完整表图、同scope／readonly位置、共同段与独有段、B／repair／失败保留及所有导出 |
+| 测试分层与分页 | 完整分页原字节／91页义务由准确属主见证，真实入口保必要路由和篡改边界；组合规则全正反仍可达 | 旧node／独有断言到新属主＋接线见证映射；direct／registry差异、CRLF／Unicode／尾页／SHA／私有AA不减，无法等价替代则原例保留 |
+| 成本证据 | 同输入／oracle／配置下分别记录wall、CPU、实际工具／拟合／渲染／准备次数及完整阶段耗时 | 不把更深正确执行当纯开销，不以固定作者签自然质量，不用删测试数／少保存原件／90分钟自动截断冒改善 |
