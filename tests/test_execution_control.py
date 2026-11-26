@@ -694,7 +694,8 @@ def test_early_proposal_failures_consume_original_error_allowance_without_execut
     from data_agent.tools.registry import registry
     loop,_=engine;seed(loop)
     content='仅报告orders的原记录数；不能执行的部分保留准确缺口。'
-    final=_NativeProductModel(content,'orders',None,None,[],expected_result_available=False)
+    final=_NativeProductModel(content,'orders',None,None,[],expected_result_available=False,
+        expected_root_kind='result',review_original=content)
     proposals=[];physical=[]
     class OriginalAuthor:
         def for_purpose(self,**kwargs):return self
