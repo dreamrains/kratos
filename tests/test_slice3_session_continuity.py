@@ -586,7 +586,7 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_export
         response=http.post('/api/compact',json=dict(session_id=sid,focus='六来源及第四来源完整原值'));compaction=response.get_json();assert response.status_code==200 and manager.get(sid)._compact_state.has_compacted and load_canonical_history(sid).message_count<before.message_count,compaction
     model.followup=True;manager=factory();app.config['agent_manager']=manager
     with app.test_client() as http:
-        cold=http.get('/api/sessions/'+sid).get_json();last,message=turn(http,'【P6-B03】综合说明六个来源，保留第四来源与早期来源，列明省略细节的原件。');refresh=http.get('/api/sessions/'+sid).get_json();exports=[]
+        cold=http.get('/api/sessions/'+sid).get_json();last,message=turn(http,'【P6-B03】综合说明六个来源，保留第四来源与早期来源，列明省略细节的原件。');refresh=http.get('/api/sessions/'+sid).get_json()
         evidence=[]
         for target,answer in [(owner,original),(message,last)]:
             response=http.get('/api/sessions/'+sid+'/replies/'+target['reply_id']+'/evidence')

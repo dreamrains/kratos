@@ -432,7 +432,7 @@
 
 **接续身份：** 文档合并检查点 `e1c435664ab003977f10a1811bc229dcf6718bc1`；代码／静态收尾检查点仍为 `4b17993e8bf0fc979e1ddbc61968b833f41cfcdd`，标签 `core-convergence-20261127-implementation-pending`。2026-11-27用户已恢复同包实施与后续本地验证。开工核实当前工作树／分支为 `D:/Project/Daily/data-agent`／`codex/core-convergence-20261122`，HEAD=e1c43566，tracked与index无差异，index SHA256=`1759cc157d7d19369c814bf43071b2f86620f79044387435ca543d1e7eb39ccc`；仅保留无关未跟踪SaaS架构草稿。上一会话已释放写权，无本地python／uv／node进程，现有最新运行原件为已中断封存R67；不复用旧冻结。进程命令行CIM查询不可用，此限制不视作远端调用已闭合的证明；本轮不发起远端调用。
 
-**当前结论：** 保留上一轮核心修复，本轮外围删除／共享迁移与测试整改已写；语法、模块导入反查、前端语法、依赖锁、diff及完整收集通过，仅是静态范围。具名检查点4d6866c3、57989a13及其运行各保原身份；p06受影响反证及p07诊断已结束封存，当前修复见18，保存新候选后继续19—21，不声明整包就绪。§7.2仍是原22项，不增加第23项／新阶段／平行台账。§3原96行及§3.6—3.9、§4保留需求追溯；已批准删除只替代具名产品子义务。
+**当前结论：** 保留上一轮核心修复，本轮外围删除／共享迁移与测试整改已写；静态检查及完整收集的原证据如17，当前局部诊断及待验范围见18。具名检查点4d6866c3、57989a13及其运行各保原身份；p06受影响反证及p07诊断已结束封存，当前修复见18，保存新候选后继续19—21，不声明整包就绪。§7.2仍是原22项，不增加第23项／新阶段／平行台账。§3原96行及§3.6—3.9、§4保留需求追溯；已批准删除只替代具名产品子义务。
 
 ### 7.1 已核实事实与证据边界
 
@@ -802,8 +802,8 @@
 
 #### 7.2.18 未归因失败、D30／D7原业务与全原件首偏离（P3-08、P5-13／14—28及受影响原行）
 
-- **本轮直接反证与当前修复：** 当前最近诊断为5d75c4b7的p09，完整11项／5局部通过／6失败、pytest及外层1，无源码／索引漂移；原6个p06迁移反例与365点完整正式AA／准确证据例已通过，不能签完整集合。p07产品选择／确认恢复的首偏离修复后，p08有效v5、尺度／分布／literal已通过；p09已到达并通过全部5个新旧协议分支（初始字段／原窗、无新C14、旧v3／v4零动作／无AA）。剩余6个F2例在原件读取时试图从仍执行态的内核夹具替换为HTTP owner，被现有Context守卫正确拒绝；现将原3个读者及注册文件读取放独立Context薄接线，不关guard或复制校验策略，原数值／方法／SHA／表格断言不改。已将原独立scope响应接到实际辅助作者，核初始字段／原日期窗，恢复前后原授权请求逐字相同，旧协议仍零恢复动作／无AA；F2改为准确的一次load_data→一次curve_fitting顺序，不过滤掉加载。按各原题在调用处明确选择产品，不给helper默认全选、不改原输入／参数／方法／数值／未知判据；原2个完整曲线检查体已内联真实AA路径，独有原件／表格断言继续保。确认只读首偏离原件`confirmation-cold-first-deviation.json`直接观察到同源持久快照完整，沿既有restore_request_scope恢复原C14后scope=execution／orders，刷新后binding与原data_version完全相同、原件全未变；修复只在同原请求已有C14的host_bound确认恢复此许可，再作原绑定检查，无新模型调用或放宽v3／v4拒绝。
-  已保留的其他本轮修复：answer_quality仅按准确build_view实际公开成员核独立oracle（原未交付180／已选180／伪181保）；图公开列表沿原receipt校验metadata SHA、失效只退本图，图文件读取保准确字节错误；退休cold字段／四条文档URL及45条自引用文档观察已删，核心正文／精确身份／方法／SHA／冷读断言不减。profile／年度例只接原opt-in计数，不加默认全库profiler。当前新修复待验；p04／p06中断、p05定点与p07／p08／p09全部原件／未到达仍分别保在`artifacts/peripheral-implementation-20261127-local-verification/`及各manifest，不拼不同候选通过。
+- **本轮直接反证与当前修复：** 当前最近诊断为bf580398的p10，完整6项／6局部通过、pytest及外层0，无源码／索引漂移；原6个p06迁移反例与365点完整正式AA／准确证据例已通过，不能签完整集合。p07产品选择／确认恢复的首偏离修复后，p08有效v5、尺度／分布／literal已通过；p09已到达并通过全部5个新旧协议分支（初始字段／原窗、无新C14、旧v3／v4零动作／无AA）。p09六个F2例在原件读取时试图从仍执行态的内核夹具替换为HTTP owner，被现有Context守卫正确拒绝；原读者已放独立Context薄接线，p10全部实际到达完整方法／数值／原件SHA／表格断言并通过，不关guard或复制校验策略。已将原独立scope响应接到实际辅助作者，核初始字段／原日期窗，恢复前后原授权请求逐字相同，旧协议仍零恢复动作／无AA；F2改为准确的一次load_data→一次curve_fitting顺序，不过滤掉加载。按各原题在调用处明确选择产品，不给helper默认全选、不改原输入／参数／方法／数值／未知判据；原2个完整曲线检查体已内联真实AA路径，独有原件／表格断言继续保。确认只读首偏离原件`confirmation-cold-first-deviation.json`直接观察到同源持久快照完整，沿既有restore_request_scope恢复原C14后scope=execution／orders，刷新后binding与原data_version完全相同、原件全未变；修复只在同原请求已有C14的host_bound确认恢复此许可，再作原绑定检查，无新模型调用或放宽v3／v4拒绝。
+  已保留的其他本轮修复：answer_quality仅按准确build_view实际公开成员核独立oracle（原未交付180／已选180／伪181保）；图公开列表沿原receipt校验metadata SHA、失效只退本图，图文件读取保准确字节错误；退休cold字段／四条文档URL及45条自引用文档观察已删，核心正文／精确身份／方法／SHA／冷读断言不减。profile／年度例只接原opt-in计数，不加默认全库profiler。p10只证明上述6个参数；完整受影响／相关／full-offline、HTTP／浏览器尚未完成。静态收尾删除两空exports局部变量，test_test_suite_hygiene显式登记11个既有无test函数的输入／响应／SDK支持模块；不改变pytest收集规则，不藏任何测试。p04／p06中断、p05定点与p07／p08／p09／p10全部原件／未到达仍分别保在`artifacts/peripheral-implementation-20261127-local-verification/`及各manifest，不拼不同候选通过。
 
 - **目标与动作：** 从§7.3的R59原54失败、R40未在本批闭合的准确节点和R38未归因975／其他未闭合节点出发，沿原问→C14实际请求→实际派发参数→原结果→产品／审核→公开AA逐例找第一偏离，跨批按同根因累计。R40文件任务归属不代替根因；旧同节点未到目标与新已到失败分开。
 - **修改文件／消费者：** 根因所在原属主和该项全部当前消费者；优先核test_native_business_contracts.py的M04两问／版本／竞争假设9失败、test_publication_runtime_files.py六失败、test_publication_runtime_session_evidence_budget.py九失败、test_native_producer_admission.py的图族。必要新定位仅用scripts/testing/run_regression.py、regression_evidence.py及现有SDK捕获fixture／evidence分区，不另写run平台；原未捕获的38请求不能补造。

@@ -15,6 +15,18 @@ REMOVED_LEGACY_RUNNERS = {
     "test_web_workbench_replacement.py",
 }
 NON_TEST_SUPPORT_MODULES = {
+    # Existing input/fixed-response/thin SDK support; none contains tests.
+    "tests/support/component_drafts.py",
+    "tests/support/hypothesis_cases.py",
+    "tests/support/n2_browser_author.py",
+    "tests/support/primary_text.py",
+    "tests/support/publication_inputs.py",
+    "tests/support/review_contract_author.py",
+    "tests/support/review_observation.py",
+    "tests/support/rewrite_author.py",
+    "tests/support/scoped_context.py",
+    "tests/support/sdk_metrics.py",
+    "tests/support/sdk_roundtrip.py",
     "tests/__init__.py",
     "tests/conftest.py",
     "tests/support/__init__.py",

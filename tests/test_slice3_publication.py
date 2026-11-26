@@ -594,7 +594,7 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
         assert any(g['code']=='result_file_digest' and g['receipt_id']==tamper[0]['receipt_id'] for g in proof_gaps) and 'result_file_digest' not in body
         assert not any(c['target'].get('dataset')=='p5_repeat' for c in answer['source_snapshot']['claims'])
     assert 'record_analysis_plan' not in model.calls and 'run_python' not in model.calls and len(model.audit_requests)==1
-    saved=load_session(sid);owner=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));originals={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (cfg.sessions_resolved/sid/'analyses').glob('answer_*.json')};exports=[]
+    saved=load_session(sid);owner=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));originals={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in (cfg.sessions_resolved/sid/'analyses').glob('answer_*.json')}
     with create_app().test_client() as http:
         response=http.get('/api/sessions/'+sid+'/replies/'+owner['reply_id']+'/evidence')
         assert response.status_code==200 and response.get_json()['body']==body
