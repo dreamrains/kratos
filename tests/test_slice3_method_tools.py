@@ -401,11 +401,16 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
     assert not any((e == 'confirmation_required' for e, d in events))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting'))
     active_loop = manager.get(sid)
-    with use_agent_context(active_loop.context):
-        _, loaded, result, binding = load_receipt_result(session_id=sid, receipt_id=receipt['id'])
-        dispatch = load_execution_binding(active_loop.context, receipt)
-        available, _ = read_products(active_loop.context.analysis_state, receipt)
-        artifacts = list_artifacts(sid)
+
+    def read_actual_curve_originals():
+        with use_agent_context(active_loop.context):
+            _, loaded, result, binding = load_receipt_result(session_id=sid, receipt_id=receipt['id'])
+            dispatch = load_execution_binding(active_loop.context, receipt)
+            available, _ = read_products(active_loop.context.analysis_state, receipt)
+            artifacts = list_artifacts(sid)
+        return (loaded, result, binding, dispatch, available, artifacts)
+    from contextvars import Context
+    loaded, result, binding, dispatch, available, artifacts = Context().run(read_actual_curve_originals)
     assert loaded == receipt and len(precalls) == 1 and (precalls[0]['arguments'] == receipt['arguments'])
     original = precalls[0]['dispatch']
     assert dispatch == original['binding']
@@ -844,11 +849,16 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine, 
     assert len([m for m in refreshed['messages'] if m.get('answer_ref') == msg['answer_ref']]) == 1
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting'))
     active_loop = manager.get(sid)
-    with use_agent_context(active_loop.context):
-        _, loaded, result, binding = load_receipt_result(session_id=sid, receipt_id=receipt['id'])
-        dispatch = load_execution_binding(active_loop.context, receipt)
-        available, _ = read_products(active_loop.context.analysis_state, receipt)
-        artifacts = list_artifacts(sid)
+
+    def read_actual_curve_originals():
+        with use_agent_context(active_loop.context):
+            _, loaded, result, binding = load_receipt_result(session_id=sid, receipt_id=receipt['id'])
+            dispatch = load_execution_binding(active_loop.context, receipt)
+            available, _ = read_products(active_loop.context.analysis_state, receipt)
+            artifacts = list_artifacts(sid)
+        return (loaded, result, binding, dispatch, available, artifacts)
+    from contextvars import Context
+    loaded, result, binding, dispatch, available, artifacts = Context().run(read_actual_curve_originals)
     assert loaded == receipt and len(precalls) == 1 and (precalls[0]['arguments'] == receipt['arguments'])
     original = precalls[0]['dispatch']
     assert dispatch == original['binding']
