@@ -73,7 +73,9 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
             None if proposal == 'terminal' else 'describe_dataset',
             None if proposal == 'terminal' else {'name': 'day_one' if proposal == 'current' else 'orders',
                                                'record_count': True, 'sum_columns': ['amount']}, [],
-            prefix if proposal == 'current' else [], expected_result_available=proposal == 'current', authorization_permissions='all')
+            prefix if proposal == 'current' else [], expected_result_available=proposal == 'current', authorization_permissions='all',
+            product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'day_one','statistic':'rows'},
+                             {'kind':'claim','tool':'describe_dataset','dataset':'day_one','statistic':'sum','metric':'amount'}])
         app2, manager2 = _app(after, reviewer)
         with app2.test_client() as http:
             resumed = _events(http.post('/api/chat/resume', json={'session_id': sid,

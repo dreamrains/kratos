@@ -139,8 +139,8 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     content = '处理上传数据，将其命名为experiment；交付amount均值和完整分布统计，保留未知推断与排除范围。'
     scope = {'datasets': ['experiment'], 'metrics': ['amount']}
     specs = [{'kind': 'measurement', 'scope': dict(scope, quantity='mean')}, {'kind': 'table', 'scope': scope}]
-    model = _NativeProductModel(content, 'experiment', 'distribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case == 'regular', authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', 'distribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case == 'regular', authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'distribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case == 'regular', authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'product_kind': 'table'}, {'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'statistic': 'mean', 'metric': 'amount'}])
+    auxiliary = _NativeProductModel(content, 'experiment', 'distribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case == 'regular', authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'product_kind': 'table'}, {'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'statistic': 'mean', 'metric': 'amount'}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = app_with_manager(manager)
     sid = 's3_distribution_' + case
@@ -156,10 +156,10 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
         ends = [d for e, d in events if e == 'turn_end']
         assert len(ends) == 1 and ends[0]['status'] == 'completed', events
         refreshed = http.get('/api/sessions/' + sid).get_json()
-        exact_reply=next(m for m in reversed(refreshed['messages']) if m.get('answer_ref'))
-        evidence_response=http.get('/api/sessions/'+sid+'/replies/'+exact_reply['reply_id']+'/evidence')
-        assert evidence_response.status_code==200
-        exact_evidence=evidence_response.get_json()
+        exact_reply = next((m for m in reversed(refreshed['messages']) if m.get('answer_ref')))
+        evidence_response = http.get('/api/sessions/' + sid + '/replies/' + exact_reply['reply_id'] + '/evidence')
+        assert evidence_response.status_code == 200
+        exact_evidence = evidence_response.get_json()
     saved = load_session(sid)['messages'][-1]
     answer = read_answer(sid, saved['answer_ref'])
     loop = manager.get(sid)
@@ -201,8 +201,8 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     assert '不能证明正态' in answer['body']
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
-    assert exact_evidence['body']==answer['body'] and exact_evidence['answer_id']==answer['answer_id']
-    assert evidence_response.headers['X-Accepted-Answer-SHA256']==saved['answer_ref']['sha256']
+    assert exact_evidence['body'] == answer['body'] and exact_evidence['answer_id'] == answer['answer_id']
+    assert evidence_response.headers['X-Accepted-Answer-SHA256'] == saved['answer_ref']['sha256']
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'distribution_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
     assert dispatch['execution_authorization_ref']

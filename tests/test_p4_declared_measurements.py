@@ -18,29 +18,26 @@ from tests.test_trusted_publication_semantics import engine
 from tests.test_trusted_publication_runtime import draft
 
 
-def declared_input(engine, declaration, *, column='retention', scale='fraction', proposal_scale=None,accepted=True):
+def declared_input(engine, declaration, *, column='retention', scale='fraction', proposal_scale=None, accepted=True):
     from tests.test_native_business_contracts import seed
     loop, cfg = engine
-    frame = pd.DataFrame({'day': range(1, 8), 'retention': [.55, .42, .31, .24, .18, .13, .1],
-                          'other': [.55, .42, .31, .24, .18, .13, .1]})
-    persist_original_data(loop,'orders',frame)
+    frame = pd.DataFrame({'day': range(1, 8), 'retention': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1], 'other': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]})
+    persist_original_data(loop, 'orders', frame)
     loop.context.workspace.persist_dataset(loop.session_id, 'orders')
     seed(loop)
-    original = '请分析orders；'+declaration+'；报告orders的实际D1至D7原值，保留D30未验证边界。'
+    original = '请分析orders；' + declaration + '；报告orders的实际D1至D7原值，保留D30未验证边界。'
     from tests.test_native_business_contracts import run
-    arguments={'name':'orders','x_col':'day','y_col':column,'zero_values':'keep','value_scale':scale,
-        'source_declaration':{'source_ref':'$original_message','scale':proposal_scale or scale}}
-    model,output=run(loop,original,[('curve_fitting',arguments)],
-        constraint_verdicts={'source_scale_declaration':'accept' if accepted else 'gap'}, authorization_permissions='all')
-    receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting']
-    assert len(receipts)==1,output
-    rid=receipts[0]['id']
+    arguments = {'name': 'orders', 'x_col': 'day', 'y_col': column, 'zero_values': 'keep', 'value_scale': scale, 'source_declaration': {'source_ref': '$original_message', 'scale': proposal_scale or scale}}
+    model, output = run(loop, original, [('curve_fitting', arguments)], constraint_verdicts={'source_scale_declaration': 'accept' if accepted else 'gap'}, authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'orders', 'product_kind': 'series'}])
+    receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting']
+    assert len(receipts) == 1, output
+    rid = receipts[0]['id']
     from data_agent.agent.publication.facts import load_receipt_result
-    result=load_receipt_result(session_id=loop.session_id,receipt_id=rid)[2]
-    assert [p['y'] for p in result['points']]==frame[column].tolist()
-    assert [m['content'] for m in loop.messages if m['role']=='user']==[original]
-    assert len(model.audit_requests)==1
-    return loop, cfg, rid
+    result = load_receipt_result(session_id=loop.session_id, receipt_id=rid)[2]
+    assert [p['y'] for p in result['points']] == frame[column].tolist()
+    assert [m['content'] for m in loop.messages if m['role'] == 'user'] == [original]
+    assert len(model.audit_requests) == 1
+    return (loop, cfg, rid)
 
 
 @pytest.mark.parametrize('declaration,scale,unit', [

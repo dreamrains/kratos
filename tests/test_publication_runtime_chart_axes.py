@@ -989,7 +989,7 @@ def test_s3_html_literal_normal_agentloop(detached_engine, case, monkeypatch):
         content = '分析上传数据，将其命名为experiment；比较2026-09-01至2026-09-02与2026-09-03至2026-09-06的各渠道amount合计、差值和日均，完整保留各期日期、分组、分母和观测范围，不推断因果。'
         params = {'comparison_date_col': 'day', 'comparison_dimensions': ['group'], 'comparison_formulas': {}, 'period_a': args['period_a'], 'period_b': args['period_b']}
         specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': dict(params, comparison_output=out)}} for out in ['comparison', 'observation']]
-    model = _NativeProductModel(content, 'experiment', tool, args, specs, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', tool, args, specs, authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': tool, 'dataset': 'experiment', 'product_kind': 'table'}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -1001,10 +1001,10 @@ def test_s3_html_literal_normal_agentloop(detached_engine, case, monkeypatch):
         response = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
         events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
         refresh = h.get('/api/sessions/' + sid).get_json()
-        stored_reply=next(m for m in reversed(refresh['messages']) if m.get('answer_ref'))
-        evidence_response=h.get('/api/sessions/'+sid+'/replies/'+stored_reply['reply_id']+'/evidence')
-        assert evidence_response.status_code==200
-        evidence=evidence_response.get_json()
+        stored_reply = next((m for m in reversed(refresh['messages']) if m.get('answer_ref')))
+        evidence_response = h.get('/api/sessions/' + sid + '/replies/' + stored_reply['reply_id'] + '/evidence')
+        assert evidence_response.status_code == 200
+        evidence = evidence_response.get_json()
     root = cfg.sessions_resolved / sid
     saved = load_session(sid)
     msg = saved['messages'][-1]
@@ -1012,7 +1012,7 @@ def test_s3_html_literal_normal_agentloop(detached_engine, case, monkeypatch):
     state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
     receipt = next((z for z in state['tool_receipts'] if z['tool_name'] == tool))
     ends = [v for k, v in events if k == 'turn_end']
-    assert evidence['body']==answer['body'] and evidence['answer_id']==answer['answer_id']
+    assert evidence['body'] == answer['body'] and evidence['answer_id'] == answer['answer_id']
     assert 'D onerror=ops' in evidence['body']
     with (E / ('normal_' + case + '.html')).open('xb') as out:
         out.write(answer['body'].encode('utf-8'))
