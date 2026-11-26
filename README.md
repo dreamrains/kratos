@@ -1,5 +1,7 @@
 # 🌊 观澜
 
+> 2026-11-27范围更新：用户已确认代码阶段检查点4b17993e并授权合入外围删减文档。[删除设计](docs/superpowers/specs/2026-11-27-peripheral-feature-removal-design.md)维护批准范围；[唯一计划](docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md)原§7.2.11／16／17维护具体修改、测试迁移和状态。代码删除与测试整改尚未实施、未验，本轮仅文档；原需求／历史证据保留，退出不记通过。
+
 <img width="1920" height="819" alt="ig_01986cde80c65f24016a074f8746cc81918f9466a41ac8be4d" src="https://github.com/user-attachments/assets/ffb7b0ae-c74c-4ad3-ad6c-892f96f9ee62" />
 
 
@@ -174,3 +176,11 @@ MIT License
 欢迎提交 Issue、PR 或讨论新特性。
 
 如果你也对“从数据中观澜”这件事感兴趣，一起来吧。
+
+## 已批准范围调整
+
+知识系统、长期记忆残留、项目规则服务、会话检索、会话／单答文档导出以及右侧工作台和配套网页的已批准删除边界见[详细设计](docs/superpowers/specs/2026-11-27-peripheral-feature-removal-design.md)。网页主交互、会话历史与压缩、计算证据、正式答案、静态方法、图与数据导出继续保留。
+
+本次范围已获用户批准，并在4b17993e阶段性结束后合入唯一计划原§7.2.11／16／17；生产删除和测试迁移尚未实施、未验。本轮只更新文档，实施与验证安排见唯一计划§7。
+
+当前发布的代码仍是待验检查点，尚含退休功能；合入的实现任务见[唯一计划§7](docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。会话导出完整退出（不留Markdown／TXT替代）；CSV／Excel／JSON数据导出与图下载保留。
