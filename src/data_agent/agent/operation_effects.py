@@ -288,6 +288,9 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
     from data_agent.tools.registry import registry
     from data_agent.agent.execution_scope import dataset_arguments_for_tool
     from data_agent.agent.execution_authorization import permission_identity
+    frame=loop._active_request_frame
+    if frame is None:
+        raise ContractError('execution_dispatch_binding','实际派发缺少当前请求帧。')
     scope=loop.context.workspace_scope
     state=loop.context.analysis_state
     definition=registry.get(tool_name)
@@ -307,14 +310,8 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
     from data_agent.agent.operation_contracts import RECORD_OPERATIONS, BUSINESS_OPERATIONS
     capture_options = {'frame': loop._active_request_frame} if tool_name in {'load_data', 'reload_data'} else {}
     if capture_operation and tool_name in RECORD_OPERATIONS.keys() | BUSINESS_OPERATIONS:
-        from data_agent.agent.request_context import current_request_message
         from data_agent.agent.publication.contracts import digest
-        frame = loop._active_request_frame
-        if frame is not None:
-            original = {'request_id': frame.request_id, 'content': frame.source_span()['text']}
-        else:
-            from data_agent.session.history import load_canonical_history
-            original = current_request_message(loop.session_id, load_canonical_history(loop.session_id).messages)
+        original = {'request_id': frame.request_id, 'content': frame.source_span()['text']}
         capture_options['request_origin'] = {'source_message_ref': original['request_id'],
                                             'source_request_sha256': digest(original['content'])}
     if capture_operation and tool_name in _owner_data_agent_agent_operation_contracts.PROGRAM_OPERATIONS:

@@ -119,7 +119,9 @@ def _validate_point_method_members(claim):
 def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_revision,
            mode, requirements, claims, artifacts, data_identities,
            uses_result_context=False, confirmation_refs=(), effects=None, hypotheses=(), current_use_views=(),
-           current_use_requirements=None, hypothesis_execution_contexts=None):
+           current_use_requirements=None, hypothesis_execution_contexts=None, _method_members=None):
+    from .native import METHOD_FIELDS, method_members
+    method_cache = {} if _method_members is None else _method_members
     if effects is None:effects=[]
     contexts = {} if hypothesis_execution_contexts is None else hypothesis_execution_contexts
     if (not isinstance(contexts, dict) or len(contexts) > 128
@@ -491,11 +493,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             _validate_gap(req['gap'], '未知缺口状态。')
         if not req["withdrawn"] and not (req.get('request_root') or req.get("answer_constraint") or req.get('answer_style') or req["claim_ids"] or req["open_purposes"] or req["artifact_ids"] or req.get("effect_ids") or req["gap"]):
             raise ContractError("unbound_requirement", "需求必须有具体交付绑定或缺口。")
-    producer_methods={'transform_data':'transform_method','top_n':'ranking_method',
-        'segmentation_analysis':'segmentation_method','cohort_analysis':'cohort_method',
-        'analyze_time_series':'time_series_method','attribution_analysis':'attribution_method',
-        'funnel_analysis':'funnel_method','ab_test':'ab_method','forecast':'forecast_method','contribute_decomposition':'contribution_method',
-        'synthesize_time_series':'synthesis_method','curve_fitting':'curve_observation'}
+    producer_methods = METHOD_FIELDS
     proofs = {}
     for claim in claims:
         fields(claim, {"id","label","value","unit","scope","limitations","basis_refs"}, {"derivation","target"})
@@ -511,36 +509,11 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             if required and method_key not in target:raise ContractError(method_key,'原生产品缺少原生产者方法详情。')
             if method_key and method_key in target:
                 try:
-                    if tool=='transform_data':
-                        from data_agent.tools.data_transform import transform_method_items as method_items
-                        method=target[method_key]
-                        if not isinstance(method,dict) or method.get('operation')!=target['parameters'].get('operation'):
-                            raise ContractError(method_key,'变换方法与原实际操作不一致。')
-                        method_items(method,target['parameters']['name'])
-                    else:
-                        if tool=='top_n':
-                            from data_agent.tools.eda import top_n_method_items as method_items
-                        elif tool=='segmentation_analysis':
-                            from data_agent.tools.eda import segmentation_method_items as method_items
-                        elif tool=='cohort_analysis':
-                            from data_agent.tools.eda import cohort_method_items as method_items
-                        elif tool=='analyze_time_series':
-                            from data_agent.tools.eda import time_series_method_items as method_items
-                        elif tool=='attribution_analysis':
-                            from data_agent.tools.factor_analysis import attribution_method_items as method_items
-                        elif tool=='funnel_analysis':
-                            from data_agent.tools.eda import funnel_method_items as method_items
-                        elif tool=='ab_test':
-                            from data_agent.tools.statistics import ab_method_items as method_items
-                        elif tool=='forecast':
-                            from data_agent.tools.forecasting import forecast_method_items as method_items
-                        elif tool=='contribute_decomposition':
-                            from data_agent.tools.eda import contribution_method_items as method_items
-                        elif tool=='synthesize_time_series':
-                            from data_agent.tools.multifile import synthesis_method_items as method_items
-                        else:
-                            from data_agent.tools.curve_fitting import curve_method_items as method_items
-                        method_items(target[method_key])
+                    if tool=='transform_data' and (not isinstance(target[method_key],dict)
+                            or target[method_key].get('operation')!=target['parameters'].get('operation')):
+                        raise ContractError(method_key,'变换方法与原实际操作不一致。')
+                    method_members(tool,target[method_key],
+                        source=target['parameters']['name'] if tool=='transform_data' else None,members=method_cache)
                 except ContractError:raise
                 except (ValueError,TypeError,KeyError) as exc:
                     raise ContractError(method_key,'原方法配置或观察数量结构无效。') from exc
@@ -746,8 +719,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         if "details" in effect and not isinstance(effect["details"],dict):raise ContractError("effect_details","操作详情必须为对象。")
         if 'synthesis_method' in effect.get('details',{}):
             if effect['action']!='synthesize_time_series':raise ContractError('synthesis_method','多源方法不属于此操作。')
-            from data_agent.tools.multifile import synthesis_method_items
-            try:synthesis_method_items(effect['details']['synthesis_method'])
+            try:method_members('synthesize_time_series',effect['details']['synthesis_method'],members=method_cache)
             except ContractError:raise
             except (ValueError,TypeError,KeyError) as exc:
                 raise ContractError('synthesis_method','原多源方法结构无效。') from exc
@@ -759,8 +731,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             if (effect['action']!='transform_data' or not isinstance(method,dict)
                     or method.get('operation')!=effect['arguments'].get('operation')):
                 raise ContractError('transform_method','变换效果的方法不属于原操作。')
-            from data_agent.tools.data_transform import transform_method_items
-            try:transform_method_items(method,effect['arguments']['name'])
+            try:method_members('transform_data',method,source=effect['arguments']['name'],members=method_cache)
             except ContractError:raise
             except (ValueError,TypeError,KeyError) as exc:
                 raise ContractError('transform_method','原生变换效果配置结构无效。') from exc
@@ -878,6 +849,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     # deliberately has no public encoded-bytes constructor.
     snapshot = object.__new__(HostSnapshot)
     object.__setattr__(snapshot, '_encoded', encoded)
+    object.__setattr__(snapshot, '_method_members', method_cache)
     return snapshot
 
 
@@ -1100,6 +1072,8 @@ def snapshot_for_turn(loop, *, _save=True, with_baselines=False, offer_rewrites=
 def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=False,
                           offer_rewrites=False, verify_read_sources=(), previous_read=None,
                           rewrite_source=None, issued_receipts=None, issued_products=None, excluded_artifacts=(),metadata_selection=None):
+    _render_spans = {}
+    method_cache = {}
     from data_agent.agent.request_context import prior_request_context
     from data_agent.agent.request_requirements import load_confirmed_scope_requirements, request_business_owners, selected_business_owners
     from data_agent.agent.publication.source_scope import project_filter_claim_subject
@@ -1180,7 +1154,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                 if header and header[2]['answer_ref'] == ref and header[2]['reply_id'] == anchor['reply_id']:
                     exact_rewrite_origins.add(ref['answer_id'])
                     allowed_origins.add(ref['answer_id'])
-        visible = {row['ref'] for row in accepted_render_rows(original, {'claim'}, visible=True)}
+        visible = {row['ref'] for row in accepted_render_rows(original, {'claim'}, visible=True, spans=_render_spans)}
         claims = [c for c in original['source_snapshot']['claims']
                   if c['id'] in visible and c.get('target', {}).get('source_scope')]
         # A displayed fact can still fulfill a separately confirmed use of
@@ -1233,7 +1207,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     if issued_products is None:
         issued_products = product_owner.collect_products(state, loop.session_id, receipt_ids=relevant,
             hypothesis_refs=hypotheses, _with_rows=True,
-            previous_checks=previous_read.native_checks if previous_read else None,metadata_selection=metadata_selection)
+            previous_checks=previous_read.native_checks if previous_read else None,metadata_selection=metadata_selection,
+            method_members=method_cache)
     all_claims, all_artifacts, all_gaps, _, all_effects, collected_rows, native_checks = issued_products
     if excluded_artifacts:
         all_artifacts = [artifact for artifact in all_artifacts if artifact['id'] not in excluded_artifacts]
@@ -1557,7 +1532,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         data_identities=_product_identities(claims, artifacts, effects),
         uses_result_context=mode=="result_followup",confirmation_refs=confirmations,
         current_use_views=current_use_views, current_use_requirements=scoped.answer_requirements,
-        hypotheses=hypothesis_parts, hypothesis_execution_contexts=execution_contexts)
+        hypotheses=hypothesis_parts, hypothesis_execution_contexts=execution_contexts,_method_members=method_cache)
     receipt_ids = _snapshot_receipt_ids({'claims': claims, 'artifacts': artifacts, 'effects': effects})
     receipt_ids.update(g['receipt_id'] for g in gaps if g.get('receipt_id') in native_checks)
     receipt_digests = {r['id']: digest(encode(r)) for r in state.tool_receipts if r.get('id') in receipt_ids}
@@ -1567,7 +1542,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     from .facts import execution_parameter_texts, deferred_report_titles
     from .presentation_scope import product_detail_paths, quantity_reference_ids
     execution_texts = execution_parameter_texts(loop.context, snapshot.as_dict())
-    detail_paths = product_detail_paths(output_scope, claims, effects)
+    detail_paths = product_detail_paths(output_scope, claims, effects,method_members=snapshot._method_members)
     quantity_refs = quantity_reference_ids(output_scope, claims, rows)
     for ref,paths in inherited_detail_paths.items():
         if ref in detail_paths:

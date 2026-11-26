@@ -223,7 +223,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
                            for row in source_catalog.values() if row['kind']=='execution_text')
     for slot, aid in context['answer_slots'].items():
         original = accepted_answers.read_answer(loop.session_id, registered[aid])
-        material, catalog = build_view(original, 'turn')
+        material, catalog = build_view(original, 'turn',method_members=snapshot._method_members)
         source_products.update((row['kind'],row['ref']) for row in material['products'])
         supplied = [index for index, message in enumerate(provider_messages)
                     if message.get('role') == 'assistant' and message.get('content') == material['body']]
@@ -265,7 +265,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         if row['kind'] not in {'quantity','coordinate','window_record'} or key in qualified_quantities}
     positions = presentation_slots(host, context['product_slots'], identity=snapshot.digest,
         product_detail_paths=read.product_detail_paths,
-        include_execution_data=False,
+        include_execution_data=False,method_members=snapshot._method_members,
         reference_members=[{key:deepcopy(row[key]) for key in ('kind','claim_id','path')}
             for row in reference_catalog.values() if row['kind'] in {'quantity','coordinate'}])
     context['presentation_slots']=[row for row in positions if not row.get('readonly')]
@@ -636,6 +636,7 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
 def _independent_reviewed_text(answer, current, owners, rule_context, *, state, execution_texts=(), current_disclosure=None,
                                quantity_refs=None, product_detail_paths=None):
     """Keep exact reviewed spans whose full original support remains available."""
+    _render_spans = {}
     if answer.get('review_context', {}).get('rule_context', {}) != rule_context:
         return []
     if answer.get('review_context', {}).get('current_disclosure') != current_disclosure:
@@ -646,14 +647,16 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
     unchanged = {r['id'] for r in old['requirements'] if r['id'] in projected and all(
         r.get(key) == projected[r['id']].get(key) for key in required)}
     lost_owners = {}
-    for product in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True):
+    for product in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True, spans=_render_spans):
         still_owned = owners.get((product['kind'],product['ref']), ())
         lost = set(product['requirement_ids']) - set(still_owned)
         unchanged.difference_update(lost)
         lost_owners.setdefault(product['ref'], set()).update(lost)
     evidence = {row['id'] for key in ('claims','artifacts','effects') for row in current.get(key, ())}
     retained = []
-    for part in accepted_render_rows(answer, {'text', 'hypothesis'}, visible=True):
+    context_traces=None
+    verified_contexts=set()
+    for part in accepted_render_rows(answer, {'text', 'hypothesis'}, visible=True, spans=_render_spans):
         if part.get('semantic_reviewed') is not True:
             continue
         requirements = set(part['requirement_ids'])
@@ -686,14 +689,18 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
             try:
                 validate_host_bindings({'claims':current['claims'], 'requirements':current['requirements'],
                     'rule_context':rule_context, 'execution_texts':execution_texts, '_quantity_refs':quantity_refs},
-                    dict(part,text=rendered_text(answer,part)))
+                    dict(part,text=rendered_text(answer,part, spans=_render_spans)))
             except ContractError:
                 continue
         from .answer_source import method_context_members
         contexts=[]
-        for context in accepted_render_rows(answer,{'limitation'},visible=True):
+        if context_traces is None:
+            context_traces=tuple(accepted_render_rows(answer,{'limitation'},visible=True,spans=_render_spans))
+        for context in context_traces:
             if not context.get('scope_bindings') or not any(row['part_id']==part['part_id'] for row in context['scope_bindings']):continue
-            method_context_members(answer,context)  # Verify every original binding before selecting this retained part.
+            if id(context) not in verified_contexts:
+                method_context_members(answer,context,spans=_render_spans)
+                verified_contexts.add(id(context))
             bindings=[row for row in context['scope_bindings'] if row['part_id']==part['part_id']]
             members=[{key:row[key] for key in ('kind','claim_id','path')} for row in bindings]
             claims_in_context=list(dict.fromkeys(row['claim_id'] for row in bindings))
@@ -701,30 +708,31 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
                 ref=context.get('ref') if context.get('ref') in claims_in_context else claims_in_context[0])
             if product_detail_paths is not None and any(path not in product_detail_paths.get(member['claim_id'],())
                     for member in members for path in context.get('product_detail_paths',())):continue
-            decisions=[deepcopy(trace) for trace in accepted_render_rows(answer,{'constraint'})
+            decisions=[deepcopy(trace) for trace in accepted_render_rows(answer,{'constraint'}, spans=_render_spans)
                 if trace.get('purpose')=='product_presentation'
                 and trace.get('presentation_position',{}).get('owner',{}).get('ref') in context['scope_claims']
                 and any(row['part_id']==context['part_id'] for row in trace.get('owner_ranges',()))]
-            contexts.append(dict(deepcopy(context),text=rendered_text(answer,context),_presentation_traces=decisions))
-        retained.append(dict(deepcopy(part),text=rendered_text(answer,part),method_contexts=contexts))
+            contexts.append(dict(deepcopy(context),text=rendered_text(answer,context, spans=_render_spans),_presentation_traces=decisions))
+        retained.append(dict(deepcopy(part),text=rendered_text(answer,part, spans=_render_spans),method_contexts=contexts))
     return retained
 
 
 def _retained_product_presentations(answer,snapshot,owners,current_disclosure,detail_paths,*,rule_context):
     """Reuse accepted presentations only at the same original product and scope."""
+    _render_spans = {}
     if answer.get('review_context',{}).get('rule_context',{})!=rule_context:return []
     if answer.get('review_context',{}).get('current_disclosure')!=current_disclosure:return []
     from .renderer import presentation_slots
     host=snapshot.as_dict()
     positions=presentation_slots(host,{str(i):{'kind':kind,'ref':ref} for i,(kind,ref) in enumerate(owners)},
-        identity=snapshot.digest,product_detail_paths=detail_paths)
+        identity=snapshot.digest,product_detail_paths=detail_paths,method_members=snapshot._method_members)
     current={encode(row['source_binding']):row for row in positions if row.get('readonly')}
     retained=[]
     old_artifacts={row['id']:row for row in answer['source_snapshot']['artifacts']}
     visible_owners={}
-    for row in accepted_render_rows(answer,{'artifact'},visible=True):
+    for row in accepted_render_rows(answer,{'artifact'},visible=True, spans=_render_spans):
         visible_owners.setdefault(row['ref'],set()).update(row['requirement_ids'])
-    votes={row['part_id']:row for row in accepted_render_rows(answer,{'constraint'})
+    votes={row['part_id']:row for row in accepted_render_rows(answer,{'constraint'}, spans=_render_spans)
         if row.get('purpose')=='chart_presentation' and row.get('semantic_reviewed') is True}
     for artifact in host['artifacts']:
         ref=artifact['id']
@@ -735,7 +743,7 @@ def _retained_product_presentations(answer,snapshot,owners,current_disclosure,de
                 and visible_owners.get(ref)==owned):
             retained.append({'purpose':'chart_presentation','artifact':deepcopy(artifact),
                 'requirement_ids':sorted(owned)})
-    for trace in accepted_render_rows(answer,{'constraint'}):
+    for trace in accepted_render_rows(answer,{'constraint'}, spans=_render_spans):
         position=trace.get('presentation_position',{})
         if (not trace.get('semantic_reviewed') or not position.get('readonly')
                 or position.get('role')!='execution_data'):continue
@@ -746,10 +754,10 @@ def _retained_product_presentations(answer,snapshot,owners,current_disclosure,de
         # An accepted vote without its actual original owner span is no public
         # delivery and cannot seed a failed-commit recovery.
         ranges=trace.get('owner_ranges',())
-        if not any(rendered_text(answer,part) is not None
+        if not any(rendered_text(answer,part, spans=_render_spans) is not None
                 and position['path'] in part.get('product_detail_paths',())
                 and any(all(part.get(key)==span.get(key) for key in ('part_id','start','end')) for span in ranges)
-                for part in accepted_render_rows(answer,{position['owner']['kind']},visible=True)
+                for part in accepted_render_rows(answer,{position['owner']['kind']},visible=True, spans=_render_spans)
                 if part.get('ref')==position['owner']['ref']):continue
         retained.append(dict(deepcopy(row),text=text))
     return retained
@@ -757,13 +765,14 @@ def _retained_product_presentations(answer,snapshot,owners,current_disclosure,de
 
 def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_from=None, require_product=False):
     """Retain a prepared composition or previously admitted independent products."""
+    _render_spans = {}
     from data_agent.agent.publication.deliveries import formal_product_owners
 
     read = loop._publication_runtime
     owners = prepared.product_owners if prepared else read.default_owners
     if retain_from is not None:
         accepted = {}
-        for trace in accepted_render_rows(retain_from, {'claim', 'artifact', 'effect'}, visible=True):
+        for trace in accepted_render_rows(retain_from, {'claim', 'artifact', 'effect'}, visible=True, spans=_render_spans):
             accepted.setdefault((trace['kind'], trace['ref']), set()).update(trace['requirement_ids'])
         owners = formal_product_owners(read.admissions, retained=accepted)
     draft = PreparedDraft(encode(document), snapshot.digest, snapshot=snapshot,
@@ -780,7 +789,7 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
     if (retain_from and retain_from.get('review_context',{}).get('rule_context',{})==rule_context
             and retain_from.get('review_context',{}).get('current_disclosure')==read.review_context.get('current_disclosure')):
         retained_titles=[{'binding':deepcopy(part['report_title_binding']),'context_sha256':part['report_context_sha256']}
-            for part in accepted_render_rows(retain_from,{'constraint'})
+            for part in accepted_render_rows(retain_from,{'constraint'}, spans=_render_spans)
             if part.get('purpose')=='report_title' and part.get('semantic_reviewed')
             and part.get('report_title_binding') in [row['binding'] for row in read.review_context.get('deferred_report_titles',[])]
             and part.get('report_context_sha256')
@@ -815,9 +824,10 @@ def _published_product_refs(answer):
 
 def _published_quantities(answer):
     """Actual retained operands count as members, without selecting parents."""
+    _render_spans = {}
     from .answer_references import quantity_members
     return {(row['claim_id'],row['kind'],encode(row['path']))
-        for trace in accepted_render_rows(answer,{'text'},visible=True)
+        for trace in accepted_render_rows(answer,{'text'},visible=True, spans=_render_spans)
         for row in quantity_members(trace.get('host_bindings',()))}
 
 
@@ -938,6 +948,7 @@ def _commit(loop,assistant_msg,final_text):
 
 def export_report_deliveries(loop, _require_permission=_require_execution_permission):
     """Approved post-commit operation: preserve the sole AcceptedAnswer bytes."""
+    _render_spans = {}
     from data_agent.tools.report import export_assistant_reply,export_session_history,_conversation_outputs
     from data_agent.agent.operation_contracts import operation_spec
     from data_agent.agent.operation_effects import resolve_operation_effect
@@ -1019,7 +1030,7 @@ def export_report_deliveries(loop, _require_permission=_require_execution_permis
             title=next((row['binding'] for row in deferred_report_titles(loop.context,req['id']) if row['binding']['receipt_id']==accepted['id']),None)
             if title is None or not any(part.get('purpose')=='report_title' and part.get('semantic_reviewed')
                     and part.get('report_title_binding')==title and part.get('proposed_text')==args['title']
-                    for part in accepted_render_rows(answer,{'constraint'})):
+                    for part in accepted_render_rows(answer,{'constraint'}, spans=_render_spans)):
                 raise ContractError('report_title_unassessed','原报告标题未获本次正式接受。')
             _require_permission(loop, "export_conversation", args)
             if turn_state is not None:

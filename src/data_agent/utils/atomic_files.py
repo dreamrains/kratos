@@ -67,7 +67,17 @@ def write_text_atomic(destination: Path, content: str) -> None:
     temporary = destination.with_name(".atomic-" + uuid.uuid4().hex[:16] + ".tmp")
     try:
         temporary.write_bytes(raw)
-        replace_file(temporary, destination)
+        try:
+            replace_file(temporary, destination)
+        except BaseException:
+            # A writer can fail after the rename. Recognize only these exact
+            # candidate bytes; a different successor still belongs to its owner.
+            if tracked is not None:
+                try:
+                    if destination.read_bytes()==raw:tracked[1]=raw
+                except OSError:
+                    pass
+            raise
         if tracked is not None:tracked[1]=raw
     finally:
         temporary.unlink(missing_ok=True)
@@ -79,7 +89,15 @@ def write_bytes_atomic(destination: Path, content: bytes) -> None:
     temporary = destination.with_name(".atomic-" + uuid.uuid4().hex[:16] + ".tmp")
     try:
         temporary.write_bytes(content)
-        replace_file(temporary,destination)
+        try:
+            replace_file(temporary,destination)
+        except BaseException:
+            if tracked is not None:
+                try:
+                    if destination.read_bytes()==content:tracked[1]=content
+                except OSError:
+                    pass
+            raise
         if tracked is not None:tracked[1]=content
     finally:
         temporary.unlink(missing_ok=True)

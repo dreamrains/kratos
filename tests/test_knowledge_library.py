@@ -69,8 +69,8 @@ def test_knowledge_storage_missing_source_is_not_fabricated_as_empty(engine,monk
     if route=="library":
         with pytest.raises(FileNotFoundError): library.get(item.id)
     elif route=="registry":
-        from data_agent.tools.registry import registry
-        assert "error" in json.loads(registry.execute("search_knowledge",{"query":"Original"}).summary)
+        from tests.support.publication_runtime import native_method_result
+        assert "error" in json.loads(native_method_result(engine[0],"search_knowledge",{"query":"Original"}).summary)
     else:
         assert http.get("/api/management/knowledge/search?q=Original").status_code == 500
 

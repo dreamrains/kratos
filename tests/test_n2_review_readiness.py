@@ -37,7 +37,8 @@ def test_pure_json_chart_is_offered_without_reopening_raw_sources(engine,monkeyp
     def no_png(*args,**kwargs):raise OSError('Optional PNG unavailable in local branch witness.')
     monkeypatch.setattr(go.Figure,'to_image',no_png)
     # Actual registered producer on these inputs, not a fabricated chart.
-    produced=registry.execute('create_chart',args)
+    from tests.support.publication_runtime import native_method_result
+    produced=native_method_result(loop,'create_chart',args)
     result=produced.data or json.loads(produced.summary)
     assert result.get('artifact_path','').endswith('.html'),result
     metadata=[json.loads(f.read_text('utf-8')) for f in (cfg.sessions_resolved/loop.session_id/'charts').glob('*.json')]

@@ -248,6 +248,7 @@ class HostSnapshot:
             raise ContractError('invalid_revision', '宿主 revision 必须为非负整数。')
         updated = object.__new__(HostSnapshot)
         object.__setattr__(updated, '_encoded', encode(dict(self.as_dict(), history_revision=revision)))
+        object.__setattr__(updated, '_method_members', self._method_members)
         return updated
 
 

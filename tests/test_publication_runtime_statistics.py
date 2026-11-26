@@ -770,7 +770,8 @@ def test_data_export_failure_cannot_grant_current_delivery(engine,fault):
     if fault in {'other_session','traversal','missing_dataset'}:
         args={'name':'missing' if fault=='missing_dataset' else 'orders',
             'path':'sessions/other/output/data.csv' if fault=='other_session' else '../escape.csv' if fault=='traversal' else 'output/current.csv'}
-        result=registry.execute('export_data',args)
+        from tests.support.publication_runtime import native_method_result
+        result=native_method_result(loop,'export_data',args)
         structured=result.data or json.loads(result.summary)
         assert 'error' in structured
         before=list(loop.context.analysis_state.tool_receipts)

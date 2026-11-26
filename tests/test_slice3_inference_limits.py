@@ -407,7 +407,8 @@ def test_original_c01_c03_exact_small_single_source_does_not_become_inference(en
 def test_original_c04_large_row_count_does_not_override_actual_analysis_unit(engine,tmp_path,route,method):
     loop,_=engine;persist_original_data(loop,'unit_repeated',pd.DataFrame({'group':['A']*300+['B']*300,'amount':[10.]*300+[11.]*300,'unit':['one_person']*600}))
     args=dict(name='unit_repeated',group_col='group',metric_col='amount',unit_col='unit',unit_aggregation='mean',method=method)
-    call=registry.get('ab_test').func(**args) if route=='direct' else registry.execute('ab_test',args).summary;result=json.loads(call)
+    from tests.support.publication_runtime import native_method_result
+    call=native_method_result(loop,'ab_test',args,route=route).summary;result=json.loads(call)
     (tmp_path/'c-large-unit.json').write_text(json.dumps(dict(route=route,result=result,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     if method=='ttest':
         assert result['source_rows']==600 and result['paired_sample_size']==1 and result['design']=='paired'

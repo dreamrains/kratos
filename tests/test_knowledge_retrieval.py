@@ -161,8 +161,9 @@ def _retrieval_scope_capture(name,value,cfg):
 @pytest.mark.parametrize('route',['store','registry'])
 def test_search_nonpositive_limit_cannot_select_records(engine,monkeypatch,route):
  from data_agent.tools.registry import registry
- _,cfg=engine;library,*_=_retrieval_scope_setup(cfg,monkeypatch);before=_retrieval_scope_raw(library.root)
- result=library.search('SCOPEKEY',limit=-1) if route=='store' else ast.literal_eval(registry.execute('search_knowledge',{'query':'SCOPEKEY','limit':-1}).summary)
+ loop,cfg=engine;library,*_=_retrieval_scope_setup(cfg,monkeypatch);before=_retrieval_scope_raw(library.root)
+ from tests.support.publication_runtime import native_method_result
+ result=library.search('SCOPEKEY',limit=-1) if route=='store' else ast.literal_eval(native_method_result(loop,'search_knowledge',{'query':'SCOPEKEY','limit':-1}).summary)
  _retrieval_scope_capture('negative_'+route+'.json',{'returned_ids':[r.id if route=='store' else r['id'] for r in result],'before':before,'after':_retrieval_scope_raw(library.root)},cfg)
  assert result==[]
 @pytest.mark.parametrize('field',['knowledge_limit','evidence_limit'])

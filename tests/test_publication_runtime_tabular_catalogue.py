@@ -75,7 +75,8 @@ def test_list_data_keeps_existing_visibility_and_never_leaks_hidden_parent(engin
     with loop.context.bind_workspace_scope(scope):
         # Component projection of the explicit host scope. The normal app
         # witness below separately exercises C14 and registered dispatch.
-        result = json.loads(registry.get('list_data').func())
+        from data_agent.session.workspace import _catalog_result
+        result = _catalog_result(loop.context.workspace.list_datasets(),loop.context.workspace.get_transform_log())
     assert isinstance(result, dict), result
     expected = {"derived_11"} if phase == "execution" else set()
     assert set(result["datasets"]) == expected
@@ -195,7 +196,8 @@ def test_list_data_empty_visible_scope_does_not_assert_empty_session(engine):
     loop, _ = engine
     assert loop.context.workspace.exists("orders")
     with loop.context.bind_workspace_scope(WorkspaceScopeSnapshot(phase="execution", session_id=loop.session_id)):
-        result = json.loads(registry.get('list_data').func())
+        from data_agent.session.workspace import _catalog_result
+        result = _catalog_result(loop.context.workspace.list_datasets(),loop.context.workspace.get_transform_log())
     assert result == {"scope": "current_visible_datasets", "datasets": {}, "transform_history": []}
 
 

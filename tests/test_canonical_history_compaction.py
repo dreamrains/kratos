@@ -22,7 +22,7 @@ from data_agent.web.blueprints.sessions import sessions_bp
 def _use_session_root(monkeypatch, tmp_path):
     sessions = tmp_path / "sessions"
     sessions.mkdir()
-    monkeypatch.setattr(history, "_sessions_dir", lambda: sessions)
+    monkeypatch.setattr(history.get_config(), "sessions_dir", sessions)
     def scoped_dir(session_id: str, child: str):
         path = sessions / session_id / child
         path.mkdir(parents=True, exist_ok=True)
@@ -283,7 +283,9 @@ def test_cold_web_compact_restores_saved_session_and_preserves_sources(tmp_path,
     source_bytes = {p.relative_to(directory): p.read_bytes() for p in (directory / 'data').rglob('*') if p.is_file()}
     metadata = json.loads((directory / 'meta.json').read_bytes())
     workspace_meta = (directory / 'workspace_meta.json').read_bytes()
-    identity = original.context.workspace.get_data_identity('orders')
+    with use_agent_context(original.context):
+        identity = original.context.workspace._publication_data_identity('orders')
+    assert identity
 
     manager = AgentManager(client_factory=lambda **_: client)
     app = create_app()
@@ -311,7 +313,9 @@ def test_cold_web_compact_restores_saved_session_and_preserves_sources(tmp_path,
     assert saved_meta['data_file'] == metadata['data_file']
     assert saved_meta['datasets'] == metadata['datasets']
     assert (directory / 'workspace_meta.json').read_bytes() == workspace_meta
-    assert restored.context.workspace.get_data_identity('orders') == identity
+    with use_agent_context(restored.context):
+        assert restored.context.workspace._publication_data_identity('orders') == identity
+        assert not restored.context.workspace.get_data_identity('orders')
     assert {p: (directory / p).read_bytes() for p in source_bytes} == source_bytes
 
 
@@ -427,7 +431,7 @@ def test_rewind_uses_canonical_snapshot_and_advances_identity(tmp_path, monkeypa
     own = history._session_dir('rewind')
     raw_originals = {name:(own/name).read_bytes() for name in
                      ('conversation.json','conversation.jsonl','meta.json') if (own/name).exists()}
-    loop = _loop([{"role": "user", "content": "stale cache"}], MagicMock())
+    loop = _loop([{"role": "user", "content": "stale cache"}], MagicMock(), session_id='rewind')
 
     response = _sessions_app(loop).test_client().post(
         "/api/sessions/rewind/rewind",
@@ -696,7 +700,7 @@ def test_rewind_undo_refuses_changed_or_incomplete_boundary_without_touching_ori
         snapshot=json.loads(next(p for p in (own/'rewind_snapshots').glob('rewind_*.json') if '-conversation.' not in p.name and '-meta.' not in p.name).read_bytes())
         (own/snapshot['history_originals']['conversation.json']['path']).write_bytes(b'corrupted archive')
     original={p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}
-    with pytest.raises((ValueError,OSError)):
+    with pytest.raises(ValueError if change=='archive' else history.CanonicalHistoryConflict):
         history.rewind_session(sid,undo=True)
     assert {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}==original
 

@@ -151,6 +151,7 @@ def accepted_reply_evidence(messages: list[dict], session_id: str, reply_id: str
 
 def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[dict]:
     """Read the accepted reply's exact selected artifact bytes and identities."""
+    _render_spans = {}
     from data_agent.agent.publication.facts import artifact_identity_matches,registered_artifact_description
     from data_agent.session.artifact_paths import resolve_reference
     from data_agent.session.history import list_artifacts
@@ -164,7 +165,7 @@ def accepted_artifacts(message: dict, session_id: str, *, answer=None) -> list[d
             return []
         accepted = read_accepted_reply(message, session_id) if answer is None else answer
         from data_agent.agent.publication.renderer import accepted_render_rows
-        visible={row['ref'] for row in accepted_render_rows(accepted,{'artifact'},visible=True)}
+        visible={row['ref'] for row in accepted_render_rows(accepted,{'artifact'},visible=True, spans=_render_spans)}
         # Old originals can retain rejected selections. Their bytes remain
         # history; only actual accepted members authorize a public download.
         selected = [row for row in accepted["artifact_refs"] if row.get('id') in visible]

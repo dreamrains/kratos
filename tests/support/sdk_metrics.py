@@ -108,6 +108,21 @@ def measured_native_calls(label):
         'metadata.contribution':eda._contribution_method,
         'metadata.funnel':eda._funnel_method,
         'metadata.transform':data_transform._transform_method,
+        'method.members':native.method_members,
+        'method.forecast_items':forecasting.forecast_method_items,
+        'method.curve_items':curve_fitting.curve_method_items,
+        'method.curve_point_items':curve_fitting.curve_point_method_items,
+        'method.synthesis_items':multifile.synthesis_method_items,
+        'method.synthesis_contribution_items':multifile.synthesis_contribution_items,
+        'method.time_series_items':eda.time_series_method_items,
+        'method.attribution_items':factor_analysis.attribution_method_items,
+        'method.ranking_items':eda.top_n_method_items,
+        'method.segmentation_items':eda.segmentation_method_items,
+        'method.cohort_items':eda.cohort_method_items,
+        'method.funnel_items':eda.funnel_method_items,
+        'method.contribution_items':eda.contribution_method_items,
+        'method.ab_items':statistics.ab_method_items,
+        'method.transform_items':data_transform.transform_method_items,
         'input.commit':Workspace.commit_ingestion,
         'input.namespace_beforeimage':Workspace._namespace_transaction.__wrapped__,
         'terminal.beforeimage':turns.terminal_state_transaction.__wrapped__,
@@ -120,10 +135,13 @@ def measured_native_calls(label):
         'dispatch.seal':seal_execution_binding,
         'products.implementation_hash':products._implementation,
         'products.collect':products.collect_products,
+        'products.read':products.read_products,
         'products.adapt_native':native._native_products,
         'result.digest':result_reference.structured_result_digest,
         'result.verify_identity':result_reference.verify_result_identity,
         'presentation.collect':renderer.presentation_slots,
+        'answer.render_span':renderer.rendered_text,
+        'hash.digest':renderer.digest,
         'presentation.escape':renderer.escape,
         'references.catalog':answer_references.build_reference_catalog,
         'references.compile':answer_references.compile_runs,
@@ -134,6 +152,7 @@ def measured_native_calls(label):
     }
     codes={function.__code__:name for name,function in functions.items()}
     counts={name:{} for name in functions}
+    counts['answer.span_digests']={}
     counts['deepcopy.owner_entries']={}
     prior_main,prior_threads=sys.getprofile(),threading.getprofile()
     assert prior_main is None and prior_threads is None,'Cost observation requires an unprofiled process.'
@@ -141,6 +160,9 @@ def measured_native_calls(label):
         if event=='call' and (name:=codes.get(frame.f_code)) is not None:
             thread=threading.current_thread().name
             with _lock:counts[name][thread]=counts[name].get(thread,0)+1
+            if name=='hash.digest' and frame.f_back is not None and frame.f_back.f_code is renderer.rendered_text.__code__:
+                with _lock:
+                    entries=counts['answer.span_digests'];entries[thread]=entries.get(thread,0)+1
             if name=='deepcopy.all_entries' and frame.f_back is not None and frame.f_back.f_globals.get('__name__')!='copy':
                 with _lock:
                     entries=counts['deepcopy.owner_entries'];entries[thread]=entries.get(thread,0)+1

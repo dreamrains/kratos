@@ -101,9 +101,10 @@ def selected_rewrite_is_current(loop, record, selected):
 
 
 
-def _required_method_paths(product, kind, members):
+def _required_method_paths(product, kind, members, *, method_members):
     """Finite producer method members for this published value, not its proof."""
     from .presentation_scope import product_detail_paths
+    from .native import method_members as producer_members
     target=product.get('target',{})
     tool=target.get('tool',product.get('action'))
     effect=kind=='effect'
@@ -113,15 +114,13 @@ def _required_method_paths(product, kind, members):
     if effect and tool in {'start_analysis','continue_analysis','record_analysis_spec',
             'record_data_requirement','record_evidence_record','withdraw_current_analysis',
             'replace_current_analysis_source','export_conversation','export_data'}:return []
-    paths=product_detail_paths(None,[] if effect else [product],[product] if effect else []).get(product['id'])
-    if paths is None:return None  # legacy/unsupported method evidence is unknown
-    paths=[path for path in paths if path!=['label'] and path[1:2]!=['input_views']]
+    paths=None
     methods=product.get('details',{}) if effect else target
     if tool=='curve_fitting' and methods.get('curve_observation'):
-        from data_agent.tools.curve_fitting import curve_method_items,curve_point_method_items
+        from data_agent.tools.curve_fitting import curve_point_method_items
         method=methods['curve_observation'];point=target.get('curve_point')
         if point is not None or members:
-            paths=[['target','curve_observation',*row[0]] for row in curve_method_items(method) if row[6]]
+            paths=[['target','curve_observation',*row[0]] for row in producer_members(tool,method,members=method_members) if row[6]]
             selected=members or [{'kind':'quantity','path':[]}]
             for member in selected:
                 path=member['path'];actual=point
@@ -129,61 +128,66 @@ def _required_method_paths(product, kind, members):
                     if len(path)!=2 or type(path[0]) is not int:return None
                     actual=product['value'][path[0]]
                 base=['target','curve_point'] if point is not None else ['value',path[0]]
-                paths.extend([*base,*row[0]] for row in curve_point_method_items(actual,target['parameters'],member['kind']))
+                paths.extend([*base,*row[0]] for row in curve_point_method_items(actual,target['parameters'],member['kind'],members=method_members))
     elif tool=='synthesize_time_series' and methods.get('synthesis_method'):
-        from data_agent.tools.multifile import synthesis_method_items,synthesis_contribution_items
-        base=[*prefix,'synthesis_method'];items=synthesis_method_items(methods['synthesis_method'])
+        from data_agent.tools.multifile import synthesis_contribution_items
+        base=[*prefix,'synthesis_method'];items=producer_members(tool,methods['synthesis_method'],members=method_members)
         if members:
             paths=[[*base,*row[0]] for row in items if row[5] is None]
             for member in members:
                 path=member['path']
                 if len(path)!=2 or member['kind']!='quantity':return None
                 detail=target.get('synthesis_contributions',())[path[0]][path[1]]
-                paths.extend(['target','synthesis_contributions',*path,*row[0]] for row in synthesis_contribution_items(detail))
+                paths.extend(['target','synthesis_contributions',*path,*row[0]] for row in synthesis_contribution_items(detail,members=method_members))
         else:paths=[[*base,*row[0]] for row in items if row[6]]
     elif tool in {'forecast','contribute_decomposition'}:
         if tool=='forecast':
-            from data_agent.tools.forecasting import forecast_method_items as items
             key='forecast_method'
         else:
-            from data_agent.tools.eda import contribution_method_items as items
             key='contribution_method'
         if key not in methods:return None
-        paths=[[*prefix,key,*row[0]] for row in items(methods[key]) if row[6]]
+        paths=[[*prefix,key,*row[0]] for row in producer_members(tool,methods[key],members=method_members) if row[6]]
         if tool=='forecast':
             indices=sorted({row['path'][0] for row in members if len(row['path'])==2}) if members else range(len(product['value'])) if product['basis_refs'][0]['result_path']==['forecast'] else ()
             paths.extend(['value',index,'date'] for index in indices)
-    return paths
+    if paths is None:
+        paths=product_detail_paths(None,[] if effect else [product],[product] if effect else [],
+            method_members=method_members).get(product['id'])
+    return None if paths is None else [path for path in paths if path!=['label'] and path[1:2]!=['input_views']]
 
 
-def _method_detail_status(answer, products, rendered, quantities, parts, traces, context_members):
+def _method_detail_status(answer, products, rendered, quantities, parts, product_traces, context_members, *, spans=None, method_members=None):
+    _render_spans = {} if spans is None else spans
+    method_cache = {} if method_members is None else method_members
     statuses=[]
     selected={(row['kind'],row['ref']) for row in parts if row['kind'] in products}
     selected.update(('claim',cid) for cid,_,_ in quantities)
+    quantity_by_claim={}
+    for cid,path,role in sorted(quantities):
+        quantity_by_claim.setdefault(cid,[]).append({'kind':role,'claim_id':cid,'path':strict_loads(path)})
     for kind,ref in sorted(selected):
         product=products[kind][ref]
-        members=[{'kind':role,'claim_id':cid,'path':strict_loads(path)}
-                 for cid,path,role in sorted(quantities) if cid==ref] if kind=='claim' and ref not in rendered else []
+        members=quantity_by_claim.get(ref,[]) if kind=='claim' and ref not in rendered else []
         try:
-            expected=_required_method_paths(product,kind,members)
+            expected=_required_method_paths(product,kind,members,method_members=method_cache)
         except (KeyError,IndexError,TypeError,ValueError,AssertionError):
             expected=None  # old producer metadata cannot certify new coverage
         if expected is None:
             statuses.append('unknown');continue
         if not expected:
             statuses.append('not_applicable' if kind=='effect' else 'complete');continue
+        traces=product_traces.get((kind,ref),())
         actual=accepted_product_detail_paths(answer,kind,ref,members=members or None,
-            traces=traces,context_members=context_members)
-        recorded=any('product_detail_paths' in row and (row.get('ref')==ref
-            or kind=='claim' and any(member['claim_id']==ref for member in context_members[id(row)]))
-            for row in traces if row['kind'] in {kind,'limitation'} and (row.get('ref')==ref or row.get('scope_bindings')))
+            traces=traces,context_members=context_members, spans=_render_spans)
+        recorded=any('product_detail_paths' in row for row in traces)
         statuses.append('complete' if all(path in actual for path in expected) else 'partial' if recorded else 'unknown')
     if any(row['kind']=='hypothesis' for row in parts):statuses.append('unknown')
     return next((status for status in ('partial','unknown','complete') if status in statuses),'not_applicable')
 
 
-def build_view(answer, scope):
+def build_view(answer, scope, *, spans=None, method_members=None):
     """Project saved render identities, never match prose to equal numbers."""
+    _render_spans = {} if spans is None else spans
     from data_agent.agent.publication.answer_references import build_reference_catalog, terminal_reference_catalog, reference_slots, execution_text_catalog
     if scope not in {'turn', 'session'}:
         raise ContractError('answer_source_scope', '原答读取范围须为turn或session。')
@@ -193,9 +197,10 @@ def build_view(answer, scope):
     quantities = set()
     parts = []
     execution_catalog = {}
+    product_digests = {}
     products = {kind:{row['id']:row for row in answer['source_snapshot'].get(key, ())}
                 for kind,key in (('claim','claims'),('artifact','artifacts'),('effect','effects'))}
-    traces=tuple(accepted_render_rows(answer,visible=True))
+    traces=tuple(accepted_render_rows(answer,visible=True, spans=_render_spans))
     text_parts={}
     for trace in traces:
         if trace['kind']=='text':text_parts.setdefault(trace['part_id'],[]).append(trace)
@@ -203,8 +208,16 @@ def build_view(answer, scope):
     context_parts=set()
     for trace in traces:
         if 'scope_bindings' in trace:
-            context_members[id(trace)]=method_context_members(answer,trace,text_parts=text_parts)
+            context_members[id(trace)]=method_context_members(answer,trace,text_parts=text_parts, spans=_render_spans)
             context_parts.update(binding['part_id'] for binding in trace['scope_bindings'])
+    product_traces={}
+    for trace in traces:
+        owners=([(trace['kind'],trace['ref'])] if trace['kind'] in products else [])
+        if trace['kind']=='limitation':
+            owners.extend((kind,trace['ref']) for kind,table in products.items() if trace.get('ref') in table)
+        owners.extend(('claim',cid) for cid in dict.fromkeys(
+            row['claim_id'] for row in context_members.get(id(trace),())))
+        for owner in dict.fromkeys(owners):product_traces.setdefault(owner,[]).append(trace)
     for trace in traces:
         if trace['kind'] == 'claim':
             rendered.add(trace['ref'])
@@ -214,12 +227,15 @@ def build_view(answer, scope):
             if binding.get('kind') == 'execution_text':
                 origin = proof.get('origin', {})
                 product = products.get(origin.get('product_kind'), {}).get(origin.get('product_ref'))
-                if product is None or origin.get('product_sha256') != digest(encode(product)):
+                if product is not None:
+                    key=(origin['product_kind'],origin['product_ref'])
+                    if key not in product_digests:product_digests[key]=digest(encode(product))
+                if product is None or origin.get('product_sha256') != product_digests[key]:
                     raise ContractError('answer_source_execution_text', '已发表执行文本的准确产品原件不一致。')
                 exact = execution_text_catalog([{key:deepcopy(proof[key]) for key in ('text','origin')}])
-                span, text = binding['source'], rendered_text(answer, trace)
-                if (answer['body'][trace['start']:trace['end']] != text
-                        or binding.get('text_sha256') != digest(text)
+                span, text = binding['source'], rendered_text(answer, trace, spans=_render_spans)
+                text_sha256 = _render_spans[(id(answer['body']), trace['start'], trace['end'])][2]
+                if (binding.get('text_sha256') != text_sha256
                         or not 0 <= span['start'] < span['end'] <= len(text)
                         or text[span['start']:span['end']] != binding['literal']):
                     raise ContractError('answer_source_execution_text', '执行文本不是原答实际接受的准确文字。')
@@ -274,7 +290,7 @@ def build_view(answer, scope):
         if claim.get('target',{}).get('tool')!='curve_fitting':return claim['label']
         if claim['id'] not in rendered:return '观测值'
         return product_label(claim,allowed_paths=accepted_product_detail_paths(answer,'claim',claim['id'],
-            traces=traces,context_members=context_members))
+            traces=product_traces.get(('claim',claim['id']),()),context_members=context_members, spans=_render_spans))
     view = {'schema': VIEW, 'answer_id': answer['answer_id'], 'scope': scope,
             'content_sha256': answer['content_sha256'], 'body': answer['body'],
             'parts': parts, 'answer_references': {slot: operands[ref] for slot, ref in slots.items()},
@@ -287,7 +303,8 @@ def build_view(answer, scope):
                            target={k:deepcopy(c['target'][k]) for k in ('dataset','tool','statistic','metric') if k in c['target']})
                        for cid, c in claims.items() if cid in public_claims],
             'source_versions':source_versions,
-            'method_detail_status':_method_detail_status(answer,products,rendered,quantities,parts,traces,context_members),
+            'method_detail_status':_method_detail_status(answer,products,rendered,quantities,parts,product_traces,context_members,
+                spans=_render_spans,method_members=method_members),
             'products': [{k: row[k] for k in ('kind', 'ref')} for row in parts
                          if row['kind'] in {'claim', 'artifact', 'effect'}]}
     return view, catalog
@@ -492,11 +509,14 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
     source side decides which historical members are readable; it never decides
     whether those products are currently trustworthy.
     """
+    _render_spans = {}
     from data_agent.agent.publication.accepted_answers import answer_sources_current
     expected_views, product_views = baseline_views
     claims, catalogs, selections, read_paths = {}, {}, [], set()
     sources = [(*source, False) for source in sorted(complete)]
     material = None
+    projections = {}
+    method_cache = {}
     if rewrite:
         ref = rewrite['answer_ref']
         sources.append((ref['path'], ref['sha256'].removeprefix('sha256:'), rewrite['scope'], '', True))
@@ -510,7 +530,12 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
         answer = read(refs[0])
         if answer is None:
             raise ContractError('answer_source_changed', '完整读取所指的原答当前不可核。')
-        view, catalog = build_view(answer, 'turn' if scope == 'raw' else scope)
+        projected_scope = 'turn' if scope == 'raw' else scope
+        projection_key = (refs[0]['sha256'], projected_scope)
+        if projection_key not in projections:
+            projections[projection_key] = build_view(answer, projected_scope,
+                spans=_render_spans,method_members=method_cache)
+        view, catalog = projections[projection_key]
         actual_sha = digest(encode(view))
         if not selected_rewrite and scope != 'raw' and actual_sha != view_sha:
             raise ContractError('answer_source_changed', '来源视图与完整读取证明不一致。')
@@ -531,7 +556,7 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
                 continue  # Qualify the entire read before publishing any of its context.
         if detail_paths is not None:
             for cid in ids:
-                detail_paths.setdefault(cid,accepted_product_detail_paths(answer,'claim',cid))
+                detail_paths.setdefault(cid,accepted_product_detail_paths(answer,'claim',cid, spans=_render_spans))
         claims.update((cid, expected[cid]) for cid in ids)
         claims.update((cid, canonical_claims[cid]) for cid in text_claims)
         for ref, operand in catalog.items():
@@ -561,6 +586,7 @@ from data_agent.agent.publication.facts import _snapshot_receipt_ids
 
 def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
     """Read immutable history expectations, never grant current product trust."""
+    _render_spans = {}
     registered_answers = loop.context.analysis_state.accepted_answers
     registered = [ref for ref in registered_answers
                   if ref.get('answer_id') == registered_answer_ref.get('answer_id')]
@@ -577,14 +603,14 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
     source = answer['source_snapshot']
     expected = _product_maps(source['claims'], source['artifacts'], source.get('effects', []))
     visible_current = {(trace['kind'], trace['ref'])
-                       for trace in accepted_render_rows(answer, expected, visible=True)}
+                       for trace in accepted_render_rows(answer, expected, visible=True, spans=_render_spans)}
     def current_readback(req):
         selection = req.get('business_request', {})
         return selection.get('action') == 'continue_analysis' and selection.get('arguments', {}).get('readback')
     supported = {('claim', ref) for req in source['requirements'] if not req['withdrawn']
                  for ref in req.get('context_claim_ids', [])
                  if not current_readback(req) or ('claim', ref) in visible_current}
-    for trace in accepted_render_rows(answer):
+    for trace in accepted_render_rows(answer, spans=_render_spans):
         if trace['kind'] in expected:
             supported.add((trace['kind'], trace['ref']))
         supported.update(('claim', ref) for ref in trace.get('claim_refs', ()))
@@ -612,7 +638,7 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
         origin = opened[aid]
         origin_source = origin['source_snapshot']
         origin_id = previous.get('origin_requirement_id', req['id'])
-        visible = list(accepted_render_rows(origin, expected, visible=True))
+        visible = list(accepted_render_rows(origin, expected, visible=True, spans=_render_spans))
         declared = {(kind, ref) for kind, ids in previous['products'].items() for ref in ids}
         actual = {(row['kind'], row['ref']) for row in visible if origin_id in row['requirement_ids']}
         owner = req.get('business_context', {}).get('owner_id')
@@ -644,19 +670,21 @@ def _baseline_expected_views(loop, registered_answer_ref, *, answer=None):
 
 def original_text_part(answer, part):
     """Match carried prose to its registered original member and body span."""
+    _render_spans = {}
     metadata={key:value for key,value in part.items() if key not in {'text','rendered_text'}}
     candidates=[row for row in answer['render_trace']
         if {key:value for key,value in row.items() if key!='rendered_text'}==metadata]
-    return len(candidates)==1 and rendered_text(answer,candidates[0])==part.get('text',rendered_text(answer,part))
+    return len(candidates)==1 and rendered_text(answer,candidates[0], spans=_render_spans)==part.get('text',rendered_text(answer,part, spans=_render_spans))
 
 
-def method_context_members(answer, trace, *, text_parts=None):
+def method_context_members(answer, trace, *, text_parts=None, spans=None):
     """Bind saved context to actual accepted operands in the same answer."""
+    _render_spans = {} if spans is None else spans
     from .answer_references import quantity_members
     def original_span(row):
         start,end=row.get('start'),row.get('end')
         return (type(start) is int and type(end) is int and 0<=start<end<=len(answer['body'])
-            and answer['body'][start:end]==rendered_text(answer, row))
+            and rendered_text(answer, row, spans=_render_spans) is not None)
     if trace.get('kind')!='limitation' or not original_span(trace):
         raise ContractError('answer_detail_binding','方法上下文没有准确原正文角色或区间。')
     bindings=trace.get('scope_bindings')
@@ -665,7 +693,7 @@ def method_context_members(answer, trace, *, text_parts=None):
     members=[]
     if text_parts is None:
         text_parts={}
-        for row in accepted_render_rows(answer,{'text'},visible=True):
+        for row in accepted_render_rows(answer,{'text'},visible=True, spans=_render_spans):
             text_parts.setdefault(row['part_id'],[]).append(row)
     for binding in bindings:
         if (not isinstance(binding,dict) or set(binding)!={'part_id','kind','claim_id','path'}
@@ -698,24 +726,25 @@ def method_context_members(answer, trace, *, text_parts=None):
     return members
 
 
-def accepted_product_detail_paths(answer, kind, ref, *, members=None, traces=None, context_members=None):
+def accepted_product_detail_paths(answer, kind, ref, *, members=None, traces=None, context_members=None, spans=None):
     """Read only paths actually published with this exact immutable product.
 
     An older whole-product identity never opens all its private method members.
     Missing membership leaves the old body readable without inventing details.
     """
+    _render_spans = {} if spans is None else spans
     paths=[]
-    traces=accepted_render_rows(answer,{kind,'limitation'},visible=True) if traces is None else traces
+    traces=accepted_render_rows(answer,{kind,'limitation'},visible=True, spans=_render_spans) if traces is None else traces
     for trace in traces:
         if trace['kind'] not in {kind,'limitation'}:continue
         context=trace['kind']=='limitation' and 'scope_bindings' in trace
         if context:
-            actual=method_context_members(answer,trace) if context_members is None else context_members[id(trace)]
+            actual=method_context_members(answer,trace, spans=_render_spans) if context_members is None else context_members[id(trace)]
             selected=[row for row in actual if kind=='claim' and row['claim_id']==ref]
             if not selected or members is not None and not any(row in members for row in selected):continue
         elif trace['kind']!=kind or trace.get('ref')!=ref:continue
         if trace.get('inline'):continue  # its span contains the value, not every method member
-        if answer['body'][trace['start']:trace['end']]!=rendered_text(answer, trace):
+        if rendered_text(answer, trace, spans=_render_spans) is None:
             raise ContractError('answer_detail_binding','正式方法详情的原正文区间不一致。')
         values=trace.get('product_detail_paths', [])
         if (not isinstance(values,list) or any(not isinstance(path,list) or not path
@@ -728,6 +757,7 @@ def accepted_product_detail_paths(answer, kind, ref, *, members=None, traces=Non
 
 def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=None, answer=None, members=None,metadata_selection=None,detail_paths=None):
     """Fresh qualify one exact sealed expectation after explicit selection."""
+    _render_spans = {}
     if answer is None:
         answer = accepted_answers.read_answer(loop.session_id, registered_answer_ref)
     expected = _baseline_expected_views(loop, registered_answer_ref, answer=answer)
@@ -770,7 +800,7 @@ def _baseline_product_views(loop, registered_answer_ref, *, canonical_products=N
                 raise exc
             products[kind][ref] = rebuilt
             if detail_paths is not None:
-                detail_paths.setdefault(ref,accepted_product_detail_paths(answer,kind,ref))
+                detail_paths.setdefault(ref,accepted_product_detail_paths(answer,kind,ref, spans=_render_spans))
     return products
 
 def rewrite_original_targets(loop, history, ids):
@@ -794,6 +824,7 @@ def _answer_origins(loop, read=None, *, confirmations=None):
 
 def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=None, settlement=None, reused=None):
     """Project only canonically associated accepted replies as comparison."""
+    _render_spans = {}
     state = loop.context.analysis_state
     if answers is None:
         history = history or load_canonical_history(loop.session_id)
@@ -812,7 +843,7 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
             ids = [r['id'] for r in source['requirements'] if r['id'] in goals and not r['withdrawn']]
             if not ids:
                 continue
-            accepted = list(accepted_render_rows(answer))
+            accepted = list(accepted_render_rows(answer, spans=_render_spans))
             from data_agent.agent.hypotheses import candidate_execution_scope
             reviewed = {part['part_id'] for part in accepted if part['kind'] == 'hypothesis'}
             execution_scopes = {part['part_id']: candidate_execution_scope(state, part,
@@ -836,7 +867,7 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                 if kind not in products:
                     continue
                 row = _product_manifest_entry(kind, products[kind][ref], digest_key='product_sha256')
-                if rendered_text(answer, trace):
+                if rendered_text(answer, trace, spans=_render_spans):
                     row['requirement_ids'] = trace['requirement_ids']
                     for rid in trace['requirement_ids']:
                         if rid in published_refs:
@@ -869,8 +900,8 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                         if row not in origins and trace['disposition'] == 'accepted':
                             origins.append(row)
             published_text = [dict({key:deepcopy(value) for key,value in t.items() if key!='rendered_text'},
-                                   text=rendered_text(answer,t)) for t in accepted
-                              if t['kind'] in {'text','hypothesis'} and rendered_text(answer, t) and t.get('semantic_reviewed') is True]
+                                   text=rendered_text(answer,t, spans=_render_spans)) for t in accepted
+                              if t['kind'] in {'text','hypothesis'} and rendered_text(answer, t, spans=_render_spans) and t.get('semantic_reviewed') is True]
             published_checks = {
                 rid: _published_obligation_checks(answer, source_requirements[rid], refs | {
                     part['part_id'] for part in published_text if rid in part['requirement_ids']},
@@ -906,9 +937,10 @@ def _published_obligation_checks(answer, requirement, visible, *, settlement=Non
     return checks
 
 def _verify_carried_checks(answer, requirement_id, prior):
+    _render_spans = {}
     requirement = next((row for row in answer['source_snapshot']['requirements']
                         if row['id'] == requirement_id), None)
-    visible = {row['ref'] for row in accepted_render_rows(answer, {'claim', 'artifact', 'effect'}, visible=True)
+    visible = {row['ref'] for row in accepted_render_rows(answer, {'claim', 'artifact', 'effect'}, visible=True, spans=_render_spans)
                if requirement_id in row['requirement_ids']}
     text_parts = prior.get('text_parts', ())
     if any(not original_text_part(answer,part) for part in text_parts):
@@ -926,11 +958,12 @@ def _host_settlement_current(requirement, answer, trace):
     Callers still fresh-check canonical AA identity, sources, methods and
     products. Changed duties cannot inherit this historical-only authority.
     """
+    _render_spans = {}
     checks = trace.get('host_obligation_checks')
     if not checks or trace.get('disposition') != 'accepted' or trace.get('kind') != 'request':
         return False
     original = requirement.get('source_request', '')
-    selected = {row['ref'] for row in accepted_render_rows(answer, {'claim', 'artifact', 'effect'}, visible=True)
+    selected = {row['ref'] for row in accepted_render_rows(answer, {'claim', 'artifact', 'effect'}, visible=True, spans=_render_spans)
                 if requirement['id'] in row['requirement_ids']}
     selected.update(ref for refs in prior_delivery_products(requirement).values() for ref in refs)
     cursor = 0
@@ -1006,6 +1039,7 @@ def source_lookups(loop, history, request_id, *, failure=None, messages=None):
 
 def _completed_source_change_requests(root, owners, scoped, projected, origins):
     """Keep completed, version-bound work in the accepted answer for that version."""
+    _render_spans = {}
     owner_id = root.get('business_requirement_id') if root else None
     if owner_id not in owners:
         return set()
@@ -1054,9 +1088,9 @@ def _completed_source_change_requests(root, owners, scoped, projected, origins):
                       if r['id'] == original['id'] and r['source_turn'] == origin.request_id), None)
         if prior is None or any(prior.get(key) != original.get(key) for key in duty_fields):
             continue
-        produced = {row['ref'] for row in accepted_render_rows(answer, {'claim', 'artifact', 'effect'}, visible=True)
+        produced = {row['ref'] for row in accepted_render_rows(answer, {'claim', 'artifact', 'effect'}, visible=True, spans=_render_spans)
                     if prior['id'] in row['requirement_ids']}
-        closed_parts = [row for row in accepted_render_rows(answer, {'request'})
+        closed_parts = [row for row in accepted_render_rows(answer, {'request'}, spans=_render_spans)
                         if prior['id'] in row['requirement_ids']
                         and (row.get('semantic_reviewed') is True or _host_settlement_current(prior, answer, row))]
         checks = [check for row in closed_parts for check in row.get('obligation_checks', ())]

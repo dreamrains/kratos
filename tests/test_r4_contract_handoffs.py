@@ -201,8 +201,10 @@ def test_structured_confirmation_uses_original_card_owner_without_stringifying_o
     proposal = ({'exact_span':'销售额','dataset':'orders','column':'amount'}
                 if parameter=='measurement_mapping' else scope)
     args = {'question':'请确认本次口径', parameter:deepcopy(proposal)}
+    from tests.support.publication_runtime import native_tool_receipt
     with pytest.raises(UserConfirmationRequired) as raised:
-        registry.execute('ask_user_question', args)
+        native_tool_receipt(loop,'registry','ask_user_question',args)
+    frame=loop._active_request_frame
     assert getattr(raised.value, parameter)==proposal
     args[parameter].clear()
     assert getattr(raised.value, parameter)==proposal  # Detached pending proposal.

@@ -241,7 +241,7 @@ class PublicationService:
                 selected_nodes[node['part_id']] = owners if set(node['requirement_ids']).intersection(owners) else ()
         render_ids = {cid for req in active.values() for cid in req['claim_ids'] + req.get('context_claim_ids', [])}
         render_context = [claim for cid, claim in claims.items() if cid in render_ids]
-        renderer = Renderer(product_detail_paths=self.product_detail_paths)
+        renderer = Renderer(product_detail_paths=self.product_detail_paths,method_members=self.snapshot._method_members)
         renderer.bind_products(claim for cid, claim in claims.items() if ('claim', cid) in product_owners)
 
         chart_verdicts = None
@@ -478,7 +478,8 @@ class PublicationService:
                 owners=reference_owners.setdefault(member['claim_id'],[])
                 owners.extend(rid for rid in node['requirement_ids'] if rid not in owners)
         positions=presentation_slots(host, selected_slots, identity=self.snapshot.digest,
-            product_detail_paths=self.product_detail_paths,reference_members=reference_members)
+            product_detail_paths=self.product_detail_paths,reference_members=reference_members,
+            method_members=self.snapshot._method_members)
         readonly={position['slot'] for position in positions if position.get('readonly')}
         if any(row.get('readonly') or row['slot'] in readonly or row.get('role')=='execution_data' for row in proposals):
             raise ContractError('readonly_execution_data','实际执行数据只由宿主提供，终稿不能改写或拼接。')

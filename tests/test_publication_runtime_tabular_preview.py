@@ -81,7 +81,8 @@ def test_preview_original_values_order_and_explicit_requested_returned_source_sc
     identity = loop.context.workspace.get_data_identity("preview_source")
     args = {"name": "preview_source"}
     if n is not None: args["n"] = n
-    result = registry.execute("preview_data", args)
+    from tests.support.publication_runtime import native_method_result
+    result = native_method_result(loop,"preview_data",args)
     data = result.data
     assert not (data or {}).get("error"), result.summary
     assert data["data"] == frame.head(expected).to_dict("records")
@@ -114,12 +115,15 @@ def test_preview_closed_adapter_rejects_changed_records_or_scope(engine, monkeyp
 
 @pytest.mark.parametrize("phase", ["planning", "synthesis", "error"])
 def test_preview_cannot_read_record_values_in_forbidden_scope(engine, phase):
-    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot,ensure_tool_allowed_for_scope
     loop, _ = engine
+    # Phase eligibility is the scope guard's contract. Real dispatch obtains
+    # its scope from C14, rather than retaining this component's manual scope.
+    args={"name":"orders","n":2}
+    decision=ensure_tool_allowed_for_scope(registry,WorkspaceScopeSnapshot(phase=phase),"preview_data",args)
+    assert not decision.allowed
     with loop.context.bind_workspace_scope(WorkspaceScopeSnapshot(phase=phase)):
-        result = registry.execute("preview_data", {"name": "orders", "n": 2})
-    assert (result.data or {}).get("error"), result.summary
-    assert not (result.data or {}).get("data")
+        assert loop.context.workspace.get("orders") is None
 
 
 @pytest.mark.parametrize("requested", [1, 2])

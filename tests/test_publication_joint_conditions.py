@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine,execute
-from tests.support.publication_runtime import _NativeProductModel,request,draft,is_publication_review
+from tests.support.publication_runtime import _NativeProductModel,request,draft,is_publication_review,native_method_result
 from tests.support.slice3_original_inputs import _n_audit_response, _n_retention_input
 from tests.support.slice3_publication import _joint_http_answer
 from data_agent.agent.publication.contracts import encode
@@ -36,7 +36,7 @@ def test_original_c06_invalid_time_or_unknown_frequency_real_interfaces(engine,t
     from data_agent.tools.registry import registry
     loop,_=engine;persist_original_data(loop,'experiment',_time_input(case))
     args=dict(name='experiment',date_col='day',target_col='amount',periods=3,method='auto')
-    raw=registry.get('forecast').func(**args) if route=='direct' else registry.execute('forecast',args).summary
+    raw=native_method_result(loop,'forecast',args,route=route).summary
     data=json.loads(raw);(tmp_path/'c06-counter.json').write_text(json.dumps(dict(route=route,case=case,result=data),ensure_ascii=False,indent=2),encoding='utf-8');_time_oracle(case,data)
 
 
@@ -63,7 +63,7 @@ def test_original_ac25_actual_period_denominators_and_exclusions(engine,tmp_path
     loop,_=engine;values={'zero':[0.,1.],'missing':[None,1.],'nonfinite':[float('inf'),1.],'negative':[-2.,1.]}[case]
     persist_original_data(loop,'orders',pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=values)))
     args=dict(name='orders',date_col='day',metrics='amount',period_a='2026-09-01~2026-09-01',period_b='2026-09-02~2026-09-02')
-    raw=registry.get('compare_periods').func(**args) if route=='direct' else registry.execute('compare_periods',args).summary
+    raw=native_method_result(loop,'compare_periods',args,route=route).summary
     result=json.loads(raw);(tmp_path/'ac25-actual.json').write_text(json.dumps(dict(route=route,case=case,result=result),ensure_ascii=False,indent=2),encoding='utf-8')
     metric=result['metrics']['amount']
     if case=='zero':assert metric['change_pct'] is None

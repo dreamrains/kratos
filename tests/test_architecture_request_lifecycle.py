@@ -48,10 +48,15 @@ def test_evidence_nested_parameter_errors_precede_missing_receipts(engine):
     native_operation_request(loop,"保存fit注解；真实嵌套tool_calls和confidence错误应先准确拒绝，不虚构回执。",["record_evidence_record"])
     payload = dict(claim="fit", dataset="retention", method="power", tool_calls="curve_fitting, run_python",
                    result_summary="fit", limitations=[], confidence="高")
+    from data_agent.tools.evidence_input import validate_input
+    error=validate_input(payload)
+    assert error['error_type']=='invalid_evidence_arguments'
+    assert {item['path'] for item in error['details']}=={'record_json.tool_calls','record_json.confidence'}
+    # The registered entry rejects the same two fields before a producer or receipt lookup.
     receipt,result=native_tool_receipt(loop,'automatic','record_evidence_record',{'record_json':payload})
     assert not receipt and not loop.context.analysis_state.evidence_records
-    assert result["error_type"] == "invalid_evidence_arguments"
-    assert {item["path"] for item in result["details"]} == {"record_json.tool_calls", "record_json.confidence"}
+    assert result['error_type']=='invalid_tool_arguments' and result['phase']=='admission'
+    assert {tuple(item['path']) for item in json.loads(result['error'])}=={('record_json','tool_calls'),('record_json','confidence')}
 
 
 def test_artifact_references_resolve_with_session_isolation(tmp_path):
@@ -167,5 +172,7 @@ def test_curve_chart_uses_receipted_values_and_rejects_modified_details(tmp_path
         changed = json.loads(path.read_text(encoding="utf-8"))
         changed["chart_data"][0]["actual"] = 0
         path.write_text(json.dumps(changed), encoding="utf-8")
-        with pytest.raises(ValueError, match="does not match"):
+        from data_agent.agent.publication.contracts import ContractError
+        with pytest.raises(ContractError) as rejected:
             load_result_reference(reference)
+        assert rejected.value.code=='result_file_digest'

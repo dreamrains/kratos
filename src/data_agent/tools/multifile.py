@@ -228,13 +228,19 @@ def synthesis_method_items(method):
     return rows
 
 
-def synthesis_contribution_items(detail):
+def synthesis_contribution_items(detail, *, members=None):
     """The same real daily member roles used for display and qualification."""
+    from copy import deepcopy
+    from data_agent.agent.publication.contracts import encode
+    key=('synthesis_contribution',encode(detail))
+    if members is not None and key in members:return members[key]
     date=detail['date_column'];metric=detail['metric_column']
-    return [(['day'],'所引值的自然日坐标',detail['day'],[date]),
+    rows = [(['day'],'所引值的自然日坐标',detail['day'],[date]),
         (['date_column'],'本源实际时间字段',date,[date]),(['metric_column'],'本源实际指标字段',metric,[metric]),
         (['effective_rows'],'本源该日有效贡献行数',detail['effective_rows'],[date,metric]),
-        (['time_range'],'本源该日实际贡献时刻边界',detail['time_range'],[date])]
+        (['time_range'],'本源该日实际贡献时刻边界',deepcopy(detail['time_range']),[date])]
+    if members is not None:members[key]=rows
+    return rows
 
 
 def synthesis_output_fields(method, path, source):

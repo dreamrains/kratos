@@ -1,5 +1,5 @@
 from data_agent.agent.confirmation import runtime as confirmation_runtime
-from tests.support.publication_runtime import native_tool_receipt
+from tests.support.publication_runtime import native_tool_receipt, _NativeProductModel
 from tests.support.publication_inputs import persist_original_data
 from tests.support.source_units import external_source_write
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
@@ -618,7 +618,7 @@ def _configure_question_runtime(monkeypatch,tmp_path):
 
 def test_agent_loop_direct_question_uses_confirmation_runtime(tmp_path, monkeypatch):
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=None, session_id="loop_direct_question")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="loop_direct_question")
 
     result = _request_runtime_question(loop)
 
@@ -636,7 +636,7 @@ def test_agent_loop_direct_question_uses_confirmation_runtime(tmp_path, monkeypa
 
 def test_streaming_direct_question_event_exposes_confirmation_identity(tmp_path, monkeypatch):
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=None, session_id="stream_direct_question")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="stream_direct_question")
 
     from tests.support.publication_runtime import kernel_response,native_operation_request
     native_operation_request(loop,'Which metric should be used for the requested calculation?',['ask_user_question'])
@@ -662,7 +662,7 @@ def test_streaming_direct_question_event_exposes_confirmation_identity(tmp_path,
 def test_direct_question_does_not_write_legacy_pending_confirmation(tmp_path,monkeypatch):
     from tests.support.publication_runtime import kernel_request_frame
     _configure_question_runtime(monkeypatch,tmp_path)
-    loop=AgentLoop(client=None,session_id="loop_no_legacy_pending")
+    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="loop_no_legacy_pending")
     call=_ToolCall();frame=kernel_request_frame(loop,[call.name],content='Which metric should be used?',proposed=[call])
     import json
     loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
@@ -680,7 +680,7 @@ def test_resume_turn_answers_runtime_confirmation(tmp_path, monkeypatch):
     from data_agent.agent.confirmation.models import ConfirmationStatus
 
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=None, session_id="resume_runtime_question")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="resume_runtime_question")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
@@ -703,7 +703,7 @@ def test_resume_turn_answers_runtime_confirmation(tmp_path, monkeypatch):
 
 def test_resume_turn_is_idempotent_for_same_runtime_answer(tmp_path, monkeypatch):
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=None, session_id="resume_runtime_idempotent")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="resume_runtime_idempotent")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
@@ -738,7 +738,7 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
     from data_agent.llm.client import Response
 
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=None, session_id="resume_runtime_streaming")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="resume_runtime_streaming")
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request as request
     with use_agent_context(loop.context): request(loop,"Which metric should be used?")
@@ -775,7 +775,7 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
 
 def test_resume_turn_uses_client_idempotency_key(tmp_path, monkeypatch):
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=None, session_id="resume_runtime_client_key")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="resume_runtime_client_key")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
@@ -818,7 +818,7 @@ def test_resume_turn_rejects_legacy_suspension_file(tmp_path, monkeypatch):
 
 def test_resume_turn_requires_runtime_idempotency_key(tmp_path, monkeypatch):
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=None, session_id="resume_requires_key")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="resume_requires_key")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
@@ -1098,7 +1098,7 @@ def _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="bound_question
         monkeypatch.setenv('DATA_AGENT_S3_ASK_EVIDENCE',str(tmp_path/'evidence'))
     Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE']).mkdir(parents=True,exist_ok=True)
 
-    loop=AgentLoop(client=None,session_id=session_id)
+    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question','list_data','describe_dataset')), session_id=session_id)
     with use_agent_context(loop.context):
         from tests.support.publication_inputs import persist_original_data
         persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-10-01",periods=7),"amount":[10]*7}))
@@ -1171,9 +1171,10 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
     def invoke(target):
         with use_agent_context(target.context):
             if route=='automatic':return confirmation_runtime.suspend_required_question(target,payload,source='native_input_fields',operation='time_window')
-            try:native_tool_receipt(target,route,'ask_user_question',payload)
+            try:_,admitted=native_tool_receipt(target,route,'ask_user_question',payload)
             except UserConfirmationRequired as question:return confirmation_runtime.suspend_confirmation(target,question,turn_id=target._publication_turn_id)
-            raise AssertionError('Real admitted original question producer did not signal')
+            assert isinstance(admitted,dict) and admitted.get('status')=='suspended',admitted
+            return confirmation_runtime.load_suspension(target,admitted['confirmation_id'])
     if mode.startswith('unbound'):loop=_question_occurrence(loop,payload['question'])
     ids=list(loop.context.turn_requirement_ids)
     first=invoke(loop);assert isinstance(first,SuspendedForConfirmation)
@@ -1248,9 +1249,10 @@ def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkey
     def invoke():
         with use_agent_context(loop.context):
             if route=="automatic":return confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="time_window")
-            try:native_tool_receipt(loop,route,'ask_user_question',payload)
+            try:_,admitted=native_tool_receipt(loop,route,'ask_user_question',payload)
             except UserConfirmationRequired as question:return confirmation_runtime.suspend_confirmation(loop, question,turn_id="pending")
-            raise AssertionError("original question signal missing")
+            assert isinstance(admitted,dict) and admitted.get('status')=='suspended',admitted
+            return confirmation_runtime.load_suspension(loop,admitted['confirmation_id'])
     first=invoke();service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,first.confirmation_id)
     calls=[];original=AnalysisSessionState.apply_state_updates
     def observe(self,*args,**kw):calls.append(args);return original(self,*args,**kw)
@@ -1364,9 +1366,10 @@ def test_s3_pending_question_request_domain_preserves_original_without_reusing_p
     def invoke(target):
         with use_agent_context(target.context):
             if route=='automatic':return confirmation_runtime.suspend_required_question(target,payload,source='native_input_fields',operation='time_window')
-            try:native_tool_receipt(target,route,'ask_user_question',payload)
+            try:_,admitted=native_tool_receipt(target,route,'ask_user_question',payload)
             except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(target,signal,turn_id=target._publication_turn_id)
-            raise AssertionError('Original admitted question signal missing')
+            assert isinstance(admitted,dict) and admitted.get('status')=='suspended',admitted
+            return confirmation_runtime.load_suspension(target,admitted['confirmation_id'])
     first=invoke(loop);assert isinstance(first,SuspendedForConfirmation)
     service=confirmation_runtime.confirmation_service(loop);original=service.get(loop.session_id,first.confirmation_id)
     assert original.resolution_params['host_binding']['status']==('host_bound' if bound else 'request_only')
@@ -1408,9 +1411,10 @@ def test_s3_unbound_group_occurrence_remains_owned_without_resolving_any_origina
     payload={"questions":json.dumps(questions,ensure_ascii=False),"confirmation_type":"metric_scope"}
     def invoke():
         with use_agent_context(loop.context):
-            try:native_tool_receipt(loop,route,'ask_user_question',payload)
+            try:_,admitted=native_tool_receipt(loop,route,'ask_user_question',payload)
             except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(loop, signal,turn_id=loop._publication_turn_id)
-            raise AssertionError("original grouped question signal missing")
+            assert isinstance(admitted,dict) and admitted.get('status')=='suspended',admitted
+            return confirmation_runtime.load_suspension(loop,admitted['confirmation_id'])
     with use_agent_context(loop.context):
         first=invoke();assert first.confirmation_id
         service=confirmation_runtime.confirmation_service(loop);original=service.get(loop.session_id,first.confirmation_id)
@@ -1515,7 +1519,7 @@ def test_s3_r07_loop_explicit_invalid_version_is_not_a_default(tmp_path,monkeypa
     import json,os
     from pathlib import Path
     _configure_question_runtime(monkeypatch,tmp_path)
-    loop=AgentLoop(client=None,session_id="r07_invalid_version")
+    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="r07_invalid_version")
     suspended=_request_runtime_question(loop)
     service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,suspended.confirmation_id)
     version={"zero":0,"old":record.version-1,"future":record.version+1}[version_kind]
@@ -1694,10 +1698,11 @@ def test_s3_p3_original_decision_display_change_and_other_session_boundary(tmp_p
         with use_agent_context(target.context):
             if route == "automatic": return confirmation_runtime.suspend_required_question(target, args, source="native_input_fields", operation="time_window")
             try:
-                native_tool_receipt(target,route,'ask_user_question',args)
+                _,admitted=native_tool_receipt(target,route,'ask_user_question',args)
             except UserConfirmationRequired as signal:
                 return confirmation_runtime.suspend_confirmation(target, signal, turn_id=target._publication_turn_id)
-            raise AssertionError("original signal missing")
+            assert isinstance(admitted,dict) and admitted.get('status')=='suspended',admitted
+            return confirmation_runtime.load_suspension(target,admitted['confirmation_id'])
     first = invoke(loop, payload); assert isinstance(first, SuspendedForConfirmation)
     service = confirmation_runtime.confirmation_service(loop); active = service.checkpoint(loop.session_id)
     resolved = service.respond(loop.session_id, active.confirmation_id, payload["options"][0]["value"], active.version, "original_answer")

@@ -93,10 +93,11 @@ def seal_products(loop, receipt):
     return True
 
 
-def read_products(state, receipt, *, previous=None, for_display=False):
+def read_products(state, receipt, *, previous=None, for_display=False, implementation=None, method_members=None):
     """Check original bytes, ownership, current source and verifier; never execute."""
     from data_agent.config import get_config
     from data_agent.session.workspace import persisted_receipt_identity_matches
+    method_members = {} if method_members is None else method_members
     if sum(r.get("id") == receipt.get("id") for r in state.tool_receipts) != 1:
         raise ContractError("product_receipt_identity", "当前产品必须属于唯一原工具回执。")
     from data_agent.agent.publication.native import resolve_native_products
@@ -126,7 +127,7 @@ def read_products(state, receipt, *, previous=None, for_display=False):
                     # of hidden namespace contents. The normal verifier still
                     # checks its actual dispatch, result and scope originals.
                     claims,gaps=resolve_native_products(session_id=state.session_id, receipt_id=receipt['id'])
-                    return public_product_view(context,receipt,claims,gaps) if for_display else (claims,gaps)
+                    return public_product_view(context,receipt,claims,gaps,method_members=method_members) if for_display else (claims,gaps)
                 from data_agent.session.workspace_metadata import decode_workspace_metadata
                 sessions = get_config().sessions_resolved.resolve()
                 own = (sessions / state.session_id).resolve()
@@ -146,16 +147,17 @@ def read_products(state, receipt, *, previous=None, for_display=False):
                 if (path.read_bytes() != raw or any(not persisted_receipt_identity_matches(
                         state.session_id, name, info['data_identity']) for name, info in datasets.items())):
                     raise ContractError('product_source_stale', '目录持久来源在读取期间变化。')
-                return public_product_view(context,receipt,*result) if for_display else result
+                return public_product_view(context,receipt,*result,method_members=method_members) if for_display else result
             for name, identity in receipt.get('data_identities', {}).items():
                 if (not context.workspace._restore_persisted_snapshot(name)
                         or not context.workspace._receipt_identity_matches(name, identity)):
                     raise ContractError('product_source_stale', '原计算来源版本或原件不可核，不能冷读为当前产品。')
-            return read_products(context.analysis_state, receipt, previous=previous,for_display=for_display)
+            return read_products(context.analysis_state, receipt, previous=previous,for_display=for_display,
+                                 implementation=implementation,method_members=method_members)
     from data_agent.agent.publication.facts import load_receipt_result
     original=load_receipt_result(session_id=state.session_id, receipt_id=receipt['id'])
-    claims,gaps=_read_current_products(receipt,original,previous=previous)
-    return public_product_view(original[0],receipt,claims,gaps) if for_display else (claims,gaps)
+    claims,gaps=_read_current_products(receipt,original,previous=previous,implementation=implementation,method_members=method_members)
+    return public_product_view(original[0],receipt,claims,gaps,method_members=method_members) if for_display else (claims,gaps)
 
 
 def _private_execution_claims(claims):
@@ -177,7 +179,7 @@ def _private_execution_claims(claims):
     return excluded
 
 
-def public_product_view(context, receipt, claims, gaps):
+def public_product_view(context, receipt, claims, gaps, *, method_members=None):
     """Apply the same original disclosure projection to current result cards."""
     from data_agent.agent.execution_authorization import receipt_output_scope
     from .deliveries import catalogue
@@ -185,7 +187,7 @@ def public_product_view(context, receipt, claims, gaps):
     scope,grants,authorization=receipt_output_scope(context,receipt)
     excluded=disclosure_exclusions(scope,grants,authorization,catalogue(claims,state=context.analysis_state),claims,[],[])
     excluded.update(_private_execution_claims(claims))
-    detail_paths=product_detail_paths((scope,grants,authorization),claims,[])
+    detail_paths=product_detail_paths((scope,grants,authorization),claims,[],method_members=method_members)
     if not excluded:
         return claims,gaps,detail_paths
     # The private originals keep all diagnostics. A display cannot reintroduce
@@ -220,8 +222,9 @@ def tool_display_projection(context, receipt, public_result):
         from data_agent.tools.file_ops import file_delivery_links
         if structured_result_digest(public_result['data'])==receipt.get('structured_result_sha256'):
             links=file_delivery_links(context,receipt,public_result['data'],scope,grants,authorization)
+    method_members={}
     claims,artifacts,gaps,_,effects,rows,_=collect_products(context.analysis_state,context.session_id,
-        receipt_ids={receipt['id']},_with_rows=True)
+        receipt_ids={receipt['id']},_with_rows=True,method_members=method_members)
     excluded=disclosure_exclusions(scope,grants,authorization,rows,claims,artifacts,effects)
     excluded.update(_private_execution_claims(claims))
     # With disclosure limits, open graph text stays in its original file until
@@ -231,7 +234,8 @@ def tool_display_projection(context, receipt, public_result):
         excluded.update(artifact['id'] for artifact in artifacts if artifact.get('type')=='chart')
     excluded.update(effect['id'] for effect in effects if effect.get('action')=='propose_hypotheses')
     selected=[claim for claim in claims if claim['id'] not in excluded]
-    renderer=Renderer(product_detail_paths=product_detail_paths((scope,grants,authorization),claims,effects))
+    renderer=Renderer(product_detail_paths=product_detail_paths((scope,grants,authorization),claims,effects,
+        method_members=method_members),method_members=method_members)
     renderer.bind_products(selected)
     for kind,products in (('claim',selected),('artifact',artifacts),('effect',effects)):
         for product in products:
@@ -256,7 +260,7 @@ def tool_display_projection(context, receipt, public_result):
     return {'summary':'\n\n'.join([body,*links])}
 
 
-def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None, implementation=None):
+def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None, implementation=None, method_members=None):
     from data_agent.agent.publication.native import _native_products, native_dependencies
 
     context, actual_receipt, _, _ = original
@@ -266,7 +270,7 @@ def _read_current_products(receipt, original, checks=None, checked_frames=None, 
     if sealed:
         return sealed["claims"], sealed["gaps"]
     _verify_original_frames(context, receipt, original[3], checked_frames if checked_frames is not None else set())
-    effect_options = {"effect": effect} if effect is not None else {}
+    effect_options = {"members":method_members, **({"effect": effect} if effect is not None else {})}
     if checks is None and previous is None:
         return _native_products(*original, **effect_options)
     inputs = native_dependencies(*original)
@@ -372,8 +376,9 @@ from data_agent.agent.publication.source_archives import _product_trust_gaps
 
 def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
                      receipt_originals=None, _read_attempt=0,
-                     _with_rows=False, previous_checks=None, metadata_selection=None):
+                     _with_rows=False, previous_checks=None, metadata_selection=None, method_members=None):
     """Rebuild current products within one complete source read proof."""
+    method_members = {} if method_members is None else method_members
     claims, gaps, artifacts, effects, artifact_receipts, artifact_targets = [], [], [], [], [], {}
     measurements, native_checks, checked_frames = {}, {}, set()
     previous_checks = previous_checks or {}
@@ -414,7 +419,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
                 implementation = _implementation()
             resolved, missing = _read_current_products(receipt, original, native_checks if _with_rows else None,
                                                         checked_frames, previous_checks.get(rid), effect=effect,
-                                                        implementation=implementation)
+                                                        implementation=implementation,method_members=method_members)
             measurements[rid] = resolved
             claims.extend(resolved)
             gaps.extend(missing)
@@ -479,7 +484,7 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
         if _read_attempt == 0:
             return collect_products(state, session_id, receipt_ids=receipt_ids,
                                     hypothesis_refs=hypothesis_refs, _read_attempt=1, _with_rows=_with_rows,
-                                    previous_checks=previous_checks,metadata_selection=metadata_selection)
+                                    previous_checks=previous_checks,metadata_selection=metadata_selection,method_members=method_members)
         raise ContractError('source_trust_changed', '来源证明在只读快照构造期间持续变化，未交付复用结果。')
     products = claims, artifacts, gaps, _product_identities(claims, artifacts, effects), effects
     return (*products, rows, native_checks) if _with_rows else products

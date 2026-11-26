@@ -35,12 +35,16 @@ class TestUnitPollutionIsReceiptBound:
         self.loop=loop
         original=pd.DataFrame({"amount":[10]*12})
         persist_original_data(loop,'orders',original)
-        _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
-            df=original,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
         loop._reset_turn_tracking()
         loop.messages.append({'role':'user','content':'计算金额并解释单位','request_id':'msg_unit_original'})
-        frame=kernel_request_frame(loop,['start_analysis','describe_dataset'],'计算金额并解释单位')
-        loop._publication_turn_id=frame.request_id
+        arguments={'name':'orders','record_count':False,'sum_columns':['amount']}
+        kernel_request_frame(loop,['start_analysis','describe_dataset'],proposed=[
+            ToolCall('unit-start','start_analysis',{'datasets':['orders']}),
+            ToolCall('unit-statistic','describe_dataset',arguments)])
+        loop._publication_turn_id=loop._active_request_frame.request_id
+        loop.context.refresh_workspace_scope()
+        _record_trust_workflow(session_id=loop.session_id,state=loop.context.analysis_state,dataset='orders',
+            df=original,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
         if confirm:
             from data_agent.agent.confirmation.runtime import build_action_registry
             from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
@@ -56,10 +60,6 @@ class TestUnitPollutionIsReceiptBound:
             assert resolved.resolution_params['measurement_mapping']['source_message_ref']==h.messages[-1]['request_id']
             assert resolved.resolution_params['measurement_mapping']==candidate.resolution_params['measurement_mapping']
             self.raw_confirmation=resolved
-        arguments={'name':'orders','record_count':False,'sum_columns':['amount']}
-        kernel_request_frame(loop,['start_analysis','describe_dataset'],proposed=[
-            ToolCall('unit-start','start_analysis',{'datasets':['orders']}),
-            ToolCall('unit-statistic','describe_dataset',arguments)])
         started,result=native_tool_receipt(loop,'automatic','start_analysis',{'datasets':['orders']})
         assert started and result['status']=='started'
         rid,result=native_tool_receipt(loop,'automatic','describe_dataset',arguments)

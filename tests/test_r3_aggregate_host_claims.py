@@ -351,37 +351,29 @@ def test_proven_old_source_is_local_gap_beside_current_grouped_result(engine):
     assert "current_sales" in visible_text(body)
 
 
-def test_tool_schema_executes_nunique_without_collapsing_other_counts():
-    from data_agent.session.workspace import workspace
-    from data_agent.tools.registry import registry
-
-    registry._ensure_discovered()
+def test_tool_schema_executes_nunique_without_collapsing_other_counts(engine):
+    from tests.support.publication_runtime import native_method_result
+    loop,_=engine
     source_name = "r3_nunique_source"
     target_name = "r3_nunique_groups"
-    workspace.add(source_name, pd.DataFrame({
+    persist_original_data(loop,source_name, pd.DataFrame({
         "channel": ["A", "A", "A", "B"],
         "order_id": ["X", "X", "Y", None],
         "amount": [10.0, None, 10.0, None],
     }))
-    try:
-        result = registry.execute("transform_data", {
+    result = native_method_result(loop,"transform_data", {
             "name": source_name, "operation": "group_aggregate", "group_by": ["channel"],
             "aggregations": [
                 {"column": "amount", "functions": ["sum", "count", "size"]},
                 {"column": "order_id", "functions": ["nunique"]},
             ],
             "save_as": target_name,
-        })
-        assert json.loads(result.to_cli())["rows"] == 2
-        frame = workspace.get(target_name).set_index("channel")
-        assert frame.loc["A", ["amount_sum", "amount_count", "amount_size", "order_id_nunique"]].tolist() == [20, 2, 3, 2]
-        assert pd.isna(frame.loc["B", "amount_sum"])
-        assert frame.loc["B", ["amount_count", "amount_size", "order_id_nunique"]].tolist() == [0, 1, 0]
-    finally:
-        workspace._datasets.pop(source_name, None)
-        workspace._datasets.pop(target_name, None)
-        workspace._metadata.pop(source_name, None)
-        workspace._metadata.pop(target_name, None)
+    })
+    assert json.loads(result.to_cli())["rows"] == 2
+    frame = loop.context.workspace.get(target_name).set_index("channel")
+    assert frame.loc["A", ["amount_sum", "amount_count", "amount_size", "order_id_nunique"]].tolist() == [20, 2, 3, 2]
+    assert pd.isna(frame.loc["B", "amount_sum"])
+    assert frame.loc["B", ["amount_count", "amount_size", "order_id_nunique"]].tolist() == [0, 1, 0]
 
 from tests.test_trusted_publication_semantics import engine
 

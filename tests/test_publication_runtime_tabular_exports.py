@@ -14,6 +14,8 @@ from tests.support.publication_runtime import (
     app_with_manager,
     published_refs,
     read_sse_events,
+    native_method_result,
+    kernel_request_frame,
 )
 from tests.test_trusted_publication_semantics import engine
 
@@ -32,7 +34,7 @@ def test_json_export_exact_finite_time_missing_and_native_values(engine, tool):
         "text": ["中文", "", None], "object": [date(2026, 10, 11), datetime(2026, 10, 11, 12, 34, 56, 123456, tzinfo=timezone.utc), time(12, 34, 56, 123456, tzinfo=timezone.utc)]})
     persist_original_data(loop,"exact", frame)
     args = {"name": "exact", "path": str(cfg.workspace_resolved / "data/exact.json"), "fmt": "json"}
-    result = registry.execute(tool, args); data = result.data or json.loads(result.summary)
+    result = native_method_result(loop,tool,args); data = result.data or json.loads(result.summary)
     assert "error" not in data, data
     expected = [{"value": float(frame.iloc[i]["value"]), "integer": [9007199254740993, -9007199254740993, None][i],
         "time": None if i == 1 else stamp.isoformat(), "flag": [True, False, None][i], "text": ["中文", "", None][i],
@@ -57,12 +59,30 @@ def test_json_export_refuses_lossy_values_before_file_or_download(engine, tool, 
     frame = pd.DataFrame({"value": [values.get(case, 1)]})
     if case == "column_type": frame.columns = [1]
     if case == "duplicate_columns": frame = pd.DataFrame([[1, 2]], columns=["value", "value"])
-    persist_original_data(loop,"lossy", frame)
     destination = cfg.workspace_resolved / "data/existing.json"; destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(b"old immutable working contents")
-    before = deepcopy(load_session(loop.session_id))
+    if case in {'column_type','duplicate_columns'}:
+        # Invalid identities belong to the original JSON codec rule, before
+        # native field admission can describe a unique source field at all.
+        from data_agent.tools.data_io import _serialize_json_export
+        before = deepcopy(load_session(loop.session_id))
+        with pytest.raises(ValueError,match='JSON'):
+            _serialize_json_export(frame)
+        assert destination.read_bytes()==b'old immutable working contents'
+        assert not list((cfg.sessions_resolved/loop.session_id/'output').glob('export_*'))
+        assert load_session(loop.session_id)==before
+        return
+    persist_original_data(loop,"lossy", frame)
     args = {"name": "lossy", "path": str(destination), "fmt": "json"}
-    result = registry.execute(tool, args); data = result.data or json.loads(result.summary)
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.turns import admit_native_call,bind_turn_owner
+    call=ToolCall('lossy_export',tool,args)
+    dispatch=kernel_request_frame(loop,[tool],proposed=[call])
+    admit_native_call(loop,dispatch,call,registry.get(tool),args)
+    before = deepcopy(load_session(loop.session_id))
+    with bind_turn_owner(loop,dispatch):
+        result = registry.execute(tool, args)
+    data = result.data or json.loads(result.summary)
     assert "error" in data and "JSON" in data["error"], data
     assert destination.read_bytes() == b"old immutable working contents"
     assert not list((cfg.sessions_resolved / loop.session_id / "output").glob("export_*"))
@@ -188,7 +208,7 @@ def test_excel_export_numeric_text_mapping_and_literal_strings(engine, tool):
         "text": ["=1+1", "plain", "中文"], "decimal": [Decimal("1.234567890123456789"), Decimal("2.5"), None]})
     persist_original_data(loop,"excel_exact", frame)
     args = {"name": "excel_exact", "path": str(cfg.workspace_resolved / "data/exact.xlsx"), "fmt": "excel"}
-    result = registry.execute(tool, args); data = result.data or json.loads(result.summary)
+    result = native_method_result(loop,tool,args); data = result.data or json.loads(result.summary)
     assert "error" not in data, data
     workbook = load_workbook(data["destination"], data_only=False); sheet = workbook.active
     assert [(sheet[f"A{i}"].value, sheet[f"A{i}"].data_type) for i in range(2, 5)] == [("1.2345678901234567", "s"), (2.5, "n"), ("-0.0", "s")]
@@ -215,7 +235,7 @@ def test_excel_export_refuses_silent_text_truncation_before_overwrite(engine, to
     persist_original_data(loop,'long_text', pd.DataFrame({'text': ['x' * 33000]}))
     destination = cfg.workspace_resolved / 'data/old.xlsx';destination.parent.mkdir(parents=True, exist_ok=True);destination.write_bytes(b'old contents')
     args = {'name': 'long_text', 'path': str(destination), 'fmt': 'excel'}
-    result = registry.execute(tool, args);data = result.data or json.loads(result.summary)
+    result = native_method_result(loop,tool,args);data = result.data or json.loads(result.summary)
     assert 'error' in data and 'Excel' in data['error'], data
     assert destination.read_bytes() == b'old contents'
     assert not list((cfg.sessions_resolved / loop.session_id / 'output').glob('export_*'))
@@ -234,7 +254,7 @@ def test_excel_temporal_roundtrip_and_undefined_type_refusal(engine, tmp_path, t
     persist_original_data(loop,"temporal",frame)
     destination=cfg.workspace_resolved/"data/temporal.xlsx";destination.parent.mkdir(parents=True,exist_ok=True);destination.write_bytes(b"old destination")
     args={"name":"temporal","path":str(destination),"fmt":"excel"}
-    result=registry.execute(tool,args)
+    result=native_method_result(loop,tool,args)
     if case in {"bytes","complex","period"}:
         assert result.data["error_type"]=="tool_execution_error" and "Excel导出拒绝" in result.data["error"]
         assert destination.read_bytes()==b"old destination"
@@ -331,18 +351,26 @@ def test_export_failure_preserves_previous_bytes_artifacts_and_source(engine, mo
     args = {"name": "orders", "path": str(destination), "fmt": fmt}
     own = cfg.sessions_resolved / loop.session_id
     if existing:
-        prior = registry.execute(tool, args)
+        prior = native_method_result(loop,tool,args)
         assert not (prior.data or {}).get("error"), prior.summary
-    before = {p.relative_to(own).as_posix(): p.read_bytes() for p in own.rglob("*") if p.is_file()}
     previous = destination.read_bytes() if existing else None
     changed = loop.context.workspace.get("orders").copy(deep=True)
     changed["amount"] += 1
     external_source_write(loop,"orders", changed,restore=True)
     frame = loop.context.workspace.get("orders").copy(deep=True)
     identity = loop.context.workspace.get_data_identity("orders")
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.turns import admit_native_call,bind_turn_owner
+    from tests.support.publication_runtime import native_operation_request
+    native_operation_request(loop,'导出当前新版本orders；故障不得改写原文件或下载原件。',[tool])
+    call=ToolCall('export_original_failure',tool,args)
+    dispatch=kernel_request_frame(loop,[tool],proposed=[call])
+    admit_native_call(loop,dispatch,call,registry.get(tool),args)
+    before = {p.relative_to(own).as_posix(): p.read_bytes() for p in own.rglob("*") if p.is_file()}
     with monkeypatch.context() as fault:
         fired = _export_failure(fault, destination, own / "output", fmt, phase)
-        result = registry.execute(tool, args)
+        with bind_turn_owner(loop,dispatch):
+            result = registry.execute(tool, args)
     assert fired == [phase]
     assert (result.data or {}).get("error"), result.summary
     assert destination.read_bytes() == previous if existing else not destination.exists()

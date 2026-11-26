@@ -106,14 +106,19 @@ def curve_method_items(method):
     return rows
 
 
-def curve_point_method_items(point, arguments, kind):
+def curve_point_method_items(point, arguments, kind, *, members=None):
     """Only actual x for a coordinate; y diagnostics keep their real source roles."""
+    from data_agent.agent.publication.contracts import encode
+    key=('curve_point',kind,encode([point,arguments]))
+    if members is not None and key in members:return members[key]
     keys=[('x','该点实际x坐标')]
     if kind=='quantity':
         keys += [('column','该点实际序列字段'),('n_observed','该点实际纳入观测数'),('n_excluded_zeros','该点排除零值数'),
             ('n_excluded_immature','该点未成熟排除数'),('n_excluded_invalid','该点无效值排除数'),('weight_sum','该点实际权重合计')]
-    return [([key],label,point[key],curve_output_fields({'points':[point]},arguments,['points',0,key]))
+    rows = [([key],label,point[key],curve_output_fields({'points':[point]},arguments,['points',0,key]))
         for key,label in keys if key in point and point[key] is not None]
+    if members is not None:members[key]=rows
+    return rows
 
 
 def curve_input_fields(context, arguments):

@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from contextlib import contextmanager
 
 from .contracts import ContractError, digest, encode
+from .native import method_members
 
 STATUS_LABELS = {"partial":"部分完成", "not_computed":"未计算", "evidence_insufficient":"证据不足",
                  "needs_confirmation":"需要业务口径确认", "failed":"未完成"}
@@ -21,11 +22,13 @@ def _presentation_key(owner, path, role):
 
 @contextmanager
 def _presenting(owner, *, labels=None, collect=None, identity='', detail_paths=None, shown_details=None,
-                include_execution_data=True):
+                include_execution_data=True, method_members=None):
     slot_prefix=('ps_'+digest(encode(identity)).removeprefix('sha256:')[:16]+digest(encode(owner)).removeprefix('sha256:')[:16]) if collect is not None else None
+    method_members = ((_presentation.get() or {}).get('method_members', {})
+                      if method_members is None else method_members)
     token = _presentation.set({'owner':owner, 'labels':labels or {}, 'collect':collect, 'slot_prefix':slot_prefix,
                               'detail_paths':detail_paths,'shown_details':shown_details,
-                              'include_execution_data':include_execution_data,'product_digests':{}})
+                              'include_execution_data':include_execution_data,'product_digests':{},'method_members':method_members})
     try:
         yield
     finally:
@@ -38,7 +41,6 @@ def _present(path, original, role='caption', *, open_default=False, fallback='',
     if current is None:
         return fallback if open_default else original
     path = path.split('.') if isinstance(path, str) else list(path)
-    key = _presentation_key(current['owner'], path, role)
     if current['collect'] is not None:
         slot = current['slot_prefix']+digest(encode([path,role])).removeprefix('sha256:')[:16]
         row = {'slot':slot, 'owner':current['owner'], 'path':path,
@@ -50,7 +52,9 @@ def _present(path, original, role='caption', *, open_default=False, fallback='',
         previous = current['collect'].setdefault(slot, row)
         if previous != row:
             raise ContractError('presentation_position', '同一事实文字位置的原文字不一致。')
-    chosen=current['labels'].get(key, fallback if open_default else original)
+    chosen = (current['labels'].get(_presentation_key(current['owner'], path, role),
+                                  fallback if open_default else original)
+              if current['labels'] else fallback if open_default else original)
     return fallback if source_binding is not None and chosen!=original else chosen
 
 
@@ -147,15 +151,16 @@ def _heading(path, original):
 
 
 def presentation_slots(host, products, *, identity, product_detail_paths=None, reference_members=(),
-                       include_execution_data=True):
+                       include_execution_data=True, method_members=None):
     """Offer positions for every admitted product, before optional selection."""
+    method_cache = {} if method_members is None else method_members
     slots = {}
     available = {kind:{row['id']:row for row in host.get(name, ())}
         for kind,name in (('claim','claims'),('artifact','artifacts'),('effect','effects'))}
     for selection in products.values():
         kind,ref = selection['kind'],selection['ref']
         product = available[kind][ref]
-        with _presenting({'kind':kind,'ref':ref}, collect=slots, identity=identity,
+        with _presenting({'kind':kind,'ref':ref}, collect=slots, identity=identity, method_members=method_cache,
                 detail_paths=product_detail_paths.get(ref, []) if product_detail_paths is not None else None,
                 include_execution_data=include_execution_data):
             if kind == 'claim':
@@ -188,7 +193,7 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None, r
     for ref in dict.fromkeys(member['claim_id'] for member in reference_members):
         claim=available['claim'].get(ref)
         if claim is None:continue
-        with _presenting({'kind':'claim','ref':ref}, collect=slots, identity=identity,
+        with _presenting({'kind':'claim','ref':ref}, collect=slots, identity=identity, method_members=method_cache,
                 detail_paths=product_detail_paths.get(ref,[]) if product_detail_paths is not None else None,
                 include_execution_data=include_execution_data):
             for portion in ('common','specific'):
@@ -196,7 +201,7 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None, r
     for requirement in host.get('requirements', ()):
         if requirement.get('withdrawn'):
             continue
-        with _presenting({'requirement_id':requirement['id']}, collect=slots, identity=identity):
+        with _presenting({'requirement_id':requirement['id']}, collect=slots, identity=identity, method_members=method_cache):
             for status,label in STATUS_LABELS.items():
                 _present(['status',status], label, 'status_text')
             _public_gap_details(requirement, 'partial', {'knowledge','interpretation','limitation','conditional_action'}, ['unassessed'])
@@ -208,7 +213,7 @@ def presentation_slots(host, products, *, identity, product_detail_paths=None, r
     for candidate in host.get('hypotheses', ()):
         if candidate['business_requirement_id'] not in active_businesses:
             continue
-        with _presenting({'kind':'hypothesis','ref':candidate['part_id']},collect=slots,identity=identity):
+        with _presenting({'kind':'hypothesis','ref':candidate['part_id']},collect=slots,identity=identity, method_members=method_cache):
             for relation in ('supported','refuted','contested','unresolved','unassessed'):
                 hypothesis_text(candidate, {'disposition':'accept','relation':relation})
     return list(slots.values())
@@ -424,7 +429,7 @@ def _business_table(claim, context, *, shared_comparison_scope=False):
             for row in value:
                 columns.extend(k for k in row if k not in columns)
             heading = _cell(_present(['value','heading'], '实际排序记录', 'heading'))
-            shown = heading + "\n\n" + _table(columns, [[row.get(k) for k in columns] for row in value])
+            shown = heading + "\n\n" + _table(columns, ([row.get(k) for k in columns] for row in value))
             if not value:
                 shown += '\n\n' + _cell(_present(['value'], '当前排行范围无返回记录。', 'status_text'))
             return shown
@@ -622,10 +627,10 @@ def _structured_tables(value, *, labels=None, fit_vectors=False, path=('value',)
         if value and all(isinstance(row, dict) and row for row in value.values()):
             columns = list(next(iter(value.values())))
             if all(set(row) == set(columns) and all(not isinstance(cell, (dict, list)) for cell in row.values()) for row in value.values()):
-                return _table([_heading([*path,'item'], '条目')] + columns, [[key] + [row[column] for column in columns] for key, row in value.items()])
+                return _table([_heading([*path,'item'], '条目')] + columns, ([key] + [row[column] for column in columns] for key, row in value.items()))
         scalars = [(k, v) for k, v in value.items() if not isinstance(v, (dict, list))]
         parts = [_table([_heading([*path,'field'], '字段'), _heading([*path,'raw'], '原值')],
-            [[_present([*path,k], labels[k], 'heading') if k in labels else k, v] for k, v in scalars])] if scalars else []
+            ([_present([*path,k], labels[k], 'heading') if k in labels else k, v] for k, v in scalars))] if scalars else []
         for key, item in value.items():
             if isinstance(item, (dict, list)):
                 parts += [_cell(_present([*path,key], labels[key], 'heading') if key in labels else key), _structured_tables(item, labels=labels, fit_vectors=fit_vectors, path=(*path,key))]
@@ -637,7 +642,7 @@ def _structured_tables(value, *, labels=None, fit_vectors=False, path=('value',)
     if all(isinstance(row, dict) for row in value):
         keys = list(dict.fromkeys(k for row in value for k in row))
         columns = [k for k in keys if all(not isinstance(row.get(k), (dict, list)) for row in value)]
-        parts = [_table([_heading([*path,k], labels[k]) if k in labels else k for k in columns], [[row[k] if k in row else _present([*path,k],'未提供','status_text') for k in columns] for row in value])] if columns else []
+        parts = [_table([_heading([*path,k], labels[k]) if k in labels else k for k in columns], ([row[k] if k in row else _present([*path,k],'未提供','status_text') for k in columns] for row in value))] if columns else []
         for number, row in enumerate(value, 1):
             nested = {k: v for k, v in row.items() if k not in columns}
             if not nested:
@@ -647,12 +652,12 @@ def _structured_tables(value, *, labels=None, fit_vectors=False, path=('value',)
             if paired:
                 keys = list(paired)
                 parts.append(_table([_heading([*path,number-1,'point_index'], '点序')] + [_heading([*path,number-1,k], {"predicted": "拟合值", "residuals": "残差"}[k]) for k in keys],
-                                    [[i + 1] + [paired[k][i] if i < len(paired[k]) else _present([*path,number-1,k],'未提供','status_text') for k in keys] for i in range(max(map(len, paired.values()), default=0))]))
+                                    ([i + 1] + [paired[k][i] if i < len(paired[k]) else _present([*path,number-1,k],'未提供','status_text') for k in keys] for i in range(max(map(len, paired.values()), default=0)))))
             for key, item in nested.items():
                 parts += [_cell(_present([*path,number-1,key], labels[key], 'heading') if key in labels else key), _structured_tables(item, labels=labels, fit_vectors=fit_vectors, path=(*path,number-1,key))]
         return "\n\n".join(parts)
     if all(not isinstance(item, (dict, list)) for item in value):
-        return _table([_heading([*path,'index'], '序号'), _heading([*path,'raw'], '原值')], [[i, v] for i, v in enumerate(value, 1)])
+        return _table([_heading([*path,'index'], '序号'), _heading([*path,'raw'], '原值')], ([i, v] for i, v in enumerate(value, 1)))
     return '\n\n'.join(_cell(_present([*path,i-1],'第 '))+str(i)+_cell(_present([*path,i-1],' 项','heading'))+'\n\n'+_structured_tables(item,labels=labels,fit_vectors=fit_vectors,path=(*path,i-1)) for i,item in enumerate(value,1))
 
 
@@ -704,13 +709,13 @@ def _observed_date_details(observed):
 
 
 def _contribution_caption(claim):
-    from data_agent.tools.eda import contribution_method_items,_CONTRIBUTION_PERIOD_ITEMS
+    from data_agent.tools.eda import _CONTRIBUTION_PERIOD_ITEMS
     method=claim['target'].get('contribution_method');base=['target','contribution_method']
     pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(claim['scope']['dataset'])]
     if method is None:
         pieces.append(_cell(_present(base,'原正式产品未保存可核贡献分解方法详情，完整方法依据尚未交付。','limitation')))
         return '\n\n'.join(pieces)
-    members=contribution_method_items(method)
+    members=method_members('contribute_decomposition',method,members=(_presentation.get() or {}).get('method_members'))
     brief=[row[:4] for row in members if row[6] and row[0][0]!='periods']
     pieces.append(_method_table(base,brief,'',withheld_text=''))
     for path,label,period,_,_,_,_ in members:
@@ -760,13 +765,13 @@ def _contribution_value(claim):
 
 
 def _forecast_caption(claim):
-    from data_agent.tools.forecasting import forecast_method_items
+
     base=['target','forecast_method'];method=claim['target'].get('forecast_method')
     pieces=[_cell(_present(['scope'],'来源与口径'))+'：'+_cell(claim['scope']['dataset'])]
     if method is None:
         pieces.append(_cell(_present(base,'原正式产品未保存可核预测方法详情，完整方法依据尚未交付。','limitation')))
         return '\n\n'.join(pieces)
-    members=forecast_method_items(method)
+    members=method_members('forecast',method,members=(_presentation.get() or {}).get('method_members'))
     brief=[row[:4] for row in members if row[6]]
     audit=[row[:4] for row in members if not row[6]]
     policy='完整有效历史用于最终预测；回测拟合与留出验证是其不同成员。未来期数按原时间步长，不自动等于日数；覆盖不证明采集截止。'
@@ -783,8 +788,8 @@ def _forecast_caption(claim):
 def _synthesis_caption(method, base):
     if method is None:
         return _cell(_present(base,'原正式产品未保存可核多源方法详情，完整方法依据尚未交付。','limitation'))
-    from data_agent.tools.multifile import synthesis_method_items
-    members=synthesis_method_items(method)
+
+    members=method_members('synthesize_time_series',method,members=(_presentation.get() or {}).get('method_members'))
     shared=[row[:3]+(row[4],) for row in members if len(row[0])==1]
     pieces=[_method_table(base,shared,'',withheld_text='')]
     for index,source in enumerate(method['source_datasets']):
@@ -815,17 +820,17 @@ def _synthesis_reference_context(claim, member, *, portion):
     observations=target.get('synthesis_contributions',())
     if index>=len(observations) or source not in observations[index]:return ''
     detail=observations[index][source];base=['target','synthesis_contributions',index,source]
-    from data_agent.tools.multifile import synthesis_method_items,synthesis_contribution_items
+    from data_agent.tools.multifile import synthesis_contribution_items
     rows=[];withheld=False;pieces=[]
     if portion!='common':
-        for path,label,value,_ in synthesis_contribution_items(detail):
+        for path,label,value,_ in synthesis_contribution_items(detail,members=(_presentation.get() or {}).get('method_members')):
             actual=[*base,*path]
             if _detail_allowed(actual):rows.append([_present(actual,label,'heading'),_displayed_detail(actual,value)])
             else:withheld=True
         pieces.append(_cell(_present([*base,'heading'],'所引日值的方法与范围','heading'))+'：'+_cell(source))
     config=['target','synthesis_method']
     if portion!='specific':
-        for path,label,value,_,_,source_path,_ in synthesis_method_items(method):
+        for path,label,value,_,_,source_path,_ in method_members('synthesize_time_series',method,members=(_presentation.get() or {}).get('method_members')):
             if source_path is not None:continue
             actual=[*config,*path]
             if _detail_allowed(actual):rows.append([_present(actual,label,'heading'),_displayed_detail(actual,value)])
@@ -842,10 +847,10 @@ def _synthesis_reference_context(claim, member, *, portion):
 
 def _curve_point_context(claim, point, base, kind, *, include_limits=True, portion='all'):
     method=claim['target']['curve_observation']
-    from data_agent.tools.curve_fitting import curve_method_items,curve_point_method_items
+    from data_agent.tools.curve_fitting import curve_point_method_items
     config_base=['target','curve_observation']
-    common=[([*config_base,*path],label,value) for path,label,value,_,_,_,point_context in curve_method_items(method) if point_context]
-    actual=[([*base,*path],label,value) for path,label,value,_ in curve_point_method_items(point,claim['target']['parameters'],kind)]
+    common=[([*config_base,*path],label,value) for path,label,value,_,_,_,point_context in method_members('curve_fitting',method,members=(_presentation.get() or {}).get('method_members')) if point_context]
+    actual=[([*base,*path],label,value) for path,label,value,_ in curve_point_method_items(point,claim['target']['parameters'],kind,members=(_presentation.get() or {}).get('method_members'))]
     members=[*(common if portion!='specific' else []),*(actual if portion!='common' else [])];rows=[];withheld=False
     for path,label,value in members:
         if _detail_allowed(path):rows.append([_present(path,label,'heading'),_displayed_detail(path,value)])
@@ -933,31 +938,31 @@ def _method_table(path,members,policy,*,withheld_text='部分方法详情未获�
 
 
 def _segmentation_caption(method):
-    from data_agent.tools.eda import segmentation_method_items
-    return _method_table(['target','segmentation_method'],segmentation_method_items(method),
+
+    return _method_table(['target','segmentation_method'],method_members('segmentation_analysis',method,members=(_presentation.get() or {}).get('method_members')),
         '实际方法：StandardScaler后按原KMeans聚类；profile保原尺度，记录数不冒独立用户数。')
 
 
 def _cohort_caption(method):
-    from data_agent.tools.eda import cohort_method_items
-    return _method_table(['target','cohort_method'],cohort_method_items(method),
+
+    return _method_table(['target','cohort_method'],method_members('cohort_analysis',method,members=(_presentation.get() or {}).get('method_members')),
         '实际方法：首次观测月分cohort，逐月去重用户；未到达月份未知，不补零。原观测日期不证明采集完整或授权窗口。')
 
 
 def _time_series_caption(method):
-    from data_agent.tools.eda import time_series_method_items
-    return _method_table(['target','time_series_method'],time_series_method_items(method),
+
+    return _method_table(['target','time_series_method'],method_members('analyze_time_series',method,members=(_presentation.get() or {}).get('method_members')),
         '实际方法：有限数值与有效日期筛样后按日期排序，保留重复日期。趋势斜率及自相关滞后以排序观测为单位，不是每个自然日；不授预测或因果验证。')
 
 
 def _attribution_caption(method):
-    from data_agent.tools.factor_analysis import attribution_method_items
-    return _method_table(['target','attribution_method'],attribution_method_items(method),
+
+    return _method_table(['target','attribution_method'],method_members('attribution_analysis',method,members=(_presentation.get() or {}).get('method_members')),
         '实际方法：原按行标准化OLS＋HC3、Holm多重校正与VIF；仅为调整关联，不识别因果。声明单位／时间列不表示已聚类或校正时间相关。')
 
 
 def _funnel_caption(method):
-    from data_agent.tools.eda import funnel_method_items
+
     if method['mode']=='steps':
         policy=('实际方法：逐用户最早有效顺序路径；时间窗口限制相邻已选事件。' if method['temporal_order_verified']
             else '实际方法：逐用户步骤集合包含；未验证时间顺序。')
@@ -965,14 +970,14 @@ def _funnel_caption(method):
         policy='实际方法：同一步骤的原预聚合计数求和；不证明用户去重或时间顺序。'
         if method['step_order']=='inferred_from_aggregate_counts':policy+='步骤顺序由原全范围聚合计数降序推断。'
     else:policy='实际方法：各累积率列的有效记录等权均值之比；人数未知，不代表真实用户转化或加权总体。'
-    members=[item[:4] for item in funnel_method_items(method)]
+    members=[item[:4] for item in method_members('funnel_analysis',method,members=(_presentation.get() or {}).get('method_members'))]
     return _method_table(['target','funnel_method'],members,policy)
 
 
 def _ab_caption(method):
     """Keep the original necessary method/direction compact, with exact roles."""
-    from data_agent.tools.statistics import ab_method_items
-    base=['target','ab_method'];members=ab_method_items(method);parts=[]
+
+    base=['target','ab_method'];members=method_members('ab_test',method,members=(_presentation.get() or {}).get('method_members'));parts=[]
     for path,label,value,_,_ in members:
         if not _detail_allowed([*base,*path]):continue
         actual=_displayed_detail([*base,*path],value)
@@ -985,8 +990,8 @@ def _ab_caption(method):
 
 
 def _ranking_caption(method):
-    from data_agent.tools.eda import top_n_method_items
-    path=['target','ranking_method'];members=top_n_method_items(method)
+
+    path=['target','ranking_method'];members=method_members('top_n',method,members=(_presentation.get() or {}).get('method_members'))
     allowed=[row for row in members if _detail_allowed([*path,*row[0]])]
     values=[];summary=[]
     for member,label,value,_ in allowed:
@@ -1009,8 +1014,8 @@ def _ranking_caption(method):
 def _transform_caption(method,path,name,*,observed=None):
     if method is None:
         return _cell(_present(path,'原变换的必要配置详情尚不可核，原执行依据保留。','limitation'))
-    from data_agent.tools.data_transform import transform_method_items
-    members=transform_method_items(method,name)
+
+    members=method_members('transform_data',method,source=name,members=(_presentation.get() or {}).get('method_members'))
     values=[[_present([*path,*member],label,'heading'),_displayed_detail([*path,*member],value)] for member,label,value,_ in members
         if _detail_allowed([*path,*member])]
     result=_cell(_present([*path,'operation'],'实际变换方法：'))+_cell(_displayed_detail([*path,'operation'],method['operation']))
@@ -1072,8 +1077,8 @@ def _scope_caption(claim, context, *, include_time=True):
         if method is None:
             pieces.append(_cell(_present(path,'原正式产品未保存可核曲线方法详情，完整方法依据尚未交付。','limitation')))
         else:
-            from data_agent.tools.curve_fitting import curve_method_items
-            pieces.append(_method_table(path,[row[:4] for row in curve_method_items(method)],'',
+
+            pieces.append(_method_table(path,[row[:4] for row in method_members('curve_fitting',method,members=(_presentation.get() or {}).get('method_members'))],'',
                 withheld_text='部分曲线方法详情未获本轮披露资格，原完整方法依据保留。'))
             pieces.append(_cell(_present([*path,'coordinate_role'],'x 坐标覆盖不证明日历日期或采集截止。','limitation')))
         return '\n\n'.join(pieces)
@@ -1452,7 +1457,8 @@ def _same_result_cell(value, path, expected):
 
 
 class Renderer:
-    def __init__(self, *, product_detail_paths=None):
+    def __init__(self, *, product_detail_paths=None, method_members=None):
+        self._method_members = {} if method_members is None else method_members
         self._product_detail_paths = product_detail_paths
         self._pieces = []
         self._length = 0
@@ -1486,7 +1492,7 @@ class Renderer:
         return encode(sorted(rows, key=encode))
 
     def _claim_text(self, claim, *, context=(), **options):
-        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels, method_members=self._method_members,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None,
                 shown_details=self._rendered_details.setdefault(claim['id'],[])):
             return claim_text(claim, context=context, **options)
@@ -1500,12 +1506,12 @@ class Renderer:
         return value
 
     def _claim_label(self, claim, path, original, role='caption'):
-        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels, method_members=self._method_members,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
             return _present(path, original, role)
 
     def _claim_scope(self, claim, context, **options):
-        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels, method_members=self._method_members,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None,
                 shown_details=self._rendered_details.setdefault(claim['id'],[])):
             return _scope_caption(claim, context, **options)
@@ -1553,7 +1559,7 @@ class Renderer:
         return [path for path in shown if path in allowed]
 
     def _claim_limits(self, claim):
-        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+        with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels, method_members=self._method_members,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
             return _limitations(claim)
 
@@ -1599,7 +1605,7 @@ class Renderer:
         from copy import deepcopy
         visible=[]
         for claim in claims:
-            with _presenting({'kind':'claim','ref':claim['id']},
+            with _presenting({'kind':'claim','ref':claim['id']},method_members=self._method_members,
                     detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
                 rows=[(i,note) for i,note in enumerate(claim['limitations']) if _limitation_visible(claim,i)]
             visible.append(dict(claim,limitations=[note for _,note in rows],_limitation_positions=[i for i,_ in rows]))
@@ -1661,7 +1667,7 @@ class Renderer:
         for key, members in windows.items():
             sources = list(dict.fromkeys(c['scope']['dataset'] for c in members))
             if len(sources) < 2: continue
-            with _presenting({'kind':'claim','ref':members[0]['id']}, labels=self._labels):
+            with _presenting({'kind':'claim','ref':members[0]['id']}, labels=self._labels, method_members=self._method_members):
                 self._comparison_headers[key] = (_cell(_present(['scope','time_scope'], '共同比较窗口（适用于：', 'heading')) + '、'.join(_cell(n) for n in sources)
                     + '）：' + _period_heading(members[0], (), dates_only=True)
                     + '\n\n' + _cell(_present(['value','change_pct'], '变化率分母为前期值的绝对值；零分母或不可计算的量显示未知。', 'limitation')))
@@ -1756,7 +1762,7 @@ class Renderer:
                 if self._comparison_cell_covered(item, group) or self._curve_cell_covered(item, group):
                     continue
                 if type(item['value']) in (int, float, type(None)):
-                    with _presenting({'kind':'claim','ref':item['id']}, labels=self._labels):
+                    with _presenting({'kind':'claim','ref':item['id']}, labels=self._labels, method_members=self._method_members):
                         scalars.append([self._product_label(item), _shown_claim_value(item, for_table=True)])
                 else:
                     pieces.append(self._claim_text(item, context=context, include_context=False,
@@ -1896,7 +1902,7 @@ class Renderer:
             if tool in {'synthesize_time_series','curve_fitting'} else '')
         for portion in ('common','specific'):
             shown=[]
-            with _presenting({'kind':'claim','ref':claim['id']},labels=self._labels,
+            with _presenting({'kind':'claim','ref':claim['id']},labels=self._labels, method_members=self._method_members,
                     detail_paths=self._product_detail_paths.get(claim['id'],[]) if self._product_detail_paths is not None else None,
                     shown_details=shown):
                 value=reference_context_text(claim,members,portion=portion)
@@ -1962,19 +1968,19 @@ class Renderer:
             details=[]
             labels=[]
             for req,status,missing,coverage,_ in group:
-                with _presenting({'requirement_id':req['id']},labels=self._labels):
+                with _presenting({'requirement_id':req['id']},labels=self._labels, method_members=self._method_members):
                     details.extend(_public_gap_details(req,status,missing,coverage))
                     labels.append(_present(['status',status],STATUS_LABELS[status],'status_text'))
             details=list(dict.fromkeys(details))
             if audit_status == 'unavailable':
-                with _presenting({'requirement_id':first['id']},labels=self._labels):
+                with _presenting({'requirement_id':first['id']},labels=self._labels, method_members=self._method_members):
                     details.append(_cell(_present(['gap_context','publication_product_invalidated'], '提交前部分产物失效，相关结果与解释未完成', 'limitation')
                         if issue_code == 'publication_product_invalidated' else
                         _present(['audit_status','unavailable'], '本轮发布前语义审核不可用，待审开放文字未发布', 'limitation')))
             labels='、'.join(_cell(label) for label in dict.fromkeys(labels))
             # Canonical input is preserved in the answer's source snapshot,
             # not copied as unaudited protocol/instruction text into its body.
-            with _presenting({'requirement_id':first['id']},labels=self._labels):
+            with _presenting({'requirement_id':first['id']},labels=self._labels, method_members=self._method_members):
                 label=(_cell(_present(['source_request'],'原请求'))+('（'+str(number)+'）' if len(groups)>1 else '')) if first.get('request_root') else _cell(first.get('source_request',first['text']))
             value=label+'：'+labels+'；'+'；'.join(details)+'。'
             span=None
@@ -2007,7 +2013,7 @@ class Renderer:
         for claim, _, _, _, _ in pending:
             scale = _curve_display_scale(claim)
             path = claim["basis_refs"][0]["result_path"]
-            with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+            with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels, method_members=self._method_members,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
                 shown = (_declared_curve_number(claim["value"], scale) if claim["value"] is not None and
                          claim.get("target", {}).get("tool") == "curve_fitting" and len(path) == 3 and path[0] == "points" and path[-1] == "y" and scale in {"fraction", "percentage_points"}
@@ -2017,7 +2023,7 @@ class Renderer:
                         self._claim_label(first, ['value'], '已核值与单位', 'column_label')], rows)
         notes=[]
         for claim,*_ in pending:
-            with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels,
+            with _presenting({'kind':'claim','ref':claim['id']}, labels=self._labels, method_members=self._method_members,
                 detail_paths=self._product_detail_paths.get(claim['id'], []) if self._product_detail_paths is not None else None):
                 note = _curve_declared_note(claim)
             if note and note not in notes: notes.append(note)
@@ -2037,14 +2043,14 @@ class Renderer:
         if kind == 'claim':
             self.add_claim(product, context=context, part_id=part_id, ref=ref, requirement_ids=requirement_ids)
         else:
-            with _presenting({'kind':kind,'ref':ref}, labels=self._labels,
+            with _presenting({'kind':kind,'ref':ref}, labels=self._labels, method_members=self._method_members,
                     detail_paths=self._product_detail_paths.get(ref, []) if self._product_detail_paths is not None else None,
                     shown_details=self._rendered_details.setdefault(ref,[]) if kind=='effect' else None):
                 value = artifact_text(product) if kind == 'artifact' else effect_text(product)
             self.add(value, part_id=part_id, kind=kind, ref=ref, requirement_ids=requirement_ids)
 
     def add_hypothesis(self, part, decision):
-        with _presenting({'kind':'hypothesis','ref':part['part_id']},labels=self._labels):
+        with _presenting({'kind':'hypothesis','ref':part['part_id']},labels=self._labels, method_members=self._method_members):
             value=hypothesis_text(part,decision) if decision['disposition']=='accept' else None
         self.add(value,part_id=part['part_id'],kind='hypothesis',ref=part['hypothesis_id'],
             requirement_ids=part['requirement_ids'],
@@ -2085,7 +2091,7 @@ class Renderer:
         return "\n\n".join(self._pieces)
 
 
-def rendered_text(answer, row):
+def rendered_text(answer, row, *, spans=None):
     """Read a member's exact Unicode span from its one accepted public body."""
     start, end = row.get('start'), row.get('end')
     if start is None and end is None:
@@ -2097,22 +2103,30 @@ def rendered_text(answer, row):
     if (type(start) is not int or type(end) is not int
             or not 0 <= start < end <= len(body)):
         raise ContractError('answer_detail_binding', '正式成员的原正文区间无效。')
-    value = body[start:end]
+    key = (id(body), start, end)
+    original = spans.get(key) if spans is not None else None
+    if original is None:
+        value = body[start:end]
+        original = (body, value, digest(value))
+        if spans is not None:
+            spans[key] = original
+    _, value, content_sha256 = original
     # Old immutable originals remain data. Their redundant copy, when present,
     # must agree with the same body/span; no retired writer is resumed.
     if 'rendered_text' in row and row['rendered_text'] != value:
         raise ContractError('answer_detail_binding', '正式成员的原正文区间不一致。')
-    if row.get('content_sha256')!=digest(value) and 'rendered_text' not in row:
+    if row.get('content_sha256')!=content_sha256 and 'rendered_text' not in row:
         raise ContractError('answer_detail_binding', '正式成员的原正文区间摘要不一致。')
     return value
 
 
-def accepted_render_rows(answer, kinds=None, *, visible=False):
+def accepted_render_rows(answer, kinds=None, *, visible=False, spans=None):
     """Read the producer's accepted trace in saved order."""
+    spans = {} if spans is None else spans
     return (row for row in answer.get('render_trace', ())
             if row.get('disposition') == 'accepted'
             and (kinds is None or row.get('kind') in kinds)
-            and (not visible or rendered_text(answer, row)))
+            and (not visible or rendered_text(answer, row, spans=spans)))
 
 def rendered_product_refs(answer):
     products = {kind: set() for kind in ('claim', 'artifact', 'effect')}

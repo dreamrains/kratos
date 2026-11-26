@@ -346,33 +346,31 @@ def quantity_reference_ids(output_scope, claims, rows):
     return tuple(sorted(accepted))
 
 
-def product_detail_paths(output_scope, claims, effects):
+def product_detail_paths(output_scope, claims, effects, *, method_members=None):
     """Qualify actual method-detail members with the existing output guard.
 
     These are temporary scope views of the same receipt product, not new facts,
     grants or saved products. Open text still needs the original once review.
     """
     from copy import deepcopy
+    from .native import METHOD_FIELDS, method_members as producer_members
+    from .contracts import encode
+    method_cache = {} if method_members is None else method_members
     result = {}
     row_checks = {'frame_identity_checks':{}}  # this complete qualification only
+    qualified_methods = {}  # Same method/source roles within this output fence only.
     for product in claims:
         target=product.get('target',{});tool=target.get('tool')
-        from data_agent.tools.eda import top_n_method_items,segmentation_method_items,cohort_method_items,time_series_method_items,funnel_method_items
-        if tool=='top_n':key,items='ranking_method',top_n_method_items
-        elif tool=='segmentation_analysis':key,items='segmentation_method',segmentation_method_items
-        elif tool=='cohort_analysis':key,items='cohort_method',cohort_method_items
-        elif tool=='analyze_time_series':key,items='time_series_method',time_series_method_items
-        elif tool=='funnel_analysis':key,items='funnel_method',funnel_method_items
-        elif tool=='attribution_analysis':
-            from data_agent.tools.factor_analysis import attribution_method_items
-            key,items='attribution_method',attribution_method_items
-        elif tool=='ab_test':
-            from data_agent.tools.statistics import ab_method_items
-            key,items='ab_method',ab_method_items
-        else:continue
+        if tool not in {'top_n','segmentation_analysis','cohort_analysis','analyze_time_series',
+                        'funnel_analysis','attribution_analysis','ab_test'}:continue
+        key=METHOD_FIELDS[tool]
         method=target[key]
         allowed=[];identities=product['basis_refs'][0]['data_identities']
-        for item in items(method):
+        qualification=encode([tool,method,target['dataset'],target['parameters'],identities])
+        if qualification in qualified_methods:
+            result[product['id']]=deepcopy(qualified_methods[qualification])
+            continue
+        for item in producer_members(tool,method,members=method_cache):
             path,_,_,columns=item[:4];grain=item[4] if len(item)==5 else 'metadata'
             policy=(tool=='ab_test' and (path in (['method'],['design'],['unit_aggregation'])
                 or path==['analysis_unit'] and method['unit_aggregation'] is None))
@@ -384,19 +382,24 @@ def product_detail_paths(output_scope, claims, effects):
                     'data_identities':identities,'metrics':columns,'parameters':{}}
                 if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):continue
             allowed.append(['target',key,*path])
+        qualified_methods[qualification]=deepcopy(allowed)
         result[product['id']]=allowed
     for product in [*claims,*effects]:
         effect=product.get('action')=='transform_data'
         target=product.get('target',{})
         method=(product.get('details',{}) if effect else target).get('transform_method')
         if method is None:continue
-        from data_agent.tools.data_transform import transform_method_items,_transform_sources
+        from data_agent.tools.data_transform import _transform_sources
         args=product['arguments'] if effect else target['parameters']
         inputs=(product['before']['source_data_identities'] if effect else product['basis_refs'][0]['data_identities'])
         source_names=_transform_sources(args)
         prefix=['details' if effect else 'target','transform_method']
+        qualification=encode(['transform_data',effect,method,args,inputs])
+        if qualification in qualified_methods:
+            result[product['id']]=deepcopy(qualified_methods[qualification])
+            continue
         allowed=[[*prefix,'operation']]
-        for path,_,_,roles in transform_method_items(method,args['name']):
+        for path,_,_,roles in producer_members('transform_data',method,source=args['name'],members=method_cache):
             identities={name:inputs[name] for name in roles if name in inputs and name in source_names}
             if set(identities)!=set(roles):continue
             if output_scope is not None:
@@ -410,6 +413,7 @@ def product_detail_paths(output_scope, claims, effects):
                 candidates=([row],[],[],[view]) if effect else ([row],[view],[],[])
                 if disclosure_exclusions(*output_scope,*candidates,row_checks=row_checks):continue
             allowed.append([*prefix,*path])
+        qualified_methods[qualification]=deepcopy(allowed)
         result[product['id']]=allowed
     for product in [*claims,*effects]:
         effect=product.get('action')=='run_python'
@@ -432,7 +436,7 @@ def product_detail_paths(output_scope, claims, effects):
         effect=product.get('action')=='synthesize_time_series'
         method=(product.get('details',{}) if effect else product.get('target',{})).get('synthesis_method')
         if method is not None:
-            result[product['id']]=_synthesis_detail_paths(output_scope,product,method,effect,row_checks)
+            result[product['id']]=_synthesis_detail_paths(output_scope,product,method,effect,row_checks,method_cache)
     for effect in effects:
         details = effect.get('details', {})
         members = []
@@ -517,9 +521,8 @@ def product_detail_paths(output_scope, claims, effects):
             result[claim['id']]=allowed
         forecast=claim.get('target',{}).get('forecast_method')
         if forecast is not None:
-            from data_agent.tools.forecasting import forecast_method_items
             base=['target','forecast_method'];date=forecast['date_column'];members=[];allowed=[]
-            for path,_,_,fields,grain,source_path,_ in forecast_method_items(forecast):
+            for path,_,_,fields,grain,source_path,_ in producer_members('forecast',forecast,members=method_cache):
                 actual=[*base,*path]
                 if grain is None:allowed.append(actual)
                 else:members.append((actual,fields,grain,source_path))
@@ -536,25 +539,30 @@ def product_detail_paths(output_scope, claims, effects):
             result[claim['id']]=allowed
         contribution=claim.get('target',{}).get('contribution_method')
         if contribution is not None:
-            from data_agent.tools.eda import contribution_method_items
-            base=['target','contribution_method'];members=[];allowed=[]
-            for path,_,_,fields,grain,scope,_ in contribution_method_items(contribution):
-                actual=[*base,*path]
-                if grain is None:allowed.append(actual)
-                else:members.append((actual,fields,grain,scope))
-            for path,fields,grain,scope in members:
-                if output_scope is not None:
-                    view=dict(claim,target=dict(claim['target'],output_scope=dict(scope,fields=fields,granularity=grain)))
-                    row={'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
-                        'artifact_ids':[],'effect_ids':[],'data_identities':{},'metrics':fields,'parameters':{}}
-                    if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):continue
-                allowed.append(path)
+            qualification=encode(['contribute_decomposition',contribution,
+                claim['target']['dataset'],claim['target']['parameters'],claim['basis_refs'][0]['data_identities']])
+            if qualification in qualified_methods:
+                allowed=deepcopy(qualified_methods[qualification])
+            else:
+                base=['target','contribution_method'];members=[];allowed=[]
+                for path,_,_,fields,grain,scope,_ in producer_members('contribute_decomposition',contribution,members=method_cache):
+                    actual=[*base,*path]
+                    if grain is None:allowed.append(actual)
+                    else:members.append((actual,fields,grain,scope))
+                for path,fields,grain,scope in members:
+                    if output_scope is not None:
+                        view=dict(claim,target=dict(claim['target'],output_scope=dict(scope,fields=fields,granularity=grain)))
+                        row={'id':claim['id'],'kind':'measurement','claim_ids':[claim['id']],
+                            'artifact_ids':[],'effect_ids':[],'data_identities':{},'metrics':fields,'parameters':{}}
+                        if disclosure_exclusions(*output_scope,[row],[view],[],[],row_checks=row_checks):continue
+                    allowed.append(path)
+                qualified_methods[qualification]=deepcopy(allowed)
             result[claim['id']]=allowed
         curve=claim.get('target',{}).get('curve_observation')
         if curve is not None:
-            from data_agent.tools.curve_fitting import curve_method_items,curve_point_method_items
+            from data_agent.tools.curve_fitting import curve_point_method_items
             base=['target','curve_observation'];allowed=[];members=[]
-            for path,_,_,fields,grain,source_path,_ in curve_method_items(curve):
+            for path,_,_,fields,grain,source_path,_ in producer_members('curve_fitting',curve,members=method_cache):
                 actual=[*base,*path]
                 if grain is None:allowed.append(actual)
                 else:members.append((actual,fields,grain,source_path))
@@ -565,7 +573,7 @@ def product_detail_paths(output_scope, claims, effects):
                 points=(list(enumerate(claim['value'])) if point_path==['points'] else [(point_path[1],claim['target']['curve_point'])])
                 for index,point in points:
                     point_base=['value',index] if point_path==['points'] else ['target','curve_point']
-                    for path,_,_,fields in curve_point_method_items(point,claim['target']['parameters'],'quantity'):
+                    for path,_,_,fields in curve_point_method_items(point,claim['target']['parameters'],'quantity',members=method_cache):
                         key=path[0];source_path=['points',index,key]
                         members.append(([*point_base,*path],fields,'metadata' if key=='column' else 'aggregate',
                             ['parameters'] if key=='column' else source_path))
@@ -681,11 +689,12 @@ def _synthesis_default_path(product):
     return ['parameters'] if product.get('action')=='synthesize_time_series' else product['basis_refs'][0]['result_path']
 
 
-def _synthesis_detail_paths(output_scope,product,method,effect,checks):
+def _synthesis_detail_paths(output_scope,product,method,effect,checks,method_cache):
     base=['details' if effect else 'target','synthesis_method']
-    from data_agent.tools.multifile import synthesis_method_items,synthesis_contribution_items
+    from data_agent.tools.multifile import synthesis_contribution_items
+    from .native import method_members
     allowed=[];members=[]
-    for path,_,_,source,fields,source_path,_ in synthesis_method_items(method):
+    for path,_,_,source,fields,source_path,_ in method_members('synthesize_time_series',method,members=method_cache):
         actual=[*base,*path]
         if source_path is None:allowed.append(actual)
         else:members.append((actual,source,fields,source_path))
@@ -693,7 +702,7 @@ def _synthesis_detail_paths(output_scope,product,method,effect,checks):
         for index,group in enumerate(product.get('target',{}).get('synthesis_contributions',())):
             for source in group:
                 detail=group[source]
-                for path,_,_,fields in synthesis_contribution_items(detail):
+                for path,_,_,fields in synthesis_contribution_items(detail,members=method_cache):
                     source_path=['parameters'] if path[0] in {'date_column','metric_column'} else ['aligned_data',index,source]
                     members.append((['target','synthesis_contributions',index,source,*path],source,fields,source_path))
     for path,source,fields,source_path in members:

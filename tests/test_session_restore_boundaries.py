@@ -12,6 +12,7 @@ from tests.support.publication_inputs import persist_original_data,read_original
 @pytest.mark.parametrize('kind',['csv','excel','json','sql'])
 def test_identityless_history_never_parses_a_file_or_promotes_a_backup(engine,tmp_path,monkeypatch,kind):
     from data_agent.agent.loop import AgentLoop
+    from data_agent.agent.context import use_agent_context
     loop,cfg=engine;sid='historical_'+kind
     root=cfg.sessions_resolved/sid;(root/'data').mkdir(parents=True)
     source=tmp_path/'original.csv';source.write_bytes(b'amount\n7\n13\n22\n')
@@ -19,15 +20,17 @@ def test_identityless_history_never_parses_a_file_or_promotes_a_backup(engine,tm
         'source_path':str(source),'source_fmt':kind,'rows':3,'columns':['amount']}}),encoding='utf-8')
     pd.DataFrame({'amount':[999]}).to_pickle(root/'data'/'saved.pkl')
     restored=AgentLoop(client=object(),session_id=sid)
-    scope=restored.context.refresh_workspace_scope();entered=[]
+    with use_agent_context(restored.context):scope=restored.context.refresh_workspace_scope()
+    entered=[]
     def forbidden(*args,**kwargs):entered.append(args);raise AssertionError('Cold history cannot execute an input')
     for name in ('read_csv','read_excel','read_json','read_pickle','read_parquet','read_sql'):
         monkeypatch.setattr(pd,name,forbidden)
     before={str(p):p.read_bytes() for p in root.rglob('*') if p.is_file()}
-    restored._restore_workspace()
-    assert not entered and restored.context.workspace_scope==scope
-    assert restored.context.workspace._publication_source_identities()=={}
-    assert restored.context.workspace.get('saved') is None
+    with use_agent_context(restored.context):
+        restored._restore_workspace()
+        assert not entered and restored.context.workspace_scope==scope
+        assert restored.context.workspace._publication_source_identities()=={}
+        assert restored.context.workspace.get('saved') is None
     assert before=={str(p):p.read_bytes() for p in root.rglob('*') if p.is_file()}
     assert source.read_bytes()==b'amount\n7\n13\n22\n'
 
@@ -35,20 +38,22 @@ def test_identityless_history_never_parses_a_file_or_promotes_a_backup(engine,tm
 def test_exact_snapshot_restores_without_source_replay_or_execution_permission(engine,tmp_path,monkeypatch):
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
-    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,_NativeProductModel
     loop,cfg=engine
     persist_original_data(loop,'saved',pd.DataFrame({'amount':[7,13,22]}))
     identity=deepcopy(loop.context.workspace._publication_data_identity('saved'))
-    restored=AgentLoop(client=object(),session_id=loop.session_id)
-    scope=restored.context.refresh_workspace_scope();entered=[]
+    restored=AgentLoop(client=object(),session_id=loop.session_id,
+        auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('describe_dataset',)))
+    with use_agent_context(restored.context):scope=restored.context.refresh_workspace_scope()
+    entered=[]
     def forbidden(*args,**kwargs):entered.append(args);raise AssertionError('Restore must not parse an input file')
     monkeypatch.setattr(pd,'read_csv',forbidden)
-    restored._restore_workspace()
-    assert not entered and restored.context.workspace_scope==scope and scope.phase=='idle'
-    assert restored.context.workspace._publication_data_identity('saved')==identity
-    assert restored.context.workspace.get('saved') is None
-    assert read_original_frame(restored,'saved')['amount'].tolist()==[7,13,22]
     with use_agent_context(restored.context):
+        restored._restore_workspace()
+        assert not entered and restored.context.workspace_scope==scope and scope.phase=='idle'
+        assert restored.context.workspace._publication_data_identity('saved')==identity
+        assert restored.context.workspace.get('saved') is None
+        assert read_original_frame(restored,'saved')['amount'].tolist()==[7,13,22]
         native_operation_request(restored,'计算当前saved的amount合计，不读其他来源。',['describe_dataset'])
         rid,result=native_tool_receipt(restored,'registry','describe_dataset',
             {'name':'saved','record_count':False,'sum_columns':['amount']})

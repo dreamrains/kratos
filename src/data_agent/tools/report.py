@@ -544,12 +544,13 @@ def export_assistant_reply(session_id: str, content: str = "", format: str = "ma
 
 def _publication_appendix(answer):
     """Use only the verified persisted answer from this export."""
+    _render_spans = {}
     from data_agent.agent.publication.answer_source import build_view
     from data_agent.agent.publication.renderer import accepted_render_rows
-    view,catalog=build_view(answer,'turn')
+    view,catalog=build_view(answer,'turn',spans=_render_spans)
     selected={row['ref'] for row in view['products']}
     selected.update(row['claim_id'] for row in catalog.values() if row.get('claim_id'))
-    for trace in accepted_render_rows(answer,visible=True):
+    for trace in accepted_render_rows(answer,visible=True, spans=_render_spans):
         selected.update(trace.get('evidence_refs',()))
     host=answer['source_snapshot']
     proofs = {p["receipt_id"]: p for c in host["claims"] if c['id'] in selected for p in c["basis_refs"]}

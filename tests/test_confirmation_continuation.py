@@ -150,11 +150,13 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
                     self.actions[0]=('ask_user_question',dict(question,question='换个说法：这次采用哪两个六天窗口？',reuse_decision_id=reference))
             response=super().chat(messages,system=system,**kwargs)
             if after_card:
-                from data_agent.llm.client import ToolCall
-                # C14 sees the exact comparison together with its load and
-                # registration. Its turn remains suspended at the real card.
-                response.tool_calls.append(ToolCall('pending_comparison', 'compare_periods', deepcopy(args)))
                 self.actions.extend(after_card)
+            if any(call.name=='ask_user_question' and call.arguments.get('necessary_scope')
+                    and not call.arguments.get('reuse_decision_id') for call in response.tool_calls):
+                from data_agent.llm.client import ToolCall
+                # The real card precedes this pending comparison in the same
+                # response. Loading must not execute it before the window choice.
+                response.tool_calls.append(ToolCall('pending_comparison', 'compare_periods', deepcopy(args)))
             for call in response.tool_calls:
                 if call.name=='submit_answer':
                     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -163,6 +165,9 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
             return response
     args = {"name": "orders", "date_col": "day", "metrics": "amount", "period_a": "2026-09-01~2026-09-06", "period_b": "2026-09-07~2026-09-12"}
     model = Model(content, "orders", "compare_periods", args, [{"kind": "measurement", "scope": scope}], preparatory_calls=[("load_data", {"source":str(source),"name":"orders"}), ("start_analysis", {"datasets":["orders"]}), ("ask_user_question", method), ("ask_user_question", malformed), ("ask_user_question", question), ("ask_user_question", question)], batch_actions=True)
+    import hashlib
+    model.authorization_permissions=('load_data','start_analysis','ask_user_question','compare_periods','tool_search')
+    model.authorization_files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}]
     loop.client = model; loop.auxiliary_llm_client = model
     if streaming:
         declare_review_original(loop,original=content)

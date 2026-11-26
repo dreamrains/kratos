@@ -5,24 +5,31 @@ from data_agent.agent.publication.renderer import accepted_render_rows, rendered
 from data_agent.agent.publication.renderer import STATUS_LABELS
 
 
-def _basis_text(answer, traces, claim_id):
+def _basis_text(answer, traces, claim_id, *, spans=None, context_rows=None):
     """Read saved product text and its saved shared boundaries without authoring."""
-    text = [rendered_text(answer, trace) for trace in traces]
+    _render_spans = {} if spans is None else spans
+    text = [rendered_text(answer, trace, spans=_render_spans) for trace in traces]
     from data_agent.agent.publication.answer_references import quantity_members
     from data_agent.agent.publication.answer_source import method_context_members
     members=quantity_members([binding for trace in traces for binding in
         ([trace['host_binding']] if trace.get('inline') and 'host_binding' in trace else trace.get('host_bindings',()))])
-    for trace in accepted_render_rows(answer,{'limitation'},visible=True):
+    if context_rows is None:
+        context_rows={id(row):(row,None) for row in accepted_render_rows(answer,{'limitation'},visible=True,spans=_render_spans)}
+    for key,(trace,scope_members) in context_rows.items():
         if 'scope_bindings' in trace:
-            if any(row['claim_id']==claim_id and row in members for row in method_context_members(answer,trace)):
-                text.append(rendered_text(answer, trace))
+            if scope_members is None:
+                scope_members=method_context_members(answer,trace,spans=_render_spans)
+                context_rows[key]=(trace,scope_members)
+            if any(row['claim_id']==claim_id and row in members for row in scope_members):
+                text.append(rendered_text(answer, trace, spans=_render_spans))
         elif claim_id in trace.get('limitation_scope',{}).get('claims',()) or claim_id in trace.get('scope_claims',()):
-            text.append(rendered_text(answer, trace))
+            text.append(rendered_text(answer, trace, spans=_render_spans))
     return '\n\n'.join(dict.fromkeys(text))
 
 
 def _saved_status_label(answer, requirement_id, status):
-    for trace in accepted_render_rows(answer, {'constraint'}):
+    _render_spans = {}
+    for trace in accepted_render_rows(answer, {'constraint'}, spans=_render_spans):
         position=trace.get('presentation_position',{})
         if (position.get('owner')=={'requirement_id':requirement_id}
                 and position.get('path')==['status',status] and trace.get('owner_ranges')
@@ -31,13 +38,14 @@ def _saved_status_label(answer, requirement_id, status):
     return STATUS_LABELS.get(status,status)
 
 
-def _reviewed_guidance(answer, requirement, current_claim_ids, requirement_current, *, execution_text_current=None):
+def _reviewed_guidance(answer, requirement, current_claim_ids, requirement_current, *, execution_text_current=None, spans=None):
     """Read typed, reviewed original spans; never infer actions from prose."""
+    _render_spans = {} if spans is None else spans
     result = []
     if not requirement_current:
         return result
-    for trace in accepted_render_rows(answer, {'text'}, visible=True):
-        value = rendered_text(answer, trace)
+    for trace in accepted_render_rows(answer, {'text'}, visible=True, spans=_render_spans):
+        value = rendered_text(answer, trace, spans=_render_spans)
         start, end = trace.get("start"), trace.get("end")
         refs = trace.get("claim_refs")
         if (trace.get("semantic_reviewed") is not True
@@ -45,7 +53,6 @@ def _reviewed_guidance(answer, requirement, current_claim_ids, requirement_curre
                 or requirement["id"] not in trace.get("requirement_ids", [])
                 or not isinstance(value, str) or not value
                 or type(start) is not int or type(end) is not int or not 0 <= start < end <= len(answer["body"])
-                or answer["body"][start:end] != value
                 or not isinstance(refs, list) or not set(refs).issubset(current_claim_ids)
                 or any(execution_text_current is None or not execution_text_current(binding)
                        for binding in trace.get('host_bindings', ()) if binding['kind']=='execution_text')):
@@ -57,15 +64,16 @@ def _reviewed_guidance(answer, requirement, current_claim_ids, requirement_curre
     return result
 
 
-def _quantity_text_rows(answer):
+def _quantity_text_rows(answer, *, spans=None):
     """Actual accepted operand spans, without granting their parent product."""
+    _render_spans = {} if spans is None else spans
     from data_agent.agent.publication.answer_references import quantity_members
-    formal={row['ref'] for row in accepted_render_rows(answer,{'claim'},visible=True)}
+    formal={row['ref'] for row in accepted_render_rows(answer,{'claim'},visible=True, spans=_render_spans)}
     result=[]
-    for trace in accepted_render_rows(answer,{'text'},visible=True):
+    for trace in accepted_render_rows(answer,{'text'},visible=True, spans=_render_spans):
         start,end=trace.get('start'),trace.get('end')
         if (trace.get('semantic_reviewed') is not True or type(start) is not int or type(end) is not int
-                or not 0<=start<end<=len(answer['body']) or answer['body'][start:end]!=rendered_text(answer, trace)):continue
+                or not 0<=start<end<=len(answer['body']) or rendered_text(answer, trace, spans=_render_spans) is None):continue
         members=quantity_members(trace.get('host_bindings',()))
         for cid in dict.fromkeys(row['claim_id'] for row in members if row['claim_id'] not in formal):
             selected=[row for row in members if row['claim_id']==cid]
@@ -74,23 +82,24 @@ def _quantity_text_rows(answer):
     return result
 
 
-def workbench_answer_scope(answer, receipt_owners):
+def workbench_answer_scope(answer, receipt_owners, *, spans=None):
     """The saved answer's membership, used only to avoid opening redundant originals."""
-    claims = list(accepted_render_rows(answer, {'claim'}))
+    _render_spans = {} if spans is None else spans
+    claims = list(accepted_render_rows(answer, {'claim'}, spans=_render_spans))
     outcomes = {row['requirement_id']: row['status'] for row in answer['requirement_outcomes']}
     host = answer['source_snapshot']
     completed = {req['id'] for req in host['requirements']
                  if req.get('request_root') and outcomes.get(req['id']) == 'answered'}
-    references=[row[0] for row in _quantity_text_rows(answer)]
+    references=[row[0] for row in _quantity_text_rows(answer, spans=_render_spans)]
     return {
-        'visible': [row['ref'] for row in claims if rendered_text(answer, row)]
-                   + [row['ref'] for row in accepted_render_rows(answer,{'hypothesis'},visible=True)
+        'visible': [row['ref'] for row in claims if rendered_text(answer, row, spans=_render_spans)]
+                   + [row['ref'] for row in accepted_render_rows(answer,{'hypothesis'},visible=True, spans=_render_spans)
                        if row.get('semantic_reviewed') is True]+references,
         'references':references,
         'claims': [row['ref'] for row in claims],
         'pending': [rid for rid, status in outcomes.items() if status not in {'answered', 'withdrawn'}],
         'closed': [rid for rid, status in outcomes.items() if status in {'answered', 'withdrawn'}],
-        'guidance': list(dict.fromkeys(rid for trace in accepted_render_rows(answer,{'text'},visible=True)
+        'guidance': list(dict.fromkeys(rid for trace in accepted_render_rows(answer,{'text'},visible=True, spans=_render_spans)
             if trace.get('purpose')=='conditional_action' and trace.get('semantic_reviewed') is True
             for rid in trace.get('requirement_ids',()))),
         'receipts': sorted({proof['receipt_id'] for claim in host['claims'] for proof in claim['basis_refs']
@@ -99,9 +108,13 @@ def workbench_answer_scope(answer, receipt_owners):
 
 
 def build_workbench_view(state, *, current_request=None):
+    _render_spans = {}
     conclusions, pending, guidance_rows, seen, bases = [], [], [], set(), {}
     if state is None:
         return {"current_results":[],"verified_conclusions":[],"verified_total":0,"pending_findings":[],"reviewed_guidance":[]}
+    from data_agent.agent.publication.products import _implementation
+    implementation = _implementation() if any(r.get('product_ref') for r in state.tool_receipts) else None
+    method_members = {}
     from data_agent.session.workspace import workspace,persisted_receipt_identity_matches
     from data_agent.agent.publication.facts import artifact_identity_matches
     from data_agent.agent.context import get_current_context
@@ -138,7 +151,7 @@ def build_workbench_view(state, *, current_request=None):
                         original_bytes[rid] = actual == receipt
                     else:
                         from data_agent.agent.publication.products import read_products
-                        products, _ = read_products(state, receipt)
+                        products, _ = read_products(state, receipt, implementation=implementation,method_members=method_members)
                         original_bytes[rid] = [p for c in products for p in c['basis_refs']]
                 except (ValueError, OSError, KeyError, TypeError) as exc:
                     if getattr(exc, 'code', '') == 'product_currentness_unknown':
@@ -211,7 +224,7 @@ def build_workbench_view(state, *, current_request=None):
             # those originals without writing to the legacy session.
             try:
                 historical[sha] = read_answer(state.session_id, reference)
-                scope = workbench_answer_scope(historical[sha], receipt_owners)
+                scope = workbench_answer_scope(historical[sha], receipt_owners, spans=_render_spans)
             except (ValueError, OSError, KeyError, TypeError):
                 historical[sha], scope = None, None
         scopes.append(scope)
@@ -228,18 +241,19 @@ def build_workbench_view(state, *, current_request=None):
             answer = historical[sha] if sha in historical else read_answer(state.session_id, reference)
             if answer is None:
                 raise ValueError('Current or historical answer original is unavailable')
-            verified_scope = workbench_answer_scope(answer, receipt_owners)
+            verified_scope = workbench_answer_scope(answer, receipt_owners, spans=_render_spans)
             accepted_claims.update(verified_scope['claims'])
             completed_receipts.update(verified_scope['receipts'])
             host = answer["source_snapshot"]
             claims = {claim['id']: claim for claim in host['claims']}
+            context_rows={id(row):(row,None) for row in accepted_render_rows(answer,{'limitation'},visible=True,spans=_render_spans)}
             claim_order = {cid: index for index, cid in enumerate(claims)}
             accepted = {}
-            for trace in accepted_render_rows(answer, {'claim'}, visible=True):
+            for trace in accepted_render_rows(answer, {'claim'}, visible=True, spans=_render_spans):
                 accepted.setdefault(trace['ref'], []).append(trace)
             original_requirements = {r['id']: r for r in host['requirements']}
             from data_agent.agent.hypotheses import candidate_evidence_snapshot
-            reviewed = {t['ref']: t for t in accepted_render_rows(answer,{'hypothesis'},visible=True)
+            reviewed = {t['ref']: t for t in accepted_render_rows(answer,{'hypothesis'},visible=True, spans=_render_spans)
                         if t.get('semantic_reviewed') is True}
             for part in host.get('hypotheses', []):
                 hid = part['hypothesis_id']
@@ -263,7 +277,7 @@ def build_workbench_view(state, *, current_request=None):
                 metadata_unknown = any(unknown_metadata(c['basis_refs']) for c in support)
                 reviewed_current = current and fresh and semantic_accepted
                 if reviewed_current and trace['relation'] in {'supported', 'refuted'}:
-                    conclusions.append({'id': hid, 'claim': part['text'], 'summary': rendered_text(answer, trace),
+                    conclusions.append({'id': hid, 'claim': part['text'], 'summary': rendered_text(answer, trace, spans=_render_spans),
                         'confidence': 'semantic_reviewed', 'relation': trace['relation'], 'dataset': part['dataset'],
                         'answer_id': answer['answer_id']})
                 else:
@@ -271,8 +285,8 @@ def build_workbench_view(state, *, current_request=None):
                         'status': 'unassessed' if metadata_unknown else 'stale' if not current else 'evidence_insufficient' if reviewed_current else 'unassessed',
                         'status_label': ('元数据当前性未核实' if metadata_unknown else '失效历史候选关系' if not current else
                             ('候选关系有争议' if trace['relation']=='contested' else '证据不足') if reviewed_current else '候选关系待审核'),
-                        'basis': rendered_text(answer, trace) or '',
-                        'gap': '缺少同会话实际元数据运行所有者；原关系仅作历史' if metadata_unknown else rendered_text(answer, trace) if reviewed_current else '来源/业务已变化' if not current else execution_issue or '测量快照变化或原关系未审核',
+                        'basis': rendered_text(answer, trace, spans=_render_spans) or '',
+                        'gap': '缺少同会话实际元数据运行所有者；原关系仅作历史' if metadata_unknown else rendered_text(answer, trace, spans=_render_spans) if reviewed_current else '来源/业务已变化' if not current else execution_issue or '测量快照变化或原关系未审核',
                         'relation': trace.get('relation'), 'answer_id': answer['answer_id'], 'next_step': ''})
             for cid in sorted(accepted.keys() & claims.keys(), key=claim_order.__getitem__):
                 if cid in seen:
@@ -280,27 +294,27 @@ def build_workbench_view(state, *, current_request=None):
                 claim = claims[cid]
                 from data_agent.agent.publication.renderer import product_label
                 from data_agent.agent.publication.answer_source import accepted_product_detail_paths
-                label=product_label(claim,allowed_paths=accepted_product_detail_paths(answer,'claim',cid))
+                label=product_label(claim,allowed_paths=accepted_product_detail_paths(answer,'claim',cid, spans=_render_spans))
                 seen.add(cid)
                 current=claim_current(claim)
                 if not current:
                     metadata_unknown = unknown_metadata(claim["basis_refs"])
-                    pending.append({"id": claim["id"], "claim": label, "status": "unassessed" if metadata_unknown else "stale", "status_label": "元数据当前性未核实" if metadata_unknown else "失效历史结果（当前源身份无法核实）", "basis": "历史已接受结果：" + _basis_text(answer,accepted[cid],cid), "gap": "缺少同会话实际元数据运行所有者；原目录仅作历史，不授当前结论" if metadata_unknown else "数据版本、授权范围、目录快照、原回执或原假设产物身份已变化/无法核实", "next_step": "在实际会话中核对当前元数据范围" if metadata_unknown else "在当前数据范围重新计算"})
+                    pending.append({"id": claim["id"], "claim": label, "status": "unassessed" if metadata_unknown else "stale", "status_label": "元数据当前性未核实" if metadata_unknown else "失效历史结果（当前源身份无法核实）", "basis": "历史已接受结果：" + _basis_text(answer,accepted[cid],cid, spans=_render_spans,context_rows=context_rows), "gap": "缺少同会话实际元数据运行所有者；原目录仅作历史，不授当前结论" if metadata_unknown else "数据版本、授权范围、目录快照、原回执或原假设产物身份已变化/无法核实", "next_step": "在实际会话中核对当前元数据范围" if metadata_unknown else "在当前数据范围重新计算"})
                     continue
                 trace = current_product_trace(claim, accepted[cid], original_requirements)
                 if trace is None:
                     pending.append({'id':claim['id'],'claim':label,'status':'stale',
-                        'status_label':'历史交付（已退出当前业务范围）','basis':'原已接受结果：'+_basis_text(answer,accepted[cid],cid),
+                        'status_label':'历史交付（已退出当前业务范围）','basis':'原已接受结果：'+_basis_text(answer,accepted[cid],cid, spans=_render_spans,context_rows=context_rows),
                         'gap':'原业务义务已换源、撤回或等待新源派生重建；原结果保留审计，不作为当前业务结论。','next_step':''})
                     continue
-                bases[claim['id']] = _basis_text(answer,[trace],cid)
+                bases[claim['id']] = _basis_text(answer,[trace],cid, spans=_render_spans,context_rows=context_rows)
                 conclusions.append({"id": claim["id"], "claim": label,
-                    "summary": bases[claim['id']] if trace.get('inline') else rendered_text(answer, trace), "confidence": "host_verified",
+                    "summary": bases[claim['id']] if trace.get('inline') else rendered_text(answer, trace, spans=_render_spans), "confidence": "host_verified",
                     "dataset": claim["scope"]["dataset"], "answer_id": reference["answer_id"]})
-            for identity,cid,value_trace,members in _quantity_text_rows(answer):
+            for identity,cid,value_trace,members in _quantity_text_rows(answer, spans=_render_spans):
                 if identity in seen or cid not in claims:continue
                 seen.add(identity)
-                claim=claims[cid];basis=_basis_text(answer,[value_trace],cid)
+                claim=claims[cid];basis=_basis_text(answer,[value_trace],cid, spans=_render_spans,context_rows=context_rows)
                 current=claim_current(claim)
                 trace=current_product_trace(claim,[value_trace],original_requirements) if current else None
                 if trace is None:
@@ -334,10 +348,10 @@ def build_workbench_view(state, *, current_request=None):
                 detail = receipt.get('detail_ref', {})
                 return identities_current(identities) and artifact_identity_matches(state.session_id,
                     dict(detail,session_id=state.session_id))
-            texts=list(accepted_render_rows(answer,{'text'},visible=True))
+            texts=list(accepted_render_rows(answer,{'text'},visible=True, spans=_render_spans))
             if any(row.get('purpose')=='conditional_action' and row.get('semantic_reviewed') is True for row in texts):
                 from data_agent.agent.publication.answer_source import build_view
-                _,catalog=build_view(answer,'turn')
+                _,catalog=build_view(answer,'turn',spans=_render_spans,method_members=method_members)
                 # Exact rendered operands can support the accepted advice
                 # without publishing the rest of their private table/series.
                 rendered=set(accepted) | {row['claim_id'] for row in catalog.values() if row.get('claim_id')}
@@ -347,7 +361,8 @@ def build_workbench_view(state, *, current_request=None):
                     trace=current_product_trace(claims[cid],traces,original_requirements) if traces else None
                     if trace is not None:
                         guidance_claims.add(cid)
-                        bases.setdefault(cid,_basis_text(answer,[trace],cid))
+                        if cid not in bases:
+                            bases[cid]=_basis_text(answer,[trace],cid, spans=_render_spans,context_rows=context_rows)
             for outcome in answer["requirement_outcomes"]:
                 rid = outcome["requirement_id"]
                 if rid in seen:
@@ -355,7 +370,7 @@ def build_workbench_view(state, *, current_request=None):
                 seen.add(rid)
                 req = original_requirements[rid]
                 guidance = _reviewed_guidance(answer, req, guidance_claims,
-                    rid in live and outcome['status']!='withdrawn', execution_text_current=execution_text_current)
+                    rid in live and outcome['status']!='withdrawn', execution_text_current=execution_text_current, spans=_render_spans)
                 guidance_rows.extend(row for row in guidance if row['purpose']=='conditional_action')
                 if outcome["status"] not in {"answered", "withdrawn"}:
                     # Only this requirement's accepted deliveries and explicitly
@@ -367,7 +382,7 @@ def build_workbench_view(state, *, current_request=None):
                         basis = "该需求尚无已核且已接受的结果；具体证据缺口见下方。"
                     explanations = [g["text"] for g in guidance if g["purpose"] == "limitation"]
                     actions = [g["text"] for g in guidance if g["purpose"] == "conditional_action"]
-                    saved_gap='\n\n'.join(dict.fromkeys(rendered_text(answer, trace) for trace in accepted_render_rows(answer,{'gap'},visible=True)
+                    saved_gap='\n\n'.join(dict.fromkeys(rendered_text(answer, trace, spans=_render_spans) for trace in accepted_render_rows(answer,{'gap'},visible=True, spans=_render_spans)
                         if rid in trace['requirement_ids']))
                     pending.append({"id": rid, "claim": req["text"], "status": outcome["status"],
                         "status_label": _saved_status_label(answer,rid,outcome['status']), "basis": basis,
@@ -409,7 +424,8 @@ def build_workbench_view(state, *, current_request=None):
         except (OSError, ValueError, KeyError, TypeError):
             continue
     return {"current_results": current_results(state, current_request=current_request,
-                accepted_claims=accepted_claims, completed_receipts=completed_receipts),
+                accepted_claims=accepted_claims, completed_receipts=completed_receipts,implementation=implementation,
+                method_members=method_members),
             "verified_conclusions": conclusions, "verified_total": len(conclusions), "pending_findings": pending,
             "reviewed_guidance":guidance_rows}
 
@@ -418,7 +434,7 @@ from data_agent.agent.publication.contracts import digest, encode
 from data_agent.agent.publication.contracts import encode, digest
 from data_agent.agent.publication.products import read_products, verify_product_receipts
 
-def current_results(state, *, accepted_claims, completed_receipts, current_request=None):
+def current_results(state, *, accepted_claims, completed_receipts, implementation, method_members, current_request=None):
     if state is None:
         return []
     from data_agent.agent.context import get_current_context
@@ -486,10 +502,11 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
                 claims = [p for p in host['claims'] if p['basis_refs'][0]['receipt_id'] == receipt['id']]
                 gaps = [g for g in read.gaps if g.get('receipt_id') == receipt['id']]
                 from data_agent.agent.publication.products import public_product_view
-                claims,gaps,detail_paths=public_product_view(context,receipt,claims,gaps)
+                claims,gaps,detail_paths=public_product_view(context,receipt,claims,gaps,method_members=method_members)
             else:
                 previous = read.native_checks.get(receipt['id']) if read else None
-                claims, gaps, detail_paths = read_products(state, receipt, previous=previous,for_display=True) if previous else read_products(state, receipt,for_display=True)
+                claims, gaps, detail_paths = read_products(state, receipt, previous=previous,
+                    for_display=True,implementation=implementation,method_members=method_members)
             visible = [c for c in claims if c['id'] not in accepted_claims]
             if not visible and not gaps:
                 continue
@@ -499,10 +516,10 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
                 continue
             row = {'id': receipt['id'], 'status': 'partial' if gaps else 'ready', 'receipt_id': receipt['id'],
                    'label': '已核计算与范围缺口；原请求完成另行裁决' if gaps else '已核计算产品；原请求完成另行裁决',
-                   'rendered_content': _render_receipt(visible, claims, gaps, detail_paths),
+                   'rendered_content': _render_receipt(visible, claims, gaps, detail_paths,method_members),
                    'view_digest': digest(encode({'claims': visible, 'gaps': gaps,'detail_paths':{c['id']:detail_paths.get(c['id'],[]) for c in visible}}))}
             if selected:
-                row['reply_content'] = row['rendered_content'] if selected == visible else _render_receipt(selected, claims, gaps, detail_paths)
+                row['reply_content'] = row['rendered_content'] if selected == visible else _render_receipt(selected, claims, gaps, detail_paths,method_members)
             groups.append(row)
         except (ValueError, OSError, KeyError, TypeError) as exc:
             code = getattr(exc, 'code', 'product_unavailable')
@@ -529,9 +546,9 @@ def current_results(state, *, accepted_claims, completed_receipts, current_reque
             'reply_artifacts': [chart], 'view_digest': digest(encode(artifact))})
     return groups
 
-def _render_receipt(selected, claims, gaps, detail_paths):
+def _render_receipt(selected, claims, gaps, detail_paths, method_members):
     from data_agent.agent.publication.renderer import Renderer, verified_limit_text
-    renderer = Renderer(product_detail_paths=detail_paths)
+    renderer = Renderer(product_detail_paths=detail_paths,method_members=method_members)
     renderer.bind_products(selected)
     for claim in selected:
         renderer.add_product('claim', claim, context=claims, part_id=claim['id'], requirement_ids=())

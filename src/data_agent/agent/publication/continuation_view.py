@@ -14,6 +14,7 @@ from .deliveries import chart_publication_gap
 
 def qualify_prior_readback(loop, frame, root, owner, arguments):
     """Qualify an exact AcceptedAnswer and its actual published members."""
+    _render_spans = {}
     proposal = arguments.get('readback')
     if proposal is None: return
     frame.validate_admission(loop)
@@ -40,10 +41,10 @@ def qualify_prior_readback(loop, frame, root, owner, arguments):
     owners = answer['source_snapshot']['requirements']
     if not any(req['id']==owner['id'] or req.get('business_context',{}).get('owner_id')==owner['id'] for req in owners):
         raise ContractError('prior_readback_origin', '所选原答不属于所选准确业务。', recoverability='correct_proposal')
-    visible = {trace['ref'] for trace in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True)}
+    visible = {trace['ref'] for trace in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True, spans=_render_spans)}
     if not set(refs) <= visible:
         raise ContractError('prior_readback_unpublished', '未正式发表的成员不能读回为事实。', recoverability='correct_proposal')
-    kinds = {trace['ref']:trace['kind'] for trace in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True)}
+    kinds = {trace['ref']:trace['kind'] for trace in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True, spans=_render_spans)}
     current = _baseline_product_views(loop, reference, answer=answer, members={(kinds[ref],ref) for ref in refs})
     members = {ref for products in current.values() for ref in products}
     if not set(refs) <= members:

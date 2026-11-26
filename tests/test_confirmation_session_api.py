@@ -105,7 +105,7 @@ def test_session_detail_returns_active_runtime_confirmation(tmp_path, monkeypatc
     assert body["active_confirmation"]["multi_select"] is False
     assert body["active_confirmation"]["confirmation_type"] == "metric_scope"
     assert body["active_confirmation"]["blocking_reason"] == "Metric choice changes the calculation."
-    assert body["active_confirmation"]["related_task_id"] == 12
+    assert 'related_task_id' not in body['active_confirmation']  # Generic task management has exited.
     assert body["active_confirmation"]["related_spec_id"] == "spec_1"
     assert body["active_confirmation"]["skippable"] is True
     assert body["queued_confirmation_count"] == 0
@@ -405,9 +405,9 @@ def test_rewind_invalidates_removed_card_and_cold_resume_without_reusing_permiss
         'scope':{'datasets':['orders'],'quantity':'sum','metrics':['amount']}}],
         'explicit_limit_refs':[source]}
     with pytest.raises(UserConfirmationRequired) as raised:
-        registry.execute('ask_user_question',{'question':'是否确认amount合计范围？',
+        native_tool_receipt(loop,'registry','ask_user_question',{'question':'是否确认amount合计范围？',
             'blocking_reason':'范围选择影响合计。','necessary_scope':json.dumps(proposal,ensure_ascii=False)})
-    removed = runtime.suspend_confirmation(loop,raised.value,turn_id='removed_scope_card',frame=frame)
+    removed = runtime.suspend_confirmation(loop,raised.value,turn_id='removed_scope_card',frame=loop._active_request_frame)
     if status == 'answered':
         answer(loop, removed, 'confirm_scope')
     elif status in {'skipped','cancelled'}:
@@ -481,13 +481,18 @@ def test_rewind_restores_advisory_card_changes_only_from_a_real_request_preimage
     signal = UserConfirmationRequired(question='选择业务范围？',
         options=[{'label':'全表','value':'all'},{'label':'近30天','value':'30'}],
         confirmation_type='scope_confirmation',blocking_reason='时间范围会影响结果。',
-        state_updates='{"stage":"scope","data_state":"insufficient_data","last_recommended_paths":[],"analysis_spec":{"id":"removed-spec"}}')
+        state_updates='{"stage":"scope","data_state":"insufficient_data"}')
     active = runtime.suspend_confirmation(loop,signal,turn_id=loop._publication_turn_id,frame=frame)
     service = runtime.confirmation_service(loop)
     assert service.get(loop.session_id,active.confirmation_id).resolution_action=='set_analysis_stage'
     runtime.resolve_confirmation(loop,active,'all',expected_version=active.version,idempotency_key='original_stage_answer')
     applied = load_analysis_state(loop.session_id)
     assert applied.stage=='scope' and applied.data_state=='insufficient_data'
+    # Advisory card state is limited to these two current fields. Independently
+    # persist the original history-projection stimulus for the remaining fields;
+    # the model's retired arbitrary state_updates cannot write them.
+    applied.apply_state_updates({'last_recommended_paths':[],'analysis_spec':{'id':'removed-spec'}})
+    applied.save()
     assert applied.analysis_spec=={'id':'removed-spec'} and applied.last_recommended_paths==[]
     events_path = cfg.sessions_resolved / loop.session_id / 'confirmations' / 'events.jsonl'
     events_bytes = events_path.read_bytes()

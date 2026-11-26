@@ -41,8 +41,8 @@ def test_named_scope_replacement_retains_original_need_identity_and_sibling(engi
     from data_agent.tools.registry import registry
     with pytest.raises(UserConfirmationRequired) as raised:
         args={'question':'只替换原amount必要项','necessary_scope':json.dumps(proposal,ensure_ascii=False)}
-        if route=='direct':registry.get('ask_user_question').func(**args)
-        else:registry.execute('ask_user_question',args)
+        native_tool_receipt(loop,route,'ask_user_question',args)
+    frame=loop._active_request_frame
     changed=confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id='named_change',frame=frame)
     assert '替换' in changed.question and 'sum' in changed.question and 'mean' in changed.question
     before=next(r for r in effective(loop) if r['id']==first['id'])
@@ -78,8 +78,9 @@ def change_scope(loop,confirmation_id,before,after,content,*,turn_id):
         'replaces':{'confirmation_id':confirmation_id,'scope':before}}], 'explicit_limit_refs':[source]}
     from data_agent.tools.registry import registry
     with pytest.raises(UserConfirmationRequired) as raised:
-        registry.execute('ask_user_question',{'question':'只变更具名必要项',
+        native_tool_receipt(loop,'registry','ask_user_question',{'question':'只变更具名必要项',
             'necessary_scope':json.dumps(proposal,ensure_ascii=False)})
+    frame=loop._active_request_frame
     active=confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id=turn_id,frame=frame)
     return active,frame,raised.value
 
@@ -166,8 +167,9 @@ def test_invalid_combined_replacements_are_rejected_before_any_new_card(engine,f
             'replaces':{'confirmation_id':first.confirmation_id,'scope':old_scope}})
     from data_agent.tools.registry import registry
     with pytest.raises(UserConfirmationRequired) as raised:
-        registry.execute('ask_user_question',{'question':'按具名范围更替',
+        native_tool_receipt(loop,'registry','ask_user_question',{'question':'按具名范围更替',
             'necessary_scope':json.dumps({'results':results,'explicit_limit_refs':[source]})})
+    frame=loop._active_request_frame
     before=deepcopy(loop.context.analysis_state.answer_requirements)
     with pytest.raises(ContractError) as rejected:
         confirmation_runtime.suspend_confirmation(loop, raised.value,turn_id='invalid_combination',frame=frame)

@@ -167,6 +167,8 @@ def test_actual_chart_scale_and_open_title_are_reviewed_once(engine,monkeypatch,
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==measured)
     claims,_=read_products(loop.context.analysis_state,receipt)
     evidence=claims[0]['id']
+    from data_agent.agent.publication.runtime import publication_prompt
+    publication_prompt(loop)  # Offer and pin the actual receipt product before the chart call.
     result=native_method_result(loop,'create_chart',{'chart_type':'line','data':'series',
         'title':'三项收入（首日=100）','x_col':'date','y_col':'purchase,banner,video',
         'purpose':'evidence','evidence_ids':evidence,'scale_mode':mode})
@@ -342,6 +344,7 @@ def test_autosave_without_workspace_scope_still_persists_session(context):
     loop = AgentLoop(client=object(), session_id=context.session_id)
     loop.messages = [{'role': 'user', 'content': 'compact'}]
     with use_agent_context(loop.context):
+        loop.context.refresh_workspace_scope()
         assert loop.context.workspace_scope.phase == 'idle'
         loop._auto_save()
     saved = load_session(context.session_id)
@@ -507,6 +510,8 @@ def test_heatmap_review_receives_actual_coefficients_hover_counts_and_sealed_ide
     rid,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'observations'})
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
     claims,_=read_products(loop.context.analysis_state,receipt);evidence=claims[0]['id']
+    from data_agent.agent.publication.runtime import publication_prompt
+    publication_prompt(loop)
     result=native_method_result(loop,'create_chart',{'chart_type':'heatmap','data':'observations','y_col':'a,b,c',
         'title':'Observed Pearson coefficients','purpose':'evidence','evidence_ids':evidence,
         'chart_text':{'unknown_not_zero_note':unknown_note,'pairwise_count_label':'Valid pairs'}})
@@ -617,6 +622,8 @@ def test_funnel_label_words_do_not_decide_count_meaning_before_the_original_one_
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     claims,_=read_products(loop.context.analysis_state,receipt)
     evidence=next(claim for claim in claims if claim['basis_refs'][0]['result_path']==['data'])
+    from data_agent.agent.publication.runtime import publication_prompt
+    publication_prompt(loop)
     chart_id,result=native_tool_receipt(loop,'registry','create_chart',{
         'chart_type':'funnel','data':'funnel_source','x_col':'stage','y_col':'count',
         'title':'Stage counts','purpose':'evidence','evidence_ids':evidence['id']},result_kind='tool')

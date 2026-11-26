@@ -102,7 +102,7 @@ def test_actual_dispatch_retains_scope_boundaries(engine,fault):
     if fault=='source':args['name']='backup'
     elif fault=='version':external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
     elif fault=='parameter':args['n']=11
-    else:name,args='forecast',{'name':'orders','date_col':'day','value_col':'amount'}
+    else:name,args='forecast',{'name':'orders','date_col':'day','target_col':'amount'}
     with pytest.raises(ContractError) as refused:require_tool_permission(loop,name,args)
     expected='stale_request_source' if fault=='version' else 'execution_not_authorized'
     assert refused.value.code==expected
@@ -144,9 +144,10 @@ def test_result_rehash_cannot_replace_actual_dispatch_parameters(engine):
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
     authorize(loop,scope())
-    from data_agent.agent.operation_effects import capture_execution_binding,seal_execution_binding
-    binding=seal_execution_binding(loop,capture_execution_binding(loop,'preview_data',{'name':'orders','n':10}))
-    receipt={**deepcopy(binding),'tool_name':'preview_data','arguments':{'name':'orders','n':11}}
+    rid,result=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':10})
+    assert rid and len(result['data'])==10
+    receipt=deepcopy(next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid))
+    receipt['arguments']={'name':'orders','n':11}
     with pytest.raises(ContractError,match='实际派发'):load_execution_binding(loop.context,receipt)
 
 
@@ -2693,6 +2694,29 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     whole=next(row for row in claims if row['basis_refs'][0]['result_path']==['aligned_data'])
     public=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
     assert 'UNSELECTED_SOURCE_Alice' not in encode(public)
+    if route!='registry' and case!='hourly':
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.operation_effects import _operation_effect
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
+        effect=_operation_effect(*load_receipt_result(session_id=loop.session_id,receipt_id=rid,operation=True))
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,effects=[effect],state=loop.context.analysis_state)
+        excluded=disclosure_exclusions(*output_scope,rows,claims,[],[effect])
+        allowed=case not in {'partial_hour','midnight','restricted_gap','field_limited'}
+        assert (whole['id'] not in excluded) is allowed
+        if not allowed:assert effect['id'] not in excluded
+        paths=product_detail_paths(output_scope,claims,[effect])
+        product=whole if allowed else effect
+        base=['target' if allowed else 'details','synthesis_method']
+        assert [*base,'method'] in paths[product['id']] and [*base,'grain'] in paths[product['id']]
+        if case=='full_source':
+            assert all([*base,'observation',name,'rows'] in paths[product['id']] for name in ('left','right'))
+            assert [*base,'coverage','left','start'] in paths[product['id']]
+            assert [*base,'metric_map','right'] in paths[product['id']]
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop)
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
     view=json.loads(offered.view_json);refs={row['ref'] for row in model_product_slots(view).values()}
@@ -2852,6 +2876,26 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     claims,_=read_products(loop.context.analysis_state,receipt)
     public=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
     assert 'Alice' not in encode(public) and len(fits)==2
+    if route!='registry' and disclosure!='full':
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        excluded=disclosure_exclusions(*output_scope,rows,claims,[],[])
+        by_path={tuple(row['basis_refs'][0]['result_path']):row for row in claims}
+        assert (by_path[('forecast',)]['id'] not in excluded)==(disclosure!='history')
+        assert (by_path[('backtest',)]['id'] not in excluded)==(disclosure!='future')
+        assert (by_path[('observation',)]['id'] not in excluded)==(disclosure=='full')
+        product=by_path[('backtest',) if disclosure=='history' else ('forecast',)]
+        paths=product_detail_paths(output_scope,claims,[])[product['id']];base=['target','forecast_method']
+        assert ([*base,'date_range'] in paths)==(disclosure!='future')
+        assert [*base,'interval','future_uncertainty_validated'] in paths
+        assert ([*base,'observation','time_points'] in paths)==(disclosure!='future')
+        assert ([*base,'observation','source_rows'] in paths)==(disclosure=='full')
+        assert [*base,'reason_code'] not in paths
+        assert len(author.requests)==1 and len(fits)==2 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop)
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
     view=json.loads(offered.view_json)
@@ -2912,8 +2956,6 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
         assert all(['value',i,'date'] in paths for i in range(len(result['forecast'])))
     public,_=build_view(answer,'turn');assert 'Alice' not in encode(public)
     assert len(fits)==2
-    if route!='registry':
-        return  # Registry covers every original disclosure/method branch and its repeated cold/export consumers.
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
     path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
@@ -2990,6 +3032,25 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     assert total['target']['contribution_method']['periods']['period_a']['day_count']==2
     public=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
     if disclosure=='amount_only':assert marker not in encode(public) and group not in encode(public)
+    if route!='registry' and disclosure!='full_source':
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        excluded=disclosure_exclusions(*output_scope,rows,claims,[],[])
+        by_path={tuple(row['basis_refs'][0]['result_path']):row['id'] for row in claims}
+        assert total['id'] not in excluded
+        assert (by_path[('decomposition',)] not in excluded)==(disclosure!='amount_only')
+        assert (by_path[('observation',)] not in excluded)==(disclosure=='full_source')
+        paths=product_detail_paths(output_scope,claims,[])[total['id']];base=['target','contribution_method']
+        assert all([*base,'periods',key] in paths for key in ('period_a','period_b'))
+        assert [*base,'aggregation'] in paths and [*base,'percentage_denominators'] not in paths
+        assert ([*base,'reference_date'] in paths)==(disclosure=='full_source')
+        assert ([*base,'observation','source_rows'] in paths)==(disclosure=='full_source')
+        assert ([*base,'dimension'] in paths)==(disclosure!='amount_only')
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop)
     offered=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=offered
     view=json.loads(offered.view_json)
@@ -3584,6 +3645,17 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     private=build_reference_catalog([parent])
     operand=lambda path:next(key for key,row in private.items() if row.get('path')==path and row['kind']=='quantity')
     legal,late,other=operand([0,'a']),operand([1,'a']),operand([0,'b'])
+    if route!='registry' and partial:
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,quantity_reference_ids
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        quantities=quantity_reference_ids(output_scope,claims,rows)
+        assert legal in quantities and late not in quantities and other not in quantities
+        assert parent['id'] in disclosure_exclusions(*output_scope,rows,claims,[],[])
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop)
     read=loop._publication_runtime
     assert legal in read.quantity_refs and late not in read.quantity_refs and other not in read.quantity_refs
@@ -4251,6 +4323,40 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     assert rid and result['result_data']=={'report':expected}
     assert result['input_views']['python_clock']['rows']==2
     assert result['input_views']['python_clock']['fields']==['amount']
+    if route!='registry' and case in {'aggregate_only','gap_in_clock','wrong_field','two_sources',
+                                     'two_sources_limited','metadata','metadata_gap'}:
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.agent.operation_effects import _operation_effect
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
+        # Exact read/clock/field combinations remain at their original owner.
+        # Registry keeps every formal branch; review rejection, unavailability,
+        # correction, forged slot and retained/fallback cases below keep all
+        # original routes and their distinct failure-position witnesses.
+        effect=_operation_effect(*load_receipt_result(session_id=loop.session_id,receipt_id=rid,operation=True))
+        assert effect['details']['outputs']=={'report':expected}
+        output_scope=publication_output_scope(loop)
+        rows=catalogue([],effects=[effect],state=loop.context.analysis_state)
+        blocked=case in {'aggregate_only','gap_in_clock','wrong_field','two_sources_limited'}
+        assert (effect['id'] in disclosure_exclusions(*output_scope,rows,[],[],[effect])) is blocked
+        paths=product_detail_paths(output_scope,[],[effect])
+        metadata={path[-1] for path in paths[effect['id']] if 'input_views' in path}
+        assert metadata==({'fields','rows','row_scopes'} if case=='metadata' else {'fields','rows'} if case=='metadata_gap' else set())
+        host={'claims':[],'artifacts':[],'effects':[effect],'requirements':[]}
+        positions=presentation_slots(host,{} if blocked else {'output':{'kind':'effect','ref':effect['id']}},
+            identity=effect['result_sha256'],product_detail_paths=paths)
+        data=[row for row in positions if row.get('readonly')]
+        assert len(data)==(0 if blocked else 4 if case=='metadata' else 3 if case=='metadata_gap' else 1)
+        for position in data:
+            binding=position['source_binding']
+            assert json.loads(position['original_text'])==({'report':expected} if position['path']==['details','outputs'] else
+                {'python_clock':{position['path'][-1]:expected_input[position['path'][-1]]}})
+            assert binding['receipt_id']==rid and binding['result_sha256']==effect['result_sha256']
+            assert binding['product_sha256']==digest(encode(effect)) and binding['content_sha256']==digest(position['original_text'])
+        assert len(author.requests)==1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python'])==1
+        assert not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop)
     read=loop._publication_runtime;host=read.snapshot.as_dict()
     effect,=[row for row in host['effects'] if row['receipt_id']==rid]
@@ -4429,6 +4535,22 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     table,=[row for row in claims if row['basis_refs'][0]['result_path']==['measurement_records']]
     audit,=[row for row in claims if row['basis_refs'][0]['result_path']==['resample_audit']]
     assert table['target']['output_scope']['granularity']=='aggregate' and audit['target']['output_scope']['granularity']=='metadata'
+    if route!='registry' and not metadata:
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        excluded=disclosure_exclusions(*output_scope,rows,claims,[],[])
+        assert table['id'] not in excluded and audit['id'] in excluded
+        paths=product_detail_paths(output_scope,claims,[])[table['id']]
+        assert ['target','resample_audit','excluded_rows'] not in paths
+        assert ['target','resample_audit','method','frequency'] not in paths
+        assert ['target','resample_output_rows'] not in paths and ['target','resample_audit'] not in paths
+        assert [row['amount'] for row in table['value']]==[1.0,None,None]
+        assert table['target']['resample_audit']['excluded_rows']==1
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
@@ -4577,6 +4699,18 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     assert daily['dataset']=='daily' and daily['measurement_records']==[{'when':'2026-09-01T00:00:00.000','amount':30}]
     rid,result=native_tool_receipt(loop,route,'run_python',args)
     assert rid and result['result_data']=={'total':30.0} and result['input_views']['daily']['rows']==1
+    if route!='registry' and case!='original_instants':
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.operation_effects import _operation_effect
+        from data_agent.agent.publication.facts import load_receipt_result
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+        effect=_operation_effect(*load_receipt_result(session_id=loop.session_id,receipt_id=rid,operation=True))
+        assert effect['details']['outputs']=={'total':30.0}
+        rows=catalogue([],effects=[effect],state=loop.context.analysis_state)
+        assert effect['id'] in disclosure_exclusions(*publication_output_scope(loop),rows,[],[],[effect])
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop)
     read=loop._publication_runtime
     effect,=[row for row in read.snapshot.as_dict()['effects'] if row['receipt_id']==rid]
@@ -4702,6 +4836,25 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     from data_agent.agent.publication.products import tool_display_projection
     progress=tool_display_projection(loop.context,receipt,{'summary':encode(result),'data':result})
     assert marker not in encode(progress) and '2099-01-01' not in encode(progress) and 'PRIVATE_RECORD_' not in encode(progress)
+    if route!='registry' and not (case=='select' and metadata):
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.facts import resolve_source_operation
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
+        effect=resolve_source_operation(session_id=loop.session_id,receipt_id=rid)
+        assert effect['details']['transform_method']==expected
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,effects=[effect],state=loop.context.analysis_state)
+        excluded=disclosure_exclusions(*output_scope,rows,claims,[],[effect])
+        assert count['id'] not in excluded and (effect['id'] not in excluded) is metadata
+        paths=product_detail_paths(output_scope,claims,[effect])
+        for product,prefix in ((count,'target'),(effect,'details')):
+            assert [prefix,'transform_method','operation'] in paths[product['id']]
+            assert any(path[:3]==[prefix,'transform_method','configuration'] for path in paths[product['id']]) is metadata
+            assert not any('parameters' in path for path in paths[product['id']])
+        pd.testing.assert_frame_equal(read_original_frame(loop,'orders'),original_frame)
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop)
     read=loop._publication_runtime
     effect,=[row for row in read.snapshot.as_dict()['effects'] if row['receipt_id']==rid]
@@ -4770,12 +4923,6 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     public,_=build_view(answer,'turn')
     assert marker not in encode(public) and '2099-01-01' not in encode(public) and 'PRIVATE_RECORD_' not in encode(public)
     pd.testing.assert_frame_equal(read_original_frame(loop,'orders'),original_frame)
-    if route!='registry':
-        # All eight method/configuration/disclosure pairs and all actual
-        # admission routes retain their original formal-answer assertions.
-        # Persistence has one owner after route-specific production closes;
-        # the complete matrix reaches it once per method/disclosure pair.
-        return
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
     path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
@@ -4919,6 +5066,18 @@ def test_transform_from_daily_child_keeps_original_clock_for_count_and_configura
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     claims,_=read_products(loop.context.analysis_state,receipt)
     count,=[row for row in claims if row['basis_refs'][0]['result_path']==['rows']]
+    if route!='registry' and case!='original_instants':
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        assert count['id'] in disclosure_exclusions(*output_scope,rows,claims,[],[])
+        paths=product_detail_paths(output_scope,claims,[])[count['id']]
+        base=['target','transform_method','configuration']
+        assert [*base,'by',0] not in paths and [*base,'ascending'] not in paths
+        assert count['value']==1 and len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop)
     read=loop._publication_runtime;allowed=case=='original_instants'
     prefix=['target','transform_method','configuration']
@@ -5037,6 +5196,27 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(engine,
     claim,=[row for row in claims if row['basis_refs'][0]['result_path']==(['n'] if inline else ['records'])]
     assert claim['target']['ranking_method']=={'sort_by':sort,'ascending':False,'requested_n':n,
         'columns':['amount'],'source_rows':3,'returned_rows':len(expected)}
+    if route!='registry' and case!='default_sort':
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths,quantity_reference_ids
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        assert claim['id'] not in disclosure_exclusions(*output_scope,rows,claims,[],[])
+        paths=product_detail_paths(output_scope,claims,[])[claim['id']]
+        prefix=['target','ranking_method']
+        assert ([*prefix,'requested_n'] in paths) is metadata
+        assert ([*prefix,'source_rows'] in paths) is metadata
+        assert ([*prefix,'sort_by'] in paths) is (metadata and case!='hidden_sort')
+        assert all('parameters' not in member for member in paths)
+        if inline:
+            from data_agent.agent.publication.answer_references import build_reference_catalog
+            catalog=build_reference_catalog(claims)
+            quantities=quantity_reference_ids(output_scope,claims,rows)
+            assert any(key in quantities and row.get('claim_id')==claim['id'] and row.get('path')==[]
+                and row['value']==2 for key,row in catalog.items())
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop);read=loop._publication_runtime
     if route=='registry' and case=='default_sort':
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -5075,8 +5255,6 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(engine,
     public=build_view(answer,'turn')[0]
     assert marker not in encode(public) and private not in encode(public)
     assert len(author.requests)==len(reviewer.audit_requests)==1
-    if route!='registry':
-        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     assert read_answer(loop.session_id,reference)==answer
@@ -5135,6 +5313,16 @@ def test_topn_observation_uses_metadata_and_original_source_range(engine,route,c
     claims,_=read_products(loop.context.analysis_state,receipt)
     observation,=[row for row in claims if row['basis_refs'][0]['result_path']==['observation']]
     assert observation['target']['output_scope']=={'fields':[],'granularity':'metadata','row_scope':None}
+    if route!='registry':
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        excluded=disclosure_exclusions(*publication_output_scope(loop),rows,claims,[],[])
+        assert (observation['id'] not in excluded) is (case=='metadata_full')
+        assert observation['value']=={'source_rows':3,'returned_rows':1}
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
@@ -5150,8 +5338,6 @@ def test_topn_observation_uses_metadata_and_original_source_range(engine,route,c
     public=build_view(answer,'turn')[0]
     assert ('源表记录数' in public['body']) is allowed
     assert len(author.requests)==1
-    if route!='registry':
-        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
     assert read_answer(loop.session_id,reference)==answer
@@ -5219,6 +5405,20 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     claims,_=read_products(loop.context.analysis_state,receipt)
     claim,=[row for row in claims if row['basis_refs'][0]['result_path']==[output]]
     assert claim['target'][key]['effective_rows']==4
+    if route!='registry' and not (metadata and not diagnostic):
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        excluded=disclosure_exclusions(*output_scope,rows,claims,[],[])
+        assert (claim['id'] not in excluded) is (metadata or not diagnostic)
+        paths=product_detail_paths(output_scope,claims,[])[claim['id']]
+        assert (['target',key,'source_rows'] in paths) is metadata
+        assert (['target',key,'effective_rows'] in paths) is metadata
+        assert not any('parameters' in path for path in paths)
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop);read=loop._publication_runtime
     if route=='registry' and metadata:
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -5254,7 +5454,6 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     public=build_view(answer,'turn')[0]
     assert marker not in encode(public)
     assert len(author.requests)==1
-    if route!='registry':return
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     assert read_answer(loop.session_id,reference)==answer
@@ -5324,6 +5523,31 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     claims,_=read_products(loop.context.analysis_state,receipt)
     claim,=[row for row in claims if row['basis_refs'][0]['result_path']==[output]]
     assert claim['target'][key]['source_rows']==expected_n
+    allowed=member=='result' or member=='diagnostic' and metadata
+    if route!='registry' and not (member=='result' and metadata):
+        # All original route/method inputs still execute. Shared disclosure
+        # combinations use their owner directly; Registry below retains the
+        # formal answer, review, public projection and cold/export witnesses
+        # for every original tool/member/metadata combination.
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths,quantity_reference_ids
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        excluded=disclosure_exclusions(*output_scope,rows,claims,[],[])
+        assert (claim['id'] not in excluded) is allowed
+        paths=product_detail_paths(output_scope,claims,[])[claim['id']]
+        assert (['target',key,'source_rows'] in paths) is metadata
+        if member=='result':
+            assert ['target',key,'date_col' if tool=='analyze_time_series' else 'time_col'] not in paths
+        if inline:
+            from data_agent.agent.publication.answer_references import build_reference_catalog
+            catalog=build_reference_catalog(claims)
+            quantities=quantity_reference_ids(output_scope,claims,rows)
+            assert any(ref in quantities and row['kind']=='quantity' and row.get('claim_id')==claim['id']
+                and row.get('path')==[] and row['value']==8 for ref,row in catalog.items())
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop);read=loop._publication_runtime
     if route=='registry' and metadata and member=='diagnostic':
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -5340,7 +5564,6 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     view=json.loads(frame.view_json)
     selected=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==claim['id']]
-    allowed=member=='result' or member=='diagnostic' and metadata
     assert bool(selected) is allowed;content=[]
     if inline:
         slot,=[slot for slot,row in expand_answer_references(view).items() if row.get('kind')=='quantity'
@@ -5364,7 +5587,6 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     public=build_view(answer,'turn')[0]
     assert marker not in encode(public)
     assert len(author.requests)==len(reviewer.audit_requests)==1
-    if route!='registry':return
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     assert read_answer(loop.session_id,reference)==answer
@@ -5436,6 +5658,26 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member(engine,
     method=claim['target']['funnel_method'];assert method['overall_operands']==operands and marker not in encode(method)
     assert method['temporal_order_verified'] is (case=='events')
     assert method['step_order']==('inferred_from_aggregate_counts' if case=='inferred' else 'explicit')
+    if route!='registry' and not (case=='events' and metadata):
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths,quantity_reference_ids
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        excluded=disclosure_exclusions(*output_scope,rows,claims,[],[])
+        assert (claim['id'] not in excluded) is (metadata or not table)
+        paths=product_detail_paths(output_scope,claims,[])[claim['id']];base=['target','funnel_method']
+        assert [*base,'overall_operands','denominator'] in paths
+        config_key='user_col' if case in {'events','sets'} else 'count_col' if case in {'aggregate','inferred'} else 'rate_cols'
+        config_path=[*base,'configuration',config_key]+([0] if config_key=='rate_cols' else [])
+        assert (config_path in paths) is metadata
+        if not table:
+            from data_agent.agent.publication.answer_references import build_reference_catalog
+            catalog=build_reference_catalog(claims);quantities=quantity_reference_ids(output_scope,claims,rows)
+            assert any(ref in quantities and row['kind']=='quantity' and row.get('claim_id')==claim['id']
+                and row.get('path')==[] and row['value']==expected for ref,row in catalog.items())
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop);read=loop._publication_runtime
     if route=='registry' and metadata:
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -5475,7 +5717,6 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member(engine,
     public=build_view(answer,'turn')[0]
     assert marker not in encode(public)
     assert len(author.requests)==len(reviewer.audit_requests)==1
-    if route!='registry':return
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     assert read_answer(loop.session_id,reference)==answer
@@ -5540,6 +5781,24 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(engi
     assert canonical['value']==-16. and canonical['target']['ab_method']['group_order']==[first,second]
     claims,_=read_products(loop.context.analysis_state,receipt)
     claim,=[row for row in claims if row['basis_refs'][0]['result_path']==['difference','absolute']]
+    if route!='registry' and not (fields_allowed and metadata and unit_column=='PRIVATE_UNIT_FIELD_Alice'):
+        from data_agent.agent.execution_authorization import publication_output_scope
+        from data_agent.agent.publication.deliveries import catalogue
+        from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths,quantity_reference_ids
+        from data_agent.agent.publication.answer_references import build_reference_catalog
+        output_scope=publication_output_scope(loop)
+        rows=catalogue(claims,state=loop.context.analysis_state)
+        assert claim['id'] not in disclosure_exclusions(*output_scope,rows,claims,[],[])
+        paths=product_detail_paths(output_scope,claims,[])[claim['id']];base=['target','ab_method']
+        assert all([*base,key] in paths for key in ('method','design','unit_aggregation'))
+        assert ([*base,'analysis_unit'] in paths) is (metadata and fields_allowed)
+        assert ([*base,'group_order',0] in paths) is fields_allowed
+        catalog=build_reference_catalog(claims)
+        quantities=quantity_reference_ids(output_scope,claims,rows)
+        assert any(key in quantities and row.get('claim_id')==claim['id'] and row.get('path')==[]
+            and row['value']==-16 for key,row in catalog.items())
+        assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
+        return
     runtime.publication_prompt(loop);read=loop._publication_runtime
     if route=='registry' and fields_allowed and metadata:
         from data_agent.agent.publication.snapshots import freeze_host_snapshot
@@ -5587,8 +5846,6 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(engi
         assert (unit_column in visible_text(public['body'])) is (metadata and fields_allowed)
         if not (metadata and fields_allowed):assert unit_column not in encode(public)
     assert len(author.requests)==len(reviewer.audit_requests)==1
-    if route!='registry':
-        return  # Every original branch retains its real producer/formal AA; Registry owns repeated persistence.
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1];path=cfg.sessions_resolved/loop.session_id/reference['path'];raw=path.read_bytes()
     assert read_answer(loop.session_id,reference)==answer

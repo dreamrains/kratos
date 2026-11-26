@@ -49,17 +49,26 @@ def test_long_legal_review_reserve_counts_native_tokens_separately_from_bytes(en
 @pytest.mark.parametrize('changed',[False,True])
 def test_python_output_correction_never_skips_post_execution_source_check(engine,monkeypatch,returned,changed):
     import data_agent.tools.sandbox as sandbox
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import native_tool_receipt
+    from tests.support.source_units import external_source_write
+    loop,_=engine
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[1]}))
+    actual_workspace=sandbox.workspace
     probes=[]
     def identity(name):
         probes.append(name)
-        return {'version_id':'v2' if changed and len(probes)>2 else 'v1'}
-    monkeypatch.setattr(sandbox,'workspace',NS(get_data_identity=identity))
-    monkeypatch.setattr(sandbox,'_get_dataset',lambda name:pd.DataFrame({'amount':[1]}))
+        return actual_workspace.get_data_identity(name)
+    monkeypatch.setattr(sandbox,'workspace',NS(get_data_identity=identity,get=actual_workspace.get))
     data={'value':True if returned=='boolean' else 1}
     status='unsupported' if returned=='non_json' else 'available'
-    monkeypatch.setattr(sandbox,'_execute_isolated',lambda *args:('',repr(data),data,status,['orders']))
-    result=json.loads(sandbox.run_python("df=get_dataset('orders'); result={'value':1}",
-        inputs=['orders'],outputs=[{'key':'value','kind':'measurement'}]))
+    def isolated(*args):
+        if changed:external_source_write(loop,'orders',pd.DataFrame({'amount':[2]}),restore=True)
+        return '',repr(data),data,status,['orders']
+    monkeypatch.setattr(sandbox,'_execute_isolated',isolated)
+    _,result=native_tool_receipt(loop,'direct','run_python',{
+        'code':"df=get_dataset('orders'); result={'value':1}",
+        'inputs':['orders'],'outputs':[{'key':'value','kind':'measurement'}]})
     if changed:
         assert result.get('error_type')=='sandbox_source_version_changed'
         assert result.get('recoverability')!='correct_proposal'

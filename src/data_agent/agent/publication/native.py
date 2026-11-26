@@ -13,6 +13,62 @@ from data_agent.agent.publication.facts import MAX_RESULT_BYTES, load_receipt_re
 # Published producer contracts point to this unique closed adapter. They do not
 # authorize model-selected paths or confer method validity beyond native proofs.
 
+METHOD_FIELDS = {
+    'transform_data':'transform_method', 'top_n':'ranking_method',
+    'segmentation_analysis':'segmentation_method', 'cohort_analysis':'cohort_method',
+    'analyze_time_series':'time_series_method', 'attribution_analysis':'attribution_method',
+    'funnel_analysis':'funnel_method', 'ab_test':'ab_method', 'forecast':'forecast_method',
+    'contribute_decomposition':'contribution_method', 'synthesize_time_series':'synthesis_method',
+    'curve_fitting':'curve_observation',
+}
+
+
+def method_members(tool, method, *, source=None, members=None):
+    """Consume the producer's existing method_items within one immutable read.
+
+    The local dictionary shares those exact tuples, never permissions, source
+    currentness or a second result representation. Changed metadata has a new
+    key and must pass the original producer's bounded structure checks.
+    """
+    key = (tool, source, encode(method))
+    if members is not None and key in members:
+        return members[key]
+    if tool == 'transform_data':
+        from data_agent.tools.data_transform import transform_method_items
+        rows = transform_method_items(method, source)
+    else:
+        if tool == 'top_n':
+            from data_agent.tools.eda import top_n_method_items as items
+        elif tool == 'segmentation_analysis':
+            from data_agent.tools.eda import segmentation_method_items as items
+        elif tool == 'cohort_analysis':
+            from data_agent.tools.eda import cohort_method_items as items
+        elif tool == 'analyze_time_series':
+            from data_agent.tools.eda import time_series_method_items as items
+        elif tool == 'attribution_analysis':
+            from data_agent.tools.factor_analysis import attribution_method_items as items
+        elif tool == 'funnel_analysis':
+            from data_agent.tools.eda import funnel_method_items as items
+        elif tool == 'ab_test':
+            from data_agent.tools.statistics import ab_method_items as items
+        elif tool == 'forecast':
+            from data_agent.tools.forecasting import forecast_method_items as items
+        elif tool == 'contribute_decomposition':
+            from data_agent.tools.eda import contribution_method_items as items
+        elif tool == 'synthesize_time_series':
+            from data_agent.tools.multifile import synthesis_method_items as items
+        elif tool == 'curve_fitting':
+            from data_agent.tools.curve_fitting import curve_method_items as items
+        else:
+            raise ContractError('native_method', '此生产者没有对应方法成员。')
+        rows = items(method)
+    # A later caller can hold a mutable copy of the metadata. Keep the members
+    # for this exact encoded value independent of that caller's mutations.
+    rows = tuple(deepcopy(rows))
+    if members is not None:
+        members[key] = rows
+    return rows
+
 
 
 
@@ -126,7 +182,8 @@ _PREVIEW_LABELS = {'data': '源表当前顺序前行预览', 'observation': '预
                    'rows': '预览实际返回行数', 'columns': '预览源列', 'shape': '预览源表形状'}
 
 
-def _native_products(context, receipt, result, binding, *, dependencies=None, effect=None):
+def _native_products(context, receipt, result, binding, *, dependencies=None, effect=None, members=None):
+    members = {} if members is None else members
     session_id, tool = context.session_id, receipt['tool_name']
     if receipt["tool_name"] in _owner_data_agent_agent_operation_contracts.DATASET_OPERATIONS-{"transform_data","top_n","synthesize_time_series"}:return [], []
     binding=dict(binding,session_id=session_id)
@@ -432,9 +489,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                     gaps.append('来源在部分对齐日期没有有效观测；对应值未知，不补零。')
                 if gaps:claim['target']['completion_gap']={'status':'evidence_insufficient','reason':' '.join(gaps)}
     if receipt["tool_name"]=="analyze_time_series":
-        from data_agent.tools.eda import time_series_method_items
         method=result['time_series_method']
-        time_series_method_items(method)
+        method_members(tool,method,members=members)
         for claim in facts:
             claim['target']['time_series_method']=deepcopy(method)
             key=claim["basis_refs"][0]["result_path"][0];claim["target"].update(metric=result["parameters"]["value_col"],deliverable=True)
@@ -447,9 +503,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if key in {"autocorrelation","seasonality"} and result["seasonality"]["autocorrelation"] is None:gaps.append("有效点不足或序列退化，自相关候选未知；未验证季节性。")
             if gaps:claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(gaps)}
     if receipt["tool_name"]=="attribution_analysis":
-        from data_agent.tools.factor_analysis import attribution_method_items
         method=result['attribution_method']
-        attribution_method_items(method)
+        method_members(tool,method,members=members)
         for claim in facts:
             claim['target']['attribution_method']=deepcopy(method)
             key=claim["basis_refs"][0]["result_path"][0]
@@ -470,7 +525,6 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if key in {"estimates","bivariate_associations","vif"} and result["completion_gaps"]:
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"原因素方法有排除、未估计或未知推断；已核结果保留，具体数量及原因按本轮获准方法详情交付。"}
     if receipt["tool_name"]=="contribute_decomposition":
-        from data_agent.tools.eda import contribution_method_items
         for claim in facts:
             path=claim["basis_refs"][0]["result_path"];key=path[0]
             try:
@@ -478,7 +532,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 denominator={'decomposition':'contribution_pct','total_change_pct':'total_change_pct',
                     'daily_normalized':'daily_change_pct'}.get(key)
                 method['denominator_values']={name:value for name,value in method['denominator_values'].items() if name==denominator}
-                contribution_method_items(method)
+                method_members(tool,method,members=members)
             except (ValueError,TypeError,KeyError,OverflowError) as exc:
                 raise ContractError('result_contract_mismatch','贡献原方法、范围或记录数与正式方法合同不一致。') from exc
             claim['target']['contribution_method']=method
@@ -496,8 +550,7 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
     if receipt["tool_name"]=="top_n":
         parameters=result['parameters']
         ranking=result['ranking_method']
-        from data_agent.tools.eda import top_n_method_items
-        top_n_method_items(ranking)
+        method_members(tool,ranking,members=members)
         for claim in facts:
             claim['target']['ranking_method']=deepcopy(ranking)
             key=claim["basis_refs"][0]["result_path"][0]
@@ -508,9 +561,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             claim["target"]["deliverable"]=key in {"records","observation","n"}
             if key=='n':claim['unit']='条'
     if receipt["tool_name"]=="segmentation_analysis":
-        from data_agent.tools.eda import segmentation_method_items
         method=result['segmentation_method']
-        segmentation_method_items(method)
+        method_members(tool,method,members=members)
         for claim in facts:
             claim['target']['segmentation_method']=deepcopy(method)
             # Counts now occupy their qualified actual method positions;
@@ -525,9 +577,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if key=="clusters" and result["completion_gaps"]:
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":" ".join(result["completion_gaps"])}
     if receipt["tool_name"]=="cohort_analysis":
-        from data_agent.tools.eda import cohort_method_items
         method=result['cohort_method']
-        cohort_method_items(method)
+        method_members(tool,method,members=members)
         for claim in facts:
             claim['target']['cohort_method']=deepcopy(method)
             key=claim["basis_refs"][0]["result_path"][0]
@@ -538,9 +589,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             if key=="cohorts" and result["status"]=="partial":
                 claim["target"]["completion_gap"]={"status":"evidence_insufficient","reason":"原范围有 "+str(result["observation"]["excluded_rows"])+" 条缺失用户/缺失或无效时间记录被排除；已计算的有效观测留存矩阵仍保留。"}
     if receipt["tool_name"]=="funnel_analysis":
-        from data_agent.tools.eda import funnel_method_items
         if 'overall_operands' not in result:raise ContractError('native_funnel_method','原漏斗结果缺少同次真实比率操作数。')
-        method=result['funnel_method'];funnel_method_items(method)
+        method=result['funnel_method'];method_members(tool,method,members=members)
         c=method['configuration'];mode=method['mode']
         quantities=([c['user_col']] if mode=='steps' else [c['count_col']] if mode=='aggregate' else c['rate_cols'])
         labels=([c['event_col']] if mode=='steps' else [c['step_col']] if mode=='aggregate' else [])
@@ -566,9 +616,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
                 claim["target"].update(metric=result["target_col"],deliverable=key in {"metrics","feature_importance","class_metrics","confusion_matrix","coefficients_by_class","coefficients","train_size","test_size","cv"} and claim["value"] not in (None,[],{}))
                 claim["limitations"].append("实际算法："+result["method"]+"；验证：random_holdout（按行，非时间验证）")
     if receipt["tool_name"]=="ab_test":
-        from data_agent.tools.statistics import ab_method_items
         method=result['ab_method']
-        ab_method_items(method)
+        method_members(tool,method,members=members)
         for claim in facts:
             claim["target"].update(metric=result["metric_col"],deliverable=claim["basis_refs"][0]["result_path"][0] in {"groups","difference","test","contingency_table","paired_sample_size"})
         products=[(["test","p_value"],result["test"]["p_value"],"A/B检验p值","无量纲"),
