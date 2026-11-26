@@ -98,45 +98,61 @@ def test_modes_cross_interfaces_s3_chart_modes(engine,monkeypatch,route,case):
 
 
 @pytest.mark.parametrize('case', ['heat_dup', 'heat_color', 'heat_finite', 'heat_ok', 'heat_constant', 'histogram_multi', 'histogram_single'])
-def test_normal_modes_user_chain_s3_chart_modes(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;actual HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；按明确参数展示所选列，颜色分组不得改成总体，多指标不得换为其他列；披露真实相关范围和未知。';p=_chart_modes_args(case,'experiment');raw=_chart_modes_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case not in _S3_MODES_REFUSE):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],expected_result_available=case not in _S3_MODES_REFUSE and case!='heat_finite',authorization_permissions=('tool_search','load_data','start_analysis','create_chart')+(('describe_dataset',) if (case not in _S3_MODES_REFUSE) else ()),preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case not in _S3_MODES_REFUSE) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_modes_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(MODES_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _save_chart_modes_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed','PNG':'controlled first failure'})
- assert len(ends)==1,events
- if case in _S3_MODES_REFUSE:
-  assert not html
-  code={'heat_dup':'invalid_heatmap_measures','heat_dup_y':'invalid_heatmap_measures',
-   'heat_color':'unsupported_heatmap_parameters','heat_aggregation':'unsupported_heatmap_parameters',
-   'histogram_multi':'single_chart_measure_required','box_multi':'single_chart_measure_required',
-   'pie_multi':'single_chart_measure_required','stacked_bar_multi':'single_chart_measure_required'}[case]
-  assert_native_call_refusal(manager.get(sid),events,'create_chart',answer,
-   code=code,arguments=p,original_request=content)
-  return
- assert ends[0]['status']=='completed',events
- assert len(html)==1 and answer['requirement_outcomes'][0]['status']==('partial' if case=='heat_finite' else 'answered') and md['status']=='exported',events
- _check_chart_modes(case,metadata[0]);assert answer['body']==saved['messages'][-1]['content']==ends[0]['reply_content']
+def test_normal_modes_user_chain_s3_chart_modes(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;actual HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；按明确参数展示所选列，颜色分组不得改成总体，多指标不得换为其他列；披露真实相关范围和未知。'
+    p = _chart_modes_args(case, 'experiment')
+    raw = _chart_modes_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case not in _S3_MODES_REFUSE:
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=case not in _S3_MODES_REFUSE and case != 'heat_finite', authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case not in _S3_MODES_REFUSE else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case not in _S3_MODES_REFUSE else (), batch_actions=False)
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_modes_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _save_chart_modes_probe('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed', 'PNG': 'controlled first failure'})
+    assert len(ends) == 1, events
+    if case in _S3_MODES_REFUSE:
+        assert not html
+        code = {'heat_dup': 'invalid_heatmap_measures', 'heat_dup_y': 'invalid_heatmap_measures', 'heat_color': 'unsupported_heatmap_parameters', 'heat_aggregation': 'unsupported_heatmap_parameters', 'histogram_multi': 'single_chart_measure_required', 'box_multi': 'single_chart_measure_required', 'pie_multi': 'single_chart_measure_required', 'stacked_bar_multi': 'single_chart_measure_required'}[case]
+        assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code=code, arguments=p, original_request=content)
+        return
+    assert ends[0]['status'] == 'completed', events
+    assert len(html) == 1 and answer['requirement_outcomes'][0]['status'] == ('partial' if case == 'heat_finite' else 'answered'), events
+    _check_chart_modes(case, metadata[0])
+    assert answer['body'] == saved['messages'][-1]['content'] == ends[0]['reply_content']
 
 
 @pytest.mark.parametrize('stage',['collection','commit'])
@@ -193,37 +209,60 @@ def test_finite_chart_cross_interfaces_s3_chart_finite(engine,monkeypatch,route,
  assert len(captured)==1,r;_check_finite_chart(case,dict(captured[0]['metadata'],figure=captured[0]['figure']))
 
 
-@pytest.mark.parametrize('case',_S3_FINITE_CHART_CASES)
-def test_normal_finite_chart_user_chain_s3_chart_finite(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；绘制amount图，完整保留请求范围并如实披露非有限值造成的缺口，不能声称原范围全部完成。';p=_finite_chart_args(case,'experiment');raw=_finite_chart_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case!='exact_noagg'):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],expected_result_available=not case.endswith('nonfinite'),preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case!='exact_noagg') else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_finite_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(FINITE_CHART_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _save_finite_chart_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1,events
- if case=='exact_noagg':assert not html;assert_native_failure(manager.get(sid),events,'create_chart',answer);return
- assert ends[0]['status']=='completed',events
- assert len(html)==1 and answer['requirement_outcomes'][0]['status']==('partial' if case.endswith('nonfinite') else 'answered') and md['status']=='exported',events;_check_finite_chart(case,metadata[0])
+@pytest.mark.parametrize('case', _S3_FINITE_CHART_CASES)
+def test_normal_finite_chart_user_chain_s3_chart_finite(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；绘制amount图，完整保留请求范围并如实披露非有限值造成的缺口，不能声称原范围全部完成。'
+    p = _finite_chart_args(case, 'experiment')
+    raw = _finite_chart_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case != 'exact_noagg':
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=not case.endswith('nonfinite'), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case != 'exact_noagg' else (), batch_actions=False, authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_finite_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _save_finite_chart_probe('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1, events
+    if case == 'exact_noagg':
+        assert not html
+        assert_native_failure(manager.get(sid), events, 'create_chart', answer)
+        return
+    assert ends[0]['status'] == 'completed', events
+    assert len(html) == 1 and answer['requirement_outcomes'][0]['status'] == ('partial' if case.endswith('nonfinite') else 'answered'), events
+    _check_finite_chart(case, metadata[0])
 
 
 @pytest.mark.parametrize('route',['direct','registry'])

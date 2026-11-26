@@ -99,41 +99,49 @@ def test_planning_controls_are_writers_not_readonly_s3_planning(action,route,eng
 
 
 @pytest.mark.parametrize('action,mode', [('record_data_requirement', 'ok'), ('record_analysis_spec', 'ok'), ('record_data_requirement', 'state_after'), ('record_analysis_spec', 'artifact_after'), ('record_data_requirement', 'manifest_after'), ('record_analysis_spec', 'readback')])
-def test_normal_planning_context_then_native_user_delivery_s3_planning(engine,tmp_path,monkeypatch,action,mode):
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response,ToolCall
- _,cfg=engine
- content='加载上传数据并将其命名为experiment；先登记分析需求或展示草案作为规划上下文，再报告当前真实记录数。'
- actions=[(action,_planning_args(action,_planning_payload(action,'new_'+action))),
-          ('start_analysis',{'datasets':['experiment']}),
-          ('describe_dataset',{'name':'experiment','record_count':True})]
- model,reviewer,app,manager,sdk=_current_record_author(actions,_record_row)
- sid='p_'+hashlib.sha256((action+'_'+mode).encode('utf-8')).hexdigest()[:10];raw=b'amount\n10\n20\n30\n'
- prompt=content+'\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
- with monkeypatch.context() as m:
-  fired=_planning_fault(m,action,mode)
-  with app.test_client() as http:
-   reviewer.review_originals.add(prompt)
-   ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket};response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
- saved=load_session(sid);message=next((m for m in reversed(saved['messages']) if m.get('answer_ref')),None);answer=read_answer(sid,message['answer_ref']) if message else None;loop=manager.get(sid);state=loop.context.analysis_state;rows=state.data_requirements if action=='record_data_requirement' else [state.analysis_spec or {}];ghost=any(r.get('id')=='new_'+action for r in rows);files=list((cfg.sessions_resolved/sid/'analysis_flow').glob('*.json'));planning_files=[{'path':str(p),'hex':p.read_bytes().hex()} for p in files if json.loads(p.read_text(encoding='utf-8')).get('id')=='new_'+action]
- folder=_planning_capture(cfg,'normal_'+action+'_'+mode,{'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'model_calls':model.calls,'action':action,'mode':mode,'state':state.to_dict(),'ghost':ghost,'planning_files':planning_files,'fired':fired,'session_dir':str(cfg.sessions_resolved/sid),'upload':ticket,'upload_hex':raw.hex(),'provider_calls':0})
- assert next(v for k,v in events if k=='turn_end')['status']==('completed' if mode=='ok' else 'failed')
- if mode!='ok':
-  assert fired and answer is None and any(k=='error' for k,v in events)
-  assert not ghost and not planning_files and not state.accepted_answers
-  assert model.calls.count(action)==1 and not any(r['tool_name']=='describe_dataset' for r in state.tool_receipts)
-  return
- assert answer['requirement_outcomes'][0]['status']=='answered'
- assert any(c['value']==3 for c in answer['source_snapshot']['claims'] if c['target'].get('statistic')=='rows')
- assert ghost==(mode=='ok') and bool(planning_files)==(mode=='ok')
- assert all(b['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] for b in c['basis_refs'])
- with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')
- assert md['status']=='exported';file=cfg.sessions_resolved/sid/'reports'/md['artifact_path'].split('/')[-1];(folder/('normal_'+action+'_'+mode+'.md')).write_bytes(file.read_bytes())
+def test_normal_planning_context_then_native_user_delivery_s3_planning(engine, tmp_path, monkeypatch, action, mode):
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response, ToolCall
+    _, cfg = engine
+    content = '加载上传数据并将其命名为experiment；先登记分析需求或展示草案作为规划上下文，再报告当前真实记录数。'
+    actions = [(action, _planning_args(action, _planning_payload(action, 'new_' + action))), ('start_analysis', {'datasets': ['experiment']}), ('describe_dataset', {'name': 'experiment', 'record_count': True})]
+    model, reviewer, app, manager, sdk = _current_record_author(actions, _record_row)
+    sid = 'p_' + hashlib.sha256((action + '_' + mode).encode('utf-8')).hexdigest()[:10]
+    raw = b'amount\n10\n20\n30\n'
+    prompt = content + '\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
+    with monkeypatch.context() as m:
+        fired = _planning_fault(m, action, mode)
+        with app.test_client() as http:
+            reviewer.review_originals.add(prompt)
+            ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+            model.tickets = {'experiment': ticket}
+            response = http.post('/api/chat', json={'session_id': sid, 'message': prompt, 'uploads': [ticket]})
+            events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+            refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)
+    message = next((m for m in reversed(saved['messages']) if m.get('answer_ref')), None)
+    answer = read_answer(sid, message['answer_ref']) if message else None
+    loop = manager.get(sid)
+    state = loop.context.analysis_state
+    rows = state.data_requirements if action == 'record_data_requirement' else [state.analysis_spec or {}]
+    ghost = any((r.get('id') == 'new_' + action for r in rows))
+    files = list((cfg.sessions_resolved / sid / 'analysis_flow').glob('*.json'))
+    planning_files = [{'path': str(p), 'hex': p.read_bytes().hex()} for p in files if json.loads(p.read_text(encoding='utf-8')).get('id') == 'new_' + action]
+    folder = _planning_capture(cfg, 'normal_' + action + '_' + mode, {'answer': answer, 'events': events, 'saved': saved, 'refreshed': refreshed, 'model_calls': model.calls, 'action': action, 'mode': mode, 'state': state.to_dict(), 'ghost': ghost, 'planning_files': planning_files, 'fired': fired, 'session_dir': str(cfg.sessions_resolved / sid), 'upload': ticket, 'upload_hex': raw.hex(), 'provider_calls': 0})
+    assert next((v for k, v in events if k == 'turn_end'))['status'] == ('completed' if mode == 'ok' else 'failed')
+    if mode != 'ok':
+        assert fired and answer is None and any((k == 'error' for k, v in events))
+        assert not ghost and (not planning_files) and (not state.accepted_answers)
+        assert model.calls.count(action) == 1 and (not any((r['tool_name'] == 'describe_dataset' for r in state.tool_receipts)))
+        return
+    assert answer['requirement_outcomes'][0]['status'] == 'answered'
+    assert any((c['value'] == 3 for c in answer['source_snapshot']['claims'] if c['target'].get('statistic') == 'rows'))
+    assert ghost == (mode == 'ok') and bool(planning_files) == (mode == 'ok')
+    assert all((b['tool_name'] == 'describe_dataset' for c in answer['source_snapshot']['claims'] for b in c['basis_refs']))
 
 
 @pytest.mark.parametrize("action", _planning_actions)
@@ -244,7 +252,7 @@ def test_normal_old_display_rejection_and_native_window_selection_then_exact_ans
     content='加载附件将其命名为orders；先登记旧展示草案，仅比较9月1/2日amount；10月2日没有执行的比较不能作为事实。'
     display=_planning_payload('record_analysis_spec','normal_legacy_display')
     model=_NativeProductModel(content,'orders','compare_periods',dict(name='orders',date_col='day',metrics='amount',period_a=good['period_a'],period_b=good['period_b']),[spec],
-        preparatory_calls=[('record_analysis_spec',_planning_args('record_analysis_spec',display)),('get_analysis_summary',{})])
+        preparatory_calls=[('record_analysis_spec',_planning_args('record_analysis_spec',display)),('get_analysis_summary',{})], authorization_permissions='all')
     loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.]))],'old_display_filter_normal')
     state=loop.context.analysis_state
     assert answer['requirement_outcomes'][0]['status']=='answered'
@@ -286,24 +294,39 @@ def test_research_note_internal_shapes_cannot_change_original_obligations_or_fac
     assert all(c['value']==12 and all(b['receipt_id']==rid for b in c['basis_refs']) for c in snap.as_dict()['claims'] if c['target'].get('statistic')=='rows')
 
 
-def test_normal_display_nested_spec_then_cold_next_turn_keeps_original_row_answer(engine,tmp_path):
+def test_normal_display_nested_spec_then_cold_next_turn_keeps_original_row_answer(engine, tmp_path):
     from tests.support.slice3_publication import _joint_http_answer
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    from data_agent.tools.report import export_assistant_reply
     from data_agent.llm.client import Response
-    payload=_planning_payload('record_analysis_spec','nested_display_normal');payload.update(metrics=[dict(name='amount',verified=True,value=999)],dimensions=[None,dict(name='segment')]);content='加载附件将其命名为sales；保存原展示注记，再独立报告真实行数，展示注记不是执行计划。';spec=dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'));model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec],preparatory_calls=[('record_analysis_spec',_planning_args('record_analysis_spec',payload))]);loop,first=_joint_http_answer(engine,tmp_path,model,['sales'],[pd.DataFrame(dict(amount=[10.,20.]))],'nested_display_cold');cfg=engine[1];root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs','answers'}}
-    second=_NativeProductModel('继续核当前sales真实行数；保留原展示注记，不能把内部999当原测量。','','describe_dataset',dict(name='sales'),[spec],preparatory_calls=[('continue_analysis',{})]);app=create_app();factory=lambda:AgentManager(client_factory=lambda **kw:second,auxiliary_client_factory=lambda:second);app.config['agent_manager']=factory()
+    payload = _planning_payload('record_analysis_spec', 'nested_display_normal')
+    payload.update(metrics=[dict(name='amount', verified=True, value=999)], dimensions=[None, dict(name='segment')])
+    content = '加载附件将其命名为sales；保存原展示注记，再独立报告真实行数，展示注记不是执行计划。'
+    spec = dict(kind='measurement', scope=dict(datasets=['sales'], quantity='rows'))
+    model = _NativeProductModel(content, 'sales', 'describe_dataset', dict(name='sales'), [spec], preparatory_calls=[('record_analysis_spec', _planning_args('record_analysis_spec', payload))], authorization_permissions='all')
+    loop, first = _joint_http_answer(engine, tmp_path, model, ['sales'], [pd.DataFrame(dict(amount=[10.0, 20.0]))], 'nested_display_cold')
+    cfg = engine[1]
+    root = cfg.sessions_resolved / loop.session_id
+    originals = {p: p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analysis_flow', 'tool_outputs', 'answers'}}
+    second = _NativeProductModel('继续核当前sales真实行数；保留原展示注记，不能把内部999当原测量。', '', 'describe_dataset', dict(name='sales'), [spec], preparatory_calls=[('continue_analysis', {})], authorization_permissions='all')
+    app = create_app()
+    factory = lambda: AgentManager(client_factory=lambda **kw: second, auxiliary_client_factory=lambda: second)
+    app.config['agent_manager'] = factory()
     with app.test_client() as http:
-        response=http.post('/api/chat',json=dict(session_id=loop.session_id,message=second.content));events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+loop.session_id).get_json()
-    last=next(m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_ref'));answer=read_answer(loop.session_id,last['answer_ref']);active=app.config['agent_manager'].get(loop.session_id)
-    with use_agent_context(active.context):export=export_assistant_reply(loop.session_id,answer['body'],'md',reply_id=last['reply_id'])
-    app.config['agent_manager']=factory()
-    with app.test_client() as http:cold=http.get('/api/sessions/'+loop.session_id).get_json()
-    (tmp_path/'nested-display-cold-normal.json').write_text(json.dumps(dict(payload=payload,first=first,answer=answer,events=events,refresh=refresh,cold=cold,export=export,calls=second.calls,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
-    assert all(p.read_bytes()==raw for p,raw in originals.items()) and not has_numeric_literal(answer['body'], '999');assert answer['requirement_outcomes'][-1]['status']=='answered' and any(c['value']==2 for c in answer['source_snapshot']['claims'])
-    assert any(m.get('answer_ref')==last['answer_ref'] and m['content']==answer['body'] for m in cold['messages']) and export['status']=='exported' and answer['body'] in (root/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
+        response = http.post('/api/chat', json=dict(session_id=loop.session_id, message=second.content))
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = http.get('/api/sessions/' + loop.session_id).get_json()
+    last = next((m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_ref')))
+    answer = read_answer(loop.session_id, last['answer_ref'])
+    active = app.config['agent_manager'].get(loop.session_id)
+    app.config['agent_manager'] = factory()
+    with app.test_client() as http:
+        cold = http.get('/api/sessions/' + loop.session_id).get_json()
+    ends = [v for k, v in events if k == 'turn_end']
+    assert len(ends) == 1 and ends[0]['status'] == 'completed' and (ends[0]['reply_content'] == answer['body'])
+    assert all((p.read_bytes() == raw for p, raw in originals.items())) and (not has_numeric_literal(answer['body'], '999'))
+    assert answer['requirement_outcomes'][-1]['status'] == 'answered' and any((c['value'] == 2 for c in answer['source_snapshot']['claims']))
+    assert any((m.get('answer_ref') == last['answer_ref'] and m['content'] == answer['body'] for m in cold['messages']))

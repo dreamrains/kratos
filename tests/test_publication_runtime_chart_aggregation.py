@@ -48,51 +48,78 @@ def test_cross_interface_aggregation_s3_chart_aggregation(engine,monkeypatch,rou
  assert actual==expected,{'actual':actual,'expected':expected}
 
 
-@pytest.mark.parametrize('case',['bar','line','pie','stacked_bar','count_text','count_numeric','count_empty','count_mixed'])
-def test_normal_aggregation_user_chain_s3_chart_aggregation(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled static renderer unavailable; actual HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png)
- content='加载上传文件，将其命名为experiment；按明确指定的聚合方式绘图，保留真实零、未知值和原始来源。';p=_chart_aggregation_args(case,'experiment');f=_chart_aggregation_frame(case);raw=f.to_csv(index=False).encode('utf-8')
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (True) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_aggregate_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md',reply_id=msg['reply_id'])
-  if md['status']=='exported':(AGG_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- with use_agent_context(manager.get(sid).context):actual_frame=manager.get(sid).context.workspace.get('experiment')
- _save_chart_aggregation_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'loaded_rows':actual_frame.to_dict('records') if actual_frame is not None else None,'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed','static_png':'controlled first failure'})
- assert len(ends)==1,events
- if case=='pie':
-  assert not html;assert_native_failure(manager.get(sid),events,'create_chart',answer);return
- assert ends[0]['status']=='completed',events
- assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events
- t=metadata[0]['figure']['data'][0];actual=_chart_aggregation_values(t['values'] if case=='pie' else t['y']);expected=([0,0,0] if case=='count_empty' else [2,1,1]) if case.startswith('count') else [5,None,0]
- assert actual==expected,{'actual':actual,'expected':expected,'loaded':actual_frame.to_dict('records') if actual_frame is not None else None}
- assert md['status']=='exported' and answer['body']==saved['messages'][-1]['content']==ends[0]['reply_content']
- audit=metadata[0]['aggregation_audit'];assert [g['valid_counts'][p['y_col']] for g in audit['groups']]==([0,0,0] if case=='count_empty' else [2,1,1] if case.startswith('count') else [2,0,1]);assert all('有效观测数=' in s for s in t['text'])
- if not case.startswith('count'):assert audit['unknown_group_count']==1 and any('未知不是0' in a.get('text','') and __import__('re').search(r'amount\s*有效观测数=0',a.get('text','')) for a in metadata[0]['figure']['layout']['annotations'])
- if case=='count_empty':
-  original=(root/msg['answer_ref']['path']).read_bytes();app.config['agent_manager']=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object())
-  with app.test_client() as http:cold=http.get('/api/sessions/'+sid).get_json()
-  assert any(m.get('reply_id')==msg['reply_id'] and m.get('answer_ref')==msg['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])
-  assert read_answer(sid,msg['answer_ref'])==answer and (root/msg['answer_ref']['path']).read_bytes()==original
-  (AGG_E/'normal_count_empty_cold.json').write_text(json.dumps(dict(cold=cold,answer=answer,export=md,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
+@pytest.mark.parametrize('case', ['bar', 'line', 'pie', 'stacked_bar', 'count_text', 'count_numeric', 'count_empty', 'count_mixed'])
+def test_normal_aggregation_user_chain_s3_chart_aggregation(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled static renderer unavailable; actual HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；按明确指定的聚合方式绘图，保留真实零、未知值和原始来源。'
+    p = _chart_aggregation_args(case, 'experiment')
+    f = _chart_aggregation_frame(case)
+    raw = f.to_csv(index=False).encode('utf-8')
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if True else (), batch_actions=False, authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_aggregate_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    with use_agent_context(manager.get(sid).context):
+        actual_frame = manager.get(sid).context.workspace.get('experiment')
+    _save_chart_aggregation_probe('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'loaded_rows': actual_frame.to_dict('records') if actual_frame is not None else None, 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed', 'static_png': 'controlled first failure'})
+    assert len(ends) == 1, events
+    if case == 'pie':
+        assert not html
+        assert_native_failure(manager.get(sid), events, 'create_chart', answer)
+        return
+    assert ends[0]['status'] == 'completed', events
+    assert len(html) == 1 and answer['requirement_outcomes'][0]['status'] == 'answered', events
+    t = metadata[0]['figure']['data'][0]
+    actual = _chart_aggregation_values(t['values'] if case == 'pie' else t['y'])
+    expected = ([0, 0, 0] if case == 'count_empty' else [2, 1, 1]) if case.startswith('count') else [5, None, 0]
+    assert actual == expected, {'actual': actual, 'expected': expected, 'loaded': actual_frame.to_dict('records') if actual_frame is not None else None}
+    assert answer['body'] == saved['messages'][-1]['content'] == ends[0]['reply_content']
+    audit = metadata[0]['aggregation_audit']
+    assert [g['valid_counts'][p['y_col']] for g in audit['groups']] == ([0, 0, 0] if case == 'count_empty' else [2, 1, 1] if case.startswith('count') else [2, 0, 1])
+    assert all(('有效观测数=' in s for s in t['text']))
+    if not case.startswith('count'):
+        assert audit['unknown_group_count'] == 1 and any(('未知不是0' in a.get('text', '') and __import__('re').search('amount\\s*有效观测数=0', a.get('text', '')) for a in metadata[0]['figure']['layout']['annotations']))
+    if case == 'count_empty':
+        original = (root / msg['answer_ref']['path']).read_bytes()
+        app.config['agent_manager'] = AgentManager(client_factory=lambda **kw: object(), auxiliary_client_factory=lambda: object())
+        with app.test_client() as http:
+            cold = http.get('/api/sessions/' + sid).get_json()
+        assert any((m.get('reply_id') == msg['reply_id'] and m.get('answer_ref') == msg['answer_ref'] and (m['content'] == answer['body']) for m in cold['messages']))
+        assert read_answer(sid, msg['answer_ref']) == answer and (root / msg['answer_ref']['path']).read_bytes() == original
 
 
 @pytest.mark.parametrize('typ',['line','bar'])
@@ -183,34 +210,57 @@ def test_stacked_groups_cross_interfaces_s3_stacked_groups(engine,monkeypatch,ro
  assert len(captured)==1,r;_check_stacked_groups(case,dict(captured[0]['metadata'],figure=captured[0]['figure']))
 
 
-@pytest.mark.parametrize('case',_S3_STACKED_GROUPS_CASES)
-def test_normal_stacked_groups_user_chain_s3_stacked_groups(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；按category绘制amount堆叠柱图，按segment分组求和，完整保留所有分组，包括缺失segment的记录。';p=_stacked_groups_args(case,'experiment');raw=_stacked_groups_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case!='exact_noagg'):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case!='exact_noagg') else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='stacked_groups_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(STACKED_GROUPS_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _save_stacked_groups_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1,events
- if case=='exact_noagg':assert not html;assert_native_failure(manager.get(sid),events,'create_chart',answer);return
- assert ends[0]['status']=='completed',events
- assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered' and md['status']=='exported',events;_check_stacked_groups(case,metadata[0])
+@pytest.mark.parametrize('case', _S3_STACKED_GROUPS_CASES)
+def test_normal_stacked_groups_user_chain_s3_stacked_groups(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；按category绘制amount堆叠柱图，按segment分组求和，完整保留所有分组，包括缺失segment的记录。'
+    p = _stacked_groups_args(case, 'experiment')
+    raw = _stacked_groups_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case != 'exact_noagg':
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case != 'exact_noagg' else (), batch_actions=False, authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'stacked_groups_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _save_stacked_groups_probe('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1, events
+    if case == 'exact_noagg':
+        assert not html
+        assert_native_failure(manager.get(sid), events, 'create_chart', answer)
+        return
+    assert ends[0]['status'] == 'completed', events
+    assert len(html) == 1 and answer['requirement_outcomes'][0]['status'] == 'answered', events
+    _check_stacked_groups(case, metadata[0])

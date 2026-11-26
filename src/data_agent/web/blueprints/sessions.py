@@ -109,13 +109,6 @@ def get_reply_evidence(session_id: str, reply_id: str):
     return response
 
 
-@sessions_bp.post("/sessions/<session_id>/export-reply")
-def export_reply(session_id: str):
-    """Export only a persisted assistant reply and its own validated charts."""
-    from data_agent.tools.report import export_assistant_reply
-    body = request.get_json(force=True)
-    result = export_assistant_reply(session_id, body.get("content"), body.get("format", "markdown"), reply_id=body.get("reply_id", ""))
-    return jsonify(result), (400 if result.get("error") else 200)
 
 
 @sessions_bp.get("/sessions/<session_id>/run-state")
@@ -206,18 +199,8 @@ def rewind_session(session_id: str):
                 'message':'回退未完成，已保留回退前的历史与业务状态。'}), 409
 
 
-# ── Export ──────────────────────────────────────────────────
 
 
-@sessions_bp.get("/sessions/<session_id>/export")
-def export_session(session_id: str):
-    """Export session analysis results as HTML or Markdown file."""
-    from data_agent.tools.report import export_session_history
-    fmt = request.args.get("format", "html").lower()
-    if not load_session(session_id):
-        return jsonify({"error":"Session not found"}), 404
-    result = export_session_history(session_id,format=fmt)
-    return jsonify(result), (400 if result.get("error_type") == "unsupported_export_format" else 500 if result.get("error") else 200)
 
 
 def _analysis_summary_payload(state) -> dict:
@@ -242,48 +225,32 @@ def get_analysis_state(session_id: str):
     """Return progress counts; formal evidence is owned by the accepted reply."""
     from data_agent.agent.analysis_state import load_analysis_state
 
-    state = load_analysis_state(session_id)
-    return jsonify(_analysis_summary_payload(state))
-
-
-@sessions_bp.get("/sessions/<session_id>/trust")
-def get_session_trust_view(session_id: str):
-    """Return the bounded, read-only Workbench view for a session."""
-    from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.trust_view import build_trust_view
-    from data_agent.config import get_config
-
-    state_path = get_config().sessions_resolved / session_id / "analysis_state.json"
-    state = load_analysis_state(session_id) if state_path.exists() else None
-    # Use only an existing same-session owner; never create a fake cold owner.
     manager = current_app.config.get("agent_manager")
     loop = manager.get(session_id) if manager is not None else None
+    state = loop.context.analysis_state if loop is not None else load_analysis_state(session_id)
+    view = _analysis_summary_payload(state)
     runs = getattr(manager, 'runs', None)
     active = runs.snapshot(session_id) if runs is not None else {}
-    root = None
-    if state is not None and active.get('status') == 'running':
-        from data_agent.agent.request_context import current_request_root
-        from data_agent.session.history import load_canonical_history
-        root = current_request_root(state, load_canonical_history(session_id).messages)
-        if root is not None and getattr(loop, '_web_inflight_product_owner', None) != (
-                active['turn_id'], root['source_message_ref']):
-            root = None
-    if loop is not None and loop.context.session_id == session_id:
+    if loop is not None and loop.context.session_id == session_id and active.get('status') == 'running':
         from data_agent.agent.context import use_agent_context
-        with use_agent_context(loop.context):
-            view = build_trust_view(state, session_id=session_id, current_request=root)
-    else:
-        view = build_trust_view(state, session_id=session_id, current_request=root)
-    if root is not None and runs.snapshot(session_id) == active:
-        view['inflight_revision'] = {'turn_id': active['turn_id'], 'version': active.get('product_revision', 0)}
-        results = view['workbench'].get('current_results', [])
-        content = '\n\n'.join(row['reply_content'] for row in results if row.get('reply_content'))
-        if content:
-            view['inflight_reply'] = {'turn_id': active['turn_id'], 'content': content}
-            charts = [a for row in results for a in row.get('reply_artifacts', [])]
-            if charts:
-                view['inflight_reply']['artifacts'] = charts
+        from data_agent.agent.request_context import current_request_root
+        from data_agent.agent.publication.products import current_request_products
+        root = current_request_root(state, load_canonical_history(session_id).messages)
+        if root is not None and getattr(loop, '_web_inflight_product_owner', None) == (
+                active['turn_id'], root['source_message_ref']):
+            with use_agent_context(loop.context):
+                results = current_request_products(loop.context, root)
+            if runs.snapshot(session_id) == active:
+                view['inflight_revision'] = {'turn_id': active['turn_id'], 'version': active.get('product_revision', 0)}
+                content = '\n\n'.join(row['reply_content'] for row in results if row.get('reply_content'))
+                if content:
+                    view['inflight_reply'] = {'turn_id': active['turn_id'], 'content': content}
+                    charts = [a for row in results for a in row.get('reply_artifacts', ())]
+                    if charts:
+                        view['inflight_reply']['artifacts'] = charts
     return jsonify(view)
+
+
 
 
 @sessions_bp.post("/sessions/<session_id>/analysis/reset")

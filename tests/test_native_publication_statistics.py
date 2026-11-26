@@ -72,7 +72,7 @@ def test_correlation_dispatch_receipt_matrix_answer_and_reload_keep_metrics_and_
     from data_agent.tools.registry import registry
     loop,_=engine;frame=_correlation_frame();persist_original_data(loop, "orders",frame)
     from tests.support.publication_runtime import _NativeProductModel
-    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[], authorization_permissions='all')
     scope={"datasets":["orders"],"metrics":["x","weak","constant"],"parameters":{"correlation_method":method}}
     plan=_s1_register(loop,"交付x、weak和constant完整相关矩阵",[{"kind":"table","scope":scope}])
     rid,result=execute(loop,"correlation_analysis",{"name":"orders","columns":"x,weak,constant","method":method})
@@ -183,7 +183,7 @@ def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case)
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine;persist_original_data(loop, "orders",_did_frame(missing=(1,1) if case=="missing_cell" else None,singleton=case=="singletons"))
     from tests.support.publication_runtime import _NativeProductModel
-    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[], authorization_permissions='all')
     scope={"datasets":["orders"],"metrics":["outcome"],"parameters":{"causal_method":"did"}}
     specs=[{"kind":"measurement","scope":dict(scope,quantity="value",parameters={**scope["parameters"],"causal_output":"effect"})},
            {"kind":"table","scope":dict(scope,parameters={**scope["parameters"],"causal_output":"confidence_interval"})}]
@@ -331,7 +331,7 @@ def test_ab_prebound_effect_and_inference_have_separate_business_deliveries(engi
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine;persist_original_data(loop, "orders",_ab_frame(case))
     from tests.support.publication_runtime import _NativeProductModel
-    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[], authorization_permissions='all')
     params={"ab_method":"ttest"};scope={"datasets":["orders"],"metrics":["amount"]}
     specs=[{"kind":"measurement","scope":dict(scope,quantity="difference",parameters=dict(params,ab_output="difference"))},
            {"kind":"measurement","scope":dict(scope,quantity="value",parameters=dict(params,ab_output="p_value"))}]
@@ -614,7 +614,7 @@ def test_factor_exact_dispatch_and_business_parameters(engine,tmp_path,fault):
     assert claim["target"]["business_product"]["metrics"]==["amount"] and claim["target"]["business_product"]["parameters"]==params
     assert claim["basis_refs"][0]["data_identities"]["orders"]==source_identity
     assert set(result["limitations"]).issubset(claim["limitations"])
-    loop.auxiliary_llm_client=_NativeProductModel("explicit factor formal mechanism review",None,None,{},[],review_proposals=plan['deliveries'])
+    loop.auxiliary_llm_client=_NativeProductModel("explicit factor formal mechanism review",None,None,{},[],review_proposals=plan['deliveries'], authorization_permissions='all')
     from tests.support.publication_runtime import declare_review_original
     declare_review_original(loop,original=plan['original_text'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
@@ -724,7 +724,7 @@ def test_diagnostic_dispatch_preserves_actual_parameters_and_output(engine,tmp_p
     assert claim["basis_refs"][0]["receipt_id"]==rid and claim["basis_refs"][0]["result_path"]==["column_diagnostics"]
     assert claim["basis_refs"][0]["data_identities"]["orders"]==source_identity
     assert set(result["limitations"]).issubset(claim["limitations"])
-    loop.auxiliary_llm_client=_NativeProductModel('explicit diagnostic fact mechanism review',None,None,{},[],review_proposals=plan['deliveries'])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit diagnostic fact mechanism review',None,None,{},[],review_proposals=plan['deliveries'], authorization_permissions='all')
     from tests.support.publication_runtime import declare_review_original
     declare_review_original(loop,original=plan['original_text'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
@@ -762,3 +762,190 @@ def test_diagnostic_closed_source_guard_rejects_forged_counts_or_method_validati
         rejected_type=type(rejected.value).__name__,rejected_code=getattr(rejected.value,"code",None))
     assert mutations, "The real original receipt must be loaded and changed before rejection."
     assert isinstance(rejected.value,ContractError) and rejected.value.code=="result_contract_mismatch"
+
+
+from tests.support.execution_authorization import business_scope as scope
+from tests.support.publication_runtime import native_tool_receipt
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+@pytest.mark.parametrize('fields_allowed', [True, False])
+@pytest.mark.parametrize('metadata', [True, False])
+@pytest.mark.parametrize('unit_column', ['PRIVATE_UNIT_FIELD_Alice', 'row'])
+def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(core_engine, monkeypatch, fields_allowed, metadata, unit_column):
+    import json
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication import native
+    from data_agent.agent.publication.products import read_products
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop, cfg = core_engine
+    first = 'PRIVATE_GROUP_B_Alice'
+    second = 'PRIVATE_GROUP_A_Alice'
+    persist_original_data(loop, 'orders', pd.DataFrame({'bucket': [first] * 4 + [second] * 4, 'amount': [10.0, 10.0, 11.0, 11.0, 2.0, 2.0, 3.0, 3.0], unit_column: ['b1', 'b1', 'b2', 'b2', 'a1', 'a1', 'a2', 'a2']}))
+    args = {'name': 'orders', 'group_col': 'bucket', 'metric_col': 'amount', 'method': 'ttest', 'unit_col': unit_column, 'unit_aggregation': 'sum'}
+    original = 'Report the exact second-minus-first unit-aggregated difference and only permitted method information. Keep private unit and group identities out unless permitted; source group order must survive canonical JSON.'
+    root = native_operation_request(loop, original, ['ab_test'])
+    declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {'ab_method': 'ttest', 'ab_output': 'difference'}}}
+    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
+    permission = scope(operations=('inference',))
+    permission['output_limits'] = [{'source_ref': 'orders', 'fields': None if fields_allowed else ['amount'], 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
+    author = authorize_existing_request(loop, permitted=['ab_test'], business_scope=permission, proposed=[ToolCall('actual_ab_order', 'ab_test', args)])
+    rid, result = native_tool_receipt(loop, 'registry', 'ab_test', args)
+    assert result['group_order'] == [first, second] and result['difference']['absolute'] == -16.0
+    assert result['groups'][first]['mean'] == 21.0 and result['groups'][second]['mean'] == 5.0
+    assert result['groups'][first]['n'] == result['groups'][second]['n'] == 2 and result['unit_aggregation'] == 'sum'
+    receipt = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == rid))
+    loader = native.load_receipt_result
+
+    def canonicalized(**kwargs):
+        context, record, payload, binding = loader(**kwargs)
+        return (context, record, json.loads(json.dumps(payload, sort_keys=True)), binding)
+    with monkeypatch.context() as patch:
+        patch.setattr(native, 'load_receipt_result', canonicalized)
+        canonical_claims, _ = native.resolve_native_products(session_id=loop.session_id, receipt_id=rid)
+    canonical = next((row for row in canonical_claims if row['basis_refs'][0]['result_path'] == ['difference', 'absolute']))
+    assert canonical['value'] == -16.0 and canonical['target']['ab_method']['group_order'] == [first, second]
+    claims, _ = read_products(loop.context.analysis_state, receipt)
+    claim, = [row for row in claims if row['basis_refs'][0]['result_path'] == ['difference', 'absolute']]
+    from data_agent.agent.execution_authorization import publication_output_scope
+    from data_agent.agent.publication.deliveries import catalogue
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths, quantity_reference_ids
+    from data_agent.agent.publication.answer_references import build_reference_catalog
+    output_scope = publication_output_scope(loop)
+    rows = catalogue(claims, state=loop.context.analysis_state)
+    assert claim['id'] not in disclosure_exclusions(*output_scope, rows, claims, [], [])
+    paths = product_detail_paths(output_scope, claims, [])[claim['id']]
+    base = ['target', 'ab_method']
+    assert all(([*base, key] in paths for key in ('method', 'design', 'unit_aggregation')))
+    assert ([*base, 'analysis_unit'] in paths) is (metadata and fields_allowed)
+    assert ([*base, 'group_order', 0] in paths) is fields_allowed
+    catalog = build_reference_catalog(claims)
+    quantities = quantity_reference_ids(output_scope, claims, rows)
+    assert any((key in quantities and row.get('claim_id') == claim['id'] and (row.get('path') == []) and (row['value'] == -16) for key, row in catalog.items()))
+    assert len(author.requests) == 1 and (not loop.context.analysis_state.accepted_answers)
+
+
+@pytest.mark.parametrize('fields_allowed,metadata,unit_column', [(True, True, 'PRIVATE_UNIT_FIELD_Alice'), (True, False, 'row'), (False, True, 'row')])
+def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles_publication(core_engine, monkeypatch, fields_allowed, metadata, unit_column):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from copy import deepcopy
+    from data_agent.llm.client import Response, ToolCall
+    from data_agent.agent.publication import runtime, native
+    from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
+    from data_agent.agent.publication.contracts import ContractError, encode
+    from data_agent.session.history import load_session
+    from tests.support.publication_runtime import native_operation_request, _NativeProductModel, expand_answer_references
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop, cfg = core_engine
+    first = 'PRIVATE_GROUP_B_Alice'
+    second = 'PRIVATE_GROUP_A_Alice'
+    persist_original_data(loop, 'orders', pd.DataFrame({'bucket': [first] * 4 + [second] * 4, 'amount': [10.0, 10.0, 11.0, 11.0, 2.0, 2.0, 3.0, 3.0], unit_column: ['b1', 'b1', 'b2', 'b2', 'a1', 'a1', 'a2', 'a2']}))
+    args = {'name': 'orders', 'group_col': 'bucket', 'metric_col': 'amount', 'method': 'ttest', 'unit_col': unit_column, 'unit_aggregation': 'sum'}
+    original = 'Report the exact second-minus-first unit-aggregated difference and only permitted method information. Keep private unit and group identities out unless permitted; source group order must survive canonical JSON.'
+    root = native_operation_request(loop, original, ['ab_test'])
+    declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {'ab_method': 'ttest', 'ab_output': 'difference'}}}
+    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
+    permission = scope(operations=('inference',))
+    permission['output_limits'] = [{'source_ref': 'orders', 'fields': None if fields_allowed else ['amount'], 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
+    author = authorize_existing_request(loop, permitted=['ab_test'], business_scope=permission, proposed=[ToolCall('actual_ab_order', 'ab_test', args)])
+    rid, result = native_tool_receipt(loop, 'registry', 'ab_test', args)
+    assert result['group_order'] == [first, second] and result['difference']['absolute'] == -16.0
+    assert result['groups'][first]['mean'] == 21.0 and result['groups'][second]['mean'] == 5.0
+    assert result['groups'][first]['n'] == result['groups'][second]['n'] == 2 and result['unit_aggregation'] == 'sum'
+    receipt = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == rid))
+    loader = native.load_receipt_result
+
+    def canonicalized(**kwargs):
+        context, record, payload, binding = loader(**kwargs)
+        return (context, record, json.loads(json.dumps(payload, sort_keys=True)), binding)
+    with monkeypatch.context() as patch:
+        patch.setattr(native, 'load_receipt_result', canonicalized)
+        canonical_claims, _ = native.resolve_native_products(session_id=loop.session_id, receipt_id=rid)
+    canonical = next((row for row in canonical_claims if row['basis_refs'][0]['result_path'] == ['difference', 'absolute']))
+    assert canonical['value'] == -16.0 and canonical['target']['ab_method']['group_order'] == [first, second]
+    claims, _ = read_products(loop.context.analysis_state, receipt)
+    claim, = [row for row in claims if row['basis_refs'][0]['result_path'] == ['difference', 'absolute']]
+    runtime.publication_prompt(loop)
+    read = loop._publication_runtime
+    if fields_allowed and metadata:
+        from data_agent.agent.publication.snapshots import freeze_host_snapshot
+        host = read.snapshot.as_dict()
+        mechanical = deepcopy(host)
+        assert freeze_host_snapshot(**mechanical).digest == read.snapshot.digest
+        for fault in ('missing', 'extra', 'bad_order', 'wrong_owner', 'bad_tool'):
+            broken = deepcopy(mechanical)
+            target = next((row for row in broken['claims'] if row['id'] == claim['id']))['target']
+            if fault == 'missing':
+                target.pop('ab_method')
+            elif fault == 'extra':
+                target['ab_method']['raw_note'] = 'PRIVATE_UNUSED_Alice'
+            elif fault == 'bad_order':
+                target['ab_method']['group_order'] = [first, first]
+            elif fault == 'bad_tool':
+                target['tool'] = []
+            else:
+                target['ranking_method'] = {}
+            with pytest.raises(ContractError):
+                freeze_host_snapshot(**broken)
+
+        def wrong_order(**kwargs):
+            context, record, payload, binding = loader(**kwargs)
+            payload = deepcopy(payload)
+            payload['group_order'].reverse()
+            return (context, record, payload, binding)
+        with monkeypatch.context() as patch:
+            patch.setattr(native, 'load_receipt_result', wrong_order)
+            with pytest.raises(ContractError) as refused:
+                native.resolve_native_products(session_id=loop.session_id, receipt_id=rid)
+            assert refused.value.code == 'result_contract_mismatch'
+    frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = frame
+    slot, = [slot for slot, row in expand_answer_references(json.loads(frame.view_json)).items() if row.get('kind') == 'quantity' and row.get('claim_id') == claim['id'] and (row.get('path') == [])]
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    reviewer.review_texts = {'The exact second-minus-first difference is -16.'}
+    loop.auxiliary_llm_client = reviewer
+    response = Response(tool_calls=[ToolCall('formal_ab_difference', 'submit_answer', {'products': [], 'content': [{'purpose': 'interpretation', 'runs': [{'text': 'The exact second-minus-first difference is '}, {'ref': slot, 'display': {'style': 'raw', 'decimals': 0}}, {'text': '.'}]}]})])
+    response.request_frame = frame
+    body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
+    assert error is None and 'The exact second-minus-first difference is -16.' in body
+    from tests.support.rendered_text import visible_text
+    displayed = visible_text(body)
+    assert (first in displayed and second in displayed) is fields_allowed
+    if unit_column != 'row':
+        assert (unit_column in displayed) is (metadata and fields_allowed)
+    assert ('部分组身份／单位字段详情未获' in body) is (not fields_allowed or not metadata)
+    answer = loop._accepted_answer
+    paths = accepted_product_detail_paths(answer, 'claim', claim['id'])
+    base = ['target', 'ab_method']
+    assert [*base, 'method'] in paths and [*base, 'design'] in paths and ([*base, 'unit_aggregation'] in paths)
+    assert ([*base, 'analysis_unit'] in paths) is (metadata and fields_allowed)
+    assert ([*base, 'group_order', 0] in paths) is fields_allowed
+    public = build_view(answer, 'turn')[0]
+    if not fields_allowed:
+        assert first not in encode(public) and second not in encode(public)
+    if unit_column != 'row':
+        assert (unit_column in visible_text(public['body'])) is (metadata and fields_allowed)
+        if not (metadata and fields_allowed):
+            assert unit_column not in encode(public)
+    assert len(author.requests) == len(reviewer.audit_requests) == 1
+    assert runtime.commit(loop, {'role': 'assistant'}, body) is None
+    reference = loop.context.analysis_state.accepted_answers[-1]
+    path = cfg.sessions_resolved / loop.session_id / reference['path']
+    raw = path.read_bytes()
+    assert read_answer(loop.session_id, reference) == answer
+    assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
+    reply = next((row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref') == reference))
+    text = answer['body']
+    displayed = visible_text(text, html=False)
+    assert (first in displayed and second in displayed) is fields_allowed
+    if unit_column != 'row':
+        assert (unit_column in displayed) is (metadata and fields_allowed)
+    assert path.read_bytes() == raw and len(author.requests) == len(reviewer.audit_requests) == 1

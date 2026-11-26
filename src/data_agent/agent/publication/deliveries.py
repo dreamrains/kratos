@@ -150,7 +150,7 @@ def product_admissions(requirements, available):
 def chart_publication_gap(artifact):
     """Exact producer grade, never a title, model verdict or file existence.
 
-    Exploratory artifacts remain in the workbench/history. Missing historical
+    Exploratory artifacts remain in history. Missing historical
     grade grants no new formal delivery, including through fallback/readback.
     """
     target = artifact.get('target', {})

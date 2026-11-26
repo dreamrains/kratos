@@ -1593,6 +1593,6 @@ def _read_persisted_snapshot(session_id, name, *, sessions_root=None):
 
 
 def persisted_receipt_identity_matches(session_id, name, identity, *, sessions_root=None):
-    """Read-only identity equality for a Workbench request after server restart."""
+    """Read-only identity equality for a cold product request after server restart."""
     snapshot = _read_persisted_snapshot(session_id, name, sessions_root=sessions_root)
     return bool(snapshot is not None and identity and snapshot[0]["data_identity"] == identity)

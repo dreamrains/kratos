@@ -23,7 +23,7 @@ def test_commit_retains_only_the_original_independent_file_delivery(engine, lost
     prompt = '请读取 left.txt 和 right.txt，分别交付两个文件的原文并保留来源。'
     author = _NativeProductModel(prompt, None, tool, paths[1],
                                  [_file_spec(tool, **p) for p in paths], [(tool, paths[0])],
-                                 batch_actions=True)
+                                 batch_actions=True, authorization_permissions='all')
     app, manager = _app(author, deepcopy(author))
     original_commit = runtime._commit
     attempted = []

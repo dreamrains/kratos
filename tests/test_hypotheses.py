@@ -198,7 +198,7 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
                for h in actual['hypotheses'])
     declaration={'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['revenue']}}
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration],
-        expected_result_available=False)
+        expected_result_available=False, authorization_permissions='all')
     reviewer.review_hypotheses.update(c['statement'] for c in candidates)
     reviewer.hypothesis_relations={c['statement']:'unresolved' for c in candidates}
     loop.auxiliary_llm_client=reviewer

@@ -73,7 +73,7 @@ def test_reuse_and_typed_presentation_share_current_request_owner(engine, stream
     loop, _ = engine
     seed(loop)
     run(loop,'计算orders的记录数和amount原合计，解释当前范围。',[
-        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})])
+        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})], authorization_permissions='all')
     state=loop.context.analysis_state
     before=deepcopy(state.answer_requirements)
     original=read_answer(loop.session_id,state.accepted_answers[-1])

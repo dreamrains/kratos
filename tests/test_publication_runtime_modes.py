@@ -840,7 +840,7 @@ def test_ordinary_formal_mean_uses_actual_method_without_plan(engine,tool):
         args={'code':"result={'formal_mean':float(get_dataset('orders')['amount'].mean())}",
               'inputs':['orders'],'outputs':[{'key':'formal_mean','kind':'measurement'}]}
     else:args={'name':'orders','columns':'amount'}
-    model,result=run(loop,'用实际方法计算orders的amount均值，并保留原方法适用性。',[(tool,args)])
+    model,result=run(loop,'用实际方法计算orders的amount均值，并保留原方法适用性。',[(tool,args)], authorization_permissions='all')
     state=loop.context.analysis_state
     receipt=next(r for r in reversed(state.tool_receipts) if r['tool_name']==tool)
     raw=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]
@@ -882,7 +882,7 @@ def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
     args={'datasets':['orders'],'obligations':[{'kind':'measurement','scope':{
         'datasets':['orders'],'metrics':['amount'],'quantity':'sum','parameters':{'window':7}}}]}
     author=_NativeProductModel('',None,None,{},[],terminal_content=[{'purpose':'knowledge','text':text}],
-        expected_result_available=False,review_original=original)
+        expected_result_available=False,review_original=original, authorization_permissions='all')
     loop.auxiliary_llm_client=author
     authorize_existing_request(loop,permitted='all',proposed=[ToolCall('original_permission','describe_dataset',{'name':'orders','sum_columns':[]})])
     from tests.support.publication_runtime import kernel_request_frame
@@ -907,150 +907,140 @@ def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
     assert any(t['kind']=='text' and t['disposition']=='accepted' for t in answer['render_trace'])
 
 
-@pytest.mark.parametrize("reject_action",[False,True])
-def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine,reject_action):
+@pytest.mark.parametrize('reject_action', [False, True])
+def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine, reject_action):
     """E2 normal Flask/AgentLoop integration; no live server or visual claim.
 
     The scripted model sees only its public system context and emits proposals.
     It never accesses the loop, workspace, receipts, task state or accepted answer.
     """
     import io
-    from data_agent.llm.client import Response,ToolCall,StreamTextDelta,StreamComplete
+    from data_agent.llm.client import Response, ToolCall, StreamTextDelta, StreamComplete
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
     from data_agent.session.public_messages import assistant_replies
-    _,cfg=engine
-    consultation="什么是p值，如何正确解释？"
-    facts_span="给出记录数、amount合计、含首尾观测日数"
-    action="只有下一同口径七日窗口净贡献不低于基准期，且成本每单不高于本期，才考虑小规模受控试验；否则暂停增加预算并复核。"
-    content="分析当前上传的销售订单，将其命名为m01_sales，"+facts_span+"。未来规则："+action
-    action_text="未来行动仅为条件规则："+action+"下一窗口尚未观测；当前销售表没有净贡献与成本列，不能声称任一条件已经触发。金额单位未知，描述性观察不能证明因果。"
+    _, cfg = engine
+    consultation = '什么是p值，如何正确解释？'
+    facts_span = '给出记录数、amount合计、含首尾观测日数'
+    action = '只有下一同口径七日窗口净贡献不低于基准期，且成本每单不高于本期，才考虑小规模受控试验；否则暂停增加预算并复核。'
+    content = '分析当前上传的销售订单，将其命名为m01_sales，' + facts_span + '。未来规则：' + action
+    action_text = '未来行动仅为条件规则：' + action + '下一窗口尚未观测；当前销售表没有净贡献与成本列，不能声称任一条件已经触发。金额单位未知，描述性观察不能证明因果。'
 
     class ProposedModel(_NativeProductModel):
+
         def __init__(self):
-            self.mode="consultation";self.audit_count=0
-            super().__init__("p值是在零假设及检验前提成立时，观察到同样或更极端结果的概率；不是零假设为真的概率。",
-                None,None,None,[],authorization_permissions='none')
+            self.mode = 'consultation'
+            self.audit_count = 0
+            super().__init__('p值是在零假设及检验前提成立时，观察到同样或更极端结果的概率；不是零假设为真的概率。', None, None, None, [], authorization_permissions='none')
+
         @property
-        def tools(self):return [n for n in self.calls if n!="tool_search"]
-        def observe_host_review(self,request):
+        def tools(self):
+            return [n for n in self.calls if n != 'tool_search']
+
+        def observe_host_review(self, request):
             super().observe_host_review(request)
-            part,=[p for p in request['parts'] if p.get('request_root')]
-            if part['text']==consultation:
+            part, = [p for p in request['parts'] if p.get('request_root')]
+            if part['text'] == consultation:
                 assert not request['claims']
                 return
-            assert part['text']==content
-            checks=[]
-            for span,quantity,value in [('记录数','rows',12),('amount合计','sum',120),('含首尾观测日数','calendar_days',12)]:
-                claims=[c for c in request['claims'] if c['id'] in part['support_refs']
-                    and c['target'].get('tool')=='describe_dataset' and c['target'].get('dataset')=='m01_sales'
-                    and c['target']['business_product'].get('quantity')==quantity]
-                assert len(claims)==1 and claims[0]['value']==value
-                start=content.index(span)
-                checks.append({'source':{'start':start,'end':start+len(span)},'kind':'result',
-                    'outcome':'satisfied','support_refs':[claims[0]['id']],
-                    'reason':'原上传订单的实际记录数、amount合计及含首尾日期原值。'})
-            actions=[p['part_id'] for p in request['parts'] if p.get('purpose')=='conditional_action' and p['text']==action_text]
-            assert len(actions)==1
-            checks.append({'source':{'start':content.index(action),'end':len(content)},'kind':'explanation',
-                'outcome':'missing' if reject_action else 'satisfied','support_refs':actions,
-                'reason':'只核原未来条件规则及未观测限制；拒绝该段不能由三项事实代完成。'})
-            self.original_oracle=checks
+            assert part['text'] == content
+            checks = []
+            for span, quantity, value in [('记录数', 'rows', 12), ('amount合计', 'sum', 120), ('含首尾观测日数', 'calendar_days', 12)]:
+                claims = [c for c in request['claims'] if c['id'] in part['support_refs'] and c['target'].get('tool') == 'describe_dataset' and (c['target'].get('dataset') == 'm01_sales') and (c['target']['business_product'].get('quantity') == quantity)]
+                assert len(claims) == 1 and claims[0]['value'] == value
+                start = content.index(span)
+                checks.append({'source': {'start': start, 'end': start + len(span)}, 'kind': 'result', 'outcome': 'satisfied', 'support_refs': [claims[0]['id']], 'reason': '原上传订单的实际记录数、amount合计及含首尾日期原值。'})
+            actions = [p['part_id'] for p in request['parts'] if p.get('purpose') == 'conditional_action' and p['text'] == action_text]
+            assert len(actions) == 1
+            checks.append({'source': {'start': content.index(action), 'end': len(content)}, 'kind': 'explanation', 'outcome': 'missing' if reject_action else 'satisfied', 'support_refs': actions, 'reason': '只核原未来条件规则及未观测限制；拒绝该段不能由三项事实代完成。'})
+            self.original_oracle = checks
 
-        def chat(self,messages,system="",tools=None,**kw):
+        def chat(self, messages, system='', tools=None, **kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
-                self.authorization_permissions=(('tool_search','load_data','start_analysis','describe_dataset')
-                    if self.mode=='analysis' else 'none')
-                return super().chat(messages,system,tools,**kw)
-            if self.mode=="analysis" and not getattr(self,"analysis_ready",False):
-                self.analysis_ready=True
-                ticket=self.ticket
-                authorization_requests=self.authorization_requests
-                _NativeProductModel.__init__(self,content,"m01_sales","describe_dataset",
-                    {"name":"m01_sales","record_count":True,"sum_columns":["amount"]},[],
-                    expected_result_available=not reject_action,
-                    terminal_content=[{"purpose":"conditional_action","text":action_text}],
-                    product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'m01_sales','quantity':quantity}
-                        for quantity in ('rows','sum','calendar_days')],
-                    authorization_permissions=('tool_search','load_data','start_analysis','describe_dataset'))
-                self.ticket=ticket
-                self.authorization_requests=authorization_requests
-            response=super().chat(messages,system,tools,**kw)
+                self.authorization_permissions = ('tool_search', 'load_data', 'start_analysis', 'describe_dataset') if self.mode == 'analysis' else 'none'
+                return super().chat(messages, system, tools, **kw)
+            if self.mode == 'analysis' and (not getattr(self, 'analysis_ready', False)):
+                self.analysis_ready = True
+                ticket = self.ticket
+                authorization_requests = self.authorization_requests
+                _NativeProductModel.__init__(self, content, 'm01_sales', 'describe_dataset', {'name': 'm01_sales', 'record_count': True, 'sum_columns': ['amount']}, [], expected_result_available=not reject_action, terminal_content=[{'purpose': 'conditional_action', 'text': action_text}], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'm01_sales', 'quantity': quantity} for quantity in ('rows', 'sum', 'calendar_days')], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'describe_dataset'))
+                self.ticket = ticket
+                self.authorization_requests = authorization_requests
+            response = super().chat(messages, system, tools, **kw)
             return response
 
-
-        def review_live(self,view):
-            response=super().review_live(view);self.audit_count+=1
-            doc=json.loads(response.text)
-            for slot,part in view['parts'].items():
-                if self.mode=='analysis' and part.get('purpose')=='conditional_action':
-                    assert part['text']==action_text
-                    doc['decisions'][slot]={'disposition':'gap' if reject_action else 'accept',
-                        'reason':'Fixed original future-rule decision; current file cannot prove a future trigger.'}
-            response.text=json.dumps(doc,ensure_ascii=False)
+        def review_live(self, view):
+            response = super().review_live(view)
+            self.audit_count += 1
+            doc = json.loads(response.text)
+            for slot, part in view['parts'].items():
+                if self.mode == 'analysis' and part.get('purpose') == 'conditional_action':
+                    assert part['text'] == action_text
+                    doc['decisions'][slot] = {'disposition': 'gap' if reject_action else 'accept', 'reason': 'Fixed original future-rule decision; current file cannot prove a future trigger.'}
+            response.text = json.dumps(doc, ensure_ascii=False)
             return response
+    script = ProposedModel()
+    declare_review_original(script, original=consultation)
+    declare_review_original(script, original=content)
+    manager = AgentManager(client_factory=lambda **kw: script, auxiliary_client_factory=lambda: script)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 's1_default_app'
 
-    script=ProposedModel()
-    declare_review_original(script,original=consultation)
-    declare_review_original(script,original=content)
-    manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script)
-    app=create_app();app.config["agent_manager"]=manager
-    sid="s1_default_app"
     def consume(response):
-        assert response.status_code==200,response.get_data(as_text=True)
-        events=[(block.split("\n",1)[0][7:],json.loads(block.split("\ndata: ",1)[1])) for block in response.get_data(as_text=True).split("\n\n") if block.startswith("event:")]
-        terminals=[d for e,d in events if e=="turn_end"]
-        assert len(terminals)==1 and terminals[0]["status"]=="completed",events
-        assert manager.runs.snapshot(sid)["turn_id"]==terminals[0]["turn_id"]
-        body="".join(d["text"] for e,d in events if e=="text_delta")
-        assert body==terminals[0]["reply_content"]
+        assert response.status_code == 200, response.get_data(as_text=True)
+        events = [(block.split('\n', 1)[0][7:], json.loads(block.split('\ndata: ', 1)[1])) for block in response.get_data(as_text=True).split('\n\n') if block.startswith('event:')]
+        terminals = [d for e, d in events if e == 'turn_end']
+        assert len(terminals) == 1 and terminals[0]['status'] == 'completed', events
+        assert manager.runs.snapshot(sid)['turn_id'] == terminals[0]['turn_id']
+        body = ''.join((d['text'] for e, d in events if e == 'text_delta'))
+        assert body == terminals[0]['reply_content']
         return body
     with app.test_client() as http, observe_review(script):
-        knowledge=consume(http.post("/api/chat",json={"session_id":sid,"message":consultation}))
-        assert "p值" in knowledge and script.tools==[] and script.audit_count==1
-        # Original M01-sales fixture bytes/values, independent of all matchers.
-        data=("order_id,date,channel,amount\r\n"+"".join(f"O{i:02d},2026-09-{i:02d},all,10\r\n" for i in range(1,13))).encode()
-        ticket=http.post("/api/upload",data={"file":(io.BytesIO(data),"M01-sales.csv")},content_type="multipart/form-data").get_json()
-        assert ticket["filename"]=="M01-sales.csv" and ticket["sha256"]=="sha256:"+hashlib.sha256(data).hexdigest(),ticket
-        script.mode="analysis";script.ticket=ticket
-        body=consume(http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]}))
-        refreshed=http.get("/api/sessions/"+sid).get_json()
-    loop=manager.get(sid);stored=load_session(sid);terminal=stored["messages"][-1]
-    accepted=read_answer(sid,terminal["answer_ref"])
-    assert accepted["body"]==terminal["content"]==body
-    original=next(r for r in accepted["source_snapshot"]["requirements"] if r["text"]==content)
-    facts={c["label"]:c for c in accepted["source_snapshot"]["claims"] if c["id"] in published_refs(accepted,'claim')}
-    assert {k:v["value"] for k,v in facts.items()}=={"记录数":12,"amount：sum":120,"观测日期含首尾日数":12}
-    assert facts["amount：sum"]["unit"] is None
-    assert len(script.host_review_requests)==2 and len(script.original_oracle)==4
-    assert script.tools==["load_data","describe_dataset"] and script.audit_count==2
-    assert len(script.authorization_requests)==1
-    assert [r['current_request']['text'] for r in script.authorization_requests]==[content]
-    receipts=[r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="describe_dataset"]
-    assert len(receipts)==1 and receipts[0]["required_delivery_ids"]
+        knowledge = consume(http.post('/api/chat', json={'session_id': sid, 'message': consultation}))
+        assert 'p值' in knowledge and script.tools == [] and (script.audit_count == 1)
+        data = ('order_id,date,channel,amount\r\n' + ''.join((f'O{i:02d},2026-09-{i:02d},all,10\r\n' for i in range(1, 13)))).encode()
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(data), 'M01-sales.csv')}, content_type='multipart/form-data').get_json()
+        assert ticket['filename'] == 'M01-sales.csv' and ticket['sha256'] == 'sha256:' + hashlib.sha256(data).hexdigest(), ticket
+        script.mode = 'analysis'
+        script.ticket = ticket
+        body = consume(http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]}))
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    loop = manager.get(sid)
+    stored = load_session(sid)
+    terminal = stored['messages'][-1]
+    accepted = read_answer(sid, terminal['answer_ref'])
+    assert accepted['body'] == terminal['content'] == body
+    original = next((r for r in accepted['source_snapshot']['requirements'] if r['text'] == content))
+    facts = {c['label']: c for c in accepted['source_snapshot']['claims'] if c['id'] in published_refs(accepted, 'claim')}
+    assert {k: v['value'] for k, v in facts.items()} == {'记录数': 12, 'amount：sum': 120, '观测日期含首尾日数': 12}
+    assert facts['amount：sum']['unit'] is None
+    assert len(script.host_review_requests) == 2 and len(script.original_oracle) == 4
+    assert script.tools == ['load_data', 'describe_dataset'] and script.audit_count == 2
+    assert len(script.authorization_requests) == 1
+    assert [r['current_request']['text'] for r in script.authorization_requests] == [content]
+    receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset']
+    assert len(receipts) == 1 and receipts[0]['required_delivery_ids']
     from tests.support.publication_inputs import verified_dispatch_original
-    dispatch,_=verified_dispatch_original(loop,receipts[0])
-    assert dispatch["method_parameters"]==registry.get(dispatch['method']).effective_arguments(receipts[0]["arguments"])
-    assert all(p["receipt_id"]==receipts[0]["id"] for c in facts.values() for p in c["basis_refs"])
-    outcomes={r["requirement_id"]:r["status"] for r in accepted["requirement_outcomes"]}
-    assert len(accepted["requirement_outcomes"])==1
-    assert outcomes[original["id"]]==("partial" if reject_action else "answered")
-    if not reject_action:assert action_text in body
-    else:assert action_text not in body and all(c["id"] in published_refs(accepted,"claim") for c in facts.values())
-    assert any(m.get("content")==body for m in refreshed["messages"])
-    replies=assistant_replies(stored["messages"],sid)
-    exported=export_assistant_reply(sid,body,reply_id=replies[-1]["reply_id"])
-    assert exported["status"]=="exported",exported
-    path=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]
-    assert body in path.read_text(encoding="utf-8")
+    dispatch, _ = verified_dispatch_original(loop, receipts[0])
+    assert dispatch['method_parameters'] == registry.get(dispatch['method']).effective_arguments(receipts[0]['arguments'])
+    assert all((p['receipt_id'] == receipts[0]['id'] for c in facts.values() for p in c['basis_refs']))
+    outcomes = {r['requirement_id']: r['status'] for r in accepted['requirement_outcomes']}
+    assert len(accepted['requirement_outcomes']) == 1
+    assert outcomes[original['id']] == ('partial' if reject_action else 'answered')
+    if not reject_action:
+        assert action_text in body
+    else:
+        assert action_text not in body and all((c['id'] in published_refs(accepted, 'claim') for c in facts.values()))
+    assert any((m.get('content') == body for m in refreshed['messages']))
+    replies = assistant_replies(stored['messages'], sid)
 
 
 def test_normal_app_unique_goal_continue_retains_plan_and_fact_identity(engine):
@@ -1224,50 +1214,50 @@ def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault
     (evidence/('curve_zero_fault_'+fault+'_complete.json')).write_text(json.dumps(dict(session_id=loop.session_id,fault=fault,original_receipt=original_receipt,receipt=receipt,original_result=original_result,original_raw_hex=original_raw.hex(),final_raw_hex=final_raw.hex(),requirement=row,actual_load_hits=hits,scope='wrong scope versus real file mutation/re-sign, original precise refusal reason'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-@pytest.mark.parametrize("method",["pearson","spearman"])
-def test_normal_app_correlation_upload_plan_original_matrix_sse_save_refresh_export(engine,method):
+@pytest.mark.parametrize('method', ['pearson', 'spearman'])
+def test_normal_app_correlation_upload_plan_original_matrix_sse_save_refresh_export(engine, method):
     """Normal default app, public-only scripted model, real uploads and tool dispatch."""
-    import io,hashlib
-    from data_agent.llm.client import Response,ToolCall,StreamTextDelta,StreamComplete
+    import io, hashlib
+    from data_agent.llm.client import Response, ToolCall, StreamTextDelta, StreamComplete
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    from tests.support.native_method_cases import _correlation_frame,_correlation_oracle
+    from tests.support.native_method_cases import _correlation_frame, _correlation_oracle
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-    _,cfg=engine
-    content=f"分析上传数据，将其命名为relationships，给出x、weak、constant的完整{method}相关矩阵。"
-    scope={"datasets":["relationships"],"metrics":["x","weak","constant"],"parameters":{"correlation_method":method}}
-    script=_NativeProductModel(content,"relationships","correlation_analysis",{"name":"relationships","columns":"x,weak,constant","method":method},[{"kind":"table","scope":scope}],
-        authorization_permissions=('tool_search','load_data','start_analysis','correlation_analysis'));manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script)
-    app=create_app();app.config["agent_manager"]=manager
-    frame=_correlation_frame()[["x","weak","constant"]];data=frame.to_csv(index=False).encode('utf-8')
-    sid="s3_correlation_"+method
+    _, cfg = engine
+    content = f'分析上传数据，将其命名为relationships，给出x、weak、constant的完整{method}相关矩阵。'
+    scope = {'datasets': ['relationships'], 'metrics': ['x', 'weak', 'constant'], 'parameters': {'correlation_method': method}}
+    script = _NativeProductModel(content, 'relationships', 'correlation_analysis', {'name': 'relationships', 'columns': 'x,weak,constant', 'method': method}, [{'kind': 'table', 'scope': scope}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'correlation_analysis'))
+    manager = AgentManager(client_factory=lambda **kw: script, auxiliary_client_factory=lambda: script)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    frame = _correlation_frame()[['x', 'weak', 'constant']]
+    data = frame.to_csv(index=False).encode('utf-8')
+    sid = 's3_correlation_' + method
     with app.test_client() as http:
-        ticket=http.post('/api/upload',data={"file":(io.BytesIO(data),'relationships.csv')},content_type='multipart/form-data').get_json()
-        assert ticket['filename']=='relationships.csv' and ticket['sha256']=='sha256:'+hashlib.sha256(data).hexdigest()
-        script.ticket=ticket
-        response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]})
-        assert response.status_code==200
-        events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
-        ends=[d for e,d in events if e=='turn_end']
-        assert len(ends)==1 and ends[0]['status']=='completed',events
-        body=''.join(d['text'] for e,d in events if e=='text_delta')
-        assert body==ends[0]['reply_content']
-        refreshed=http.get('/api/sessions/'+sid).get_json()
-    saved=load_session(sid)['messages'][-1];answer=read_answer(sid,saved['answer_ref'])
-    assert answer['body']==saved['content']==body
-    assert answer['requirement_outcomes'][0]['status']=='answered'
-    req=answer['source_snapshot']['requirements'][0]
-    matrix=next(c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim') and c['basis_refs'][0]['result_path']==['correlation_matrix'])
-    expected={a:{b:_correlation_oracle(frame[a],frame[b],method) for b in frame} for a in frame}
-    assert matrix['value']==expected and matrix['value']['x']['weak']==0
-    assert matrix['target']['business_product']['parameters']=={'correlation_method':method}
-    loop=manager.get(sid);receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='correlation_analysis')
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(data), 'relationships.csv')}, content_type='multipart/form-data').get_json()
+        assert ticket['filename'] == 'relationships.csv' and ticket['sha256'] == 'sha256:' + hashlib.sha256(data).hexdigest()
+        script.ticket = ticket
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        assert response.status_code == 200
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        ends = [d for e, d in events if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        body = ''.join((d['text'] for e, d in events if e == 'text_delta'))
+        assert body == ends[0]['reply_content']
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)['messages'][-1]
+    answer = read_answer(sid, saved['answer_ref'])
+    assert answer['body'] == saved['content'] == body
+    assert answer['requirement_outcomes'][0]['status'] == 'answered'
+    req = answer['source_snapshot']['requirements'][0]
+    matrix = next((c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim') and c['basis_refs'][0]['result_path'] == ['correlation_matrix']))
+    expected = {a: {b: _correlation_oracle(frame[a], frame[b], method) for b in frame} for a in frame}
+    assert matrix['value'] == expected and matrix['value']['x']['weak'] == 0
+    assert matrix['target']['business_product']['parameters'] == {'correlation_method': method}
+    loop = manager.get(sid)
+    receipt = next((r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'correlation_analysis'))
     assert receipt['execution_binding_ref'] and receipt['required_delivery_ids']
-    assert [name for name in script.calls if name!="tool_search"]==['correlation_analysis']
-    assert len([m for m in refreshed['messages'] if m.get('answer_ref')==saved['answer_ref']])==1
-    exported=export_assistant_reply(sid,body,'md')
-    assert exported['status']=='exported',exported
-    assert body in (cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
+    assert [name for name in script.calls if name != 'tool_search'] == ['correlation_analysis']
+    assert len([m for m in refreshed['messages'] if m.get('answer_ref') == saved['answer_ref']]) == 1

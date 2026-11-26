@@ -257,7 +257,7 @@ class TestMultiTurnConversation:
         original='帮我加载这个数据看看'
         model=_NativeProductModel('数据包含50行销售记录，包含金额、渠道等字段。有什么想深入了解的吗？',
             'sales','describe_dataset',{'name':'sales','record_count':True},[],
-            [('load_data',{'source':str(csv_path),'name':'sales'}),('start_analysis',{'datasets':['sales']})])
+            [('load_data',{'source':str(csv_path),'name':'sales'}),('start_analysis',{'datasets':['sales']})], authorization_permissions='all')
         model.coalesce_tools=frozenset({'load_data','start_analysis','describe_dataset'})
         import hashlib
         model.authorization_files=[{'path':str(csv_path.resolve()),'sha256':'sha256:'+hashlib.sha256(csv_path.read_bytes()).hexdigest()}]
@@ -308,7 +308,7 @@ def _original_profile_only_model(csv_path):
 
     model=Model(profile,'sales','describe_dataset',{'name':'sales','record_count':True},[],
         [('load_data',{'source':str(csv_path),'name':'sales'}),('start_analysis',{'datasets':['sales']})],expected_result_available=False,
-        expected_root_kind='result',terminal_content=[{'purpose':'interpretation','text':profile}])
+        expected_root_kind='result',terminal_content=[{'purpose':'interpretation','text':profile}], authorization_permissions='all')
     model.coalesce_tools=frozenset({'load_data','start_analysis','describe_dataset'})
     import hashlib
     model.authorization_files=[{'path':str(csv_path.resolve()),'sha256':'sha256:'+hashlib.sha256(csv_path.read_bytes()).hexdigest()}]
@@ -777,7 +777,7 @@ class TestSessionPersistence:
             with pytest.raises(ReadOnlySessionError):mgr.get_or_create(session_id=legacy)
             assert [m['content'] for m in load_session(legacy)['messages']]==[m['content'] for m in msgs]
             assert load_canonical_history(legacy)==prior
-            current='auto_restore_current';model=_NativeProductModel(msgs[1]['content'],None,None,None,[])
+            current='auto_restore_current';model=_NativeProductModel(msgs[1]['content'],None,None,None,[], authorization_permissions='all')
             original=AgentLoop(client=model,auxiliary_llm_client=model,session_id=current)
             reply=original.run_turn(msgs[0]['content'])
             saved=load_session(current);accepted=read_answer(current,saved['messages'][-1]['answer_ref'])

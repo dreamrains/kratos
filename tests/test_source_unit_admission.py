@@ -28,7 +28,7 @@ def test_ac25_current_raw_unit_column_never_grants_verified_currency(engine,tmp_
         from tests.test_native_business_contracts import run
         from data_agent.agent.publication.accepted_answers import read_answer
         _joint_trust_original(loop,'sales',frame)
-        run(loop,content,[('describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount']))])
+        run(loop,content,[('describe_dataset',dict(name='sales',record_count=True,sum_columns=['amount']))], authorization_permissions='all')
         answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
         host=answer['source_snapshot'];body=answer['body'];error=None
     else:
@@ -47,7 +47,7 @@ def test_ac25_normal_mixed_currency_formal_total_requires_original_unit_binding(
     content='加载附件将其命名为sales；amount的原币种在currency列，交付同一币种的可比较总额，混合币种不能相加成已完成的金额。'
     frame=pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','USD']))
     specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]
-    model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),specs,expected_result_available=False)
+    model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),specs,expected_result_available=False, authorization_permissions='all')
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'ac25_source_currency')
     assert '混合源单位' in answer['body'] and any(c['value']==2 and c['unit']=='条' for c in answer['source_snapshot']['claims'])
     published={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
@@ -134,7 +134,7 @@ def test_ac25_bound_units_normal_original_save_refresh_and_export(engine,tmp_pat
         tool='compare_periods';args=dict(name=name,date_col='day',metrics='amount',period_a='2026-09-01~2026-09-01',period_b='2026-09-02~2026-09-02')
     else:tool='describe_dataset';args=dict(name=name,record_count=True,sum_columns=['amount'])
     args['source_unit_columns']={'amount':'currency'}
-    model=_NativeProductModel(content,name,tool,args,[spec],expected_result_available=not (mixed or missing));loop,answer=_joint_http_answer(engine,tmp_path,model,[name],[frame],'source_units_'+case)
+    model=_NativeProductModel(content,name,tool,args,[spec],expected_result_available=not (mixed or missing), authorization_permissions='all');loop,answer=_joint_http_answer(engine,tmp_path,model,[name],[frame],'source_units_'+case)
     monetary=[c for c in answer['source_snapshot']['claims'] if c.get('target',{}).get('source_unit_proof')]
     if mixed or missing:assert not monetary and answer['requirement_outcomes'][0]['status']!='answered' and ('混合源单位' if mixed else '缺失') in answer['body']
     else:assert monetary and all(c.get('unit') in {'CNY','percent'} for c in monetary if isinstance(c['value'],(int,float))) and answer['requirement_outcomes'][0]['status']=='answered' and 'CNY' in answer['body']
@@ -152,7 +152,7 @@ def test_ac25_unit_authority_is_rechecked_before_commit(engine,tmp_path,change):
     original='amount原单位明确绑定currency；声明不能在计算后换成other_unit。'
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',
         parameters=dict(source_unit_columns={'amount':'currency'})))
-    model=_NativeProductModel(original,'sales','describe_dataset',{'name':'sales'},[spec])
+    model=_NativeProductModel(original,'sales','describe_dataset',{'name':'sales'},[spec], authorization_permissions='all')
     loop.client=loop.auxiliary_llm_client=model
     originals={}
     def change_before_commit(loop,message,body):

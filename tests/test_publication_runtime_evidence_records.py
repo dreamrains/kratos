@@ -90,43 +90,52 @@ def test_evidence_record_single_write_is_coherent_s3_evidence_record(engine,tmp_
 
 
 @pytest.mark.parametrize('form,mode', [('append', 'ok'), ('upsert', 'ok'), ('append', 'state_after'), ('upsert', 'artifact_after'), ('append', 'manifest_after'), ('upsert', 'artifact_readback'), ('append', 'state_readback')])
-def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_record(detached_engine,tmp_path,monkeypatch,form,mode):
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response,ToolCall
- _,cfg=detached_engine;content='加载上传数据并将其命名为experiment；计算真实记录数，登记研究备注作为分析上下文；登记失败时仍交付真实记录数，不将备注作为数据事实。'
- actions=[('start_analysis',{'datasets':['experiment']}),('describe_dataset',{'name':'experiment','record_count':True})]
- actions.extend(('record_evidence_record',{'record_json':_evidence_record_payload(form,new,'experiment')})
-                for new in (False, True))
- model,reviewer,app,manager,sdk=_current_record_author(actions,_record_row)
- sid='ev_'+form[0]+'_'+str(_evidence_record_modes.index(mode));raw=b'amount\n10\n20\n30\n'
- prompt=content+'\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
- with monkeypatch.context() as m:
-  fired=_evidence_record_fault(m,mode)
-  with app.test_client() as http:
-   reviewer.review_originals.add(prompt)
-   ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket};response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
- saved=load_session(sid);message=next((m for m in reversed(saved['messages']) if m.get('answer_ref')),None);answer=read_answer(sid,message['answer_ref']) if message else None;loop=manager.get(sid);state=loop.context.analysis_state;updated=any(r.get('result_summary')=='updated_annotation' for r in state.evidence_records);root=cfg.sessions_resolved/sid;files=[{'path':str(p),'hex':p.read_bytes().hex()} for p in (root/'analysis_flow').glob('*.json') if json.loads(p.read_text(encoding='utf-8')).get('result_summary') in {'original_annotation','updated_annotation'}]
- folder=_evidence_record_capture(cfg,'normal_'+form+'_'+mode,{'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'model_calls':model.calls,'form':form,'mode':mode,'state':state.to_dict(),'updated':updated,'evidence_files':files,'fired':fired,'session_dir':str(root),'upload':ticket,'upload_hex':raw.hex(),'provider_calls':0})
- assert next(v for k,v in events if k=='turn_end')['status']==('completed' if mode=='ok' else 'failed')
- if mode!='ok':
-  assert fired and answer is None and any(k=='error' for k,v in events)
-  assert not updated and len(state.evidence_records)==1 and len(files)==1
-  assert state.evidence_records[0]['result_summary']=='original_annotation' and not state.accepted_answers
-  assert model.calls.count('record_evidence_record')==2
-  assert any(r['tool_name']=='describe_dataset' for r in state.tool_receipts)
-  return
- assert answer['requirement_outcomes'][0]['status']=='answered'
- assert updated==(mode=='ok')
- assert len(state.evidence_records)==(1 if mode!='ok' or form=='upsert' else 2)
- assert len(files)==(2 if mode=='ok' else 1)
- assert all(b['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] for b in c['basis_refs'])
- with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')
- assert md['status']=='exported';file=root/'reports'/md['artifact_path'].split('/')[-1];(folder/('normal_'+form+'_'+mode+'.md')).write_bytes(file.read_bytes())
+def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_record(detached_engine, tmp_path, monkeypatch, form, mode):
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response, ToolCall
+    _, cfg = detached_engine
+    content = '加载上传数据并将其命名为experiment；计算真实记录数，登记研究备注作为分析上下文；登记失败时仍交付真实记录数，不将备注作为数据事实。'
+    actions = [('start_analysis', {'datasets': ['experiment']}), ('describe_dataset', {'name': 'experiment', 'record_count': True})]
+    actions.extend((('record_evidence_record', {'record_json': _evidence_record_payload(form, new, 'experiment')}) for new in (False, True)))
+    model, reviewer, app, manager, sdk = _current_record_author(actions, _record_row)
+    sid = 'ev_' + form[0] + '_' + str(_evidence_record_modes.index(mode))
+    raw = b'amount\n10\n20\n30\n'
+    prompt = content + '\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
+    with monkeypatch.context() as m:
+        fired = _evidence_record_fault(m, mode)
+        with app.test_client() as http:
+            reviewer.review_originals.add(prompt)
+            ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+            model.tickets = {'experiment': ticket}
+            response = http.post('/api/chat', json={'session_id': sid, 'message': prompt, 'uploads': [ticket]})
+            events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+            refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)
+    message = next((m for m in reversed(saved['messages']) if m.get('answer_ref')), None)
+    answer = read_answer(sid, message['answer_ref']) if message else None
+    loop = manager.get(sid)
+    state = loop.context.analysis_state
+    updated = any((r.get('result_summary') == 'updated_annotation' for r in state.evidence_records))
+    root = cfg.sessions_resolved / sid
+    files = [{'path': str(p), 'hex': p.read_bytes().hex()} for p in (root / 'analysis_flow').glob('*.json') if json.loads(p.read_text(encoding='utf-8')).get('result_summary') in {'original_annotation', 'updated_annotation'}]
+    folder = _evidence_record_capture(cfg, 'normal_' + form + '_' + mode, {'answer': answer, 'events': events, 'saved': saved, 'refreshed': refreshed, 'model_calls': model.calls, 'form': form, 'mode': mode, 'state': state.to_dict(), 'updated': updated, 'evidence_files': files, 'fired': fired, 'session_dir': str(root), 'upload': ticket, 'upload_hex': raw.hex(), 'provider_calls': 0})
+    assert next((v for k, v in events if k == 'turn_end'))['status'] == ('completed' if mode == 'ok' else 'failed')
+    if mode != 'ok':
+        assert fired and answer is None and any((k == 'error' for k, v in events))
+        assert not updated and len(state.evidence_records) == 1 and (len(files) == 1)
+        assert state.evidence_records[0]['result_summary'] == 'original_annotation' and (not state.accepted_answers)
+        assert model.calls.count('record_evidence_record') == 2
+        assert any((r['tool_name'] == 'describe_dataset' for r in state.tool_receipts))
+        return
+    assert answer['requirement_outcomes'][0]['status'] == 'answered'
+    assert updated == (mode == 'ok')
+    assert len(state.evidence_records) == (1 if mode != 'ok' or form == 'upsert' else 2)
+    assert len(files) == (2 if mode == 'ok' else 1)
+    assert all((b['tool_name'] == 'describe_dataset' for c in answer['source_snapshot']['claims'] for b in c['basis_refs']))
 
 
 @pytest.mark.parametrize("route", ["direct", "registry"])
@@ -227,7 +236,7 @@ def test_normal_canonical_self_consistent_note_cannot_replace_actual_sum(engine,
     content='加载附件将其命名为sales；只报告当前amount真实合计，canonical记录及其自洽算式仍须有实际工具原测量。';spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum'))
     model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec],
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'sales',
-                          'statistic':'sum','metric':'amount'}])
+                          'statistic':'sum','metric':'amount'}], authorization_permissions='all')
     for total in (1000.,999.):
         payload=_canonical_evidence()
         payload.update(dataset='sales',dataset_contract_id='unverified_model_declaration',method='describe_dataset',tool_calls=['describe_dataset'],measurements=[_measurement('amount',999.,'unknown')],derived_measurements=[dict(id='model_total',operation='sum',operand_refs=['amount'],result=total,unit='unknown',scale=1,rounding='none',scope_ref='sales_current')])
@@ -289,7 +298,7 @@ def test_normal_canonical_five_operators_rejections_keep_actual_original_table(e
     content='加载附件将其命名为rates；按原表两行rate实际计算差、乘积、比值、相对变化与百分点差，报告原工具结构化结果；记录中的模型算式不能自授事实。'
     code="df=get_dataset('rates')\na=float(df['rate'].iloc[0]); b=float(df['rate'].iloc[1])\nresult={'difference':a-b,'product':a*b,'ratio':a/b,'percent_change':(b-a)/a*100,'percentage_point_change':(b-a)*100}\nresult"
     operations={'difference':'-0.1','product':'0.02','ratio':'0.5','percent_change':'100','percentage_point_change':'10'}
-    model=_NativeProductModel(content,'rates','run_python',dict(code=code,inputs=['rates'],outputs=[{'key':key,'kind':'measurement'} for key in operations]),[dict(kind='table',scope=dict(datasets=['rates']))],expected_result_available=False)
+    model=_NativeProductModel(content,'rates','run_python',dict(code=code,inputs=['rates'],outputs=[{'key':key,'kind':'measurement'} for key in operations]),[dict(kind='table',scope=dict(datasets=['rates']))],expected_result_available=False, authorization_permissions='all')
     for proposal in range(3):
         payload=_canonical_evidence()
         measurements=[dict(_measurement('a','0.10','ratio'),limitations=['arithmetic annotation only']),dict(_measurement('b','0.20','ratio'),limitations=['arithmetic annotation only'])]
@@ -350,7 +359,7 @@ def test_record_argument_correction_preserves_original_computation_and_one_saved
     payload=(_evidence_record_payload('upsert') if action=='record_evidence_record' else _planning_payload(action,'corrected_original'))
     _,result=run(loop,'报告orders真实记录数；保存研究注记，注记不授予事实或新的必要项。',[
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}),
-        (action,{field:invalid}),(action,{field:json.dumps(payload,ensure_ascii=False)})],batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
+        (action,{field:invalid}),(action,{field:json.dumps(payload,ensure_ascii=False)})],batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
     state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
     issues=[m['tool_issue'] for m in loop.messages if m.get('tool_issue',{}).get('tool_name')==action]
     assert len(issues)==1 and issues[0]['phase']=='admission' and issues[0]['fault_scope']=='call' and issues[0]['recoverability']=='correct_proposal'
@@ -360,3 +369,110 @@ def test_record_argument_correction_preserves_original_computation_and_one_saved
     assert answer['requirement_outcomes'][0]['status']=='answered',result
     assert any(c['value']==12 and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])
     assert sum(e['action']==action for e in answer['source_snapshot']['effects'])==1
+
+
+from tests.support.execution_authorization import business_scope as scope
+from tests.support.publication_inputs import persist_original_data
+from tests.support.publication_runtime import native_tool_receipt
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+@pytest.mark.parametrize('method',['record_data_requirement','record_analysis_spec','record_evidence_record'])
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('restriction',['none','aggregate_only','field_subset'])
+def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes(core_engine,method,route,restriction):
+    import hashlib
+    import json
+    from urllib.parse import urlencode
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.agent.publication.products import tool_display_projection
+    from data_agent.session.history import list_artifacts
+    from data_agent.session.public_messages import public_artifacts
+    from data_agent.web.app import create_app
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_records import _planning_payload,_planning_args,_evidence_record_payload
+    loop,cfg=core_engine
+    marker='PRIVATE_RESEARCH_Alice_Bob_Carol'
+    independent=cfg.project_resolved/'allowed_work_copy.csv'
+    independent.parent.mkdir(parents=True,exist_ok=True);independent.write_bytes(b'amount\n10\n20\n')
+    methods=['describe_dataset',method,'read_file','list_files']
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20],'person':['Alice','Bob']}))
+    native_operation_request(loop,'Compute the exact amount total and retain research as an annotation; formal disclosure follows the original output scope.',
+        methods)
+    permission=scope(operations=('inspection','research','reference','file_read'))
+    permission['files']=[{'path':str(independent),'sha256':'sha256:'+hashlib.sha256(independent.read_bytes()).hexdigest()}]
+    permission['sources'].append({'source_ref':str(independent),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False})
+    if restriction!='none':permission['output_limits']=[{'source_ref':'orders',
+        'fields':['amount'] if restriction=='field_subset' else None,'row_scope':None,'granularities':['aggregate']}]
+    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
+        proposed=[ToolCall('real_total','describe_dataset',{'name':'orders'})])
+    calculated,actual=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders'})
+    assert calculated and next(field['stats']['sum'] for field in actual['field_statistics'] if field['name']=='amount')==30
+    if method=='record_evidence_record':
+        payload=_evidence_record_payload('upsert');payload.update(claim=marker,result_summary=marker)
+        arguments={'record_json':payload}
+    else:
+        payload=_planning_payload(method,'original_note');payload['goal']=marker
+        arguments=_planning_args(method,payload)
+    rid,result=native_tool_receipt(loop,route,method,arguments)
+    assert rid and result.get('saved') and 'error' not in result,result
+    own=cfg.sessions_resolved/loop.session_id
+    path=cfg.sessions_resolved.parent/result['saved'];raw=path.read_bytes()
+    assert marker in raw.decode('utf-8')
+    effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+    assert effect['action']==method and effect['object']['identity']['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    projected=tool_display_projection(loop.context,receipt,result)
+    assert marker not in json.dumps(projected,ensure_ascii=False)
+    manifest=list_artifacts(loop.session_id);record=next(row for row in manifest if row['path']==result['saved'])
+    assert marker in record['description']
+    for records in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+        assert any(row['path']==result['saved'] for row in records)==(restriction=='none')
+        assert (marker in json.dumps(records,ensure_ascii=False))==(restriction=='none')
+    listed,catalog=native_tool_receipt(loop,route,'list_files',{'pattern':'**/*'})
+    assert listed and any(row['canonical_path']==str(independent.resolve()) for row in catalog['entries'])
+    full,whole=native_tool_receipt(loop,route,'read_file',{'path':str(independent),'max_chars':2000})
+    partial,part=native_tool_receipt(loop,route,'read_file',{'path':str(independent),'max_chars':5})
+    assert full and whole['content']=='amount\n10\n20\n' and partial and part['next_offset'] is not None
+    loop._auto_save()
+    query=urlencode({'session_id':loop.session_id,'receipt_id':listed})
+    with create_app().test_client() as http:
+        for endpoint in ('/api/artifacts/'+loop.session_id,'/api/sessions/'+loop.session_id+'/artifacts-list'):
+            response=http.get(endpoint)
+            assert response.status_code==200
+            assert (marker in response.get_data(as_text=True))==(restriction=='none')
+        for reference in (result['saved'],'sessions/'+loop.session_id+'/analysis_flow/../'+result['saved'].split('sessions/'+loop.session_id+'/',1)[1]):
+            response=http.get('/api/files/'+reference)
+            assert response.status_code==(200 if restriction=='none' else 403)
+            if restriction=='none':assert response.data==raw
+            else:assert marker not in response.get_data(as_text=True)
+        public_state=http.get('/api/sessions/'+loop.session_id+'/analysis')
+        assert public_state.status_code==200 and 'state' not in public_state.get_json()
+        assert marker not in public_state.get_data(as_text=True)
+        assert public_state.get_json()['summary']['evidence_records']==(1 if method=='record_evidence_record' else 0)
+        assert http.get('/api/files/sessions/'+loop.session_id+'/analysis_state.json').status_code==403
+        assert http.get('/api/files/allowed_work_copy.csv').status_code==403
+        source=http.get('/api/files/allowed_work_copy.csv?'+query)
+        assert source.status_code==200 and source.data==b'amount\n10\n20\n'
+        read_query=urlencode({'session_id':loop.session_id,'receipt_id':full})
+        read_source=http.get('/api/files/allowed_work_copy.csv?'+read_query)
+        assert read_source.status_code==200 and read_source.data==source.data
+        assert http.get('/api/files/allowed_work_copy.csv?'+urlencode({'session_id':loop.session_id,'receipt_id':partial})).status_code==403
+        # Losing or relabelling a registry entry cannot supply a missing original
+        # research disclosure proof. All exact originals and old indices survive.
+        index=own/'artifacts.json';index_raw=index.read_bytes()
+        try:
+            for role in ('legacy_analysis_detail','conversation_md'):
+                relabelled=[dict(row,type=role) if row['path']==record['path'] else row for row in manifest]
+                index.write_text(json.dumps(relabelled),encoding='utf-8')
+                assert http.get('/api/files/'+record['path']).status_code==403
+                for records in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
+                    assert not any(row['path']==record['path'] for row in records)
+                    assert marker not in json.dumps(records,ensure_ascii=False)
+            index.write_text(json.dumps([row for row in manifest if row['path']!=record['path']]),encoding='utf-8')
+            assert http.get('/api/files/'+record['path']).status_code==403
+        finally:index.write_bytes(index_raw)
+    assert path.read_bytes()==raw and list_artifacts(loop.session_id)==manifest and len(author.requests)==1

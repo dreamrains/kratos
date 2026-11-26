@@ -75,31 +75,51 @@ def test_chart_uuid_collision_does_not_overwrite_existing_s3_chart_write(engine,
  _save_chart_write_probe('persist_collision_'+route+'.json',{'result':str(r),'before':before,'after':after,'root':str(root),'provider_calls':0});assert after==before,'New chart overwrote existing chart/metadata/manifest';assert r.is_error
 
 
-@pytest.mark.parametrize('fault',['metadata_after','manifest_after'])
-def test_normal_chart_write_failure_user_chain_s3_chart_write(engine,monkeypatch,fault):
- import data_agent.tools.visualization as v
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=engine;fired=_inject_chart_write_faults(monkeypatch,fault);content='加载上传文件，将其命名为experiment；绘制真实amount柱图，失败时不能留下可下载的半成品。';p={'chart_type':'bar','data':'experiment','x_col':'group','y_col':'amount','title':'Owned chart'};raw=b'group,amount\nA,10\nB,20\n'
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_write_'+fault
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json();root=cfg.sessions_resolved/sid;downloads={q.name:h.get('/api/artifacts/sessions/'+sid+'/charts/'+q.name).status_code for q in (root/'charts').glob('*.html')}
- saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None;before_md=_chart_write_files(root)
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(WRITE_E/('normal_persist_'+fault+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _save_chart_write_probe('normal_persist_'+fault+'.json',{'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'state':state,'session_dir':str(root),'fired':fired,'files_after_chart_failure_before_md':before_md,'downloads':downloads,'catalogue':v.get_chart_entries(sid),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert fired;assert_native_failure(manager.get(sid),events,'create_chart',answer);assert not any(k.startswith('charts/') for k in before_md) and not downloads,'Failed chart remains downloadable or enumerated';assert not v.get_chart_entries(sid)
+@pytest.mark.parametrize('fault', ['metadata_after', 'manifest_after'])
+def test_normal_chart_write_failure_user_chain_s3_chart_write(engine, monkeypatch, fault):
+    import data_agent.tools.visualization as v
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = engine
+    fired = _inject_chart_write_faults(monkeypatch, fault)
+    content = '加载上传文件，将其命名为experiment；绘制真实amount柱图，失败时不能留下可下载的半成品。'
+    p = {'chart_type': 'bar', 'data': 'experiment', 'x_col': 'group', 'y_col': 'amount', 'title': 'Owned chart'}
+    raw = b'group,amount\nA,10\nB,20\n'
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_write_' + fault
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+        root = cfg.sessions_resolved / sid
+        downloads = {q.name: h.get('/api/artifacts/sessions/' + sid + '/charts/' + q.name).status_code for q in (root / 'charts').glob('*.html')}
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    before_md = _chart_write_files(root)
+    _save_chart_write_probe('normal_persist_' + fault + '.json', {'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'state': state, 'session_dir': str(root), 'fired': fired, 'files_after_chart_failure_before_md': before_md, 'downloads': downloads, 'catalogue': v.get_chart_entries(sid), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert fired
+    assert_native_failure(manager.get(sid), events, 'create_chart', answer)
+    assert not any((k.startswith('charts/') for k in before_md)) and (not downloads), 'Failed chart remains downloadable or enumerated'
+    assert not v.get_chart_entries(sid)
 
 
 @pytest.mark.parametrize('route',['direct','registry'])

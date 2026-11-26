@@ -36,41 +36,16 @@ function chatApp() {
 
         // Config modal
         configModal: { show: false, model_id: '', api_base: '', api_key: '', has_key: false, saving: false },
-        capabilityModal: {
-            show: false,
-            skills: [],
-            loading: false,
-        },
-        managementCenter: {
-            show: false,
-            section: 'skills',
-            loading: false,
-            knowledge: [],
-            evidence: [],
-            evidenceQuery: '',
-            globalQuery: '',
-            globalResults: { knowledge: [], evidence: [] },
-            domains: [],
-        },
+        methodMaterials: [],
+        managementCenter: { show: false, loading: false },
 
         // Artifacts modal
         artifactsModal: { show: false, sessionId: '', items: [] },
         sessionArtifacts: [],
-        lastWorkbenchResult: null,
 
-        // Workbench capabilities and analysis state
-        capabilities: null,
+        // Analysis state
         analysisState: null,
-        trustInspectorCollapsed: false,
-        workbenchDrawerOpen: false,
-        sessionSidePanelTab: 'current',
-        trustHelpOpen: '',
-        expandedListCounts: {},
-        trustView: null,
-        trustLoading: false,
-        trustError: '',
-        _trustRequestGeneration: 0,
-        expandedFullAnswer: false,
+        _analysisRequestGeneration: 0,
 
         // Bind-to-project modal
 
@@ -241,7 +216,6 @@ function chatApp() {
             await Promise.all([
                 this.loadSessions(),
                 this.loadProjects(),
-                this.loadCapabilities(),
                 this.loadModelInfo(),
             ]);
             const requestedSessionId = new URLSearchParams(window.location.search).get('session_id');
@@ -297,19 +271,6 @@ function chatApp() {
             return this.filteredSessions.filter(s => !s.project_name);
         },
 
-        get analysisSummary() {
-            return (this.analysisState && this.analysisState.summary) || {
-                stage: 'discover',
-                data_state: 'unknown',
-                requirements: 0,
-                has_spec: false,
-                evidence_records: 0,
-                insight_records: 0,
-                pending_confirmations: 0,
-                workflow_notes: 0,
-                recommended_paths: 0,
-            };
-        },
 
         get popoverTargetId() {
             if (!this.activePopover) return '';
@@ -320,13 +281,6 @@ function chatApp() {
         },
 
         // --- Model ---
-
-        async loadCapabilities() {
-            try {
-                const res = await fetch('/api/capabilities');
-                if (res.ok) this.capabilities = await res.json();
-            } catch {}
-        },
 
         async loadModelInfo() {
             try {
@@ -381,91 +335,18 @@ function chatApp() {
             this.configModal.saving = false;
         },
 
-        async loadCapabilityAdmin() {
-            this.capabilityModal.show = true;
-            this.capabilityModal.loading = true;
-            try {
-                const skillsRes = await fetch('/api/skills');
-                this.capabilityModal.skills = await skillsRes.json();
-            } catch (e) {
-                this.showToast('Capabilities load failed');
-            }
-            this.capabilityModal.loading = false;
-        },
-
-
-
-
-
-
-
-        managementTitle() {
-            return {
-                skills: '分析方法材料',
-                knowledge: '知识',
-                evidence: '会话搜索',
-            }[this.managementCenter.section] || '参考资料';
-        },
-
-        managementSubtitle() {
-            return {
-                skills: '查看静态分析方法材料',
-                knowledge: '查看只读参考资料',
-                evidence: '跨会话检索历史内容和证据',
-            }[this.managementCenter.section] || '';
-        },
-
-        async openManagementCenter(section = 'skills') {
+        async openManagementCenter() {
             this.managementCenter.show = true;
-            await this.loadManagementSection(section);
-        },
-
-        async loadManagementSection(section) {
-            this.managementCenter.section = section;
             this.managementCenter.loading = true;
             try {
-                if (section === 'skills') {
-                    await this.loadCapabilityAdmin();
-                    this.capabilityModal.show = false;
-                } else if (section === 'knowledge') {
-                    const res = await fetch('/api/management/knowledge');
-                    this.managementCenter.knowledge = res.ok ? await res.json() : [];
-                } else if (section === 'evidence') {
-                    await this.searchEvidence();
-                }
-            } catch (e) {
-                this.showToast('加载失败');
+                const response = await fetch('/api/skills');
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                this.methodMaterials = await response.json();
+            } catch {
+                this.showToast('方法材料加载失败');
+            } finally {
+                this.managementCenter.loading = false;
             }
-            this.managementCenter.loading = false;
-        },
-
-        async searchEvidence() {
-            const q = encodeURIComponent(this.managementCenter.evidenceQuery || '');
-            const res = await fetch(`/api/management/evidence/search?q=${q}`);
-            this.managementCenter.evidence = res.ok ? await res.json() : [];
-        },
-
-        async indexEvidence() {
-            if (!this.currentSessionId) {
-                this.showToast('请先打开一个会话');
-                return;
-            }
-            const res = await fetch('/api/management/evidence/index', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ session_id: this.currentSessionId }),
-            });
-            if (!res.ok) {
-                this.showToast('证据索引失败');
-                return;
-            }
-            await this.searchEvidence();
-        },
-
-        async globalManagementSearch() {
-            const q = encodeURIComponent(this.managementCenter.globalQuery || '');
-            const res = await fetch(`/api/management/search?q=${q}`);
-            this.managementCenter.globalResults = res.ok ? await res.json() : { knowledge: [], evidence: [] };
         },
 
         // --- Sessions ---
@@ -612,14 +493,11 @@ function chatApp() {
             this.currentSessionId = null;
             this.sessionReadOnly = false;
             this.sessionReadOnlyReason = '';
-            this._trustRequestGeneration += 1;
+            this._analysisRequestGeneration += 1;
+            this.analysisState = null;
             this.activeProjectName = projectName;
             this.analysisState = null;
-            this.trustView = null;
-            this.trustLoading = false;
-            this.trustError = '';
             this.sessionArtifacts = [];
-            this.lastWorkbenchResult = null;
             this.turns = [];
             this.isLoading = false;
             this.tokenPct = 0;
@@ -638,14 +516,11 @@ function chatApp() {
             this._stopRunObserver(this.currentSessionId);
             const viewGeneration = ++this._sessionViewGeneration;
             this.currentSessionId = sessionId;
-            this._trustRequestGeneration += 1;
-            this.trustView = null;
-            this.trustLoading = false;
-            this.trustError = '';
+            this._analysisRequestGeneration += 1;
+            this.analysisState = null;
             this._syncSessionUrl(sessionId);
             this._restoreState(sessionId);
             this.activeProjectName = '';
-            this.lastWorkbenchResult = null;
 
             const state = this._getSessionState(sessionId);
             // Cached history is not current history. One public snapshot owns
@@ -665,7 +540,6 @@ function chatApp() {
             this._watchRunState(sessionId, state);
             await Promise.all([
                 this.loadAnalysisState(sessionId),
-                this.loadTrustView(sessionId),
                 this.loadSessionArtifacts(sessionId),
             ]);
             this._scrollToBottom();
@@ -680,13 +554,11 @@ function chatApp() {
             delete this._sessionStates[sessionId];
             if (this.currentSessionId === sessionId) {
                 this.currentSessionId = null;
-                this._trustRequestGeneration += 1;
+                this._analysisRequestGeneration += 1;
+            this.analysisState = null;
                 this.turns = [];
                 this.isLoading = false;
                 this.tokenPct = 0;
-                this.trustView = null;
-                this.trustLoading = false;
-                this.trustError = '';
             }
             // Also refresh from server to ensure consistency
             await this.loadSessions();
@@ -773,12 +645,9 @@ function chatApp() {
             }
         },
 
-        async exportSession(sessionId, format = 'html') {
-            this.activePopover = null;
-            await this.exportConversation(format, sessionId);
-        },
 
         async loadAnalysisState(sessionId = this.currentSessionId) {
+            const generation = ++this._analysisRequestGeneration;
             if (!sessionId || sessionId === '_pending_') {
                 this.analysisState = null;
                 return;
@@ -786,55 +655,28 @@ function chatApp() {
             if (sessionId !== this.currentSessionId) return;
             try {
                 const res = await fetch(`/api/sessions/${sessionId}/analysis`);
-                const analysisState = res.ok ? await res.json() : null;
-                if (sessionId === this.currentSessionId) this.analysisState = analysisState;
+                const data = res.ok ? await res.json() : null;
+                if (generation === this._analysisRequestGeneration && sessionId === this.currentSessionId) {
+                    this.analysisState = data;
+                }
             } catch {
-                if (sessionId === this.currentSessionId) this.analysisState = null;
+                if (generation === this._analysisRequestGeneration && sessionId === this.currentSessionId) {
+                    this.analysisState = null;
+                }
             }
         },
 
-        async loadTrustView(sessionId = this.currentSessionId) {
-            if (!sessionId || sessionId === '_pending_') {
-                this._trustRequestGeneration += 1;
-                this.trustView = null;
-                this.trustLoading = false;
-                this.trustError = '';
-                return;
-            }
-            if (sessionId !== this.currentSessionId) return;
-            const requestGeneration = ++this._trustRequestGeneration;
-            this.trustLoading = true;
-            this.trustError = '';
-            try {
-                const res = await fetch(`/api/sessions/${sessionId}/trust`);
-                if (!res.ok) throw new Error('Trust inspector load failed');
-                const data = await res.json();
-                if (requestGeneration === this._trustRequestGeneration && sessionId === this.currentSessionId) {
-                    this.trustView = data;
-                    this.trustError = '';
-                }
-            } catch {
-                if (requestGeneration === this._trustRequestGeneration && sessionId === this.currentSessionId) {
-                    this.trustView = null;
-                    this.trustError = 'Trust status unavailable';
-                }
-            } finally {
-                if (requestGeneration === this._trustRequestGeneration && sessionId === this.currentSessionId) {
-                    this.trustLoading = false;
-                }
-            }
-        },
 
         inflightReply(turn) {
             const state = this._sessionStates[this.currentSessionId];
-            const reply = this.trustView?.inflight_reply;
+            const reply = this.analysisState?.inflight_reply;
             if (!reply || !state || state.runStatus !== 'running' || state.runId !== reply.turn_id) return '';
             return state.turns.at(-1) === turn && !turn.replyId && !turn.content ? reply.content : '';
         },
 
         renderInflightReply(turn) {
             return this.renderMarkdown(this.inflightReply(turn), {
-                acceptedChartArtifacts: this.trustView?.inflight_reply?.artifacts || [],
+                acceptedChartArtifacts: this.analysisState?.inflight_reply?.artifacts || [],
             });
         },
 
@@ -842,237 +684,33 @@ function chatApp() {
             if (!sessionId || sessionId === '_pending_') return false;
             const updates = [this.loadSessions()];
             if (sessionId === this.currentSessionId) {
-                updates.push(this.loadTrustView(sessionId), this.loadAnalysisState(sessionId),
+                updates.push(this.loadAnalysisState(sessionId),
                     this.loadSessionArtifacts(sessionId));
             }
             await Promise.all(updates);
             return sessionId === this.currentSessionId;
         },
 
-        openWorkbenchDrawer() {
-            this.trustInspectorCollapsed = false;
-            this.workbenchDrawerOpen = true;
-            this.$nextTick(() => this.$refs.workbenchClose.focus());
-        },
 
-        closeWorkbenchDrawer(restoreFocus = true) {
-            this.workbenchDrawerOpen = false;
-            if (restoreFocus) this.$nextTick(() => this.$refs.workbenchOpener.focus());
-        },
 
-        trapWorkbenchFocus(event) {
-            if (!this.workbenchDrawerOpen) return;
-            const controls = Array.from(this.$refs.workbenchPanel.querySelectorAll(
-                'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
-            )).filter(el => el.getClientRects().length);
-            const first = controls[0], last = controls[controls.length - 1];
-            if (event.shiftKey && document.activeElement === first) {
-                event.preventDefault();
-                last.focus();
-            } else if (!event.shiftKey && document.activeElement === last) {
-                event.preventDefault();
-                first.focus();
-            }
-        },
 
-        verifiedConclusions() {
-            return this.trustView?.workbench?.verified_conclusions || [];
-        },
 
-        acceptedAnswerUrl(answerId) {
-            if (!this.currentSessionId || this.currentSessionId === '_pending_'
-                || typeof answerId !== 'string' || !answerId) return '';
-            return '/?session_id=' + encodeURIComponent(this.currentSessionId)
-                + '&answer_id=' + encodeURIComponent(answerId);
-        },
 
-        verifiedTotal() {
-            return Number(this.trustView?.workbench?.verified_total || 0);
-        },
 
-        reviewedGuidance() {
-            const list = this.trustView?.workbench?.reviewed_guidance;
-            return Array.isArray(list) ? list : [];
-        },
 
-        pendingFindings() {
-            const list = this.trustView?.workbench?.pending_findings;
-            return Array.isArray(list) ? list : [];
-        },
 
-        canCollapseList(key, defaultLimit = 6) {
-            const current = Number(this.expandedListCounts[key] || defaultLimit);
-            return current > defaultLimit;
-        },
 
-        visibleListItems(key, items, defaultLimit = 6) {
-            const list = Array.isArray(items) ? items : [];
-            const visible = Number(this.expandedListCounts[key] || defaultLimit);
-            return list.slice(0, Math.max(0, visible));
-        },
 
-        hiddenListCount(key, items, defaultLimit = 6) {
-            const list = Array.isArray(items) ? items : [];
-            return Math.max(0, list.length - this.visibleListItems(key, list, defaultLimit).length);
-        },
 
-        showMoreListItems(key, items, step = 6, defaultLimit = 6) {
-            const list = Array.isArray(items) ? items : [];
-            const current = Number(this.expandedListCounts[key] || defaultLimit);
-            this.expandedListCounts = {
-                ...this.expandedListCounts,
-                [key]: Math.min(list.length, current + step),
-            };
-        },
 
-        collapseListItems(key) {
-            const next = { ...this.expandedListCounts };
-            delete next[key];
-            this.expandedListCounts = next;
-        },
 
-        formatRiskMessage(message) {
-            const text = String(message || '');
-            const exact = {
-                'Correlation does not imply causation': '相关性不代表因果关系',
-                'No dimension column was identified': '未识别到可用于分组拆解的维度字段',
-                'No metric column was identified': '未识别到可用于指标分析的数值指标字段',
-                'Descriptive trend only unless supported by experimental evidence': '仅能做描述性趋势分析，除非有实验或准实验设计支持',
-                'Comparison quality depends on period comparability and seasonality': '对比质量取决于两个周期是否可比，以及是否受季节性影响',
-                'Requires stable user IDs and event history': '需要稳定的用户 ID 和完整事件历史',
-                'Requires valid event steps or aggregate funnel columns': '需要有效的步骤事件，或已经汇总好的漏斗字段',
-            };
-            if (exact[text]) return exact[text];
-            if (text.includes('Data is aggregate grain and missing user or entity id columns')) {
-                return '当前数据粒度偏汇总，缺少稳定的用户或实体 ID，不能直接做用户级留存判断';
-            }
-            if (text.includes('100% missing values')) {
-                return text.replace('Column', '字段').replace('has 100% missing values', '完全为空');
-            }
-            if (text.includes('Requires confirmation before treating as a dimension')) {
-                return '该字段是否能作为维度需要先确认业务含义';
-            }
-            return text;
-        },
 
-        formatWorkbenchText(value, category = '') {
-            const text = String(value || '');
-            const labels = {
-                confidence: { host_verified: '回执已核实' },
-                route: {
-                    trend: '趋势分析',
-                    period_compare: '周期对比',
-                    correlation: '相关性分析',
-                    rate_analysis: '比率分析',
-                },
-                kind: { route: '推荐分析方向', data_gap: '数据缺口' },
-                verification: { not_run: '尚未验证' },
-                data: { 'Grain not identified': '未识别数据粒度' },
-            };
-            const translated = labels[category]?.[text];
-            if (translated) return translated;
-            return category === 'risk' || category === 'data'
-                ? this.formatRiskMessage(text)
-                : text;
-        },
 
-        trustStatusLabel(status) {
-            const labels = {
-                empty: '空',
-                clear: '无需确认',
-                needs_confirmation: '待确认',
-                not_run: '尚未验证',
-                ready: '就绪',
-                ready_with_notes: '可用，有说明',
-                ready_with_warnings: '有提醒',
-                pass: '通过',
-                pass_with_downgrades: '有降级',
-                fail: '失败',
-                blocked: '阻塞',
-                warning: '提醒',
-                proposed: '待验证',
-                supported: '支持',
-                inconclusive: '不确定',
-                weakened: '减弱',
-                unsupported_by_data: '数据不支持',
-                confirmed: '已确认',
-                resolved: '已处理',
-                linked: '已关联',
-                possibly_linked: '可能关联',
-                user_scoped_latest_only: '用户选择',
-                available: '可用',
-                used: '本次使用',
-                not_needed: '本次不需要',
-                needs_decision: '需要你选择',
-                unavailable: '暂不可用',
-                excluded: '已排除',
-                unknown: '未知',
-            };
-            return labels[status || 'unknown'] || labels.unknown;
-        },
 
-        trustHelpText(topic) {
-            if (topic === 'outputs') {
-                return '本会话可导出的对话和已生成产出物，可用于复核、归档和分享。';
-            }
-            return '';
-        },
 
-        trustStatusClass(status) {
-            const classes = {
-                clear: 'trust-pill-ok',
-                needs_confirmation: 'trust-pill-warn',
-                not_run: 'trust-pill-muted',
-                ready: 'trust-pill-ok',
-                ready_with_notes: 'trust-pill-warn',
-                ready_with_warnings: 'trust-pill-warn',
-                pass: 'trust-pill-ok',
-                pass_with_downgrades: 'trust-pill-warn',
-                warning: 'trust-pill-warn',
-                proposed: 'trust-pill-muted',
-                supported: 'trust-pill-ok',
-                inconclusive: 'trust-pill-warn',
-                weakened: 'trust-pill-warn',
-                unsupported_by_data: 'trust-pill-blocked',
-                confirmed: 'trust-pill-ok',
-                resolved: 'trust-pill-ok',
-                linked: 'trust-pill-ok',
-                possibly_linked: 'trust-pill-warn',
-                user_scoped_latest_only: 'trust-pill-ok',
-                available: 'trust-pill-ok',
-                used: 'trust-pill-ok',
-                not_needed: 'trust-pill-muted',
-                needs_decision: 'trust-pill-warn',
-                unavailable: 'trust-pill-blocked',
-                excluded: 'trust-pill-muted',
-                fail: 'trust-pill-blocked',
-                blocked: 'trust-pill-blocked',
-                empty: 'trust-pill-muted',
-                unknown: 'trust-pill-muted',
-            };
-            return classes[status || 'unknown'] || classes.unknown;
-        },
 
-        async resetAnalysisState() {
-            if (!this.currentSessionId || this.currentSessionId === '_pending_') return;
-            if (!confirm('确认重置此会话的分析状态？对话和产出物将保留。')) return;
-            const res = await fetch(`/api/sessions/${this.currentSessionId}/analysis/reset`, { method: 'POST' });
-            if (res.ok) this.analysisState = await res.json();
-        },
 
-        async exportConversation(format = 'html', sessionId = this.currentSessionId) {
-            if (!sessionId || sessionId === '_pending_') return;
-            const res = await fetch(`/api/sessions/${sessionId}/export?format=${format}`);
-            const result = await res.json();
-            this.lastWorkbenchResult = result;
-            await this.loadSessionArtifacts(sessionId);
-            this._openArtifactResult(result);
-        },
 
-        _openArtifactResult(result) {
-            const path = result && (result.artifact_path || result.fallback_artifact_path);
-            if (path) window.open(this.artifactUrl(path), '_blank');
-        },
 
         // --- Popover ---
 
@@ -1154,9 +792,8 @@ function chatApp() {
             state._historyRunKey = null;
             state.isLoading = true;
             const runGeneration = state.runGeneration;
-            this._trustRequestGeneration += 1;
-            this.trustView = null;
-            this.trustError = '';
+            this._analysisRequestGeneration += 1;
+            this.analysisState = null;
 
             state.turns.push({ role: 'user', content: text, roundIndex: this._countUserTurns(state.turns) + 1 });
             state.turns.push({
@@ -1188,7 +825,7 @@ function chatApp() {
                 // A fetch response exposes headers before its SSE body.  Use
                 // the server-issued id as the authoritative migration path;
                 // `turn_start` remains the compatibility path for older
-                // servers, but no longer gates the workbench on event timing.
+                // servers, but no longer gates current products on event timing.
                 const responseSessionId = response.headers.get('X-Data-Agent-Session-Id');
                 let effectiveSessionId = sseSessionId;
                 if (sseSessionId === '_pending_' && responseSessionId) {
@@ -1348,9 +985,8 @@ function chatApp() {
             state._historyRunKey = null;
             state.isLoading = true;
             const runGeneration = state.runGeneration;
-            this._trustRequestGeneration += 1;
-            this.trustView = null;
-            this.trustError = '';
+            this._analysisRequestGeneration += 1;
+            this.analysisState = null;
             this.isLoading = true;
             this.turns = [...state.turns];
             let newTurn = null;
@@ -1661,10 +1297,10 @@ function chatApp() {
                 || state._snapshotGeneration !== snapshotGeneration
                 || (run.session_id && run.session_id !== sid)) return false;
             if (this._runStateKey(run) === state._historyRunKey) {
-                const loaded = this.trustView?.inflight_revision;
+                const loaded = this.analysisState?.inflight_revision;
                 if (run.status === 'running' && run.product_revision > 0
                     && (loaded?.turn_id !== run.turn_id || loaded.version < run.product_revision)) {
-                    await this.loadTrustView(sid);
+                    await this.loadAnalysisState(sid);
                 }
                 return false;
             }
@@ -1691,7 +1327,7 @@ function chatApp() {
             }
             // Observe the visible session even while idle: another client can
             // begin a run. Only the small durable status is polled; history and
-            // workbench projections are read on a run/status/revision change.
+            // current product projections are read on a run/status/revision change.
             const watcher = {timer: null, busy: false, stopped: false, wake: null};
             state._runWatcher = watcher;
             const poll = async () => {
@@ -1967,10 +1603,10 @@ function chatApp() {
             const mathResult = this._extractMath(text);
             try {
                 if (!this._markedReady) this._setupMarked();
-                // Workbench details are exact accepted text fragments, with no
+                // Accepted evidence details are exact accepted text fragments, with no
                 // turn artifact authority. Tables/math share the body renderer;
                 // links, images, arbitrary HTML and chart code remain inert text.
-                // Fixed host fold tokens share the export boundary, not artifact authority.
+                // Fixed host fold tokens preserve the literal text boundary.
                 let renderer;
                 if (!allowArtifacts) {
                     renderer = new marked.Renderer();
@@ -2258,30 +1894,6 @@ function chatApp() {
             return typeof value === 'string' ? value : JSON.stringify(value, null, 2);
         },
 
-        async exportSingleReply(turn, format = 'markdown') {
-            if (!turn.content) return;
-            const sid = this.currentSessionId;
-            const filename = `reply-${sid || 'conversation'}-${crypto.randomUUID()}`;
-            try {
-                const response = await fetch(`/api/sessions/${sid}/export-reply`, {
-                    method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({reply_id: turn.replyId || '', content: turn.content, format}),
-                });
-                const result = await response.json();
-                if (!response.ok || !result.artifact_path?.startsWith(`sessions/${sid}/reports/`))
-                    throw new Error(result.error || '回复导出未生成');
-                const artifact = await fetch(this.artifactUrl(result.artifact_path));
-                if (!artifact.ok) throw new Error('回复导出文件读取失败');
-                const blob = await artifact.blob();
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a'); a.href = url;
-                a.download = filename + (format === 'html' ? '.html' : '.md'); a.click();
-                URL.revokeObjectURL(url);
-                await this.loadSessionArtifacts(sid);
-            } catch (error) {
-                this.showToast(`导出失败：${error.message}`);
-            }
-        },
 
         async copyToClipboard(text, turn) {
             try { await navigator.clipboard.writeText(text); } catch {
@@ -2537,7 +2149,7 @@ function chatApp() {
                 case 'products_changed':
                     // Existing session/generation checks above guard this GET;
                     // the response also checks currentSessionId before applying.
-                    this.loadTrustView(sessionId);
+                    this.loadAnalysisState(sessionId);
                     break;
                 case 'tool_issue':
                     // The paired tool result carries the bounded explanation.

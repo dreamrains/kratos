@@ -91,7 +91,7 @@ chmod +x start.sh
 1. **上传数据**：点击输入框旁的附件按钮，支持 CSV／TSV、Excel（.xlsx）、JSON／JSONL；上传只建立会话票据，内容读取和计算按本轮原问授权
 2. **描述任务**：用自然语言输入分析需求，如 "分析销售数据的趋势"
 3. **查看结果**：查看同一正式答案中的事实、图表、方法、限制和证据；未完成项明确列出
-4. **导出产出**：右侧面板可导出对话为 HTML 或 Markdown
+4. **读取产出**：在正文核对表图与准确证据，通过会话菜单打开图／数据产出物；数据支持 CSV／Excel／JSON。
 
 详细操作说明请参阅 [用户手册](user_guide.md)。
 
@@ -149,7 +149,6 @@ python -m data_agent.web.entry
 project/          用户数据工作区
   data/           处理后的数据集
   inbox/          用户放置的本地输入文件
-  knowledge/      只读领域资料、项目规则与证据检索索引
   objects/        按项目组织的分析对象
 sessions/         会话票据／原始附件、完整回执、正式答案、图表及报告
 src/data_agent/   源代码（skills/materials 为受版本控制的只读方法材料）
@@ -181,6 +180,4 @@ MIT License
 
 知识系统、长期记忆残留、项目规则服务、会话检索、会话／单答文档导出以及右侧工作台和配套网页的已批准删除边界见[详细设计](docs/superpowers/specs/2026-11-27-peripheral-feature-removal-design.md)。网页主交互、会话历史与压缩、计算证据、正式答案、静态方法、图与数据导出继续保留。
 
-本次范围已获用户批准，并在4b17993e阶段性结束后合入唯一计划原§7.2.11／16／17；生产删除和测试迁移尚未实施、未验。本轮只更新文档，实施与验证安排见唯一计划§7。
-
-当前发布的代码仍是待验检查点，尚含退休功能；合入的实现任务见[唯一计划§7](docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。会话导出完整退出（不留Markdown／TXT替代）；CSV／Excel／JSON数据导出与图下载保留。
+本次从文档检查点e1c43566恢复同包实施，源码、测试及消费者正在按唯一计划迁移，当前修改尚待完整验证。4b17993e仍是历史待验检查点，其通过范围不自动转给当前修改。实际候选、剩余项和验证状态只见[唯一计划§7](docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。会话／单答文档导出完整退出，不提供Markdown／TXT替代；CSV／Excel／JSON数据导出与图下载保留。

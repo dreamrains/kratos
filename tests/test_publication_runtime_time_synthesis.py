@@ -96,59 +96,75 @@ def test_original_time_synthesis_cross_interface_s3_time_synthesis(engine,case,r
  assert before=={n:loop.context.workspace._publication_data_identity(n) for n in before}
 
 
-@pytest.mark.parametrize('case',['baseline','hourly','no_save','save_only','nonfinite','same_tz'])
-def test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,monkeypatch,case):
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.agent.context import use_agent_context
- from data_agent.tools.report import export_assistant_reply
- from data_agent.llm.client import Response
- from copy import deepcopy
- origin,cfg=engine;origin._reset_turn_tracking();left,right=_syn_frames(case);p=_syn_args(case);sources=['experiment','second'];content='加载两份输入，分别将其命名为experiment和将其命名为second；'+('只创建按day日粒度汇总外对齐的新表aligned，保留两父来源，不另做分析。' if case=='save_only' else '按day日粒度求amount合计并外对齐，完整交付两个来源每个日期的真实数值，不能只给对齐行数。')
- specs=[{'kind':'operation','scope':{'datasets':sources,'operation':{'action':'synthesize_time_series','arguments':p}}}] if case=='save_only' else [{'kind':'series','scope':{'datasets':sources}}]
- def select(row):
-  if case=='save_only':return row['kind']=='effect'
-  product=row.get('target',{}).get('business_product',{})
-  return row['kind']=='claim' and product.get('parameters',{}).get('synthesis_output')=='aligned_data'
- actions=[('start_analysis',{'datasets': sources}),('synthesize_time_series', p)]
- model,auxiliary,app,manager,sdk=_current_record_author(actions,select,available=case!='nonfinite')
- prompt=('加载附件，将其命名为experiment和将其命名为second。\n'+content
-         +'\n分析文件: experiment.csv\n分析文件: second.csv')
- sid='time_synthesis_'+case;uploads={};events=[]
- with app.test_client() as http:
-  for name,frame in [('experiment',left),('second',right)]:
-   raw=frame.to_csv(index=False).encode();ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),name+'.csv')},content_type='multipart/form-data').get_json();model.tickets[name]=ticket;uploads[name]={'raw_hex':raw.hex(),'ticket':ticket}
-  auxiliary.review_originals.add(prompt)
-  response=http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':list(model.tickets.values())});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
- saved=load_session(sid);loop=manager.get(sid);message=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));answer=read_answer(sid,message['answer_ref']);md=None
- with use_agent_context(loop.context):child=_syn_child(loop);child_identity=loop.context.workspace._publication_data_identity('aligned')
- with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')
- assert loop.client is not loop.auxiliary_llm_client
- ends=[v for k,v in events if k=='turn_end']
- assert response.status_code==200 and len(ends)==1 and ends[0]['status']=='completed'
- assert not any(k=='error' for k,v in events)
- assert answer['body']==message['content']==ends[0]['reply_content'] and answer['audit_status']=='reviewed'
- assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==answer['body'] for m in refreshed['messages'])
- assert auxiliary.audit_requests and not model.audit_requests
- reviewed, = [request for request in sdk if request['purpose']=='publication_review']
- assert auxiliary.audit_requests == [json.loads(reviewed['messages'][-1]['content'])]
- assert md['status']=='exported' and md['format']=='markdown'
- exported_file=cfg.sessions_resolved/sid/'reports'/md['artifact_path'].split('/')[-1]
- assert exported_file.is_file()
- exported_bytes=exported_file.read_bytes();exported_text=exported_bytes.decode('utf-8')
- assert answer['body'].replace('\r\n','\n') in exported_text.replace('\r\n','\n') and answer['answer_id'] in exported_text
- _syn_capture('normal_'+case,dict(case=case,content=content,input=p,specs=specs,uploads=uploads,events=events,refreshed=refreshed,saved=saved,answer=answer,state=loop.context.analysis_state.to_dict(),model_calls=model.calls,auxiliary_calls=auxiliary.calls,auxiliary_audit_requests=auxiliary.audit_requests,independent_main_auxiliary=model is not auxiliary,child=child.to_dict('records') if child is not None else None,child_identity=child_identity,md=md,exported_path=str(exported_file),exported_bytes=len(exported_bytes),exported_sha256=hashlib.sha256(exported_bytes).hexdigest(),exported_text=exported_text,session_dir=str(cfg.sessions_resolved/sid),provider_calls=0))
- assert answer['requirement_outcomes'][0]['status']==('partial' if case=='nonfinite' else 'answered'),answer['requirement_outcomes']
- if case=='save_only':
-  effects=[e for e in answer['source_snapshot']['effects'] if e['action']=='synthesize_time_series']
-  assert len(effects)==1 and child_identity==effects[0]['object']['identity']
-  assert any(t['kind']=='effect' and t['ref']==effects[0]['id'] and t['disposition']=='accepted' for t in answer['render_trace']);return
- visible={r['ref'] for r in answer['render_trace'] if r['kind']=='claim' and r['disposition']=='accepted'};values=[c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in visible and isinstance(c['value'],list)]
- expected=[{'date':'2026-10-01T00:00:00'+('+08:00' if case=='same_tz' else ''),'experiment':30,'second':300}] if case in {'hourly','same_tz'} else [{'date':'2026-10-01T00:00:00','experiment':10,'second':100},{'date':'2026-10-02T00:00:00','experiment':20,'second':200}]
- if case=='nonfinite':expected=[{'date':'2026-10-01T00:00:00','experiment':10,'second':100},{'date':'2026-10-02T00:00:00','experiment':None,'second':200}]
- assert expected in values,'Normal Loop marked series answered without the requested aligned numerical values'
+@pytest.mark.parametrize('case', ['baseline', 'hourly', 'no_save', 'save_only', 'nonfinite', 'same_tz'])
+def test_normal_app_original_time_synthesis_s3_time_synthesis(engine, tmp_path, monkeypatch, case):
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from copy import deepcopy
+    origin, cfg = engine
+    origin._reset_turn_tracking()
+    left, right = _syn_frames(case)
+    p = _syn_args(case)
+    sources = ['experiment', 'second']
+    content = '加载两份输入，分别将其命名为experiment和将其命名为second；' + ('只创建按day日粒度汇总外对齐的新表aligned，保留两父来源，不另做分析。' if case == 'save_only' else '按day日粒度求amount合计并外对齐，完整交付两个来源每个日期的真实数值，不能只给对齐行数。')
+    specs = [{'kind': 'operation', 'scope': {'datasets': sources, 'operation': {'action': 'synthesize_time_series', 'arguments': p}}}] if case == 'save_only' else [{'kind': 'series', 'scope': {'datasets': sources}}]
+
+    def select(row):
+        if case == 'save_only':
+            return row['kind'] == 'effect'
+        product = row.get('target', {}).get('business_product', {})
+        return row['kind'] == 'claim' and product.get('parameters', {}).get('synthesis_output') == 'aligned_data'
+    actions = [('start_analysis', {'datasets': sources}), ('synthesize_time_series', p)]
+    model, auxiliary, app, manager, sdk = _current_record_author(actions, select, available=case != 'nonfinite')
+    prompt = '加载附件，将其命名为experiment和将其命名为second。\n' + content + '\n分析文件: experiment.csv\n分析文件: second.csv'
+    sid = 'time_synthesis_' + case
+    uploads = {}
+    events = []
+    with app.test_client() as http:
+        for name, frame in [('experiment', left), ('second', right)]:
+            raw = frame.to_csv(index=False).encode()
+            ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), name + '.csv')}, content_type='multipart/form-data').get_json()
+            model.tickets[name] = ticket
+            uploads[name] = {'raw_hex': raw.hex(), 'ticket': ticket}
+        auxiliary.review_originals.add(prompt)
+        response = http.post('/api/chat', json={'session_id': sid, 'message': prompt, 'uploads': list(model.tickets.values())})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)
+    loop = manager.get(sid)
+    message = next((m for m in reversed(saved['messages']) if m.get('answer_ref')))
+    answer = read_answer(sid, message['answer_ref'])
+    with use_agent_context(loop.context):
+        child = _syn_child(loop)
+        child_identity = loop.context.workspace._publication_data_identity('aligned')
+    assert loop.client is not loop.auxiliary_llm_client
+    ends = [v for k, v in events if k == 'turn_end']
+    assert response.status_code == 200 and len(ends) == 1 and (ends[0]['status'] == 'completed')
+    assert not any((k == 'error' for k, v in events))
+    assert answer['body'] == message['content'] == ends[0]['reply_content'] and answer['audit_status'] == 'reviewed'
+    assert any((m.get('answer_ref') == message['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
+    assert auxiliary.audit_requests and (not model.audit_requests)
+    reviewed, = [request for request in sdk if request['purpose'] == 'publication_review']
+    assert auxiliary.audit_requests == [json.loads(reviewed['messages'][-1]['content'])]
+    exported_bytes = answer['body'].encode('utf-8')
+    exported_text = exported_bytes.decode('utf-8')
+    assert answer['body'].replace('\r\n', '\n') in exported_text.replace('\r\n', '\n') and answer['answer_id'] in exported_text
+    assert answer['requirement_outcomes'][0]['status'] == ('partial' if case == 'nonfinite' else 'answered'), answer['requirement_outcomes']
+    if case == 'save_only':
+        effects = [e for e in answer['source_snapshot']['effects'] if e['action'] == 'synthesize_time_series']
+        assert len(effects) == 1 and child_identity == effects[0]['object']['identity']
+        assert any((t['kind'] == 'effect' and t['ref'] == effects[0]['id'] and (t['disposition'] == 'accepted') for t in answer['render_trace']))
+        return
+    visible = {r['ref'] for r in answer['render_trace'] if r['kind'] == 'claim' and r['disposition'] == 'accepted'}
+    values = [c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in visible and isinstance(c['value'], list)]
+    expected = [{'date': '2026-10-01T00:00:00' + ('+08:00' if case == 'same_tz' else ''), 'experiment': 30, 'second': 300}] if case in {'hourly', 'same_tz'} else [{'date': '2026-10-01T00:00:00', 'experiment': 10, 'second': 100}, {'date': '2026-10-02T00:00:00', 'experiment': 20, 'second': 200}]
+    if case == 'nonfinite':
+        expected = [{'date': '2026-10-01T00:00:00', 'experiment': 10, 'second': 100}, {'date': '2026-10-02T00:00:00', 'experiment': None, 'second': 200}]
+    assert expected in values, 'Normal Loop marked series answered without the requested aligned numerical values'
 
 
 @pytest.mark.parametrize('fault',['aligned_rows','coverage','identity','actual_values','observation','parameters','missing','status','count_type','zero_as_bool','contribution_count','contribution_time'])

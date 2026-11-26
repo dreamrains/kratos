@@ -72,8 +72,8 @@ def test_required_difference_is_included_without_model_selection(engine):
               if claim['id'] in selected and claim['target'].get('metric') == 'amount'}
     assert value == 70
     assert '70' in answer['body']
-    # The early workbench projection carries the same one required product.
-    live = '\n'.join(row['rendered_content'] for row in main.live)
+    # The current body carries the same one required product.
+    live = '\n'.join(row['reply_content'] for row in main.live)
     assert '70' in live
     early_reply = '\n'.join(row.get('reply_content') or '' for row in main.live)
     assert '70' in early_reply, (early_reply, main.live)

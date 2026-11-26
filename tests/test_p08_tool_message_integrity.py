@@ -110,7 +110,7 @@ def test_m04_version_reload_turn_recovers_instead_of_provider_400():
         def __init__(self):
             super().__init__('请提出并检验至少两种竞争性假设',None,None,None,[],
                 expected_result_available=False,expected_root_kind='result',
-                terminal_content=[{'purpose':'limitation','text':'当前没有完成竞争性假设分析，仅核原消息配对。'}])
+                terminal_content=[{'purpose':'limitation','text':'当前没有完成竞争性假设分析，仅核原消息配对。'}], authorization_permissions='all')
         def chat(self, messages, tools=None, system=None, **kwargs):
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):

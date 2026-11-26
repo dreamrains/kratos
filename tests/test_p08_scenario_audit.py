@@ -72,32 +72,6 @@ class TestOracleContractConsistency:
 
 
 class TestSessionVerdicts:
-    @pytest.mark.parametrize('fault', [None, 'wrong_body', 'empty', 'wrong_reply', 'wrong_sha', 'unfrozen_export'])
-    def test_frozen_reply_export_checks_exact_accepted_content_independent_of_filename(self, tmp_path, fault):
-        import hashlib
-        from scripts.testing.p08_scenario_audit import _export_content_matches
-        body = '记录数12；amount原始总和120，单位未知。'
-        answer = {'answer_id':'accepted1','session_id':'s_exp','body':body}
-        raw = json.dumps(answer, ensure_ascii=False).encode()
-        ref = {'answer_id':'accepted1','path':'analyses/answer.json',
-               'sha256':'sha256:'+hashlib.sha256(raw).hexdigest(),
-               'content_sha256':'sha256:'+hashlib.sha256(body.encode()).hexdigest()}
-        sdir = _make_session(tmp_path, 's_exp', summary=M01_SUMMARY,
-            messages=[{'role':'assistant','reply_id':'reply1','answer_ref':ref,'content':body}])
-        (sdir/'analyses').mkdir(); (sdir/'analyses/answer.json').write_bytes(raw)
-        _write_json(sdir/'analysis_state.json', {'accepted_answers':[ref]})
-        export = b'' if fault=='empty' else ('accepted1\n'+('1200' if fault=='wrong_body' else body)).encode()
-        (sdir/'reports/arbitrary-name.md').write_bytes(export)
-        row = {'session_id':'s_exp','turn':2,'action':'export_reply_markdown','reply_id':'reply1',
-            'accepted_answer_ids':['accepted1'],'download_sha256':'sha256:'+hashlib.sha256(export).hexdigest(),
-            'response':{'artifact_path':'sessions/s_exp/reports/arbitrary-name.md'}}
-        if fault=='wrong_reply':row['reply_id']='wrong'
-        if fault=='wrong_sha':row['download_sha256']='sha256:wrong'
-        turns = [{'session_id':'s_exp','turn':2,'terminal':'completed','terminal_payload':{'reply_id':'reply1'}},row]
-        (tmp_path/'http-matrix.jsonl').write_text('\n'.join(json.dumps(r) for r in turns), 'utf-8')
-        passed, _ = _export_content_matches(sdir, ['export_reply_markdown'],
-            [] if fault=='unfrozen_export' else [{'turn':2,'format':'markdown'}])
-        assert passed is (fault is None)
 
     def test_clean_session_passes_all_blocking_checks(self, tmp_path):
         sdir = _make_session(
@@ -111,14 +85,6 @@ class TestSessionVerdicts:
         blocking = [c["check"] for c in verdict["checks"] if c["blocking"] and not c["passed"]]
         assert blocking == []
 
-    def test_export_missing_conversation_markdown_is_blocking(self, tmp_path):
-        sdir = _make_session(
-            tmp_path, "s_exp", summary=M01_SUMMARY,
-            reports={"publication_计算来源说明_pub_1.md": "12 条订单，合计 120"},
-        )
-        verdict = audit_session(sdir, scenario="M01", actions=["refresh", "export_markdown"])
-        failed = [c["check"] for c in verdict["checks"] if c["blocking"] and not c["passed"]]
-        assert "export_dual_artifacts" in failed
 
     def test_unpaired_tool_message_is_blocking(self, tmp_path):
         msgs = [
@@ -370,12 +336,12 @@ def test_browser_assessment_requires_bound_current_visual_receipt(tmp_path,defec
     import hashlib
     from scripts.testing.p08_scenario_audit import _browser_assessments
     freeze={"matrix":["M06"],"call_cap":40,"operator_protocol":{"control_route":"combined_http_api_browser","visual_checkpoint":"closed_ledger_stdin_v2",
-        "visual_checks":{"scenario_end":["answer","workbench","refresh"],"confirmation":["confirmation"]}},
-        "scenario_inputs":{"M06":{"actions":["export_markdown"],"confirmations":{"2":{}}}}}
+        "visual_checks":{"scenario_end":["answer","evidence","refresh"],"confirmation":["confirmation"]}},
+        "scenario_inputs":{"M06":{"actions":["refresh"],"confirmations":{"2":{}}}}}
     receipt={"scenario":"M06","session_id":"s1","checkpoint":"scenario_end","status":"passed",
-        "checks":{k:"passed" for k in ("answer","workbench","refresh","exports")},"evidence":["actual-screen.png"]}
+        "checks":{k:"passed" for k in ("answer","evidence","refresh","downloads")},"evidence":["actual-screen.png"]}
     if defect=="session":receipt["session_id"]="other"
-    if defect=="check":receipt["checks"].pop("exports")
+    if defect=="check":receipt["checks"].pop("downloads")
     if defect=="checks_list":receipt["checks"]=[{"name":"answer","status":"passed"}]
     if defect in {"unassessed","failed"}:receipt["status"]=defect
     _write_json(tmp_path/"visual.json",receipt)

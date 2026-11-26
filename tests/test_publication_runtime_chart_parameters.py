@@ -68,41 +68,60 @@ def test_partial_selectors_cross_interfaces_s3_chart_selectors(engine,monkeypatc
 
 
 @pytest.mark.parametrize('case', ['line_yonly', 'bar_default', 'box_yonly', 'scatter_xonly', 'scatter_yonly', 'scatter_explicit'])
-def test_normal_partial_selectors_user_chain_s3_chart_selectors(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_partial_selectors_args(case,'experiment');raw=_partial_selectors_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case not in {'scatter_xonly','scatter_yonly'}):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],authorization_permissions=('tool_search','load_data','start_analysis','create_chart')+(('describe_dataset',) if (case not in {'scatter_xonly','scatter_yonly'}) else ()),preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case not in {'scatter_xonly','scatter_yonly'}) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='partial_selector_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(PARTIAL_SELECTORS_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _save_partial_selectors_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1,events
- if case in {'scatter_xonly','scatter_yonly'}:
-  assert not html
-  assert_native_call_refusal(manager.get(sid),events,'create_chart',answer,
-   code='incomplete_scatter_axes',arguments=p,original_request=content)
-  assert len(model.audit_requests)==len(model.authorization_requests)==1
-  return
- assert ends[0]['status']=='completed',events
- assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered' and md['status']=='exported',events;_check_partial_selectors(case,metadata[0])
+def test_normal_partial_selectors_user_chain_s3_chart_selectors(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。'
+    p = _partial_selectors_args(case, 'experiment')
+    raw = _partial_selectors_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case not in {'scatter_xonly', 'scatter_yonly'}:
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case not in {'scatter_xonly', 'scatter_yonly'} else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case not in {'scatter_xonly', 'scatter_yonly'} else (), batch_actions=False)
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'partial_selector_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _save_partial_selectors_probe('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1, events
+    if case in {'scatter_xonly', 'scatter_yonly'}:
+        assert not html
+        assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code='incomplete_scatter_axes', arguments=p, original_request=content)
+        assert len(model.audit_requests) == len(model.authorization_requests) == 1
+        return
+    assert ends[0]['status'] == 'completed', events
+    assert len(html) == 1 and answer['requirement_outcomes'][0]['status'] == 'answered', events
+    _check_partial_selectors(case, metadata[0])
 
 
 CHART_PARAMETERS_E=Path(os.environ.get('DATA_AGENT_S3_CHART_PARAMETERS_EVIDENCE','tmp/s3-chart-ignored-parameters-20261014-r2/evidence-promoted'));CHART_PARAMETERS_E.mkdir(exist_ok=True)
@@ -137,36 +156,56 @@ def test_explicit_chart_parameter_cannot_be_silently_ignored_s3_chart_parameters
  error=json.loads(str(r));assert error['phase']=='admission' and error['code']==('unsupported_chart_color' if '_color' in case else 'unsupported_chart_aggregation')
 
 
-@pytest.mark.parametrize('case',['box_color','box_color_control','histogram_color_control','pie_color_control','scatter_aggregation_control'])
-def test_normal_rejection_reason_reaches_final_answer_s3_chart_parameters(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_chart_parameters_args(case,'experiment');raw=_chart_parameters_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case.endswith('_control')):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],authorization_permissions=('tool_search','load_data','start_analysis','create_chart')+(('describe_dataset',) if (case.endswith('_control')) else ()),preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case.endswith('_control')) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(CHART_PARAMETERS_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _save_chart_parameters_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1,events
- if case.endswith('_control'):assert ends[0]['status']=='completed' and len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events;return
- assert not html
- assert_native_call_refusal(manager.get(sid),events,'create_chart',answer,
-  code={'box_color':'unsupported_chart_color'}[case],arguments=p,original_request=content)
- assert len(model.audit_requests)==len(model.authorization_requests)==1
+@pytest.mark.parametrize('case', ['box_color', 'box_color_control', 'histogram_color_control', 'pie_color_control', 'scatter_aggregation_control'])
+def test_normal_rejection_reason_reaches_final_answer_s3_chart_parameters(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。'
+    p = _chart_parameters_args(case, 'experiment')
+    raw = _chart_parameters_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case.endswith('_control'):
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case.endswith('_control') else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_error_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _save_chart_parameters_probe('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1, events
+    if case.endswith('_control'):
+        assert ends[0]['status'] == 'completed' and len(html) == 1 and (answer['requirement_outcomes'][0]['status'] == 'answered'), events
+        return
+    assert not html
+    assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code={'box_color': 'unsupported_chart_color'}[case], arguments=p, original_request=content)
+    assert len(model.audit_requests) == len(model.authorization_requests) == 1

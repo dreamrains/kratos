@@ -167,22 +167,6 @@ def apply_route_a_migration() -> dict[str, Any]:
     return {**audit, "mode": "applied", "applied": applied}
 
 
-def collect_legacy_project_knowledge_for_review() -> dict:
-    """Copy legacy project knowledge to a review area without promoting it."""
-    cfg = get_config()
-    review_root = cfg.workspace_resolved / "migration-review" / "project-knowledge"
-    copied: list[str] = []
-    for source_root in (cfg.objects_dir, cfg.projects_dir):
-        for knowledge_dir in source_root.glob("*/knowledge") if source_root.exists() else []:
-            if knowledge_dir.is_dir():
-                target_dir = review_root / source_root.name / knowledge_dir.parent.name
-                target_dir.mkdir(parents=True, exist_ok=True)
-                for file_path in knowledge_dir.iterdir():
-                    if file_path.is_file():
-                        target = target_dir / file_path.name
-                        shutil.copy2(file_path, target)
-                        copied.append(str(target))
-    return {"review_dir": str(review_root), "copied": copied, "copied_count": len(copied)}
 
 
 def main(argv: list[str] | None = None) -> int:

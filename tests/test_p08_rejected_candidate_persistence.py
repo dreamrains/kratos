@@ -6,6 +6,7 @@ RED 素材为 r2 批次 M02 真实轨迹（08c2ac223941）：
 - 被拒候选全文却作为 evidence 记录泄漏进 knowledge.sqlite3（且因散文
   含"不是"被误分类为 user_correction），可被检索注入未来上下文。
 """
+from data_agent.session.history import load_session
 from tests.support.publication_runtime import declare_review_original
 import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, persist_component_answer
@@ -39,7 +40,7 @@ def _normal_terminal_author(originals):
         def __init__(self):
             super().__init__('计算当前记录数','orders','describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]},
                 [{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}],
-                product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
+                product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
             self.pending=list(originals);self.invalid=[]
         def chat(self,messages,system='',tools=None,**kwargs):
             if (not is_authorization_request(tools) and not is_publication_review(system)
@@ -127,9 +128,9 @@ def test_normal_terminal_first_and_last_shell_failures_keep_exact_originals(engi
     assert all(r['draft_digest']==digest(r['raw_draft']) and r['reasons'][0]['code']=='typed_terminal_required' for r in rows)
 
 
-def test_index_session_skips_rejected_messages(tmp_path, monkeypatch):
+def test_public_history_skips_rejected_messages(tmp_path, monkeypatch):
     """被拒发布候选不得进入证据库（此前以 user_correction 泄漏并可检索）。"""
-    from data_agent.knowledge.evidence import EvidenceStore
+    from data_agent.session.public_messages import public_messages
 
     cfg = get_config()
     monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
@@ -141,18 +142,9 @@ def test_index_session_skips_rejected_messages(tmp_path, monkeypatch):
         {"role": "assistant", "content": "合规终稿：D7 留存 10%。"},
     ], sid)
 
-    store = EvidenceStore(
-        root=tmp_path / "knowledge", sessions_dir=tmp_path / "sessions",
-    )
-    store.index_session(sid)
-
-    with store.db.connect() as conn:
-        rows = conn.execute(
-            "SELECT id, kind FROM evidence_records WHERE session_id = ?", (sid,),
-        ).fetchall()
-    by_index = {row[0].split("_")[-1]: row[1] for row in rows}
-    assert "1" not in by_index, "被拒候选不得进入证据库"
-    assert by_index.get("0") == "message"
-    assert by_index.get("2") == "message"
-    hits = store.search("D30 外推")
-    assert all(rejected_text[:20] not in (hit.content or "") for hit in hits)
+    stored=load_session(sid)['messages']
+    public=public_messages(stored,sid)
+    assert any(m.get('publication_rejected') and m['content']==rejected_text for m in stored)
+    assert not any(rejected_text in m.get('content','') for m in public)
+    assert any(m.get('role')=='user' and m['content']=='请分析留存' for m in public)
+    assert any(m.get('role')=='assistant' and m['content']=='合规终稿：D7 留存 10%。' for m in public)

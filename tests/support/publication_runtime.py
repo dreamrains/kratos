@@ -320,16 +320,10 @@ def draft(snapshot):
 
 class AppClient:
     """Fixture setup plus public-native proposals; no retired plan tool."""
-    def __init__(self, loop, tool=None, args=None, *, authorization_permissions='all', preparatory_calls=()):
+    def __init__(self, loop, tool=None, args=None, *, authorization_permissions='none', preparatory_calls=()):
         self.loop, self.tool, self.args, self.called = loop, tool, args, 0
         self.authorization_permissions=authorization_permissions
         self._permission_bad_requests=set()
-        from data_agent.tools.data_io import _record_trust_workflow
-        state = loop.context.analysis_state
-        for name in loop.context.workspace.list_datasets():
-            if not any(c.get('dataset') == name for c in state.dataset_contracts):
-                _record_trust_workflow(session_id=loop.session_id, state=state, dataset=name,
-                    df=loop.context.workspace.get(name), applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
         if tool == 'describe_dataset' and args is not None:
             args = dict(args, record_count=True, sum_columns=args.get('sum_columns', []))
         self.native = _NativeProductModel('回归描述变量间的条件关系，不证明因果。', None, tool, args, [], preparatory_calls,
@@ -383,7 +377,7 @@ class AppClient:
 
 class _NativeProductModel:
     """One public-only model fixture; never reads state, receipts or workspace."""
-    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='all',reload_targets=(),review_original=None,review_proposals=()):
+    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='none',reload_targets=(),review_original=None,review_proposals=()):
         self.content,self.dataset,self.tool,self.args,self.specs=content,dataset,tool,args,specs
         self.review_originals={review_original} if review_original is not None else set()
         # In a data/action fixture, content is the constructor's original
@@ -408,7 +402,6 @@ class _NativeProductModel:
         self.review_titles=set()
         for name,values in [*self.preparatory_calls,*([(tool,args)] if tool else [])]:
             if name=='create_chart' and isinstance(values,dict):self.review_titles.add(values.get('title','Chart'))
-            if name=='export_conversation' and isinstance(values,dict):self.review_titles.add(values.get('title','Conversation Export'))
             candidates=values.get('candidates') if name=='propose_hypotheses' and isinstance(values,dict) else None
             for candidate in candidates if isinstance(candidates,list) else ():
                 if isinstance(candidate,dict) and isinstance(candidate.get('statement'),str):
@@ -492,7 +485,7 @@ class _NativeProductModel:
             elif part['kind']=='hypothesis':
                 assert part['text'] in self.review_hypotheses or part['text'] in getattr(self,'hypothesis_relations',{}), 'Unknown hypothesis cannot be accepted by a fixed author'
             elif part['kind'] in {'style','constraint'}:
-                if part.get('purpose') in {'chart_presentation','report_title'}:
+                if part.get('purpose') in {'chart_presentation'}:
                     assert part['text'] in self.review_titles, 'Unknown chart title cannot be accepted by a fixed reviewer'
                 elif part.get('purpose')=='product_presentation':
                     position=part['presentation_position']
@@ -1007,36 +1000,3 @@ def resolve_reference(catalog, ref, kind=None):
         from data_agent.agent.publication.answer_references import _fail
         _fail('kind', '来源引用类型与当前用途不一致。')
     return deepcopy(row)
-
-
-def finish_deferred_report(loop,original,arguments):
-    """Complete an explicitly authored report fixture through real publication.
-
-    The caller supplies original request/arguments, never a title learned from
-    the product under test. Physical file/tamper tests keep their own oracles.
-    """
-    from data_agent.llm.client import Response,ToolCall
-    from data_agent.agent.publication import runtime
-    from data_agent.agent.publication.turns import RequestFrame,prepare_terminal_draft
-    from data_agent.agent.operation_contracts import operation_spec
-    from data_agent.agent.publication.facts import load_receipt_result
-    from data_agent.agent.request_context import current_request_root
-    request_id=current_request_root(loop.context.analysis_state,loop.messages)['id']
-    spec={'kind':'operation','scope':{'operation':operation_spec('export_conversation',arguments)}}
-    author=_NativeProductModel('',None,'export_conversation',arguments,[spec],
-        review_original=original,expected_result_available=False)
-    loop.auxiliary_llm_client=author
-    runtime.publication_prompt(loop)
-    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
-    response=Response(tool_calls=[ToolCall('finish_exact_report','submit_answer',{'products':[],'content':[]})]);response.request_frame=frame
-    body,error=runtime.publish(loop,prepare_terminal_draft(loop,response))
-    assert error is None and loop._persist_accepted_answer({'role':'assistant','content':body},body) is None
-    assert len(author.audit_requests)==1
-    # Match this original request and exact action; an older successful export
-    # cannot stand in for a newly failed delivery.
-    for receipt in reversed(loop.context.analysis_state.tool_receipts):
-        if (receipt['tool_name']!='export_conversation' or receipt.get('request_requirement_id')!=request_id
-                or operation_spec('export_conversation',receipt['method_parameters'])!=spec['scope']['operation']):continue
-        result=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'],operation=True)[2]
-        if result.get('status') in {'exported','degraded'}:return result
-    raise AssertionError('The authored report was not delivered')

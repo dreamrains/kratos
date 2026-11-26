@@ -183,3 +183,212 @@ def _table_number(host,text,literal,path):
     assert text.count(literal)==1
     start=text.index(literal)
     return replace_spans(text,[(start,start+len(literal),{'ref':ref})])
+
+
+from copy import deepcopy
+from tests.support.component_drafts import model_product_slots
+from tests.support.execution_authorization import business_scope as scope
+from tests.support.publication_runtime import native_tool_receipt
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+@pytest.mark.parametrize('case', ['midnight', 'restricted_gap', 'same_tz', 'field_limited'])
+def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_unknown(core_engine, case):
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.products import read_products, tool_display_projection
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop, cfg = core_engine
+    from tests.support.native_publication_cases import _synthesis_original_inputs
+    original, inputs, args, declaration, permission, expected = _synthesis_original_inputs(case)
+    for name, data in inputs.items():
+        persist_original_data(loop, name, data)
+    root = native_operation_request(loop, original, ['synthesize_time_series'])
+    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
+    author = authorize_existing_request(loop, permitted=['synthesize_time_series'], business_scope=permission, proposed=[ToolCall('original_alignment', 'synthesize_time_series', args)])
+    rid, result = native_tool_receipt(loop, 'registry', 'synthesize_time_series', args)
+    assert rid and result['aligned_data'] == expected and (result['aligned_rows'] == len(expected))
+    assert result['source_identities'].keys() == {'left', 'right'}
+    if case == 'invalid':
+        assert result['observation']['left']['rows'] == 4 and result['observation']['left']['effective_rows'] == 2 and (result['observation']['left']['excluded_rows'] == 2)
+    receipt = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == rid))
+    claims, _ = read_products(loop.context.analysis_state, receipt)
+    whole = next((row for row in claims if row['basis_refs'][0]['result_path'] == ['aligned_data']))
+    public = tool_display_projection(loop.context, receipt, {'summary': encode(result), 'data': result})
+    assert 'UNSELECTED_SOURCE_Alice' not in encode(public)
+    from data_agent.agent.execution_authorization import publication_output_scope
+    from data_agent.agent.operation_effects import _operation_effect
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.deliveries import catalogue
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths
+    effect = _operation_effect(*load_receipt_result(session_id=loop.session_id, receipt_id=rid, operation=True))
+    output_scope = publication_output_scope(loop)
+    rows = catalogue(claims, effects=[effect], state=loop.context.analysis_state)
+    excluded = disclosure_exclusions(*output_scope, rows, claims, [], [effect])
+    allowed = case not in {'partial_hour', 'midnight', 'restricted_gap', 'field_limited'}
+    assert (whole['id'] not in excluded) is allowed
+    if not allowed:
+        assert effect['id'] not in excluded
+    paths = product_detail_paths(output_scope, claims, [effect])
+    product = whole if allowed else effect
+    base = ['target' if allowed else 'details', 'synthesis_method']
+    assert [*base, 'method'] in paths[product['id']] and [*base, 'grain'] in paths[product['id']]
+    if case == 'full_source':
+        assert all(([*base, 'observation', name, 'rows'] in paths[product['id']] for name in ('left', 'right')))
+        assert [*base, 'coverage', 'left', 'start'] in paths[product['id']]
+        assert [*base, 'metric_map', 'right'] in paths[product['id']]
+    assert len(author.requests) == 1 and (not loop.context.analysis_state.accepted_answers)
+
+
+@pytest.mark.parametrize('route,case', [('registry', c) for c in ('hourly', 'partial_hour', 'gaps', 'full_source', 'invalid')] + [('direct', 'hourly'), ('automatic', 'hourly')])
+def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_unknown_publication(core_engine, route, case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response, ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
+    from data_agent.agent.publication.contracts import encode, digest
+    from data_agent.agent.publication.products import read_products, tool_display_projection
+    from data_agent.agent.publication.renderer import Renderer
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_session
+    from tests.support.publication_runtime import native_operation_request, _NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_record
+    loop, cfg = core_engine
+    from tests.support.native_publication_cases import _synthesis_original_inputs
+    original, inputs, args, declaration, permission, expected = _synthesis_original_inputs(case)
+    for name, data in inputs.items():
+        persist_original_data(loop, name, data)
+    root = native_operation_request(loop, original, ['synthesize_time_series'])
+    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
+    author = authorize_existing_request(loop, permitted=['synthesize_time_series'], business_scope=permission, proposed=[ToolCall('original_alignment', 'synthesize_time_series', args)])
+    rid, result = native_tool_receipt(loop, route, 'synthesize_time_series', args)
+    assert rid and result['aligned_data'] == expected and (result['aligned_rows'] == len(expected))
+    assert result['source_identities'].keys() == {'left', 'right'}
+    if case == 'invalid':
+        assert result['observation']['left']['rows'] == 4 and result['observation']['left']['effective_rows'] == 2 and (result['observation']['left']['excluded_rows'] == 2)
+    receipt = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == rid))
+    claims, _ = read_products(loop.context.analysis_state, receipt)
+    whole = next((row for row in claims if row['basis_refs'][0]['result_path'] == ['aligned_data']))
+    public = tool_display_projection(loop.context, receipt, {'summary': encode(result), 'data': result})
+    assert 'UNSELECTED_SOURCE_Alice' not in encode(public)
+    from data_agent.agent.execution_authorization import publication_output_scope
+    from data_agent.agent.operation_effects import _operation_effect
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.deliveries import catalogue
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths
+    effect = _operation_effect(*load_receipt_result(session_id=loop.session_id, receipt_id=rid, operation=True))
+    output_scope = publication_output_scope(loop)
+    rows = catalogue(claims, effects=[effect], state=loop.context.analysis_state)
+    excluded = disclosure_exclusions(*output_scope, rows, claims, [], [effect])
+    allowed = case not in {'partial_hour', 'midnight', 'restricted_gap', 'field_limited'}
+    assert (whole['id'] not in excluded) is allowed
+    if not allowed:
+        assert effect['id'] not in excluded
+    paths = product_detail_paths(output_scope, claims, [effect])
+    product = whole if allowed else effect
+    base = ['target' if allowed else 'details', 'synthesis_method']
+    assert [*base, 'method'] in paths[product['id']] and [*base, 'grain'] in paths[product['id']]
+    if case == 'full_source':
+        assert all(([*base, 'observation', name, 'rows'] in paths[product['id']] for name in ('left', 'right')))
+        assert [*base, 'coverage', 'left', 'start'] in paths[product['id']]
+        assert [*base, 'metric_map', 'right'] in paths[product['id']]
+    assert len(author.requests) == 1 and (not loop.context.analysis_state.accepted_answers)
+    runtime.publication_prompt(loop)
+    offered = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = offered
+    view = json.loads(offered.view_json)
+    refs = {row['ref'] for row in model_product_slots(view).values()}
+    if route == 'registry' and case == 'full_source':
+        from data_agent.agent.publication.snapshots import freeze_host_snapshot
+        from data_agent.agent.publication.contracts import ContractError
+        host = loop._publication_runtime.snapshot.as_dict()
+        mechanical = deepcopy(host)
+        assert freeze_host_snapshot(**mechanical).digest == loop._publication_runtime.snapshot.digest
+        for product_kind in ('claim', 'effect'):
+            for fault in ('owner', 'bool_count', 'timezone', 'extra'):
+                changed = deepcopy(mechanical)
+                item = next((row for row in changed['claims' if product_kind == 'claim' else 'effects'] if row.get('id') == whole['id'] or (product_kind == 'effect' and row.get('receipt_id') == rid)))
+                target = item['target' if product_kind == 'claim' else 'details']
+                method = target['synthesis_method']
+                if fault == 'owner':
+                    if product_kind == 'claim':
+                        item['target']['tool'] = 'describe_dataset'
+                    else:
+                        item['action'] = 'clean_data'
+                elif fault == 'bool_count':
+                    method['observation']['left']['rows'] = True
+                elif fault == 'timezone':
+                    method['coverage']['right']['timezone'] = 'PRIVATE_TIMEZONE_Alice'
+                else:
+                    method['raw_note'] = 'PRIVATE_Alice'
+                with pytest.raises(ContractError):
+                    freeze_host_snapshot(**changed)
+    allowed = case not in {'partial_hour', 'midnight', 'restricted_gap', 'field_limited'}
+    assert (whole['id'] in refs) is allowed
+    if allowed:
+        kind, product = ('claim', whole)
+    else:
+        kind = 'effect'
+        product = next((row for row in loop._publication_runtime.snapshot.as_dict()['effects'] if row['receipt_id'] == rid))
+    selected, = [slot for slot, row in model_product_slots(view).items() if row['kind'] == kind and row['ref'] == product['id']]
+    poisoned = deepcopy(whole)
+    poisoned['scope'].update(population='PRIVATE_POPULATION_Alice', grain='PRIVATE_GRAIN_Alice', time_scope=encode({'parameters': {'condition': 'PRIVATE_PARAMETER_Alice'}, 'other': 'PRIVATE_OTHER_Alice'}))
+    renderer = Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
+    renderer.add_product('claim', poisoned, context=[poisoned], part_id='original_scope', requirement_ids=[root['id']])
+    assert all((marker not in renderer.body for marker in ('PRIVATE_POPULATION_Alice', 'PRIVATE_GRAIN_Alice', 'PRIVATE_PARAMETER_Alice', 'PRIVATE_OTHER_Alice')))
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    loop.auxiliary_llm_client = reviewer
+    response = Response(tool_calls=[ToolCall('publish_alignment', 'submit_answer', {'products': [selected], 'content': []})])
+    response.request_frame = offered
+    body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
+    assert error is None and 'Alice' not in body and ('日标签' in body)
+    if allowed:
+        assert all((has_record(body, row) for row in expected))
+    else:
+        assert not any((has_record(body, row) for row in expected))
+        assert any((row['status'] != 'answered' for row in loop._accepted_answer['requirement_outcomes']))
+        assert '对齐对象已创建' in body
+    assert len(author.requests) == 1 and len(reviewer.audit_requests) <= 1
+    assert runtime.commit(loop, {'role': 'assistant'}, body) is None
+    reference = loop.context.analysis_state.accepted_answers[-1]
+    path = cfg.sessions_resolved / loop.session_id / reference['path']
+    raw = path.read_bytes()
+    answer = read_answer(loop.session_id, reference)
+    paths = accepted_product_detail_paths(answer, kind, product['id'])
+    base = ['target' if kind == 'claim' else 'details', 'synthesis_method']
+    if kind == 'claim':
+        assert [*base, 'method'] in paths and [*base, 'grain'] in paths
+        assert not any((path[:2] == ['target', 'synthesis_contributions'] for path in paths))
+    if case == 'invalid':
+        assert [*base, 'observation', 'left', 'rows'] not in paths and [*base, 'observation', 'left', 'effective_rows'] in paths
+    if case == 'full_source':
+        assert body.count('<details><summary>源整体审计</summary>') == 2
+        assert [*base, 'observation', 'left', 'rows'] in paths and [*base, 'observation', 'right', 'rows'] in paths
+        assert [*base, 'coverage', 'left', 'start'] in paths and [*base, 'metric_map', 'right'] in paths
+        first = body.index('<details>')
+        closed = body.index('</details>', first)
+        assert '有效日覆盖起点' in body[:first] and '有效输入行数' in body[:first]
+        assert '原始源行数' in body[first:closed] and '原始源行数' not in body[:first]
+    public, _ = build_view(answer, 'turn')
+    assert 'Alice' not in encode(public)
+    assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
+    assert Context().run(lambda: read_products(loop.context.analysis_state, receipt)) == read_products(loop.context.analysis_state, receipt)
+
+    assert 'Alice' not in encode(public)
+    saved = load_session(loop.session_id)
+    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
+    text = answer['body']
+    assert 'Alice' not in text
+    if allowed:
+        assert all((has_record(text, row, html=False) for row in expected))
+    assert path.read_bytes() == raw and digest(raw.decode('utf-8')) == reference['sha256']
+    from tests.support.publication_inputs import read_original_frame
+    child = read_original_frame(loop, 'aligned')
+    assert [{name: None if pd.isna(row[name]) else row[name] for name in ('left', 'right')} for row in child.to_dict('records')] == [{name: row[name] for name in ('left', 'right')} for row in expected]

@@ -17,7 +17,7 @@ from tests.test_native_business_contracts import run, seed
 def test_selected_method_does_not_create_user_obligations(engine, tool, args):
     loop, _ = engine
     seed(loop)
-    run(loop, '描述orders的amount观测及其限制。', [(tool, args)])
+    run(loop, '描述orders的amount观测及其限制。', [(tool, args)], authorization_permissions='all')
     state = loop.context.analysis_state
     assert state.accepted_answers
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -31,25 +31,6 @@ def test_selected_method_does_not_create_user_obligations(engine, tool, args):
     assert receipt['required_delivery_ids']  # execution outputs remain bound
 
 
-def test_current_product_does_not_need_a_mandatory_delivery(engine):
-    from data_agent.agent.workbench_view import build_workbench_view
-    loop, _ = engine
-    seed(loop)
-    run(loop, '报告orders记录数。', [('describe_dataset', {
-        'name': 'orders', 'record_count': True, 'sum_columns': []})])
-    state = loop.context.analysis_state
-    saved = deepcopy(state.answer_requirements)
-    saved_answers = state.accepted_answers
-    try:
-        state.accepted_answers = []  # observe the same persisted pre-answer product
-        for req in state.answer_requirements:
-            req.pop('necessary_deliveries', None)
-        products = build_workbench_view(state)['current_results']
-        assert any(p['status'] == 'ready' and '12' in p['rendered_content'] for p in products)
-        assert all('/0项' not in p.get('label', '') for p in products)
-    finally:
-        state.answer_requirements = saved
-        state.accepted_answers = saved_answers
 
 
 def test_verified_direction_does_not_prove_a_free_statement(engine):
@@ -84,7 +65,7 @@ def test_display_selection_keeps_auxiliary_profile_available_without_rendering_i
             return result
     loop,_=engine;seed(loop)
     loop.client=loop.auxiliary_llm_client=SelectedCount('', 'orders','describe_dataset',
-        {'name':'orders','record_count':True,'sum_columns':[]},[])
+        {'name':'orders','record_count':True,'sum_columns':[]},[], authorization_permissions='all')
     declare_review_original(loop,original='只报告当前orders记录数。')
     result=loop.run_turn_structured('只报告当前orders记录数。')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
@@ -105,15 +86,15 @@ def test_display_selection_keeps_auxiliary_profile_available_without_rendering_i
 def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine,streaming,tool,args,parameter):
     import json
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.publication.products import current_request_products
     from tests.support.publication_runtime import _NativeProductModel,NativeRewriteModel,published_refs
     class CountOnly(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kw):
             response=super().chat(messages,system,tools,**kw)
             if 'accepted_answer_contract' in system and response.tool_calls[0].name=='submit_answer':
                 from data_agent.agent.request_context import current_request_root
-                self.before_submit = build_workbench_view(loop.context.analysis_state,
-                    current_request=current_request_root(loop.context.analysis_state, loop.messages))
+                self.before_submit = current_request_products(loop.context,
+                    current_request_root(loop.context.analysis_state, loop.messages))
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 slots=model_product_slots(view)
                 chosen=[slot for slot,p in slots.items() if p['kind']=='claim' and
@@ -123,7 +104,7 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
                 response.tool_calls[0].arguments['products']=chosen
             return response
     loop,_=engine;seed(loop)
-    model=CountOnly('', 'orders',tool,args,[])
+    model=CountOnly('', 'orders',tool,args,[], authorization_permissions='all')
     loop.client=loop.auxiliary_llm_client=model
     content='只报告amount前后两期差值，不展示其他统计。' if parameter=='difference' else '只报告返回的记录数，不展示明细或合计。'
     declare_review_original(loop,original=content)
@@ -134,17 +115,21 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
     assert not root['claim_ids'] and not next(r for r in state.answer_requirements if r.get('request_root')).get('necessary_deliveries')
     assert len(published_refs(answer,'claim'))==1 and ('60' if parameter=='difference' else '12') in answer['body'],result
     assert '180' not in answer['body']
-    workbench=build_workbench_view(state)
-    assert {c['id'] for c in workbench['verified_conclusions']}==set(published_refs(answer,'claim'))
+    from data_agent.agent.publication.answer_source import build_view
+    view,_=build_view(answer,'turn')
+    assert {c['id'] for c in view['claims']}==set(published_refs(answer,'claim'))
     receipt=next(r for r in state.tool_receipts if r['tool_name']==tool)
     from data_agent.agent.publication.products import read_products
     products,_=read_products(state,receipt)
     assert set(root['product_claim_ids'])<={c['id'] for c in products} and len(root['product_claim_ids'])>1
-    assert any(p['receipt_id']==receipt['id'] and p['status']=='ready' and p['rendered_content']
-        for p in model.before_submit['current_results'])
-    # Current results precede publication. Once complete, the workbench reads
-    # the exact accepted members; unselected products remain in the catalogue.
-    assert workbench['current_results'] == []
+    # There is no host-default selection in this original. The old panel's
+    # optional catalogue must not be promoted to unsolicited inline output.
+    assert model.before_submit==[]
+    assert any(c['value']==(60 if parameter=='difference' else 12) for c in products)
+    # The same real catalogue remains available to the author's explicit
+    # selection; formal delivery contains only its exact accepted members.
+    from data_agent.agent.request_context import current_request_root
+    assert current_request_products(loop.context,current_request_root(state,loop.messages)) == []
     request=model.audit_requests[-1]
     retained=set(published_refs(answer,'claim'))
     selected_claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in retained]
@@ -169,11 +154,11 @@ def test_independent_request_does_not_reopen_a_prior_incomplete_original(engine)
     loop, _ = engine
     seed(loop)
     run(loop, '计算orders的记录数和amount合计。', [('describe_dataset', {
-        'name': 'orders', 'record_count': True, 'sum_columns': []})], partial=True)
+        'name': 'orders', 'record_count': True, 'sum_columns': []})], partial=True, authorization_permissions='all')
     old = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert any(o['status'] != 'answered' for o in old['requirement_outcomes'])
     run(loop, '另一个独立请求：只报告当前orders记录数。', [('describe_dataset', {
-        'name': 'orders', 'record_count': True, 'sum_columns': []})])
+        'name': 'orders', 'record_count': True, 'sum_columns': []})], authorization_permissions='all')
     current = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert not {r['requirement_id'] for r in old['requirement_outcomes']} & {r['requirement_id'] for r in current['requirement_outcomes']}
     assert all(o['status'] == 'answered' for o in current['requirement_outcomes'])
@@ -197,7 +182,7 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
         monkeypatch.setattr(Figure, 'to_image', png_unavailable)
     loop, _ = engine
     seed(loop)
-    run(loop, '请执行orders的'+tool+'并保留原结果。', [(tool, args)])
+    run(loop, '请执行orders的'+tool+'并保留原结果。', [(tool, args)], authorization_permissions='all')
     state = loop.context.analysis_state
     original = read_answer(loop.session_id, state.accepted_answers[-1])
     receipts = deepcopy(state.tool_receipts)
@@ -227,13 +212,13 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
 def test_derived_output_identity_is_not_an_extra_original_input_obligation(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.request_requirements import business_receipt_current
-    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.publication.products import current_request_products
     loop, _ = engine
     frame = loop.context.workspace.get('orders').copy(); frame['group'] = 'all'
     persist_original_data(loop,'orders', frame); seed(loop)
     run(loop, '按group计算orders的amount原合计。', [('transform_data', {
         'name':'orders', 'operation':'group_aggregate','group_by':['group'],
-        'aggregations':[{'column':'amount','functions':['sum']}]} )])
+        'aggregations':[{'column':'amount','functions':['sum']}]} )], authorization_permissions='all')
     state = loop.context.analysis_state
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     receipt = next(r for r in state.tool_receipts if r['tool_name']=='transform_data')
@@ -242,7 +227,7 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
     ids={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
     assert any(c['id'] in ids and c['basis_refs'][0]['result_path']==['measurement_records']
                and c['value'][0]['amount_sum']==180 for c in answer['source_snapshot']['claims'])
-    assert ids <= {c['id'] for c in build_workbench_view(state)['verified_conclusions']}
+    assert ids <= {c['id'] for c in answer['source_snapshot']['claims']}
 
     # Additional kernel reader qualification reuses this real original child;
     # no new upload, numerical execution, user prompt or semantic audit.
@@ -312,7 +297,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
     run(loop,'分析账本：报告book记录数和amount合计。',[
         ('load_data',{'source':str(first_file),'name':'book'}),
         ('start_analysis',{'datasets':['book']}),
-        ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})])
+        ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})], authorization_permissions='all')
     state=loop.context.analysis_state;business=state.active_business_requirement_id
     original=read_answer(loop.session_id,state.accepted_answers[-1])
     before=deepcopy(next(r for r in state.answer_requirements if r['id']==business)['source_data_identities'])
@@ -320,7 +305,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
     model=PublicModel([
         ('reload_data',{'source':str(new_file),'name':'book'}),
         ('replace_current_analysis_source',{'data':'book','replacement':'book'}),
-        ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})])
+        ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})], authorization_permissions='all')
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='同一账本业务改用新文件，保留原接受答案。')
     result=list(loop.stream_turn('同一账本业务改用新文件，保留原接受答案。')) if streaming else loop.run_turn_structured('同一账本业务改用新文件，保留原接受答案。')
@@ -402,14 +387,14 @@ def test_same_alias_without_this_requests_verified_new_load_cannot_change_the_bu
     import pandas as pd
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
-    run(loop,'计算orders原合计。',[('describe_dataset',{'name':'orders','sum_columns':['amount']})])
+    run(loop,'计算orders原合计。',[('describe_dataset',{'name':'orders','sum_columns':['amount']})], authorization_permissions='all')
     state=loop.context.analysis_state;business=state.active_business_requirement_id
     original=read_answer(loop.session_id,state.accepted_answers[-1])
     before=deepcopy(next(r for r in state.answer_requirements if r['id']==business)['source_data_identities'])
     if changed:
         from tests.support.source_units import external_source_write
         external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
-    run(loop,'仅尝试绑定同名当前对象。',[('replace_current_analysis_source',{'data':'orders','replacement':'orders'})])
+    run(loop,'仅尝试绑定同名当前对象。',[('replace_current_analysis_source',{'data':'orders','replacement':'orders'})], authorization_permissions='all')
     owner=next(r for r in state.answer_requirements if r['id']==business)
     assert owner['source_data_identities']==before and not owner.get('business_changes')
     answer=read_answer(loop.session_id,state.accepted_answers[-1])

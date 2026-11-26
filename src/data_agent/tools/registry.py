@@ -33,7 +33,7 @@ def _executable_argument_validator_class():
 class ArtifactRef:
     """Reference to a file artifact produced by a tool."""
     path: str
-    type: str  # "chart" | "report" | "report_md" | "file" | "analysis"
+    type: str  # "chart" | "file" | "analysis"
     description: str = ""
 
 
@@ -193,7 +193,7 @@ class ToolTimeoutError(Exception):
 # Write-capability categories that mutate shared state (workspace, state, filesystem).
 _WRITE_CATEGORIES: frozenset[str] = frozenset({
     "data_transform", "data_write", "artifact", "evidence",
-    "report", "visualization", "fallback", "confirmation",
+    "visualization", "fallback", "confirmation",
     "workflow", "interaction.confirmation", "analysis_artifact", "analysis_control",
 })
 
@@ -228,7 +228,6 @@ def _is_read_only(tool_def) -> bool:
         "record_data_requirement", "record_analysis_spec",
         "record_evidence_record",
         "start_analysis", "continue_analysis", "withdraw_current_analysis", "replace_current_analysis_source", "propose_hypotheses",
-        "export_conversation",
         "clean_data", "apply_type_conversion",
     }
     return tool_def.name not in known_write
@@ -277,14 +276,10 @@ TOOL_GROUPS: dict[str, set[str]] = {
         "ab_test", "causal_analysis", "attribution_analysis",
         "contribute_decomposition",
     },
-    "report": {
-        "export_conversation",
-    },
     "clean": {
         "suggest_column_types", "apply_type_conversion", "clean_data",
     },
-    "knowledge": {
-        "show_project_rules",
+    "materials": {
         "list_skills",
     },
     "conversation_query": {
@@ -343,7 +338,6 @@ DEFAULT_TOOL_CAPABILITIES: dict[str, ToolCapability] = {
     "record_data_requirement": _cap("artifact.data_requirement", "analysis_artifact", ["planning"], evidence_fields=["required_data", "limitations"]),
     "record_analysis_spec": _cap("artifact.analysis_spec", "analysis_artifact", ["planning"], evidence_fields=["method_plan", "limitations"]),
     "record_evidence_record": _cap("artifact.evidence_record", "evidence", ["evidence"], evidence_fields=["claim", "method", "confidence"]),
-    "export_conversation": _cap("report.conversation_export", "report", ["export"], evidence_fields=["conversation"]),
     "create_chart": _cap("visual.chart", "visualization", ["report", "exploration"], evidence_fields=["chart"]),
 }
 
@@ -383,11 +377,10 @@ EXECUTION_DOMAINS = {
     **dict.fromkeys(('transform_data', 'derive_field', 'derive_features', 'clean_data',
                      'apply_type_conversion', 'synthesize_time_series'), 'transformation'),
     'what_if_simulation': 'simulation', 'create_chart': 'chart', 'export_data': 'data_export',
-    'run_python': 'python', 'export_conversation': 'conversation_export',
+    'run_python': 'python',
     'propose_hypotheses': 'hypotheses', 'record_evidence_record': 'research',
     **dict.fromkeys(('record_data_requirement', 'record_analysis_spec'), 'research'),
-    **dict.fromkeys(('list_data', 'list_files', 'list_skills', 'search_knowledge',
-                     'retrieve_knowledge_context', 'show_project_rules', 'get_analysis_summary'), 'reference'),
+    **dict.fromkeys(('list_data', 'list_files', 'list_skills', 'get_analysis_summary'), 'reference'),
     'read_file': 'file_read', 'ask_user_question': 'confirmation',
     **dict.fromkeys(('start_analysis', 'continue_analysis', 'withdraw_current_analysis',
                      'replace_current_analysis_source'), 'business_change'),

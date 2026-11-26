@@ -316,7 +316,7 @@ def test_original_domain_records_are_visible_to_main_and_original_once_review(en
     actions = [('start_analysis', {'datasets': ['orders']}),
         ('propose_hypotheses',dict(data='orders',candidates=candidates)),
         ('compare_periods',dict(name='orders',date_col='day',period_a='2026-09-01~2026-09-06',period_b='2026-09-07~2026-09-12',metrics='amount'))]
-    model = PublicModel(actions, batch_actions=True)
+    model = PublicModel(actions, batch_actions=True, authorization_permissions='all')
     model.coalesce_tools = {name for name, _ in actions}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='检验两种竞争假设，保留原版本关系。')

@@ -231,7 +231,7 @@ def test_formal_cards_consume_actual_selection_and_do_not_promote_unselected_rec
     from tests.test_native_business_contracts import seed
     from tests.test_n2_request_delivery import DirectMain,RemainingReview
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.trust_view import build_trust_view
+    from data_agent.agent.publication.answer_source import build_view
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     from data_agent.llm.client import Response
     loop,_=engine
@@ -263,17 +263,16 @@ def test_formal_cards_consume_actual_selection_and_do_not_promote_unselected_rec
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     claims={c['id']:c for c in answer['source_snapshot']['claims']}
     published=[claims[t['ref']] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
-    view=build_trust_view(loop.context.analysis_state,session_id=loop.session_id)
-    cards={row['id']:row for row in view['workbench']['verified_conclusions']}
+    view,_=build_view(answer,'turn')
+    cards={row['id']:row for row in view['claims']}
     if selected:
         assert published and {c['value'] for c in published}=={12}
-        assert not view['workbench']['current_results']
         for claim in published:
             assert claim['id'] in cards
             card=cards[claim['id']]
-            assert str(claim['value']) in card['summary']
-            assert claim['scope']['dataset']=='orders'==card['dataset']
-            assert card['answer_id']==answer['answer_id']
+            assert str(claim['value']) in view['body']
+            assert claim['scope']['dataset']=='orders'==card['target']['dataset']
+            assert view['answer_id']==answer['answer_id']
         assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
     else:
         assert not published and not cards

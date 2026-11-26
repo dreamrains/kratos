@@ -185,8 +185,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                                            or any(k in prior for k in ('outcome', 'text_parts', 'obligation_checks'))):
                 raise ContractError('prior_delivery', '当前续问仅可引用旧义务的实际产品。')
             reference = prior.get('answer_ref')
-            fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'},
-                   {'workbench_scope'})
+            fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'})
             if reference['answer_id'] != answer_id:
                 raise ContractError('prior_delivery', '原答引用与已交付成员不一致。')
             text(prior.get('reply_id'), limit=128)
@@ -293,7 +292,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             baseline = req['answer_baseline']
             fields(baseline, {'answer_id','answer_ref','requirement_outcomes','obligation_origins'})
             reference = baseline['answer_ref']
-            fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'}, {'workbench_scope'})
+            fields(reference, {'answer_id','path','sha256','snapshot_digest','content_sha256'})
             if (baseline['answer_id'] != reference['answer_id']
                     or req.get('answer_style', {}).get('source_answer_id') != reference['answer_id']):
                 raise ContractError('answer_baseline', '改写和原接受答案身份不一致。')
@@ -1453,7 +1452,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         {'requirements': projected, 'claims': claims,
         'artifacts': artifacts, 'effects': effects, 'hypotheses': hypothesis_parts}, last_request,
         delivery_baselines,
-        rule_context=getattr(loop,'_effective_rule_context',{}),
         rewrite_origins=rewrite_origins_by_requirement)
     readback_unavailable = []
     if selected_readback:
@@ -1539,7 +1537,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     admissions = product_admissions(projected, available)
     if not _same_metadata_scope(metadata_selection,_metadata_scope_for_request(loop,load_canonical_history(loop.session_id))):
         raise ContractError('stale_answer_baseline','构造期间原答元数据选择已变化。')
-    from .facts import execution_parameter_texts, deferred_report_titles
+    from .facts import execution_parameter_texts
     from .presentation_scope import product_detail_paths, quantity_reference_ids
     execution_texts = execution_parameter_texts(loop.context, snapshot.as_dict())
     detail_paths = product_detail_paths(output_scope, claims, effects,method_members=snapshot._method_members)
@@ -1552,7 +1550,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         dict(_review_context(root, headers, prior_requests, read_relevant, read_sources,
              readback_origins=prior_deliveries.get(root['id'], ()) if selected_readback else ()),
              current_disclosure=current_disclosure,
-             deferred_report_titles=deferred_report_titles(loop.context,root['id']),
              **({'history_coverage': history_coverage} if history_coverage else {}),
              **({'readback_unavailable_members': readback_unavailable} if readback_unavailable else {})), expanded,
         receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
@@ -1620,10 +1617,6 @@ def _verify_publication_state(loop, host, read):
     _, current_disclosure = publication_output_scope(loop, with_review_context=True)
     if current_disclosure != read.review_context.get('current_disclosure'):
         raise ContractError('publication_disclosure', '终局生成后原C14披露范围或来源映射已变化。')
-    from .facts import deferred_report_titles
-    root=_publication_root(loop,host)
-    if (deferred_report_titles(loop.context,root['id']) if root else [])!=read.review_context.get('deferred_report_titles',[]):
-        raise ContractError('publication_report_title','终局生成后原报告标题或导出原件已变化。')
     if current_confirmation_refs(loop, current_request=True,
                                  requirements=host['requirements']) != host['confirmation_refs']:
         raise ContractError('publication_confirmation', '终局生成后确认身份已变化。')

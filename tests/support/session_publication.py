@@ -42,7 +42,7 @@ def _comparison_products(dataset):
           'parameters':{'comparison_output':'comparison'}}]
 
 
-def _s3_assert_workbench_uses_original_accepted_parts(view, answer, prior_answers=()):
-    original = {t["ref"]: span_text(accepted, t) for accepted in (*prior_answers, answer) for t in accepted["render_trace"]
-                if t["kind"] == "claim" and t["disposition"] == "accepted"}
-    assert {c["id"]: c["summary"] for c in view["workbench"]["verified_conclusions"]} == original
+def _s3_assert_exact_evidence(view, answer):
+    original={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+    assert {c['id'] for c in view['claims']}==original
+    assert view['answer_id']==answer['answer_id'] and view['body']==answer['body']

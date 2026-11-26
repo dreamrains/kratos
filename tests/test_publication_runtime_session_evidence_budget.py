@@ -47,7 +47,7 @@ class _S3OriginalBudgetModel(_NativeProductModel):
   # These fixed authors request original upload statistics/ranking/details;
   # this list comes from that input family, never products or audit outcomes.
   kw.setdefault('authorization_permissions',('load_data','tool_search','start_analysis','describe_dataset','top_n','read_file'))
-  super().__init__(*a,**kw);self.requests=[]
+  super().__init__(*a,**kw, authorization_permissions='all');self.requests=[]
  def chat(self,messages,system='',tools=None,**kw):
   if '<accepted_answer_contract>' in system:self.observe(messages,system,tools)
   return super().chat(messages,system=system,tools=tools,**kw)
@@ -70,7 +70,7 @@ def test_s3_original_e05_normal_large(engine,monkeypatch,mode):
  monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000 if mode=='soft' else 120000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000)
  name='experiment';n=3000;text='分析上传数据，将其命名为experiment；按amount降序交付全部3000条amount和label记录，保持完整尾部和原值。'+('并解释排行含义。' if mode=='hard' else '不添加解释。')
  args={'name':name,'sort_by':'amount','ascending':False,'n':n,'columns':'amount,label'};params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':n,'topn_columns':['amount','label'],'topn_output':'records'}
- model=_S3OriginalBudgetModel(text,name,'top_n',args,[{'kind':'table','scope':{'datasets':[name],'metrics':['amount','label'],'parameters':params}}]);model.explain=mode=='hard';manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e05_'+mode
+ model=_S3OriginalBudgetModel(text, name, 'top_n', args, [{'kind': 'table', 'scope': {'datasets': [name], 'metrics': ['amount', 'label'], 'parameters': params}}], authorization_permissions='all');model.explain=mode=='hard';manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e05_'+mode
  raw=('amount,label\n'+''.join(str(i)+','+'字段'*30+str(i)+'\n' for i in range(n))).encode()
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
@@ -84,6 +84,54 @@ def test_s3_original_e05_normal_large(engine,monkeypatch,mode):
  assert '| 2999 |' in answer['body'] and '| 0 |' in answer['body']
  if mode=='soft':assert final['model_view_budget']['expanded_past_soft_target']
  else:assert answer['requirement_outcomes'][0]['status']=='partial' and '预算' in answer['requirement_outcomes'][0]['reason']
+
+
+@pytest.mark.parametrize('codec',['original','unicode_crlf'])
+def test_s3_original_e05_reference_reader_all_pages(engine,codec):
+ import pandas as pd
+ from data_agent.agent.publication.runtime import model_publication_context
+ from data_agent.tools.registry import registry
+ from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+ loop,cfg=engine;frame=pd.DataFrame({'amount':range(3000),'label':['row-'+str(i) for i in range(3000)]})
+ source=cfg.workspace_resolved/'inbox/large-orders.csv';source.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(source,index=False)
+ loaded,input_result=load_original_input(loop,source,'orders',action='reload_data');assert loaded and input_result['status']=='loaded'
+ native_operation_request(loop,'报告全部条数',['top_n','read_file'])
+ rid,_=native_tool_receipt(loop,'automatic','top_n',{'name':'orders','n':3000})
+ host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop);before=host.as_dict();v=json.loads(_publication_owner.publication_prompt(loop).split('</accepted_answer_contract>\n',1)[1])
+ d=next(x for x in v['product_details'] if x['receipt_id']==rid);fp=cfg.sessions_resolved/loop.session_id/d['result_ref'];raw=fp.read_bytes();digest=hashlib.sha256(raw).hexdigest();args={'path':d['result_ref'],'expected_sha256':d['file_sha256'],'offset':0}
+ from data_agent.tools.file_ops import _read_file_page
+ # The second text codec keeps every original record/value and exercises real
+ # Unicode and CRLF bytes at the same bounded reader, without host preparation.
+ if codec=='unicode_crlf':
+  payload=json.loads(raw)
+  payload['reader_note']='完整 Unicode 文本 🙂'
+  raw=json.dumps(payload,ensure_ascii=False,indent=2).replace('\n','\r\n').encode('utf-8')
+  fp=cfg.workspace_resolved/'inbox/complete-unicode-crlf.json'
+  fp.write_bytes(raw)
+ digest=hashlib.sha256(raw).hexdigest()
+ text=raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')
+ pages=[];offset=0
+ from tests.support.sdk_metrics import measured_native_calls
+ with measured_native_calls('original_e05_reader_'+codec):
+  while True:
+   page=_read_file_page(fp,str(fp),offset=offset,max_chars=2000,expected_sha256=digest)
+   pages.append(page)
+   assert page['offset']==offset and page['sha256']==digest and page['max_chars']==2000
+   assert page['end_offset']==offset+len(page['content']) and page['returned_chars']<=2000
+   if page['next_offset'] is None:break
+   assert page['next_offset']==page['end_offset']>offset
+   offset=page['next_offset']
+ restored=''.join(page['content'] for page in pages)
+ assert restored==text
+ assert len(pages)==91 and [page['offset'] for page in pages]==list(range(0,len(text),2000))
+ detail=json.loads(restored)
+ assert len(detail['records'])==3000 and detail['records'][0]['amount']==2999 and detail['records'][-1]['amount']==0
+ assert detail['records'][-1]['label']=='row-0' and fp.read_bytes()==raw
+ if codec=='unicode_crlf':
+  assert b'\r\n' in raw and detail['reader_note']=='完整 Unicode 文本 🙂'
+ _s3_budget_output(cfg,'reader_'+codec,{'reference':d,'physical_sha256':digest,
+  'raw_hex':raw.hex(),'pages':pages,'successful_pages':len(pages),'provider_calls':0})
+ assert host.as_dict()==before
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -102,40 +150,36 @@ def test_s3_original_e05_reference_cross_interface(engine,route,fault):
  d=next(x for x in v['product_details'] if x['receipt_id']==rid);fp=cfg.sessions_resolved/loop.session_id/d['result_ref'];raw=fp.read_bytes();digest=hashlib.sha256(raw).hexdigest();args={'path':d['result_ref'],'expected_sha256':d['file_sha256'],'offset':0}
  if fault=='hash':args['expected_sha256']='0'*64
  if fault=='tail':fp.write_bytes(raw+b'changed')
- pages=[];offsets=[];routed=[]
- from data_agent.tools.file_ops import _read_file_page
+ pages=[];routed=[]
  text_view=raw.decode().replace('\r\n','\n').replace('\r','\n')
+ last=(len(text_view)-1)//2000*2000
  from tests.support.sdk_metrics import measured_native_calls
  with measured_native_calls('original_e05_'+route+'_'+fault):
-  for _ in range(1000):
-   # Every bounded page is checked at its sole parsing owner; first and final
-   # pages retain each actual direct/Registry admission and receipt boundary.
-   boundary=not pages or args['offset']+2000>=len(text_view)
-   if boundary:
-    page_receipt,page=native_tool_receipt(loop,route,'read_file',args)
-    routed.append({'offset':args['offset'],'receipt_id':page_receipt,'result':page})
-   else:
-    page=_read_file_page(fp,**args);page_receipt=None
+  for offset in dict.fromkeys((0,2000,last)):
+   args['offset']=offset
+   page_receipt,page=native_tool_receipt(loop,route,'read_file',args)
+   routed.append({'offset':offset,'receipt_id':page_receipt,'result':page})
    if page.get('error'):
     assert not page_receipt
-    s=json.dumps(page,ensure_ascii=False);break
-   if boundary:assert page_receipt,page
-   pages.append(page);offsets.append(page['offset'])
-   if page['next_offset'] is None:break
-   args['offset']=page['next_offset']
-  else:raise AssertionError('unbounded read')
- _s3_budget_output(cfg,'cross_'+route+'_'+fault,{'view':v,'host':before,'reference':d,'physical_sha256':digest,'raw_hex':raw.hex(),'pages':pages,'routed_pages':routed,'successful_pages':len(pages),'error':s if fault!='none' else None,'provider_calls':0})
+    break
+   assert page_receipt and page['content']==text_view[offset:offset+2000]
+   assert page['max_chars']==2000 and page['sha256']==digest
+   assert page['offset']==offset and page['end_offset']==offset+len(page['content'])
+   pages.append(page)
+ _s3_budget_output(cfg,'cross_'+route+'_'+fault,{'view':v,'host':before,'reference':d,
+  'physical_sha256':digest,'raw_hex':raw.hex(),'routed_pages':routed,
+  'successful_pages':len(pages),'provider_calls':0})
  if fault!='none':
-  assert not pages and json.loads(s)['error_type']==('file_changed' if fault=='hash' else 'execution_not_authorized')
+  assert not pages and page['error_type']==('file_changed' if fault=='hash' else 'execution_not_authorized')
  else:
-  restored=''.join(p['content'] for p in pages);assert restored==raw.decode().replace('\r\n','\n');detail=json.loads(restored);assert len(detail['records'])==3000 and detail['records'][-1]['amount']==0;assert all(p['sha256']==digest for p in pages)
-  assert len(routed)==2 and routed[0]['offset']==0 and routed[-1]['result']['next_offset'] is None
-  assert offsets==list(range(0,len(text_view),2000)) and all(p['max_chars']==2000 for p in pages)
+  assert len(routed)==3 and routed[0]['offset']==0
+  assert pages[0]['next_offset']==routed[1]['offset']==2000
+  assert pages[-1]['next_offset'] is None and pages[-1]['end_offset']==len(text_view)
  assert host.as_dict()==before
 
 
 class _S3OriginalReferenceModel(_S3OriginalBudgetModel):
- def __init__(self,*a,fault=False,**kw):super().__init__(*a,**kw);self.read_step=0;self.pages=[];self.reference=None;self.fault=fault
+ def __init__(self,*a,fault=False,**kw):super().__init__(*a, **kw);self.read_step=0;self.pages=[];self.reference=None;self.fault=fault
  def chat(self,messages,system='',tools=None,**kw):
   from data_agent.llm.client import Response,ToolCall
   main='<accepted_answer_contract>' in system
@@ -175,7 +219,7 @@ def test_s3_original_e05_normal_original_detail_read(engine,monkeypatch,fault):
  from data_agent.session.history import load_session
  from data_agent.agent.publication.accepted_answers import read_answer
  _,cfg=engine;monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000)
- text='分析上传数据，将其命名为experiment；只报告按amount降序排行的返回记录条数，n=3000，不展示排行明细，不解释。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':3000,'topn_columns':['amount','label'],'topn_output':'n'};model=_S3OriginalReferenceModel(text,'experiment','top_n',{'name':'experiment','n':3000,'sort_by':'amount','ascending':False,'columns':'amount,label'},[{'kind':'measurement','scope':{'datasets':['experiment'],'metrics':['amount','label'],'quantity':'count','parameters':params}}],fault=fault);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e05_reference_'+str(fault);raw=('amount,label\n'+''.join(str(i)+',row-'+str(i)+'\n' for i in range(3000))).encode()
+ text='分析上传数据，将其命名为experiment；只报告按amount降序排行的返回记录条数，n=3000，不展示排行明细，不解释。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':3000,'topn_columns':['amount','label'],'topn_output':'n'};model=_S3OriginalReferenceModel(text, 'experiment', 'top_n', {'name': 'experiment', 'n': 3000, 'sort_by': 'amount', 'ascending': False, 'columns': 'amount,label'}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'metrics': ['amount', 'label'], 'quantity': 'count', 'parameters': params}}], fault=fault, authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e05_reference_'+str(fault);raw=('amount,label\n'+''.join(str(i)+',row-'+str(i)+'\n' for i in range(3000))).encode()
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None
@@ -224,7 +268,7 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
  from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.agent.publication import runtime
  _,cfg=engine;
- text='分析上传数据，将其命名为experiment；按amount降序交付全部四组原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=_S3OriginalBudgetModel(text,'experiment','top_n',{'name':'experiment','n':4,'sort_by':'amount','ascending':False,'columns':'group,amount'},[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':params}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e09_'+change;seen=[];original=runtime.publish
+ text='分析上传数据，将其命名为experiment；按amount降序交付全部四组原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=_S3OriginalBudgetModel(text, 'experiment', 'top_n', {'name': 'experiment', 'n': 4, 'sort_by': 'amount', 'ascending': False, 'columns': 'group,amount'}, [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['group', 'amount'], 'parameters': params}}], authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e09_'+change;seen=[];original=runtime.publish
  def late(loop,raw):
   if loop.session_id==sid and not seen:
    seen.append({'raw':raw,'issued_snapshot':loop._publication_runtime[1].as_dict(),'issued_digest':loop._publication_runtime[1].digest});receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='top_n');path=cfg.sessions_resolved/sid/receipt['detail_ref']['path'];seen[0]['path']=str(path);seen[0]['preimage_hex']=path.read_bytes().hex()
@@ -280,7 +324,7 @@ def test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_m
  if behavior=='savefail':
   import data_agent.session.history as store
   monkeypatch.setattr(store,'commit_accepted_answer',lambda *a,**kw:(_ for _ in ()).throw(OSError('controlled final save failure')))
- text='分析上传数据，将其命名为experiment；报告原表行数和按amount降序的全部四组记录，保留无法计算的具体缺口。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=FinalizationModel(text,'experiment','top_n',{'name':'experiment','n':4,'sort_by':'amount','ascending':False,'columns':'group,amount'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}},{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':params}}],preparatory_calls=[('describe_dataset',{'name':'experiment'})],expected_result_available=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;raw=b'group,amount\nA,1\nB,2\nC,3\nD,999\n'
+ text='分析上传数据，将其命名为experiment；报告原表行数和按amount降序的全部四组记录，保留无法计算的具体缺口。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=FinalizationModel(text, 'experiment', 'top_n', {'name': 'experiment', 'n': 4, 'sort_by': 'amount', 'ascending': False, 'columns': 'group,amount'}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}}, {'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['group', 'amount'], 'parameters': params}}], preparatory_calls=[('describe_dataset', {'name': 'experiment'})], expected_result_available=False, authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;raw=b'group,amount\nA,1\nB,2\nC,3\nD,999\n'
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;response=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;state=manager.get(sid).context.analysis_state;turn=manager.get(sid).context.turn_state

@@ -37,10 +37,11 @@ class _Visible(HTMLParser):
         elif tag=='table':self.table=None
 
 def _read(markdown,*,html=False):
-    # The actual conversion is the observed product, not a numeric oracle.
-    # Parse its visible HTML independently; preserve fixed expected values.
-    from data_agent.tools.report import _markdown_to_html
-    result=_Visible();result.feed(markdown if html else _markdown_to_html(markdown));return result
+    # Independent Markdown parsing checks structure and fixed literal oracles.
+    # Actual browser rendering is verified through the browser route.
+    import mistune
+    parser=mistune.create_markdown(escape=False,plugins=['table','strikethrough'])
+    result=_Visible();result.feed(markdown if html else parser(markdown));return result
 
 def visible_text(markdown,*,html=False):return ''.join(_read(markdown,html=html).parts)
 def table_rows(markdown,*,html=False):return _read(markdown,html=html).tables

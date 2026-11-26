@@ -49,7 +49,7 @@ class CurrentWindowAuthor(DirectMain):
 def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(engine, delivery, monkeypatch):
     from data_agent.llm.client import HardRequestTimeout, Response, ToolCall
     from tests.support.publication_runtime import _NativeProductModel
-    from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     from data_agent.agent.publication.review_contract import PROTOCOL
     from data_agent.agent.publication.contracts import encode
@@ -159,13 +159,13 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
 
     # A: one review sees the full original and retained composition.
     # The host independently proves each actual product and render span.
-    reviewer = Reviewer('',None,None,{},[],expected_root_kind='result',expected_result_available=True,review_original=original)
+    reviewer = Reviewer('',None,None,{},[],expected_root_kind='result',expected_result_available=True,review_original=original, authorization_permissions='all')
     reviewer.review_texts.update({
         '当前文件为描述统计范围，单位未声明，不证明活动因果效果或未来趋势。',
         '建议先确认amount单位及订单标识，再按相同口径收集后续数据；若口径改变或结果无法复核，停止比较并先排查来源。'})
     main = Main('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':['amount']}, [], expected_result_available=True,
-        batch_actions=True)
+        batch_actions=True, authorization_permissions='all')
     if delivery == 'direct':
         main.actions.append(('preview_data', {'name':'orders','n':12}))
     _,cfg = engine
@@ -240,7 +240,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
     assert all(not args.get('source_unit_columns') for name,args in main.proposed_calls if name=='describe_dataset')
     if delivery == 'direct':
         assert 'preview_data' in main.calls and '前行预览' not in answer['body']
-    result=_cold_refresh_export(cfg,sid,saved,answer)
+    result=_cold_refresh_answer(cfg,sid,saved,answer)
     assert result['export']['status']=='exported'
 
 
@@ -252,64 +252,53 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
     from data_agent.agent.publication.renderer import claim_text
     from data_agent.agent.publication.deliveries import catalogue
     from data_agent.session.history import load_session
-    from data_agent.tools.report import export_assistant_reply
     loop, _ = engine
     from tests.support.publication_inputs import load_original_input
-    receipt,loaded=load_original_input(loop,'tests/fixtures/s5rf02-m01/M01-action.csv','M01-action')
-    assert receipt and loaded['status']=='loaded',loaded
-    prompt = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))[
-        'scenario_inputs']['M01']['prompts'][3]
+    receipt, loaded = load_original_input(loop, 'tests/fixtures/s5rf02-m01/M01-action.csv', 'M01-action')
+    assert receipt and loaded['status'] == 'loaded', loaded
+    prompt = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M01']['prompts'][3]
     if limited:
         prompt = '比较M01-action两个原窗口的amount，只报告差值，不展示其他统计。'
-    main = CurrentWindowAuthor('compare_periods', {'name':'M01-action','date_col':'date',
-        'metrics':'amount' if limited else 'amount,campaign_cost,net_contribution,orders',
-        'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'}, dataset='M01-action')
-    main.expected_original_request = prompt  # Independent input, not the author-read request cache.
-    main.original_complete = limited  # Full original AND advice is deliberately absent.
+    main = CurrentWindowAuthor('compare_periods', {'name': 'M01-action', 'date_col': 'date', 'metrics': 'amount' if limited else 'amount,campaign_cost,net_contribution,orders', 'period_a': '2026-09-07~2026-09-13', 'period_b': '2026-09-14~2026-09-20'}, dataset='M01-action')
+    main.expected_original_request = prompt
+    main.original_complete = limited
     loop.client = loop.auxiliary_llm_client = main
     from tests.support.review_observation import observed_events
-    events=observed_events(loop,'stream_turn',prompt)
+    events = observed_events(loop, 'stream_turn', prompt)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     claims = answer['source_snapshot']['claims']
     selected = set(published_refs(answer, 'claim'))
-    quantities = {r['id']:r['quantity'] for r in catalogue(claims)}
+    quantities = {r['id']: r['quantity'] for r in catalogue(claims)}
     assert selected
-    assert len(main.audit_requests)==1
+    assert len(main.audit_requests) == 1
     if limited:
-        assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
+        assert all((r['status'] == 'answered' for r in answer['requirement_outcomes']))
     assert {main.offered[slot]['ref'] for slot in main.selected_slots} == selected
-    live = ''.join(e['text'] for e in events if e['type']=='text_delta')
-    assert live==answer['body']
-    workbench = '\n'.join(g['rendered_content'] for g in main.live)
+    live = ''.join((e['text'] for e in events if e['type'] == 'text_delta'))
+    assert live == answer['body']
     for claim in claims:
         rendered = claim_text(claim, context=claims).split('\n\n', 1)[0]
         if claim['id'] in selected:
-            traces = [t for t in answer['render_trace'] if t['kind'] == 'claim' and t['ref'] == claim['id']
-                      and t['disposition'] == 'accepted']
+            traces = [t for t in answer['render_trace'] if t['kind'] == 'claim' and t['ref'] == claim['id'] and (t['disposition'] == 'accepted')]
             assert len(traces) == 1 and span_text(answer, traces[0])
             assert answer['body'][traces[0]['start']:traces[0]['end']] == span_text(answer, traces[0])
             if not isinstance(claim['value'], (dict, list)):
                 assert str(claim['value']) in live
-        if limited and quantities[claim['id']] != 'difference' and not isinstance(claim['value'], (dict, list)):
+        if limited and quantities[claim['id']] != 'difference' and (not isinstance(claim['value'], (dict, list))):
             assert rendered not in live and rendered not in answer['body']
-            assert str(claim['value']) in workbench
+            assert claim['id'] in {row['ref'] for row in main.offered.values()}
     if limited:
         assert len(selected) == 1 and {quantities[c] for c in selected} == {'difference'}
-        assert next(c['value'] for c in claims if c['id'] in selected) == 70
+        assert next((c['value'] for c in claims if c['id'] in selected)) == 70
     else:
         values = [c['value'] for c in claims if c['id'] in selected]
-        assert all(value in values for value in [700,770,140,175,560,595,70,77])
+        assert all((value in values for value in [700, 770, 140, 175, 560, 595, 70, 77]))
         assert '2026-09-07' in live and '2026-09-20' in live
-        for metric, a, b in [('amount',700,770),('campaign_cost',140,175),
-                             ('net_contribution',560,595),('orders',70,77)]:
+        for metric, a, b in [('amount', 700, 770), ('campaign_cost', 140, 175), ('net_contribution', 560, 595), ('orders', 70, 77)]:
             escaped = metric.replace('_', '\\_')
             section = answer['body'].split(escaped + '（求和）', 1)[1].split('来源与口径', 1)[0]
-            assert f'| {a}.0 | {b}.0 | {float(b-a)} |' in section
-        # No authored advice is supplied: products cannot prove the user's AND rule.
-        assert all(r['status'] != 'answered' for r in answer['requirement_outcomes'])
+            assert f'| {a}.0 | {b}.0 | {float(b - a)} |' in section
+        assert all((r['status'] != 'answered' for r in answer['requirement_outcomes']))
     saved = load_session(loop.session_id)
-    message = next(m for m in saved['messages'] if m.get('answer_id') == answer['answer_id'])
+    message = next((m for m in saved['messages'] if m.get('answer_id') == answer['answer_id']))
     assert message['content'] == answer['body']
-    exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=message['reply_id'],
-                                      title='Original window products', include_charts=False)
-    assert not exported.get('error'), exported

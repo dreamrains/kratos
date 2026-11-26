@@ -158,8 +158,5 @@ def test_original_r05_explicit_merge_uses_actual_pairs_and_persists_same_answer(
         cold=http.get('/api/sessions/'+sid).get_json()
         saved=next(m for m in cold['messages'] if m.get('answer_ref')==ref)
         assert saved['content']==answer['body'] and read_answer(sid,ref)==answer
-        exported=http.post('/api/sessions/'+sid+'/export-reply',json={'reply_id':saved['reply_id'],'format':'markdown'}).get_json()
-        assert exported.get('artifact_path'),exported
-        assert answer['body'].replace('\r\n','\n') in http.get('/api/files/'+exported['artifact_path']).get_data(as_text=True).replace('\r\n','\n')
     assert [p.read_bytes() for p in paths]==originals
     (tmp_path/'r05-current.json').write_text(json.dumps({'input_sha256':expected_sha,'independent_rows':15315,'identity':identity,'answer':answer,'events':events,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')

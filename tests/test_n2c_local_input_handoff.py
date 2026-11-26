@@ -355,7 +355,7 @@ def test_actual_input_handoff_refuses_external_version_before_next_computation(e
 def test_default_load_name_replaces_the_real_business_source_without_alias_bridge(engine,tmp_path):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.test_shared_contract_normal_chains import _raw,_answer,_cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _raw,_answer,_cold_refresh_answer
     _,cfg=engine
     first=_Main([('start_analysis',{'datasets':['orders']}),
         ('describe_dataset',{'name':'orders','record_count':True})],[])
@@ -402,7 +402,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
     assert all(o['status'] in {'answered','withdrawn'} for o in answer['requirement_outcomes'])
     assert len(next_review.authorization_requests)==1
     assert read_answer(sid,old_message['answer_ref'])==old and old_path.read_bytes()==old_bytes
-    assert _cold_refresh_export(cfg,sid,message,answer)['export_sha256']
+    assert _cold_refresh_answer(cfg,sid,message,answer)['export_sha256']
 
 
 @pytest.mark.parametrize('fault',['current','report_count','explicit_load_list','swapped_ticket','duplicate_position',

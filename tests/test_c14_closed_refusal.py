@@ -35,7 +35,7 @@ def test_stable_closed_nonpermission_reaches_original_answer_without_execution(e
 
 
 @pytest.mark.parametrize('fault', ['description', 'callable', 'code_filename', 'declare', 'input_fields',
-                                  'origin', 'response_sha', 'history', 'rules'])
+                                  'origin', 'response_sha', 'history'])
 def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(engine, monkeypatch, fault):
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.turns import RequestFrame
@@ -75,8 +75,6 @@ def test_nonpermission_requires_intact_contract_originals_frame_and_real_owners(
                 monkeypatch.setattr(tool, fault, lambda *a, **kw: [])
             elif fault == 'history':
                 push_messages(loop.session_id, [{'role': 'user', 'content': 'different original', 'request_id': 'foreign'}])
-            elif fault == 'rules':
-                loop._effective_rule_context = {'changed': True}
         return response
     monkeypatch.setattr(author, 'chat', chat)
     monkeypatch.setattr(registry, 'execute', lambda *a: physical.append(a))

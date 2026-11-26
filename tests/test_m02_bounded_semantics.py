@@ -145,7 +145,7 @@ def test_m02_unexpected_numeric_admission_rejection_keeps_products_but_not_reque
 
 def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
     from tests.support.publication_runtime import _NativeProductModel
-    from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_answer
     from tests.test_web_upload_binding import _upload
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -190,7 +190,7 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
             return response
     main=Main('',name,'curve_fitting',args,[],preparatory_calls=prep,
         terminal_content=content,product_filters=[{'kind':'claim','tool':'curve_fitting','product_kind':k}
-                                                for k in ('series','fit','scenario')])
+                                                for k in ('series','fit','scenario')], authorization_permissions='all')
     class Reviewer(_NativeProductModel):
         def review_live(self, view):
             self.validate_review_input(view)
@@ -220,7 +220,7 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
                 decisions[slot]={'disposition':'accept' if keep or prose == BAD_SCALE and challenge_numeric_admission else 'gap',
                     'reason':'保留真实无量纲比率、已确认尺度的下降与条件验证；不授予未知尺度或虚构成熟门槛。'}
             return Response(text=encode({'command':'submit_review','decisions':decisions}))
-    reviewer=Reviewer('',name,'curve_fitting',args,[])
+    reviewer=Reviewer('',name,'curve_fitting',args,[], authorization_permissions='all')
     reviewer.review_texts.update({GOOD_RATIO,BAD_PP,BAD_GATE,BAD_SCALE,ADVICE})
     app,manager=_app(main,reviewer);sid='m02_bounded_'+str(confirmed)
     fixture=json.loads(FIXTURE.read_text('utf-8'))
@@ -264,4 +264,4 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
             assert http.get('/api/sessions/'+sid).get_json()['active_confirmation'] is None
         assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
         assert not main.authorization_requests and not main.audit_requests
-    _cold_refresh_export(cfg,sid,saved,answer)
+    _cold_refresh_answer(cfg,sid,saved,answer)

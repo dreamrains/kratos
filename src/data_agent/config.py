@@ -125,11 +125,6 @@ class AgentConfig(BaseSettings):
         p.mkdir(parents=True, exist_ok=True)
         return p
 
-    @property
-    def knowledge_dir(self) -> Path:
-        p = self.workspace_resolved / "knowledge"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
 
     @property
     def sessions_resolved(self) -> Path:

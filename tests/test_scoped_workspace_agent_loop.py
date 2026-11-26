@@ -496,7 +496,7 @@ def test_error_scope_prompt_exposes_control_error_without_workspace_details(tmp_
     authorize_scope(loop)
     loop._AgentLoop__context_operation('bind_dispatch',WorkspaceScopeSnapshot(
         phase='error',session_id='s1',error_type='workspace_scope_guard_error',message='Workspace scope guard failed.'))
-    monkeypatch.setattr(loop,'_build_retrieval_query',lambda messages:'')
+
     prompt=loop._get_system_prompt()
     assert 'workspace_scope_guard_error' in prompt
     assert 'secret_dataset' not in prompt and 'secret_column' not in prompt

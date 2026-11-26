@@ -47,7 +47,7 @@ def test_explicit_expression_modes_keep_original_scope_through_sdk_review_and_co
     from tests.test_n2_multiturn_context import fixed_client
     loop, _ = engine
     requests = []
-    author = _NativeProductModel(wording, None, None, None, [])
+    author = _NativeProductModel(wording, None, None, None, [], authorization_permissions='all')
     client = fixed_client(author, requests)
     loop.client = loop.auxiliary_llm_client = client
     declare_review_original(loop, original=original)
@@ -116,7 +116,7 @@ def test_original_audience_and_proficiency_wording_reaches_sdk_without_host_clas
     from tests.test_n2_multiturn_context import fixed_client
     loop,_=engine; requests=[]
     for original in originals:
-        author=_NativeProductModel('尚未执行数据计算；此处只保留本轮说明要求。',None,None,None,[])
+        author=_NativeProductModel('尚未执行数据计算；此处只保留本轮说明要求。',None,None,None,[], authorization_permissions='all')
         for declared in originals: declare_review_original(author,original=declared)
         declare_review_original(loop,original=original)
         loop.client=loop.auxiliary_llm_client=fixed_client(author,requests)

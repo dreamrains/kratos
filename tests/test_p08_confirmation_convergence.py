@@ -28,7 +28,7 @@ class TestP08NoDataRecovery:
         model = _NativeProductModel(original,None,'list_data',{},[],
             expected_result_available=False,expected_root_kind='result',
             terminal_content=[{'purpose':'limitation','text':'当前没有可分析的数据，缺少 missing_orders 原始文件。'},
-                              {'purpose':'conditional_action','text':'下一步：请上传 missing_orders 对应原始文件。'}])
+                              {'purpose':'conditional_action','text':'下一步：请上传 missing_orders 对应原始文件。'}], authorization_permissions='all')
         loop.client=loop.auxiliary_llm_client=model
         declare_review_original(loop,original=original)
         events=list(loop.stream_turn(original))

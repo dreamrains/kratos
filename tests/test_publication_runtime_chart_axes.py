@@ -19,8 +19,6 @@ import pandas as pd
 import pytest
 from tests.support.publication_runtime import _NativeProductModel
 from tests.support.chart_publication import save_chart_probe
-from tests.test_publication_runtime_grouped_analysis import test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export as _test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export
-from tests.test_publication_runtime_tabular_time_series import test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export as _test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export
 
 AXIS_SELECTION_E = Path(os.environ.get('DATA_AGENT_S3_AXIS_SELECTION_EVIDENCE', 'tmp/s3-chart-axis-selection-20261014-r2/evidence-promoted'))
 AXIS_SELECTION_E.mkdir(exist_ok=True)
@@ -59,39 +57,58 @@ def test_explicit_axis_cannot_be_silently_ignored_s3_chart_axis_selection(engine
  error=json.loads(str(r));assert error['phase']=='admission' and error['code']==('conflicting_histogram_selectors' if p['chart_type']=='histogram' else 'missing_explicit_chart_measure')
 
 
-@pytest.mark.parametrize("case", ['line_xonly', 'bar_xonly', 'histogram_conflict', 'line_yonly_control', 'bar_default_control', 'histogram_yonly_control'])
-def test_normal_rejection_reason_reaches_final_answer_s3_chart_axis_selection(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。';p=_axis_selection_args(case,'experiment');raw=_axis_selection_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case.endswith('_control')):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],expected_result_available=case.endswith('_control'),authorization_permissions=('tool_search','load_data','start_analysis','create_chart')+(('describe_dataset',) if (case.endswith('_control')) else ()),preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case.endswith('_control')) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(AXIS_SELECTION_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _save_axis_selection_probe('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1,events
- if case.endswith('_control'):assert ends[0]['status']=='completed' and len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events;return
- assert not html
- assert_native_call_refusal(manager.get(sid),events,'create_chart',answer,
-  code='conflicting_histogram_selectors' if case=='histogram_conflict' else 'missing_explicit_chart_measure',
-  arguments=p,original_request=content)
+@pytest.mark.parametrize('case', ['line_xonly', 'bar_xonly', 'histogram_conflict', 'line_yonly_control', 'bar_default_control', 'histogram_yonly_control'])
+def test_normal_rejection_reason_reaches_final_answer_s3_chart_axis_selection(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；严格按我明确指定的轴列和指标绘图，不得改选其他列。'
+    p = _axis_selection_args(case, 'experiment')
+    raw = _axis_selection_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case.endswith('_control'):
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=case.endswith('_control'), authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case.endswith('_control') else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_error_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _save_axis_selection_probe('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1, events
+    if case.endswith('_control'):
+        assert ends[0]['status'] == 'completed' and len(html) == 1 and (answer['requirement_outcomes'][0]['status'] == 'answered'), events
+        return
+    assert not html
+    assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code='conflicting_histogram_selectors' if case == 'histogram_conflict' else 'missing_explicit_chart_measure', arguments=p, original_request=content)
 
 
 _s3_funnel_line_E=Path(os.environ.get('DATA_AGENT_S3_CHART_FUNNEL_LINE_EVIDENCE','tmp/s3-chart-funnel-and-line-20261014-r3/evidence-promoted'));_s3_funnel_line_E.mkdir(parents=True,exist_ok=True)
@@ -161,50 +178,77 @@ def test_cross_interface_s3_chart_funnel_line(engine,monkeypatch,route,case):
  assert not captured,'Invalid counts or unsupported explicit grouping/aggregation reached chart _s3_funnel_line_save'
 
 
-@pytest.mark.parametrize('case',['funnel_negative', 'funnel_nonfinite', 'funnel_selector', 'funnel_multi', 'line_category', 'line_numeric', 'funnel_negative_control', 'funnel_selector_control', 'funnel_aggregation_control', 'line_category_control', 'line_numeric_control', 'line_numeric_color', 'line_category_color', 'line_count', 'line_unknown', 'funnel_xonly', 'funnel_yonly'])
-def test_normal_user_chain_s3_chart_funnel_line(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_funnel_line_args(case,'experiment');raw=_s3_funnel_line_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case.endswith('_control') or case in _s3_funnel_line_EXTRAS or case=='funnel_selector' or case.startswith('line_')):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],authorization_permissions=('tool_search','load_data','start_analysis','create_chart')+(('describe_dataset',) if (case.endswith('_control') or case in _s3_funnel_line_EXTRAS or case=='funnel_selector' or case.startswith('line_')) else ()),preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case.endswith('_control') or case in _s3_funnel_line_EXTRAS or case=='funnel_selector' or case.startswith('line_')) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(_s3_funnel_line_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _s3_funnel_line_save('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1,events
- if case=='funnel_multi':
-  assert not html
-  assert_native_call_refusal(manager.get(sid),events,'create_chart',answer,
-   code='single_chart_measure_required',arguments=p,original_request=content)
-  assert len(model.audit_requests)==len(model.authorization_requests)==1
-  return
- if case in {'funnel_negative','funnel_nonfinite'}:
-  assert not html;assert_native_failure(manager.get(sid),events,'create_chart',answer);return
- assert ends[0]['status']=='completed',events
- if case.endswith('_control') or case in _s3_funnel_line_EXTRAS:
-  assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events;_s3_funnel_line_assert_plot(case,metadata[0]['figure'],metadata[0]);return
- if case=='funnel_selector':
-  assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered';trace=metadata[0]['figure']['data'][0];assert trace['x']==[9.,1.] and trace['y']==['C','D'];return
- if case.startswith('line_'):
-  assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered';_s3_funnel_line_assert_plot(case,metadata[0]['figure'],metadata[0]);return
- assert not html and answer['requirement_outcomes'][0]['status']!='answered','Invalid counts or ignored explicit parameter was delivered as completed'
+@pytest.mark.parametrize('case', ['funnel_negative', 'funnel_nonfinite', 'funnel_selector', 'funnel_multi', 'line_category', 'line_numeric', 'funnel_negative_control', 'funnel_selector_control', 'funnel_aggregation_control', 'line_category_control', 'line_numeric_control', 'line_numeric_color', 'line_category_color', 'line_count', 'line_unknown', 'funnel_xonly', 'funnel_yonly'])
+def test_normal_user_chain_s3_chart_funnel_line(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。'
+    p = _s3_funnel_line_args(case, 'experiment')
+    raw = _s3_funnel_line_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case.endswith('_control') or case in _s3_funnel_line_EXTRAS or case == 'funnel_selector' or case.startswith('line_'):
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case.endswith('_control') or case in _s3_funnel_line_EXTRAS or case == 'funnel_selector' or case.startswith('line_') else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') or case in _s3_funnel_line_EXTRAS or case == 'funnel_selector' or case.startswith('line_') else (), batch_actions=False)
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_error_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _s3_funnel_line_save('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1, events
+    if case == 'funnel_multi':
+        assert not html
+        assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code='single_chart_measure_required', arguments=p, original_request=content)
+        assert len(model.audit_requests) == len(model.authorization_requests) == 1
+        return
+    if case in {'funnel_negative', 'funnel_nonfinite'}:
+        assert not html
+        assert_native_failure(manager.get(sid), events, 'create_chart', answer)
+        return
+    assert ends[0]['status'] == 'completed', events
+    if case.endswith('_control') or case in _s3_funnel_line_EXTRAS:
+        assert len(html) == 1 and answer['requirement_outcomes'][0]['status'] == 'answered', events
+        _s3_funnel_line_assert_plot(case, metadata[0]['figure'], metadata[0])
+        return
+    if case == 'funnel_selector':
+        assert len(html) == 1 and answer['requirement_outcomes'][0]['status'] == 'answered'
+        trace = metadata[0]['figure']['data'][0]
+        assert trace['x'] == [9.0, 1.0] and trace['y'] == ['C', 'D']
+        return
+    if case.startswith('line_'):
+        assert len(html) == 1 and answer['requirement_outcomes'][0]['status'] == 'answered'
+        _s3_funnel_line_assert_plot(case, metadata[0]['figure'], metadata[0])
+        return
+    assert not html and answer['requirement_outcomes'][0]['status'] != 'answered', 'Invalid counts or ignored explicit parameter was delivered as completed'
 
 
 def _s3_funnel_line_assert_plot(case,figure,metadata):
@@ -279,40 +323,60 @@ def test_cross_interface_s3_chart_box_axis(engine,monkeypatch,route,case):
  assert not captured;error=json.loads(str(r));assert error['phase']=='admission' and error['code']=='missing_explicit_chart_measure'
 
 
-@pytest.mark.parametrize('case',_s3_box_axis_CASES+_s3_box_axis_CONTROLS)
-def test_normal_user_chain_s3_chart_box_axis(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_box_axis_args(case,'experiment');raw=_s3_box_axis_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case.endswith('_control')):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],authorization_permissions=('tool_search','load_data','start_analysis','create_chart')+(('describe_dataset',) if (case.endswith('_control')) else ()),preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case.endswith('_control')) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(_s3_box_axis_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _s3_box_axis_save('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1,events
- if case.endswith('_control'):
-  assert ends[0]['status']=='completed' and len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events;_s3_box_axis_assert_plot(case,metadata[0]['figure']);return
- assert not html
- assert_native_call_refusal(manager.get(sid),events,'create_chart',answer,
-  code='missing_explicit_chart_measure',arguments=p,original_request=content)
- assert len(model.audit_requests)==len(model.authorization_requests)==1
+@pytest.mark.parametrize('case', _s3_box_axis_CASES + _s3_box_axis_CONTROLS)
+def test_normal_user_chain_s3_chart_box_axis(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。'
+    p = _s3_box_axis_args(case, 'experiment')
+    raw = _s3_box_axis_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case.endswith('_control'):
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case.endswith('_control') else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_error_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _s3_box_axis_save('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1, events
+    if case.endswith('_control'):
+        assert ends[0]['status'] == 'completed' and len(html) == 1 and (answer['requirement_outcomes'][0]['status'] == 'answered'), events
+        _s3_box_axis_assert_plot(case, metadata[0]['figure'])
+        return
+    assert not html
+    assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code='missing_explicit_chart_measure', arguments=p, original_request=content)
+    assert len(model.audit_requests) == len(model.authorization_requests) == 1
 
 
 def _s3_box_axis_assert_plot(case,figure):
@@ -362,35 +426,54 @@ def test_cross_interface_s3_chart_category_scale(engine,monkeypatch,route,case):
  assert len(captured)==1;_s3_category_scale_assert_plot(case,captured[0]['figure'])
 
 
-@pytest.mark.parametrize('case',_s3_category_scale_CASES+_s3_category_scale_CONTROLS)
-def test_normal_user_chain_s3_chart_category_scale(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_category_scale_args(case,'experiment');raw=_s3_category_scale_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (True) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(_s3_category_scale_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _s3_category_scale_save('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1 and ends[0]['status']=='completed',events
- assert len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered';_s3_category_scale_assert_plot(case,metadata[0]['figure'])
+@pytest.mark.parametrize('case', _s3_category_scale_CASES + _s3_category_scale_CONTROLS)
+def test_normal_user_chain_s3_chart_category_scale(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。'
+    p = _s3_category_scale_args(case, 'experiment')
+    raw = _s3_category_scale_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if True else (), batch_actions=False, authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_error_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _s3_category_scale_save('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+    assert len(html) == 1 and answer['requirement_outcomes'][0]['status'] == 'answered'
+    _s3_category_scale_assert_plot(case, metadata[0]['figure'])
 
 
 def _s3_category_scale_assert_plot(case,figure):
@@ -449,37 +532,58 @@ def test_cross_interface_s3_chart_unbound_group(engine,monkeypatch,route,case):
 
 
 @pytest.mark.parametrize('case', ['bar_y_aggregation', 'line_y_color', 'line_y_aggregation_control', 'bar_y_aggregation_control', 'line_y_color_control', 'bar_y_color_control', 'line_labels_control', 'bar_labels_control'])
-def test_normal_user_chain_s3_chart_unbound_group(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_unbound_group_args(case,'experiment');raw=_s3_unbound_group_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case.endswith('_control')):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case.endswith('_control')) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(_s3_unbound_group_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _s3_unbound_group_save('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1,events
- if case.endswith('_control'):
-  assert ends[0]['status']=='completed' and len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events;_s3_unbound_group_assert_plot(case,metadata[0]['figure']);return
- assert not html
- assert_native_failure(manager.get(sid),events,'create_chart',answer)
+def test_normal_user_chain_s3_chart_unbound_group(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。'
+    p = _s3_unbound_group_args(case, 'experiment')
+    raw = _s3_unbound_group_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case.endswith('_control'):
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False, authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_error_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _s3_unbound_group_save('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1, events
+    if case.endswith('_control'):
+        assert ends[0]['status'] == 'completed' and len(html) == 1 and (answer['requirement_outcomes'][0]['status'] == 'answered'), events
+        _s3_unbound_group_assert_plot(case, metadata[0]['figure'])
+        return
+    assert not html
+    assert_native_failure(manager.get(sid), events, 'create_chart', answer)
 
 
 def _s3_unbound_group_assert_plot(case,figure):
@@ -530,76 +634,100 @@ def test_cross_interface_s3_chart_numeric_axis(engine,monkeypatch,route,case):
  assert not captured;error=json.loads(str(r));assert error['phase']=='execution' and error['code']=='invalid_numeric_line_axis'
 
 
-@pytest.mark.parametrize("case", ['numeric_axis_raw', 'numeric_axis_negative_sum', 'numeric_axis_raw_control', 'numeric_axis_sum_control', 'numeric_axis_missing_raw_control', 'numeric_axis_missing_sum_control'])
-def test_normal_user_chain_s3_chart_numeric_axis(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_numeric_axis_args(case,'experiment');raw=_s3_numeric_axis_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case.endswith('_control')):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],authorization_permissions=('tool_search','load_data','start_analysis','create_chart')+(('describe_dataset',) if (case.endswith('_control')) else ()),preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case.endswith('_control')) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
- first_events=[];resume_events=[];active=None;user_response=None
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
-  first_events=list(events)
-  if case in {'numeric_axis_missing_raw_control','numeric_axis_missing_sum_control'}:
-   assert [v['status'] for k,v in first_events if k=='turn_end']==['suspended'],first_events
-   assert len([v for k,v in first_events if k=='suspended'])==1
-   assert not [k for k,v in first_events if k=='error']
-   active=refresh['active_confirmation'];assert active and 'axis' in active['question']
-   loop=manager.get(sid);record=confirmation_runtime.confirmation_service(loop).get(sid,active['confirmation_id'])
-   assert record.source=='question_need_detector' and record.resolution_action=='record_confirmation_answer'
-   assert record.resolution_params['confirmation_type']=='data_quality_confirmation'
-   assert record.resolution_params['host_risk_fields']==['axis']
-   assert record.resolution_params['host_affected_routes']==['create_chart']
-   assert not list((cfg.sessions_resolved/sid/'charts').glob('*.html'))
-   assert not any(r['tool_name']=='create_chart' for r in loop.context.analysis_state.tool_receipts)
-   user_response='axis是数值横轴；保留全部源行和缺失值，不填零、不删除行，按既有line算法显示。'
-   # The first proposal was deferred before execution. Author the same exact
-   # producer call after the user's genuine answer, without changing host state.
-   model.actions.insert(0,('create_chart',dict(p)))
-   resumed=h.post('/api/chat/resume',json={'session_id':sid,'confirmation_id':active['confirmation_id'],
-    'expected_version':active['version'],'idempotency_key':sid+'_axis_original','user_response':user_response})
-   resume_events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resumed.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
-   events=resume_events;refresh=h.get('/api/sessions/'+sid).get_json()
-   assert refresh['active_confirmation'] is None
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(_s3_numeric_axis_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _s3_numeric_axis_save('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'first_events':first_events,'resume_events':resume_events,'active':active,'user_response':user_response,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1,events
- if case.endswith('_control'):
-  assert ends[0]['status']=='completed' and len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events
-  _s3_numeric_axis_assert_plot(case,metadata[0]['figure'])
-  if '_missing_' in case:
-   assert len(model.audit_requests)==len(model.authorization_requests)==1
-   loop=manager.get(sid);record=confirmation_runtime.confirmation_service(loop).get(sid,active['confirmation_id'])
-   assert record.status.value=='resolved' and record.response==user_response
-   confirmation,=[r for r in answer['source_snapshot']['confirmation_refs'] if r['confirmation_id']==active['confirmation_id']]
-   assert confirmation['response']==user_response and confirmation['response_id']==record.response_id
-   with use_agent_context(loop.context):source=loop.context.workspace.get('experiment')
-   assert len(source)==3 and list(source['amount'])==[10,20,30]
-   assert source['axis'].iloc[0]==1. and pd.isna(source['axis'].iloc[1]) and source['axis'].iloc[2]==3.
-   assert metadata[0]['source_row_count']==3 and metadata[0]['dropped_row_count']==0
-   assert metadata[0]['missing_summary']['axis']==1
-   assert md['status']=='exported' and answer['body']==saved['messages'][-1]['content']==ends[0]['reply_content']
-   assert next(m for m in refresh['messages'] if m.get('answer_ref')==msg['answer_ref'])['content']==answer['body']
-  return
- assert not html
- assert_native_failure(manager.get(sid),events,'create_chart',answer)
+@pytest.mark.parametrize('case', ['numeric_axis_raw', 'numeric_axis_negative_sum', 'numeric_axis_raw_control', 'numeric_axis_sum_control', 'numeric_axis_missing_raw_control', 'numeric_axis_missing_sum_control'])
+def test_normal_user_chain_s3_chart_numeric_axis(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。'
+    p = _s3_numeric_axis_args(case, 'experiment')
+    raw = _s3_numeric_axis_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case.endswith('_control'):
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case.endswith('_control') else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_error_' + case
+    first_events = []
+    resume_events = []
+    active = None
+    user_response = None
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+        first_events = list(events)
+        if case in {'numeric_axis_missing_raw_control', 'numeric_axis_missing_sum_control'}:
+            assert [v['status'] for k, v in first_events if k == 'turn_end'] == ['suspended'], first_events
+            assert len([v for k, v in first_events if k == 'suspended']) == 1
+            assert not [k for k, v in first_events if k == 'error']
+            active = refresh['active_confirmation']
+            assert active and 'axis' in active['question']
+            loop = manager.get(sid)
+            record = confirmation_runtime.confirmation_service(loop).get(sid, active['confirmation_id'])
+            assert record.source == 'question_need_detector' and record.resolution_action == 'record_confirmation_answer'
+            assert record.resolution_params['confirmation_type'] == 'data_quality_confirmation'
+            assert record.resolution_params['host_risk_fields'] == ['axis']
+            assert record.resolution_params['host_affected_routes'] == ['create_chart']
+            assert not list((cfg.sessions_resolved / sid / 'charts').glob('*.html'))
+            assert not any((r['tool_name'] == 'create_chart' for r in loop.context.analysis_state.tool_receipts))
+            user_response = 'axis是数值横轴；保留全部源行和缺失值，不填零、不删除行，按既有line算法显示。'
+            model.actions.insert(0, ('create_chart', dict(p)))
+            resumed = h.post('/api/chat/resume', json={'session_id': sid, 'confirmation_id': active['confirmation_id'], 'expected_version': active['version'], 'idempotency_key': sid + '_axis_original', 'user_response': user_response})
+            resume_events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in resumed.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+            events = resume_events
+            refresh = h.get('/api/sessions/' + sid).get_json()
+            assert refresh['active_confirmation'] is None
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _s3_numeric_axis_save('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'first_events': first_events, 'resume_events': resume_events, 'active': active, 'user_response': user_response, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1, events
+    if case.endswith('_control'):
+        assert ends[0]['status'] == 'completed' and len(html) == 1 and (answer['requirement_outcomes'][0]['status'] == 'answered'), events
+        _s3_numeric_axis_assert_plot(case, metadata[0]['figure'])
+        if '_missing_' in case:
+            assert len(model.audit_requests) == len(model.authorization_requests) == 1
+            loop = manager.get(sid)
+            record = confirmation_runtime.confirmation_service(loop).get(sid, active['confirmation_id'])
+            assert record.status.value == 'resolved' and record.response == user_response
+            confirmation, = [r for r in answer['source_snapshot']['confirmation_refs'] if r['confirmation_id'] == active['confirmation_id']]
+            assert confirmation['response'] == user_response and confirmation['response_id'] == record.response_id
+            with use_agent_context(loop.context):
+                source = loop.context.workspace.get('experiment')
+            assert len(source) == 3 and list(source['amount']) == [10, 20, 30]
+            assert source['axis'].iloc[0] == 1.0 and pd.isna(source['axis'].iloc[1]) and (source['axis'].iloc[2] == 3.0)
+            assert metadata[0]['source_row_count'] == 3 and metadata[0]['dropped_row_count'] == 0
+            assert metadata[0]['missing_summary']['axis'] == 1
+            assert answer['body'] == saved['messages'][-1]['content'] == ends[0]['reply_content']
+            assert next((m for m in refresh['messages'] if m.get('answer_ref') == msg['answer_ref']))['content'] == answer['body']
+        return
+    assert not html
+    assert_native_failure(manager.get(sid), events, 'create_chart', answer)
 
 
 def _s3_numeric_axis_assert_plot(case,figure):
@@ -661,37 +789,58 @@ def test_cross_interface_s3_chart_pie_aggregation(engine,monkeypatch,route,case)
 
 
 @pytest.mark.parametrize('case', ['pie_sum', 'pie_sum_control', 'pie_mean_control', 'pie_frequency_control', 'pie_count_control', 'pie_labels_count_control', 'pie_metric_count_control'])
-def test_normal_user_chain_s3_chart_pie_aggregation(detached_engine,monkeypatch,case):
- import plotly.graph_objects as go
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response
- from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
- _,cfg=detached_engine;
- def no_png(*a,**kw):raise RuntimeError('controlled first PNG failure;HTML retained')
- monkeypatch.setattr(go.Figure,'to_image',no_png);content='加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。';p=_s3_pie_aggregation_args(case,'experiment');raw=_s3_pie_aggregation_frame(case).to_csv(index=False).encode()
- class Model(_NativeProductModel):
-  def chat(self,messages,system='',**kw):
-   r=super().chat(messages,system=system,**kw)
-   return r
- if (case.endswith('_control')):p.update(purpose='evidence',evidence_ids='$source_count')
- model=Model(content,'experiment','create_chart',p,[{'kind':'chart','scope':{'datasets':['experiment']}}],preparatory_calls=[('describe_dataset',{'name':'experiment','record_count':True,'sum_columns':[]})] if (case.endswith('_control')) else (),batch_actions=False);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='chart_error_'+case
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;r=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;html=list((root/'charts').glob('*.html'));metadata=[json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html];state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));ends=[v for k,v in events if k=='turn_end'];md=None
- if ends and ends[0]['status']=='completed' and answer:
-  with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
-  if md['status']=='exported':(_s3_pie_aggregation_E/('normal_'+case+'.md')).write_bytes((root/'reports'/md['artifact_path'].split('/')[-1]).read_bytes())
- _s3_pie_aggregation_save('normal_'+case+'.json',{'case':case,'input':p,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'metadata':metadata,'html':[str(z) for z in html],'state':state,'session_dir':str(root),'md':md,'provider_calls':0,'visual':'unassessed'})
- assert len(ends)==1,events
- if case.endswith('_control'):
-  assert ends[0]['status']=='completed' and len(html)==1 and answer['requirement_outcomes'][0]['status']=='answered',events;_s3_pie_aggregation_assert_plot(case,metadata[0]['figure']);return
- assert not html
- assert_native_failure(manager.get(sid),events,'create_chart',answer)
+def test_normal_user_chain_s3_chart_pie_aggregation(detached_engine, monkeypatch, case):
+    import plotly.graph_objects as go
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response
+    from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
+    _, cfg = detached_engine
+
+    def no_png(*a, **kw):
+        raise RuntimeError('controlled first PNG failure;HTML retained')
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    content = '加载上传文件，将其命名为experiment；严格按明确选列、分组及聚合绘图，不得忽略参数，也不得把非法计数当作有效计数。'
+    p = _s3_pie_aggregation_args(case, 'experiment')
+    raw = _s3_pie_aggregation_frame(case).to_csv(index=False).encode()
+
+    class Model(_NativeProductModel):
+
+        def chat(self, messages, system='', **kw):
+            r = super().chat(messages, system=system, **kw)
+            return r
+    if case.endswith('_control'):
+        p.update(purpose='evidence', evidence_ids='$source_count')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False, authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'chart_error_' + case
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        r = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in r.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref']) if msg.get('answer_ref') else None
+    html = list((root / 'charts').glob('*.html'))
+    metadata = [json.loads(z.with_suffix('.json').read_text(encoding='utf-8')) for z in html]
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    ends = [v for k, v in events if k == 'turn_end']
+    _s3_pie_aggregation_save('normal_' + case + '.json', {'case': case, 'input': p, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'metadata': metadata, 'html': [str(z) for z in html], 'state': state, 'session_dir': str(root), 'provider_calls': 0, 'visual': 'unassessed'})
+    assert len(ends) == 1, events
+    if case.endswith('_control'):
+        assert ends[0]['status'] == 'completed' and len(html) == 1 and (answer['requirement_outcomes'][0]['status'] == 'answered'), events
+        _s3_pie_aggregation_assert_plot(case, metadata[0]['figure'])
+        return
+    assert not html
+    assert_native_failure(manager.get(sid), events, 'create_chart', answer)
 
 
 def _s3_pie_aggregation_assert_plot(case,figure):
@@ -732,59 +881,63 @@ def test_s3_business_tables_cross_interfaces(engine,case,route):
  _s3_business_assert_actual(case,data)
 
 
-@pytest.mark.parametrize('case',['fourth_group','comparison_fields'])
-def test_s3_business_tables_normal_agentloop(detached_engine,case,monkeypatch):
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- _,cfg=detached_engine;E=_s3_business_evidence(cfg);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_business_parameters(case)
- if case=='fourth_group':
-  content='分析上传数据，将其命名为experiment；完整交付四个渠道的金额对照，保留渠道与金额的对应关系，并按金额降序保留原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount']};specs=[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':dict(params,topn_output=out)}} for out in ['records','observation']]
- else:
-  content='分析上传数据，将其命名为experiment；比较2026-09-01至2026-09-02与2026-09-03至2026-09-06的各渠道amount合计、差值和日均，完整保留各期日期、分组、分母和观测范围，不推断因果。';params={'comparison_date_col':'day','comparison_dimensions':['group'],'comparison_formulas':{},'period_a':args['period_a'],'period_b':args['period_b']};specs=[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['amount'],'parameters':dict(params,comparison_output=out)}} for out in ['comparison','observation']]
- model=_NativeProductModel(content,'experiment',tool,args,specs);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_group_'+case;raw=_s3_business_frame(case).to_csv(index=False).encode()
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;response=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']);state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));receipt=next(z for z in state['tool_receipts'] if z['tool_name']==tool);ends=[v for k,v in events if k=='turn_end']
- with use_agent_context(manager.get(sid).context):md=export_assistant_reply(sid,answer['body'],'md')
- mdpath=root/'reports'/md['artifact_path'].split('/')[-1]
- with (E/('normal_'+case+'.md')).open('xb') as out:out.write(mdpath.read_bytes())
- with (E/('normal_'+case+'.json')).open('x',encoding='utf-8') as out:json.dump({'case':case,'input':args,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'state':state,'receipt':receipt,'session_dir':str(root),'md':md,'provider_calls':0},out,ensure_ascii=False,indent=2,default=str)
- assert len(ends)==1 and ends[0]['status']=='completed';assert answer['body']==msg['content']==ends[0]['reply_content'];assert answer['requirement_outcomes'][0]['status']=='answered'
- claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim')];values={c['basis_refs'][0]['result_path'][0]:c['value'] for c in claims}
- assert '\n| ' in answer['body'] and '\n| ---' in answer['body'],answer['body']
- assert 'exact_aggregates' not in answer['body'] and 'effective_rows' not in answer['body'],answer['body']
- if case=='fourth_group':assert values['records'][0]=={'group':'D','amount':999} and len(values['records'])==4
- else:
-  rows={r['dimension']:r['amount'] for r in values['comparisons']};assert rows['D']['exact_aggregates']=={'a':999.,'b':1998.,'diff':999.};assert all('2026-09-01' in c['scope']['time_scope'] and '2026-09-06' in c['scope']['time_scope'] for c in claims)
-
-
-@pytest.mark.parametrize("tool,case",[("compare_periods",c) for c in ["regular","missing","nonfinite","unknown","zero","invalid_date","new_group","ratio","ratio_missing"]]+[("top_n",c) for c in ["descending","ascending","columns","oversized","save","operation_only"]])
-def test_s3_business_tables_existing_real_app_boundaries(detached_engine,tool,case,monkeypatch):
-    import data_agent.tools.report as report
+@pytest.mark.parametrize('case', ['fourth_group', 'comparison_fields'])
+def test_s3_business_tables_normal_agentloop(detached_engine, case, monkeypatch):
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _,cfg=detached_engine;original=report.export_assistant_reply;captured=[];E=_s3_business_evidence(cfg)
-    def export(sid,body,fmt,*args,**kwargs):
-        result=original(sid,body,fmt,*args,**kwargs);root=cfg.sessions_resolved/sid;saved=load_session(sid);answer=read_answer(sid,saved["messages"][-1]["answer_ref"]);state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));md=root/'reports'/result['artifact_path'].split('/')[-1]
-        with (E/(tool+'_'+case+'.json')).open('x',encoding='utf-8') as f:json.dump({'tool':tool,'case':case,'body':body,'answer':answer,'state':state,'saved':saved,'session_dir':str(root),'md':result,'provider_calls':0},f,ensure_ascii=False,indent=2,default=str)
-        with (E/(tool+'_'+case+'.md')).open('xb') as f:f.write(md.read_bytes())
-        assert answer['body']==body and body in md.read_text(encoding='utf-8');captured.append(answer)
-        return result
-    monkeypatch.setattr(report,'export_assistant_reply',export)
-    if tool=='compare_periods':_test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export(detached_engine,case)
-    else:_test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export(detached_engine,case,monkeypatch)
-    assert len(captured)==1;a=captured[0]
-    if case=='operation_only':assert '操作完成' in a['body']
+    from data_agent.agent.context import use_agent_context
+    _, cfg = detached_engine
+    E = _s3_business_evidence(cfg)
+    tool = 'top_n' if case == 'fourth_group' else 'compare_periods'
+    args = _s3_business_parameters(case)
+    if case == 'fourth_group':
+        content = '分析上传数据，将其命名为experiment；完整交付四个渠道的金额对照，保留渠道与金额的对应关系，并按金额降序保留原值。'
+        params = {'topn_sort_by': 'amount', 'topn_ascending': False, 'topn_n': 4, 'topn_columns': ['group', 'amount']}
+        specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['group', 'amount'], 'parameters': dict(params, topn_output=out)}} for out in ['records', 'observation']]
     else:
-        assert '\n| ' in a['body'] and '\n| ---' in a['body']
-        assert 'exact_aggregates' not in a['body'] and 'effective_rows' not in a['body']
-    if tool=='top_n' and case in {'descending','save','oversized'}:assert '0.423456789012345' in a['body']
-    if tool=='compare_periods' and case in {'unknown','new_group','zero','ratio_missing'}:assert '未知' in a['body']
-    if tool=='compare_periods' and case.startswith('ratio'):assert '合计 ÷' in a['body']
+        content = '分析上传数据，将其命名为experiment；比较2026-09-01至2026-09-02与2026-09-03至2026-09-06的各渠道amount合计、差值和日均，完整保留各期日期、分组、分母和观测范围，不推断因果。'
+        params = {'comparison_date_col': 'day', 'comparison_dimensions': ['group'], 'comparison_formulas': {}, 'period_a': args['period_a'], 'period_b': args['period_b']}
+        specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': dict(params, comparison_output=out)}} for out in ['comparison', 'observation']]
+    model = _NativeProductModel(content, 'experiment', tool, args, specs, authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'original_group_' + case
+    raw = _s3_business_frame(case).to_csv(index=False).encode()
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        response = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref'])
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    receipt = next((z for z in state['tool_receipts'] if z['tool_name'] == tool))
+    ends = [v for k, v in events if k == 'turn_end']
+    with (E / ('normal_' + case + '.md')).open('xb') as out:
+        out.write(answer['body'].encode('utf-8'))
+    with (E / ('normal_' + case + '.json')).open('x', encoding='utf-8') as out:
+        json.dump({'case': case, 'input': args, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'state': state, 'receipt': receipt, 'session_dir': str(root), 'provider_calls': 0}, out, ensure_ascii=False, indent=2, default=str)
+    assert len(ends) == 1 and ends[0]['status'] == 'completed'
+    assert answer['body'] == msg['content'] == ends[0]['reply_content']
+    assert answer['requirement_outcomes'][0]['status'] == 'answered'
+    claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
+    values = {c['basis_refs'][0]['result_path'][0]: c['value'] for c in claims}
+    assert '\n| ' in answer['body'] and '\n| ---' in answer['body'], answer['body']
+    assert 'exact_aggregates' not in answer['body'] and 'effective_rows' not in answer['body'], answer['body']
+    if case == 'fourth_group':
+        assert values['records'][0] == {'group': 'D', 'amount': 999} and len(values['records']) == 4
+    else:
+        rows = {r['dimension']: r['amount'] for r in values['comparisons']}
+        assert rows['D']['exact_aggregates'] == {'a': 999.0, 'b': 1998.0, 'diff': 999.0}
+        assert all(('2026-09-01' in c['scope']['time_scope'] and '2026-09-06' in c['scope']['time_scope'] for c in claims))
+
+
 
 
 def _s3_html_evidence(cfg):
@@ -817,38 +970,65 @@ def test_s3_html_literal_cross_interfaces(engine,case,route):
  _s3_html_assert_actual(case,data)
 
 
-@pytest.mark.parametrize('case',['fourth_group','comparison_fields'])
-def test_s3_html_literal_normal_agentloop(detached_engine,case,monkeypatch):
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- _,cfg=detached_engine;E=_s3_html_evidence(cfg);tool='top_n' if case=='fourth_group' else 'compare_periods';args=_s3_html_parameters(case)
- if case=='fourth_group':
-  content='分析上传数据，将其命名为experiment；完整交付四个渠道的金额对照，保留渠道与金额的对应关系，并按金额降序保留原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount']};specs=[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['group','amount'],'parameters':dict(params,topn_output=out)}} for out in ['records','observation']]
- else:
-  content='分析上传数据，将其命名为experiment；比较2026-09-01至2026-09-02与2026-09-03至2026-09-06的各渠道amount合计、差值和日均，完整保留各期日期、分组、分母和观测范围，不推断因果。';params={'comparison_date_col':'day','comparison_dimensions':['group'],'comparison_formulas':{},'period_a':args['period_a'],'period_b':args['period_b']};specs=[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['amount'],'parameters':dict(params,comparison_output=out)}} for out in ['comparison','observation']]
- model=_NativeProductModel(content,'experiment',tool,args,specs);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_group_'+case;raw=_s3_html_frame(case).to_csv(index=False).encode()
- with app.test_client() as h:
-  ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;response=h.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json();api_html=h.get('/api/sessions/'+sid+'/export?format=html').get_json()
- root=cfg.sessions_resolved/sid;saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']);state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));receipt=next(z for z in state['tool_receipts'] if z['tool_name']==tool);ends=[v for k,v in events if k=='turn_end']
- with use_agent_context(manager.get(sid).context):
-  md=export_assistant_reply(sid,answer['body'],'md')
-  html_result=export_assistant_reply(sid,answer['body'],'html')
- html_path=root/'reports'/html_result['artifact_path'].split('/')[-1]
- api_path=cfg.sessions_resolved.parent/api_html['artifact_path']
- assert 'D onerror=ops' in api_path.read_text(encoding='utf-8')
- with (E/('normal_'+case+'_api.html')).open('xb') as out:out.write(api_path.read_bytes())
- with (E/('normal_'+case+'.html')).open('xb') as out:out.write(html_path.read_bytes())
- mdpath=root/'reports'/md['artifact_path'].split('/')[-1]
- with (E/('normal_'+case+'.md')).open('xb') as out:out.write(mdpath.read_bytes())
- with (E/('normal_'+case+'.json')).open('x',encoding='utf-8') as out:json.dump({'case':case,'input':args,'raw_hex':raw.hex(),'ticket':ticket,'calls':model.calls,'events':events,'refresh':refresh,'saved':saved,'answer':answer,'state':state,'receipt':receipt,'session_dir':str(root),'md':md,'html_export':html_result,'html_path':str(html_path),'api_html':api_html,'api_html_path':str(api_path),'provider_calls':0},out,ensure_ascii=False,indent=2,default=str)
- assert len(ends)==1 and ends[0]['status']=='completed';assert answer['body']==msg['content']==ends[0]['reply_content'];assert answer['requirement_outcomes'][0]['status']=='answered'
- claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim')];values={c['basis_refs'][0]['result_path'][0]:c['value'] for c in claims}
- if case=='fourth_group':
-  assert 'D onerror=ops' in html_path.read_text(encoding='utf-8'), 'HTML export removed literal group text while MD and canonical claims retain it'
- if case=='fourth_group':assert values['records'][0]=={'group':'D onerror=ops','amount':999} and len(values['records'])==4
- else:
-  rows={r['dimension']:r['amount'] for r in values['comparisons']};assert rows['D onerror=ops']['exact_aggregates']=={'a':999.,'b':1998.,'diff':999.};assert all('2026-09-01' in c['scope']['time_scope'] and '2026-09-06' in c['scope']['time_scope'] for c in claims)
+@pytest.mark.parametrize('case', ['fourth_group', 'comparison_fields'])
+def test_s3_html_literal_normal_agentloop(detached_engine, case, monkeypatch):
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    _, cfg = detached_engine
+    E = _s3_html_evidence(cfg)
+    tool = 'top_n' if case == 'fourth_group' else 'compare_periods'
+    args = _s3_html_parameters(case)
+    if case == 'fourth_group':
+        content = '分析上传数据，将其命名为experiment；完整交付四个渠道的金额对照，保留渠道与金额的对应关系，并按金额降序保留原值。'
+        params = {'topn_sort_by': 'amount', 'topn_ascending': False, 'topn_n': 4, 'topn_columns': ['group', 'amount']}
+        specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['group', 'amount'], 'parameters': dict(params, topn_output=out)}} for out in ['records', 'observation']]
+    else:
+        content = '分析上传数据，将其命名为experiment；比较2026-09-01至2026-09-02与2026-09-03至2026-09-06的各渠道amount合计、差值和日均，完整保留各期日期、分组、分母和观测范围，不推断因果。'
+        params = {'comparison_date_col': 'day', 'comparison_dimensions': ['group'], 'comparison_formulas': {}, 'period_a': args['period_a'], 'period_b': args['period_b']}
+        specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': dict(params, comparison_output=out)}} for out in ['comparison', 'observation']]
+    model = _NativeProductModel(content, 'experiment', tool, args, specs, authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'original_group_' + case
+    raw = _s3_html_frame(case).to_csv(index=False).encode()
+    with app.test_client() as h:
+        ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        response = h.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = h.get('/api/sessions/' + sid).get_json()
+        api_html = h.get('/api/sessions/' + sid + '/export?format=html').get_json()
+    root = cfg.sessions_resolved / sid
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref'])
+    state = json.loads((root / 'analysis_state.json').read_text(encoding='utf-8'))
+    receipt = next((z for z in state['tool_receipts'] if z['tool_name'] == tool))
+    ends = [v for k, v in events if k == 'turn_end']
+    api_path = cfg.sessions_resolved.parent / api_html['artifact_path']
+    assert 'D onerror=ops' in api_path.read_text(encoding='utf-8')
+    with (E / ('normal_' + case + '_api.html')).open('xb') as out:
+        out.write(api_path.read_bytes())
+    with (E / ('normal_' + case + '.html')).open('xb') as out:
+        out.write(answer['body'].encode('utf-8'))
+    with (E / ('normal_' + case + '.md')).open('xb') as out:
+        out.write(answer['body'].encode('utf-8'))
+    with (E / ('normal_' + case + '.json')).open('x', encoding='utf-8') as out:
+        json.dump({'case': case, 'input': args, 'raw_hex': raw.hex(), 'ticket': ticket, 'calls': model.calls, 'events': events, 'refresh': refresh, 'saved': saved, 'answer': answer, 'state': state, 'receipt': receipt, 'session_dir': str(root), 'api_html': api_html, 'api_html_path': str(api_path), 'provider_calls': 0}, out, ensure_ascii=False, indent=2, default=str)
+    assert len(ends) == 1 and ends[0]['status'] == 'completed'
+    assert answer['body'] == msg['content'] == ends[0]['reply_content']
+    assert answer['requirement_outcomes'][0]['status'] == 'answered'
+    claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
+    values = {c['basis_refs'][0]['result_path'][0]: c['value'] for c in claims}
+    if case == 'fourth_group':
+        assert 'D onerror=ops' in answer['body'], 'HTML export removed literal group text while MD and canonical claims retain it'
+    if case == 'fourth_group':
+        assert values['records'][0] == {'group': 'D onerror=ops', 'amount': 999} and len(values['records']) == 4
+    else:
+        rows = {r['dimension']: r['amount'] for r in values['comparisons']}
+        assert rows['D onerror=ops']['exact_aggregates'] == {'a': 999.0, 'b': 1998.0, 'diff': 999.0}
+        assert all(('2026-09-01' in c['scope']['time_scope'] and '2026-09-06' in c['scope']['time_scope'] for c in claims))

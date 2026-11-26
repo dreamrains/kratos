@@ -110,7 +110,7 @@ class AgentManager:
                     loop._restore_workspace()
                 else:
                     # Keep the saved session binding for the append without
-                    # loading its project knowledge or data.
+                    # loading its project data.
                     loop.context.project_name = sdata.get("project_name")
                     self._deferred_workspaces.add(sid)
                 logger.info("Session restored from disk",

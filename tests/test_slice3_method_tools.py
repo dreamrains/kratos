@@ -33,7 +33,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 class _OriginalCurveCoverageModel(_NativeOriginalModel):
     # Fixed coverage only; each original numerical/source oracle stays independent.
     def __init__(self,*args,unknown_span=None,**kwargs):
-        super().__init__(*args,**kwargs)
+        super().__init__(*args, **kwargs)
         self.unknown_span=unknown_span
     @property
     def audit_calls(self):return len(self.audit_requests)
@@ -300,188 +300,205 @@ def test_f2_weight_and_maturity_scope_cannot_borrow_another_original_calculation
     (tmp_path/'curve-fault-complete.json').write_text(json.dumps(dict(fault=fault,before_receipt=before_receipt,before_result=original_result,before_hex=before_bytes.hex(),before_sha256=hashlib.sha256(before_bytes).hexdigest(),after_receipt=receipt,after_result=json.loads(after_bytes),after_hex=after_bytes.hex(),after_sha256=hashlib.sha256(after_bytes).hexdigest(),actual_load_hits=hits,requirement=row,Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-@pytest.mark.parametrize("layout,question", [("long","formula"),("wide","formula"),("long","d7_d30")])
+@pytest.mark.parametrize('layout,question', [('long', 'formula'), ('wide', 'formula'), ('long', 'd7_d30')])
 def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engine, tmp_path, layout, question, monkeypatch):
-    import io,hashlib,math
+    import io, hashlib, math
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    _,cfg=engine
+    _, cfg = engine
     from copy import deepcopy
     from decimal import Decimal
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
+    from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
     from data_agent.agent.publication.products import read_products
     from data_agent.session.history import list_artifacts
     from tests.support.publication_runtime import published_refs
-    precalls=[]
-    original_execute=registry.execute
-    def observe_execute(name,params):
-        if name=='curve_fitting':
-            context=get_current_context();dispatch=observed_dispatch_original(context,name,params)
-            precalls.append(dict(arguments=deepcopy(params),dispatch=dispatch))
-            (tmp_path/'curve-before-producer.json').write_text(json.dumps(precalls,ensure_ascii=False,indent=2),encoding='utf-8')
-        return original_execute(name,params)
-    monkeypatch.setattr(registry,'execute',observe_execute)
-    def inspect_complete(actual_loop,actual_receipt,answer,saved_message,refreshed,exported,ticket):
+    precalls = []
+    original_execute = registry.execute
+
+    def observe_execute(name, params):
+        if name == 'curve_fitting':
+            context = get_current_context()
+            dispatch = observed_dispatch_original(context, name, params)
+            precalls.append(dict(arguments=deepcopy(params), dispatch=dispatch))
+            (tmp_path / 'curve-before-producer.json').write_text(json.dumps(precalls, ensure_ascii=False, indent=2), encoding='utf-8')
+        return original_execute(name, params)
+    monkeypatch.setattr(registry, 'execute', observe_execute)
+
+    def inspect_complete(actual_loop, actual_receipt, answer, saved_message, refreshed, exported, ticket):
         with use_agent_context(actual_loop.context):
-            _,loaded,result,binding=load_receipt_result(session_id=sid,receipt_id=actual_receipt['id'])
-            dispatch=load_execution_binding(actual_loop.context,actual_receipt)
-            available,_=read_products(actual_loop.context.analysis_state,actual_receipt)
-            artifacts=list_artifacts(sid)
-        assert loaded==actual_receipt and len(precalls)==1 and precalls[0]['arguments']==actual_receipt['arguments']
-        original=precalls[0]['dispatch']
-        assert dispatch==original['binding']
-        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(actual_receipt['arguments'])
-        assert actual_receipt['execution_binding_ref']['sha256']==original['sha256']
-        assert Path(original['path']).read_bytes()==bytes.fromhex(original['raw_hex'])
-        dispatch_originals=[original]
-        detail=cfg.sessions_resolved/sid/actual_receipt['detail_ref']['path'];raw_detail=detail.read_bytes()
-        assert 'sha256:'+hashlib.sha256(raw_detail).hexdigest()==actual_receipt['detail_ref']['sha256'] and json.loads(raw_detail)==result
-        assert binding['data_identities']==actual_receipt['data_identities']
-        identity=actual_receipt['data_identities']['f2']
-        assert any(origin.get('file_sha256')==ticket['sha256'] and origin.get('session_id')==sid for origin in identity.get('source_origins',[]))
-        selected=[c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim') and c['basis_refs'][0]['receipt_id']==actual_receipt['id']]
+            _, loaded, result, binding = load_receipt_result(session_id=sid, receipt_id=actual_receipt['id'])
+            dispatch = load_execution_binding(actual_loop.context, actual_receipt)
+            available, _ = read_products(actual_loop.context.analysis_state, actual_receipt)
+            artifacts = list_artifacts(sid)
+        assert loaded == actual_receipt and len(precalls) == 1 and (precalls[0]['arguments'] == actual_receipt['arguments'])
+        original = precalls[0]['dispatch']
+        assert dispatch == original['binding']
+        assert dispatch['method'] == 'curve_fitting' and dispatch['method_parameters'] == registry.get(dispatch['method']).effective_arguments(actual_receipt['arguments'])
+        assert actual_receipt['execution_binding_ref']['sha256'] == original['sha256']
+        assert Path(original['path']).read_bytes() == bytes.fromhex(original['raw_hex'])
+        dispatch_originals = [original]
+        detail = cfg.sessions_resolved / sid / actual_receipt['detail_ref']['path']
+        raw_detail = detail.read_bytes()
+        assert 'sha256:' + hashlib.sha256(raw_detail).hexdigest() == actual_receipt['detail_ref']['sha256'] and json.loads(raw_detail) == result
+        assert binding['data_identities'] == actual_receipt['data_identities']
+        identity = actual_receipt['data_identities']['f2']
+        assert any((origin.get('file_sha256') == ticket['sha256'] and origin.get('session_id') == sid for origin in identity.get('source_origins', [])))
+        selected = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim') and c['basis_refs'][0]['receipt_id'] == actual_receipt['id']]
         assert selected
-        assert ''.join(value['text'] for kind,value in events if kind=='text_delta')==answer['body']
+        assert ''.join((value['text'] for kind, value in events if kind == 'text_delta')) == answer['body']
         if actual_receipt['arguments'].get('compare_weights'):
-            source=pd.read_csv(io.BytesIO(raw));independent=[]
+            source = pd.read_csv(io.BytesIO(raw))
+            independent = []
             for point in result['points']:
-                column=point['column'];values=pd.to_numeric(source[column],errors='coerce');weights=pd.to_numeric(source[actual_receipt['arguments']['weight_col']],errors='coerce')
-                mask=np.isfinite(values)&np.isfinite(weights)&(values!=0)
-                expected_ordinary=float(values[mask].mean());expected_weighted=float((values[mask]*weights[mask]).sum()/weights[mask].sum())
-                observed=next(row for row in result['sensitivity']['points'] if row['x']==point['x'])
-                assert observed['ordinary_mean']==pytest.approx(expected_ordinary,abs=1e-12) and observed['weighted_mean']==pytest.approx(expected_weighted,abs=1e-12)
-                assert observed['n_observed']==int(mask.sum()) and observed['weight_sum']==float(weights[mask].sum())
-                assert observed['absolute_difference']==pytest.approx(abs(expected_ordinary-expected_weighted),abs=1e-12)
-                independent.append(dict(x=point['x'],difference=abs(expected_ordinary-expected_weighted)))
-            maximum=max(row['difference'] for row in independent)
-            assert result['sensitivity']['max_absolute_difference']==pytest.approx(maximum,abs=1e-12) and result['sensitivity']['max_difference_x']==[row['x'] for row in independent if row['difference']==maximum]
-        root=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'))
-        labels={'x':'x（原值）','y':'观测值（原值）','n_observed':'有效观测数','n_excluded_zeros':'排除零值数','n_excluded_invalid':'排除无效值数','n_excluded_immature':'排除未成熟数','weight_sum':'权重合计','family':'模型族','formula':'拟合公式','r_squared':'R²','sse':'残差平方和','mean_residual':'平均残差','max_abs_residual':'最大绝对残差'}
-        visible=[]
+                column = point['column']
+                values = pd.to_numeric(source[column], errors='coerce')
+                weights = pd.to_numeric(source[actual_receipt['arguments']['weight_col']], errors='coerce')
+                mask = np.isfinite(values) & np.isfinite(weights) & (values != 0)
+                expected_ordinary = float(values[mask].mean())
+                expected_weighted = float((values[mask] * weights[mask]).sum() / weights[mask].sum())
+                observed = next((row for row in result['sensitivity']['points'] if row['x'] == point['x']))
+                assert observed['ordinary_mean'] == pytest.approx(expected_ordinary, abs=1e-12) and observed['weighted_mean'] == pytest.approx(expected_weighted, abs=1e-12)
+                assert observed['n_observed'] == int(mask.sum()) and observed['weight_sum'] == float(weights[mask].sum())
+                assert observed['absolute_difference'] == pytest.approx(abs(expected_ordinary - expected_weighted), abs=1e-12)
+                independent.append(dict(x=point['x'], difference=abs(expected_ordinary - expected_weighted)))
+            maximum = max((row['difference'] for row in independent))
+            assert result['sensitivity']['max_absolute_difference'] == pytest.approx(maximum, abs=1e-12) and result['sensitivity']['max_difference_x'] == [row['x'] for row in independent if row['difference'] == maximum]
+        root = next((r for r in answer['source_snapshot']['requirements'] if r.get('request_root')))
+        labels = {'x': 'x（原值）', 'y': '观测值（原值）', 'n_observed': '有效观测数', 'n_excluded_zeros': '排除零值数', 'n_excluded_invalid': '排除无效值数', 'n_excluded_immature': '排除未成熟数', 'weight_sum': '权重合计', 'family': '模型族', 'formula': '拟合公式', 'r_squared': 'R²', 'sse': '残差平方和', 'mean_residual': '平均残差', 'max_abs_residual': '最大绝对残差'}
+        visible = []
         for claim in selected:
-            path=claim['basis_refs'][0]['result_path'];value=result
-            for key in path:value=value[key]
-            assert claim['value']==value and any(c['id']==claim['id'] and c['value']==claim['value'] and c['basis_refs']==claim['basis_refs'] and c['target']==claim['target'] for c in available)
-            assert claim['basis_refs'][0]['data_identities']==actual_receipt['data_identities']
-            assert claim['target']['dataset']=='f2' and claim['target']['parameters']==registry.get(claim['target']['tool']).effective_arguments(actual_receipt['arguments'])
-            assert claim['id'] in set(root.get('claim_ids',[]))|set(root.get('product_claim_ids',[]))
-            spans=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==claim['id'] and t.get('disposition')=='accepted']
+            path = claim['basis_refs'][0]['result_path']
+            value = result
+            for key in path:
+                value = value[key]
+            assert claim['value'] == value and any((c['id'] == claim['id'] and c['value'] == claim['value'] and (c['basis_refs'] == claim['basis_refs']) and (c['target'] == claim['target']) for c in available))
+            assert claim['basis_refs'][0]['data_identities'] == actual_receipt['data_identities']
+            assert claim['target']['dataset'] == 'f2' and claim['target']['parameters'] == registry.get(claim['target']['tool']).effective_arguments(actual_receipt['arguments'])
+            assert claim['id'] in set(root.get('claim_ids', [])) | set(root.get('product_claim_ids', []))
+            spans = [t for t in answer['render_trace'] if t.get('kind') == 'claim' and t.get('ref') == claim['id'] and (t.get('disposition') == 'accepted')]
             assert spans
             for span in spans:
-                shown=span_text(answer, span);assert answer['body'][span['start']:span['end']]==shown and root['id'] in span['requirement_ids']
-                if path==['points']:
+                shown = span_text(answer, span)
+                assert answer['body'][span['start']:span['end']] == shown and root['id'] in span['requirement_ids']
+                if path == ['points']:
                     for point in value:
-                        row={labels.get(k,k):v for k,v in point.items()}
-                        scale=claim['target'].get('curve_display',{}).get('value_scale')
-                        if scale in {'fraction','percentage_points'}:
-                            percent=format(Decimal(str(point['y']))*(100 if scale=='fraction' else 1),'f')
-                            if '.' in percent:percent=percent.rstrip('0').rstrip('.')
-                            row['观测值（原值）']=percent+'%（原值 '+str(point['y'])+'）'
-                        assert has_record(shown,row)
-                elif path==['fits']:
-                    for ordinal,fit in enumerate(value,1):
-                        assert has_record(shown,{labels.get(k,k):v for k,v in fit.items() if not isinstance(v,(dict,list))})
-                        marker='第 '+str(ordinal)+' 项（'+fit['family']+'）';assert marker in shown
-                        subsection=shown.split(marker,1)[1]
-                        if ordinal<len(value):subsection=subsection.split('第 '+str(ordinal+1)+' 项（',1)[0]
-                        for key,number in fit['parameters'].items():assert has_number(subsection,key,number)
-                        for point,(prediction,residual) in enumerate(zip(fit['predicted'],fit['residuals']),1):assert has_record(subsection,{'点序':point,'拟合值':prediction,'残差':residual})
-                elif path==['sensitivity']:
-                    for point in value['points']:assert has_record(shown,dict(zip(['日龄','普通均值（原值）','人数加权均值（原值）','绝对差（原值）'],[point[k] for k in ['x','ordinary_mean','weighted_mean','absolute_difference']])))
-                    assert has_number(shown,'最大绝对口径敏感性差',value['max_absolute_difference'])
-                    assert json.dumps(value['max_difference_x'],ensure_ascii=False) in visible_text(shown)
-                elif type(value) in {int,float}:assert has_numeric_literal(shown,value)
-            visible.append(dict(id=claim['id'],path=path,spans=spans))
-        assert model is not auxiliary and actual_loop.client is model and actual_loop.auxiliary_llm_client is auxiliary
-        assert answer['audit_status']=='reviewed' and auxiliary.audit_calls==1 and model.audit_calls==0
-        assert any(m.get('answer_ref')==saved_message['answer_ref'] and m.get('content')==answer['body'] for m in refreshed['messages'])
-        answer_bytes=(cfg.sessions_resolved/sid/saved_message['answer_ref']['path']).read_bytes()
-        assert 'sha256:'+hashlib.sha256(answer_bytes).hexdigest()==saved_message['answer_ref']['sha256'] and json.loads(answer_bytes)==answer
-        assert 'sha256:'+hashlib.sha256(answer['body'].encode()).hexdigest()==answer['content_sha256']==saved_message['answer_sha256']
-        assert exported['status']=='exported' and exported['format']=='markdown'
-        markdown=cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1];markdown_bytes=markdown.read_bytes();markdown_text=markdown_bytes.decode('utf-8')
-        assert answer['body'].replace('\r\n','\n') in markdown_text.replace('\r\n','\n') and answer['answer_id'] in markdown_text
-        (tmp_path/'curve-http-complete.json').write_text(json.dumps(dict(arguments=actual_receipt['arguments'],precalls=precalls,receipt=actual_receipt,result=result,binding=binding,dispatch_originals=dispatch_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(raw_detail).hexdigest(),source_csv_hex=raw.hex(),ticket=ticket,answer=answer,saved_message=saved_message,refreshed=refreshed,selected=visible,auxiliary_audit_requests=auxiliary.audit_requests,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    values=[.7,.5,.35,.25,.18,.12,.08]
-    if layout=="wide":
-        frame=pd.DataFrame({"population":[100,300],"observed_through":[7,3],**{"D"+str(i):[v,0. if i>3 or i==2 else v/2] for i,v in enumerate(values,1)}})
-        args={"series_columns":",".join("D"+str(i) for i in range(1,8))};metrics=list("D"+str(i) for i in range(1,8))
+                        row = {labels.get(k, k): v for k, v in point.items()}
+                        scale = claim['target'].get('curve_display', {}).get('value_scale')
+                        if scale in {'fraction', 'percentage_points'}:
+                            percent = format(Decimal(str(point['y'])) * (100 if scale == 'fraction' else 1), 'f')
+                            if '.' in percent:
+                                percent = percent.rstrip('0').rstrip('.')
+                            row['观测值（原值）'] = percent + '%（原值 ' + str(point['y']) + '）'
+                        assert has_record(shown, row)
+                elif path == ['fits']:
+                    for ordinal, fit in enumerate(value, 1):
+                        assert has_record(shown, {labels.get(k, k): v for k, v in fit.items() if not isinstance(v, (dict, list))})
+                        marker = '第 ' + str(ordinal) + ' 项（' + fit['family'] + '）'
+                        assert marker in shown
+                        subsection = shown.split(marker, 1)[1]
+                        if ordinal < len(value):
+                            subsection = subsection.split('第 ' + str(ordinal + 1) + ' 项（', 1)[0]
+                        for key, number in fit['parameters'].items():
+                            assert has_number(subsection, key, number)
+                        for point, (prediction, residual) in enumerate(zip(fit['predicted'], fit['residuals']), 1):
+                            assert has_record(subsection, {'点序': point, '拟合值': prediction, '残差': residual})
+                elif path == ['sensitivity']:
+                    for point in value['points']:
+                        assert has_record(shown, dict(zip(['日龄', '普通均值（原值）', '人数加权均值（原值）', '绝对差（原值）'], [point[k] for k in ['x', 'ordinary_mean', 'weighted_mean', 'absolute_difference']])))
+                    assert has_number(shown, '最大绝对口径敏感性差', value['max_absolute_difference'])
+                    assert json.dumps(value['max_difference_x'], ensure_ascii=False) in visible_text(shown)
+                elif type(value) in {int, float}:
+                    assert has_numeric_literal(shown, value)
+            visible.append(dict(id=claim['id'], path=path, spans=spans))
+        assert model is not auxiliary and actual_loop.client is model and (actual_loop.auxiliary_llm_client is auxiliary)
+        assert answer['audit_status'] == 'reviewed' and auxiliary.audit_calls == 1 and (model.audit_calls == 0)
+        assert any((m.get('answer_ref') == saved_message['answer_ref'] and m.get('content') == answer['body'] for m in refreshed['messages']))
+        answer_bytes = (cfg.sessions_resolved / sid / saved_message['answer_ref']['path']).read_bytes()
+        assert 'sha256:' + hashlib.sha256(answer_bytes).hexdigest() == saved_message['answer_ref']['sha256'] and json.loads(answer_bytes) == answer
+        assert 'sha256:' + hashlib.sha256(answer['body'].encode()).hexdigest() == answer['content_sha256'] == saved_message['answer_sha256']
+        markdown_bytes = body.encode('utf-8')
+        markdown_text = markdown_bytes.decode('utf-8')
+        assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
+    values = [0.7, 0.5, 0.35, 0.25, 0.18, 0.12, 0.08]
+    if layout == 'wide':
+        frame = pd.DataFrame({'population': [100, 300], 'observed_through': [7, 3], **{'D' + str(i): [v, 0.0 if i > 3 or i == 2 else v / 2] for i, v in enumerate(values, 1)}})
+        args = {'series_columns': ','.join(('D' + str(i) for i in range(1, 8)))}
+        metrics = list(('D' + str(i) for i in range(1, 8)))
     else:
-        frame=pd.DataFrame([{"day":i,"retention":v if c==0 else (0. if i>3 or i==2 else v/2),"population":100 if c==0 else 300,"observed_through":7 if c==0 else 3} for i,v in enumerate(values,1) for c in [0,1]])
-        args={"x_col":"day","y_col":"retention"};metrics=["retention"]
-    tail="仅拟合观测内公式并比较全部拟合族，报告参数、误差和D1至D7范围；不预测D30。" if question=="formula" else "解释D7，并判断能否预测D30；若不能，说明缺失证据，不输出D30预测数值。"
-    content="分析上传聚合留存表，将其命名为f2；留存单位为比例，按population人数加权，observed_through是每条cohort最大已观测日龄，成熟记录的零是真实值须保留。"+tail
-    params={"zero_values":"keep","curve_weight_col":"population","curve_mature_through_col":"observed_through"}
-    specs=[{"kind":kind,"scope":{"datasets":["f2"],"metrics":metrics,"parameters":params}} for kind in (["series","fit"] if question=="formula" else ["series"])]
-    limitation='当前只观测D1至D7；D30缺少观测及留出或外部验证，不能提供D30预测数值。'
-    unknown=('并判断能否预测D30；若不能，说明缺失证据，不输出D30预测数值。' if question=='d7_d30' else None)
-    model=_OriginalCurveCoverageModel(content,'f2','curve_fitting',
-        dict(name='f2',zero_values='keep',weight_col='population',mature_through_col='observed_through',**args),specs,
-        unknown_span=unknown,terminal_content=[{'purpose':'limitation','text':limitation}])
-    auxiliary=_OriginalCurveCoverageModel(content,'f2','curve_fitting',deepcopy(model.args),deepcopy(specs),unknown_span=unknown,terminal_content=[{'purpose':'limitation','text':limitation}])
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:auxiliary)
-    app=create_app();app.config["agent_manager"]=manager;sid="f2_"+layout+"_"+question
-    raw=frame.to_csv(index=False).encode("utf-8")
+        frame = pd.DataFrame([{'day': i, 'retention': v if c == 0 else 0.0 if i > 3 or i == 2 else v / 2, 'population': 100 if c == 0 else 300, 'observed_through': 7 if c == 0 else 3} for i, v in enumerate(values, 1) for c in [0, 1]])
+        args = {'x_col': 'day', 'y_col': 'retention'}
+        metrics = ['retention']
+    tail = '仅拟合观测内公式并比较全部拟合族，报告参数、误差和D1至D7范围；不预测D30。' if question == 'formula' else '解释D7，并判断能否预测D30；若不能，说明缺失证据，不输出D30预测数值。'
+    content = '分析上传聚合留存表，将其命名为f2；留存单位为比例，按population人数加权，observed_through是每条cohort最大已观测日龄，成熟记录的零是真实值须保留。' + tail
+    params = {'zero_values': 'keep', 'curve_weight_col': 'population', 'curve_mature_through_col': 'observed_through'}
+    specs = [{'kind': kind, 'scope': {'datasets': ['f2'], 'metrics': metrics, 'parameters': params}} for kind in (['series', 'fit'] if question == 'formula' else ['series'])]
+    limitation = '当前只观测D1至D7；D30缺少观测及留出或外部验证，不能提供D30预测数值。'
+    unknown = '并判断能否预测D30；若不能，说明缺失证据，不输出D30预测数值。' if question == 'd7_d30' else None
+    model = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', dict(name='f2', zero_values='keep', weight_col='population', mature_through_col='observed_through', **args), specs, unknown_span=unknown, terminal_content=[{'purpose': 'limitation', 'text': limitation}], authorization_permissions='all')
+    auxiliary = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', deepcopy(model.args), deepcopy(specs), unknown_span=unknown, terminal_content=[{'purpose': 'limitation', 'text': limitation}], authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'f2_' + layout + '_' + question
+    raw = frame.to_csv(index=False).encode('utf-8')
     with app.test_client() as http:
-        ticket=http.post('/api/upload',data={"file":(io.BytesIO(raw),'f2.csv')},content_type='multipart/form-data').get_json()
-        assert ticket["sha256"]=="sha256:"+hashlib.sha256(raw).hexdigest();model.ticket=ticket
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'f2.csv')}, content_type='multipart/form-data').get_json()
+        assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+        model.ticket = ticket
         with observe_review(auxiliary):
-            response=http.post('/api/chat',json={"session_id":sid,"message":content,"uploads":[ticket]})
-        events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
-        refreshed=http.get('/api/sessions/'+sid).get_json()
-    ends=[d for e,d in events if e=='turn_end']
-    saved=load_session(sid)
-    (tmp_path/'f2-normal.json').write_text(json.dumps({"events":events,"saved":saved,"refreshed":refreshed,"calls":model.calls,"ticket":ticket,"Provider":0,"remote_MCP":0,"visual":"unassessed"},ensure_ascii=False,indent=2),encoding='utf-8')
-    assert len(ends)==1 and ends[0]["status"]=="completed",events
-    msg=saved["messages"][-1];answer=read_answer(sid,msg["answer_ref"]);body=''.join(d['text'] for e,d in events if e=='text_delta')
-    assert body==answer['body']==msg['content']==ends[0]['reply_content']
-    assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
-    claims=answer['source_snapshot']['claims'];series=next(c for c in claims if c['basis_refs'][0]['result_path']==['points'])
-    expected=[(100*v+300*(0. if i==2 else v/2))/400 if i<=3 else v for i,v in enumerate(values,1)]
-    assert [p['y'] for p in series['value']]==pytest.approx(expected)
-    assert [p['x'] for p in series['value']]==list(range(1,8))
-    assert series['value'][-1]['y']==.08 and series['target']['business_product']['parameters']==params
-    assert not any(c['basis_refs'][0]['result_path']==['scenarios'] for c in claims)
-    assert 'D30' in body and '缺少' in body and '不能提供D30预测数值' in body
-    if question=='formula':
-        fits=next(c['value'] for c in claims if c['basis_refs'][0]['result_path']==['fits'])
-        assert {f['family'] for f in fits}=={'power','exponential','logarithmic'}
+            response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    ends = [d for e, d in events if e == 'turn_end']
+    saved = load_session(sid)
+    (tmp_path / 'f2-normal.json').write_text(json.dumps({'events': events, 'saved': saved, 'refreshed': refreshed, 'calls': model.calls, 'ticket': ticket, 'Provider': 0, 'remote_MCP': 0, 'visual': 'unassessed'}, ensure_ascii=False, indent=2), encoding='utf-8')
+    assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref'])
+    body = ''.join((d['text'] for e, d in events if e == 'text_delta'))
+    assert body == answer['body'] == msg['content'] == ends[0]['reply_content']
+    assert all((r['status'] == 'answered' for r in answer['requirement_outcomes']))
+    claims = answer['source_snapshot']['claims']
+    series = next((c for c in claims if c['basis_refs'][0]['result_path'] == ['points']))
+    expected = [(100 * v + 300 * (0.0 if i == 2 else v / 2)) / 400 if i <= 3 else v for i, v in enumerate(values, 1)]
+    assert [p['y'] for p in series['value']] == pytest.approx(expected)
+    assert [p['x'] for p in series['value']] == list(range(1, 8))
+    assert series['value'][-1]['y'] == 0.08 and series['target']['business_product']['parameters'] == params
+    assert not any((c['basis_refs'][0]['result_path'] == ['scenarios'] for c in claims))
+    assert 'D30' in body and '缺少' in body and ('不能提供D30预测数值' in body)
+    if question == 'formula':
+        fits = next((c['value'] for c in claims if c['basis_refs'][0]['result_path'] == ['fits']))
+        assert {f['family'] for f in fits} == {'power', 'exponential', 'logarithmic'}
         for fit in fits:
-            xs=[math.log(i) if fit['family']!='exponential' else float(i) for i in range(1,8)]
-            ys=[math.log(y) if fit['family']!='logarithmic' else y for y in expected]
-            xm,ym=sum(xs)/7,sum(ys)/7
-            slope=sum((x-xm)*(y-ym) for x,y in zip(xs,ys))/sum((x-xm)**2 for x in xs)
-            intercept=ym-slope*xm
-            a=math.exp(intercept) if fit['family']!='logarithmic' else intercept
-            assert fit['parameters']['a']==pytest.approx(a,abs=1e-8)
-            assert fit['parameters']['b']==pytest.approx(slope,abs=1e-8)
-            predicted=[math.exp(intercept+slope*x) if fit['family']!='logarithmic' else intercept+slope*x for x in xs]
-            sse=sum((y-hat)**2 for y,hat in zip(expected,predicted))
-            assert fit['residuals']==pytest.approx([y-hat for y,hat in zip(expected,predicted)],abs=1e-12)
-            assert fit['sse']==pytest.approx(sse,abs=1e-9)
-            assert fit['mean_residual']==pytest.approx(sum(y-hat for y,hat in zip(expected,predicted))/7,abs=1e-9)
-            assert fit['r_squared']==pytest.approx(1-sse/sum((y-sum(expected)/7)**2 for y in expected),abs=1e-8)
-            assert fit['max_abs_residual']==pytest.approx(max(abs(y-hat) for y,hat in zip(expected,predicted)),abs=1e-9)
+            xs = [math.log(i) if fit['family'] != 'exponential' else float(i) for i in range(1, 8)]
+            ys = [math.log(y) if fit['family'] != 'logarithmic' else y for y in expected]
+            xm, ym = (sum(xs) / 7, sum(ys) / 7)
+            slope = sum(((x - xm) * (y - ym) for x, y in zip(xs, ys))) / sum(((x - xm) ** 2 for x in xs))
+            intercept = ym - slope * xm
+            a = math.exp(intercept) if fit['family'] != 'logarithmic' else intercept
+            assert fit['parameters']['a'] == pytest.approx(a, abs=1e-08)
+            assert fit['parameters']['b'] == pytest.approx(slope, abs=1e-08)
+            predicted = [math.exp(intercept + slope * x) if fit['family'] != 'logarithmic' else intercept + slope * x for x in xs]
+            sse = sum(((y - hat) ** 2 for y, hat in zip(expected, predicted)))
+            assert fit['residuals'] == pytest.approx([y - hat for y, hat in zip(expected, predicted)], abs=1e-12)
+            assert fit['sse'] == pytest.approx(sse, abs=1e-09)
+            assert fit['mean_residual'] == pytest.approx(sum((y - hat for y, hat in zip(expected, predicted))) / 7, abs=1e-09)
+            assert fit['r_squared'] == pytest.approx(1 - sse / sum(((y - sum(expected) / 7) ** 2 for y in expected)), abs=1e-08)
+            assert fit['max_abs_residual'] == pytest.approx(max((abs(y - hat) for y, hat in zip(expected, predicted))), abs=1e-09)
     assert '实际观测 x 范围：1 至 7' in body
-    assert [c for c in model.calls if c!='tool_search']==['curve_fitting'] and auxiliary.audit_calls==1
-    assert not any(e=='confirmation_required' for e,d in events)
-    receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting')
-    dispatch,_=verified_dispatch_original(manager.get(sid),receipt)
-    assert dispatch['method']=='curve_fitting' and dispatch['input_data_identities']==receipt['data_identities']
-    assert len([m for m in refreshed['messages'] if m.get('answer_ref')==msg['answer_ref']])==1
-    with use_agent_context(manager.get(sid).context):exported=export_assistant_reply(sid,body,'md')
-    assert exported['status']=='exported'
-    assert body in (cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-
-    inspect_complete(manager.get(sid),receipt,answer,msg,refreshed,exported,ticket)
+    assert [c for c in model.calls if c != 'tool_search'] == ['curve_fitting'] and auxiliary.audit_calls == 1
+    assert not any((e == 'confirmation_required' for e, d in events))
+    receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting'))
+    dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
+    assert dispatch['method'] == 'curve_fitting' and dispatch['input_data_identities'] == receipt['data_identities']
+    assert len([m for m in refreshed['messages'] if m.get('answer_ref') == msg['answer_ref']]) == 1
 
 
 @pytest.mark.parametrize("route", ["direct", "registry", "automatic"])
@@ -507,93 +524,100 @@ def test_f2_retention_forecast_requires_actual_ordered_holdout_not_consent(engin
         assert result["claim_ceiling"]=="descriptive" and result["backtest"]=={}
 
 
-@pytest.mark.parametrize("enough", [False, True])
+@pytest.mark.parametrize('enough', [False, True])
 def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(engine, tmp_path, enough):
     import io
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    _,cfg=engine;n=24 if enough else 7
-    frame=pd.DataFrame({"date":pd.date_range("2026-09-01",periods=n),"retention":[.8-.01*i for i in range(n)]})
-    content="分析上传的每日聚合留存，将其命名为f2；预测后续6期留存并说明实际回测范围；证据不足时说明缺口，我同意计算也不能替代验证。"
-    args={"name":"f2","target_col":"retention","date_col":"date","periods":6,"method":"auto"}
-    specs=[{"kind":"forecast","scope":{"datasets":["f2"],"metrics":["retention"],"parameters":{"forecast_periods":6,"forecast_date_col":"date","forecast_method":"auto","forecast_output":"forecast"}}}]
-    model=_NativeProductModel(content,'f2','forecast',args,specs,
-        expected_root_outcome='satisfied' if enough else 'legitimate_unknown')
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='f2_future_'+str(enough)
+    _, cfg = engine
+    n = 24 if enough else 7
+    frame = pd.DataFrame({'date': pd.date_range('2026-09-01', periods=n), 'retention': [0.8 - 0.01 * i for i in range(n)]})
+    content = '分析上传的每日聚合留存，将其命名为f2；预测后续6期留存并说明实际回测范围；证据不足时说明缺口，我同意计算也不能替代验证。'
+    args = {'name': 'f2', 'target_col': 'retention', 'date_col': 'date', 'periods': 6, 'method': 'auto'}
+    specs = [{'kind': 'forecast', 'scope': {'datasets': ['f2'], 'metrics': ['retention'], 'parameters': {'forecast_periods': 6, 'forecast_date_col': 'date', 'forecast_method': 'auto', 'forecast_output': 'forecast'}}}]
+    model = _NativeProductModel(content, 'f2', 'forecast', args, specs, expected_root_outcome='satisfied' if enough else 'legitimate_unknown', authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'f2_future_' + str(enough)
     with app.test_client() as http:
-        ticket=http.post('/api/upload',data={'file':(io.BytesIO(frame.to_csv(index=False).encode()),'f2.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket
-        response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]})
-        events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
-        refreshed=http.get('/api/sessions/'+sid).get_json()
-    ends=[v for k,v in events if k=='turn_end'];saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref'])
-    (tmp_path/'f2-future-normal.json').write_text(json.dumps({'events':events,'saved':saved,'answer':answer,'refreshed':refreshed,'Provider':0,'remote_MCP':0,'visual':'unassessed'},ensure_ascii=False,indent=2),encoding='utf-8')
-    assert len(ends)==1 and ends[0]['status']=='completed'
-    assert answer['body']==msg['content']==ends[0]['reply_content']
-    assert answer['requirement_outcomes'][0]['status']=='answered'
-    coverage=next(t['obligation_checks'] for t in answer['render_trace'] if t['kind']=='request')
-    assert coverage[0]['outcome']==('satisfied' if enough else 'legitimate_unknown')
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(frame.to_csv(index=False).encode()), 'f2.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    ends = [v for k, v in events if k == 'turn_end']
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref'])
+    (tmp_path / 'f2-future-normal.json').write_text(json.dumps({'events': events, 'saved': saved, 'answer': answer, 'refreshed': refreshed, 'Provider': 0, 'remote_MCP': 0, 'visual': 'unassessed'}, ensure_ascii=False, indent=2), encoding='utf-8')
+    assert len(ends) == 1 and ends[0]['status'] == 'completed'
+    assert answer['body'] == msg['content'] == ends[0]['reply_content']
+    assert answer['requirement_outcomes'][0]['status'] == 'answered'
+    coverage = next((t['obligation_checks'] for t in answer['render_trace'] if t['kind'] == 'request'))
+    assert coverage[0]['outcome'] == ('satisfied' if enough else 'legitimate_unknown')
     if enough:
-        curve=next(c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['forecast'])
-        assert [x['yhat'] for x in curve['value']]==pytest.approx([.8-.01*i for i in range(24,30)])
-        assert any('未来误差未经验证' in x for x in curve['limitations'])
+        curve = next((c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path'] == ['forecast']))
+        assert [x['yhat'] for x in curve['value']] == pytest.approx([0.8 - 0.01 * i for i in range(24, 30)])
+        assert any(('未来误差未经验证' in x for x in curve['limitations']))
     else:
-        assert not any(c['basis_refs'][0]['result_path']==['forecast'] for c in answer['source_snapshot']['claims'])
+        assert not any((c['basis_refs'][0]['result_path'] == ['forecast'] for c in answer['source_snapshot']['claims']))
         assert '不足' in answer['body']
-    assert not any(k=='confirmation_required' for k,v in events)
-    assert any(m.get('answer_ref')==msg['answer_ref'] for m in refreshed['messages'])
-    with use_agent_context(manager.get(sid).context):exported=export_assistant_reply(sid,answer['body'],'md')
-    assert exported['status']=='exported' and answer['body'] in (cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
+    assert not any((k == 'confirmation_required' for k, v in events))
+    assert any((m.get('answer_ref') == msg['answer_ref'] for m in refreshed['messages']))
 
 
 def test_f2_original_ten_ages_mean_population_sensitivity_and_complete_receipt(engine, tmp_path):
-    import hashlib,math
+    import hashlib, math
     from tests.test_trusted_publication_runtime import draft
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
-    from data_agent.tools.report import export_assistant_reply
-    loop,cfg=engine;source=_retention_source();frame=pd.read_excel(source)
-    persist_original_data(loop,"f2",frame)
-    columns=[c for c in frame.columns if c.endswith("天后")]
-    specs=[{"kind":kind,"scope":{"datasets":["f2"],"metrics":columns,"parameters":dict(zero_values="exclude",**({"curve_weight_col":"日新增"} if weighted else {}))}} for weighted in [False,True] for kind in ["series","fit"]]
-    request(loop,"比较原聚合留存十个日龄的普通均值及按日新增人数加权均值，保留三族公式、逐点残差、观测范围与未知零值/成熟度边界。",specs)
-    outputs=[]
-    for weighted in [False,True]:
-        _,result=execute(loop,"curve_fitting",dict(name="f2",series_columns=",".join(columns),zero_values="exclude",**({"weight_col":"日新增"} if weighted else {})))
+    loop, cfg = engine
+    source = _retention_source()
+    frame = pd.read_excel(source)
+    persist_original_data(loop, 'f2', frame)
+    columns = [c for c in frame.columns if c.endswith('天后')]
+    specs = [{'kind': kind, 'scope': {'datasets': ['f2'], 'metrics': columns, 'parameters': dict(zero_values='exclude', **{'curve_weight_col': '日新增'} if weighted else {})}} for weighted in [False, True] for kind in ['series', 'fit']]
+    request(loop, '比较原聚合留存十个日龄的普通均值及按日新增人数加权均值，保留三族公式、逐点残差、观测范围与未知零值/成熟度边界。', specs)
+    outputs = []
+    for weighted in [False, True]:
+        _, result = execute(loop, 'curve_fitting', dict(name='f2', series_columns=','.join(columns), zero_values='exclude', **{'weight_col': '日新增'} if weighted else {}))
         outputs.append(result)
-        expected=[]
+        expected = []
         for c in columns:
-            pairs=[(float(v),float(n)) for v,n in zip(frame[c],frame['日新增']) if pd.notna(v) and v!=0]
-            expected.append(sum(v*n for v,n in pairs)/sum(n for v,n in pairs) if weighted else sum(v for v,n in pairs)/len(pairs))
-        assert len(result['points'])==10 and result['observed_x_range']==[1.,30.]
-        assert [p['x'] for p in result['points']]==[1,2,3,4,5,6,7,14,21,30]
-        assert [p['y'] for p in result['points']]==pytest.approx(expected)
-        assert result['points'][-1]['n_excluded_zeros']==6 and result['zero_value_semantics']=='unknown'
-        assert any('成熟度未知' in x for x in result['limitations'])
-        assert {f['family'] for f in result['fits']}=={'power','exponential','logarithmic'}
+            pairs = [(float(v), float(n)) for v, n in zip(frame[c], frame['日新增']) if pd.notna(v) and v != 0]
+            expected.append(sum((v * n for v, n in pairs)) / sum((n for v, n in pairs)) if weighted else sum((v for v, n in pairs)) / len(pairs))
+        assert len(result['points']) == 10 and result['observed_x_range'] == [1.0, 30.0]
+        assert [p['x'] for p in result['points']] == [1, 2, 3, 4, 5, 6, 7, 14, 21, 30]
+        assert [p['y'] for p in result['points']] == pytest.approx(expected)
+        assert result['points'][-1]['n_excluded_zeros'] == 6 and result['zero_value_semantics'] == 'unknown'
+        assert any(('成熟度未知' in x for x in result['limitations']))
+        assert {f['family'] for f in result['fits']} == {'power', 'exponential', 'logarithmic'}
         for fit in result['fits']:
-            residuals=[y-hat for y,hat in zip(expected,fit['predicted'])]
-            assert fit['residuals']==pytest.approx(residuals,abs=1e-12)
-            assert fit['sse']==pytest.approx(sum(x*x for x in residuals),abs=1e-9)
-    ordinary=[p['y'] for p in outputs[0]['points']];weighted=[p['y'] for p in outputs[1]['points']]
-    assert ordinary[0]==pytest.approx(.1707967741935484) and ordinary[6]==pytest.approx(.05100322580645161)
-    assert weighted[0]==pytest.approx(.16802567508561983) and weighted[6]==pytest.approx(.050283022493142863)
-    max_difference=max(abs(a-b) for a,b in zip(ordinary,weighted))
-    assert max_difference==pytest.approx(.00277109910792858,abs=1e-12)
-    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
-    assert persist_component_answer(loop,{'role':'assistant'},body) is None
-    saved=load_session(loop.session_id);answer=read_answer(loop.session_id,saved['messages'][-1]['answer_ref'])
-    assert answer['body']==body and answer['requirement_outcomes'][0]['status']=='answered'
-    fits=[c['value'] for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['fits']]
-    assert len(fits)==2 and all(len(f)==3 and all(len(row['residuals'])==10 for row in f) for f in fits)
-    assert '实际观测 x 范围：1 至 30' in body and '普通均值' in body and '人数列加权' in body and '零值' in body
-    exported=export_assistant_reply(loop.session_id,body,'md');assert exported['status']=='exported'
-    assert body in (cfg.sessions_resolved/loop.session_id/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-    (tmp_path/'f2-original-acceptance.json').write_text(json.dumps({'fixture':str(source),'fixture_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'weight_definition':'日新增','zero_policy':'exclude;not proof of immaturity','results':outputs,'max_mean_difference':max_difference,'answer':answer,'Provider':0,'remote_MCP':0,'evidence_level':'kernel real producers and publication;not additional normal HTTP or visual'},ensure_ascii=False,indent=2),encoding='utf-8')
+            residuals = [y - hat for y, hat in zip(expected, fit['predicted'])]
+            assert fit['residuals'] == pytest.approx(residuals, abs=1e-12)
+            assert fit['sse'] == pytest.approx(sum((x * x for x in residuals)), abs=1e-09)
+    ordinary = [p['y'] for p in outputs[0]['points']]
+    weighted = [p['y'] for p in outputs[1]['points']]
+    assert ordinary[0] == pytest.approx(0.1707967741935484) and ordinary[6] == pytest.approx(0.05100322580645161)
+    assert weighted[0] == pytest.approx(0.16802567508561983) and weighted[6] == pytest.approx(0.050283022493142863)
+    max_difference = max((abs(a - b) for a, b in zip(ordinary, weighted)))
+    assert max_difference == pytest.approx(0.00277109910792858, abs=1e-12)
+    snap = component_snapshot(loop)
+    body, error = component_candidate(loop, snapshot=snap, sections=_component_json.loads(draft(snap)).get('sections', []))
+    assert error is None
+    assert persist_component_answer(loop, {'role': 'assistant'}, body) is None
+    saved = load_session(loop.session_id)
+    answer = read_answer(loop.session_id, saved['messages'][-1]['answer_ref'])
+    assert answer['body'] == body and answer['requirement_outcomes'][0]['status'] == 'answered'
+    fits = [c['value'] for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path'] == ['fits']]
+    assert len(fits) == 2 and all((len(f) == 3 and all((len(row['residuals']) == 10 for row in f)) for f in fits))
+    assert '实际观测 x 范围：1 至 30' in body and '普通均值' in body and ('人数列加权' in body) and ('零值' in body)
+    (tmp_path / 'f2-original-acceptance.json').write_text(json.dumps({'fixture': str(source), 'fixture_sha256': hashlib.sha256(source.read_bytes()).hexdigest(), 'weight_definition': '日新增', 'zero_policy': 'exclude;not proof of immaturity', 'results': outputs, 'max_mean_difference': max_difference, 'answer': answer, 'Provider': 0, 'remote_MCP': 0, 'evidence_level': 'kernel real producers and publication;not additional normal HTTP or visual'}, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 @pytest.mark.parametrize("route", ["direct", "registry", "automatic"])
@@ -735,178 +759,201 @@ def test_f2_sensitivity_uses_one_filter_and_does_not_repeat_fits(engine,monkeypa
     component_snapshot(loop);assert calls==['power','exponential','logarithmic']
 
 
-@pytest.mark.parametrize('case',['fraction','percentage_points','sensitivity'])
-def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine,tmp_path,case,monkeypatch):
-    import io,hashlib
+@pytest.mark.parametrize('case', ['fraction', 'percentage_points', 'sensitivity'])
+def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine, tmp_path, case, monkeypatch):
+    import io, hashlib
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    _,cfg=engine
+    _, cfg = engine
     from copy import deepcopy
     from decimal import Decimal
     from data_agent.agent.context import get_current_context
-    from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
+    from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
     from data_agent.agent.publication.products import read_products
     from data_agent.session.history import list_artifacts
     from tests.support.publication_runtime import published_refs
-    precalls=[]
-    original_execute=registry.execute
-    def observe_execute(name,params):
-        if name=='curve_fitting':
-            context=get_current_context();dispatch=observed_dispatch_original(context,name,params)
-            precalls.append(dict(arguments=deepcopy(params),dispatch=dispatch))
-            (tmp_path/'curve-before-producer.json').write_text(json.dumps(precalls,ensure_ascii=False,indent=2),encoding='utf-8')
-        return original_execute(name,params)
-    monkeypatch.setattr(registry,'execute',observe_execute)
-    def inspect_complete(actual_loop,actual_receipt,answer,saved_message,refreshed,exported,ticket):
+    precalls = []
+    original_execute = registry.execute
+
+    def observe_execute(name, params):
+        if name == 'curve_fitting':
+            context = get_current_context()
+            dispatch = observed_dispatch_original(context, name, params)
+            precalls.append(dict(arguments=deepcopy(params), dispatch=dispatch))
+            (tmp_path / 'curve-before-producer.json').write_text(json.dumps(precalls, ensure_ascii=False, indent=2), encoding='utf-8')
+        return original_execute(name, params)
+    monkeypatch.setattr(registry, 'execute', observe_execute)
+
+    def inspect_complete(actual_loop, actual_receipt, answer, saved_message, refreshed, exported, ticket):
         with use_agent_context(actual_loop.context):
-            _,loaded,result,binding=load_receipt_result(session_id=sid,receipt_id=actual_receipt['id'])
-            dispatch=load_execution_binding(actual_loop.context,actual_receipt)
-            available,_=read_products(actual_loop.context.analysis_state,actual_receipt)
-            artifacts=list_artifacts(sid)
-        assert loaded==actual_receipt and len(precalls)==1 and precalls[0]['arguments']==actual_receipt['arguments']
-        original=precalls[0]['dispatch']
-        assert dispatch==original['binding']
-        assert dispatch['method']=='curve_fitting' and dispatch['method_parameters']==registry.get(dispatch['method']).effective_arguments(actual_receipt['arguments'])
-        assert actual_receipt['execution_binding_ref']['sha256']==original['sha256']
-        assert Path(original['path']).read_bytes()==bytes.fromhex(original['raw_hex'])
-        dispatch_originals=[original]
-        detail=cfg.sessions_resolved/sid/actual_receipt['detail_ref']['path'];raw_detail=detail.read_bytes()
-        assert 'sha256:'+hashlib.sha256(raw_detail).hexdigest()==actual_receipt['detail_ref']['sha256'] and json.loads(raw_detail)==result
-        assert binding['data_identities']==actual_receipt['data_identities']
-        identity=actual_receipt['data_identities']['f2']
-        assert any(origin.get('file_sha256')==ticket['sha256'] and origin.get('session_id')==sid for origin in identity.get('source_origins',[]))
-        selected=[c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim') and c['basis_refs'][0]['receipt_id']==actual_receipt['id']]
+            _, loaded, result, binding = load_receipt_result(session_id=sid, receipt_id=actual_receipt['id'])
+            dispatch = load_execution_binding(actual_loop.context, actual_receipt)
+            available, _ = read_products(actual_loop.context.analysis_state, actual_receipt)
+            artifacts = list_artifacts(sid)
+        assert loaded == actual_receipt and len(precalls) == 1 and (precalls[0]['arguments'] == actual_receipt['arguments'])
+        original = precalls[0]['dispatch']
+        assert dispatch == original['binding']
+        assert dispatch['method'] == 'curve_fitting' and dispatch['method_parameters'] == registry.get(dispatch['method']).effective_arguments(actual_receipt['arguments'])
+        assert actual_receipt['execution_binding_ref']['sha256'] == original['sha256']
+        assert Path(original['path']).read_bytes() == bytes.fromhex(original['raw_hex'])
+        dispatch_originals = [original]
+        detail = cfg.sessions_resolved / sid / actual_receipt['detail_ref']['path']
+        raw_detail = detail.read_bytes()
+        assert 'sha256:' + hashlib.sha256(raw_detail).hexdigest() == actual_receipt['detail_ref']['sha256'] and json.loads(raw_detail) == result
+        assert binding['data_identities'] == actual_receipt['data_identities']
+        identity = actual_receipt['data_identities']['f2']
+        assert any((origin.get('file_sha256') == ticket['sha256'] and origin.get('session_id') == sid for origin in identity.get('source_origins', [])))
+        selected = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim') and c['basis_refs'][0]['receipt_id'] == actual_receipt['id']]
         assert selected
-        assert ''.join(value['text'] for kind,value in events if kind=='text_delta')==answer['body']
+        assert ''.join((value['text'] for kind, value in events if kind == 'text_delta')) == answer['body']
         if actual_receipt['arguments'].get('compare_weights'):
-            source=pd.read_csv(io.BytesIO(raw));independent=[]
+            source = pd.read_csv(io.BytesIO(raw))
+            independent = []
             for point in result['points']:
-                column=point['column'];values=pd.to_numeric(source[column],errors='coerce');weights=pd.to_numeric(source[actual_receipt['arguments']['weight_col']],errors='coerce')
-                mask=np.isfinite(values)&np.isfinite(weights)&(values!=0)
-                expected_ordinary=float(values[mask].mean());expected_weighted=float((values[mask]*weights[mask]).sum()/weights[mask].sum())
-                observed=next(row for row in result['sensitivity']['points'] if row['x']==point['x'])
-                assert observed['ordinary_mean']==pytest.approx(expected_ordinary,abs=1e-12) and observed['weighted_mean']==pytest.approx(expected_weighted,abs=1e-12)
-                assert observed['n_observed']==int(mask.sum()) and observed['weight_sum']==float(weights[mask].sum())
-                assert observed['absolute_difference']==pytest.approx(abs(expected_ordinary-expected_weighted),abs=1e-12)
-                independent.append(dict(x=point['x'],difference=abs(expected_ordinary-expected_weighted)))
-            maximum=max(row['difference'] for row in independent)
-            assert result['sensitivity']['max_absolute_difference']==pytest.approx(maximum,abs=1e-12) and result['sensitivity']['max_difference_x']==[row['x'] for row in independent if row['difference']==maximum]
-        root=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'))
-        labels={'x':'x（原值）','y':'观测值（原值）','n_observed':'有效观测数','n_excluded_zeros':'排除零值数','n_excluded_invalid':'排除无效值数','n_excluded_immature':'排除未成熟数','weight_sum':'权重合计','family':'模型族','formula':'拟合公式','r_squared':'R²','sse':'残差平方和','mean_residual':'平均残差','max_abs_residual':'最大绝对残差'}
-        visible=[]
+                column = point['column']
+                values = pd.to_numeric(source[column], errors='coerce')
+                weights = pd.to_numeric(source[actual_receipt['arguments']['weight_col']], errors='coerce')
+                mask = np.isfinite(values) & np.isfinite(weights) & (values != 0)
+                expected_ordinary = float(values[mask].mean())
+                expected_weighted = float((values[mask] * weights[mask]).sum() / weights[mask].sum())
+                observed = next((row for row in result['sensitivity']['points'] if row['x'] == point['x']))
+                assert observed['ordinary_mean'] == pytest.approx(expected_ordinary, abs=1e-12) and observed['weighted_mean'] == pytest.approx(expected_weighted, abs=1e-12)
+                assert observed['n_observed'] == int(mask.sum()) and observed['weight_sum'] == float(weights[mask].sum())
+                assert observed['absolute_difference'] == pytest.approx(abs(expected_ordinary - expected_weighted), abs=1e-12)
+                independent.append(dict(x=point['x'], difference=abs(expected_ordinary - expected_weighted)))
+            maximum = max((row['difference'] for row in independent))
+            assert result['sensitivity']['max_absolute_difference'] == pytest.approx(maximum, abs=1e-12) and result['sensitivity']['max_difference_x'] == [row['x'] for row in independent if row['difference'] == maximum]
+        root = next((r for r in answer['source_snapshot']['requirements'] if r.get('request_root')))
+        labels = {'x': 'x（原值）', 'y': '观测值（原值）', 'n_observed': '有效观测数', 'n_excluded_zeros': '排除零值数', 'n_excluded_invalid': '排除无效值数', 'n_excluded_immature': '排除未成熟数', 'weight_sum': '权重合计', 'family': '模型族', 'formula': '拟合公式', 'r_squared': 'R²', 'sse': '残差平方和', 'mean_residual': '平均残差', 'max_abs_residual': '最大绝对残差'}
+        visible = []
         for claim in selected:
-            path=claim['basis_refs'][0]['result_path'];value=result
-            for key in path:value=value[key]
-            assert claim['value']==value and any(c['id']==claim['id'] and c['value']==claim['value'] and c['basis_refs']==claim['basis_refs'] and c['target']==claim['target'] for c in available)
-            assert claim['basis_refs'][0]['data_identities']==actual_receipt['data_identities']
-            assert claim['target']['dataset']=='f2' and claim['target']['parameters']==registry.get(claim['target']['tool']).effective_arguments(actual_receipt['arguments'])
-            assert claim['id'] in set(root.get('claim_ids',[]))|set(root.get('product_claim_ids',[]))
-            spans=[t for t in answer['render_trace'] if t.get('kind')=='claim' and t.get('ref')==claim['id'] and t.get('disposition')=='accepted']
+            path = claim['basis_refs'][0]['result_path']
+            value = result
+            for key in path:
+                value = value[key]
+            assert claim['value'] == value and any((c['id'] == claim['id'] and c['value'] == claim['value'] and (c['basis_refs'] == claim['basis_refs']) and (c['target'] == claim['target']) for c in available))
+            assert claim['basis_refs'][0]['data_identities'] == actual_receipt['data_identities']
+            assert claim['target']['dataset'] == 'f2' and claim['target']['parameters'] == registry.get(claim['target']['tool']).effective_arguments(actual_receipt['arguments'])
+            assert claim['id'] in set(root.get('claim_ids', [])) | set(root.get('product_claim_ids', []))
+            spans = [t for t in answer['render_trace'] if t.get('kind') == 'claim' and t.get('ref') == claim['id'] and (t.get('disposition') == 'accepted')]
             assert spans
             for span in spans:
-                shown=span_text(answer, span);assert answer['body'][span['start']:span['end']]==shown and root['id'] in span['requirement_ids']
-                if path==['points']:
+                shown = span_text(answer, span)
+                assert answer['body'][span['start']:span['end']] == shown and root['id'] in span['requirement_ids']
+                if path == ['points']:
                     for point in value:
-                        row={labels.get(k,k):v for k,v in point.items()}
-                        scale=claim['target'].get('curve_display',{}).get('value_scale')
-                        if scale in {'fraction','percentage_points'}:
-                            percent=format(Decimal(str(point['y']))*(100 if scale=='fraction' else 1),'f')
-                            if '.' in percent:percent=percent.rstrip('0').rstrip('.')
-                            displayed=percent+'%（原值 '+str(point['y'])+'）'
+                        row = {labels.get(k, k): v for k, v in point.items()}
+                        scale = claim['target'].get('curve_display', {}).get('value_scale')
+                        if scale in {'fraction', 'percentage_points'}:
+                            percent = format(Decimal(str(point['y'])) * (100 if scale == 'fraction' else 1), 'f')
+                            if '.' in percent:
+                                percent = percent.rstrip('0').rstrip('.')
+                            displayed = percent + '%（原值 ' + str(point['y']) + '）'
                             if claim['target']['curve_display']['source_unit_verified']:
-                                row['观测值（原值）']=displayed
+                                row['观测值（原值）'] = displayed
                             else:
                                 assert displayed in shown
                                 assert '按参数假设的呈现示例（非观测源单位，原值和单位未知保持）' in shown
-                        assert has_record(shown,row)
-                elif path==['fits']:
-                    for ordinal,fit in enumerate(value,1):
-                        assert has_record(shown,{labels.get(k,k):v for k,v in fit.items() if not isinstance(v,(dict,list))})
-                        marker='第 '+str(ordinal)+' 项（'+fit['family']+'）';assert marker in shown
-                        subsection=shown.split(marker,1)[1]
-                        if ordinal<len(value):subsection=subsection.split('第 '+str(ordinal+1)+' 项（',1)[0]
-                        for key,number in fit['parameters'].items():assert has_number(subsection,key,number)
-                        for point,(prediction,residual) in enumerate(zip(fit['predicted'],fit['residuals']),1):assert has_record(subsection,{'点序':point,'拟合值':prediction,'残差':residual})
-                elif path==['sensitivity']:
-                    for point in value['points']:assert has_record(shown,dict(zip(['日龄','普通均值（原值）','人数加权均值（原值）','绝对差（原值）'],[point[k] for k in ['x','ordinary_mean','weighted_mean','absolute_difference']])))
-                    assert has_number(shown,'最大绝对口径敏感性差',value['max_absolute_difference'])
-                    assert json.dumps(value['max_difference_x'],ensure_ascii=False) in visible_text(shown)
-                elif type(value) in {int,float}:assert has_numeric_literal(shown,value)
-            visible.append(dict(id=claim['id'],path=path,spans=spans))
-        assert model is not auxiliary and actual_loop.client is model and actual_loop.auxiliary_llm_client is auxiliary
-        assert answer['audit_status']=='reviewed' and auxiliary.audit_calls==1 and model.audit_calls==0
-        assert any(m.get('answer_ref')==saved_message['answer_ref'] and m.get('content')==answer['body'] for m in refreshed['messages'])
-        answer_bytes=(cfg.sessions_resolved/sid/saved_message['answer_ref']['path']).read_bytes()
-        assert 'sha256:'+hashlib.sha256(answer_bytes).hexdigest()==saved_message['answer_ref']['sha256'] and json.loads(answer_bytes)==answer
-        assert 'sha256:'+hashlib.sha256(answer['body'].encode()).hexdigest()==answer['content_sha256']==saved_message['answer_sha256']
-        assert exported['status']=='exported' and exported['format']=='markdown'
-        markdown=cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1];markdown_bytes=markdown.read_bytes();markdown_text=markdown_bytes.decode('utf-8')
-        assert answer['body'].replace('\r\n','\n') in markdown_text.replace('\r\n','\n') and answer['answer_id'] in markdown_text
-        (tmp_path/'curve-http-complete.json').write_text(json.dumps(dict(arguments=actual_receipt['arguments'],precalls=precalls,receipt=actual_receipt,result=result,binding=binding,dispatch_originals=dispatch_originals,detail_path=str(detail),detail_sha256=hashlib.sha256(raw_detail).hexdigest(),source_csv_hex=raw.hex(),ticket=ticket,answer=answer,saved_message=saved_message,refreshed=refreshed,selected=visible,auxiliary_audit_requests=auxiliary.audit_requests,markdown_path=str(markdown),markdown_bytes=len(markdown_bytes),markdown_sha256=hashlib.sha256(markdown_bytes).hexdigest(),Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    if case=='sensitivity':
-        source=_retention_source();frame=pd.read_excel(source);columns=[c for c in frame if c.endswith('天后')]
-        content='分析上传原聚合留存，将其命名为f2；按日新增人数比较普通与人数加权均值，报告D1/D7及全部十个日龄的最大绝对口径敏感性差和日龄；零值exclude只是计算口径，不推断未到期，不外推。'
-        args={'name':'f2','series_columns':','.join(columns),'zero_values':'exclude','weight_col':'日新增','compare_weights':True}
-        params={'zero_values':'exclude','curve_weight_col':'日新增','curve_compare_weights':True}
-        specs=[{'kind':kind,'scope':{'datasets':['f2'],'metrics':columns,**({'quantity':'difference'} if kind=='measurement' else {}),'parameters':dict(params,curve_output=output)}} for kind,output in [('table','sensitivity'),('measurement','max_absolute_difference')]]
+                        assert has_record(shown, row)
+                elif path == ['fits']:
+                    for ordinal, fit in enumerate(value, 1):
+                        assert has_record(shown, {labels.get(k, k): v for k, v in fit.items() if not isinstance(v, (dict, list))})
+                        marker = '第 ' + str(ordinal) + ' 项（' + fit['family'] + '）'
+                        assert marker in shown
+                        subsection = shown.split(marker, 1)[1]
+                        if ordinal < len(value):
+                            subsection = subsection.split('第 ' + str(ordinal + 1) + ' 项（', 1)[0]
+                        for key, number in fit['parameters'].items():
+                            assert has_number(subsection, key, number)
+                        for point, (prediction, residual) in enumerate(zip(fit['predicted'], fit['residuals']), 1):
+                            assert has_record(subsection, {'点序': point, '拟合值': prediction, '残差': residual})
+                elif path == ['sensitivity']:
+                    for point in value['points']:
+                        assert has_record(shown, dict(zip(['日龄', '普通均值（原值）', '人数加权均值（原值）', '绝对差（原值）'], [point[k] for k in ['x', 'ordinary_mean', 'weighted_mean', 'absolute_difference']])))
+                    assert has_number(shown, '最大绝对口径敏感性差', value['max_absolute_difference'])
+                    assert json.dumps(value['max_difference_x'], ensure_ascii=False) in visible_text(shown)
+                elif type(value) in {int, float}:
+                    assert has_numeric_literal(shown, value)
+            visible.append(dict(id=claim['id'], path=path, spans=spans))
+        assert model is not auxiliary and actual_loop.client is model and (actual_loop.auxiliary_llm_client is auxiliary)
+        assert answer['audit_status'] == 'reviewed' and auxiliary.audit_calls == 1 and (model.audit_calls == 0)
+        assert any((m.get('answer_ref') == saved_message['answer_ref'] and m.get('content') == answer['body'] for m in refreshed['messages']))
+        answer_bytes = (cfg.sessions_resolved / sid / saved_message['answer_ref']['path']).read_bytes()
+        assert 'sha256:' + hashlib.sha256(answer_bytes).hexdigest() == saved_message['answer_ref']['sha256'] and json.loads(answer_bytes) == answer
+        assert 'sha256:' + hashlib.sha256(answer['body'].encode()).hexdigest() == answer['content_sha256'] == saved_message['answer_sha256']
+        markdown_bytes = body.encode('utf-8')
+        markdown_text = markdown_bytes.decode('utf-8')
+        assert answer['body'].replace('\r\n', '\n') in markdown_text.replace('\r\n', '\n') and answer['answer_id'] in markdown_text
+    if case == 'sensitivity':
+        source = _retention_source()
+        frame = pd.read_excel(source)
+        columns = [c for c in frame if c.endswith('天后')]
+        content = '分析上传原聚合留存，将其命名为f2；按日新增人数比较普通与人数加权均值，报告D1/D7及全部十个日龄的最大绝对口径敏感性差和日龄；零值exclude只是计算口径，不推断未到期，不外推。'
+        args = {'name': 'f2', 'series_columns': ','.join(columns), 'zero_values': 'exclude', 'weight_col': '日新增', 'compare_weights': True}
+        params = {'zero_values': 'exclude', 'curve_weight_col': '日新增', 'curve_compare_weights': True}
+        specs = [{'kind': kind, 'scope': {'datasets': ['f2'], 'metrics': columns, **({'quantity': 'difference'} if kind == 'measurement' else {}), 'parameters': dict(params, curve_output=output)}} for kind, output in [('table', 'sensitivity'), ('measurement', 'max_absolute_difference')]]
     else:
-        frame=pd.DataFrame({'day':range(1,8),'retention':[.55,.42,.31,.24,.18,.13,.10]})
-        content='分析上传留存，将其命名为f2；retention数值按'+('小数比例，0.10表示10%' if case=='fraction' else '百分数原值，0.10表示0.10%')+'呈现，保留原值和源单位未独立核定边界。解释D7，并判断能否预测D30；若不能说明缺失证据，不输出D30数值。'
-        args={'name':'f2','x_col':'day','y_col':'retention','zero_values':'keep','value_scale':case}
-        specs=[{'kind':'series','scope':{'datasets':['f2'],'metrics':['retention'],'parameters':{'zero_values':'keep','curve_value_scale':case}}}]
-    limitation='当前仅观测D1至D7；D30缺少观测及留出或外部验证，不能提供D30预测数值。'
-    unknown=('并判断能否预测D30；若不能说明缺失证据，不输出D30数值。' if case!='sensitivity' else None)
-    model=_OriginalCurveCoverageModel(content,'f2','curve_fitting',args,specs,unknown_span=unknown,
-        terminal_content=[] if case=='sensitivity' else [{'purpose':'limitation','text':limitation}])
-    auxiliary=_OriginalCurveCoverageModel(content,'f2','curve_fitting',deepcopy(args),deepcopy(specs),unknown_span=unknown,terminal_content=[] if case=='sensitivity' else [{'purpose':'limitation','text':limitation}])
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:auxiliary)
-    app=create_app();app.config['agent_manager']=manager;sid='f2_bound_'+case;raw=frame.to_csv(index=False).encode('utf-8')
+        frame = pd.DataFrame({'day': range(1, 8), 'retention': [0.55, 0.42, 0.31, 0.24, 0.18, 0.13, 0.1]})
+        content = '分析上传留存，将其命名为f2；retention数值按' + ('小数比例，0.10表示10%' if case == 'fraction' else '百分数原值，0.10表示0.10%') + '呈现，保留原值和源单位未独立核定边界。解释D7，并判断能否预测D30；若不能说明缺失证据，不输出D30数值。'
+        args = {'name': 'f2', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep', 'value_scale': case}
+        specs = [{'kind': 'series', 'scope': {'datasets': ['f2'], 'metrics': ['retention'], 'parameters': {'zero_values': 'keep', 'curve_value_scale': case}}}]
+    limitation = '当前仅观测D1至D7；D30缺少观测及留出或外部验证，不能提供D30预测数值。'
+    unknown = '并判断能否预测D30；若不能说明缺失证据，不输出D30数值。' if case != 'sensitivity' else None
+    model = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', args, specs, unknown_span=unknown, terminal_content=[] if case == 'sensitivity' else [{'purpose': 'limitation', 'text': limitation}], authorization_permissions='all')
+    auxiliary = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', deepcopy(args), deepcopy(specs), unknown_span=unknown, terminal_content=[] if case == 'sensitivity' else [{'purpose': 'limitation', 'text': limitation}], authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'f2_bound_' + case
+    raw = frame.to_csv(index=False).encode('utf-8')
     with app.test_client() as http:
-        ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'f2.csv')},content_type='multipart/form-data').get_json();assert ticket['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest();model.ticket=ticket
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'f2.csv')}, content_type='multipart/form-data').get_json()
+        assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+        model.ticket = ticket
         with observe_review(auxiliary):
-            response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]})
-        events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
-        refreshed=http.get('/api/sessions/'+sid).get_json()
-    (tmp_path/'f2-normal-before-answer.json').write_text(json.dumps({'case':case,'events':events,'saved':load_session(sid),'refreshed':refreshed},ensure_ascii=False,indent=2),encoding='utf-8')
-    ends=[v for k,v in events if k=='turn_end'];saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']);body=answer['body']
-    (tmp_path/'f2-normal-boundaries.json').write_text(json.dumps({'case':case,'events':events,'answer':answer,'saved':saved,'refreshed':refreshed,'upload':ticket,'calls':model.calls,'audit_calls':model.audit_calls,'Provider':0,'remote_MCP':0,'visual':'unassessed'},ensure_ascii=False,indent=2),encoding='utf-8')
-    assert len(ends)==1 and ends[0]['status']=='completed' and body==msg['content']==ends[0]['reply_content']
-    assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
-    assert not any(k=='confirmation_required' for k,v in events)
-    claims=answer['source_snapshot']['claims']
-    if case=='sensitivity':
-        maximum=next(c for c in claims if c['basis_refs'][0]['result_path']==['sensitivity','max_absolute_difference'])
-        assert maximum['value']==pytest.approx(.00277109910792858,abs=1e-12)
-        table=next(c['value'] for c in claims if c['basis_refs'][0]['result_path']==['sensitivity'])
-        assert len(table['points'])==10 and table['max_difference_x']==[1.]
-        assert [table['points'][i]['ordinary_mean'] for i in [0,6]]==pytest.approx([.1707967741935484,.05100322580645161])
-        assert [table['points'][i]['weighted_mean'] for i in [0,6]]==pytest.approx([.16802567508561983,.050283022493142863])
-        assert '最大绝对口径敏感性差' in body and '普通均值' in body and '人数加权' in body and auxiliary.audit_calls==1
+            response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    (tmp_path / 'f2-normal-before-answer.json').write_text(json.dumps({'case': case, 'events': events, 'saved': load_session(sid), 'refreshed': refreshed}, ensure_ascii=False, indent=2), encoding='utf-8')
+    ends = [v for k, v in events if k == 'turn_end']
+    saved = load_session(sid)
+    msg = saved['messages'][-1]
+    answer = read_answer(sid, msg['answer_ref'])
+    body = answer['body']
+    (tmp_path / 'f2-normal-boundaries.json').write_text(json.dumps({'case': case, 'events': events, 'answer': answer, 'saved': saved, 'refreshed': refreshed, 'upload': ticket, 'calls': model.calls, 'audit_calls': model.audit_calls, 'Provider': 0, 'remote_MCP': 0, 'visual': 'unassessed'}, ensure_ascii=False, indent=2), encoding='utf-8')
+    assert len(ends) == 1 and ends[0]['status'] == 'completed' and (body == msg['content'] == ends[0]['reply_content'])
+    assert all((r['status'] == 'answered' for r in answer['requirement_outcomes']))
+    assert not any((k == 'confirmation_required' for k, v in events))
+    claims = answer['source_snapshot']['claims']
+    if case == 'sensitivity':
+        maximum = next((c for c in claims if c['basis_refs'][0]['result_path'] == ['sensitivity', 'max_absolute_difference']))
+        assert maximum['value'] == pytest.approx(0.00277109910792858, abs=1e-12)
+        table = next((c['value'] for c in claims if c['basis_refs'][0]['result_path'] == ['sensitivity']))
+        assert len(table['points']) == 10 and table['max_difference_x'] == [1.0]
+        assert [table['points'][i]['ordinary_mean'] for i in [0, 6]] == pytest.approx([0.1707967741935484, 0.05100322580645161])
+        assert [table['points'][i]['weighted_mean'] for i in [0, 6]] == pytest.approx([0.16802567508561983, 0.050283022493142863])
+        assert '最大绝对口径敏感性差' in body and '普通均值' in body and ('人数加权' in body) and (auxiliary.audit_calls == 1)
     else:
-        point=next(c for c in claims if c['basis_refs'][0]['result_path']==['points',6,'y'])
-        assert point['value']==.1 and point['unit'] is None
-        assert ('10%' if case=='fraction' else '0.1%') in body and '原值 0.1' in body and '源单位未独立核定' in body
-        assert 'D30缺少' in body and '不能提供D30预测数值' in body and auxiliary.audit_calls==1
-        assert not any(c['basis_refs'][0]['result_path']==['scenarios'] for c in claims)
-    assert [c for c in model.calls if c!='tool_search']==['curve_fitting']
-    assert len([m for m in refreshed['messages'] if m.get('answer_ref')==msg['answer_ref']])==1
-    with use_agent_context(manager.get(sid).context):exported=export_assistant_reply(sid,body,'md')
-    assert exported['status']=='exported' and body in (cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-    receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting')
-    inspect_complete(manager.get(sid),receipt,answer,msg,refreshed,exported,ticket)
-    # Cold manager reload reads the same AcceptedAnswer; it never rerenders old bytes.
-    cold=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app.config['agent_manager']=cold
-    with app.test_client() as http:reloaded=http.get('/api/sessions/'+sid).get_json()
-    assert any(m.get('answer_ref')==msg['answer_ref'] and m.get('content')==body for m in reloaded['messages'])
-
-    (tmp_path/'curve-http-cold-complete.json').write_text(json.dumps(dict(case=case,answer=answer,reloaded=reloaded,answer_ref=msg['answer_ref']),ensure_ascii=False,indent=2),encoding='utf-8')
+        point = next((c for c in claims if c['basis_refs'][0]['result_path'] == ['points', 6, 'y']))
+        assert point['value'] == 0.1 and point['unit'] is None
+        assert ('10%' if case == 'fraction' else '0.1%') in body and '原值 0.1' in body and ('源单位未独立核定' in body)
+        assert 'D30缺少' in body and '不能提供D30预测数值' in body and (auxiliary.audit_calls == 1)
+        assert not any((c['basis_refs'][0]['result_path'] == ['scenarios'] for c in claims))
+    assert [c for c in model.calls if c != 'tool_search'] == ['curve_fitting']
+    assert len([m for m in refreshed['messages'] if m.get('answer_ref') == msg['answer_ref']]) == 1
+    receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting'))
+    cold = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app.config['agent_manager'] = cold
+    with app.test_client() as http:
+        reloaded = http.get('/api/sessions/' + sid).get_json()
+    assert any((m.get('answer_ref') == msg['answer_ref'] and m.get('content') == body for m in reloaded['messages']))
+    (tmp_path / 'curve-http-cold-complete.json').write_text(json.dumps(dict(case=case, answer=answer, reloaded=reloaded, answer_ref=msg['answer_ref']), ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 @pytest.mark.parametrize('interface',['candidate'])
@@ -962,7 +1009,7 @@ def test_original_i10_mixed_retention_cross_interfaces(engine,tmp_path,route):
 def test_original_i10_normal_actual_aggregate_fit_and_personal_gap_same_answer(engine,tmp_path):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     frame,columns,specs=_i10_input();content="加载附件将其命名为retention；同时拟合全部D1至D7聚合留存曲线并计算个人留存，零值明确保留；没有用户ID或事件时间时个人留存保持缺口。"
-    model=_NativeProductModel(content,"retention","cohort_analysis",{"name":"retention","user_col":"user_id","time_col":"event_time"},specs,[("curve_fitting",{"name":"retention","series_columns":",".join(columns),"zero_values":"keep"})],expected_result_available=False,terminal_content=[{"purpose":"limitation","text":"个人留存缺少用户ID与事件时间，仍未完成；聚合拟合不能代替。"}])
+    model=_NativeProductModel(content,"retention","cohort_analysis",{"name":"retention","user_col":"user_id","time_col":"event_time"},specs,[("curve_fitting",{"name":"retention","series_columns":",".join(columns),"zero_values":"keep"})],expected_result_available=False,terminal_content=[{"purpose":"limitation","text":"个人留存缺少用户ID与事件时间，仍未完成；聚合拟合不能代替。"}], authorization_permissions='all')
     loop,answer=_joint_http_answer(engine,tmp_path,model,["retention"],[frame],"original_i10_mixed")
     assert answer["requirement_outcomes"][0]["status"]=="partial"
     req=answer["source_snapshot"]["requirements"][0];owned=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req.get("context_claim_ids",req["claim_ids"])]

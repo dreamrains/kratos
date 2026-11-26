@@ -137,11 +137,5 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(engine, tmp_path
             if fault=='none':
                 assert any(c['value'] == 15.5 for c in means)
                 assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
-                exported = http.post(f'/api/sessions/{sid}/export-reply', json={'reply_id': ends[0]['reply_id'], 'format': 'markdown'}).get_json()
-                path = cfg.sessions_resolved / sid / exported['artifact_path'].split(sid + '/', 1)[-1]
-                # Export reference is app-relative; retain exact accepted body.
-                if not path.is_file():
-                    path = cfg.project_root / exported['artifact_path']
-                assert body in path.read_text('utf-8')
     (tmp_path / 'raw-app-evidence.json').write_text(json.dumps({'calls': raw.calls, 'events': events,
         'durable': durable, 'session': session, 'provider_calls': 0, 'remote_mcp_calls': 0}, ensure_ascii=False, indent=2), encoding='utf-8')

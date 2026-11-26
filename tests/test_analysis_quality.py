@@ -763,7 +763,7 @@ class TestPromptConfidenceRules:
         from data_agent.agent.publication.accepted_answers import read_answer
         from data_agent.agent.publication.facts import load_receipt_result
         loop,_=engine;seed(loop)
-        model,result=run(loop,'分析收入趋势',[('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})])
+        model,result=run(loop,'分析收入趋势',[('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})], authorization_permissions='all')
         state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
         receipt=next(r for r in state.tool_receipts if r['tool_name']=='analyze_time_series')
         original=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]
@@ -778,7 +778,7 @@ class TestPromptConfidenceRules:
         from data_agent.agent.publication.facts import load_receipt_result
         loop,_=engine;seed(loop)
         model,result=run(loop,'对比购卡前后付费金额变化',[('compare_periods',{'name':'orders','date_col':'day','metrics':'amount',
-            'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})])
+            'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})], authorization_permissions='all')
         state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
         receipt=next(r for r in state.tool_receipts if r['tool_name']=='compare_periods')
         original=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]

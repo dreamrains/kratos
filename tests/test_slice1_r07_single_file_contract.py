@@ -13,7 +13,6 @@ import pandas as pd
 
 from data_agent.agent.context import use_agent_context
 from data_agent.agent.loop import AgentLoop
-from data_agent.agent.workbench_view import build_workbench_view
 from tests.support.real_data_manifest import reference_data_path
 from tests.support.publication_inputs import load_original_input, persist_original_data, read_original_frame, verified_dispatch_original
 from tests.support.publication_runtime import native_operation_request, native_tool_receipt
@@ -203,7 +202,5 @@ def test_r07_evidence_chart_and_confirmed_conclusion_share_one_verified_record(t
     author, parent, receipts = _daily_execution(loop)
     note = _daily_note(loop, receipts, "ev_r07_daily_revenue_verified")
     _chart(loop,"ev_r07_daily_revenue_verified","D03 verified daily revenue trend")
-    with use_agent_context(loop.context): view = build_workbench_view(loop.context.analysis_state)
-    assert view["verified_conclusions"] == []
     assert note["tool_receipt_ids"] == receipts and len(author.requests) == 1
     assert loop.context.analysis_state.accepted_answers == []

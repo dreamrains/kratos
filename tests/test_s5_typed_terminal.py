@@ -385,10 +385,10 @@ def test_same_terminal_presentation_keeps_default_facts_and_optional_product_own
     cold=read_answer(loop.session_id,ref)
     assert cold['body']==answer['body'] and cold['content_sha256']==answer['content_sha256']
     assert cold['render_trace']==answer['render_trace'] and loop.context.analysis_state.tool_receipts==before
-    from data_agent.agent.workbench_view import build_workbench_view
-    workbench=build_workbench_view(loop.context.analysis_state)
-    visible=[row for row in workbench['verified_conclusions'] if row['id'] in a]
-    assert len(visible)==2 and any('Unit unknown' in row['summary'] for row in visible)
+    from data_agent.agent.publication.answer_source import build_view
+    public,_=build_view(cold,'turn')
+    assert len([row for row in public['claims'] if row['id'] in a])==2
+    assert 'Unit unknown' in public['body']
 
 
 @pytest.mark.parametrize('fault',['unknown','stale','duplicate','quantity','shape'])

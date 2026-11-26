@@ -138,7 +138,7 @@ def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
                     # Keep each distinct current projection. Its usefulness to
                     # the original question is assessed from the saved body;
                     # the first nonempty product may be an incidental statistic.
-                    projected = _json("GET", base + f"/api/sessions/{session_id}/trust")
+                    projected = _json("GET", base + f"/api/sessions/{session_id}/analysis")
                     reply = projected.get("inflight_reply", {})
                     visible_at = round((time.monotonic() - started) * 1000, 3)
                     if reply.get("turn_id") == active_turn and reply.get("content"):
@@ -386,44 +386,6 @@ def _dependency_problem(dependencies, snapshot, observed):
     return None
 
 
-def _export_evidence(base: str, run_dir: Path, session_id: str, snapshot: dict, *, reply_id=None) -> dict:
-    started = time.monotonic()
-    if reply_id:
-        owners = [m for m in snapshot['session']['messages'] if m.get('reply_id') == reply_id and m.get('answer_id')]
-        if len(owners) != 1:
-            raise ScenarioFailure('scenario_integrity_failure', 'exact export reply has no unique accepted owner')
-        ids = [owners[0]['answer_id']]
-        exported = _json('POST', base + f'/api/sessions/{session_id}/export-reply', json={'reply_id':reply_id,'format':'markdown'})
-    else:
-        ids = list(snapshot['accepted_answers'])
-        exported = _json("GET", base + f"/api/sessions/{session_id}/export?format=markdown")
-    if exported.get("status") != "exported":
-        return {"response": exported, "content_verified":False}
-    relative = Path(exported["artifact_path"])
-    _record(run_dir / "http-matrix.jsonl", {"action":"raw_export_response","session_id":session_id,"response":exported})
-    if relative.parts[:2] != ("sessions",session_id):
-        raise RuntimeError("export path belongs to another session")
-    own = (run_dir / relative).resolve()
-    if not own.is_relative_to((run_dir / "sessions" / session_id).resolve()):
-        raise RuntimeError("export path escaped isolation")
-    if not own.is_file():
-        raise ScenarioFailure("scenario_integrity_failure","owned export is missing")
-    download_url = base + "/api/files/" + relative.as_posix()
-    download_started = time.monotonic()
-    response = requests.get(download_url, timeout=30)
-    _http_original(response, 'GET', download_url, elapsed_ms=(time.monotonic() - download_started) * 1000)
-    response.raise_for_status()
-    if response.content != own.read_bytes():
-        _record(run_dir / "http-matrix.jsonl", {"action":"export_content_failure","session_id":session_id,
-            "response":exported,"download_sha256":"sha256:"+hashlib.sha256(response.content).hexdigest(),"owned_sha256":_sha(own)})
-        raise ScenarioFailure("scenario_integrity_failure", "download differs from owned export bytes")
-    text=response.content.decode("utf-8")
-    # Compare decoded content across platform line endings; the download byte digest stays exact.
-    text=text.replace("\r\n","\n")
-    preserved=bool(ids) and all(snapshot['accepted_answers'][aid]['body'].replace("\r\n","\n") in text for aid in ids)
-    return {"response":exported,"download_sha256":_sha(own),"download_bytes":len(response.content),
-            "elapsed_ms": round((time.monotonic() - started) * 1000, 3),
-            "content_verified":preserved,"accepted_answer_ids":ids, **({'reply_id':reply_id} if reply_id else {})}
 
 
 def _choice(suspension: dict[str, Any], frozen_action: str | dict) -> str | None:
@@ -612,8 +574,6 @@ def _visual_checkpoint(base: str, freeze: dict, evidence: Path, scenario: str, s
         raise RuntimeError("visual receipt checks must be an object")
     if receipt["status"]=="passed":
         expected=list(protocol.get("visual_checks",{}).get("confirmation" if checkpoint.startswith("confirmation:") else "scenario_end",[]))
-        if checkpoint=="scenario_end" and set(freeze["scenario_inputs"][scenario].get("actions",[])) & {'export_markdown','export_reply_markdown'}:
-            expected.append("exports")
         if not expected or any(checks.get(k)!="passed" for k in expected) or not receipt.get("evidence"):
             raise RuntimeError("visual pass lacks frozen checks or actual evidence")
     _record(evidence,{"scenario":scenario,"session_id":session_id,"action":"visual_checkpoint_result",**reply})
@@ -712,12 +672,21 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
             values = {c['value'] for c in aa['source_snapshot']['claims'] if c['id'] in refs
                       and c['target'].get('statistic')=='accounting_net' and c['target'].get('dataset')=='m06_promo'}
             if values!={expected}:raise RuntimeError('original confirmed/versioned net result differs')
-    exported = _export_evidence(base, run_dir, sid, snapshot)
-    if not exported['content_verified']:raise RuntimeError('original export content differs')
-    _record(journal, {'action':'actual_http_download',**exported})
+    downloads=[]
+    artifact_response=requests.get(base+'/api/artifacts/'+sid,timeout=30)
+    artifact_response.raise_for_status()
+    for artifact in artifact_response.json():
+        path=artifact.get('path','')
+        if not path.lower().endswith(('.csv','.xlsx','.json','.png','.html')):continue
+        response=requests.get(base+'/files/'+path,timeout=30)
+        response.raise_for_status()
+        sha='sha256:'+hashlib.sha256(response.content).hexdigest()
+        if artifact.get('sha256') and artifact['sha256']!=sha:raise RuntimeError('retained artifact bytes differ')
+        downloads.append({'path':path,'sha256':sha,'bytes':len(response.content)})
+    _record(journal,{'action':'actual_http_download','artifacts':downloads})
     current_candidate()
     (run_dir/'result.json').write_text(json.dumps({'status':'passed_local_http','scenario':scenario,
-        'session_id':sid,'scores':scores,'export':exported,'provider_calls':0,'browser_status':'unassessed',
+        'session_id':sid,'scores':scores,'downloads':downloads,'provider_calls':0,'browser_status':'unassessed',
         'candidate_sha256':hashlib.sha256(candidate_path.read_bytes()).hexdigest()},ensure_ascii=False,indent=2),encoding='utf-8')
 
 
@@ -900,24 +869,6 @@ def main() -> None:
                     _record(evidence, {"scenario": scenario_id, "action": "compact_context", "session_id":session_id,
                                        "response": compacted,"before":before,"after":after,
                                        "model_history_shortened":shortened,"public_originals_preserved":preserved})
-                if "export_markdown" in spec["actions"] and action_allowed("export_markdown"):
-                    exported = _export_evidence(base, run_dir, session_id, _snapshot(base, run_dir, session_id))
-                    _record(evidence, {"scenario": scenario_id, "action": "export_markdown", "session_id":session_id,
-                                       **exported})
-                    if not exported["content_verified"]:
-                        raise ScenarioFailure("scenario_integrity_failure", "owned export does not retain all accepted original bodies")
-                for export_spec in spec.get('reply_exports', []):
-                    rows = [json.loads(line) for line in evidence.read_text('utf-8').splitlines()]
-                    owners = [r for r in rows if r.get('scenario') == scenario_id and r.get('session_id') == session_id
-                              and r.get('turn') == export_spec['turn'] and not r.get('action') and r.get('terminal') == 'completed']
-                    if len(owners) != 1 or export_spec['format'] != 'markdown':
-                        raise ScenarioFailure('scenario_integrity_failure', 'frozen reply export has no unique completed turn')
-                    exported = _export_evidence(base, run_dir, session_id, _snapshot(base, run_dir, session_id),
-                                               reply_id=owners[0]['terminal_payload']['reply_id'])
-                    _record(evidence, {'scenario':scenario_id, 'session_id':session_id, 'action':'export_reply_markdown',
-                                      'turn':export_spec['turn'], **exported})
-                    if not exported['content_verified']:
-                        raise ScenarioFailure('scenario_integrity_failure', 'exact reply export differs from accepted original')
                 state = _json("GET", base + f"/api/sessions/{session_id}")
                 if 'refresh' in spec['actions']:
                     action_allowed('refresh')

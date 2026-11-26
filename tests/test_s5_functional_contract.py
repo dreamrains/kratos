@@ -55,7 +55,8 @@ def test_host_reminder_is_neither_current_request_nor_compaction_boundary(engine
     messages=[{'role':'user','request_id':'original','content':'分析订单总额'}]
     messages += [{'role':'assistant','content':'progress'} for _ in range(24)]
     messages += [{'role':'user','content':'old host reminder without request_id'}]
-    assert loop._build_retrieval_query(messages)=='分析订单总额'
+    from data_agent.agent.request_context import current_request_message
+    assert current_request_message(loop.session_id,messages)['content']=='分析订单总额'
     messages += [{'role':'assistant','content':'progress'} for _ in range(12)]
     assert _find_safe_boundary(messages,10)==0
     loop.messages=messages
@@ -63,7 +64,7 @@ def test_host_reminder_is_neither_current_request_nor_compaction_boundary(engine
     loop.context.turn_state=type('Budget',(),{'should_converge':True})()
     loop._quality_reminder_injected=False
     loop._maybe_inject_quality_reminder()
-    assert loop.messages[-1]['role']=='system' and loop._build_retrieval_query(loop.messages)=='分析订单总额'
+    assert loop.messages[-1]['role']=='system' and current_request_message(loop.session_id,loop.messages)['content']=='分析订单总额'
 
 
 @pytest.mark.parametrize('fatal',[False,True])

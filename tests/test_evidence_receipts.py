@@ -13,7 +13,6 @@ from data_agent.agent.context import use_agent_context
 from data_agent.agent.execution_control import TurnExecutionState
 from data_agent.agent.loop import AgentLoop
 from data_agent.agent.publication.native import resolve_native_products
-from data_agent.agent.workbench_view import build_workbench_view
 from data_agent.tools.analysis_flow import record_evidence_record
 from data_agent.tools.result_reference import load_result_reference
 from data_agent.tools.sandbox import run_python
@@ -255,7 +254,7 @@ def test_publication_boundary_verifies_current_receipted_evidence(engine,monkeyp
     assert state.evidence_records[0]['statistical_detail_status']=='missing'
     assert state.evidence_records[0]['reported_statistical_details']['sample_size']==71
     assert not collect_products(state,loop.session_id)[0]
-    assert state.verification_reports==[] and build_workbench_view(state)['verified_total']==0
+    assert state.verification_reports==[] and state.accepted_answers==[]
 
 
 def test_actual_receipt_chain_survives_turn_routing_state_reset(engine):
@@ -385,3 +384,78 @@ def test_each_comparison_keeps_its_real_sample_and_window_in_one_evidence_record
     cold=next(row for row in restored if row['id']==record['id'])
     assert cold['method_detail']==record['method_detail'] and cold['metrics']==record['metrics']
     assert all(path.read_bytes()==raw for path,raw in zip(paths,originals))
+
+
+def test_fingerprinted_annotation_without_accepted_answer_cannot_grant_verified_evidence(engine) -> None:
+    state = AnalysisSessionState(session_id='verified', data_state='data_loaded')
+    state.evidence_records = [{'id': 'high', 'claim': 'High conclusion', 'confidence': 'high', 'result_summary': '100', 'dataset': 'orders'}, {'id': 'low', 'claim': 'Low conclusion', 'confidence': 'low', 'result_summary': 'ignore', 'dataset': 'orders'}]
+    state.verification_reports = [{'passed_evidence_ids': ['high', 'low'], 'evidence_fingerprint': '2f01245929125bec'}]
+    before = state.to_dict()
+    assert state.to_dict() == before
+    loop, _ = engine
+    state.session_id = loop.session_id
+    loop.context.analysis_state = state
+    before = state.to_dict()
+    from data_agent.agent.publication.products import collect_products
+    claims, artifacts, gaps, hypotheses, effects = collect_products(state, loop.session_id, receipt_ids=set(), hypothesis_refs=[])
+    assert not claims and (not artifacts) and (not effects)
+    assert state.to_dict() == before
+
+
+def test_stale_verification_cannot_grant_current_products(engine) -> None:
+    state = AnalysisSessionState(session_id='stale')
+    state.evidence_records = [{'id': 'ev', 'claim': 'Changed', 'confidence': 'medium', 'result_summary': 'new'}]
+    state.verification_reports = [{'passed_evidence_ids': ['ev'], 'evidence_fingerprint': 'sha256:stale'}]
+    loop, _ = engine
+    state.session_id = loop.session_id
+    loop.context.analysis_state = state
+    before = state.to_dict()
+    from data_agent.agent.publication.products import collect_products
+    claims, artifacts, gaps, hypotheses, effects = collect_products(state, loop.session_id, receipt_ids=set(), hypothesis_refs=[])
+    assert not claims and (not artifacts) and (not effects)
+    assert state.to_dict() == before
+
+
+def test_method_confirmation_remains_in_internal_state_not_public_products(engine):
+    state = AnalysisSessionState(session_id='6ed6b0a043fb_regression', data_state='data_loaded')
+    state.active_scope['active_mode'] = 'data_loaded'
+    state.pending_confirmations = [{'id': 'confirm_roi_method', 'status': 'pending', 'confirmation_type': 'method_confirmation', 'question': '是否按未来 90 天收入与优惠成本评估省钱卡 ROI？', 'blocking_reason': '需要先确认评估周期和 ROI 口径。'}]
+    assert state.pending_confirmations[0]['question'].strip()
+    loop, _ = engine
+    state.session_id = loop.session_id
+    loop.context.analysis_state = state
+    before = state.to_dict()
+    from data_agent.agent.publication.products import collect_products
+    claims, artifacts, gaps, hypotheses, effects = collect_products(state, loop.session_id, receipt_ids=set(), hypothesis_refs=[])
+    assert not claims and (not artifacts) and (not effects)
+    assert state.to_dict() == before
+
+
+def test_unsupported_retention_route_is_exploratory_when_identity_fields_are_missing(engine):
+    state = AnalysisSessionState(session_id='retention_route_regression', data_state='data_loaded')
+    state.active_scope.update({'active_dataset': 'orders', 'active_mode': 'data_loaded'})
+    state.dataset_contracts = [{'dataset': 'orders', 'field_roles': {'date': ['order_date'], 'metrics': ['revenue']}}]
+    state.route_proposals = [{'id': 'route_retention', 'dataset': 'orders', 'direction': 'cohort', 'label': 'Retention', 'evidence_requirements': ['user_id', 'event_date']}]
+    loop, _ = engine
+    state.session_id = loop.session_id
+    loop.context.analysis_state = state
+    before = state.to_dict()
+    from data_agent.agent.publication.products import collect_products
+    claims, artifacts, gaps, hypotheses, effects = collect_products(state, loop.session_id, receipt_ids=set(), hypothesis_refs=[])
+    assert not claims and (not artifacts) and (not effects)
+    assert state.to_dict() == before
+
+
+def test_orphan_relationship_flag_does_not_create_an_actionable_confirmation_gate(engine):
+    state = AnalysisSessionState(session_id='orphan_relationship_regression', data_state='data_loaded')
+    state.active_scope['active_mode'] = 'data_loaded'
+    state.file_relationships = [{'relationship_id': 'rel_orders_coupon', 'status': 'possibly_linked', 'requires_confirmation': True, 'confirmation_type': 'file_relationship_confirmation'}]
+    assert state.file_relationships[0]['relationship_id'] == 'rel_orders_coupon'
+    loop, _ = engine
+    state.session_id = loop.session_id
+    loop.context.analysis_state = state
+    before = state.to_dict()
+    from data_agent.agent.publication.products import collect_products
+    claims, artifacts, gaps, hypotheses, effects = collect_products(state, loop.session_id, receipt_ids=set(), hypothesis_refs=[])
+    assert not claims and (not artifacts) and (not effects)
+    assert state.to_dict() == before

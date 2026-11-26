@@ -506,7 +506,6 @@ class AgentLoop:
         self._prompt_cache: str = ""
         self._prompt_cache_dirty: bool = True
         self._prompt_cache_key: tuple[str, str] | None = None
-        self._knowledge_retrieval_service = None
         self._interrupt_event = threading.Event()
         self._tool_lock = threading.RLock()
         self._compact_state = CompactState()
@@ -514,7 +513,6 @@ class AgentLoop:
         # Host ingestion can capture an input before the first request starts.
         # Absence of a turn must carry no request or action authority.
         self._active_request_frame = None
-        self._publication_rule_context = {}
         self._native_admission_state = None
 
         # 对象绑定
@@ -657,21 +655,7 @@ class AgentLoop:
             if isinstance(client, LLMClient):
                 client.reset_cancellation()
 
-    def _build_retrieval_query(self, messages: list[dict]) -> str:
-        canonical = any(m.get('role') == 'user' and m.get('request_id') for m in messages)
-        for message in reversed(messages):
-            if message.get("role") == "user" and (not canonical or message.get('request_id')):
-                content = message.get("content", "")
-                if isinstance(content, str):
-                    return content[:500]
-        return ""
 
-    def _get_knowledge_retrieval_service(self):
-        if self._knowledge_retrieval_service is None:
-            from data_agent.knowledge.retrieval import KnowledgeRetrievalService
-
-            self._knowledge_retrieval_service = KnowledgeRetrievalService()
-        return self._knowledge_retrieval_service
 
     def _build_system_prompt(self) -> str:
         from data_agent.agent.prompts import (
@@ -679,7 +663,6 @@ class AgentLoop:
             resolve_proficiency,
         )
         from data_agent.session.workspace import workspace
-        from data_agent.knowledge.rules import get_project_rules
 
         tool_list = ", ".join(d['name'] for d in self._tools_for_current_round())
         sid = self.session_id
@@ -740,32 +723,9 @@ class AgentLoop:
                 "当前没有可分析的数据。说明缺少数据并给一个具体上传或选择数据集入口。"
                 "避免推测业务答案或列举未来分析路线。\n</no_data_recovery>\n\n")
 
-        project_rules = get_project_rules()
-        self._effective_rule_context = project_rules.prompt_snapshot(session_id=sid)
-        rules_prompt = self._effective_rule_context['prompt']
-        retrieved_context = ""
-        retrieval_query = self._build_retrieval_query(self.messages)
-        if retrieval_query:
-            try:
-                service = self._get_knowledge_retrieval_service()
-                context = service.retrieve(
-                    retrieval_query,
-                    project_id=self.context.project_name or "",
-                    include_evidence=False,
-                )
-                retrieved_context = service.compose_prompt_context(context)
-            except Exception as exc:
-                logger.warning(
-                    "Knowledge retrieval failed",
-                    extra={"extra_data": {"session_id": sid, "error": str(exc)}},
-                )
-
-
         return build_system_prompt(
             tool_list=tool_list,
-            project_rules=no_data_recovery + rules_prompt,
-            domain_knowledge=retrieved_context,
-            experience_log="",
+            request_context=no_data_recovery,
             session_context=session_ctx,
             user_input=user_input,
             proficiency=proficiency,
@@ -972,7 +932,6 @@ class AgentLoop:
         self._turn_goal_refs = {}
         self._turn_delivery_declarations = {}
         self._active_request_frame = None
-        self._publication_rule_context = {}
         self._native_admission_state = None
         self._turn_tools_used = []
         self._turn_successful_substantive_tools = set()
@@ -999,9 +958,6 @@ class AgentLoop:
         self._publication_audit_used=False
         self._publication_review_metrics=None
         self._accepted_answer=None
-        self._post_commit_export_notice=""
-        self._post_commit_export_failed=False
-        self._post_commit_export_events=[]
         self.context.turn_receipt_ids = []
         self.context.turn_requirement_ids = []
         from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
@@ -1198,7 +1154,6 @@ class AgentLoop:
             self._turn_loaded_data = True
         state = getattr(self.context, "analysis_state", None)
         request_requirements.record_input_attempt(self.context, tool_name, tool_args, structured_data, failed=failed, execution_binding=execution_binding)
-        request_requirements.record_operation_delivery_failure(self.context, tool_name, tool_args, structured_data, failed=failed, execution_binding=execution_binding)
         if failed:
             return ""
 
@@ -1291,11 +1246,8 @@ class AgentLoop:
 
 
     def _persist_accepted_answer(self,assistant_msg,final_text):
-        from data_agent.agent.publication.runtime import commit,export_report_deliveries
-        error=commit(self,assistant_msg,final_text)
-        if error is None:
-            export_report_deliveries(self)
-        return error
+        from data_agent.agent.publication.runtime import commit
+        return commit(self,assistant_msg,final_text)
 
 
     @staticmethod
@@ -2443,8 +2395,6 @@ class AgentLoop:
                         yield {'type': 'error', 'code': exc.code, 'message': str(exc)}
                         return
                     if retained is not None:
-                        for event in self._post_commit_export_events:
-                            yield event
                         yield {'type': 'text_delta', 'text': retained, 'turn_id': None}
                         return
                 if round_failure == "execution_authorization_storage":
@@ -2556,7 +2506,6 @@ class AgentLoop:
                 if persistence_error:
                     yield {"type": "error", "message": persistence_error}
                     return
-                for ev in self._post_commit_export_events:yield ev
                 yield {"type": "text_delta", "text": self._accepted_answer["body"], "turn_id": None}
                 return
 
@@ -2639,7 +2588,7 @@ class AgentLoop:
                         'execution_internal':True,'execution_error':{'turn_id':self._publication_turn_id,
                             'messages':[event['message']]}})
                     return FinalResponse(content=event["message"])
-            return FinalResponse(content=text, execution_notice=getattr(self, "_post_commit_export_notice", ""))
+            return FinalResponse(content=text)
 
     def _maybe_archive(self, user_input: str, reply: str) -> None:
         """当有实质性分析结果时自动归档。"""

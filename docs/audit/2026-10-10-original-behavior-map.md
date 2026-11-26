@@ -1,6 +1,6 @@
 # 原180行为历史合同与现行验证导航
 
-> 2026-11-27范围更新：用户已确认代码阶段检查点4b17993e并授权合入外围删减文档。[删除设计](../superpowers/specs/2026-11-27-peripheral-feature-removal-design.md)维护批准范围；[唯一计划](../superpowers/plans/2026-11-04-requirements-convergence-plan.md)原§7.2.11／16／17维护具体修改、测试迁移和状态。代码删除与测试整改尚未实施、未验，本轮仅文档；原需求／历史证据保留，退出不记通过。
+> 2026-11-27范围更新：用户已确认代码阶段检查点4b17993e并授权合入外围删减文档。[删除设计](../superpowers/specs/2026-11-27-peripheral-feature-removal-design.md)维护批准范围；[唯一计划](../superpowers/plans/2026-11-04-requirements-convergence-plan.md)原§7.2.11／16／17维护具体修改、测试迁移和状态。e1c43566仅合并文档；用户现已明确恢复同包实施及本地验证。实际实施、候选与未验状态只归唯一计划；原需求／历史证据保留，退出不记通过。
 
 > 2026-11-22 目标导航：原行、原方法／数值／模式、原始输入与历史状态继续保留；当前目标为[核心设计](../superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md)的无强制计划主循环、一次范围 C14 和自动证据。原工具／计划／任务内部接口可由新正常链等价承接，不为兼容恢复。外围删除已按用户授权确定，具名范围与替代见[原 77 变更表](2026-10-10-capability-coverage.md#已批准的外围范围变更2026-11-22)；原行保留，批准退出不标 PASS，范围内独有业务断言迁到新正常链。实际状态只见[唯一计划 §7](../superpowers/plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。下文历史“当前”不指新架构已落地。
 

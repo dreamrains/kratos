@@ -151,7 +151,7 @@ def assert_typed_source_reads(loop, original, sources, allowed, *, input_allowed
     registry._before_hooks=[*hooks,lambda name,args:invoked.append((name,args.copy()))]
     before=len(loop.context.analysis_state.tool_receipts)
     try:
-        author,result=run(loop,original,actions,authorized_sources=[*allowed,*map(str,files)],authorized_files=files)
+        author,result=run(loop,original,actions,authorized_sources=[*allowed,*map(str,files)],authorized_files=files, authorization_permissions='all')
     finally:registry._before_hooks=hooks
     actual={args['name'] for name,args in invoked if name=='describe_dataset'}
     receipts=loop.context.analysis_state.tool_receipts[before:]
@@ -163,3 +163,27 @@ def assert_typed_source_reads(loop, original, sources, allowed, *, input_allowed
         assert any(m.get('tool_issue',{}).get('code')=='execution_not_authorized'
             for m in loop.messages if m['role']=='tool')
     return actual
+
+
+def business_scope(*, datasets=('orders',), operations=('inspection','description'), limits=()):
+    return {'decision':'allow',
+        'businesses':[],
+        'sources':[{'source_ref':_source_name,'operations':list(operations),'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(datasets)],
+        'operations':list(operations),
+        'parameter_limits':list(limits),
+        'files':[],
+        'method_limits':[],
+        'answer_refs':[],
+        'output_limits':[]}
+
+
+def authorize_description_request(loop, business_scope):
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.execution_authorization import authorize_once
+    from tests.support.publication_runtime import kernel_request_frame
+    kernel_request_frame(loop,['preview_data','describe_dataset'],
+                         '只读取 orders，预览最多十行，并计算真实记录数。')
+    author=FixedAuthorizationClient(permitted=('preview_data','describe_dataset'),business_scope=business_scope)
+    loop.auxiliary_llm_client=author
+    authorize_once(loop,proposed=[ToolCall('first','preview_data',{'name':'orders','n':10})])
+    return author

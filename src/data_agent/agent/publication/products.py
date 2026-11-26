@@ -106,7 +106,7 @@ def read_products(state, receipt, *, previous=None, for_display=False, implement
     if current is None or current.session_id != state.session_id:
         # These live session/process states cannot be reconstructed from an
         # owned dataset namespace. Preserve unknown rather than fabricate empty.
-        # A cold Workbench read has no live turn. Rehydrate only this receipt's
+        # A cold product read has no live turn. Rehydrate only this receipt's
         # owned persisted inputs into an isolated existing context, then use the
         # same verifier. The supplied session state is read-only here; only
         # this context's private workspace is rehydrated. No tools, task
@@ -242,7 +242,7 @@ def tool_display_projection(context, receipt, public_result):
             if product['id'] not in excluded:
                 if kind=='effect' and product['action'] not in {'record_data_requirement','record_analysis_spec',
                         'record_evidence_record','start_analysis','continue_analysis','withdraw_current_analysis',
-                        'replace_current_analysis_source','export_conversation'}:
+                        'replace_current_analysis_source'}:
                     renderer.add('操作返回已保存：'+product['action']+'；正式内容以本轮答复为准。',
                         part_id=product['id'],kind='effect',ref=product['id'])
                 else:renderer.add_product(kind,product,context=selected,part_id=product['id'],requirement_ids=())
@@ -258,6 +258,87 @@ def tool_display_projection(context, receipt, public_result):
     body=renderer.body or ('工具原件已保存；受限内容未公开。' if scope['output_limits'] else
                           '工具原件已保存；公开内容以本轮正式答复为准。')
     return {'summary':'\n\n'.join([body,*links])}
+
+
+def current_request_products(context, request):
+    """Read only this live request's selected products through the existing Renderer."""
+    if context is None:
+        return []
+    from types import SimpleNamespace
+    from data_agent.session.history import load_canonical_history
+    from . import snapshots
+    from .accepted_answers import _revalidate_filter_scopes
+    from .facts import _filter_historical_producer_receipts, verify_publication_artifacts
+    from .renderer import Renderer, artifact_text, verified_limit_text
+    from .source_archives import verify_publication_source_trust
+    from .source_scope import retained_use_claims
+
+    state, read = context.analysis_state, context.publication_read
+    if (not request or not read or state.session_id != context.session_id
+            or request not in state.answer_requirements or not request.get('request_root')
+            or any(ref.get('snapshot_digest') == read.snapshot.digest for ref in state.accepted_answers)):
+        return []
+    if (read.active_requirements != encode([r for r in state.answer_requirements
+                                           if r.get('lifecycle_status') == 'active'])
+            or read.receipt_ids != tuple(r['id'] for r in state.tool_receipts)
+            or read.receipt_digests != {r['id']: digest(encode(r)) for r in state.tool_receipts
+                                       if r['id'] in read.receipt_digests}):
+        return []
+    host = read.snapshot.as_dict()
+    refs = {ref for (kind, ref), owners in read.default_owners.items()
+            if kind in ('claim', 'artifact') and request['id'] in owners}
+    refs.difference_update(ref for req in host['requirements'] if req['id'] == request['id']
+                           for ref in req.get('disclosure_excluded_refs', ()))
+    claims = [c for c in host['claims'] if c['id'] in refs]
+    artifacts = [a for a in host['artifacts'] if a['id'] in refs]
+    if not claims and not artifacts:
+        return []
+    try:
+        uses = [use for use in host.get('current_use_views', ()) if use['ref'] in refs]
+        _revalidate_filter_scopes([*claims, *retained_use_claims(claims, uses)])
+        verify_product_receipts(context, read,
+            receipt_ids={p['receipt_id'] for c in claims for p in c['basis_refs']},
+            historical=_filter_historical_producer_receipts(claims))
+        loop = SimpleNamespace(session_id=context.session_id, context=context)
+        def selection_current():
+            return snapshots._same_metadata_scope(read.metadata_selection,
+                snapshots._metadata_scope_for_request(loop, load_canonical_history(state.session_id)))
+        if not selection_current():
+            return []
+        verify_publication_source_trust(state, (row for row in read.rows if row['id'] in refs),
+                                        metadata_selection=read.metadata_selection)
+        if not selection_current():
+            return []
+        rows = []
+        for receipt in state.tool_receipts:
+            selected = [c for c in claims if c['basis_refs'][0]['receipt_id'] == receipt['id']]
+            if not selected or receipt.get('request_requirement_id') != request['id']:
+                continue
+            selected, gaps, paths = public_product_view(context, receipt, selected,
+                [g for g in read.gaps if g.get('receipt_id') == receipt['id']],
+                method_members=read.snapshot._method_members)
+            renderer = Renderer(product_detail_paths=paths, method_members=read.snapshot._method_members)
+            renderer.bind_products(selected)
+            for claim in selected:
+                renderer.add_product('claim', claim, context=selected,
+                                     part_id=claim['id'], requirement_ids=())
+            content = '\n\n'.join([renderer.body, *(verified_limit_text(g['public_context'])
+                for g in gaps if g.get('public_context'))]).strip()
+            if content:
+                rows.append({'receipt_id': receipt['id'], 'reply_content': content})
+        from data_agent.session.public_messages import public_chart_artifacts
+        charts = [a for a in artifacts if a.get('type') == 'chart']
+        visible = {a['path'] for a in public_chart_artifacts(state.session_id, context=context)} if charts else set()
+        for chart in charts:
+            path = f"sessions/{state.session_id}/{chart['path']}"
+            if path not in visible or chart['target'].get('completion_gap'):
+                continue
+            verify_publication_artifacts(state.session_id, [chart])
+            rows.append({'receipt_id': chart['target']['receipt_id'], 'reply_content': artifact_text(chart),
+                'reply_artifacts': [dict({k: chart[k] for k in ('id', 'type', 'description', 'sha256')}, path=path)]})
+        return rows
+    except (ValueError, OSError, KeyError, TypeError):
+        return []
 
 
 def _read_current_products(receipt, original, checks=None, checked_frames=None, previous=None, *, effect=None, implementation=None, method_members=None):

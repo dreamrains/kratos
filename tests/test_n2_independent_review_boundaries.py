@@ -96,27 +96,29 @@ def test_same_method_progress_identifies_each_real_source_and_parameter(engine):
     assert len(set(events))==12
 
 
-@pytest.mark.parametrize('streaming',[False,True])
-def test_ordinary_consultation_preserves_general_numeric_knowledge(engine,streaming):
+@pytest.mark.parametrize('streaming', [False, True])
+def test_ordinary_consultation_preserves_general_numeric_knowledge(engine, streaming):
     from tests.support.publication_runtime import AppClient
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    loop,_=engine
-    author=AppClient(loop,authorization_permissions='none')
-    author.native.content='p值取值范围为0到1；它不能直接解释为假设为真的概率。'
-    loop.client=loop.auxiliary_llm_client=author
+    loop, _ = engine
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    author = AppClient(loop, authorization_permissions='none')
+    author.native.content = 'p值取值范围为0到1；它不能直接解释为假设为真的概率。'
+    loop.client = loop.auxiliary_llm_client = author
     if streaming:
-        declare_review_original(loop,original='p值的取值范围是什么？')
-        events=list(loop.stream_turn('p值的取值范围是什么？'))
-        assert not [e for e in events if e['type'] in {'error','suspended'}],events
-        body=''.join(e['text'] for e in events if e['type']=='text_delta')
+        declare_review_original(loop, original='p值的取值范围是什么？')
+        events = list(loop.stream_turn('p值的取值范围是什么？'))
+        assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
+        body = ''.join((e['text'] for e in events if e['type'] == 'text_delta'))
     else:
-        declare_review_original(loop,original='p值的取值范围是什么？')
-        body=loop.run_turn_structured('p值的取值范围是什么？').content
-    assert body==author.native.content
-    stored=load_session(loop.session_id)
-    answer=read_answer(loop.session_id,stored['messages'][-1]['answer_ref'])
-    assert answer['body']==body and answer['audit_status']=='reviewed'
-    assert not answer['source_snapshot']['claims'] and not answer['source_snapshot']['data_identities']
-    assert author.called==2 and len(author.native.audit_requests)==1 and not author.native.authorization_requests
+        declare_review_original(loop, original='p值的取值范围是什么？')
+        body = loop.run_turn_structured('p值的取值范围是什么？').content
+    assert body == author.native.content
+    stored = load_session(loop.session_id)
+    answer = read_answer(loop.session_id, stored['messages'][-1]['answer_ref'])
+    assert answer['body'] == body and answer['audit_status'] == 'reviewed'
+    assert not answer['source_snapshot']['claims'] and (not answer['source_snapshot']['data_identities'])
+    assert author.called == 2 and len(author.native.audit_requests) == 1 and (not author.native.authorization_requests)
     assert not author.native.calls

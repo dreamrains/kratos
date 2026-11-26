@@ -128,7 +128,7 @@ class OriginalReview(_NativeProductModel):
         super().__init__(_original(case), 'experiment', 'describe_dataset', {'name': 'experiment'}, [
             {'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}},
             {'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'quantity': 'mean'}},
-            {'kind': 'artifact', 'scope': {'datasets': ['prepared']}}])
+            {'kind': 'artifact', 'scope': {'datasets': ['prepared']}}], authorization_permissions='all')
 
     def review_live(self, view):
         self.validate_review_input(view)

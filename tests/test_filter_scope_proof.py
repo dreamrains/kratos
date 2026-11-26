@@ -949,7 +949,6 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
         if subject == 'parent_window':
             from data_agent.web.app import create_app
             from data_agent.web.agent_manager import AgentManager
-            from data_agent.tools.report import export_assistant_reply
             from data_agent.session.history import load_session
             cold_app=create_app();cold_app.config['agent_manager']=AgentManager(client_factory=lambda **kw:object())
             def cold_display():
@@ -962,15 +961,10 @@ def test_one_native_fact_keeps_two_real_baseline_subjects_without_retargeting(en
             assert owner['content']==answer['body'] and cold_app.config['agent_manager'].get(loop.session_id) is None
             assert Context().run(accepted_answer_owner.read_answer,loop.session_id,reference)==answer
             terminal=next(m for m in load_session(loop.session_id)['messages'] if m.get('answer_ref')==reference)
-            exported=Context().run(export_assistant_reply,loop.session_id,format='markdown',reply_id=terminal['reply_id'])
-            assert exported['status']=='exported'
-            actual_md=(cfg.sessions_resolved.parent/exported['artifact_path']).read_bytes()
-            md_text=actual_md.decode('utf-8').replace('\r\n','\n')
-            assert answer['body'] in md_text
-            assert 'same_payload_requirement_v1' not in md_text
+            assert terminal['content']==answer['body']
+            assert 'same_payload_requirement_v1' not in answer['body']
             assert accepted_answer_owner.read_answer(loop.session_id,reference)==answer
-            observations.save('exact-baselines-persisted-cold-md',reference=reference,logical_baselines=exact,
-                cold=cold,exported=exported,actual_md_sha256=__import__('hashlib').sha256(actual_md).hexdigest())
+            observations.save('exact-baselines-persisted-cold',reference=reference,logical_baselines=exact,cold=cold)
 
 
 def test_selected_product_view_rejects_real_post_frame_changes_at_their_original_owner(engine, monkeypatch, tmp_path):

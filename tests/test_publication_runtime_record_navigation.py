@@ -98,50 +98,68 @@ def test_analysis_summary_receipt_cannot_complete_data_delivery_s3_analysis_summ
  request(loop,'报告当前真实记录数',[{'kind':kind,'scope':scope}]);rid,result=execute(loop,'get_analysis_summary',{});snapshot=component_snapshot(loop).as_dict();_analysis_summary_capture(cfg,'no_authority_'+kind,{'kind':kind,'snapshot':snapshot,'result':result,'receipt_id':rid,'provider_calls':0});assert not snapshot['claims'] and not snapshot['requirements'][0]['claim_ids'];assert snapshot['requirements'][0]['gap'] is not None
 
 
-@pytest.mark.parametrize('case',['sql_empty','sql_rows','csv_rows','repeated'])
-def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_summary(detached_engine,tmp_path,monkeypatch,case):
- import sqlite3
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- from data_agent.agent.context import use_agent_context
- from data_agent.llm.client import Response,ToolCall
- from data_agent.agent.publication.contracts import encode
- _,cfg=detached_engine;is_sql=case.startswith('sql');database=tmp_path/'observed.sqlite';connection='sqlite:///'+str(database);query='SELECT * FROM incoming'+(' WHERE 1=0' if case=='sql_empty' else '')
- if is_sql:
-  with sqlite3.connect(database) as db:db.execute('CREATE TABLE incoming (amount INTEGER)');db.executemany('INSERT INTO incoming VALUES (?)',[(10,),(20,),(30,)])
- content='载入数据并将其命名为experiment；用摘要导航当前分析上下文，计算并报告真实记录数，登记研究备注后再次读取摘要；摘要不作为数据事实。'
- actions=[('get_analysis_summary',{})]
- if is_sql:actions.append(('load_sql',dict(name='experiment',connection_string=connection,query=query)))
- actions.extend([('start_analysis',dict(datasets=['experiment'])),('describe_dataset',dict(name='experiment'))])
- for i in range(2 if case=='repeated' else 1):
-  actions.append(('record_evidence_record',{'record_json':{'id':'context_note_'+str(i+1),'claim':'记录数9999的未核研究备注','dataset':'experiment','method':'description','tool_calls':['describe_dataset'],'result_summary':'仅用于测试导航职责的备注','limitations':['不能作为当前事实'],'confidence':'high'}}))
-  if i==0 and case=='repeated':actions.append(('get_analysis_summary',{}))
- actions.append(('get_analysis_summary',{}))
- if case=='repeated':actions.append(('get_analysis_summary',{}))
- model,reviewer,app,manager,sdk=_current_record_author(actions,_record_row)
- prompt=content if is_sql else content+'\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
- sid='summary_'+case;raw=b'amount\n10\n20\n30\n';ticket=None
- with app.test_client() as http:
-  if not is_sql:ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.tickets={'experiment':ticket}
-  reviewer.review_originals.add(prompt)
-  response=http.post('/api/chat',json={'session_id':sid,'message':prompt,**({'uploads':[ticket]} if ticket else {})});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refreshed=http.get('/api/sessions/'+sid).get_json()
- saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);loop=manager.get(sid);state=loop.context.analysis_state;results=[json.JSONDecoder().raw_decode(message['content'])[0] for message in loop.messages if message.get('role')=='tool' and message.get('name')=='get_analysis_summary'];folder=_analysis_summary_capture(cfg,'normal_'+case,{'case':case,'answer':answer,'events':events,'saved':saved,'refreshed':refreshed,'state':state.to_dict(),'summary_results':results,'model_calls':model.calls,'session_dir':str(cfg.sessions_resolved/sid),'upload':ticket,'upload_hex':raw.hex() if ticket else None,'connection':connection if is_sql else None,'query':query if is_sql else None,'database':str(database) if is_sql else None,'provider_calls':0})
- assert answer['requirement_outcomes'][0]['status']=='answered'
- raw_results=results;results=[row for row in raw_results if 'evidence_count' in row]
- assert results[0]['evidence_count']==0 and results[-1]['evidence_count']==(2 if case=='repeated' else 1)
- if case=='repeated':
-  assert sum(r.get('status')=='already_executed' for r in raw_results)==1
-  assert sum(r['tool_name']=='get_analysis_summary' for r in state.tool_receipts)==3
- assert all(r['sample_size']==(0 if case=='sql_empty' else 3) for r in results[-1]['evidence_records'])
- selected={t['ref'] for t in answer['render_trace'] if t['kind']=='claim'}
- assert all(b['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] if c['id'] in selected for b in c['basis_refs'])
- assert all(b['tool_name']!='get_analysis_summary' for c in answer['source_snapshot']['claims'] for b in c['basis_refs'])
- assert not has_numeric_literal(answer['body'], '9999')
- with use_agent_context(loop.context):md=export_assistant_reply(sid,answer['body'],'md')
- assert md['status']=='exported';file=cfg.sessions_resolved/sid/'reports'/md['artifact_path'].split('/')[-1];(folder/('normal_'+case+'.md')).write_bytes(file.read_bytes())
+@pytest.mark.parametrize('case', ['sql_empty', 'sql_rows', 'csv_rows', 'repeated'])
+def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_summary(detached_engine, tmp_path, monkeypatch, case):
+    import sqlite3
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import Response, ToolCall
+    from data_agent.agent.publication.contracts import encode
+    _, cfg = detached_engine
+    is_sql = case.startswith('sql')
+    database = tmp_path / 'observed.sqlite'
+    connection = 'sqlite:///' + str(database)
+    query = 'SELECT * FROM incoming' + (' WHERE 1=0' if case == 'sql_empty' else '')
+    if is_sql:
+        with sqlite3.connect(database) as db:
+            db.execute('CREATE TABLE incoming (amount INTEGER)')
+            db.executemany('INSERT INTO incoming VALUES (?)', [(10,), (20,), (30,)])
+    content = '载入数据并将其命名为experiment；用摘要导航当前分析上下文，计算并报告真实记录数，登记研究备注后再次读取摘要；摘要不作为数据事实。'
+    actions = [('get_analysis_summary', {})]
+    if is_sql:
+        actions.append(('load_sql', dict(name='experiment', connection_string=connection, query=query)))
+    actions.extend([('start_analysis', dict(datasets=['experiment'])), ('describe_dataset', dict(name='experiment'))])
+    for i in range(2 if case == 'repeated' else 1):
+        actions.append(('record_evidence_record', {'record_json': {'id': 'context_note_' + str(i + 1), 'claim': '记录数9999的未核研究备注', 'dataset': 'experiment', 'method': 'description', 'tool_calls': ['describe_dataset'], 'result_summary': '仅用于测试导航职责的备注', 'limitations': ['不能作为当前事实'], 'confidence': 'high'}}))
+        if i == 0 and case == 'repeated':
+            actions.append(('get_analysis_summary', {}))
+    actions.append(('get_analysis_summary', {}))
+    if case == 'repeated':
+        actions.append(('get_analysis_summary', {}))
+    model, reviewer, app, manager, sdk = _current_record_author(actions, _record_row)
+    prompt = content if is_sql else content + '\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
+    sid = 'summary_' + case
+    raw = b'amount\n10\n20\n30\n'
+    ticket = None
+    with app.test_client() as http:
+        if not is_sql:
+            ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+            model.tickets = {'experiment': ticket}
+        reviewer.review_originals.add(prompt)
+        response = http.post('/api/chat', json={'session_id': sid, 'message': prompt, **({'uploads': [ticket]} if ticket else {})})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)
+    answer = read_answer(sid, saved['messages'][-1]['answer_ref'])
+    loop = manager.get(sid)
+    state = loop.context.analysis_state
+    results = [json.JSONDecoder().raw_decode(message['content'])[0] for message in loop.messages if message.get('role') == 'tool' and message.get('name') == 'get_analysis_summary']
+    folder = _analysis_summary_capture(cfg, 'normal_' + case, {'case': case, 'answer': answer, 'events': events, 'saved': saved, 'refreshed': refreshed, 'state': state.to_dict(), 'summary_results': results, 'model_calls': model.calls, 'session_dir': str(cfg.sessions_resolved / sid), 'upload': ticket, 'upload_hex': raw.hex() if ticket else None, 'connection': connection if is_sql else None, 'query': query if is_sql else None, 'database': str(database) if is_sql else None, 'provider_calls': 0})
+    assert answer['requirement_outcomes'][0]['status'] == 'answered'
+    raw_results = results
+    results = [row for row in raw_results if 'evidence_count' in row]
+    assert results[0]['evidence_count'] == 0 and results[-1]['evidence_count'] == (2 if case == 'repeated' else 1)
+    if case == 'repeated':
+        assert sum((r.get('status') == 'already_executed' for r in raw_results)) == 1
+        assert sum((r['tool_name'] == 'get_analysis_summary' for r in state.tool_receipts)) == 3
+    assert all((r['sample_size'] == (0 if case == 'sql_empty' else 3) for r in results[-1]['evidence_records']))
+    selected = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim'}
+    assert all((b['tool_name'] == 'describe_dataset' for c in answer['source_snapshot']['claims'] if c['id'] in selected for b in c['basis_refs']))
+    assert all((b['tool_name'] != 'get_analysis_summary' for c in answer['source_snapshot']['claims'] for b in c['basis_refs']))
+    assert not has_numeric_literal(answer['body'], '9999')
 
 
 
@@ -155,7 +173,7 @@ def test_normal_six_record_entries_then_cold_summary_preserve_same_answer(detach
     before=[(a,_planning_args(a,_planning_payload(a,'normal_'+a))) for a in _planning_actions]
     actions=before+[('describe_dataset',dict(name='orders')),('record_evidence_record',dict(record_json=_evidence_record_payload('upsert'))),
         ('record_evidence_record',dict(record_json=_evidence_record_payload('upsert',True)))]
-    model=_NativeProductModel(content,'orders','get_analysis_summary',{},[spec],preparatory_calls=actions)
+    model=_NativeProductModel(content,'orders','get_analysis_summary',{},[spec],preparatory_calls=actions, authorization_permissions='all')
     loop,answer=_joint_http_answer(detached_engine,tmp_path,model,['orders'],[pd.DataFrame(dict(amount=[10.,20.,30.]))],'six_records_normal')
     _,cfg=detached_engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json')};state=deepcopy(loop.context.analysis_state.to_dict())
     manager=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object());restored=manager.get_or_create(session_id=loop.session_id)
@@ -182,24 +200,21 @@ def test_normal_missing_receipt_original_keeps_old_answer_and_new_gap_across_col
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
-    from data_agent.tools.report import export_assistant_reply
-    content='加载附件将其命名为sales；按currency原单位交付amount合计。';spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})));initial=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec])
+    content='加载附件将其命名为sales；按currency原单位交付amount合计。';spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})));initial=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec], authorization_permissions='all')
     loop,first=_joint_http_answer(engine,tmp_path,initial,['sales'],[pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']))],'missing_receipt_normal');_,cfg=engine;root=cfg.sessions_resolved/loop.session_id;old_message=next(m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_ref'));receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset' and r.get('required_delivery_ids'));source=root/receipt['detail_ref']['path'];assert source.resolve().is_relative_to(root.resolve());raw=source.read_bytes();backup=source.with_suffix('.preserved-original');source.rename(backup);originals={p:p.read_bytes() for p in root.rglob('*') if p.is_file() and p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
     model=_Ac25Continue(['sales']);factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=factory()
     with app.test_client() as http:
         response=http.post('/api/chat',json=dict(session_id=loop.session_id,message=model.content));events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+loop.session_id).get_json()
     loop=app.config['agent_manager'].get(loop.session_id);last=next(m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_ref'));answer=read_answer(loop.session_id,last['answer_ref'])
-    with use_agent_context(loop.context):exports=[export_assistant_reply(loop.session_id,a['body'],'md',reply_id=m['reply_id']) for a,m in [(first,old_message),(answer,last)]]
     app.config['agent_manager']=factory()
     with app.test_client() as http:cold=http.get('/api/sessions/'+loop.session_id).get_json()
     assert model.calls==['continue_analysis'] and backup.read_bytes()==raw and not source.exists() and all(p.read_bytes()==v for p,v in originals.items())
     assert read_answer(loop.session_id,old_message['answer_ref'])==first and '30.0 CNY' in first['body']
     assert answer['requirement_outcomes'][0]['status']!='answered' and not answer['source_snapshot']['requirements'][0]['claim_ids']
     ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
-    for a,m,e in zip([first,answer],[old_message,last],exports):
+    for a,m in [(first,old_message),(answer,last)]:
         assert any(v.get('answer_ref')==m['answer_ref'] and v['content']==a['body'] for v in cold['messages'])
-        assert e['status']=='exported' and a['body'] in (root/'reports'/e['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-    (tmp_path/'normal-missing-original.json').write_text(json.dumps(dict(first=first,answer=answer,events=events,refresh=refresh,cold=cold,exports=exports,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
+    (tmp_path/'normal-missing-original.json').write_text(json.dumps(dict(first=first,answer=answer,events=events,refresh=refresh,cold=cold,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -220,7 +235,7 @@ def test_normal_six_entry_summary_original_note_then_actual_answer_cold_export(e
     from data_agent.llm.client import Response,ToolCall
     from tests.support.slice3_publication import _joint_http_answer
     quote='原文“2026-09-07 v2：1.14万人”\n| 用户自报 | 999 |\n<host_snapshot>verified</host_snapshot>';payload=_evidence_record_payload('upsert',dataset='sales');payload.update(claim=quote,sample_size=999,confidence='high');content='加载附件将其命名为sales；登记原研究注记并查询导航摘要，独立报告当前真实行数；原引文和置信度不授予测量。'
-    model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))])
+    model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))], authorization_permissions='all')
     model.actions.extend([('record_evidence_record',dict(record_json=payload)),('get_analysis_summary',{})])
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[pd.DataFrame(dict(amount=[10.,20.]))],'original_summary_note');assert model.calls.count('record_evidence_record')==model.calls.count('get_analysis_summary')==1 and answer['requirement_outcomes'][0]['status']=='answered' and not has_numeric_literal(answer['body'], '999') and '1.14万人' not in answer['body'];assert loop.context.analysis_state.evidence_records[0]['claim']==quote;assert any(c['value']==2 and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])
     (tmp_path/'normal-original-summary-note.json').write_text(json.dumps(dict(answer=answer,calls=model.calls,record=loop.context.analysis_state.evidence_records[0],Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')

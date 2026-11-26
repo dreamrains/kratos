@@ -34,7 +34,7 @@ def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decisi
                 assert [m['content'] for m in messages if m['role'] == 'user'] == ['你好']
             return super().chat(messages, system, tools, **kwargs)
 
-    author = Greeting('你好。请说明你的分析目标。', None, None, None, [])
+    author = Greeting('你好。请说明你的分析目标。', None, None, None, [], authorization_permissions='all')
     loop.client = loop.auxiliary_llm_client = author
     declare_review_original(loop,original='你好')
     result = loop.run_turn_structured('你好')
@@ -51,37 +51,28 @@ def test_greeting_uses_one_isolated_answer_without_project_data_or_legacy_decisi
     assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
 
 
-@pytest.mark.parametrize('question', [
-    '你好，请计算orders的amount合计，保留方法边界。',
-    'Hello, please calculate the amount total in orders and retain the method boundary.',
-])
-def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(
-        engine, question):
+@pytest.mark.parametrize('question', ['你好，请计算orders的amount合计，保留方法边界。', 'Hello, please calculate the amount total in orders and retain the method boundary.'])
+def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(engine, question):
     from tests.support.publication_runtime import AppClient
     from tests.test_execution_authorization import PermissionClient, install, accepted
-
     loop, _ = engine
-    main = AppClient(loop, 'describe_dataset', {'name': 'orders', 'sum_columns': ['amount']})
-    main.native.actions = [
-        ('start_analysis', {'datasets': ['orders']}),
-        ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}),
-    ]
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    main = AppClient(loop, 'describe_dataset', {'name': 'orders', 'sum_columns': ['amount']}, authorization_permissions='all')
+    main.native.actions = [('start_analysis', {'datasets': ['orders']}), ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})]
     main.native.batch_actions = True
-    author = PermissionClient(request=question,
-                              permitted=('start_analysis', 'describe_dataset'), main=main)
+    author = PermissionClient(request=question, permitted=('start_analysis', 'describe_dataset'), main=main)
     install(loop, author, 'direct')
-    declare_review_original(loop,original=question)
+    declare_review_original(loop, original=question)
     result = loop.run_turn_structured(question)
     answer = accepted(loop)
     assert result.content == answer['body'] and '180' in answer['body']
-    values = [c['value'] for c in answer['source_snapshot']['claims']
-              if c['target'].get('metric') == 'amount' and c['target'].get('statistic') == 'sum']
+    values = [c['value'] for c in answer['source_snapshot']['claims'] if c['target'].get('metric') == 'amount' and c['target'].get('statistic') == 'sum']
     assert values == [180]
     assert len(author.authorizations) == len(main.native.audit_requests) == 1
-    assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts] == [
-        'start_analysis', 'describe_dataset']
-    assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
-    root = next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
+    assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts] == ['start_analysis', 'describe_dataset']
+    assert all((o['status'] == 'answered' for o in answer['requirement_outcomes']))
+    root = next((r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')))
     assert root['original_text'] == question
     assert not loop.context.analysis_state.pending_confirmations
 

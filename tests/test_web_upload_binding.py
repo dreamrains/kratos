@@ -748,7 +748,7 @@ def test_existing_destination_does_not_need_longer_atomic_path_s3_upload_atomic(
   try:uploads._write_json_atomic(dest,{'value':'new exact'})
   except OSError as exc:error={'type':type(exc).__name__,'message':str(exc)}
   actual=json.loads(dest.read_text(encoding='utf-8'));_save_upload_atomic_probe(route+str(length)+'.json',{'route':route,'root_length':length,'destination_length':len(str(dest.resolve())),'original_temp_length':len(str(dest.with_name('.upload.json.'+'b'*32+'.tmp').resolve())),'result':actual,'error':error,'provider_calls':0});assert error is None and actual=={'value':'new exact'};return
- content='加载上传数据并将其命名为experiment；报告当前真实记录数。';model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager
+ content='加载上传数据并将其命名为experiment；报告当前真实记录数。';model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}], authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager
  with app.test_client() as h:
   response=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data');ticket=response.get_json();assert response.status_code==200,ticket;model.ticket=ticket
   if route=='binding':

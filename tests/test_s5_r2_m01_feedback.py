@@ -25,7 +25,6 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
     from data_agent.agent.publication.numeric_literals import numeric_atoms
     from tests.support.audit_return import admit_review, review_parts, document, bind
     from data_agent.agent.publication.contracts import ContractError, encode, digest
-    from data_agent.knowledge.rules import ProjectRules
     from data_agent.llm.client import Response, ToolCall, bind_request_purpose, bind_request_frame
 
     request_path, arguments_path = FIXTURE / 'q1-audit-request.json', FIXTURE / 'q1-audit-arguments.json'
@@ -41,14 +40,12 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
         admit_review(frozen_request, historical)
     assert old_request.value.code == 'audit_request_version'
 
-    # A new, explicitly configured author input, not proof that v5 had this
-    # rule origin. Historical bytes remain unchanged and never execute.
-    rules=ProjectRules(tmp_path/'current-rules.md')
-    rules.path.write_text('- significance_alpha: 0.05\n',encoding='utf-8')
+    # The historical file-rule premise is retired. Keep all four original
+    # paragraphs and protocol witnesses, but grant no project alpha origin.
     request=deepcopy(frozen_request);request['schema']=AUDIT_REQUEST_SCHEMA
-    request['rule_context']=rules.prompt_snapshot()
-    catalog=build_reference_catalog([],requirements=request['requirements'],rule_context=request['rule_context'])
-    alpha, = [key for key,row in catalog.items() if row.get('rule_id')=='project_alpha']
+    catalog=build_reference_catalog([],requirements=request['requirements'])
+    assert not any(row.get('rule_id')=='project_alpha' for row in catalog.values())
+    alpha='retired-project-alpha-reference'
     contents=[p for p in request['parts'] if p['kind']=='text']
     root=next(p for p in request['parts'] if p.get('request_root'))
     assert root['text']=='什么是 p 值，如何正确解释？' and len(contents)==4
@@ -109,11 +106,19 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
     replacements=[(m.start(),m.end(),{'ref':alpha}) for m in re.finditer(r'0\.05',fourth)]
     assert len(replacements)==1
     authored.append(interleave(fourth,replacements))
+    unavailable={contents[1]['part_id'],contents[3]['part_id']}
+    local_compiled=compile_runs([example(local,'示例',{'r':.12,'p':.03,'null':0},['r','p','null'],['0.12','0.03','0'])],catalog)
+    assert local_compiled['text']==local
     for part,runs in zip(contents,authored):
-        compiled=compile_runs(runs,catalog)
-        assert compiled['text']==part['text']
-        assert compiled['claim_refs']==compiled['selected_claim_refs']==[]
-        part['host_bindings']=compiled['host_bindings']
+        if part['part_id'] in unavailable:
+            with pytest.raises(ContractError) as absent:compile_runs(runs,catalog)
+            assert absent.value.code=='answer_reference_foreign'
+            part['host_bindings']=[]
+        else:
+            compiled=compile_runs(runs,catalog)
+            assert compiled['text']==part['text']
+            assert compiled['claim_refs']==compiled['selected_claim_refs']==[]
+            part['host_bindings']=compiled['host_bindings']
 
     # Two original questions, bound by the host before dispatch. The model
     # cannot return their coordinates, count, types or support choices.
@@ -131,8 +136,8 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
     with pytest.raises(ContractError) as old_channel:
         admit_review(request,historical_current,expected_frame=frame)
     assert old_channel.value.code=='typed_audit_required'
-    rows=[{'part_id':part['part_id'],'disposition':'accept',
-           'reason':original['decisions'][part['decision_slot']]['reason']}
+    rows=[{'part_id':part['part_id'],'disposition':'gap' if part['part_id'] in unavailable else 'accept',
+           'reason':'Current request/history supplies no agreed project significance threshold.' if part['part_id'] in unavailable else original['decisions'][part['decision_slot']]['reason']}
           for part in contents]
     corrected=document(request,rows)
     assert set(corrected)=={'command','decisions'} and set(corrected['decisions'])=={'part_0','part_1','part_2','part_3'}
@@ -152,20 +157,23 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
         return review_parts(request,once)
     decisions,status=review(wrong_level)
     assert status=='incomplete'
-    assert all(decisions[p['part_id']]['disposition']=='accept' for p in contents)
+    assert all(decisions[p['part_id']]['disposition']==('gap' if p['part_id'] in unavailable else 'accept') for p in contents)
     assert any(issue['code']=='audit_part_ref' and issue['path']==['decisions','obligation_checks']
                for row in decisions.values() for issue in row.get('issues',[]))
     moved=deepcopy(wrong_level);moved['decisions'].pop('obligation_checks')
     assert moved==corrected
     decisions,status=review(moved)
-    assert status=='reviewed' and all(row['disposition']=='accept' for row in decisions.values())
+    assert status=='reviewed'
+    assert all(decisions[p['part_id']]['disposition']==('gap' if p['part_id'] in unavailable else 'accept') for p in contents)
     checks=decisions[root['part_id']]['obligation_checks']
     assert [c['source'] for c in checks]==[r['source'] for r in root['unsettled_ranges']]
     assert len(checks)==2 and all(c['kind']=='explanation' and c['outcome']=='satisfied' for c in checks)
     assert len(calls)==2 and all(call==before_review for call in calls) and request==before_review
     assert [p['text'] for p in contents]==[p['text'] for p in frozen_request['parts'] if p['kind']=='text']
     for part in contents:
-        assert decisions[part['part_id']]['reason']==original['decisions'][part['decision_slot']]['reason']
+        if part['part_id'] not in unavailable:
+            assert decisions[part['part_id']]['reason']==original['decisions'][part['decision_slot']]['reason']
+        else:assert not part['host_bindings']
     assert original==frozen_original and request_path.read_bytes()==request_bytes and arguments_path.read_bytes()==arguments_bytes
 
 
@@ -221,7 +229,8 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
     from tests.support.plan_inputs import comparison_goal_deliveries
     from tests.test_trusted_publication_runtime import request
     from tests.test_trusted_publication_semantics import execute
-    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.renderer import Renderer
     loop, cfg = engine
     data = pd.read_csv(FIXTURE / 'M01-action.csv', parse_dates=['date'])
     from tests.support.publication_inputs import persist_original_data
@@ -237,19 +246,24 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
     assert {key: (value['period_a'], value['period_b']) for key, value in result['metrics'].items()} == {
         'amount': (700, 770), 'campaign_cost': (140, 175), 'net_contribution': (560, 595), 'orders': (70, 77)}
     component_snapshot(loop)  # Persist the same verified sources used by cold product readers.
-    groups = build_workbench_view(loop.context.analysis_state)['current_results']
-    group = next(g for g in groups if g['receipt_id'] == rid)
-    assert group['status'] == 'ready'
-    assert '前期：2026-09-07—2026-09-13（7天；7条）' in group['rendered_content']
-    assert '后期：2026-09-14—2026-09-20（7天；7条）' in group['rendered_content']
-    assert '未知天' not in group['rendered_content'] and '未知条' not in group['rendered_content']
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    claims,gaps,paths=read_products(loop.context.analysis_state,receipt,for_display=True)
+    assert claims and not gaps
+    renderer=Renderer(product_detail_paths=paths)
+    renderer.bind_products(claims)
+    for claim in claims:renderer.add_product('claim',claim,context=claims,part_id=claim['id'],requirement_ids=())
+    rendered=renderer.body
+    assert '前期：2026-09-07—2026-09-13（7天；7条）' in rendered
+    assert '后期：2026-09-14—2026-09-20（7天；7条）' in rendered
+    assert '未知天' not in rendered and '未知条' not in rendered
     assert not loop.context.analysis_state.accepted_answers  # A product view is not task completion.
-    (tmp_path / 'q4-workbench-product.json').write_text(json.dumps(group, ensure_ascii=False), 'utf-8')
+    (tmp_path / 'q4-workbench-product.json').write_text(json.dumps({'receipt_id':rid,'body':rendered}, ensure_ascii=False), 'utf-8')
     receipt = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == rid)
     path = cfg.sessions_resolved / loop.session_id / receipt['detail_ref']['path']
     path.write_bytes(path.read_bytes() + b' ')
-    invalid = next(g for g in build_workbench_view(loop.context.analysis_state)['current_results'] if g['id'] == rid)
-    assert invalid['status'] == 'unavailable' and invalid['rendered_content'] == ''
+    from data_agent.agent.publication.contracts import ContractError
+    with pytest.raises(ContractError) as error:read_products(loop.context.analysis_state,receipt,for_display=True)
+    assert error.value.code=='result_file_digest'
 
 
 @pytest.mark.parametrize('streaming', [False, True])

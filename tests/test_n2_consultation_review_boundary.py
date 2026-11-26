@@ -93,7 +93,6 @@ def test_numeric_consultation_requires_actual_current_review(engine,streaming,re
 def test_general_numeric_knowledge_survives_same_once_review_and_cold_export(engine,streaming,question,knowledge):
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
     loop,cfg=engine;author=FixedAuthor(knowledge)
     body,_=turn(loop,question,author,streaming)
     assert body==knowledge and len(author.generations)==len(author.reviews)==1
@@ -101,9 +100,9 @@ def test_general_numeric_knowledge_survives_same_once_review_and_cold_export(eng
     assert answer['body']==body and answer['audit_status']=='reviewed'
     assert answer['requirement_outcomes'][0]['status']=='answered'
     assert not answer['source_snapshot']['claims'] and not answer['source_snapshot']['data_identities']
-    result=export_assistant_reply(loop.session_id,format='markdown',reply_id=message['reply_id'],include_charts=False)
-    report=cfg.sessions_resolved/loop.session_id/'reports'/result['artifact_path'].split('/')[-1]
-    assert body in report.read_text(encoding='utf-8') and answer['answer_id'] in report.read_text(encoding='utf-8')
+    from contextvars import Context
+    cold=Context().run(read_answer,loop.session_id,message['answer_ref'])
+    assert cold==answer and cold['body']==knowledge
 
 
 @pytest.mark.parametrize('streaming', [False, True])
@@ -256,12 +255,15 @@ def test_gap_cannot_retain_unbound_data_number_or_complete_empty_delivery(engine
 
 def test_normal_typed_generation_preserves_numeric_knowledge_admission(engine):
     from tests.support.publication_runtime import AppClient
-    loop,_=engine;author=AppClient(loop,authorization_permissions='none')
-    author.native.content='p值的取值范围为0到1。'
-    body,_=turn(loop,'p值的取值范围是什么？',author,False)
-    assert body==author.native.content and len(author.native.audit_requests)==1
-    assert loop._accepted_answer['audit_status']=='reviewed'
-    assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
+    loop, _ = engine
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    author = AppClient(loop, authorization_permissions='none')
+    author.native.content = 'p值的取值范围为0到1。'
+    body, _ = turn(loop, 'p值的取值范围是什么？', author, False)
+    assert body == author.native.content and len(author.native.audit_requests) == 1
+    assert loop._accepted_answer['audit_status'] == 'reviewed'
+    assert loop._accepted_answer['requirement_outcomes'][0]['status'] == 'answered'
     assert not loop._accepted_answer['source_snapshot']['claims']
 
 

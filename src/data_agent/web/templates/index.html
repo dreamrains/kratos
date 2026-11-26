@@ -1,13 +1,11 @@
 {% extends "base.html" %}
 
 {% block body %}
-<div class="flex h-full min-h-0 overflow-hidden" x-data="chatApp()" x-init="init()"
-     @keydown.escape.window="if (workbenchDrawerOpen) closeWorkbenchDrawer()"
-     @resize.window="if (workbenchDrawerOpen && window.innerWidth >= 1280) closeWorkbenchDrawer(false)">
+<div class="flex h-full min-h-0 overflow-hidden" x-data="chatApp()" x-init="init()">
 
     <!-- Sidebar -->
     <aside class="w-72 min-h-0 overflow-hidden sidebar-panel border-r border-stone-200 dark:border-stone-800 flex flex-col shrink-0 transition-all duration-200"
-           :class="{ 'w-0 border-r-0': sidebarCollapsed }" :inert="workbenchDrawerOpen">
+           :class="{ 'w-0 border-r-0': sidebarCollapsed }">
 
         <!-- Header -->
         <div class="p-4 border-b border-stone-200 dark:border-stone-800">
@@ -129,7 +127,7 @@
     </aside>
 
     <!-- Main Area -->
-    <main class="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-stone-50 dark:bg-stone-950" :inert="workbenchDrawerOpen">
+    <main class="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden bg-stone-50 dark:bg-stone-950">
 
         <!-- Top Bar -->
         <header class="h-11 border-b border-stone-200 dark:border-stone-800 flex items-center px-4 shrink-0 top-bar z-10">
@@ -151,9 +149,7 @@
                     <span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>
                     本地执行
                 </span>
-                <button type="button" x-ref="workbenchOpener" @click="openWorkbenchDrawer()"
-                        class="xl:hidden px-2 py-1 text-xs rounded-lg border border-stone-200 dark:border-stone-700 text-stone-600 dark:text-stone-300 shrink-0"
-                        aria-controls="analysisWorkbench" :aria-expanded="workbenchDrawerOpen" title="打开分析工作台">工作台</button>
+
                 <!-- Compact button (left of capacity indicator) -->
                 <button @click="compactContext()" class="p-1.5 rounded-lg hover:bg-stone-200/60 dark:hover:bg-stone-800 text-stone-500 transition-colors flex items-center justify-center" :disabled="!currentSessionId || isCompact" :class="{'opacity-40 cursor-not-allowed': !currentSessionId || isCompact}" title="压缩上下文">
                     <span class="kratos-icon kratos-icon-compact" style="--kratos-icon-url: url('{{ url_for('static', filename='icons/kratos-compress.svg') }}')" aria-hidden="true"></span>
@@ -235,7 +231,7 @@
                                 </template>
                                 <div x-show="turn.content" class="prose prose-sm dark:prose-invert max-w-none leading-7" x-html="renderMarkdown(turn.content, turn)"></div>
                                 <template x-if="turn.replyId && turn.answerId && !turn.isResponding">
-                                  <details class="workbench-conclusion-details mt-2" data-testid="accepted-reply-evidence"
+                                  <details class="answer-evidence-details mt-2" data-testid="accepted-reply-evidence"
                                            @toggle="if ($el.open) loadReplyEvidence(turn)">
                                     <summary>查看本答复的正式证据</summary>
                                     <p x-show="turn.evidenceLoading" role="status" class="text-xs text-stone-500 mt-2">正在读取原答复证据…</p>
@@ -293,7 +289,7 @@
                                                         class="w-full border-0" style="height:450px"></iframe>
                                                 <div class="hidden p-4 text-center text-stone-400 text-sm">
                                                     <p>鍔犺浇浜у嚭鐗╁け璐ャ€?/p>
-                                                    <a :href="artifactUrl(art.path)" target="_blank" class="text-brand-500 underline text-xs">鍦ㄦ柊鏍囩椤垫墦寮€</a>
+                                                    <a :href="artifactUrl(art.path)" target="_blank" class="text-brand-500 underline text-xs">在新标签页打开</a>
                                                 </div>
                                             </div>
                                         </template>
@@ -516,170 +512,9 @@
         </div>
     </main>
 
-    <!-- One workbench panel: desktop sidebar and narrow-screen drawer share its contents. -->
-    <button type="button" x-cloak x-show="workbenchDrawerOpen" @click="closeWorkbenchDrawer()"
-            class="workbench-drawer-backdrop xl:hidden" tabindex="-1" aria-label="关闭工作台遮罩"></button>
-    <aside id="analysisWorkbench" x-ref="workbenchPanel" :role="workbenchDrawerOpen ? 'dialog' : null"
-           :aria-modal="workbenchDrawerOpen ? 'true' : null" aria-labelledby="analysisWorkbenchTitle"
-           @keydown.tab="trapWorkbenchFocus($event)"
-           class="hidden xl:flex min-h-0 overflow-hidden shrink-0 border-l border-stone-200 dark:border-stone-800 workbench-panel flex-col transition-all duration-200"
-           :class="(trustInspectorCollapsed ? 'w-14' : 'w-[22rem]') + (workbenchDrawerOpen ? ' is-drawer-open' : '')">
-        <div class="h-11 min-w-0 border-b border-stone-200 dark:border-stone-800 px-3 flex items-center justify-between">
-            <div x-show="!trustInspectorCollapsed" x-transition.opacity class="min-w-0 flex-1">
-                <p id="analysisWorkbenchTitle" class="text-sm font-medium text-stone-800 dark:text-stone-200">分析工作台</p>
-                <p class="text-[10px] text-stone-400 truncate"
-                   :title="(currentSessionId && currentSessionId !== '_pending_') ? currentSessionId : ''"
-                   x-text="(currentSessionId && currentSessionId !== '_pending_') ? ('会话：' + currentSessionId) : '未绑定会话'"></p>
-            </div>
-            <div class="flex items-center gap-2">
-                <button type="button" x-ref="workbenchClose" @click="closeWorkbenchDrawer()"
-                        class="xl:hidden p-1.5 rounded-lg text-stone-500 hover:bg-stone-200/60 dark:hover:bg-stone-800"
-                        aria-label="关闭工作台">关闭</button>
-                <!-- Compact analysis stage indicator -->
-                <div x-show="!trustInspectorCollapsed && analysisSummary.stage" class="flex items-center gap-1.5">
-                    <span class="w-1.5 h-1.5 rounded-full"
-                          :class="{
-                              'bg-green-500': analysisSummary.stage === 'conclude',
-                              'bg-blue-500': ['analyze', 'execute', 'report'].includes(analysisSummary.stage),
-                              'bg-amber-500': analysisSummary.stage === 'discover',
-                              'bg-stone-400': !analysisSummary.stage
-                          }"></span>
-                    <span class="text-[10px] text-stone-400 capitalize" x-text="analysisSummary.stage"></span>
-                </div>
-                <button x-show="!trustInspectorCollapsed" @click="loadAnalysisState(); loadTrustView(); loadSessionArtifacts()" class="p-1.5 rounded-lg hover:bg-stone-200/60 dark:hover:bg-stone-800 text-stone-400 transition-colors" title="Refresh">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v6h6M20 20v-6h-6M5 19a9 9 0 0014-3M19 5A9 9 0 005 8"/></svg>
-                </button>
-                <button @click="trustInspectorCollapsed = !trustInspectorCollapsed" class="hidden xl:inline-flex p-1.5 rounded-lg hover:bg-stone-200/60 dark:hover:bg-stone-800 text-stone-400 transition-colors" :title="trustInspectorCollapsed ? '展开工作台' : '收起工作台'">
-                    <svg x-show="!trustInspectorCollapsed" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 19l-7-7 7-7"/></svg>
-                    <svg x-show="trustInspectorCollapsed" class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
-                </button>
-            </div>
-        </div>
 
-        <div class="flex-1 overflow-y-auto p-4 space-y-5" x-show="!trustInspectorCollapsed" x-transition.opacity>
-            <div class="session-side-tabs">
-                <button type="button" class="session-side-tab" :class="{ 'is-active': sessionSidePanelTab === 'current' }" @click="sessionSidePanelTab = 'current'">当前分析</button>
-                <button type="button" class="session-side-tab" :class="{ 'is-active': sessionSidePanelTab === 'outputs' }" @click="sessionSidePanelTab = 'outputs'">产出与导出</button>
-            </div>
 
-            <section class="trust-section" data-testid="workbench-current-results"
-                     x-show="sessionSidePanelTab === 'current' && (trustView?.workbench?.current_results || []).length">
-              <h4 class="text-sm font-semibold text-stone-700 dark:text-stone-300">当前计算结果</h4>
-              <template x-for="product in (trustView?.workbench?.current_results || [])" :key="product.id">
-                <div class="workbench-item mt-2">
-                  <p class="text-xs text-stone-500" x-text="product.label"></p>
-                  <div x-show="product.status === 'ready' || product.status === 'partial'" class="prose prose-sm dark:prose-invert max-w-none"
-                       x-html="renderMarkdown(product.rendered_content || '', null, false)"></div>
-                </div>
-              </template>
-            </section>
 
-            <section class="trust-section" data-testid="workbench-verified-conclusions"
-                     x-show="sessionSidePanelTab === 'current'">
-              <h4 class="text-sm font-semibold text-stone-700 dark:text-stone-300"
-                  x-text="'当前分析结果' + (verifiedTotal() ? '（' + visibleListItems('workbench-verified', verifiedConclusions()).length + '/' + verifiedTotal() + '）' : '')"></h4>
-              <div class="space-y-1.5 mt-2">
-                <template x-for="conclusion in visibleListItems('workbench-verified', verifiedConclusions())" :key="conclusion.id">
-                  <div class="workbench-item">
-                    <div class="text-xs font-medium text-stone-700 dark:text-stone-300" x-text="conclusion.claim"></div>
-                    <div class="text-xs text-stone-500 mt-1" x-text="conclusion.confidence === 'reference_bound' ? '准确结果引用；开放文字已审核' : conclusion.confidence === 'semantic_reviewed' ? '语义审核：' + ({supported:'支持',refuted:'反证',contested:'冲突',unresolved:'未决'}[conclusion.relation] || '未核') : '已核计算事实'"></div>
-                    <details x-show="conclusion.summary" class="workbench-conclusion-details mt-1">
-                      <summary>查看证据与限制</summary>
-                      <div class="workbench-conclusion-summary prose prose-sm dark:prose-invert max-w-none" x-html="renderMarkdown(conclusion.summary, null, false)"></div>
-                      <a x-show="conclusion.answer_id" :href="acceptedAnswerUrl(conclusion.answer_id)"
-                         class="text-xs underline" target="_blank" rel="noopener">查看原回答与依据</a>
-                    </details>
-                  </div>
-                </template>
-                <div x-show="!verifiedConclusions().length" class="text-xs text-stone-400 mt-1">暂无当前分析结果</div>
-                <button type="button" x-show="hiddenListCount('workbench-verified', verifiedConclusions())"
-                        class="text-xs text-stone-500 hover:text-stone-700 dark:text-stone-400 underline"
-                        @click="showMoreListItems('workbench-verified', verifiedConclusions())"
-                        x-text="hiddenListCount('workbench-verified', verifiedConclusions()) <= 6 ? '展开其余 ' + hiddenListCount('workbench-verified', verifiedConclusions()) + ' 条' : '再显示 6 条（剩余 ' + hiddenListCount('workbench-verified', verifiedConclusions()) + ' 条）'"></button>
-                <button type="button" x-show="canCollapseList('workbench-verified')"
-                        class="text-xs text-stone-500 hover:text-stone-700 dark:text-stone-400 underline"
-                        @click="collapseListItems('workbench-verified')">收起</button>
-              </div>
-            </section>
-
-            <section class="trust-section" data-testid="workbench-reviewed-guidance"
-                     x-show="sessionSidePanelTab === 'current' && reviewedGuidance().length">
-              <h4 class="text-sm font-semibold text-stone-700 dark:text-stone-300">分析建议与条件行动</h4>
-              <p class="text-xs text-stone-500 mt-1">建议不代表已执行。</p>
-              <div class="space-y-2 mt-2">
-                <template x-for="suggestion in reviewedGuidance()"
-                          :key="suggestion.answer_id + ':' + suggestion.requirement_id + ':' + suggestion.part_id">
-                  <div class="workbench-item text-xs text-stone-700 dark:text-stone-300">
-                    <div class="whitespace-pre-wrap" x-text="suggestion.text"></div>
-                    <a :href="acceptedAnswerUrl(suggestion.answer_id)" class="text-xs underline"
-                       target="_blank" rel="noopener">查看原回答与依据</a>
-                  </div>
-                </template>
-              </div>
-            </section>
-
-            <section class="trust-section" data-testid="workbench-pending-findings"
-                     x-show="sessionSidePanelTab === 'current'">
-              <details class="group">
-                <summary class="text-sm font-semibold text-stone-700 dark:text-stone-300 cursor-pointer select-none">
-                  待验证发现
-                  <span class="text-xs font-normal text-stone-400" x-text="pendingFindings().length ? '（' + pendingFindings().length + '）' : ''"></span>
-                </summary>
-                <div class="space-y-1.5 mt-2">
-                  <template x-for="finding in pendingFindings()" :key="finding.id">
-                    <div class="workbench-item">
-                      <div class="text-xs font-medium text-stone-700 dark:text-stone-300" x-text="finding.claim"></div>
-                      <div class="text-[11px] mt-1">
-                        <span class="inline-block px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 border border-stone-200 dark:border-stone-700" x-text="finding.status_label"></span>
-                      </div>
-                      <div class="text-[11px] text-stone-500 dark:text-stone-400 mt-1" x-show="finding.basis" x-text="'依据：' + finding.basis"></div>
-                      <div class="text-[11px] text-stone-500 dark:text-stone-400 whitespace-pre-line" x-show="finding.gap_explanation" x-text="'已审说明：' + finding.gap_explanation"></div>
-                      <div class="text-[11px] text-stone-500 dark:text-stone-400" x-show="!finding.gap_explanation && finding.gap" x-text="'宿主缺口：' + finding.gap"></div>
-                      <details class="text-[11px] text-stone-500 dark:text-stone-400" x-show="finding.gap_explanation && finding.gap">
-                        <summary>查看宿主缺口记录</summary>
-                        <div x-text="finding.gap"></div>
-                      </details>
-                      <div class="text-[11px] text-stone-500 dark:text-stone-400 whitespace-pre-line" x-show="finding.next_step" x-text="(finding.next_step_status === 'reviewed' ? '条件性建议（已审）：' : '下一步（未核）：') + finding.next_step"></div>
-                    </div>
-                  </template>
-                  <div x-show="!pendingFindings().length" class="text-xs text-stone-400 mt-1">暂无待验证发现</div>
-                </div>
-              </details>
-            </section>
-
-            <!-- Conversation Export -->
-            <div x-show="sessionSidePanelTab === 'outputs'">
-                <div class="flex items-center gap-1.5 mb-2">
-                    <h3 class="text-[11px] font-semibold text-stone-400 uppercase tracking-wider">产出与导出</h3>
-                    <button type="button" class="trust-help-btn" @click="trustHelpOpen = trustHelpOpen === 'outputs' ? '' : 'outputs'">?</button>
-                </div>
-                <p x-show="trustHelpOpen === 'outputs'" class="trust-help-popover" x-text="trustHelpText('outputs')"></p>
-                <div class="grid grid-cols-2 gap-1.5">
-                    <button @click="exportConversation('html')" class="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 transition-all" :disabled="!currentSessionId">HTML</button>
-                    <button @click="exportConversation('markdown')" class="px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 disabled:opacity-40 transition-all" :disabled="!currentSessionId">MD</button>
-                </div>
-            </div>
-
-            <!-- Artifacts -->
-            <div x-show="sessionSidePanelTab === 'outputs'">
-                <div class="flex items-center justify-between mb-2">
-                    <h3 class="text-[11px] font-semibold text-stone-400 uppercase tracking-wider">产出物</h3>
-                    <span x-show="sessionArtifacts.length" class="text-[10px] px-1.5 py-0.5 rounded-full bg-stone-100 dark:bg-stone-800 text-stone-400" x-text="sessionArtifacts.length"></span>
-                </div>
-                <div class="space-y-1">
-                    <template x-for="(art, ai) in sessionArtifacts" :key="ai">
-                        <a :href="artifactUrl(art.path)" target="_blank" class="block rounded-md px-2.5 py-2 hover:bg-stone-100 dark:hover:bg-stone-800 group/art transition-colors">
-                            <div class="flex items-center justify-between">
-                                <p class="text-xs text-stone-700 dark:text-stone-300 truncate flex-1" x-text="art.description || art.type || '产出物'"></p>
-                                <svg class="w-3 h-3 text-stone-300 group-hover/art:text-brand-500 shrink-0 ml-1 transition-colors" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/></svg>
-                            </div>
-                        </a>
-                    </template>
-                    <p x-show="sessionArtifacts.length === 0" class="text-xs text-stone-400 py-4 text-center">暂无产出物</p>
-                </div>
-            </div>
-        </div>
-    </aside>
 
     <!-- Global Popover -->
     <div x-show="activePopover" x-transition.opacity @click="activePopover = null" class="fixed inset-0 z-[60]" style="pointer-events: none;">
@@ -694,7 +529,7 @@
 
                 </div>
             </template>
-            <!-- Session popover under project: Unbind / Move to / Artifacts / Export / Delete -->
+            <!-- Session popover under project: Unbind / Move to / Artifacts / Delete -->
             <template x-if="activePopover && activePopover.startsWith('s-')">
                 <div>
 
@@ -703,14 +538,8 @@
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
                         产出物
                     </button>
-                    <button @click="exportSession(popoverTargetId, 'html'); activePopover = null" class="w-full text-left px-3 py-1.5 text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 flex items-center gap-2">
-                        <span class="kratos-icon kratos-icon-export kratos-icon-menu" style="--kratos-icon-url: url('{{ url_for('static', filename='icons/kratos-export.svg') }}')" aria-hidden="true"></span>
-                        导出 HTML
-                    </button>
-                    <button @click="exportSession(popoverTargetId, 'markdown'); activePopover = null" class="w-full text-left px-3 py-1.5 text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 flex items-center gap-2">
-                        <span class="kratos-icon kratos-icon-export kratos-icon-menu" style="--kratos-icon-url: url('{{ url_for('static', filename='icons/kratos-export.svg') }}')" aria-hidden="true"></span>
-                        导出 Markdown
-                    </button>
+
+
                     <div class="border-t border-stone-100 dark:border-stone-700 my-1"></div>
                     <button @click="deleteSession(popoverTargetId); activePopover = null" class="w-full text-left px-3 py-1.5 text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 flex items-center gap-2">
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
@@ -718,7 +547,7 @@
                     </button>
                 </div>
             </template>
-            <!-- Uncat session popover: Move to / Artifacts / Export / Delete -->
+            <!-- Uncat session popover: Move to / Artifacts / Delete -->
             <template x-if="activePopover && activePopover.startsWith('u-')">
                 <div>
 
@@ -726,14 +555,8 @@
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
                         产出物
                     </button>
-                    <button @click="exportSession(popoverTargetId, 'html'); activePopover = null" class="w-full text-left px-3 py-1.5 text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 flex items-center gap-2">
-                        <span class="kratos-icon kratos-icon-export kratos-icon-menu" style="--kratos-icon-url: url('{{ url_for('static', filename='icons/kratos-export.svg') }}')" aria-hidden="true"></span>
-                        导出 HTML
-                    </button>
-                    <button @click="exportSession(popoverTargetId, 'markdown'); activePopover = null" class="w-full text-left px-3 py-1.5 text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 flex items-center gap-2">
-                        <span class="kratos-icon kratos-icon-export kratos-icon-menu" style="--kratos-icon-url: url('{{ url_for('static', filename='icons/kratos-export.svg') }}')" aria-hidden="true"></span>
-                        导出 Markdown
-                    </button>
+
+
                     <div class="border-t border-stone-100 dark:border-stone-700 my-1"></div>
                     <button @click="deleteSession(popoverTargetId); activePopover = null" class="w-full text-left px-3 py-1.5 text-sm text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 flex items-center gap-2">
                         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
@@ -741,21 +564,8 @@
                     </button>
                 </div>
             </template>
-            <!-- Export reply popover -->
-            <template x-if="activePopover && activePopover.startsWith('export-')">
-                <div>
-                    <button @click="exportSingleReply(turns[parseInt(activePopover.slice(7))], 'html'); activePopover = null"
-                            class="w-full text-left px-3 py-1.5 text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 flex items-center gap-2">
-                        <span class="kratos-icon kratos-icon-export kratos-icon-menu" style="--kratos-icon-url: url('{{ url_for('static', filename='icons/kratos-export.svg') }}')" aria-hidden="true"></span>
-                        导出为 HTML
-                    </button>
-                    <button @click="exportSingleReply(turns[parseInt(activePopover.slice(7))], 'markdown'); activePopover = null"
-                            class="w-full text-left px-3 py-1.5 text-sm text-stone-700 dark:text-stone-300 hover:bg-stone-50 dark:hover:bg-stone-700 flex items-center gap-2">
-                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                        导出为 MD 文档
-                    </button>
-                </div>
-            </template>
+
+
         </div>
     </div>
 
@@ -775,46 +585,17 @@
                 </button>
                 <h2 class="mgmt-sidebar-title">参考资料</h2>
             </div>
-            <nav class="mgmt-nav">
-                <button class="mgmt-nav-item" :class="{ 'active': managementCenter.section === 'skills' }" @click="loadManagementSection('skills')">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 010-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                    技能
-                </button>
-                <button class="mgmt-nav-item" :class="{ 'active': managementCenter.section === 'knowledge' }" @click="loadManagementSection('knowledge')">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"/></svg>
-                    知识库
-                </button>
 
-                <button class="mgmt-nav-item" :class="{ 'active': managementCenter.section === 'evidence' }" @click="loadManagementSection('evidence')">
-                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"/></svg>
-                    会话搜索
-                </button>
-            </nav>
         </aside>
         <main class="mgmt-main">
             <!-- Header -->
             <header class="mgmt-page-head">
                 <div class="mgmt-page-head-inner">
                     <div class="mgmt-page-info">
-                        <h2 class="mgmt-page-title" x-text="managementTitle()"></h2>
-                        <p class="mgmt-page-desc" x-text="managementSubtitle()"></p>
+                        <h2 class="mgmt-page-title">分析方法材料</h2>
+                        <p class="mgmt-page-desc">查看受版本控制的静态分析方法材料</p>
                     </div>
-                    <div class="mgmt-page-actions">
-                        <div class="mgmt-search-box">
-                            <svg class="w-4 h-4 text-stone-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-                            <input x-model="managementCenter.globalQuery" type="search" placeholder="全局搜索" @keydown.enter="globalManagementSearch()">
-                            <button type="button" @click="globalManagementSearch()" class="mgmt-search-btn">搜索</button>
-                        </div>
 
-
-
-                        <div x-show="managementCenter.section === 'evidence'" class="mgmt-search-box">
-                            <svg class="w-4 h-4 text-stone-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-                            <input x-model="managementCenter.evidenceQuery" type="search" placeholder="搜索会话内容..." @keydown.enter="searchEvidence()">
-                            <button type="button" @click="searchEvidence()" class="mgmt-search-btn">搜索</button>
-                            <button type="button" @click="indexEvidence()" class="mgmt-search-btn">重新索引</button>
-                        </div>
-                    </div>
                 </div>
             </header>
 
@@ -827,8 +608,8 @@
                 </div>
 
                 <!-- Skills Section -->
-                <div x-show="!managementCenter.loading && managementCenter.section === 'skills'" class="mgmt-card-list">
-                    <template x-for="skill in capabilityModal.skills" :key="skill.name">
+                <div x-show="!managementCenter.loading" class="mgmt-card-list">
+                    <template x-for="skill in methodMaterials" :key="skill.name">
                         <article class="mgmt-card">
                             <div class="mgmt-card-main">
                                 <div class="mgmt-card-head">
@@ -838,71 +619,26 @@
                             </div>
                         </article>
                     </template>
-                    <div x-show="capabilityModal.skills.length === 0" class="mgmt-empty">
+                    <div x-show="methodMaterials.length === 0" class="mgmt-empty">
                         <svg class="w-10 h-10 text-stone-300 dark:text-stone-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.594 3.94c.09-.542.56-.94 1.11-.94h2.593c.55 0 1.02.398 1.11.94l.213 1.281c.063.374.313.686.645.87.074.04.147.083.22.127.325.196.72.257 1.075.124l1.217-.456a1.125 1.125 0 011.37.49l1.296 2.247a1.125 1.125 0 01-.26 1.431l-1.003.827c-.293.241-.438.613-.43.992a7.723 7.723 0 010 .255c-.008.378.137.75.43.991l1.004.827c.424.35.534.955.26 1.43l-1.298 2.247a1.125 1.125 0 01-1.369.491l-1.217-.456c-.355-.133-.75-.072-1.076.124a6.47 6.47 0 01-.22.128c-.331.183-.581.495-.644.869l-.213 1.281c-.09.543-.56.94-1.11.94h-2.594c-.55 0-1.019-.398-1.11-.94l-.213-1.281c-.062-.374-.312-.686-.644-.87a6.52 6.52 0 01-.22-.127c-.325-.196-.72-.257-1.076-.124l-1.217.456a1.125 1.125 0 01-1.369-.49l-1.297-2.247a1.125 1.125 0 01.26-1.431l1.004-.827c.292-.24.437-.613.43-.991a6.932 6.932 0 010-.255c.007-.38-.138-.751-.43-.992l-1.004-.827a1.125 1.125 0 01-.26-1.43l1.297-2.247a1.125 1.125 0 011.37-.491l1.216.456c.356.133.751.072 1.076-.124.072-.044.146-.086.22-.128.332-.183.582-.495.644-.869l.214-1.28z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                         <p>暂无静态方法材料</p>
                         <span>方法材料由版本控制维护</span>
                     </div>
                 </div>
 
-                <!-- Knowledge Section -->
-                <div x-show="!managementCenter.loading && managementCenter.section === 'knowledge'" class="mgmt-card-list">
-                    <template x-for="item in managementCenter.knowledge" :key="item.id">
-                        <article class="mgmt-card">
-                            <div class="mgmt-card-main">
-                                <div class="mgmt-card-head">
-                                    <h3 class="mgmt-card-title" x-text="item.title"></h3>
-                                    <div class="flex items-center gap-1.5">
-                                        <span class="mgmt-badge mgmt-badge-neutral" x-text="item.domain"></span>
-                                        <span class="mgmt-badge" :class="{
-                                            'mgmt-badge-success': item.status === 'active',
-                                            'mgmt-badge-warning': item.status === 'draft',
-                                            'mgmt-badge-inactive': item.status === 'deprecated'
-                                        }" x-text="item.status === 'active' ? '生效' : item.status === 'draft' ? '草稿' : '已废弃'"></span>
-                                    </div>
-                                </div>
-                                <details><summary class="mgmt-card-desc" x-text="item.summary || '查看内容'"></summary><pre class="whitespace-pre-wrap text-sm" x-text="item.content"></pre></details>
-                            </div>
-
-                        </article>
-                    </template>
-                    <div x-show="managementCenter.knowledge.length === 0" class="mgmt-empty">
-                        <svg class="w-10 h-10 text-stone-300 dark:text-stone-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25"/></svg>
-                        <p>暂无知识</p>
-                        <span>参考资料由版本控制或受控运维维护</span>
-                    </div>
-                </div>
-
-                <!-- Memory Section -->
 
 
-                <!-- Evidence Section -->
-                <div x-show="!managementCenter.loading && managementCenter.section === 'evidence'" class="mgmt-card-list">
-                    <template x-for="item in managementCenter.evidence" :key="item.id">
-                        <article class="mgmt-card">
-                            <div class="mgmt-card-main">
-                                <div class="mgmt-card-head">
-                                    <h3 class="mgmt-card-title" x-text="item.summary || '未命名会话'"></h3>
-                                    <span class="mgmt-badge mgmt-badge-neutral" x-text="item.kind"></span>
-                                </div>
-                                <p class="mgmt-card-desc">
-                                    <span class="text-stone-400 dark:text-stone-500 text-xs" x-text="'会话 ' + item.session_id?.substring(0, 8) + (item.project_id ? ' · 项目 ' + item.project_id : '')"></span>
-                                </p>
-                                <p x-show="item.content" class="mgmt-card-desc mt-1" x-text="item.content?.substring(0, 200) + (item.content?.length > 200 ? '...' : '')"></p>
-                            </div>
-                        </article>
-                    </template>
-                    <div x-show="managementCenter.evidence.length === 0" class="mgmt-empty">
-                        <svg class="w-10 h-10 text-stone-300 dark:text-stone-600" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"/></svg>
-                        <p>暂无搜索结果</p>
-                        <span>输入关键词搜索跨会话内容</span>
-                    </div>
-                </div>
+
+
+
+
+
+
             </div>
         </main>
     </section>
 
-    <!-- Management Drawer (slide-over for create/edit) -->
+
 
 
     <!-- Config Modal -->
@@ -975,9 +711,7 @@
                                 <p class="text-[10px] text-stone-400" x-text="art.registered_at || ''"></p>
                             </div>
                         </a>
-                        <button @click="exportSession(artifactsModal.sessionId, 'html')" class="p-1 rounded text-stone-400 hover:text-brand-500" title="导出 HTML">
-                            <span class="kratos-icon kratos-icon-export" style="--kratos-icon-url: url('{{ url_for('static', filename='icons/kratos-export.svg') }}')" aria-hidden="true"></span>
-                        </button>
+
                         <button x-show="art.id" @click="deleteArtifactFromModal(art)" class="p-1 rounded text-stone-400 hover:text-red-500 opacity-0 group-hover/art:opacity-100 transition-opacity" title="删除">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                         </button>

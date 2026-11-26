@@ -113,7 +113,7 @@ def _required_method_paths(product, kind, members, *, method_members):
     if tool=='run_python':return None  # execution output is no professional method proof
     if effect and tool in {'start_analysis','continue_analysis','record_analysis_spec',
             'record_data_requirement','record_evidence_record','withdraw_current_analysis',
-            'replace_current_analysis_source','export_conversation','export_data'}:return []
+            'replace_current_analysis_source','export_data'}:return []
     paths=None
     methods=product.get('details',{}) if effect else target
     if tool=='curve_fitting' and methods.get('curve_observation'):
@@ -909,7 +909,6 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                 for rid, refs in published_refs.items() if refs}
             result.append(dict(baseline, body=answer['body'], published_products=published,
                 obligation_origins=origins, published_checks=published_checks,
-                rule_context=answer.get('review_context', {}).get('rule_context', {}),
                 claims=deepcopy(source['claims']),
                 published_text=published_text, hypotheses=deepcopy(source.get('hypotheses', ())),
                 hypothesis_execution_scopes=execution_scopes))

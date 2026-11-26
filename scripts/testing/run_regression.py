@@ -28,13 +28,13 @@ QUICK_TESTS = (
     "tests/test_execution_authorization.py::test_cancellation_while_authorization_inflight_has_no_late_authority",
     "tests/test_trusted_publication_runtime.py::test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_execute",
     "tests/test_upload_object_binding.py::test_selected_upload_cannot_be_consumed_through_another_actual_input",
-    "tests/test_shared_contract_normal_chains.py::test_normal_upload_rows12_mean15_independent_review_cold_refresh_export",
+    "tests/test_shared_contract_normal_chains.py::test_normal_upload_rows12_mean15_independent_review_cold_refresh_answer",
     "tests/test_trusted_publication_runtime.py::test_commit_failure_exposes_no_success_and_preserves_prior_history",
     "tests/test_filter_scope_proof.py::test_actual_filter_proof_fresh_fence_rejects_original_changes",
     "tests/test_trusted_publication_runtime.py::test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run",
     "tests/test_trusted_publication_runtime.py::test_rewording_uses_exact_original_answer_and_its_current_receipts",
     "tests/test_request_business_owner.py::test_prior_request_scope_rejects_wrong_namespace_business_and_stale_origin",
-    "tests/test_trusted_publication_runtime.py::test_workbench_api_after_restart_reads_same_answer_and_original_saved_data",
+    "tests/test_trusted_publication_runtime.py::test_exact_evidence_after_restart_reads_saved_answer_without_recalculating_data",
 )
 
 SLOW_TESTS = (

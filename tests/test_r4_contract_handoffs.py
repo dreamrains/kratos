@@ -16,7 +16,7 @@ from tests.support.publication_runtime import _NativeProductModel
 
 
 def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_export(engine,tmp_path):
-    from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
     from tests.test_web_upload_binding import _upload
     _, cfg = engine
     args = {'name':'m06_promo', 'record_count':True, 'sum_columns':['amount']}
@@ -60,7 +60,7 @@ def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_exp
                     'kind':kind,'outcome':'satisfied','support_refs':support,
                     'reason':'Independent fixture checks exact public alias effect and full original 12/120.'})
 
-    reviewer = Reviewer('', 'm06_promo', 'describe_dataset', args, [])
+    reviewer = Reviewer('', 'm06_promo', 'describe_dataset', args, [], authorization_permissions='all')
     app, manager = _app(main, reviewer)
     sid = 'r4_product_alias'
     with app.test_client() as http, observe_review(reviewer):
@@ -88,7 +88,7 @@ def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_exp
         loaded, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
         assert loaded['arguments']['source'] == 'upload:'+ticket['upload_id']
         assert loaded['arguments']['name'] == 'm06_promo'
-    _cold_refresh_export(cfg, sid, saved, answer)
+    _cold_refresh_answer(cfg, sid, saved, answer)
 
 
 @pytest.mark.parametrize('fault', ['unoffered','receipt_tamper','malformed_node'])

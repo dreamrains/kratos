@@ -74,15 +74,6 @@ def capture_operation_binding(context,action,arguments, *, frame=None, request_o
         identities={n:context.workspace._publication_data_identity(n) for n in names}
         if any(not identity for identity in identities.values()):raise ContractError("operation_source","操作来源没有当前身份。")
         before.update(source_data_identities=identities,existing_objects=list(context.workspace._bound_upload_inventory()),permission_scope="current_request_dataset")
-    elif action in _owner_data_agent_agent_operation_contracts.CONVERSATION_OPERATIONS:
-        from data_agent.tools.report import _conversation_source,_conversation_reports_root
-        from data_agent.session.history import list_artifacts
-        if args.get("reply_target")=="current_answer":
-            before.update(source_reply=None,reports_root=str(_conversation_reports_root(context.session_id)),
-                existing_artifact_paths=[r["path"] for r in list_artifacts(context.session_id)],permission_scope="current_session_reply_export")
-        else:
-            _,source=_conversation_source(context.session_id,args["include_charts"])
-            before.update(source_snapshot=source,reports_root=str(_conversation_reports_root(context.session_id)),existing_artifact_paths=[r["path"] for r in list_artifacts(context.session_id)],permission_scope="current_session_conversation_export")
     else:
         raise ContractError("operation_action", "Unknown operation binding")
     return before
@@ -106,13 +97,6 @@ def _operation_effect(context, receipt, result, binding):
     before = _owned_facts._operation_origin(context, receipt, spec)
     if not isinstance(result,dict):raise ContractError("operation_result","操作结果必须结构化。")
     args=spec["arguments"];extra={}
-    if action in _owner_data_agent_agent_operation_contracts.CONVERSATION_OPERATIONS and result.get("status")=="deferred":
-        expected=('current_session_reply_export' if args.get('reply_target','conversation')=='current_answer' else 'current_session_conversation_export')
-        if (before.get('permission_scope')!=expected or result.get('reply_target')!=args.get('reply_target','conversation')
-                or args.get('reply_target','conversation')=='current_answer' and before.get('source_reply') is not None
-                or args.get('reply_target','conversation')=='conversation' and not isinstance(before.get('source_snapshot'),dict)):
-            raise ContractError("operation_reply","Deferred report has an invalid original binding.")
-        return None
     if action in _owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS:
         import json
         from pathlib import Path
@@ -237,50 +221,11 @@ def _operation_effect(context, receipt, result, binding):
         extra={'details':{'status':result['status'],'source_message_ref':source,'boundary':'仅证明此项原业务状态变更；不提供数据统计或专业验证。'}}
         if action=='propose_hypotheses':
             extra['details']['candidates']=[{'statement':h['claim'],'status':h['status']} for h in result['hypothesis_set']['hypotheses']]
-    elif action in _owner_data_agent_agent_operation_contracts.CONVERSATION_OPERATIONS:
-        obj,extra=_resolve_conversation_effect(session_id,args,before,result)
     else:
         raise ContractError("operation_action", "Unknown operation effect")
     effect_before = {key:value for key,value in before.items() if key not in {'business_preimage','analysis_preimage'}}
     return _owner_data_agent_agent_operation_contracts._effect_record(session_id, receipt_id, spec, obj, effect_before, binding, extra)
 
-def _resolve_conversation_effect(session_id,args,before,result):
-    from data_agent.tools.report import _conversation_source,_conversation_reports_root,_conversation_outputs
-    def reject():raise ContractError("operation_conversation","导出文件、参数或原会话/答案/图表来源与执行前绑定不一致。")
-    if args.get("reply_target")=="current_answer":
-        from data_agent.agent.publication.accepted_answers import read_answer
-        from data_agent.session.history import load_canonical_history
-        source=before.get("source_reply")
-        if (before.get("permission_scope")!="current_session_reply_export" or not isinstance(source,dict)
-                or before.get("reports_root")!=str(_conversation_reports_root(session_id))
-                or result.get("parameters")!=args or result.get("source_reply")!=source):raise ContractError("operation_reply_binding","Current reply original parameters/permission/source mismatch")
-        owners=[m for m in load_canonical_history(session_id).messages if m.get("reply_id")==source.get("reply_id") and m.get("answer_ref")==source.get("answer_ref")]
-        if len(owners)!=1 or owners[0].get("answer_ref")!=source.get("answer_ref"):raise ContractError("operation_reply_owner","Current reply has no exact canonical owner")
-        accepted=read_answer(session_id,source["answer_ref"])
-        if owners[0].get("content")!=accepted["body"]:raise ContractError("operation_reply_body","Original reply body differs from AcceptedAnswer")
-        outputs=_conversation_outputs(session_id,result)
-        if (outputs!=result.get("outputs") or result.get("status")!="exported" or len(outputs)!=1
-                or outputs[0]["format"]!=args["format"] or any(o["path"] in before.get("existing_artifact_paths",[]) for o in outputs)):raise ContractError("operation_reply_output","Current reply export bytes/status/format/fresh artifact mismatch")
-        main=outputs[0]
-        return {"kind":"file","name":main["path"],"identity":{"exists":True,"sha256":main["sha256"],"format":main["format"]}}, {"details":{"format":main["format"],"outputs":outputs,"source_reply":source,"boundary":"只导出这份已保存原AcceptedAnswer；原正文和保存时的交付状态不回写。"}}
-    source=before.get("source_snapshot")
-    if (before.get("permission_scope")!="current_session_conversation_export" or not isinstance(source,dict)
-            or before.get("reports_root")!=str(_conversation_reports_root(session_id))
-            or result.get("parameters")!=args or result.get("source_binding")!=source):reject()
-    _,current=_conversation_source(session_id,args["include_charts"],source)
-    outputs=_conversation_outputs(session_id,result)
-    if current!=source or outputs!=result.get("outputs") or any(o["path"] in before.get("existing_artifact_paths",[]) for o in outputs):reject()
-    status=result.get("status");partial=status=="degraded"
-    if (result.get("type")!="conversation" or result.get("format")!=args["format"]
-            or status not in {"exported","degraded"} or partial and args["format"]!="pdf"):reject()
-    expected=[args["format"]]+(["html"] if args["format"]=="pdf" else []) if not partial else ["html"]
-    if [o["format"] for o in outputs]!=expected:reject()
-    main=outputs[0];extra={"details":{"format":main["format"],"requested_format":args["format"],"outputs":outputs,
-                                    "source_message_count":source["message_count"],"boundary":"仅证明已绑定公开会话快照的导出，不验证正文中的数据结论。"}}
-    if partial:
-        if not isinstance(result.get("reason"),str) or not result["reason"]:reject()
-        extra["completion_gap"]={"status":"evidence_insufficient","reason":"PDF未生成；已保存HTML备用件。"+result["reason"]}
-    return {"kind":"file","name":main["path"],"identity":{"exists":True,"sha256":main["sha256"],"format":main["format"]}},extra
 
 
 def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_operation: bool = True, admission: dict | None = None) -> dict:

@@ -1,7 +1,6 @@
 import json
 
 from data_agent.agent.compact import CompactState, compact_history
-from data_agent.knowledge.retrieval import KnowledgeRetrievalService
 from data_agent.tools.registry import registry, tool_search
 from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import native_operation_request,native_method_call
@@ -33,11 +32,6 @@ def test_run_python_blocks_pandas_and_numpy_io_and_emits_replay_receipt(engine):
 
 
 
-def test_conflict_detection_requires_explicit_shared_identifier_not_token_overlap():
-    service = KnowledgeRetrievalService()
-
-    assert service._looks_conflicting("Revenue excludes platform fees", "Costs include platform fees") is False
-    assert service._looks_conflicting("GMV excludes canceled orders", "GMV includes all orders") is True
 
 
 def test_compaction_deterministically_carries_identity_and_user_obligations(tmp_path,monkeypatch):

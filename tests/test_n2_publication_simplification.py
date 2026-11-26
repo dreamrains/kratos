@@ -104,7 +104,7 @@ class ReceiptAuthor(_NativeProductModel):
         proposals=[proposal for name,args in actions if name in {'start_analysis','continue_analysis'}
             for proposal in args.get('obligations',()) if 'kind' in proposal and 'scope' in proposal]
         super().__init__('',None,None,None,[],actions,terminal_content=list(content),
-                         product_filters=[],batch_actions=True,review_proposals=proposals)
+                         product_filters=[],batch_actions=True,review_proposals=proposals, authorization_permissions='all')
         if any(name=='create_chart' and args.get('result_ref','').startswith('$comparison_result:') for name,args in actions):
             self.coalesce_tools={'compare_periods'}
         self.choose = choose
@@ -151,7 +151,7 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
     from plotly.graph_objects import Figure
     from data_agent.tools import _utils
     from tests.support.publication_runtime import NativeRewriteModel
-    from tests.test_shared_contract_normal_chains import _app, _answer, _cold_refresh_export, _events
+    from tests.test_shared_contract_normal_chains import _app, _answer, _cold_refresh_answer, _events
 
     _, cfg = engine
     original_name = _utils.sanitize_filename
@@ -230,14 +230,14 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
                      and r.get('source_request') == prompt]
         outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id'] == original['id']]
         assert outcome['status'] == 'answered'
-    cold = _cold_refresh_export(cfg, sid, saved, answer)
+    cold = _cold_refresh_answer(cfg, sid, saved, answer)
     (tmp_path / 'original-chart-result.json').write_text(json.dumps({'answer': answer, 'meta': meta, 'url': link,
         'html_sha256': artifact['sha256'], 'export': cold['export']}, ensure_ascii=False), encoding='utf-8')
 
 
 def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False,
                  review_budget=None, omit_m03_comparisons=False, chart_purpose='evidence', explicit_selection=True):
-    from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
     _, cfg = engine
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]
     names = [Path(f).stem for f in matrix['fixtures']]
@@ -482,7 +482,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
     assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (
         chart_purpose != 'exploratory' and not audit_unavailable)
 
-    cold = _cold_refresh_export(cfg, sid, saved, answer)
+    cold = _cold_refresh_answer(cfg, sid, saved, answer)
     required = {'M01':['700.0','770.0','560.0','595.0','2.2727'],
                 'M02':['实际观测\n\n','0.55','0.42','0.31','0.24','0.18','0.13','0.1'],
                 'M03':['M03-source-'+str(i) for i in range(1,7)]}[scenario]
@@ -605,7 +605,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(detached_eng
             assert artifact['target']['parameters']['purpose'] == 'evidence'
         from tests.test_n2_current_evidence import ContinueMain
         from tests.test_n2_multiturn_context import fixed_client
-        from tests.test_shared_contract_normal_chains import _app, _cold_refresh_export, _events
+        from tests.test_shared_contract_normal_chains import _app, _cold_refresh_answer, _events
         from data_agent.agent.publication.accepted_answers import read_answer
         from data_agent.session.history import load_canonical_history, load_session
 
@@ -712,7 +712,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(detached_eng
                 chart_bytes = http.get('/api/files/' + chart['path'])
                 assert chart_bytes.status_code == 200
                 assert 'sha256:' + hashlib.sha256(chart_bytes.data).hexdigest() == chart['sha256']
-        assert _cold_refresh_export(engine[1], sid, message, latest)['export_sha256']
+        assert _cold_refresh_answer(engine[1], sid, message, latest)['export_sha256']
         (tmp_path / 'cold-followup-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')
 
 
@@ -1245,11 +1245,8 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
     assert any(c['value']==12 and c['scope']['dataset']=='orders' for c in products) is (fault=='optional_chart')
     raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     assert Context().run(lambda: read_answer(loop.session_id, reference))==answer
-    from data_agent.tools.report import export_session_history
-    exported = Context().run(lambda: export_session_history(loop.session_id, format='markdown'))
-    assert 'error' not in exported, exported
-    markdown = (cfg.sessions_resolved.parent / exported['artifact_path']).read_text(encoding='utf-8')
-    assert answer['body'] in markdown and answer['answer_id'] in markdown
+    markdown=answer['body']
+    assert Context().run(lambda:read_answer(loop.session_id,reference))['answer_id']==answer['answer_id']
     if fault == 'optional_chart':
         assert '### current orders' not in markdown
     assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()==raw

@@ -1,4 +1,5 @@
 """Real diagnostic failures replayed across their actual host owners."""
+from tests.support.publication_inputs import persist_original_data
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from tests.support.component_drafts import component_snapshot
 from copy import deepcopy
@@ -272,7 +273,7 @@ def test_current_upload_alias_and_original_requirement_share_one_transaction_ide
                 self.actions.clear()
             return response
 
-    model=AliasAuthor(content,'experiment',actions[-1][0],actions[-1][1],[],actions[:-1])
+    model=AliasAuthor(content,'experiment',actions[-1][0],actions[-1][1],[],actions[:-1], authorization_permissions='all')
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config['agent_manager']=manager;sid='exact_alias'
     with app.test_client() as http:
@@ -519,3 +520,24 @@ def test_typed_plan_error_cannot_turn_into_a_data_type_or_user_json_repair(code)
     message = registry.format_result("record_analysis_plan", result)
     assert json.loads(message)==result.data and result.data['code']==code
     assert "数据类型不匹配" not in message and "ask_user_question" not in message
+
+
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+def test_ordinary_known_rows_remain_partial_without_discharge_of_unexecuted_report(core_engine):
+    from tests.test_native_business_contracts import run,seed
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,_=core_engine;seed(loop)
+    author,_=run(loop,'报告orders全表记录数，并保存本次完整报告；本轮没有完成报告保存。',
+        [('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],partial=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
+    state=loop.context.analysis_state
+    assert not hasattr(state,'analysis_plan')
+    assert all(r['tool_name']!='start_analysis' for r in state.tool_receipts)
+    assert len(author.authorization_requests)==1 and len(author.audit_requests)==1
+    answer=read_answer(loop.session_id,state.accepted_answers[-1])
+    assert answer['requirement_outcomes'][0]['status']=='partial'
+    kept={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+    assert any(c['id'] in kept and c['value']==12 and c['target'].get('statistic')=='rows' for c in answer['source_snapshot']['claims'])
+    assert not any(e['action'] in {'export_conversation','save_report'} for e in answer['source_snapshot']['effects'])
+    assert answer['requirement_outcomes'][0]['reason']
+    assert not any(o['status']=='answered' for o in answer['requirement_outcomes'])

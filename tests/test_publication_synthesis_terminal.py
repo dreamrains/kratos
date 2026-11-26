@@ -69,16 +69,20 @@ def test_explicit_subquestion_requires_visible_result_or_specific_gap(engine):
     assert '复购率为20%' not in answer['body']
 
 
-def test_streaming_finalization_persists_without_exposing_the_verified_appendix(engine,monkeypatch):
+def test_streaming_finalization_persists_without_exposing_the_verified_appendix(engine, monkeypatch):
     from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.history import load_session
-    loop,_=engine;content="计算当前记录数"
-    loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
-    declare_review_original(loop,original=content)
-    events=list(loop.stream_turn(content));body="".join(e["text"] for e in events if e["type"]=="text_delta")
-    assert not [e for e in events if e["type"]=="error"]
-    assert body==load_session(loop.session_id)["messages"][-1]["content"] and "12" in body
-    assert "本轮计算收据" not in body and "answer_bindings" not in body
+    loop, _ = engine
+    content = '计算当前记录数'
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    declare_review_original(loop, original=content)
+    events = list(loop.stream_turn(content))
+    body = ''.join((e['text'] for e in events if e['type'] == 'text_delta'))
+    assert not [e for e in events if e['type'] == 'error']
+    assert body == load_session(loop.session_id)['messages'][-1]['content'] and '12' in body
+    assert '本轮计算收据' not in body and 'answer_bindings' not in body
 
 
 def test_streaming_corrects_one_invalid_proposal_and_never_projects_rejected_narrative(engine,monkeypatch):
@@ -100,7 +104,7 @@ def test_streaming_corrects_one_invalid_proposal_and_never_projects_rejected_nar
                 self.called+=1;self.invalid_proposals=getattr(self,'invalid_proposals',0)+1
                 return Response(text="这6个零值均为未观测值而非真实零，可用于LTV预测。")
             return super().chat(*a,**k)
-    loop.client=RepairClient(loop,"describe_dataset",{"name":"orders"})
+    loop.client=RepairClient(loop,"describe_dataset",{"name":"orders"}, authorization_permissions='all')
     declare_review_original(loop,original=content)
     events=list(loop.stream_turn(content));body="".join(e["text"] for e in events if e["type"]=="text_delta")
     assert loop.client.invalid_proposals==1 and "12" in body and "这6个零值" not in body
@@ -193,66 +197,68 @@ def _v2_confirmed_without_result(engine,content):
     assert "未计算" in body and loop._accepted_answer["requirement_outcomes"][0]["status"]=="not_computed"
 
 
-def _v2_presentation_with_unit_rejection(engine,monkeypatch,text,check_stale=False):
+def _v2_presentation_with_unit_rejection(engine, monkeypatch, text, check_stale=False):
     from tests.test_trusted_publication_runtime import AppClient
-
     from data_agent.llm.client import Response
     import pandas as pd
-    loop,_=engine
-    loop.client=AppClient(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})
-    declare_review_original(loop,original="计算当前金额")
-    original_body=loop.run_turn_structured("计算当前金额").content
-    original=loop.context.analysis_state.accepted_answers[-1]
+    loop, _ = engine
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, authorization_permissions='all')
+    declare_review_original(loop, original='计算当前金额')
+    original_body = loop.run_turn_structured('计算当前金额').content
+    original = loop.context.analysis_state.accepted_answers[-1]
     from data_agent.llm.client import ToolCall
     from tests.support.audit_return import document
+
     class FollowClient:
+
         def chat_once(self, messages, system='', response_format=None, **kwargs):
             assert response_format == {'type': 'json_object'}
             return self.chat(messages, system=system, **kwargs)
-        def chat(self,messages,system='',**kwargs):
+
+        def chat(self, messages, system='', **kwargs):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kwargs.get('tools'), **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request,authorization_response
+            from tests.support.execution_authorization import is_authorization_request, authorization_response
             if is_authorization_request(kwargs.get('tools')):
-                request=decode_review_request(messages)
-                assert request['current_request']['text']==text
+                request = decode_review_request(messages)
+                assert request['current_request']['text'] == text
                 from copy import deepcopy
-                self.authorization_requests=getattr(self,'authorization_requests',[])+[deepcopy(request)]
-                return authorization_response(request,permitted='none')
+                self.authorization_requests = getattr(self, 'authorization_requests', []) + [deepcopy(request)]
+                return authorization_response(request, permitted='none')
             if is_publication_review(system):
-                data=decode_review_request(messages)
-                bad={p['part_id'] for p in data['parts'] if p.get('kind')=='text' and p.get('text')=='订单合计180块钱。'}
-                rows=[]
+                data = decode_review_request(messages)
+                bad = {p['part_id'] for p in data['parts'] if p.get('kind') == 'text' and p.get('text') == '订单合计180块钱。'}
+                rows = []
                 for part in data['parts']:
-                    support=[r for r in part.get('support_refs',[]) if r not in bad]
-                    row={'part_id':part['part_id'],'disposition':'reject' if part['part_id'] in bad else 'accept',
-                        'reason':'Original frozen unknown-unit oracle; no currency grant.',
-                        'evidence_refs':support or part['requirement_ids']+part.get('claim_refs',[])}
+                    support = [r for r in part.get('support_refs', []) if r not in bad]
+                    row = {'part_id': part['part_id'], 'disposition': 'reject' if part['part_id'] in bad else 'accept', 'reason': 'Original frozen unknown-unit oracle; no currency grant.', 'evidence_refs': support or part['requirement_ids'] + part.get('claim_refs', [])}
                     if part.get('request_root'):
-                        row['obligation_checks']=[{'source':{'start':0,'end':len(part['text'])},'kind':'presentation',
-                            'outcome':'satisfied' if support else 'missing','support_refs':support,
-                            'reason':'Only the retained original baseline supports the requested rewrite.'}]
-                        if not support:row['disposition']='reject'
+                        row['obligation_checks'] = [{'source': {'start': 0, 'end': len(part['text'])}, 'kind': 'presentation', 'outcome': 'satisfied' if support else 'missing', 'support_refs': support, 'reason': 'Only the retained original baseline supports the requested rewrite.'}]
+                        if not support:
+                            row['disposition'] = 'reject'
                     rows.append(row)
-                return Response(text=encode(document(data,rows)))
-            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-            slots=view.get('answer_slots',{})
+                return Response(text=encode(document(data, rows)))
+            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+            slots = view.get('answer_slots', {})
             if not slots:
-                return Response(tool_calls=[ToolCall('stale_unit_baseline','submit_answer',{'content':[{'purpose':'limitation','text':'原接受答案来源版本已变化，不能复用原事实。'}]})])
+                return Response(tool_calls=[ToolCall('stale_unit_baseline', 'submit_answer', {'content': [{'purpose': 'limitation', 'text': '原接受答案来源版本已变化，不能复用原事实。'}]})])
             return rewrite_response(view, source_answer=next((k for k, v in slots.items() if v == original['answer_id'])), audience='plain', scope='turn', content=[{'purpose': 'interpretation', 'text': '订单合计180块钱。'}], call_id='exact_unit_rewrite')
-    loop.client=FollowClient();loop.auxiliary_llm_client=loop.client
-    declare_review_original(loop,original=text)
-    body=loop.run_turn_structured(text).content
-    assert "180块钱" not in body and has_number(body, 'amount：sum', 180)
-    assert loop.context.analysis_state.answer_requirements[-1]["source_answer_id"]==original["answer_id"]
+    loop.client = FollowClient()
+    loop.auxiliary_llm_client = loop.client
+    declare_review_original(loop, original=text)
+    body = loop.run_turn_structured(text).content
+    assert '180块钱' not in body and has_number(body, 'amount：sum', 180)
+    assert loop.context.analysis_state.answer_requirements[-1]['source_answer_id'] == original['answer_id']
     if check_stale:
         loop.prepare_for_bound_upload()
-        external_source_write(loop,"orders",pd.DataFrame({"amount":[20,20]}))
-        declare_review_original(loop,original=text)
-        second=loop.run_turn_structured(text).content
-        assert "180块钱" not in second and not _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()["claims"]
+        external_source_write(loop, 'orders', pd.DataFrame({'amount': [20, 20]}))
+        declare_review_original(loop, original=text)
+        second = loop.run_turn_structured(text).content
+        assert '180块钱' not in second and (not _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()['claims'])
 
 
 def _income_actual(engine):

@@ -18,10 +18,10 @@ def test_no_lexical_router_or_placeholder_strategy(text):
 def test_accepted_state_and_all_context_injections_share_one_role():
 
     prompt=build_system_prompt(tool_list='describe_dataset',
-        project_rules='Rule A',domain_knowledge='Domain B',experience_log='Experience C',
+        request_context='<no_data_recovery>当前没有可分析的数据</no_data_recovery>',
         user_requirements='Requirement F',
         session_context='rows=100')
-    for value in ('Rule A','Domain B','Experience C','Requirement F','rows=100',
+    for value in ('当前没有可分析的数据','Requirement F','rows=100',
                   'describe_dataset'):
         assert value in prompt
     assert '<accepted_turn>' not in prompt

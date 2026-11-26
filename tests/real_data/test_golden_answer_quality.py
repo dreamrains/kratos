@@ -452,7 +452,7 @@ def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(eng
     loop,cfg=engine
     seed(loop)
     model,result=run(loop,'报告orders的amount原合计。',[
-        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})], authorization_permissions='all')
     state=loop.context.analysis_state
     reference=deepcopy(state.accepted_answers[-1])
     answer=read_answer(loop.session_id,reference)

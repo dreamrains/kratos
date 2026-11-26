@@ -164,7 +164,7 @@ def completed_original(loop, cfg):
     original = '请报告 orders 的 amount 合计，并保留原来源。'
     run(loop, original, [('start_analysis', {'datasets': ['orders']}),
                          ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})],
-        batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}])
+        batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}], authorization_permissions='all')
     reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     answer = read_answer(loop.session_id, reference)
     owner = loop.context.analysis_state.active_business_requirement_id
@@ -182,97 +182,78 @@ def completed_original(loop, cfg):
 def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_request(engine, followup, tmp_path):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
-    from data_agent.tools.report import export_assistant_reply
     loop, cfg = engine
     original, owner, reference, old, old_bytes = completed_original(loop, cfg)
-    current = ('继续，并报告尚未计算的 amount 中位数。' if followup == 'new_missing_result' else '好的，继续。')
-    prose = ('原合计为180；新增中位数尚未计算。' if followup == 'new_missing_result' else
-             '原合计为999。' if followup == 'rejected_prose' else '原合计为180；上一轮原请求已完成，本轮没有新增计算。')
-    model = ContentOnlyContinuation(prose, missing_result=followup == 'new_missing_result',
-        reject_text=followup == 'rejected_prose')
-    if followup=='new_missing_result':
-        model.withheld_median=deepcopy(next(c for c in old['source_snapshot']['claims']
-            if c['target'].get('statistic')=='50%' and c['target'].get('metric')=='amount'))
+    current = '继续，并报告尚未计算的 amount 中位数。' if followup == 'new_missing_result' else '好的，继续。'
+    prose = '原合计为180；新增中位数尚未计算。' if followup == 'new_missing_result' else '原合计为999。' if followup == 'rejected_prose' else '原合计为180；上一轮原请求已完成，本轮没有新增计算。'
+    model = ContentOnlyContinuation(prose, missing_result=followup == 'new_missing_result', reject_text=followup == 'rejected_prose')
+    if followup == 'new_missing_result':
+        model.withheld_median = deepcopy(next((c for c in old['source_snapshot']['claims'] if c['target'].get('statistic') == '50%' and c['target'].get('metric') == 'amount')))
     loop.client = loop.auxiliary_llm_client = model
-    result = observed_turn(loop,current)
+    result = observed_turn(loop, current)
     state = loop.context.analysis_state
-    assert len(model.submissions)==1 and set(model.submissions[0])=={'content'}, result
-    assert latest_prose(model.submissions[0],model.main_views[-1])==prose
-    assert [c for c in model.calls if c not in {'read_file','tool_search'}] == ['continue_analysis'], result
-    assert model.calls.count('read_file')>0 and model.read_original['answer_id']==old['answer_id']
+    assert len(model.submissions) == 1 and set(model.submissions[0]) == {'content'}, result
+    assert latest_prose(model.submissions[0], model.main_views[-1]) == prose
+    assert [c for c in model.calls if c not in {'read_file', 'tool_search'}] == ['continue_analysis'], result
+    assert model.calls.count('read_file') > 0 and model.read_original['answer_id'] == old['answer_id']
     assert len(model.audit_requests) == 1
-    assert len(model.repairs) == (1 if followup=='rejected_prose' else 0)
-    # The business_completion view is retired; the same facts are durable in
-    # the saved answer. The owner obligation stays answered on the exact old
-    # answer and the carried delivery names that answer.
+    assert len(model.repairs) == (1 if followup == 'rejected_prose' else 0)
     from data_agent.agent.request_context import answer_request_text
-    assert answer_request_text(model.main_views[-1], model.main_messages[-1])==current
+    assert answer_request_text(model.main_views[-1], model.main_messages[-1]) == current
     saved_now = read_answer(loop.session_id, state.accepted_answers[-1])
-    owner_row = next(r for r in saved_now['source_snapshot']['requirements'] if r['id']==owner)
-    assert any(row['answer_ref']['answer_id']==old['answer_id']
-               for row in owner_row.get('prior_deliveries') or ()), owner_row
-    assert next(o for o in saved_now['requirement_outcomes']
-                if o['requirement_id']==owner)['status']=='answered'
+    owner_row = next((r for r in saved_now['source_snapshot']['requirements'] if r['id'] == owner))
+    assert any((row['answer_ref']['answer_id'] == old['answer_id'] for row in owner_row.get('prior_deliveries') or ())), owner_row
+    assert next((o for o in saved_now['requirement_outcomes'] if o['requirement_id'] == owner))['status'] == 'answered'
     latest = read_answer(loop.session_id, state.accepted_answers[-1])
-    (tmp_path/'continuation-original.json').write_text(json.dumps({'original':old,'current':current,'main_views':model.main_views,'host_reviews':model.host_review_requests,'model_reviews':model.audit_requests,'answer':latest},ensure_ascii=False,indent=2),encoding='utf-8')
+    (tmp_path / 'continuation-original.json').write_text(json.dumps({'original': old, 'current': current, 'main_views': model.main_views, 'host_reviews': model.host_review_requests, 'model_reviews': model.audit_requests, 'answer': latest}, ensure_ascii=False, indent=2), encoding='utf-8')
     assert latest['answer_id'] != old['answer_id']
-    old_outcome = next(o for o in old['requirement_outcomes'] if o['requirement_id'] == owner)
-    assert next(o for o in latest['requirement_outcomes'] if o['requirement_id'] == owner) == old_outcome
-    # Whole-answer inheritance is retired; the carried prior delivery is the
-    # durable anchor and it must name the exact original answer.
-    carried, = next(r for r in latest['source_snapshot']['requirements']
-                    if r['id'] == owner)['prior_deliveries']
+    old_outcome = next((o for o in old['requirement_outcomes'] if o['requirement_id'] == owner))
+    assert next((o for o in latest['requirement_outcomes'] if o['requirement_id'] == owner)) == old_outcome
+    carried, = next((r for r in latest['source_snapshot']['requirements'] if r['id'] == owner))['prior_deliveries']
     assert carried['answer_ref'] == reference
     assert carried['answer_id'] == old['answer_id']
     assert carried['obligation_checks'] and carried.get('products')
-    assert next(o for o in latest['requirement_outcomes']
-                if o['requirement_id'] == owner) == old_outcome
-    # Every carried product must be an accepted original trace of this owner.
-    carried_refs = {ref for kind in ('claim', 'artifact', 'effect')
-                    for ref in carried['products'].get(kind, ())}
+    assert next((o for o in latest['requirement_outcomes'] if o['requirement_id'] == owner)) == old_outcome
+    carried_refs = {ref for kind in ('claim', 'artifact', 'effect') for ref in carried['products'].get(kind, ())}
     assert carried_refs
-    assert carried_refs <= {t['ref'] for t in old['render_trace']
-                            if t['kind'] in {'claim', 'artifact', 'effect'}
-                            and t['disposition'] == 'accepted' and owner in t['requirement_ids']}
+    assert carried_refs <= {t['ref'] for t in old['render_trace'] if t['kind'] in {'claim', 'artifact', 'effect'} and t['disposition'] == 'accepted' and (owner in t['requirement_ids'])}
     audit = model.host_review_requests[0]
-    assert all(owner not in p['requirement_ids'] for p in audit['parts'] if p['kind'] == 'request')
-    assert any(p['kind'] == 'request' and p['text'] == current for p in audit['parts'])
+    assert all((owner not in p['requirement_ids'] for p in audit['parts'] if p['kind'] == 'request'))
+    assert any((p['kind'] == 'request' and p['text'] == current for p in audit['parts']))
     history, = model.audit_requests[0]['historical_delivery']
-    assert history['answer_id']==old['answer_id'] and history['products']
-    assert history['requirement_id']==owner and history.get('text') is not None
-    selected={t['ref'] for t in latest['render_trace'] if t['kind'] in {'claim','artifact','effect'} and t['disposition']=='accepted'}
-    sum_ids={c['id'] for c in old['source_snapshot']['claims'] if c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount'}
-    assert len(sum_ids)==1
-    assert selected <= (sum_ids if '180' in prose else set())  # Only an explicit inline original may be reselected.
-    assert len(old['source_snapshot']['claims'])>len(selected)  # Other old products remain omitted.
-    if followup=='same_completed':assert selected==sum_ids
-    if followup=='new_missing_result':
-        median,=[c for c in old['source_snapshot']['claims'] if c['target'].get('statistic')=='50%' and c['target'].get('metric')=='amount']
-        assert median['value']==15  # It was already computed, but this primary deliberately withheld its delivery.
+    assert history['answer_id'] == old['answer_id'] and history['products']
+    assert history['requirement_id'] == owner and history.get('text') is not None
+    selected = {t['ref'] for t in latest['render_trace'] if t['kind'] in {'claim', 'artifact', 'effect'} and t['disposition'] == 'accepted'}
+    sum_ids = {c['id'] for c in old['source_snapshot']['claims'] if c['target'].get('statistic') == 'sum' and c['target'].get('metric') == 'amount'}
+    assert len(sum_ids) == 1
+    assert selected <= (sum_ids if '180' in prose else set())
+    assert len(old['source_snapshot']['claims']) > len(selected)
+    if followup == 'same_completed':
+        assert selected == sum_ids
+    if followup == 'new_missing_result':
+        median, = [c for c in old['source_snapshot']['claims'] if c['target'].get('statistic') == '50%' and c['target'].get('metric') == 'amount']
+        assert median['value'] == 15
         assert median['id'] not in selected and '新增中位数尚未计算' not in latest['body']
         from tests.support.rendered_text import visible_text
-        assert selected==sum_ids and '原合计为180' in visible_text(latest['body'])
-    assert latest['artifact_refs'] == []  # inheritance never silently reselects products
+        assert selected == sum_ids and '原合计为180' in visible_text(latest['body'])
+    assert latest['artifact_refs'] == []
     new_outcomes = [o for o in latest['requirement_outcomes'] if o['requirement_id'] != owner]
-    assert new_outcomes and all((o['status'] == 'answered') == (followup == 'same_completed') for o in new_outcomes)
+    assert new_outcomes and all(((o['status'] == 'answered') == (followup == 'same_completed') for o in new_outcomes))
     from data_agent.agent.publication.answer_source import business_task_binding
     unfinished = business_task_binding(loop.context, unfinished=True)
     assert (owner in unfinished['task_ids']) == (followup != 'same_completed')
     if followup == 'rejected_prose':
         assert '999' not in latest['body'] and UNSUPPORTED_METHOD not in latest['body']
-        assert all('999' not in part['text'] for part in model.audit_requests[0]['parts'].values())
-        assert any(t['kind']=='text' and t['disposition']=='reject' for t in latest['render_trace'])
+        assert all(('999' not in part['text'] for part in model.audit_requests[0]['parts'].values()))
+        assert any((t['kind'] == 'text' and t['disposition'] == 'reject' for t in latest['render_trace']))
     assert read_answer(loop.session_id, reference) == old
     assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == old_bytes
     saved = load_session(loop.session_id)
-    old_message = next(m for m in saved['messages'] if m.get('answer_id') == old['answer_id'])
-    current_message = next(m for m in saved['messages'] if m.get('answer_id') == latest['answer_id'])
+    old_message = next((m for m in saved['messages'] if m.get('answer_id') == old['answer_id']))
+    current_message = next((m for m in saved['messages'] if m.get('answer_id') == latest['answer_id']))
     assert old_message['content'] == old['body'] and old_message['answer_ref'] == reference
     assert current_message['content'] == latest['body']
     assert current_message['reply_id'] != old_message['reply_id'] == carried['reply_id']
-    exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=old_message['reply_id'],
-        title='Original completed delivery', include_charts=False)
-    assert not exported.get('error'), exported
     assert read_answer(loop.session_id, reference) == old
 
 
@@ -361,7 +342,7 @@ def test_partial_original_cannot_be_completed_by_content_only_continue(engine):
     seed(loop)
     first = _NativeProductModel('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':[]}, [],
-        expected_result_available=False, expected_root_kind='result', expected_root_outcome='missing')
+        expected_result_available=False, expected_root_kind='result', expected_root_outcome='missing', authorization_permissions='all')
     loop.client = loop.auxiliary_llm_client = first
     observed_turn(loop,PARTIAL_REQUEST)
     state = loop.context.analysis_state
@@ -563,7 +544,7 @@ def completed_confirmed_original(engine, monkeypatch):
     scope = {'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
     model = PublicModel([('start_analysis',{'datasets':['orders']}),
         ('ask_user_question',{'question':'确认原 amount 合计口径后执行。'}),
-        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})], authorization_permissions='all')
     model.content = original
     model.necessary_scope_proposal = {'results':[{'source_ref':'$original_message',
         'meaning':'orders 全表 amount 合计','scope':deepcopy(scope)}],
@@ -707,7 +688,7 @@ def test_original_median_followup_explicitly_delivers_existing_field_without_rec
     from statistics import median
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
-    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _cold_refresh_answer
     loop,cfg=engine
     original,owner,reference,old,old_bytes=completed_original(loop,cfg)
     request='继续，并报告尚未计算的 amount 中位数。'
@@ -734,5 +715,5 @@ def test_original_median_followup_explicitly_delivers_existing_field_without_rec
     assert len(old['source_snapshot']['claims'])>len(accepted)
     assert read_answer(loop.session_id,reference)==old and (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==old_bytes
     saved=next(m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_id')==answer['answer_id'])
-    cold=_cold_refresh_export(cfg,loop.session_id,saved,answer)
+    cold=_cold_refresh_answer(cfg,loop.session_id,saved,answer)
     (tmp_path/'original-median-cold.json').write_text(json.dumps(cold,ensure_ascii=False,indent=2),encoding='utf-8')

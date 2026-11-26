@@ -1,3 +1,4 @@
+from copy import deepcopy
 from tests.support.component_drafts import component_snapshot
 import json as _component_json
 from tests.support.component_drafts import compose_component
@@ -136,16 +137,14 @@ def test_generated_output_loads_through_same_isolated_reference(engine):
 def test_reply_identity_uses_persisted_text_and_rejects_cross_session(context):
     from data_agent.session.history import save_session, load_session
     from data_agent.session.public_messages import assistant_replies
-    from data_agent.tools.report import export_assistant_reply
     save_session([{"role": "user", "content": "analyze"},
                   {"role": "assistant", "content": "Intermediate"},
                   {"role": "tool", "content": "computed"},
                   {"role": "assistant", "content": "Final"}], context.session_id)
     reply = assistant_replies(load_session(context.session_id)["messages"])[0]
     assert reply["reply_id"]
-    result = export_assistant_reply(context.session_id, "IntermediateFinal", reply_id=reply["reply_id"])
-    assert result.get("status") == "exported", result
-    assert export_assistant_reply("other", "", reply_id=reply["reply_id"])["error_type"] == "unbound_reply"
+    assert reply["content"]=="IntermediateFinal"
+    assert assistant_replies(load_session("other")["messages"] if load_session("other") else [],"other")==[]
 
 
 @pytest.mark.parametrize('mode',['raw','normalize'])
@@ -224,7 +223,7 @@ def test_generated_chart_family_pins_metadata_and_png_for_cold_readers(engine,mo
     import hashlib
     from plotly.graph_objects import Figure
     from data_agent.session.history import list_artifacts
-    from data_agent.tools.report import _validated_chart_entries
+    from data_agent.session.public_messages import public_chart_artifacts
     from data_agent.tools.visualization import get_chart_entries
     from data_agent.web.app import create_app
     from tests.test_publication_runtime_chart_artifact_writes import _S3_WRITE_PNG
@@ -250,16 +249,14 @@ def test_generated_chart_family_pins_metadata_and_png_for_cold_readers(engine,mo
     client=create_app().test_client()
     assert client.get('/api/files/'+records[0]['path']).data==original_html
     assert client.get('/api/files/'+records[0]['path'].removesuffix('.html')+'.png').data==original_png
-    before=_validated_chart_entries(loop.session_id)
-    assert len(before)==1 and 'Exploratory; not verified.' in before[0]['html']
+    before=public_chart_artifacts(loop.session_id)
+    assert len(before)==1 and 'Exploratory; not verified.' in original_html.decode('utf-8')
     png.write_bytes(original_png+b'changed')
     assert client.get('/api/files/'+records[0]['path'].removesuffix('.html')+'.png').status_code==409
-    degraded=_validated_chart_entries(loop.session_id)
-    assert len(degraded)==1 and 'data:image/png' not in degraded[0]['markdown']
     assert client.get('/api/files/'+records[0]['path']).data==original_html
     changed=json.loads(original_meta); changed['figure']['layout']['title']['text']='Forged chart'
     meta_path.write_text(json.dumps(changed),encoding='utf-8')
-    assert _validated_chart_entries(loop.session_id)==[]
+    assert public_chart_artifacts(loop.session_id)==[]
     assert client.get('/api/files/'+records[0]['path'].removesuffix('.html')+'.json').status_code==409
     assert html.read_bytes()==original_html
 
@@ -659,3 +656,358 @@ def test_funnel_label_words_do_not_decide_count_meaning_before_the_original_one_
                for row in answer['render_trace'])
     assert meta.read_bytes()==raw and encode(artifact)==original_product
     assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='create_chart'])==1
+
+
+def _publish_scoped_chart_fixture(loop,receipt_id,expected_title,*,accept=True,expected_annotation=None):
+    """One fixed audit fixture, real selection/service/CAS save; no model claim."""
+    from data_agent.agent.publication.service import PublicationService
+    from data_agent.agent.publication.runtime import commit
+    from data_agent.agent.request_context import current_request_root
+    from tests.support.component_drafts import component_snapshot,compose_component
+    from tests.support.audit_return import bind,document
+    snapshot=component_snapshot(loop)
+    artifact,=[row for row in snapshot.as_dict()['artifacts'] if row['target']['receipt_id']==receipt_id]
+    owner=current_request_root(loop.context.analysis_state,loop.messages)['id']
+    reviewed=[]
+    def review(view):
+        reviewed.append(deepcopy(view))
+        chart,=[part for part in view['parts'] if part.get('purpose')=='chart_presentation']
+        return bind(view,document(view,[{'part_id':part['part_id'],
+            'disposition':'gap' if part is chart and not accept else 'accept',
+            'reason':'Original fixture excludes the private title.' if part is chart and not accept else
+                     'Original fixture permits this exact chart and original scope.'}
+            for part in view['parts']]))
+    service=PublicationService(snapshot,auditor=review)
+    answer=compose_component(service,sections=[{'requirement_ids':[owner],
+        'parts':[{'kind':'artifact','ref':artifact['id']}]}],selected={('artifact',artifact['id']):[owner]}).as_dict()
+    assert len(reviewed)==1
+    chart,=[part for part in reviewed[0]['parts'] if part.get('purpose')=='chart_presentation']
+    assert chart['chart_presentation']['title']==expected_title
+    assert chart['text']==(expected_title or '图内文字与数据（未设置标题）')
+    if expected_annotation is not None:
+        assert any(expected_annotation in row['text'].replace('<br>','')
+            for row in chart['chart_presentation']['annotations'])
+    loop._publication_service=service;loop._accepted_answer=answer
+    from uuid import uuid4
+    assert commit(loop,{'role':'assistant','reply_id':uuid4().hex,'content':answer['body']},answer['body']) is None
+    return answer
+
+
+
+from tests.support.execution_authorization import business_scope as scope
+from tests.support.publication_runtime import native_tool_receipt
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+@pytest.mark.parametrize('delete_via',['http','cli'])
+def test_public_chart_lists_downloads_reports_and_delete_use_original_disclosure_identity(core_engine,monkeypatch,tmp_path,delete_via):
+    """Controlled PNG pins bytes only; real visual/browser acceptance remains separate."""
+    import json
+    import pandas as pd
+    from pathlib import Path
+    from contextvars import Context
+    from plotly.graph_objects import Figure
+    from data_agent.llm.client import ToolCall
+    from data_agent.session.history import list_artifacts
+    from data_agent.session.public_messages import public_artifacts
+    from data_agent.agent.publication.products import read_products
+    from data_agent.tools.visualization import get_chart_entries
+    from data_agent.session.public_messages import public_chart_artifacts
+    from data_agent.web.app import create_app
+    from tests.test_publication_runtime_chart_artifact_writes import _S3_WRITE_PNG
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    loop,cfg=core_engine
+    monkeypatch.setattr(Figure,'to_image',lambda *args,**kwargs:_S3_WRITE_PNG)
+    persist_original_data(loop,'private_chart_source',pd.DataFrame({
+        'person':['Alice','Alice','Bob'],'channel':['online','online','store'],'amount':[10,20,30]}))
+    native_operation_request(loop,'Compute charts but disclose amount only; keep person and channel values private.',
+                             ['describe_dataset','create_chart'])
+    permission=scope(datasets=('private_chart_source',),operations=('inspection','chart'))
+    permission['output_limits']=[{'source_ref':'private_chart_source','fields':['amount'],'row_scope':None,
+                                  'granularities':['aggregate','records','metadata']}]
+    author=authorize_existing_request(loop,permitted=('describe_dataset','create_chart'),business_scope=permission,
+        proposed=[ToolCall('initial_source','describe_dataset',{'name':'private_chart_source','record_count':True})])
+    rid,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'private_chart_source','record_count':True})
+    producer=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,producer)
+    from data_agent.agent.publication import runtime
+    runtime.publication_prompt(loop)
+    results=[]
+    for arguments in [dict(chart_type='bar',label_columns='person,channel',y_col='amount',aggregation='sum',title='Private labels'),
+                      dict(chart_type='line',title='Amount only')]:
+        rid,result=native_tool_receipt(loop,'registry','create_chart',dict(arguments,data='private_chart_source',
+            purpose='evidence',evidence_ids=claims[0]['id']),result_kind='tool')
+        assert rid and not result.is_error and result.artifacts,result
+        results.append(result)
+    loop._auto_save()
+    manifest=list_artifacts(loop.session_id)
+    private,visible=[next(row for row in manifest if row['path']==result.data['artifact_path']) for result in results]
+    root=cfg.sessions_resolved/loop.session_id
+    originals={record['id']:{suffix:(root/'charts'/Path(record['path']).with_suffix(suffix).name).read_bytes()
+        for suffix in ('.html','.json','.png')} for record in (private,visible)}
+    assert not [row for row in public_artifacts(loop.session_id,context=loop.context) if row['type']=='chart']
+    assert not Context().run(lambda:public_artifacts(loop.session_id))
+    visible_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='create_chart'
+        and row['method_parameters']['title']=='Amount only')
+    _publish_scoped_chart_fixture(loop,visible_receipt['id'],'Amount only')
+    manifest=list_artifacts(loop.session_id)  # Includes the private AA original after real CAS save.
+    state_bytes=(root/'analysis_state.json').read_bytes()
+    assert [row['path'] for row in public_artifacts(loop.session_id,context=loop.context) if row['type']=='chart']==[visible['path']]
+    cold=Context().run(lambda:public_artifacts(loop.session_id))
+    assert [row['path'] for row in cold if row['type']=='chart']==[visible['path']]
+    assert [row['filename'] for row in Context().run(lambda:get_chart_entries(loop.session_id))]==[Path(visible['path']).name]
+    assert len(Context().run(lambda:public_chart_artifacts(loop.session_id)))==1
+    with create_app().test_client() as http:
+        for url in ('/api/artifacts/','/api/sessions/'):
+            suffix='' if url=='/api/artifacts/' else '/artifacts-list'
+            response=http.get(url+loop.session_id+suffix)
+            assert response.status_code==200 and [row['id'] for row in response.get_json() if row['type']=='chart']==[visible['id']]
+        for record,expected in ((private,403),(visible,200)):
+            for suffix in ('.html','.json','.png'):
+                response=http.get('/api/files/'+Path(record['path']).with_suffix(suffix).as_posix())
+                assert response.status_code==expected
+                if expected==200:assert response.data==originals[record['id']][suffix]
+        # Filtered item zero is the second raw manifest item. The old numeric
+        # request grants no deletion; only its original stable ID selects it.
+        assert http.delete('/api/sessions/'+loop.session_id+'/artifacts/0').status_code==404
+        assert list_artifacts(loop.session_id)==manifest
+        if delete_via=='http':
+            removed=http.delete('/api/sessions/'+loop.session_id+'/artifacts/'+visible['id'])
+            assert removed.status_code==200 and removed.get_json()=={'deleted':True}
+    if delete_via=='cli':
+        import io
+        import data_agent.agent.repl as repl
+        from rich.console import Console
+        output=io.StringIO()
+        monkeypatch.setattr(repl,'console',Console(file=output,width=350,color_system=None))
+        monkeypatch.setattr(repl,'AgentLoop',lambda **kwargs:loop)
+        monkeypatch.setattr(repl,'list_sessions',lambda:[])
+        commands=iter(['/artifacts','/artifacts delete 0','/artifacts delete '+visible['id'],'exit'])
+        def command(*args,**kwargs):
+            value=next(commands)
+            if value=='/artifacts delete 0':
+                text=output.getvalue()
+                assert visible['id'] in text and private['id'] not in text
+                assert 'Private labels' not in text and 'Amount only' in text
+            if value=='/artifacts delete '+visible['id']:
+                assert list_artifacts(loop.session_id)==manifest
+            return value
+        monkeypatch.setattr(repl,'_repl_input',command)
+        repl.run_repl()
+    assert list_artifacts(loop.session_id)==[row for row in manifest if row['id']!=visible['id']]
+    for suffix,raw in originals[private['id']].items():
+        assert (root/'charts'/Path(private['path']).with_suffix(suffix).name).read_bytes()==raw
+        assert not (root/'charts'/Path(visible['path']).with_suffix(suffix).name).exists()
+    assert (root/'analysis_state.json').read_bytes()==state_bytes and len(author.requests)==1
+    (tmp_path/'private-chart-receipt.json').write_text(json.dumps({'manifest':manifest,'public':cold,
+        'original_metadata':json.loads(originals[private['id']]['.json'])},ensure_ascii=False),encoding='utf-8')
+
+
+@pytest.mark.parametrize('accept', [True, False])
+@pytest.mark.parametrize('text_location', ['title', 'annotation_only'])
+def test_restricted_chart_open_text_is_private_until_the_original_once_review_and_saved_aa(core_engine, monkeypatch, accept, text_location):
+    import json
+    import hashlib
+    import pandas as pd
+    from pathlib import Path
+    from contextvars import Context
+    from plotly.graph_objects import Figure
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import collect_products, tool_display_projection
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.publication.products import current_request_products
+    from data_agent.session.public_messages import public_artifacts, public_messages
+    from data_agent.session.history import load_session
+    from data_agent.web.app import create_app
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.test_publication_runtime_chart_artifact_writes import _S3_WRITE_PNG
+    loop, cfg = core_engine
+    monkeypatch.setattr(Figure, 'to_image', lambda *args, **kwargs: _S3_WRITE_PNG)
+    marker = 'PRIVATE_OPEN_TEXT_Alice'
+    title = ('Amount observations' if accept else marker) if text_location == 'title' else ''
+    annotation = ('Exploratory amount observations' if accept else marker) if text_location == 'annotation_only' else None
+    persist_original_data(loop, 'orders', pd.DataFrame({'amount': [10, 20, 30]}))
+    native_operation_request(loop, 'Draw the exact amount observations; disclose the allowed values and preserve the original evidence boundary.', ['describe_dataset', 'create_chart'])
+    permission = scope(operations=('inspection', 'chart'))
+    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount'], 'row_scope': None, 'granularities': ['records', 'aggregate', 'metadata']}]
+    arguments = {'chart_type': 'line', 'data': 'orders', 'title': title, 'purpose': 'evidence'}
+    if annotation is not None:
+        arguments['chart_text'] = {'result_bound_note': annotation}
+    author = authorize_existing_request(loop, permitted=['describe_dataset', 'create_chart'], business_scope=permission, proposed=[ToolCall('original_graph_source', 'describe_dataset', {'name': 'orders'})])
+    producer_id, _ = native_tool_receipt(loop, 'registry', 'describe_dataset', {'name': 'orders'})
+    producer = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == producer_id))
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication import runtime
+    proof = read_products(loop.context.analysis_state, producer)[0][0]
+    runtime.publication_prompt(loop)
+    arguments['evidence_ids'] = proof['id']
+    rid, result = native_tool_receipt(loop, 'registry', 'create_chart', arguments, result_kind='tool')
+    assert rid and (not result.is_error)
+    receipt = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == rid))
+    own = cfg.sessions_resolved / loop.session_id
+    metadata = json.loads((own / result.data['chart_metadata_ref']).read_bytes())
+    assert metadata['figure']['layout'].get('title', {}).get('text', '') == title
+    from data_agent.tools.chart_contract import _plot_array_values
+    assert _plot_array_values(metadata['figure']['data'][0]['y']) == [10, 20, 30]
+    _, artifacts, _, _, effects, rows, _ = collect_products(loop.context.analysis_state, loop.session_id, receipt_ids={rid}, _with_rows=True)
+    artifact, = artifacts
+    original_scope, grants, authorization = receipt_output_scope(loop.context, receipt)
+    assert artifact['id'] not in disclosure_exclusions(original_scope, grants, authorization, rows, [], artifacts, effects)
+    projected = tool_display_projection(loop.context, receipt, result.to_web())
+    assert result.data['artifact_path'] not in projected['summary'] and marker not in json.dumps(projected)
+    loop._auto_save()
+    files = {suffix: (own / 'charts' / Path(result.data['artifact_path']).with_suffix(suffix).name).read_bytes() for suffix in ('.html', '.json', '.png')}
+    for view in (public_artifacts(loop.session_id, context=loop.context), Context().run(lambda: public_artifacts(loop.session_id))):
+        assert not any((row.get('id') == artifact['id'] for row in view)) and marker not in json.dumps(view)
+    current = current_request_products(loop.context,next((row for row in loop.context.analysis_state.answer_requirements if row.get('request_root'))))
+    assert marker not in json.dumps(current) and (not any((row.get('reply_artifacts') for row in current)))
+    with create_app().test_client() as http:
+        for suffix in files:
+            assert http.get('/api/files/' + Path(result.data['artifact_path']).with_suffix(suffix).as_posix()).status_code == 403
+    answer = _publish_scoped_chart_fixture(loop, rid, title, accept=accept, expected_annotation=annotation)
+    assert any((row.get('ref') == artifact['id'] and row.get('disposition') == 'accepted' for row in answer['render_trace'])) is accept
+    reference = loop.context.analysis_state.accepted_answers[-1]
+    raw_answer = (own / reference['path']).read_bytes()
+    assert 'sha256:' + hashlib.sha256(raw_answer).hexdigest() == reference['sha256']
+    if not accept:
+        assert marker in raw_answer.decode('utf-8') and marker not in answer['body']
+    for view in (public_artifacts(loop.session_id, context=loop.context), Context().run(lambda: public_artifacts(loop.session_id))):
+        assert any((row.get('id') == artifact['id'] for row in view)) is accept
+        assert marker not in json.dumps(view)
+    saved = load_session(loop.session_id)
+    assert marker not in json.dumps(public_messages(saved['messages'], loop.session_id))
+    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
+    assert marker not in answer['body']
+    with create_app().test_client() as http:
+        for suffix, raw in files.items():
+            response = http.get('/api/files/' + Path(result.data['artifact_path']).with_suffix(suffix).as_posix())
+            assert response.status_code == (200 if accept else 403)
+            if accept:
+                assert response.data == raw
+    assert all(((own / 'charts' / Path(result.data['artifact_path']).with_suffix(suffix).name).read_bytes() == raw for suffix, raw in files.items()))
+    assert (own / reference['path']).read_bytes() == raw_answer and len(author.requests) == 1
+
+
+
+@pytest.mark.parametrize('scenario', ['M01', 'M03'])
+def test_current_comparison_evidence_keeps_saved_details_through_cold_http(
+        engine, tmp_path, monkeypatch, scenario):
+    from contextvars import Context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    from tests.test_n2_publication_simplification import run_original
+    from tests.test_shared_contract_normal_chains import _app
+
+    from plotly.graph_objects import Figure
+    def unavailable_png(*args, **kwargs):
+        raise OSError('Optional PNG unavailable; original HTML is required.')
+    monkeypatch.setattr(Figure, 'to_image', unavailable_png)
+    loop, saved, answer, main, reviewer = run_original(engine, tmp_path, scenario)
+    count = answer['body'].count('<details><summary>观测与日均详情</summary>')
+    assert count == (5 if scenario == 'M01' else 6)
+    cfg = engine[1]
+    sid = loop.session_id
+    answer_path = cfg.sessions_resolved / sid / saved['answer_ref']['path']
+    original_bytes = answer_path.read_bytes()
+    receipts = json.dumps(loop.context.analysis_state.tool_receipts, sort_keys=True)
+    calls = len(main.views), len(reviewer.wire)
+
+    def cold_evidence():
+        app, manager = _app(object(), object())
+        with app.test_client() as http:
+            current = manager.get_or_create(session_id=sid)
+            with use_agent_context(current.context):
+                assert read_answer(sid, saved['answer_ref']) == answer
+            public = http.get('/api/sessions/' + sid).get_json()
+            formal, = [m for m in public['messages'] if m.get('answer_id') == answer['answer_id']]
+            response=http.get('/api/sessions/'+sid+'/replies/'+formal['reply_id']+'/evidence')
+            assert response.status_code==200
+            view=response.get_json()
+            assert view['body']==answer['body'] and view['answer_id']==answer['answer_id']
+            assert view['body'].count('<details><summary>观测与日均详情</summary>')==count
+            assert response.headers['X-Accepted-Answer-SHA256']==saved['answer_ref']['sha256']
+            assert answer_path.read_bytes()==original_bytes
+            assert json.dumps(current.context.analysis_state.tool_receipts, sort_keys=True) == receipts
+            with use_agent_context(current.context):
+                assert read_answer(sid, saved['answer_ref']) == answer
+    Context().run(cold_evidence)
+    assert (len(main.views), len(reviewer.wire)) == calls
+
+
+
+import numpy as np
+from data_agent.agent.context import AgentContext,use_agent_context
+from data_agent.config import get_config
+from data_agent.session.history import save_session,load_session
+from data_agent.session.workspace import Workspace
+@pytest.mark.parametrize("array", [list, np.array], ids=["plain-list", "numpy-typed-payload"])
+def test_public_history_keeps_confirmation_and_exact_chart_originals(tmp_path, monkeypatch, array):
+    import plotly.graph_objects as go
+    from data_agent.tools.visualization import _save_chart
+    from data_agent.web.app import create_app
+    cfg = get_config()
+    monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
+    monkeypatch.setattr(cfg, "workspace_dir", tmp_path / "workspace")
+    sid = "export-projection"
+    context = AgentContext(session_id=sid, workspace=Workspace())
+    with use_agent_context(context):
+        chart = _save_chart(go.Figure([go.Scatter(x=array([1,2]),y=array([2,3]),name="actual"),
+                                      go.Scatter(x=array([1,2]),y=array([2.1,2.9]),name="fit")]), "retained curves",
+                            {"validation_status":"valid","purpose":"exploratory","title":"retained curves"})
+        protocol = '<confirmation_response confirmation_id="c">\nOriginal question: methods\nUser answered: confirm_method\n</confirmation_response>'
+        save_session([{"role":"user","content":"Analyze"}, {"role":"assistant","content":"Choose a method"}, {"role":"user","content":protocol},
+                      {"role":"assistant","content":"","tool_calls":[]},
+                      {"role":"tool","content":chart.to_cli()},
+                      {"role":"assistant","content":"Fit and actual use the same result: 0.98240474."}], sid)
+        client = create_app().test_client()
+        snapshot = client.get(f"/api/sessions/{sid}").get_json()
+        assert snapshot["messages"][2]["content"] == "confirm_method"
+        assert snapshot["messages"][2]["is_confirmation_response"] is True
+        assert load_session(sid)["messages"][2]["content"] == protocol
+        assert snapshot['messages'][-1]['content']=='Fit and actual use the same result: 0.98240474.'
+        directory=cfg.sessions_resolved/sid/'charts'
+        html,=directory.glob('*.html');meta=json.loads(html.with_suffix('.json').read_text('utf-8'))
+        assert [row['name'] for row in meta['figure']['data']]==['actual','fit']
+        raw=html.read_bytes()
+        response=client.get('/api/files/sessions/'+sid+'/charts/'+html.name)
+        assert response.status_code==200 and response.data==raw
+        assert b'plotly-graph-div' in raw and b'actual' in raw and b'fit' in raw
+        assert html.read_bytes()==raw
+
+
+
+def test_repeated_owned_chart_links_keep_all_instances_values_and_original_bytes(tmp_path, monkeypatch):
+    import hashlib
+    import re
+    from html.parser import HTMLParser
+    import plotly.graph_objects as go
+    from data_agent.session.history import session_charts_dir
+    from data_agent.tools.visualization import _save_chart
+    from data_agent.agent.publication.contracts import encode, digest
+    cfg = get_config()
+    monkeypatch.setattr(cfg, "sessions_dir", tmp_path / "sessions")
+    monkeypatch.setattr(cfg, "workspace_dir", tmp_path / "workspace")
+    sid = "repeated-owned-chart"
+    context = AgentContext(session_id=sid, workspace=Workspace())
+    with use_agent_context(context):
+        figure = go.Figure(data=[go.Scatter(x=[1, 2], y=[10, 11], name="actual")],
+                           frames=[go.Frame(name="current", data=[go.Scatter(x=[1, 2], y=[10, 11])])])
+        _save_chart(figure, "Same source retained", {"validation_status":"valid", "purpose":"exploratory",
+            "title":"Same source retained", "data_identity":{"dataset":"source-1", "version_id":"v1"}})
+        directory = session_charts_dir(sid)
+        metadata_path, = directory.glob("*.json")
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        originals = {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir() if p.is_file()}
+        own_path = f"sessions/{sid}/charts/{metadata_path.stem}.html"
+        link = f"[Same owned source](/api/files/{own_path})"
+        markers = ["original first chart reference", "original second chart reference", "original third chart reference"]
+        save_session([{"role":"assistant", "content":marker + "\n\n" + link} for marker in markers], sid)
+        from data_agent.session.public_messages import public_messages
+        public=public_messages(load_session(sid)['messages'],sid)
+        assert [m['content'] for m in public if m.get('role')=='assistant']==[marker+'\n\n'+link for marker in markers]
+        assert metadata['figure']['data'][0]['x']==[1,2]
+        assert metadata['figure']['data'][0]['y']==[10,11]
+        assert metadata['figure']['frames'][0]['name']=='current'
+        assert originals=={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in directory.iterdir() if p.is_file()}

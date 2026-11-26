@@ -101,7 +101,7 @@ def test_chart_missing_ticket_continues_independent_calls_but_foreign_stops(engi
         args['evidence_ids'] = 'foreign-product'
     model = _NativeProductModel('', 'orders', 'create_chart',
         {**args, 'purpose': 'exploratory', 'evidence_ids': '', 'title': 'Independent actual chart'}, [],
-        preparatory_calls=[('start_analysis', {'datasets': ['orders']}), ('create_chart', args)], batch_actions=True)
+        preparatory_calls=[('start_analysis', {'datasets': ['orders']}), ('create_chart', args)], batch_actions=True, authorization_permissions='all')
     model.coalesce_tools = {'start_analysis', 'create_chart'}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='为orders交付两个独立图表。')
@@ -335,7 +335,7 @@ def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_o
     seed(loop)
     run(loop,'报告orders的amount原合计。',[
         ('start_analysis',{'datasets':['orders']}),
-        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})], authorization_permissions='all')
     previous_ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
     previous=read_answer(loop.session_id,previous_ref)
     previous_raw=(cfg.sessions_resolved/loop.session_id/previous_ref['path']).read_bytes()

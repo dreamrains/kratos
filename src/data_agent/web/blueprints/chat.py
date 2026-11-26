@@ -68,18 +68,6 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 messages = loop.messages
                 if not messages or messages[-1].get("content") != notice:
                     messages.append({"role": "assistant", "content": notice})
-            post_notice = getattr(loop, "_post_commit_export_notice", "")
-            if post_notice:
-                if getattr(loop, "_post_commit_export_failed", False):
-                    # A failed export does not replace its accepted answer owner.
-                    owner = next((m for m in reversed(loop.messages) if m.get("role") == "assistant"), None)
-                    if owner is not None:
-                        owner["execution_error"] = {"turn_id": turn_id, "messages": [post_notice]}
-                    notice = "；".join(filter(None, [notice, "原分析答案已保存，所请求的导出未完成；内部诊断已记录。" ]))
-                    if terminal_status == "completed":
-                        terminal_status = "failed"
-                else:
-                    notice = "；".join(filter(None, [notice, post_notice]))
             loop._auto_save()
             from data_agent.session.public_messages import assistant_replies, accepted_chart_artifacts
             from data_agent.session.history import load_session

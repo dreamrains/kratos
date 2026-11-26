@@ -28,44 +28,35 @@ from tests.support.slice3_publication import _joint_http_answer, _p1_original_ca
 from tests.test_trusted_publication_semantics import engine
 
 
-def _h_original_cold_downloads(loop, answer, texts):
-    """Read and download the exact saved reply without another model/tool run."""
-    from html import unescape
+def _h_original_cold_answer(loop, answer, texts):
+    """Observe exact historical AA and evidence through actual cold HTTP."""
+    from contextvars import Context
     from data_agent.config import get_config
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
-    cfg = get_config()
-    message, = [row for row in load_session(loop.session_id)['messages']
-                if row.get('answer_id') == answer['answer_id']]
-    path = cfg.sessions_resolved / loop.session_id / message['answer_ref']['path']
-    original = path.read_bytes()
-    receipts = encode(loop.context.analysis_state.tool_receipts)
-    app = create_app()
-    app.config['agent_manager'] = AgentManager(client_factory=lambda **_: object(),
-                                               auxiliary_client_factory=lambda: object())
-    with app.test_client() as http:
-        restored = http.get('/api/sessions/' + loop.session_id).get_json()
-        saved, = [row for row in restored['messages'] if row.get('answer_id') == answer['answer_id']]
-        assert saved['answer_ref'] == message['answer_ref'] and saved['content'] == answer['body']
-        workbench = http.get('/api/sessions/' + loop.session_id + '/trust').get_json()['workbench']
-        for fmt in ('markdown', 'html'):
-            exported = http.post('/api/sessions/' + loop.session_id + '/export-reply',
-                                 json={'reply_id': saved['reply_id'], 'format': fmt})
-            assert exported.status_code == 200, exported.get_json()
-            artifact = exported.get_json()['artifact_path']
-            downloaded = http.get('/api/files/' + artifact)
-            assert downloaded.status_code == 200
-            raw = downloaded.get_data()
-            assert raw == (cfg.sessions_resolved.parent / artifact).read_bytes()
-            rendered = raw.decode('utf-8')
-            if fmt == 'markdown':
-                assert answer['body'] in rendered
-            assert all(text in unescape(rendered) for text in texts)
-    assert path.read_bytes() == original and read_answer(loop.session_id, message['answer_ref']) == answer
-    assert encode(loop.context.analysis_state.tool_receipts) == receipts
-    return workbench
+    cfg=get_config()
+    message,=[m for m in load_session(loop.session_id)['messages'] if m.get('answer_id')==answer['answer_id']]
+    path=cfg.sessions_resolved/loop.session_id/message['answer_ref']['path'];raw=path.read_bytes()
+    receipts=encode(loop.context.analysis_state.tool_receipts)
+    app=create_app();app.config['agent_manager']=AgentManager(client_factory=lambda **_:object(),auxiliary_client_factory=lambda:object())
+    def cold_read():
+        with app.test_client() as http:
+            restored=http.get('/api/sessions/'+loop.session_id).get_json()
+            saved,=[m for m in restored['messages'] if m.get('answer_id')==answer['answer_id']]
+            assert saved['answer_ref']==message['answer_ref'] and saved['content']==answer['body']
+            response=http.get('/api/sessions/'+loop.session_id+'/replies/'+saved['reply_id']+'/evidence')
+            assert response.status_code==200 and response.get_json()==build_view(answer,'turn')[0]
+            assert response.headers['X-Accepted-Answer-SHA256']==message['answer_ref']['sha256']
+        return read_answer(loop.session_id,message['answer_ref'])
+    cold=Context().run(cold_read)
+    assert cold==answer and all(text in cold['body'] for text in texts)
+    assert app.config['agent_manager'].get(loop.session_id) is None
+    assert path.read_bytes()==raw and encode(loop.context.analysis_state.tool_receipts)==receipts
+    return cold
+
 
 
 @pytest.mark.parametrize("route",["direct","registry"])
@@ -136,7 +127,7 @@ def test_original_q14_normal_competing_hypotheses_actual_evidence_and_unresolved
     actions=[('propose_hypotheses',{'data':'sales','candidates':[{'statement':text,'claim_type':kind,'target_metrics':['amount']} for text,kind in [(descriptive,'descriptive'),(causal,'causal'),(noise,'causal')]]}),
         ('compare_periods',{'name':'sales','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'})]
     model=_NativeProductModel(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1],expected_result_available=False,
-        terminal_content=[{'purpose':'limitation','text':'渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。'}])
+        terminal_content=[{'purpose':'limitation','text':'渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。'}], authorization_permissions='all')
     model.hypothesis_relations={descriptive:'supported',causal:'unresolved',noise:'unresolved'}
     reviewer=_HOriginalPublicReview(content,texts=['渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。'],expected_result_available=False)
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[10.,20.,30.]})],'original_q14_hypotheses',auxiliary_client=reviewer)
@@ -395,78 +386,90 @@ def _h_original_record(loop,route,hid,tool,delta,phrase='原测量只能支持�
     return next(v for v in hydrate_refs(loop.context.analysis_state.evidence_records) if v['id']==parsed['evidence_id'])
 
 
-@pytest.mark.parametrize('route',['direct','registry'])
-@pytest.mark.parametrize('case',['support','refute','conflict','reverse','negated_text','claimed_proven','wrong_dataset','wrong_business','changed_version','english'])
-def test_original_h_real_producer_predicate_scope_and_dependency_joint_conditions(engine,tmp_path,route,case):
+@pytest.mark.parametrize('route', ['direct', 'registry'])
+@pytest.mark.parametrize('case', ['support', 'refute', 'conflict', 'reverse', 'negated_text', 'claimed_proven', 'wrong_dataset', 'wrong_business', 'changed_version', 'english'])
+def test_original_h_real_producer_predicate_scope_and_dependency_joint_conditions(engine, tmp_path, route, case):
     from copy import deepcopy
     from tests.support.publication_inputs import load_original_input
     from tests.support.source_units import unit_request as request
     from data_agent.agent.publication.native import resolve_hypothesis_claims
-    from data_agent.agent.workbench_view import build_workbench_view
-    loop,cfg=engine;frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]});path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);loaded,result=load_original_input(loop,path,'sales');assert loaded,result
-    content='检验sales的amount是否变化；同时保留竞争原因的未决边界。'
-    request(loop,content,{'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}})
-    steps=[] if case in ['negated_text','claimed_proven'] else ([('compare_periods',{'name':'sales','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-02','period_b':'2026-09-03~2026-09-04'})] if case=='refute' else [('analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})])
-    if case in ['conflict','reverse']:steps.append(('compare_periods',{'name':'sales','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-02','period_b':'2026-09-03~2026-09-04'}))
-    # Text-only counterexamples deliberately omit the permitted real test's
-    # dispatch. A grant or an annotation must never substitute for its receipt.
-    planned_tests=steps or [('analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})]
-    _h_bind_original_business(loop,route,['sales'],content,proposals=[
-        ('propose_hypotheses',{'data':'sales','candidates':amount_candidates()}),*planned_tests])
-    assert_hypothesis_duties(loop,content)
-    state=loop.context.analysis_state
-    hs=register_amount_candidates(loop,route,'sales');primary=next(h for h in hs['hypotheses'] if h['claim_type']=='descriptive');hid=primary['id'];records=[];originals=[]
-    if case not in ['negated_text','claimed_proven']:
-        for tool,args in steps:
-            rid,result,summary=_p1_original_call(loop,route,tool,args);delta=result['trend']['slope'] if tool=='analyze_time_series' else result['metrics']['amount']['diff'];assert delta==(.4 if tool=='analyze_time_series' else 0)
-            record=_h_original_record(loop,route,hid,tool,delta,'Revenue changed.' if case=='english' else '原测量只能支持当前描述谓词');records.append(record);originals.append(dict(receipt=rid,result=result))
+    loop, cfg = engine
+    frame = pd.DataFrame({'day': pd.date_range('2026-09-01', periods=4), 'amount': [1.0, 3.0, 1.0, 3.0]})
+    path = cfg.workspace_resolved / 'sales.csv'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    frame.to_csv(path, index=False)
+    loaded, result = load_original_input(loop, path, 'sales')
+    assert loaded, result
+    content = '检验sales的amount是否变化；同时保留竞争原因的未决边界。'
+    request(loop, content, {'kind': 'hypothesis', 'scope': {'datasets': ['sales'], 'metrics': ['amount']}})
+    steps = [] if case in ['negated_text', 'claimed_proven'] else [('compare_periods', {'name': 'sales', 'date_col': 'day', 'metrics': 'amount', 'period_a': '2026-09-01~2026-09-02', 'period_b': '2026-09-03~2026-09-04'})] if case == 'refute' else [('analyze_time_series', {'name': 'sales', 'date_col': 'day', 'value_col': 'amount'})]
+    if case in ['conflict', 'reverse']:
+        steps.append(('compare_periods', {'name': 'sales', 'date_col': 'day', 'metrics': 'amount', 'period_a': '2026-09-01~2026-09-02', 'period_b': '2026-09-03~2026-09-04'}))
+    planned_tests = steps or [('analyze_time_series', {'name': 'sales', 'date_col': 'day', 'value_col': 'amount'})]
+    _h_bind_original_business(loop, route, ['sales'], content, proposals=[('propose_hypotheses', {'data': 'sales', 'candidates': amount_candidates()}), *planned_tests])
+    assert_hypothesis_duties(loop, content)
+    state = loop.context.analysis_state
+    hs = register_amount_candidates(loop, route, 'sales')
+    primary = next((h for h in hs['hypotheses'] if h['claim_type'] == 'descriptive'))
+    hid = primary['id']
+    records = []
+    originals = []
+    if case not in ['negated_text', 'claimed_proven']:
+        for tool, args in steps:
+            rid, result, summary = _p1_original_call(loop, route, tool, args)
+            delta = result['trend']['slope'] if tool == 'analyze_time_series' else result['metrics']['amount']['diff']
+            assert delta == (0.4 if tool == 'analyze_time_series' else 0)
+            record = _h_original_record(loop, route, hid, tool, delta, 'Revenue changed.' if case == 'english' else '原测量只能支持当前描述谓词')
+            records.append(record)
+            originals.append(dict(receipt=rid, result=result))
     else:
-        records=[dict(id='text_only',dataset='sales',business_requirement_id=hs['business_requirement_id'],claim=('It is false that '+primary['claim']) if case=='negated_text' else primary['claim']+' 已证明',measurements=[{'metric':'amount','delta':999}],competing_hypotheses=[{'hypothesis_id':hid,'relation':'supports','metric':'amount','observed':'increased'}])]
-    if case=='reverse':records.reverse()
-    if case=='wrong_dataset':records[0]['dataset']='other'
-    if case=='wrong_business':records[0]['business_requirement_id']='other_business'
-    before=deepcopy(hs)
-    if case=='changed_version':
+        records = [dict(id='text_only', dataset='sales', business_requirement_id=hs['business_requirement_id'], claim='It is false that ' + primary['claim'] if case == 'negated_text' else primary['claim'] + ' 已证明', measurements=[{'metric': 'amount', 'delta': 999}], competing_hypotheses=[{'hypothesis_id': hid, 'relation': 'supports', 'metric': 'amount', 'observed': 'increased'}])]
+    if case == 'reverse':
+        records.reverse()
+    if case == 'wrong_dataset':
+        records[0]['dataset'] = 'other'
+    if case == 'wrong_business':
+        records[0]['business_requirement_id'] = 'other_business'
+    before = deepcopy(hs)
+    if case == 'changed_version':
         from tests.support.source_units import external_source_write
-        external_source_write(loop,'sales',frame.assign(amount=[9.,8.,7.,6.]))
-    claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=hs,evidence_records=records)
+        external_source_write(loop, 'sales', frame.assign(amount=[9.0, 8.0, 7.0, 6.0]))
+    claims, gaps = resolve_hypothesis_claims(session_id=loop.session_id, hypothesis_set=hs, evidence_records=records)
     assert not claims and gaps
-    assert hs==before
-    assert all(h['status']=='proposed' and not {'supporting_evidence_ids','conflicting_evidence_ids','evidence_relations','related_evidence_ids','distinguishing_test'}.intersection(h) for h in hs['hypotheses'])
-    snap,answer,review=_h_publish_original_once(loop,content)
-    traces={p['ref']:p for p in answer['render_trace'] if p['kind']=='hypothesis'}
-    expected='refuted' if case in ['refute','conflict','reverse'] else 'unresolved'
-    if case!='changed_version':
-        assert hid in traces and traces[hid]['relation']==expected and traces[hid]['semantic_reviewed'] is True
-        if expected=='refuted':
-            proof_claims={c['id']:c for c in answer['source_snapshot']['claims']}
-            # The current host retains the scoped measurement dependencies;
-            # the model no longer chooses a proof subset. The original one
-            # full-period comparison oracle remains independently required.
-            cited=[proof_claims[cid] for cid in traces[hid]['evidence_refs']]
-            assert all(c['scope']['dataset']=='sales' for c in cited)
-            selected=[c for c in cited if c['target'].get('business_product',{}).get('parameters',{}).get('comparison_output')=='comparison']
-            assert len(selected)==1 and selected[0]['basis_refs'][0]['tool_name']=='compare_periods'
-            assert selected[0]['value']['amount']['exact_aggregates']=={'period_a':4.,'period_b':4.,'diff':0.}
-        else:assert traces[hid]['relation'] not in ['supported','refuted','contested']
+    assert hs == before
+    assert all((h['status'] == 'proposed' and (not {'supporting_evidence_ids', 'conflicting_evidence_ids', 'evidence_relations', 'related_evidence_ids', 'distinguishing_test'}.intersection(h)) for h in hs['hypotheses']))
+    snap, answer, review = _h_publish_original_once(loop, content)
+    traces = {p['ref']: p for p in answer['render_trace'] if p['kind'] == 'hypothesis'}
+    expected = 'refuted' if case in ['refute', 'conflict', 'reverse'] else 'unresolved'
+    if case != 'changed_version':
+        assert hid in traces and traces[hid]['relation'] == expected and (traces[hid]['semantic_reviewed'] is True)
+        if expected == 'refuted':
+            proof_claims = {c['id']: c for c in answer['source_snapshot']['claims']}
+            cited = [proof_claims[cid] for cid in traces[hid]['evidence_refs']]
+            assert all((c['scope']['dataset'] == 'sales' for c in cited))
+            selected = [c for c in cited if c['target'].get('business_product', {}).get('parameters', {}).get('comparison_output') == 'comparison']
+            assert len(selected) == 1 and selected[0]['basis_refs'][0]['tool_name'] == 'compare_periods'
+            assert selected[0]['value']['amount']['exact_aggregates'] == {'period_a': 4.0, 'period_b': 4.0, 'diff': 0.0}
+        else:
+            assert traces[hid]['relation'] not in ['supported', 'refuted', 'contested']
     else:
         assert hid not in traces
-        pending=[g['public_context'] for g in gaps if g.get('hypothesis_id')==hid]
-        assert pending and all(not v['source_current'] and not v['claim'] and not {'roles_current','candidate_action'}.intersection(v) for v in pending)
-        assert not loop.context.workspace._receipt_identity_matches('sales',hs['source_data_identity'])
-        assert not any(p['hypothesis_id']==hid for p in snap.as_dict().get('hypotheses',[]))
-        assert not any(t.get('purpose')=='conditional_action' and t.get('disposition')=='accepted' for t in answer['render_trace'])
-    if case in ['wrong_dataset','wrong_business']:
-        assert records[0]['dataset']=='other' if case=='wrong_dataset' else records[0]['business_requirement_id']=='other_business'
-        assert originals and any(c['basis_refs'][0]['receipt_id']==originals[0]['receipt'] for c in answer['source_snapshot']['claims'])
-    (tmp_path/'h-original-joint.json').write_text(json.dumps(dict(route=route,case=case,hypotheses=hs,records=records,originals=originals,candidates=hs,claims=claims,gaps=gaps,expected=expected,answer=answer,review=review.audit_requests,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
+        pending = [g['public_context'] for g in gaps if g.get('hypothesis_id') == hid]
+        assert pending and all((not v['source_current'] and (not v['claim']) and (not {'roles_current', 'candidate_action'}.intersection(v)) for v in pending))
+        assert not loop.context.workspace._receipt_identity_matches('sales', hs['source_data_identity'])
+        assert not any((p['hypothesis_id'] == hid for p in snap.as_dict().get('hypotheses', [])))
+        assert not any((t.get('purpose') == 'conditional_action' and t.get('disposition') == 'accepted' for t in answer['render_trace']))
+    if case in ['wrong_dataset', 'wrong_business']:
+        assert records[0]['dataset'] == 'other' if case == 'wrong_dataset' else records[0]['business_requirement_id'] == 'other_business'
+        assert originals and any((c['basis_refs'][0]['receipt_id'] == originals[0]['receipt'] for c in answer['source_snapshot']['claims']))
+    (tmp_path / 'h-original-joint.json').write_text(json.dumps(dict(route=route, case=case, hypotheses=hs, records=records, originals=originals, candidates=hs, claims=claims, gaps=gaps, expected=expected, answer=answer, review=review.audit_requests, Provider=0), ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine,tmp_path):
     import hashlib
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.publication.products import read_products
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -481,7 +484,7 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
             'dataset':'sales','method':'native descriptive comparison','tool_calls':['analyze_time_series','compare_periods'],
             'result_summary':'Original native trend and period totals.','limitations':['不能识别渠道成因'],'confidence':'medium'}})]
     model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],
-        expected_root_outcome='legitimate_unknown',terminal_content=[{'purpose':'interpretation','text':'整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'}],batch_actions=True)
+        expected_root_outcome='legitimate_unknown',terminal_content=[{'purpose':'interpretation','text':'整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'}],batch_actions=True, authorization_permissions='all')
     model.hypothesis_relations={descriptive:'supported',causal:'unresolved'}
     frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]})
     reviewer=_HOriginalPublicReview(content,permitted_unknown=True,texts=['整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'])
@@ -501,16 +504,16 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
         assert ts['trend']['slope']==pytest.approx(.4)
         assert periods['metrics']['amount']['exact_aggregates']=={'period_a':4.,'period_b':4.,'diff':0.}
         original_notes=list(state.evidence_records);state.evidence_records=[];state.save()
-        without_notes=build_workbench_view(state)
-        assert trend_ids|comparison_ids <= {c['id'] for c in without_notes['verified_conclusions']}
+        without_notes=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
+        assert trend_ids|comparison_ids <= {c['id'] for c in without_notes['claims']}
         state.evidence_records=original_notes;state.save()
         path=root/trend['detail_ref']['path'];backup=path.with_suffix('.preserved-original')
         assert path.resolve().is_relative_to(root.resolve()) and backup.resolve().is_relative_to(root.resolve()) and not backup.exists()
         raw=path.read_bytes();path.rename(backup);assert backup.read_bytes()==raw and not path.exists()
-        snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict();view=build_workbench_view(state)
+        snapshot=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict();view=snapshot
     assert not trend_ids & {c['id'] for c in snapshot['claims']}
-    assert not trend_ids & {c['id'] for c in view['verified_conclusions']}
-    assert comparison_ids <= {c['id'] for c in view['verified_conclusions']}
+    assert not trend_ids & {c['id'] for c in view['claims']}
+    assert comparison_ids <= {c['id'] for c in view['claims']}
     # H05: preserve the original independence check above, then remove the
     # actual supporting comparison of the already-reviewed equal-total claim.
     relation=next(t for t in answer['render_trace'] if t.get('kind')=='hypothesis' and t.get('relation')=='supported')
@@ -524,30 +527,39 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
     # This isolates H05's real supporting-result loss from the preceding fault.
     with use_agent_context(loop.context):
         path.write_bytes(raw)
-        restored_view=build_workbench_view(state)
-    assert supported_hid in {c['id'] for c in restored_view['verified_conclusions']}
+        restored_view=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
+    from data_agent.agent.publication.accepted_answers import hypothesis_fragment_current
+    from data_agent.agent.hypotheses import candidate_execution_scope
+    original_part=next(p for p in answer['source_snapshot']['hypotheses'] if p['hypothesis_id']==supported_hid)
+    def current_relation(current):
+        candidate=next((p for p in current['hypotheses'] if p['part_id']==original_part['part_id']),None)
+        return hypothesis_fragment_current(relation,original_part,candidate,
+            {c['id']:c for c in answer['source_snapshot']['claims']},{c['id']:c for c in current['claims']},
+            execution_scope=candidate_execution_scope(state,original_part,answer['source_snapshot'].get('hypothesis_execution_contexts',{})))
+    assert current_relation(restored_view)
     with use_agent_context(loop.context):
         support_path=root/comparison['detail_ref']['path'];support_backup=support_path.with_suffix('.preserved-support-original')
         assert support_path.resolve().is_relative_to(root.resolve()) and support_backup.resolve().is_relative_to(root.resolve()) and not support_backup.exists()
         support_raw=support_path.read_bytes();support_path.rename(support_backup);assert support_backup.read_bytes()==support_raw and not support_path.exists()
-        support_loss=build_workbench_view(state)
-    assert supported_hid not in {c['id'] for c in support_loss['verified_conclusions']}
-    assert any(c['id']==supported_hid and c['status']=='stale' for c in support_loss['pending_findings'])
-    assert not comparison_ids & {c['id'] for c in support_loss['verified_conclusions']}
+        support_loss=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()
+    assert not current_relation(support_loss)
+    assert not comparison_ids & {c['id'] for c in support_loss['claims']}
     saved_paths=list((root/'analyses').glob('answer_*.json'));originals={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in saved_paths}
     factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config['agent_manager']=factory()
     calls=list(model.calls)
     with app.test_client() as http:
-        cold=http.get('/api/sessions/'+loop.session_id+'/trust').get_json()
+        message=next(m for m in load_session(loop.session_id)['messages'] if m.get('answer_id')==answer['answer_id'])
+        cold=http.get('/api/sessions/'+loop.session_id+'/replies/'+message['reply_id']+'/evidence').get_json()
         history=http.get('/api/sessions/'+loop.session_id).get_json()
     assert model.calls==calls
-    assert trend_ids <= {c['id'] for c in cold['workbench']['verified_conclusions']}
-    assert not comparison_ids & {c['id'] for c in cold['workbench']['verified_conclusions']}
-    assert supported_hid not in {c['id'] for c in cold['workbench']['verified_conclusions']} and any(c['id']==supported_hid and c['status']=='stale' for c in cold['workbench']['pending_findings'])
+    from contextvars import Context
+    assert cold['body']==answer['body'] and cold['answer_id']==answer['answer_id']
+    assert trend_ids <= {c['id'] for c in Context().run(read_products,state,trend)[0]}
+    with pytest.raises(FileNotFoundError):Context().run(read_products,state,comparison)
     assert any(m.get('answer_id')==answer['answer_id'] and m['content']==answer['body'] for m in history['messages'])
     new_content='改为计算sales的amount当前合计，不继承旧假设状态。'
-    next_model=_NativeOriginalModel(new_content,'sales','describe_dataset',{'name':'sales','record_count':True,'sum_columns':['amount']},[])
+    next_model=_NativeOriginalModel(new_content,'sales','describe_dataset',{'name':'sales','record_count':True,'sum_columns':['amount']},[], authorization_permissions='all')
     loop=app.config['agent_manager'].get_or_create(loop.session_id);loop.client=loop.auxiliary_llm_client=next_model
     with use_agent_context(loop.context):
         declare_review_original(loop,original=new_content)
@@ -755,9 +767,9 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
             assert 'orders' not in answer['body'] and 'segment 分组' not in answer['body']
         if not healthy:
             assert limitation in answer['body']
-        cold = _h_original_cold_downloads(loop, answer, [*statements, *advice])
-        assert {row['text'] for row in cold['reviewed_guidance']
-                if row['answer_id'] == answer['answer_id'] and row['purpose'] == 'conditional_action'} == set(advice)
+        cold = _h_original_cold_answer(loop, answer, [*statements, *advice])
+        from data_agent.agent.publication.renderer import accepted_render_rows,rendered_text
+        assert {rendered_text(cold,row) for row in accepted_render_rows(cold,{'text'},visible=True) if row.get('purpose')=='conditional_action' and row.get('semantic_reviewed')}==set(advice)
         (tmp_path / 'h12-specific-body.json').write_text(json.dumps(
             {'answer': answer, 'original': content, 'roles': roles, 'requests': requests, 'Provider': 0},
             ensure_ascii=False), 'utf-8')
@@ -790,7 +802,7 @@ def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tm
     content_parts=[{'purpose':'interpretation','text':text}]
     if case=='distinguishing_steps':content_parts.append({'purpose':'conditional_action','text':'下一步先按segment分组核对day窗口及orders基线，再补充对照分组与分配信息设计区分性检验；目前未执行这些步骤，渠道成因仍未决。'})
     model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],
-        batch_actions=True, expected_root_outcome='legitimate_unknown',terminal_content=content_parts)
+        batch_actions=True, expected_root_outcome='legitimate_unknown',terminal_content=content_parts, authorization_permissions='all')
     model.coalesce_tools = {name for name, _ in actions}
     model.hypothesis_relations={statement(n):'supported' if n==selected else 'unresolved' for n in names}
     model.hypothesis_relations.update({causal(n):'unresolved' for n in names})
@@ -895,7 +907,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     main=ReportAuthor(content,'reconciliation',actions[-1][0],actions[-1][1],specs,actions[:-1],
         product_filters=[dict(kind='claim',tool='describe_dataset',dataset='reconciliation',statistic='sum',metric=metric)
             for metric in report_order],terminal_content=[dict(purpose='interpretation',text=interpretation)],
-        batch_actions=True)
+        batch_actions=True, authorization_permissions='all')
     main.coalesce_tools = {'propose_hypotheses', 'describe_dataset'}
     class IndependentReview:
         def __init__(self):
@@ -1035,11 +1047,11 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     assert root['gap'] is None and not answer['issues']
     outcome=next(row for row in answer['requirement_outcomes'] if row['requirement_id']==root['id'])
     assert outcome['status']=='answered'
-    cold = _h_original_cold_downloads(loop, answer, [statement, interpretation, '120', '130'])
-    conflict, = [row for row in cold['pending_findings'] if row['id'] == hid]
-    assert conflict['answer_id'] == answer['answer_id'] and conflict['relation'] == 'contested'
-    assert statement in conflict['claim'] and span_text(answer, trace) == conflict['basis']
-    assert totals <= {row['id'] for row in cold['verified_conclusions']}
+    cold = _h_original_cold_answer(loop, answer, [statement, interpretation, '120', '130'])
+    conflict, = [row for row in cold['render_trace'] if row['kind']=='hypothesis' and row['ref']==hid]
+    assert cold['answer_id']==answer['answer_id'] and conflict['relation']=='contested'
+    assert statement in span_text(cold,conflict) and span_text(answer,trace)==span_text(cold,conflict)
+    assert totals <= {row['ref'] for row in cold['render_trace'] if row['kind']=='claim' and row['disposition']=='accepted'}
     (tmp_path/'h08-current-same-proposition-conflict.json').write_text(json.dumps(dict(
         input=content,source=[dict(row,day=row['day'].isoformat()) for row in frame.to_dict('records')],report_order=report_order,answer=answer,
         hypotheses=hypotheses,receipts=receipts,actual_public_review=auxiliary.requests,
@@ -1086,7 +1098,6 @@ def qualify_hypothesis_receipt_boundaries(loop,answer,reviewer,monkeypatch):
     from copy import deepcopy
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.workbench_view import build_workbench_view
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
     from tests.support.source_units import unit_request
@@ -1104,11 +1115,13 @@ def qualify_hypothesis_receipt_boundaries(loop,answer,reviewer,monkeypatch):
     phases=[]
     def observe(label,current):
         state.save()
-        warm=build_workbench_view(state)
-        cold=Context().run(lambda:build_workbench_view(load_analysis_state(loop.session_id)))
-        for view in [warm,cold]:
-            assert any(c['id']==hid and c.get('relation')=='supported' for c in view['verified_conclusions']) is current
-            if not current:assert any(c['id']==hid and c['status']=='unassessed' for c in view['pending_findings'])
+        from data_agent.agent.hypotheses import candidate_evidence_snapshot,candidate_execution_scope
+        contexts=answer['source_snapshot'].get('hypothesis_execution_contexts',{})
+        warm=candidate_evidence_snapshot(state,candidate,execution_contexts=contexts)
+        cold=Context().run(lambda:candidate_evidence_snapshot(load_analysis_state(loop.session_id),candidate,execution_contexts=contexts))
+        assert warm==cold
+        assert (warm==candidate['evidence_snapshot']) is current
+        assert candidate_execution_scope(state,candidate,contexts)['state']=='current'
         assert read_answer(loop.session_id,reference)==answer
         phases.append(dict(phase=label,warm=warm,cold=cold))
     with use_agent_context(loop.context):
@@ -1148,7 +1161,7 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
                 if selection == 'omitted':
                     del terminal['products']
             return returned
-    author = Author(content, 'sales', 'compare_periods', args, [declaration], actions)
+    author = Author(content, 'sales', 'compare_periods', args, [declaration], actions, authorization_permissions='all')
     class Review(_HOriginalPublicReview):
         def chat(self, messages, system='', tools=None, **kwargs):
             from data_agent.agent.publication.live_review import INSTRUCTIONS
@@ -1181,7 +1194,7 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
     assert len(author.authorization_requests)==0 and len(review.front.requests)==1
     assert [name for name in author.calls if name not in {'tool_search','load_data'}]==['start_analysis','propose_hypotheses','compare_periods']
     assert not any(claim.get('derivation',{}).get('operator')=='hypothesis_relation' for claim in answer['source_snapshot']['claims'])
-    cold = _h_original_cold_downloads(loop, answer, [statement])
-    members = [row for key in ('verified_conclusions', 'pending_findings') for row in cold[key]
-               if row['id'] == relation['ref']]
-    assert len(members) == 1 and members[0]['answer_id'] == answer['answer_id']
+    cold = _h_original_cold_answer(loop, answer, [statement])
+    members=[row for row in cold['render_trace'] if row['kind']=='hypothesis' and row['ref']==relation['ref']]
+    assert len(members)==1 and cold['answer_id']==answer['answer_id']
+    assert members[0]==relation

@@ -98,12 +98,14 @@ def test_same_c14_typed_budget_binds_after_actual_proposal_without_granting_tool
 def test_explicit_deep_budget_reaches_real_native_producer_on_same_execution_object(engine, monkeypatch):
     from data_agent.tools.registry import registry
     loop, _ = engine
-    main = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []})
-    author = BudgetAuthor(loop, profile='deep', request=REPORT,
-                          permitted=('start_analysis', 'describe_dataset'), main=main)
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    main = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}, authorization_permissions='all')
+    author = BudgetAuthor(loop, profile='deep', request=REPORT, permitted=('start_analysis', 'describe_dataset'), main=main)
     install(loop, author, 'sdk')
     dispatched = []
     execute = registry.execute
+
     def observe(name, arguments):
         state = loop.context.turn_state
         dispatched.append((name, state, state.budget.profile, state.budget.max_tool_calls, state.tool_calls))
@@ -113,12 +115,10 @@ def test_explicit_deep_budget_reaches_real_native_producer_on_same_execution_obj
     assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
     answer = accepted(loop)
     state = loop.context.turn_state
-    assert [(n, p, cap, count) for n, _, p, cap, count in dispatched] == [
-        ('describe_dataset', 'deep', 200, 1)]
-    assert all(s is state for _, s, _, _, _ in dispatched)
+    assert [(n, p, cap, count) for n, _, p, cap, count in dispatched] == [('describe_dataset', 'deep', 200, 1)]
+    assert all((s is state for _, s, _, _, _ in dispatched))
     assert len(author.authorizations) == len(main.native.audit_requests) == 1
-    assert body == answer['body'] and any(c['value'] == 12 and c['target'].get('statistic') == 'rows'
-                                        for c in answer['source_snapshot']['claims'])
+    assert body == answer['body'] and any((c['value'] == 12 and c['target'].get('statistic') == 'rows' for c in answer['source_snapshot']['claims']))
 
 
 @pytest.mark.parametrize('value', ['unbounded', 200, None, {'profile': 'deep'}])

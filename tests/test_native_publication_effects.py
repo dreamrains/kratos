@@ -24,7 +24,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 def test_operation_effect_closes_original_target_without_data_fact_claim(engine,tool,args):
     loop,_=engine
     from tests.support.publication_runtime import _NativeProductModel
-    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[], authorization_permissions='all')
     datasets=["orders"] if "name" in args else []
     if datasets:
         _s1_register(loop,"只执行指定操作，不做统计分析",[_operation_spec(tool,args,datasets)])
@@ -83,10 +83,10 @@ def test_operation_effect_rejects_mismatched_parameters_parent_object_and_author
 
 def test_nondata_operation_delivery_does_not_require_an_invented_dataset(engine):
     from data_agent.agent.delivery_contracts import normalize_delivery
-    delivery=normalize_delivery({'requirement_id':'original','kind':'operation','label':'export',
-        'scope':{'operation':{'action':'export_conversation','arguments':{'title':'original','format':'markdown'}}}})
+    delivery=normalize_delivery({'requirement_id':'original','kind':'operation','label':'record',
+        'scope':{'operation':{'action':'record_data_requirement','arguments':{'requirement_json':'{}'}}}})
     assert not delivery['scope'].get('datasets')
-    assert delivery['scope']['operation']['action']=='export_conversation'
+    assert delivery['scope']['operation']['action']=='record_data_requirement'
 
 
 
@@ -117,12 +117,12 @@ def test_auto_type_conversion_effect_default_schema_roundtrip(engine):
 def test_withdrawn_operation_effect_cannot_be_reassigned_by_draft(engine):
     from data_agent.agent.publication.contracts import HostSnapshot
     from data_agent.agent.publication.service import PublicationService
-    loop,_=engine;args={"title":"original","format":"markdown"}
-    native_operation_request(loop,"导出指定会话",["export_conversation"]);native_tool_receipt(loop,"registry","export_conversation",args)
-    from tests.support.publication_runtime import finish_deferred_report
-    finish_deferred_report(loop,"导出指定会话",args)
+    loop,_=engine;args={"name":"orders","missing_strategy":"keep"}
+    native_operation_request(loop,"清洗当前orders并保留实际新对象",["clean_data"])
+    receipt,result=native_tool_receipt(loop,"registry","clean_data",args)
+    assert receipt and result["status"]=="complete"
     host=_owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict();req=host["requirements"][0];req["effect_ids"]=[host["effects"][0]["id"]];req["withdrawn"]=True
-    host["requirements"].append(dict(req,id="other",text="导出另一会话",effect_ids=[],product_effect_ids=[],withdrawn=False,gap={"status":"not_computed","reason":"无对应效果"}))
+    host["requirements"].append(dict(req,id="other",text="清洗另一会话对象",effect_ids=[],product_effect_ids=[],withdrawn=False,gap={"status":"not_computed","reason":"无对应效果"}))
     snap=freeze_host_snapshot(**host)
     answer=compose_component(PublicationService(snap), sections=_component_json.loads(encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': ['other'], 'parts': [{'kind': 'effect', 'ref': req['effect_ids'][0]}]}]})).get('sections', [])).as_dict()
     assert any(i["code"]=="unbound_deliverable_ref" for i in answer["issues"])

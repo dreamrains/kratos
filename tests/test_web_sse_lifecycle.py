@@ -106,9 +106,9 @@ const completeSSE = [
 
 async function normalChatUsesOneCompletionRefresh() {
   const app = makeApp();
-  const trustCalls = [];
+  const analysisCalls = [];
   app.inputText = 'analyze';
-  app.loadTrustView = async sessionId => { trustCalls.push(sessionId); };
+  app.loadAnalysisState = async sessionId => { analysisCalls.push(sessionId); };
   fetchImpl = async url => {
     assert.strictEqual(url, '/api/chat');
     return streamResponse(completeSSE);
@@ -118,7 +118,7 @@ async function normalChatUsesOneCompletionRefresh() {
 
   assert.strictEqual(app.currentSessionId, 'session-a');
   assert.strictEqual(app.isLoading, false);
-  assert.deepStrictEqual(trustCalls, ['session-a']);
+  assert.deepStrictEqual(analysisCalls, ['session-a']);
 }
 
 async function uploadedFileReferencesAreAddedExactlyOnce() {
@@ -129,7 +129,7 @@ async function uploadedFileReferencesAreAddedExactlyOnce() {
     {upload_id:'upload-1', filename:'M01-sales.csv'},
     {upload_id:'upload-2', filename:'M01-costs.csv'},
   ];
-  app.loadTrustView = async () => {};
+  app.loadAnalysisState = async () => {};
   fetchImpl = async (url, options) => {
     assert.strictEqual(url, '/api/chat');
     requestBody = JSON.parse(options.body);
@@ -152,7 +152,7 @@ async function uploadedFileReferencesAreAddedExactlyOnce() {
 
 async function confirmationResumeUsesCompletionRefresh() {
   const app = makeApp();
-  const trustCalls = [];
+  const analysisCalls = [];
   const confirmation = {
     confirmation_id: 'confirm-1',
     version: 1,
@@ -172,7 +172,7 @@ async function confirmationResumeUsesCompletionRefresh() {
   app.currentSessionId = 'session-a';
   app._sessionStates['session-a'] = state;
   app.turns = state.turns;
-  app.loadTrustView = async sessionId => { trustCalls.push(sessionId); };
+  app.loadAnalysisState = async sessionId => { analysisCalls.push(sessionId); };
   const originalProcessSSE = app._processSSE.bind(app);
   app._processSSE = async (...args) => {
     assert.strictEqual(app.isLoading, true);
@@ -188,7 +188,7 @@ async function confirmationResumeUsesCompletionRefresh() {
 
   assert.strictEqual(state._resuming, false);
   assert.strictEqual(app.isLoading, false);
-  assert.deepStrictEqual(trustCalls, ['session-a']);
+  assert.deepStrictEqual(analysisCalls, ['session-a']);
   assert.strictEqual(
     state.turns.filter(turn => turn.role === 'assistant' && !turn.content && !turn.confirmation && !turn.isThinking).length,
     0,
@@ -243,7 +243,7 @@ async function boundConfirmationResponseKeepsItsOriginalRewindRound() {
 
 async function chunkedSSEPreservesEventStateAndFlushesEOF() {
   const app = makeApp();
-  app.loadTrustView = async () => {};
+  app.loadAnalysisState = async () => {};
   const state = app._emptySessionState();
   const turn = { role: 'assistant', content: '', isThinking: true, isResponding: true, toolCalls: [], artifacts: [] };
   const eventTypes = [];
@@ -274,7 +274,7 @@ async function chunkedSSEPreservesEventStateAndFlushesEOF() {
 
 async function switchingSessionDoesNotProjectBackgroundCompletion() {
   const app = makeApp();
-  const trustCalls = [];
+  const analysisCalls = [];
   let releaseSecondRead;
   let markSecondReadStarted;
   const secondReadStarted = new Promise(resolve => { markSecondReadStarted = resolve; });
@@ -306,7 +306,7 @@ async function switchingSessionDoesNotProjectBackgroundCompletion() {
     async json() { return {}; },
   };
   app.inputText = 'analyze in background';
-  app.loadTrustView = async sessionId => { trustCalls.push(sessionId); };
+  app.loadAnalysisState = async sessionId => { analysisCalls.push(sessionId); };
   fetchImpl = async () => response;
 
   const sending = app.sendMessage();
@@ -322,29 +322,28 @@ async function switchingSessionDoesNotProjectBackgroundCompletion() {
   assert.strictEqual(app.currentSessionId, 'session-b');
   assert.strictEqual(app.turns, foregroundState.turns);
   assert.strictEqual(app.turns[0].content, 'foreground session');
-  assert.deepStrictEqual(trustCalls, []);
+  assert.deepStrictEqual(analysisCalls, []);
   assert.strictEqual(app._sessionStates['session-a'].isLoading, false);
 }
 
-async function staleTrustResponseCannotOverwriteNewerProjection() {
+async function staleAnalysisResponseCannotOverwriteNewerProjection() {
   const app = makeApp();
   const pending = [];
   app.currentSessionId = 'session-a';
   fetchImpl = async url => {
-    assert.strictEqual(url, '/api/sessions/session-a/trust');
+    assert.strictEqual(url, '/api/sessions/session-a/analysis');
     return new Promise(resolve => { pending.push(resolve); });
   };
-  const older = app.loadTrustView('session-a');
-  const newer = app.loadTrustView('session-a');
+  const older = app.loadAnalysisState('session-a');
+  const newer = app.loadAnalysisState('session-a');
   assert.strictEqual(pending.length, 2);
 
-  pending[1](jsonResponse({ workbench: { verified_conclusions: [{ id: 'new' }] } }));
+  pending[1](jsonResponse({ inflight_reply: { turn_id:'new', content:'new' } }));
   await newer;
-  pending[0](jsonResponse({ workbench: { verified_conclusions: [{ id: 'old' }] } }));
+  pending[0](jsonResponse({ inflight_reply: { turn_id:'old', content:'old' } }));
   await older;
 
-  assert.strictEqual(app.trustView.workbench.verified_conclusions[0].id, 'new');
-  assert.strictEqual(app.trustLoading, false);
+  assert.strictEqual(app.analysisState.inflight_reply.turn_id, 'new');
 }
 
 async function executionNoticesSurviveReplayWithoutDuplication() {
@@ -352,7 +351,7 @@ async function executionNoticesSurviveReplayWithoutDuplication() {
     const app = makeApp();
     const notice = status === 'failed' ? '**执行失败：** transport stopped' : '**已停止：** cancelled';
     app.inputText = 'analyze';
-    app.loadTrustView = async () => {};
+    app.loadAnalysisState = async () => {};
     fetchImpl = async () => streamResponse([
       'event: turn_start\ndata: {"session_id":"session-a"}\n\n' +
       'event: error\ndata: {"message":"transport stopped"}\n\n' +
@@ -426,34 +425,10 @@ async function evidenceDetailsKeepTheExactAcceptedBodyAndRejectForeignOrLateView
   assert.strictEqual(cold.evidenceLoading, false);
 }
 
-async function replyExportsHaveUniqueSessionOwnedFilenames() {
-  const app = makeApp();
-  app.currentSessionId = 'session-a';
-  const downloads = [];
-  documentStub.createElement = () => ({click() { downloads.push(this.download); }});
-  fetchImpl = async (url, options) => {
-    if (url.endsWith('/export-reply')) {
-      assert.strictEqual(JSON.parse(options.body).content, 'retained result');
-      return jsonResponse({artifact_path:'sessions/session-a/reports/reply.md'});
-    }
-    assert.strictEqual(url, '/api/files/sessions/session-a/reports/reply.md');
-    return {ok:true, blob:async () => new Blob(['retained result with chart'])};
-  };
-  for (const format of ['markdown','html']) {
-    await app.exportSingleReply({content:'retained result'}, format);
-    await app.exportSingleReply({content:'retained result'}, format);
-  }
-  assert.strictEqual(new Set(downloads).size, 4);
-  assert.ok(downloads.every(name => name.startsWith('reply-session-a-')));
-  assert.ok(downloads.slice(0,2).every(name => name.endsWith('.md')));
-  assert.ok(downloads.slice(2).every(name => name.endsWith('.html')));
-}
-
 async function terminalPublishesBeforeEOFAndOldEOFDoesNotUnlockNextRun() {
   for (const resumed of [false, true]) {
     const app = makeApp();
     const updates = [];
-    app.loadTrustView = async sid => updates.push('trust:' + sid);
     app.loadSessions = async () => updates.push('sessions');
     app.loadAnalysisState = async () => updates.push('analysis');
     app.loadSessionArtifacts = async () => updates.push('artifacts');
@@ -485,7 +460,7 @@ async function terminalPublishesBeforeEOFAndOldEOFDoesNotUnlockNextRun() {
     }
     await waitingForEOF;
     assert.strictEqual(app.isLoading, false);
-    assert.deepStrictEqual(updates.sort(), ['analysis','artifacts','sessions','trust:session-a']);
+    assert.deepStrictEqual(updates.sort(), ['analysis','artifacts','sessions']);
     const state = app._getSessionState('session-a');
     state.runGeneration += 1;
     state.runStatus = 'running';
@@ -523,7 +498,7 @@ async function silentSSEFallsBackToDurableRunState() {
     }
     throw new Error('unexpected fetch ' + url);
   };
-  app.loadTrustView = async () => {};
+  app.loadAnalysisState = async () => {};
 
   await app.sendMessage();
   await new Promise(resolve => setTimeout(resolve, 20));
@@ -561,7 +536,7 @@ async function keepalivePreventsFalseSilentStreamRecovery() {
     assert.strictEqual(url, '/api/chat');
     return response;
   };
-  app.loadTrustView = async () => {};
+  app.loadAnalysisState = async () => {};
 
   await app.sendMessage();
 
@@ -687,7 +662,7 @@ function acceptedHostChartLinksRenderAtTheirExactBodyPosition() {
 }
 
 
-function acceptedWorkbenchFragmentsUseTablesWithoutArtifactAuthority() {
+function acceptedEvidenceFragmentsUseTablesWithoutArtifactAuthority() {
   context.marked = require(require('path').join(require('path').dirname(appPath), '../vendor/marked/marked-15.0.4.min.js'));
   context.katex = require(require('path').join(require('path').dirname(appPath), '../vendor/katex/katex-0.16.11.min.js'));
   const app = makeApp();
@@ -726,18 +701,14 @@ function acceptedWorkbenchFragmentsUseTablesWithoutArtifactAuthority() {
     assert(!literal.includes('<details>') && literal.includes('&lt;details&gt;'));
   }
   const template = fs.readFileSync(require('path').join(require('path').dirname(appPath), '../../templates/index.html'), 'utf8');
-  assert(template.includes("renderMarkdown(product.rendered_content || '', null, false)"));
-  assert(template.includes('x-html="renderMarkdown(conclusion.summary, null, false)"'));
-  assert(template.includes(':href="acceptedAnswerUrl(conclusion.answer_id)"'));
-  assert(template.includes(':href="acceptedAnswerUrl(suggestion.answer_id)"'));
   const css = fs.readFileSync(require('path').join(require('path').dirname(appPath), '../css/app.css'), 'utf8');
-  const detailRule = css.match(/\.workbench-conclusion-summary\s*\{([^}]+)\}/)[1];
+  const detailRule = css.match(/\.answer-evidence-summary\s*\{([^}]+)\}/)[1];
   assert(/white-space:\s*normal/.test(detailRule), 'HTML details must not preserve Markdown-generated whitespace');
 }
 
 async function savedAcceptedChartsRemainPerReplyWithoutErasingOtherArtifacts() {
   const app = makeApp();
-  app.loadTrustView = async () => {};
+  app.loadAnalysisState = async () => {};
   app.currentSessionId = 'session-a';
   const charts = Array.from({length:6}, (_, i) => ({id:'chart-'+i,type:'chart',
     path:`sessions/session-a/charts/source_${i}_abc123.html`,description:'Source '+i,sha256:'sha256:'+String(i).repeat(64)}));
@@ -798,7 +769,7 @@ async function savedAcceptedChartsRemainPerReplyWithoutErasingOtherArtifacts() {
 
 function observerFixture() {
   const app = makeApp();
-  app.loadTrustView = async () => {};
+  app.loadAnalysisState = async () => {};
   app.currentSessionId = 'session-a';
   const state = app._getSessionState('session-a');
   const question = {role:'user',content:'分别比较六个来源，保留各来源原值、记录数和图表。'};
@@ -815,9 +786,9 @@ async function runningObserverReadsProductsWithoutReloadingHistory() {
   state._historyRunKey = app._runStateKey(run);
   const calls = [];
   const content = '记录数 12；amount 合计 120（单位未知）';
-  app.loadTrustView = async sid => {
+  app.loadAnalysisState = async sid => {
     calls.push(sid);
-    app.trustView = {inflight_revision:{turn_id:'current',version:run.product_revision},
+    app.analysisState = {inflight_revision:{turn_id:'current',version:run.product_revision},
       inflight_reply:{turn_id:'current',content}};
   };
   fetchImpl = async url => {
@@ -1041,7 +1012,7 @@ async function localSSEKeepsItsOwnTurnAndIgnoresEventsAfterTerminal() {
   const app = makeApp();
   app.inputText = '本地请求';
   const updates = [];
-  app.loadTrustView = async sid => updates.push(sid);
+  app.loadAnalysisState = async sid => updates.push(sid);
   fetchImpl = async url => {
     assert.strictEqual(url,'/api/chat');
     return streamResponse([
@@ -1066,7 +1037,7 @@ async function exactSessionInitialization(available) {
   windowStub.location.search = `?session_id=${target}&reply_id=original`;
   app.$nextTick=async()=>{};
   app.loadSessions=async()=>{app.sessions=[];};
-  for (const name of ['loadProjects','loadCapabilities','loadModelInfo','loadTrustView']) app[name]=async()=>{};
+  for (const name of ['loadProjects','loadModelInfo','loadAnalysisState']) app[name]=async()=>{};
   app._setupRenderObserver=()=>{};app._updateTaskPollInterval=()=>{};
   app._watchRunState=sid=>{watched.push(sid);};
   documentStub.getElementById=id=>({scrollIntoView:()=>scrolled.push(id)});
@@ -1162,14 +1133,13 @@ const scenarios = {
     assert(app._confirmationAnswerText(confirmation,'自由输入').endsWith('自由输入'));
   },
   observer_live_products: runningObserverReadsProductsWithoutReloadingHistory,
-  accepted_workbench_fragment: acceptedWorkbenchFragmentsUseTablesWithoutArtifactAuthority,
+  accepted_evidence_fragment: acceptedEvidenceFragmentsUseTablesWithoutArtifactAuthority,
   r07_identity: r07OriginalReplyAndFailureNoticeRemainSeparate,
   accepted_host_chart_links: acceptedHostChartLinksRenderAtTheirExactBodyPosition,
   saved_accepted_chart_projection: savedAcceptedChartsRemainPerReplyWithoutErasingOtherArtifacts,
   terminal_before_eof: terminalPublishesBeforeEOFAndOldEOFDoesNotUnlockNextRun,
   silent_sse_recovery: silentSSEFallsBackToDurableRunState,
   sse_keepalive: keepalivePreventsFalseSilentStreamRecovery,
-  reply_export_names: replyExportsHaveUniqueSessionOwnedFilenames,
   accepted_reply_evidence: evidenceDetailsKeepTheExactAcceptedBodyAndRejectForeignOrLateViews,
   execution_notice: executionNoticesSurviveReplayWithoutDuplication,
   normal_chat: normalChatUsesOneCompletionRefresh,
@@ -1178,7 +1148,7 @@ const scenarios = {
   chunked_sse: chunkedSSEPreservesEventStateAndFlushesEOF,
   session_switch: switchingSessionDoesNotProjectBackgroundCompletion,
   historical_confirmation: originalCardRemainsOnItsOwnRequestAfterIndependentAnswer,
-  stale_trust: staleTrustResponseCannotOverwriteNewerProjection,
+  stale_analysis: staleAnalysisResponseCannotOverwriteNewerProjection,
   reconstruct_confirmation: persistedConfirmationProtocolIsReconstructedAsFriendlyAnswer,
   rewind_confirmation_round: boundConfirmationResponseKeepsItsOriginalRewindRound,
 };
@@ -1218,16 +1188,15 @@ const scenarios = {
         "historical_confirmation",
         "chunked_sse",
         "session_switch",
-        "stale_trust",
+        "stale_analysis",
         "reconstruct_confirmation",
         "rewind_confirmation_round",
         "execution_notice",
-        "reply_export_names",
         "accepted_reply_evidence",
         "r07_identity",
         "accepted_host_chart_links",
         "saved_accepted_chart_projection",
-        "accepted_workbench_fragment",
+        "accepted_evidence_fragment",
     ],
 )
 def test_web_sse_completion_lifecycle(tmp_path: Path, scenario: str) -> None:
@@ -1254,7 +1223,7 @@ def test_web_sse_completion_lifecycle(tmp_path: Path, scenario: str) -> None:
     assert f"PASS {scenario}" in completed.stdout
 
 
-def test_workbench_header_and_page_shell_have_stable_session_boundaries() -> None:
+def test_page_shell_keeps_chat_scroll_and_connection_errors() -> None:
     base_html = (ROOT / "src" / "data_agent" / "web" / "templates" / "base.html").read_text(encoding="utf-8")
     index_html = (ROOT / "src" / "data_agent" / "web" / "templates" / "index.html").read_text(encoding="utf-8")
 
@@ -1265,8 +1234,40 @@ def test_workbench_header_and_page_shell_have_stable_session_boundaries() -> Non
     assert "'w-0 overflow-hidden border-r-0'" not in index_html
     assert 'id="messages-container"' in index_html
     assert 'flex-1 min-h-0 overflow-y-auto overscroll-contain' in index_html
-    assert index_html.count('flex-1 min-h-0 overflow-y-auto overscroll-contain') >= 2
     assert 'x-show="connectionError || replyNavigationError"' in index_html
     assert "replyNavigationError || connectionError" in index_html
-    assert "('会话：' + currentSessionId)" in index_html
-    assert "('会话：' + (sessionTitle || currentSessionId))" not in index_html
+
+
+import http.client
+import threading
+def test_finite_sse_has_server_owned_framing_and_closes_on_real_http():
+    from flask import Flask
+    from werkzeug.serving import make_server
+    from data_agent.web.blueprints.chat import _sse_response
+    from data_agent.web.event_bus import EventQueue, SSEEvent
+    app = Flask(__name__)
+
+    @app.get("/finite-stream")
+    def stream():
+        queue = EventQueue()
+        queue.put(SSEEvent("turn_end", {"status":"completed"}))
+        queue.close()
+        response = _sse_response(queue)
+        assert "Connection" not in response.headers
+        return response
+
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval":0.01})
+    thread.start()
+    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+    try:
+        connection.request("GET", "/finite-stream")
+        response = connection.getresponse()
+        assert response.status == 200
+        assert response.read().decode() == 'event: turn_end\ndata: {"status": "completed"}\n\n'
+    finally:
+        connection.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(2)
+    assert not thread.is_alive()

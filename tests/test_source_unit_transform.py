@@ -47,7 +47,7 @@ def test_ac25_real_derived_lineage_and_composite_unit_scope_do_not_borrow_parent
     else:assert not monetary and answer['requirement_outcomes'][0]['status']!='answered'
 
 
-def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(engine,tmp_path):
+def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(engine, tmp_path):
     from tests.support.slice3_publication import _joint_http_answer
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
@@ -55,34 +55,52 @@ def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(e
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    args=dict(name='sales',sort_by='amount',n=2,save_as='ranked');spec=dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='top_n',arguments=args)));content='加载附件将其命名为sales；仅按amount排序保存全部2条到ranked，保留原数据和派生关系。';initial=_NativeProductModel(content,'sales','top_n',args,[spec]);loop,first=_joint_http_answer(engine,tmp_path,initial,['sales'],[pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']))],'ac25_derived_child_normal');_,cfg=engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
+    args = dict(name='sales', sort_by='amount', n=2, save_as='ranked')
+    spec = dict(kind='operation', scope=dict(datasets=['sales'], operation=dict(action='top_n', arguments=args)))
+    content = '加载附件将其命名为sales；仅按amount排序保存全部2条到ranked，保留原数据和派生关系。'
+    initial = _NativeProductModel(content, 'sales', 'top_n', args, [spec], authorization_permissions='all')
+    loop, first = _joint_http_answer(engine, tmp_path, initial, ['sales'], [pd.DataFrame(dict(amount=[10.0, 20.0], currency=['CNY', 'CNY']))], 'ac25_derived_child_normal')
+    _, cfg = engine
+    root = cfg.sessions_resolved / loop.session_id
+    originals = {p: p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses', 'analysis_flow', 'tool_outputs'}}
+
     class Child(_NativeProductModel):
-        def __init__(self):super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。','','describe_dataset',dict(name='ranked'),[dict(kind='measurement',scope=dict(datasets=['ranked'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))]);self.public_results=[]
-        def chat(self,messages,system='',**kw):
+
+        def __init__(self):
+            super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。', '', 'describe_dataset', dict(name='ranked'), [dict(kind='measurement', scope=dict(datasets=['ranked'], metrics=['amount'], quantity='sum', parameters=dict(source_unit_columns={'amount': 'currency'})))], authorization_permissions='all')
+            self.public_results = []
+
+        def chat(self, messages, system='', **kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
-                return super().chat(messages,system=system,**kw)
-            self.public_results=[m.get('content','') for m in messages if m.get('role')=='tool'];result=super().chat(messages,system=system,**kw)
+                return super().chat(messages, system=system, **kw)
+            self.public_results = [m.get('content', '') for m in messages if m.get('role') == 'tool']
+            result = super().chat(messages, system=system, **kw)
             return result
-    model=Child();factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=factory()
+    model = Child()
+    factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = factory()
     with app.test_client() as http:
-        response=http.post('/api/chat',json=dict(session_id=loop.session_id,message=model.content));events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+loop.session_id).get_json()
-    saved=load_session(loop.session_id);last=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));answer=read_answer(loop.session_id,last['answer_ref'])
+        response = http.post('/api/chat', json=dict(session_id=loop.session_id, message=model.content))
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = http.get('/api/sessions/' + loop.session_id).get_json()
+    saved = load_session(loop.session_id)
+    last = next((m for m in reversed(saved['messages']) if m.get('answer_ref')))
+    answer = read_answer(loop.session_id, last['answer_ref'])
     from data_agent.agent.context import use_agent_context
-    from data_agent.tools.report import export_assistant_reply
-    with use_agent_context(app.config['agent_manager'].get(loop.session_id).context):export=export_assistant_reply(loop.session_id,answer['body'],'md',reply_id=last['reply_id'])
-    app.config['agent_manager']=factory()
-    with app.test_client() as http:cold=http.get('/api/sessions/'+loop.session_id).get_json()
-    (tmp_path/'derived-child-normal.json').write_text(json.dumps(dict(first=first,answer=answer,events=events,refresh=refresh,cold=cold,export=export,calls=model.calls,public_results=model.public_results,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    assert all(p.read_bytes()==raw for p,raw in originals.items())
-    assert answer['requirement_outcomes'][-1]['status']=='answered' and '30.0 CNY' in answer['body'], (model.calls, answer['issues'], [(q['text'],q.get('gap')) for q in answer['source_snapshot']['requirements']])
-    ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
-    assert any(m.get('answer_ref')==last['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])
-    assert export['status']=='exported' and answer['body'] in (root/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
+    app.config['agent_manager'] = factory()
+    with app.test_client() as http:
+        cold = http.get('/api/sessions/' + loop.session_id).get_json()
+    assert all((p.read_bytes() == raw for p, raw in originals.items()))
+    assert answer['requirement_outcomes'][-1]['status'] == 'answered' and '30.0 CNY' in answer['body'], (model.calls, answer['issues'], [(q['text'], q.get('gap')) for q in answer['source_snapshot']['requirements']])
+    ends = [v for k, v in events if k == 'turn_end']
+    assert len(ends) == 1 and ends[0]['status'] == 'completed' and (ends[0]['reply_content'] == answer['body'])
+    assert any((m.get('answer_ref') == last['answer_ref'] and m['content'] == answer['body'] for m in cold['messages']))
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -201,7 +219,7 @@ def test_ac25_normal_multi_parent_merge_keeps_operation_rows_and_composite_unit_
     (tmp_path/'ac25-multi-parent-normal.json').write_text(json.dumps(dict(answer=answer,child=child,calls=model.calls,Provider=0,boundary='original operation and independent rows delivered;composite units and arbitrary child contract not granted'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_cold_restore(engine,tmp_path):
+def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_cold_restore(engine, tmp_path):
     from tests.support.slice3_publication import _joint_http_answer
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
@@ -209,34 +227,52 @@ def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_co
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    args=dict(name='sales',operation='select',columns=['amount','currency'],save_as='ranked');spec=dict(kind='operation',scope=dict(datasets=['sales'],operation=dict(action='transform_data',arguments=args)));content='加载附件将其命名为sales；仅选取amount与currency两列保存全部2条到ranked，保留原数据和派生关系。';initial=_NativeProductModel(content,'sales','transform_data',args,[spec]);loop,first=_joint_http_answer(engine,tmp_path,initial,['sales'],[pd.DataFrame(dict(amount=[10.,20.],currency=['CNY','CNY']))],'ac25_select_contract_gap');_,cfg=engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}}
+    args = dict(name='sales', operation='select', columns=['amount', 'currency'], save_as='ranked')
+    spec = dict(kind='operation', scope=dict(datasets=['sales'], operation=dict(action='transform_data', arguments=args)))
+    content = '加载附件将其命名为sales；仅选取amount与currency两列保存全部2条到ranked，保留原数据和派生关系。'
+    initial = _NativeProductModel(content, 'sales', 'transform_data', args, [spec], authorization_permissions='all')
+    loop, first = _joint_http_answer(engine, tmp_path, initial, ['sales'], [pd.DataFrame(dict(amount=[10.0, 20.0], currency=['CNY', 'CNY']))], 'ac25_select_contract_gap')
+    _, cfg = engine
+    root = cfg.sessions_resolved / loop.session_id
+    originals = {p: p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses', 'analysis_flow', 'tool_outputs'}}
+
     class Child(_NativeProductModel):
-        def __init__(self):super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。','','describe_dataset',dict(name='ranked'),[dict(kind='measurement',scope=dict(datasets=['ranked'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'})))]);self.public_results=[]
-        def chat(self,messages,system='',**kw):
+
+        def __init__(self):
+            super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。', '', 'describe_dataset', dict(name='ranked'), [dict(kind='measurement', scope=dict(datasets=['ranked'], metrics=['amount'], quantity='sum', parameters=dict(source_unit_columns={'amount': 'currency'})))], authorization_permissions='all')
+            self.public_results = []
+
+        def chat(self, messages, system='', **kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
-                return super().chat(messages,system=system,**kw)
-            self.public_results=[m.get('content','') for m in messages if m.get('role')=='tool'];result=super().chat(messages,system=system,**kw)
+                return super().chat(messages, system=system, **kw)
+            self.public_results = [m.get('content', '') for m in messages if m.get('role') == 'tool']
+            result = super().chat(messages, system=system, **kw)
             return result
-    model=Child();factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=factory()
+    model = Child()
+    factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = factory()
     with app.test_client() as http:
-        response=http.post('/api/chat',json=dict(session_id=loop.session_id,message=model.content));events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+loop.session_id).get_json()
-    saved=load_session(loop.session_id);last=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));answer=read_answer(loop.session_id,last['answer_ref'])
+        response = http.post('/api/chat', json=dict(session_id=loop.session_id, message=model.content))
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = http.get('/api/sessions/' + loop.session_id).get_json()
+    saved = load_session(loop.session_id)
+    last = next((m for m in reversed(saved['messages']) if m.get('answer_ref')))
+    answer = read_answer(loop.session_id, last['answer_ref'])
     from data_agent.agent.context import use_agent_context
-    from data_agent.tools.report import export_assistant_reply
-    with use_agent_context(app.config['agent_manager'].get(loop.session_id).context):export=export_assistant_reply(loop.session_id,answer['body'],'md',reply_id=last['reply_id'])
-    app.config['agent_manager']=factory()
-    with app.test_client() as http:cold=http.get('/api/sessions/'+loop.session_id).get_json()
-    (tmp_path/'derived-child-normal.json').write_text(json.dumps(dict(first=first,answer=answer,events=events,refresh=refresh,cold=cold,export=export,calls=model.calls,public_results=model.public_results,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    assert all(p.read_bytes()==raw for p,raw in originals.items())
-    assert answer['requirement_outcomes'][-1]['status']=='answered' and '30.0 CNY' in answer['body']
-    ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
-    assert any(m.get('answer_ref')==last['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])
-    assert export['status']=='exported' and answer['body'] in (root/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
+    app.config['agent_manager'] = factory()
+    with app.test_client() as http:
+        cold = http.get('/api/sessions/' + loop.session_id).get_json()
+    assert all((p.read_bytes() == raw for p, raw in originals.items()))
+    assert answer['requirement_outcomes'][-1]['status'] == 'answered' and '30.0 CNY' in answer['body']
+    ends = [v for k, v in events if k == 'turn_end']
+    assert len(ends) == 1 and ends[0]['status'] == 'completed' and (ends[0]['reply_content'] == answer['body'])
+    assert any((m.get('answer_ref') == last['answer_ref'] and m['content'] == answer['body'] for m in cold['messages']))
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -304,8 +340,8 @@ def test_ac25_remaining_actual_transform_current_child_contract_and_own_unit_sco
     (tmp_path/'remaining-transform-unit.json').write_text(json.dumps(dict(case=case,route=route,contract=contract,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-@pytest.mark.parametrize('case',['sort','merge','merge_mixed'])
-def test_ac25_normal_other_transform_cold_current_child_units_remain_independent(engine,tmp_path,case):
+@pytest.mark.parametrize('case', ['sort', 'merge', 'merge_mixed'])
+def test_ac25_normal_other_transform_cold_current_child_units_remain_independent(engine, tmp_path, case):
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from data_agent.web.app import create_app
@@ -313,43 +349,62 @@ def test_ac25_normal_other_transform_cold_current_child_units_remain_independent
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    from data_agent.tools.report import export_assistant_reply
-    names=['sales'] if case=='sort' else ['sales_a','sales_b'];frames=[pd.DataFrame(dict(key=[1,2],amount=[10.,20.],currency=['CNY','CNY']))]+([] if case=='sort' else [pd.DataFrame(dict(key=[1,2],cost=[2.,4.],cost_currency=['USD','CNY' if case=='merge_mixed' else 'USD']))]);args=dict(name=names[0],operation='sort',sort_by=['amount'],ascending=False,save_as='current_child') if case=='sort' else dict(name='sales_a',operation='merge',other_name='sales_b',merge_on='key',save_as='current_child');spec=dict(kind='operation',scope=dict(datasets=names,operation=dict(action='transform_data',arguments=args)));content=('加载附件将其命名为sales；' if case=='sort' else '加载两附件，将其命名为sales_a和将其命名为sales_b；')+'按明确参数生成current_child，先保留实际变换原件和来源。'
-    if case=='sort':initial=_NativeProductModel(content,'sales','transform_data',args,[spec])
+    names = ['sales'] if case == 'sort' else ['sales_a', 'sales_b']
+    frames = [pd.DataFrame(dict(key=[1, 2], amount=[10.0, 20.0], currency=['CNY', 'CNY']))] + ([] if case == 'sort' else [pd.DataFrame(dict(key=[1, 2], cost=[2.0, 4.0], cost_currency=['USD', 'CNY' if case == 'merge_mixed' else 'USD']))])
+    args = dict(name=names[0], operation='sort', sort_by=['amount'], ascending=False, save_as='current_child') if case == 'sort' else dict(name='sales_a', operation='merge', other_name='sales_b', merge_on='key', save_as='current_child')
+    spec = dict(kind='operation', scope=dict(datasets=names, operation=dict(action='transform_data', arguments=args)))
+    content = ('加载附件将其命名为sales；' if case == 'sort' else '加载两附件，将其命名为sales_a和将其命名为sales_b；') + '按明确参数生成current_child，先保留实际变换原件和来源。'
+    if case == 'sort':
+        initial = _NativeProductModel(content, 'sales', 'transform_data', args, [spec], authorization_permissions='all')
     else:
-        # This prefix creates the actual child for the independent cold unit
-        # question below. It requests no parent descriptive measurements.
-        content='加载两份附件，将其命名为sales_a和将其命名为sales_b；按key合并保存current_child；先保留实际变换原件和来源。'
-        initial=_Ac25MultiInitial(content,[spec],tool='transform_data',args=args,preparatory_calls=[])
-    loop,first=_joint_http_answer(engine,tmp_path,initial,names,frames,'other_child_'+case);_,cfg=engine;root=cfg.sessions_resolved/loop.session_id;originals={p:p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses','analysis_flow','tool_outputs'}};pairs=[('amount','currency')]+([] if case=='sort' else [('cost','cost_currency')])
+        content = '加载两份附件，将其命名为sales_a和将其命名为sales_b；按key合并保存current_child；先保留实际变换原件和来源。'
+        initial = _Ac25MultiInitial(content, [spec], tool='transform_data', args=args, preparatory_calls=[])
+    loop, first = _joint_http_answer(engine, tmp_path, initial, names, frames, 'other_child_' + case)
+    _, cfg = engine
+    root = cfg.sessions_resolved / loop.session_id
+    originals = {p: p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses', 'analysis_flow', 'tool_outputs'}}
+    pairs = [('amount', 'currency')] + ([] if case == 'sort' else [('cost', 'cost_currency')])
+
     class Child(_NativeProductModel):
-        def __init__(self):super().__init__('仅核当前current_child的amount，单位字段currency；'+('同时独立核cost，单位字段cost_currency，不合并两种金额。' if case!='sort' else '不借父范围或父合同替代。'),'','describe_dataset',dict(name='current_child'),[dict(kind='measurement',scope=dict(datasets=['current_child'],metrics=[metric],quantity='sum',parameters=dict(source_unit_columns={metric:unit}))) for metric,unit in pairs],preparatory_calls=[('start_analysis',{'datasets':['current_child']})],expected_result_available=case!='merge_mixed');self.public_results=[]
-        def chat(self,messages,system='',**kw):
+
+        def __init__(self):
+            super().__init__('仅核当前current_child的amount，单位字段currency；' + ('同时独立核cost，单位字段cost_currency，不合并两种金额。' if case != 'sort' else '不借父范围或父合同替代。'), '', 'describe_dataset', dict(name='current_child'), [dict(kind='measurement', scope=dict(datasets=['current_child'], metrics=[metric], quantity='sum', parameters=dict(source_unit_columns={metric: unit}))) for metric, unit in pairs], preparatory_calls=[('start_analysis', {'datasets': ['current_child']})], expected_result_available=case != 'merge_mixed', authorization_permissions='all')
+            self.public_results = []
+
+        def chat(self, messages, system='', **kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
-                return super().chat(messages,system=system,**kw)
-            self.public_results=[m.get('content','') for m in messages if m.get('role')=='tool'];response=super().chat(messages,system=system,**kw)
+                return super().chat(messages, system=system, **kw)
+            self.public_results = [m.get('content', '') for m in messages if m.get('role') == 'tool']
+            response = super().chat(messages, system=system, **kw)
             return response
-    model=Child();factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=factory()
+    model = Child()
+    factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = factory()
     with app.test_client() as http:
-        response=http.post('/api/chat',json=dict(session_id=loop.session_id,message=model.content));events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+loop.session_id).get_json()
-    last=next(m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_ref'));answer=read_answer(loop.session_id,last['answer_ref'])
-    with use_agent_context(app.config['agent_manager'].get(loop.session_id).context):export=export_assistant_reply(loop.session_id,answer['body'],'md',reply_id=last['reply_id'])
-    app.config['agent_manager']=factory()
-    with app.test_client() as http:cold=http.get('/api/sessions/'+loop.session_id).get_json()
-    (tmp_path/'other-transform-cold-normal.json').write_text(json.dumps(dict(case=case,first=first,answer=answer,events=events,refresh=refresh,cold=cold,export=export,calls=model.calls,public_results=model.public_results,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    assert all(p.read_bytes()==raw for p,raw in originals.items())
+        response = http.post('/api/chat', json=dict(session_id=loop.session_id, message=model.content))
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refresh = http.get('/api/sessions/' + loop.session_id).get_json()
+    last = next((m for m in reversed(load_session(loop.session_id)['messages']) if m.get('answer_ref')))
+    answer = read_answer(loop.session_id, last['answer_ref'])
+    app.config['agent_manager'] = factory()
+    with app.test_client() as http:
+        cold = http.get('/api/sessions/' + loop.session_id).get_json()
+    assert all((p.read_bytes() == raw for p, raw in originals.items()))
     assert '30.0 CNY' in answer['body']
-    assert answer['requirement_outcomes'][-1]['status']==('partial' if case=='merge_mixed' else 'answered')
-    if case=='merge_mixed':assert '混合源单位' in answer['body'] and '6.0 USD' not in answer['body']
-    if case=='merge':assert '6.0 USD' in answer['body'] and '36.0' not in answer['body']
-    ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
-    assert any(m.get('answer_ref')==last['answer_ref'] and m['content']==answer['body'] for m in cold['messages'])
-    assert export['status']=='exported' and answer['body'] in (root/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
+    assert answer['requirement_outcomes'][-1]['status'] == ('partial' if case == 'merge_mixed' else 'answered')
+    if case == 'merge_mixed':
+        assert '混合源单位' in answer['body'] and '6.0 USD' not in answer['body']
+    if case == 'merge':
+        assert '6.0 USD' in answer['body'] and '36.0' not in answer['body']
+    ends = [v for k, v in events if k == 'turn_end']
+    assert len(ends) == 1 and ends[0]['status'] == 'completed' and (ends[0]['reply_content'] == answer['body'])
+    assert any((m.get('answer_ref') == last['answer_ref'] and m['content'] == answer['body'] for m in cold['messages']))
 
 
 @pytest.mark.parametrize('route',['direct','registry'])

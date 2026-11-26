@@ -473,7 +473,6 @@ def test_restore_project_context_uses_project_key_presence_and_exact_identity(
 ):
     import data_agent.agent.analysis_state as analysis_state_module
     import data_agent.session.history as history
-    import data_agent.tools.knowledge_tools as knowledge_tools
 
     loop = AgentLoop(client=object(), session_id="s1", project_name="initial-project")
     workspace_actions = []

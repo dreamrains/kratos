@@ -288,7 +288,7 @@ def test_fixed_native_review_accepts_only_predeclared_business_proposal_shapes(f
     original = '报告orders的amount合计，不报告平均值或其他来源。'
     declaration = dict(kind='measurement', scope=dict(datasets=['orders'], metrics=['amount'], quantity='sum'))
     author = _NativeProductModel('', None, None, None, [], review_original=original,
-                                 review_proposals=[] if fault=='undeclared' else [declaration])
+                                 review_proposals=[] if fault=='undeclared' else [declaration], authorization_permissions='all')
     proposal = review_proposal_shape(declaration)
     if fault=='kind': proposal['kind']='interpretation'
     elif fault=='dataset': proposal['scope']['datasets']=['other']

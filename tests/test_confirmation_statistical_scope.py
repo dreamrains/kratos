@@ -33,7 +33,7 @@ class StatisticalChoiceAuthor(_NativeProductModel):
                     ('rows','报告experiment全表记录数',{'datasets':['experiment'],'quantity':'rows'}),
                     ('mean','报告experiment的amount平均金额',{'datasets':['experiment'],'metrics':['amount'],'quantity':'mean'}))]},ensure_ascii=False)})],
             product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':quantity}],
-            expected_result_available=True,expected_root_kind='result')
+            expected_result_available=True,expected_root_kind='result', authorization_permissions='all')
 
 
 @pytest.mark.parametrize('cold',[False,True])

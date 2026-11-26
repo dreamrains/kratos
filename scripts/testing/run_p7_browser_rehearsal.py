@@ -2,7 +2,7 @@
 
 This is a test runner, not an alternative application path.  The browser talks
 to the ordinary Flask/SSE endpoints; the ordinary AgentLoop executes its real
-tools, persists its session, builds its Workbench projection, and validates a
+tools, persists its session, projects current body products, and validates a
 publication before the response reaches the page.  Only the model transport is
 scripted.  Any attempt to use the production Provider transport raises and is
 recorded in the run trace.

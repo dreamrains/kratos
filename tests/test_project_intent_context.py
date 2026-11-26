@@ -83,7 +83,7 @@ def test_report_prompt_uses_conversation_synthesis_instead_of_report_tools(engin
 
     loaded = "- main: 10 rows x 3 cols, columns: date, revenue, channel"
     prompt = build_system_prompt(
-        tool_list="create_chart, record_evidence_record, export_conversation",
+        tool_list="create_chart, record_evidence_record, export_data",
         session_context=loaded,
         user_input="generate a complete analysis report",
     )
@@ -93,7 +93,7 @@ def test_report_prompt_uses_conversation_synthesis_instead_of_report_tools(engin
     assert "<accepted_turn>" not in prompt
     loop, _ = engine
     content = "The report should explain the evidence and the scope of its conclusions."
-    author = _NativeProductModel(content, None, None, None, [])
+    author = _NativeProductModel(content, None, None, None, [], authorization_permissions='all')
     loop.client = loop.auxiliary_llm_client = author
     from tests.support.review_observation import observed_turn
     reply = observed_turn(loop,"generate a complete analysis report").content
@@ -249,14 +249,14 @@ def test_new_session_project_selection_keeps_owner_and_session_rules(tmp_path,mo
     from data_agent.project_manager import get_project_manager
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
-    from data_agent.session.history import load_session,session_knowledge_dir
+    from data_agent.session.history import load_session
     import pytest
     cfg=AgentConfig(WORKSPACE_DIR=tmp_path/'workspace',SESSIONS_DIR=tmp_path/'sessions')
     monkeypatch.setattr(config,'_config',cfg)
     spaces=get_project_manager();spaces.create('analysis_project');spaces.create('other_project')
     manager=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object())
     loop=manager.get_or_create(project_name='analysis_project')
-    sid=loop.session_id;local=session_knowledge_dir(sid)/'project_rules.md';local.write_text('session only rule',encoding='utf-8')
+    sid=loop.session_id
     assert load_session(sid)['project_name']=='analysis_project'
     assert sid in spaces.get('analysis_project')['sessions']
     assert not (cfg.projects_dir/'analysis_project/knowledge/project_rules.md').exists()
@@ -265,7 +265,6 @@ def test_new_session_project_selection_keeps_owner_and_session_rules(tmp_path,mo
         manager.get_or_create(sid,project_name='other_project')
     assert manager.get(sid) is loop and loop.context.project_name=='analysis_project'
     assert (cfg.sessions_resolved/sid/'meta.json').read_bytes()==before
-    assert local.read_text(encoding='utf-8')=='session only rule'
     cold=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object()).get_or_create(sid)
     assert cold is not loop and cold.context.project_name=='analysis_project'
     app=create_app();app.config['agent_manager']=manager
@@ -285,29 +284,18 @@ def test_system_prompt_does_not_load_project_knowledge(tmp_path, monkeypatch):
     old_cfg = config._config
     config._config = AgentConfig(WORKSPACE_DIR=tmp_path / "workspace", SESSIONS_DIR=tmp_path / "sessions")
 
-    calls = []
-
-    class FakeRules:
-        def prompt_snapshot(self, session_id=None):
-            object_name = None
-            calls.append(("rules", object_name, session_id))
-            return {"prompt": "session-only rules"}
-
-    monkeypatch.setattr('data_agent.knowledge.rules.get_project_rules',lambda:FakeRules())
-
     try:
         agent = loop_module.AgentLoop(client=object(), session_id="s1", project_name="project_a")
         from tests.support.publication_runtime import prepare_original_request
         with use_agent_context(agent.context):
             root = prepare_original_request(agent, 'hello')
             assert root['original_text'] == 'hello'
-            assert 'session-only rules' in agent._build_system_prompt()
+            prompt=agent._build_system_prompt()
+            assert 'hello' in root['original_text'] and '<project_rules>' not in prompt
+            assert not (config._config.workspace_resolved/'knowledge').exists()
     finally:
         config._config = old_cfg
 
-    assert calls == [("rules", None, "s1")]
-    assert all(object_name is None for _, object_name, _ in calls)
-    assert all(session_id == "s1" for _, _, session_id in calls)
 
 
 def test_registry_exposes_tool_capability_metadata():

@@ -23,7 +23,6 @@
     "describe_dataset",
     "detect_data_quality",
     "distribution_analysis",
-    "export_conversation",
     "export_data",
     "forecast",
     "funnel_analysis",
@@ -44,12 +43,9 @@
     "regression_analysis",
     "reload_data",
     "replace_current_analysis_source",
-    "retrieve_knowledge_context",
     "run_python",
-    "search_knowledge",
     "segmentation_analysis",
     "shap_analysis",
-    "show_project_rules",
     "start_analysis",
     "suggest_column_types",
     "synthesize_time_series",
@@ -60,9 +56,9 @@
     "withdraw_current_analysis"
   ],
   "removed_tools": {
-    "generate_report": "deprecated duplicate of chat synthesis and conversation export",
-    "generate_analysis_brief": "deprecated duplicate of chat synthesis and conversation export",
-    "generate_formal_report": "deprecated duplicate of chat synthesis and conversation export",
+    "generate_report": "Retired document generation; chat analysis and graph/data downloads remain.",
+    "generate_analysis_brief": "Retired document generation; chat analysis and graph/data downloads remain.",
+    "generate_formal_report": "Retired document generation; chat analysis and graph/data downloads remain.",
     "record_analysis_plan": "R1/R2 approved retirement: original host request/business transaction and native output declarations own this responsibility.",
     "record_answer_targets": "R1/R2 approved retirement: original host request/business transaction and native output declarations own this responsibility.",
     "confirm_memory": "P5-06: approved peripheral exit in the sole requirements-convergence plan and original capability change table; historical records remain data.",
@@ -74,6 +70,10 @@
     "task_create": "P5-01: approved peripheral exit in the sole requirements-convergence plan and original capability change table; historical records remain data.",
     "task_get": "P5-01: approved peripheral exit in the sole requirements-convergence plan and original capability change table; historical records remain data.",
     "task_list": "P5-01: approved peripheral exit in the sole requirements-convergence plan and original capability change table; historical records remain data.",
-    "task_update": "P5-01: approved peripheral exit in the sole requirements-convergence plan and original capability change table; historical records remain data."
+    "task_update": "P5-01: approved peripheral exit in the sole requirements-convergence plan and original capability change table; historical records remain data.",
+    "export_conversation": "P5-05/06/08/11/12: user-approved peripheral removal; historical data retained; exit is not PASS.",
+    "retrieve_knowledge_context": "P5-05/06/08/11/12: user-approved peripheral removal; historical data retained; exit is not PASS.",
+    "search_knowledge": "P5-05/06/08/11/12: user-approved peripheral removal; historical data retained; exit is not PASS.",
+    "show_project_rules": "P5-05/06/08/11/12: user-approved peripheral removal; historical data retained; exit is not PASS."
   }
 }

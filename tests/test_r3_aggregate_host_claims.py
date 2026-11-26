@@ -112,7 +112,7 @@ def test_current_presentation_request_changes_only_the_verified_aggregate_claim(
     from tests.support.publication_runtime import NativeRewriteModel,published_refs
     from tests.support.review_observation import observed_turn
     from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _cold_refresh_answer
     loop,cfg,original,ref,raw=_current_grouped(engine,tmp_path)
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     text="按当前分组说明观测差异；金额与三种计数的口径不同，未来行动阈值仍需另行确定。"
@@ -129,7 +129,7 @@ def test_current_presentation_request_changes_only_the_verified_aggregate_claim(
     assert set(published_refs(answer,'claim'))==set(published_refs(original,'claim'))
     assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
     message=next(m for m in reversed(loop.messages) if m.get('answer_id')==answer['answer_id'])
-    assert _cold_refresh_export(cfg,loop.session_id,message,answer)['export_sha256']
+    assert _cold_refresh_answer(cfg,loop.session_id,message,answer)['export_sha256']
     forged={'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':['rq_other'],'parts':[
         {'kind':'text','purpose':'interpretation','text':text,'claim_refs':published_refs(original,'claim')}]}]}
     with use_agent_context(loop.context):
@@ -393,7 +393,7 @@ def _current_grouped(engine,tmp_path):
         'transform_operation':'group_aggregate','transform_parameters':parameters,'transform_output':'derived_rows'}}})
     model=_NativeProductModel(content,'sales','transform_data',{'name':'sales','save_as':'by_channel',
         'operation':'group_aggregate','group_by':['channel'],'aggregations':[
-            {'column':'amount','functions':['sum','count','size']},{'column':'order_id','functions':['nunique']}]},specs)
+            {'column':'amount','functions':['sum','count','size']},{'column':'order_id','functions':['nunique']}]},specs, authorization_permissions='all')
     requests=[]
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[_source()],'current_grouped',sdk_requests=requests)
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])

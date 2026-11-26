@@ -1487,39 +1487,6 @@ def record_input_attempt(context, tool_name, tool_args, structured_data, *, fail
                 raise
 
 
-def record_operation_delivery_failure(context, tool_name, tool_args, structured_data, *, failed, execution_binding):
-    """Update the existing source/operation obligation from its actual execution observation."""
-    from data_agent.agent.operation_contracts import CONVERSATION_OPERATIONS, operation_spec
-    state = context.analysis_state
-    # A typed, predeclared configuration/export failure belongs to its necessary
-    # delivery. It grants no successful receipt, effect or data claim.
-    from data_agent.agent.operation_contracts import CONVERSATION_OPERATIONS, operation_spec
-    if state is not None and execution_binding is not None and tool_name in CONVERSATION_OPERATIONS:
-        before_requirements = deepcopy(state.answer_requirements)
-        spec = operation_spec(tool_name, tool_args or {})
-        bound = execution_binding.get("operation_binding", {})
-        exact = (bound.get("session_id") == context.session_id and bound.get("operation") == spec
-                 and bound.get("permission_scope") == "current_session_conversation_export")
-        failure = structured_data if isinstance(structured_data, dict) else {}
-        if exact:
-            for req in state.answer_requirements:
-                if req.get("lifecycle_status") != "active" or req["id"] not in execution_binding.get("requirement_ids", []):
-                    continue
-                for delivery in req.get("necessary_deliveries", []):
-                    if (delivery["id"] not in execution_binding.get("required_delivery_ids", [])
-                            or delivery["kind"] != "operation" or delivery["scope"].get("operation") != spec):
-                        continue
-                    failures = req.setdefault("source_binding", {}).setdefault("operation_failures", {})
-                    if failure.get("error_type") in {"conversation_export_failed"}:
-                        failures[delivery["id"]] = {"operation": spec, "code": failure["error_type"], "reason": failure["error"]}
-                    elif not failed:
-                        failures.pop(delivery["id"], None)
-        if state.answer_requirements != before_requirements:
-            try:
-                state.save()
-            except Exception:
-                state.answer_requirements = before_requirements
-                raise
 
 
 def bind_successful_input_receipt(context, tool_name, args, identities, receipt_id, *, execution_binding):

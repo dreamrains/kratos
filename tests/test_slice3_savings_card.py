@@ -236,7 +236,7 @@ def _f1_native_rate_actions(mode, days, prefix, payment_source='f1_payments', al
 class _F1NativeRateModel:
     """Normal F1 uses real native effects and measurements, with one public review."""
     def __init__(self,content,mode,days,question=None):
-        self.delegate=_NativeOriginalModel(content,'','describe_dataset',{},[])
+        self.delegate=_NativeOriginalModel(content,'','describe_dataset',{},[], authorization_permissions='all')
         self.mode,self.days,self.question=mode,days,question
         self.tickets={};self.asked=False;self.replacing=False;self.relations={};self.received_answers=[];self.renewal_choice=False
         self.marker=None;self.phase=0;self.response_seen=set();self.payment_source='f1_payments';self.all_cards=False
@@ -298,106 +298,148 @@ class _F1NativeRateModel:
         yield StreamComplete(response)
 
 
-@pytest.mark.parametrize('case',['known30','known7','due','choose_buyers','choose_payers'])
-def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save_refresh_export(engine,tmp_path,case):
-    import io,hashlib,time
+@pytest.mark.parametrize('case', ['known30', 'known7', 'due', 'choose_buyers', 'choose_payers'])
+def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save_refresh_export(engine, tmp_path, case):
+    import io, hashlib, time
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    from data_agent.tools.report import export_assistant_reply
-    _,cfg=engine;cards,payments=_f1_frames();mode='renewal' if case=='due' else 'buyers';days=7 if case=='known7' else 30
-    names=['f1_cards','f1_payments'];content='加载两份输入，将其命名为f1_cards和将其命名为f1_payments；仅计算'+('到期续购率，分母为9月内已到期购卡用户，分子为到期当日及以后、截至9月30日有renewal记录的这些用户。' if case=='due' else '描述性复购率，分子为窗口内至少两条purchase记录的用户，'+('分母尚未选择，请在全部购卡用户和窗口付费用户间提问。' if case.startswith('choose') else '分母为全部购卡用户。'))+'窗口为2026-09-01至2026-09-'+('07，7天' if days==7 else '30，30天')+'含首尾，保留分子分母及口径，不推断因果。'
-    question={'question':'复购分母采用全部购卡用户还是窗口付费用户？','confirmation_type':'metric_scope','blocking_reason':'真实分母3或4会改变复购率。','options':[{'label':'全部购卡用户','value':'buyers'},{'label':'窗口付费用户','value':'payers'}]} if case.startswith('choose') else None
-    model=_F1NativeRateModel(content,mode,days,question);factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager=factory();app=create_app();app.config['agent_manager']=manager;sid='f1_original_'+case;phases=[]
-    def events(response):return [(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+    _, cfg = engine
+    cards, payments = _f1_frames()
+    mode = 'renewal' if case == 'due' else 'buyers'
+    days = 7 if case == 'known7' else 30
+    names = ['f1_cards', 'f1_payments']
+    content = '加载两份输入，将其命名为f1_cards和将其命名为f1_payments；仅计算' + ('到期续购率，分母为9月内已到期购卡用户，分子为到期当日及以后、截至9月30日有renewal记录的这些用户。' if case == 'due' else '描述性复购率，分子为窗口内至少两条purchase记录的用户，' + ('分母尚未选择，请在全部购卡用户和窗口付费用户间提问。' if case.startswith('choose') else '分母为全部购卡用户。')) + '窗口为2026-09-01至2026-09-' + ('07，7天' if days == 7 else '30，30天') + '含首尾，保留分子分母及口径，不推断因果。'
+    question = {'question': '复购分母采用全部购卡用户还是窗口付费用户？', 'confirmation_type': 'metric_scope', 'blocking_reason': '真实分母3或4会改变复购率。', 'options': [{'label': '全部购卡用户', 'value': 'buyers'}, {'label': '窗口付费用户', 'value': 'payers'}]} if case.startswith('choose') else None
+    model = _F1NativeRateModel(content, mode, days, question)
+    factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    manager = factory()
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'f1_original_' + case
+    phases = []
+
+    def events(response):
+        return [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+
     def timed_events(phase, call):
-        began=time.perf_counter();wall=time.time();rows=[];returned=False
+        began = time.perf_counter()
+        wall = time.time()
+        rows = []
+        returned = False
         try:
-            rows=events(call());returned=True
+            rows = events(call())
+            returned = True
             return rows
         finally:
-            observation={'case':case,'phase':phase,'started_unix':wall,
-                'elapsed_seconds':time.perf_counter()-began,'returned':returned,
-                'terminal_statuses':[value.get('status') for kind,value in rows if kind=='turn_end'],
-                'measurement':'Provider-disabled original local HTTP chain; timing does not sign oracle/semantic acceptance',
-                'actual_provider_usage':None}
-            with (tmp_path/'f1-http-phase-timings.jsonl').open('a',encoding='utf-8') as handle:
-                handle.write(json.dumps(observation,ensure_ascii=False)+'\n')
-    def check(http,ev,expected,detail):
-        saved=load_session(sid);message=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));answer=read_answer(sid,message['answer_ref']);refresh=http.get('/api/sessions/'+sid).get_json();ends=[v for k,v in ev if k=='turn_end']
-        selected={p['ref'] for p in answer['render_trace'] if p['kind']=='claim' and p['disposition']=='accepted'}
-        current_loop=manager.get(sid);state=current_loop.context.analysis_state
-        original=next(m['request_id'] for m in reversed(current_loop.messages) if m.get('role')=='user' and m.get('request_id'))
-        request_id=next(r['id'] for r in state.answer_requirements if r.get('request_root') and r.get('source_message_ref')==original)
-        receipts={r['id'] for r in state.tool_receipts if r.get('request_requirement_id')==request_id}
-        claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in selected
-            and any(b['receipt_id'] in receipts for b in c['basis_refs'])]
-        rate=next(c for c in claims if c['basis_refs'][0]['tool_name']=='preview_data' and c['basis_refs'][0]['result_path']==['data'])
-        values=rate['value'];assert len(values)==1
-        assert len(ends)==1 and ends[0]['status']=='completed' and all(r['status'] in {'answered','withdrawn'} for r in answer['requirement_outcomes'])
-        assert values[0]['repeat_flag_mean']==pytest.approx(expected) and (values[0]['repeat_flag_sum'],values[0]['repeat_flag_size'])==detail
-        assert answer['body']==message['content']==ends[0]['reply_content']
-        receipts=manager.get(sid).context.analysis_state.tool_receipts
-        filters=[r['arguments']['condition'] for r in receipts if r['tool_name']=='transform_data' and r['arguments']['operation']=='filter']
-        assert any("date >= '2026-09-01'" in f and ("date <= '2026-09-30'" if days==30 else "date <= '2026-09-07'") in f for f in filters)
-        assert not any(r['tool_name']=='run_python' for r in receipts)
-        assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==answer['body'] for m in refresh['messages'])
-        with use_agent_context(manager.get(sid).context):exported=export_assistant_reply(sid,answer['body'],'md',reply_id=message['reply_id'])
-        assert exported['status']=='exported' and answer['body'] in (cfg.sessions_resolved/sid/'reports'/exported['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-        phases.append({'events':ev,'answer':answer,'saved':saved,'refresh':refresh,'export':exported,'calls':list(model.calls)})
-        return message,answer,rate
+            observation = {'case': case, 'phase': phase, 'started_unix': wall, 'elapsed_seconds': time.perf_counter() - began, 'returned': returned, 'terminal_statuses': [value.get('status') for kind, value in rows if kind == 'turn_end'], 'measurement': 'Provider-disabled original local HTTP chain; timing does not sign oracle/semantic acceptance', 'actual_provider_usage': None}
+            with (tmp_path / 'f1-http-phase-timings.jsonl').open('a', encoding='utf-8') as handle:
+                handle.write(json.dumps(observation, ensure_ascii=False) + '\n')
+
+    def check(http, ev, expected, detail):
+        saved = load_session(sid)
+        message = next((m for m in reversed(saved['messages']) if m.get('answer_ref')))
+        answer = read_answer(sid, message['answer_ref'])
+        refresh = http.get('/api/sessions/' + sid).get_json()
+        ends = [v for k, v in ev if k == 'turn_end']
+        selected = {p['ref'] for p in answer['render_trace'] if p['kind'] == 'claim' and p['disposition'] == 'accepted'}
+        current_loop = manager.get(sid)
+        state = current_loop.context.analysis_state
+        original = next((m['request_id'] for m in reversed(current_loop.messages) if m.get('role') == 'user' and m.get('request_id')))
+        request_id = next((r['id'] for r in state.answer_requirements if r.get('request_root') and r.get('source_message_ref') == original))
+        receipts = {r['id'] for r in state.tool_receipts if r.get('request_requirement_id') == request_id}
+        claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in selected and any((b['receipt_id'] in receipts for b in c['basis_refs']))]
+        rate = next((c for c in claims if c['basis_refs'][0]['tool_name'] == 'preview_data' and c['basis_refs'][0]['result_path'] == ['data']))
+        values = rate['value']
+        assert len(values) == 1
+        assert len(ends) == 1 and ends[0]['status'] == 'completed' and all((r['status'] in {'answered', 'withdrawn'} for r in answer['requirement_outcomes']))
+        assert values[0]['repeat_flag_mean'] == pytest.approx(expected) and (values[0]['repeat_flag_sum'], values[0]['repeat_flag_size']) == detail
+        assert answer['body'] == message['content'] == ends[0]['reply_content']
+        receipts = manager.get(sid).context.analysis_state.tool_receipts
+        filters = [r['arguments']['condition'] for r in receipts if r['tool_name'] == 'transform_data' and r['arguments']['operation'] == 'filter']
+        assert any(("date >= '2026-09-01'" in f and ("date <= '2026-09-30'" if days == 30 else "date <= '2026-09-07'") in f for f in filters))
+        assert not any((r['tool_name'] == 'run_python' for r in receipts))
+        assert any((m.get('answer_ref') == message['answer_ref'] and m['content'] == answer['body'] for m in refresh['messages']))
+        phases.append({'events': ev, 'answer': answer, 'saved': saved, 'refresh': refresh, 'calls': list(model.calls)})
+        return (message, answer, rate)
     with app.test_client() as http:
-        for name,frame in zip(names,[cards,payments]):
-            raw=frame.to_csv(index=False).encode('utf-8');ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),name+'.csv')},content_type='multipart/form-data').get_json();assert ticket['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest();model.tickets[name]=ticket
-        first=timed_events('initial',lambda:http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':list(model.tickets.values())}));(tmp_path/'f1-normal-initial.json').write_text(json.dumps({'case':case,'events':first,'saved':load_session(sid)},ensure_ascii=False,indent=2),encoding='utf-8');final=first
+        for name, frame in zip(names, [cards, payments]):
+            raw = frame.to_csv(index=False).encode('utf-8')
+            ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), name + '.csv')}, content_type='multipart/form-data').get_json()
+            assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+            model.tickets[name] = ticket
+        first = timed_events('initial', lambda: http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': list(model.tickets.values())}))
+        (tmp_path / 'f1-normal-initial.json').write_text(json.dumps({'case': case, 'events': first, 'saved': load_session(sid)}, ensure_ascii=False, indent=2), encoding='utf-8')
+        final = first
         if question:
-            active=http.get('/api/sessions/'+sid).get_json()['active_confirmation']
-            assert active and active['question']==question['question']
-            assert {option['value']:option['label'] for option in active['options']}=={
-                'buyers':'全部购卡用户','payers':'窗口付费用户'}
-            pending_record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id'])
-            assert pending_record.resolution_action=='record_confirmation_answer'
-            assert pending_record.resolution_params['host_binding']['status']=='host_bound'
-            assert set(pending_record.resolution_params['host_binding']['objects'])=={'f1_cards','f1_payments'}
-            choice='payers' if case=='choose_payers' else 'buyers';payload={'session_id':sid,'confirmation_id':active['confirmation_id'],'expected_version':active['version'],'idempotency_key':'f1_once','user_response':choice}
-            final=events(http.post('/api/chat/resume',json=payload));calls=list(model.calls);replay=events(http.post('/api/chat/resume',json=payload));assert model.calls==calls and [v['status'] for k,v in replay if k=='turn_end']==['completed'];assert choice in model.received_answers
-        else:assert not any(k=='confirmation_required' for k,v in first)
-        expected={'known30':(1/3,(1,3)),'known7':(0.,(0,3)),'due':(.5,(1,2)),'choose_buyers':(1/3,(1,3)),'choose_payers':(.5,(2,4))}[case];old_message,old_answer,old_value=check(http,final,*expected)
-        if case=='known30':
-            replacement='载入本次附件命名为f1_payments_v2，仅当前业务用该版本替换f1_payments，保留原件；继续仅计算2026-09-01至2026-09-30这30天的复购率，分母仍为全部购卡用户，不因换版重复问已明确口径。'
-            newer=payments[payments['order_id']!='p2'].copy();raw=newer.to_csv(index=False).encode('utf-8');ticket=http.post('/api/upload',data={'file':(io.BytesIO(raw),'payments_v2.csv')},content_type='multipart/form-data').get_json()
-            model.replacing=True;model.relations={'f1_payments':'replace'};model.tickets={'f1_payments':ticket};model.delegate.content=replacement;model.delegate.step=0
+            active = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
+            assert active and active['question'] == question['question']
+            assert {option['value']: option['label'] for option in active['options']} == {'buyers': '全部购卡用户', 'payers': '窗口付费用户'}
+            pending_record = confirmation_runtime.confirmation_service(manager.get(sid)).get(sid, active['confirmation_id'])
+            assert pending_record.resolution_action == 'record_confirmation_answer'
+            assert pending_record.resolution_params['host_binding']['status'] == 'host_bound'
+            assert set(pending_record.resolution_params['host_binding']['objects']) == {'f1_cards', 'f1_payments'}
+            choice = 'payers' if case == 'choose_payers' else 'buyers'
+            payload = {'session_id': sid, 'confirmation_id': active['confirmation_id'], 'expected_version': active['version'], 'idempotency_key': 'f1_once', 'user_response': choice}
+            final = events(http.post('/api/chat/resume', json=payload))
+            calls = list(model.calls)
+            replay = events(http.post('/api/chat/resume', json=payload))
+            assert model.calls == calls and [v['status'] for k, v in replay if k == 'turn_end'] == ['completed']
+            assert choice in model.received_answers
+        else:
+            assert not any((k == 'confirmation_required' for k, v in first))
+        expected = {'known30': (1 / 3, (1, 3)), 'known7': (0.0, (0, 3)), 'due': (0.5, (1, 2)), 'choose_buyers': (1 / 3, (1, 3)), 'choose_payers': (0.5, (2, 4))}[case]
+        old_message, old_answer, old_value = check(http, final, *expected)
+        if case == 'known30':
+            replacement = '载入本次附件命名为f1_payments_v2，仅当前业务用该版本替换f1_payments，保留原件；继续仅计算2026-09-01至2026-09-30这30天的复购率，分母仍为全部购卡用户，不因换版重复问已明确口径。'
+            newer = payments[payments['order_id'] != 'p2'].copy()
+            raw = newer.to_csv(index=False).encode('utf-8')
+            ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'payments_v2.csv')}, content_type='multipart/form-data').get_json()
+            model.replacing = True
+            model.relations = {'f1_payments': 'replace'}
+            model.tickets = {'f1_payments': ticket}
+            model.delegate.content = replacement
+            model.delegate.step = 0
             from tests.support.publication_runtime import declare_review_original
-            declare_review_original(model.delegate,original=replacement)
-            changed=timed_events('source_replacement',lambda:http.post('/api/chat',json={'session_id':sid,'message':replacement,'uploads':[ticket]}));new_message,new_answer,new_value=check(http,changed,0.,(0,3))
-            assert old_value['basis_refs'][0]['data_identities']!=new_value['basis_refs'][0]['data_identities']
-            state=manager.get(sid).context.analysis_state
-            owner=next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id)
-            assert set(owner['source_data_identities'])=={'f1_cards','f1_payments_v2'}
-            assert read_answer(sid,old_message['answer_ref'])==old_answer
-        if case=='choose_buyers':
-            original_record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id']).to_dict()
-            renewal='现在改为到期续购率，30天窗口仍为2026-09-01至2026-09-30；分子仅计到期当日或以后且截至观察日的renewal用户；分母尚未选定，请在窗口内已到期用户与全部购卡用户间提问。'
-            model.replacing=True;model.tickets={};model.question={'question':'到期续购分母采用窗口内已到期用户还是全部购卡用户？','confirmation_type':'metric_scope','blocking_reason':'分母2或3会改变到期续购率，旧复购分母不能代替。','options':[{'label':'窗口内已到期用户','value':'expired'},{'label':'全部购卡用户','value':'all_cards'}]};model.asked=False;model.renewal_choice=True;model.delegate.content=renewal;model.delegate.step=0
+            declare_review_original(model.delegate, original=replacement)
+            changed = timed_events('source_replacement', lambda: http.post('/api/chat', json={'session_id': sid, 'message': replacement, 'uploads': [ticket]}))
+            new_message, new_answer, new_value = check(http, changed, 0.0, (0, 3))
+            assert old_value['basis_refs'][0]['data_identities'] != new_value['basis_refs'][0]['data_identities']
+            state = manager.get(sid).context.analysis_state
+            owner = next((r for r in state.answer_requirements if r['id'] == state.active_business_requirement_id))
+            assert set(owner['source_data_identities']) == {'f1_cards', 'f1_payments_v2'}
+            assert read_answer(sid, old_message['answer_ref']) == old_answer
+        if case == 'choose_buyers':
+            original_record = confirmation_runtime.confirmation_service(manager.get(sid)).get(sid, active['confirmation_id']).to_dict()
+            renewal = '现在改为到期续购率，30天窗口仍为2026-09-01至2026-09-30；分子仅计到期当日或以后且截至观察日的renewal用户；分母尚未选定，请在窗口内已到期用户与全部购卡用户间提问。'
+            model.replacing = True
+            model.tickets = {}
+            model.question = {'question': '到期续购分母采用窗口内已到期用户还是全部购卡用户？', 'confirmation_type': 'metric_scope', 'blocking_reason': '分母2或3会改变到期续购率，旧复购分母不能代替。', 'options': [{'label': '窗口内已到期用户', 'value': 'expired'}, {'label': '全部购卡用户', 'value': 'all_cards'}]}
+            model.asked = False
+            model.renewal_choice = True
+            model.delegate.content = renewal
+            model.delegate.step = 0
             from tests.support.publication_runtime import declare_review_original
-            declare_review_original(model.delegate,original=renewal)
-            proposed=events(http.post('/api/chat',json={'session_id':sid,'message':renewal}));new_active=http.get('/api/sessions/'+sid).get_json()['active_confirmation']
-            assert new_active and new_active['confirmation_id']!=active['confirmation_id'] and new_active['question']==model.question['question']
-            assert {option['value']:option['label'] for option in new_active['options']}=={
-                'expired':'窗口内已到期用户','all_cards':'全部购卡用户'}
-            next_record=confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,new_active['confirmation_id'])
-            assert next_record.resolution_action=='record_confirmation_answer'
-            assert next_record.resolution_params['host_binding']['status']=='host_bound'
-            new_final=events(http.post('/api/chat/resume',json={'session_id':sid,'confirmation_id':new_active['confirmation_id'],'expected_version':new_active['version'],'idempotency_key':'f1_due_once','user_response':'expired'}))
-            mode='renewal';check(http,new_final,.5,(1,2))
-            assert confirmation_runtime.confirmation_service(manager.get(sid)).get(sid,active['confirmation_id']).to_dict()==original_record
-            assert read_answer(sid,old_message['answer_ref'])==old_answer and 'expired' in model.received_answers
-    app.config['agent_manager']=factory()
-    with app.test_client() as http:cold=http.get('/api/sessions/'+sid).get_json()
-    assert any(m.get('answer_ref')==phases[-1]['saved']['messages'][-1]['answer_ref'] for m in cold['messages'])
-    (tmp_path/'f1-normal-final.json').write_text(json.dumps({'case':case,'phases':phases,'tickets':model.tickets,'received_answers':model.received_answers,'cold':cold,'Provider':0,'remote_MCP':0,'visual':'unassessed'},ensure_ascii=False,indent=2),encoding='utf-8')
+            declare_review_original(model.delegate, original=renewal)
+            proposed = events(http.post('/api/chat', json={'session_id': sid, 'message': renewal}))
+            new_active = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
+            assert new_active and new_active['confirmation_id'] != active['confirmation_id'] and (new_active['question'] == model.question['question'])
+            assert {option['value']: option['label'] for option in new_active['options']} == {'expired': '窗口内已到期用户', 'all_cards': '全部购卡用户'}
+            next_record = confirmation_runtime.confirmation_service(manager.get(sid)).get(sid, new_active['confirmation_id'])
+            assert next_record.resolution_action == 'record_confirmation_answer'
+            assert next_record.resolution_params['host_binding']['status'] == 'host_bound'
+            new_final = events(http.post('/api/chat/resume', json={'session_id': sid, 'confirmation_id': new_active['confirmation_id'], 'expected_version': new_active['version'], 'idempotency_key': 'f1_due_once', 'user_response': 'expired'}))
+            mode = 'renewal'
+            check(http, new_final, 0.5, (1, 2))
+            assert confirmation_runtime.confirmation_service(manager.get(sid)).get(sid, active['confirmation_id']).to_dict() == original_record
+            assert read_answer(sid, old_message['answer_ref']) == old_answer and 'expired' in model.received_answers
+    app.config['agent_manager'] = factory()
+    with app.test_client() as http:
+        cold = http.get('/api/sessions/' + sid).get_json()
+    assert any((m.get('answer_ref') == phases[-1]['saved']['messages'][-1]['answer_ref'] for m in cold['messages']))
+    (tmp_path / 'f1-normal-final.json').write_text(json.dumps({'case': case, 'phases': phases, 'tickets': model.tickets, 'received_answers': model.received_answers, 'cold': cold, 'Provider': 0, 'remote_MCP': 0, 'visual': 'unassessed'}, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 @pytest.mark.parametrize('route',['direct','registry','automatic'])
@@ -460,7 +502,7 @@ def test_original_m03_normal_negated_retention_original_revenue_only(engine,tmp_
     specs=[d for d in specs if d["scope"]["metrics"] in [["最终收益"],["成本核查"]]]
     code+="\nresult={'最终收益':result['最终收益'],'成本核查':result['成本核查']}\nresult\n"
     actions,summary=_native_accounting_actions(names,['coupon_cost'],'native_revenue')
-    model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],batch_actions=True)
+    model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],batch_actions=True, authorization_permissions='all')
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,"original_m03_revenue")
     assert answer["requirement_outcomes"][0]["status"]=="answered"
     tables=[c['value'] for c in answer['source_snapshot']['claims'] if c['target'].get('dataset')==summary and c['basis_refs'][0]['result_path']==['data']]

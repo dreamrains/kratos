@@ -120,7 +120,7 @@ class _Main(_NativeProductModel):
 
     def __init__(self, actions, filters, *, proposal=None):
         super().__init__("", None, None, None, [], actions, terminal_content=[],
-                         product_filters=filters, necessary_scope_proposal=proposal)
+                         product_filters=filters, necessary_scope_proposal=proposal, authorization_permissions='all')
         self.public_views = []
         self.action_batches = []
 
@@ -580,7 +580,7 @@ def _source_original(loop, cfg, name, ticket, identity):
             "metadata": info, "durable_rows": actual}
 
 
-def _cold_refresh_export(cfg, sid, saved, answer, *, artifact_bytes=None):
+def _cold_refresh_answer(cfg, sid, saved, answer, *, artifact_bytes=None):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
 
@@ -601,20 +601,11 @@ def _cold_refresh_export(cfg, sid, saved, answer, *, artifact_bytes=None):
                 assert identities == answer["source_snapshot"]["data_identities"]
                 matching = [m for m in refreshed["messages"] if m.get("answer_ref") == saved["answer_ref"]]
                 assert len(matching) == 1 and matching[0]["content"] == answer["body"]
-                result = http.post("/api/sessions/" + sid + "/export-reply", json={
-                    "reply_id": saved["reply_id"], "content": answer["body"], "format": "markdown"})
-                assert result.status_code == 200, result.get_json()
-                exported = result.get_json()
-                assert exported["status"] == "exported"
-                download = http.get("/api/files/" + exported["artifact_path"])
-                assert download.status_code == 200
-                raw = download.get_data()
-                assert raw == (cfg.sessions_resolved.parent / exported["artifact_path"]).read_bytes()
-                text = raw.decode("utf-8").replace("\r\n", "\n")
-                assert answer["body"].replace("\r\n", "\n") in text and answer["answer_id"] in text
-                assert read_answer(sid, saved["answer_ref"]) == answer
-        return {"refresh": refreshed, "export": exported, "export_sha256": hashlib.sha256(raw).hexdigest(),
-                "cold_identities": identities}
+                evidence=http.get('/api/sessions/'+sid+'/replies/'+saved['reply_id']+'/evidence')
+                assert evidence.status_code==200 and evidence.get_json()['body']==answer['body']
+                assert evidence.get_json()['answer_id']==answer['answer_id']
+                assert read_answer(sid,saved['answer_ref'])==answer
+        return {'refresh':refreshed,'evidence':evidence.get_json(),'cold_identities':identities}
 
     return Context().run(cold_read)
 
@@ -657,7 +648,7 @@ def _count_checks(mean):
     '请给出 orders-v1.csv 的记录数、amount 均数及其统计范围。',
     'Compute the row count and average of amount in orders-v1.csv. Explain the statistical scope.',
 ])
-def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engine, tmp_path, prompt):
+def test_normal_upload_rows12_mean15_independent_review_cold_refresh_answer(engine, tmp_path, prompt):
     from tests.test_n2_publication_simplification import ReceiptAuthor
     from tests.test_n2_request_delivery import RemainingReview
 
@@ -735,7 +726,7 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_export(engi
         faults.append({"fault": fault, "rejected": str(rejected.value)})
     _write(tmp_path, "rows12-mean15", events=events, answer=answer, originals=originals,
            calls={"authorization":reviewer.authorization_requests, "main":main.views, "review":reviewer.wire},
-           author_faults=faults, cold=_cold_refresh_export(cfg, sid, saved, answer))
+           author_faults=faults, cold=_cold_refresh_answer(cfg, sid, saved, answer))
 
 
 @pytest.mark.parametrize("missing", [True, False], ids=["None", "zero"])
@@ -824,7 +815,7 @@ def _cost_chain(engine, tmp_path, missing, *, omit_net=False):
                     self.actions = list(self.plan[2:])   # the dependent plan, one response
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
-    main = CostMain(actions, filters, proposal=proposal)
+    main = CostMain(actions, filters, proposal=proposal, authorization_permissions='all')
     class CostReviewer(_Reviewer):
         def _decisions(self, request):
             self._validate_parts(request)
@@ -882,7 +873,7 @@ def _cost_chain(engine, tmp_path, missing, *, omit_net=False):
     assert cost["missing_count"] == int(missing) and cost["stats"]["sum"] == 10
     _write(tmp_path, "multisource-" + ("None" if missing else "zero"), suspended=suspended, events=events,
            confirmation=resolved.to_dict(), answer=answer, originals=originals, calls=_calls(main, reviewer),
-           cold=_cold_refresh_export(cfg, sid, saved, answer))
+           cold=_cold_refresh_answer(cfg, sid, saved, answer))
 
 
 def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_cold_read(engine, tmp_path):
@@ -1039,7 +1030,7 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
         before_owner=before_owner,owner=owner,calls=[_calls(first,first_review,pre=1),_calls(main,reviewer),
             _calls(window_main,window_review),_calls(rewrite,rewrite_review)],originals=originals,
         window_originals=window_originals,child_identity=child_info['data_identity'],rewritten=rewritten,
-        rewritten_events=rewritten_events,cold=_cold_refresh_export(cfg,sid,rewritten_saved,rewritten),
+        rewritten_events=rewritten_events,cold=_cold_refresh_answer(cfg,sid,rewritten_saved,rewritten),
         named_window_change='Actual public original reference; one current real card; original rows withdrawn; exact last6mean30')
 
 
@@ -1119,7 +1110,7 @@ def test_normal_rewind_resend_preserves_scope_and_same_answer_chain(engine, tmp_
         continued = '继续原orders业务。'
         continuation = _Main([('continue_analysis',{'task_id':owner['id']})],
                               [{'kind':'effect','action':'continue_analysis'}])
-        continue_review = _NativeProductModel('',None,None,{},[], review_original=continued)
+        continue_review = _NativeProductModel('',None,None,{},[], review_original=continued, authorization_permissions='all')
         continue_review.review_originals.add(_COUNT_PROMPT)
         loop.client, loop.auxiliary_llm_client = continuation, continue_review
         events = _events(http.post('/api/chat', json={'session_id':sid,'message':continued}))
@@ -1160,7 +1151,6 @@ def test_normal_rewind_resend_preserves_scope_and_same_answer_chain(engine, tmp_
         assert restored['source_data_identities']==owner['source_data_identities']
         assert restored.get('business_scope')==owner.get('business_scope') and not restored.get('continuation_refs')
         assert [ref['answer_id'] for ref in cold.accepted_answers]==[kept_answer['answer_id']]
-        assert removed['answer_ref']['sha256'] not in cold.workbench_answers
         assert kept_path.read_bytes()==kept_bytes and removed_path.read_bytes()==removed_bytes
         assert all(path.read_bytes()==raw for path,raw in confirmation_originals.items())
         assert all(path.read_bytes()==raw for path,raw in transcript_originals.items())
@@ -1177,8 +1167,8 @@ def test_normal_rewind_resend_preserves_scope_and_same_answer_chain(engine, tmp_
         final = load_analysis_state(sid)
         assert {ref['answer_id'] for ref in final.accepted_answers}=={kept_answer['answer_id'],answer['answer_id']}
         assert removed_answer['answer_id'] not in json.dumps(refreshed,ensure_ascii=False)
-    cold_kept = _cold_refresh_export(cfg, sid, kept, kept_answer)
-    cold_new = _cold_refresh_export(cfg, sid, saved, answer)
+    cold_kept = _cold_refresh_answer(cfg, sid, kept, kept_answer)
+    cold_new = _cold_refresh_answer(cfg, sid, saved, answer)
     assert all(m.get('answer_id')!=removed_answer['answer_id'] for m in cold_new['refresh']['messages'])
     assert kept_path.read_bytes()==kept_bytes and removed_path.read_bytes()==removed_bytes
     _write(tmp_path,'normal-rewind-resend',first=kept_answer,removed=removed_answer,
@@ -1240,7 +1230,7 @@ def test_rewind_same_name_source_change_keeps_actual_data_and_retires_unrestorab
         events = _events(http.post('/api/chat',json={'session_id':sid,'message':original}))
         loop, saved, answer = _answer(http,manager,sid,events)
         assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
-    cold_result = _cold_refresh_export(cfg,sid,saved,answer)
+    cold_result = _cold_refresh_answer(cfg,sid,saved,answer)
     assert any(m.get('answer_ref')==kept['answer_ref'] and m['content']==kept_answer['body']
                for m in cold_result['refresh']['messages'])
     assert kept_path.read_bytes()==kept_bytes
@@ -1284,5 +1274,165 @@ def test_normal_allowed_sum_preserves_original_disclosure_limit_through_review_a
         accepted_tables={row['ref'] for row in answer['render_trace'] if row.get('kind')=='claim' and row.get('disposition')=='accepted'}
         assert not any(table['id'] in accepted_tables and table.get('target',{}).get('tool')=='preview_data'
                        for table in answer['source_snapshot']['claims'])
-    cold=_cold_refresh_export(engine[1],sid,saved,answer)
+    cold=_cold_refresh_answer(engine[1],sid,saved,answer)
     _write(tmp_path,'output-limit-'+verb,answer=answer,cold=cold,Provider=0)
+
+
+from tests.support.execution_authorization import business_scope as scope
+from tests.support.publication_inputs import persist_original_data
+from tests.support.publication_runtime import AppClient, declare_review_original
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+@pytest.mark.parametrize('restriction', ['aggregate_only', 'field_subset'])
+def test_current_result_cards_share_saved_disclosure_scope_without_hiding_computation(core_engine, tmp_path, restriction, monkeypatch):
+    import hashlib
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.session.history import load_session
+    from tests.test_native_business_contracts import PublicModel
+    from tests.test_n2_multiturn_context import fixed_client
+    loop, cfg = core_engine
+    persist_original_data(loop, 'private_orders', pd.DataFrame({'person': ['Alice', 'Bob', 'Carol'], 'amount': [40, 50, 60]}))
+    original = 'Compute the sum of amount. Keep person values private; the individual record table is not requested.'
+    actions = [('preview_data', {'name': 'private_orders', 'n': 3}), ('describe_dataset', {'name': 'private_orders', 'record_count': False, 'sum_columns': ['amount']})]
+    author = PublicModel(actions, batch_actions=False, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'private_orders', 'statistic': 'sum', 'metric': 'amount'}], authorization_permissions='all')
+    author.content = original
+    author.review_originals.add(original)
+    allowed = scope(datasets=('private_orders',), operations=('inspection',))
+    allowed['output_limits'] = [{'source_ref': 'private_orders', 'fields': None if restriction == 'aggregate_only' else ['amount'], 'row_scope': None, 'granularities': ['aggregate'] if restriction == 'aggregate_only' else ['aggregate', 'records', 'metadata']}]
+    author.authorization_scope = allowed
+    sdk = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
+    declare_review_original(loop, original=original)
+    events = list(loop.stream_turn(original))
+    assert not [event for event in events if event['type'] in {'error', 'suspended'}], events
+    assert all((secret not in json.dumps(events, ensure_ascii=False) for secret in ('Alice', 'Bob', 'Carol')))
+    state = loop.context.analysis_state
+    preview, = [receipt for receipt in state.tool_receipts if receipt['tool_name'] == 'preview_data']
+    computed, = [receipt for receipt in state.tool_receipts if receipt['tool_name'] == 'describe_dataset']
+    with use_agent_context(loop.context):
+        raw = load_receipt_result(session_id=loop.session_id, receipt_id=preview['id'])[2]
+        raw_claims, _ = read_products(state, preview)
+        public_claims, _, _ = read_products(state, preview, for_display=True)
+    assert raw['data'] == [{'person': 'Alice', 'amount': 40}, {'person': 'Bob', 'amount': 50}, {'person': 'Carol', 'amount': 60}]
+    assert raw_claims and (not public_claims)
+    assert any((claim['value'] == 150 and claim['target'].get('statistic') == 'sum' for claim in read_products(state, computed)[0]))
+    reference = deepcopy(state.accepted_answers[-1])
+    answer = read_answer(loop.session_id, reference)
+    root = next((req for req in state.answer_requirements if req.get('request_root') and req['original_text'] == original))
+    private_path = cfg.sessions_resolved / loop.session_id / preview['detail_ref']['path']
+    raw_sha = hashlib.sha256(private_path.read_bytes()).hexdigest()
+    with use_agent_context(loop.context):
+        warm = build_view(answer,'turn')[0]
+    cold = load_analysis_state(loop.session_id)
+
+    def cold_read():
+        current = next((req for req in cold.answer_requirements if req['id'] == root['id']))
+        return (build_view(read_answer(loop.session_id,reference),'turn')[0], read_products(cold, preview, for_display=True))
+    cold_view, (cold_claims, _, _) = Context().run(cold_read)
+    assert not cold_claims
+    for view in (warm, cold_view):
+        assert all((secret not in json.dumps(view, ensure_ascii=False) for secret in ('Alice', 'Bob', 'Carol')))
+    assert '150' in answer['body'] and all((secret not in answer['body'] for secret in ('Alice', 'Bob', 'Carol')))
+    saved = load_session(loop.session_id)
+    from data_agent.session.public_messages import public_messages
+    refreshed = public_messages(saved['messages'], loop.session_id)
+    assert all((secret not in json.dumps(refreshed, ensure_ascii=False) for secret in ('Alice', 'Bob', 'Carol')))
+    assert any((secret in json.dumps(saved['messages'], ensure_ascii=False) for secret in ('Alice', 'Bob', 'Carol')))
+    reply = next((message for message in saved['messages'] if message.get('answer_ref') == reference))
+    content = answer['body']
+    assert answer['body'] in content and all((secret not in content for secret in ('Alice', 'Bob', 'Carol')))
+    assert computed['id'] in content and preview['id'] not in content
+    assert preview['structured_result_sha256'] not in content
+    assert read_answer(loop.session_id, reference) == answer
+    from data_agent.session.public_messages import public_artifacts
+    from data_agent.agent.publication.answer_source import source_page
+    from data_agent.web.app import create_app
+    root = cfg.sessions_resolved / loop.session_id
+    original_answer = root / reference['path']
+    private_answer = original_answer.read_bytes()
+    assert any((secret in private_answer.decode('utf-8') for secret in ('Alice', 'Bob', 'Carol')))
+    assert 'source_snapshot' in json.loads(private_answer)
+    public_reference = 'sessions/' + loop.session_id + '/' + reference['path']
+    for artifacts in (public_artifacts(loop.session_id, context=loop.context), Context().run(lambda: public_artifacts(loop.session_id))):
+        assert not any((row.get('type') == 'accepted_answer' or row.get('path') == public_reference for row in artifacts))
+        assert all((secret not in json.dumps(artifacts, ensure_ascii=False) for secret in ('Alice', 'Bob', 'Carol')))
+    pages = []
+    offset = 0
+    while True:
+        page = source_page(loop.context, reference['path'], expected_sha256=reference['sha256'], source_answer=reference['answer_id'], scope='turn', offset=offset, max_chars=2000, limit=None)
+        pages.append(page)
+        if page['next_offset'] is None:
+            break
+        offset = page['next_offset']
+    view_text = ''.join((page['content'] for page in pages))
+    public_view = json.loads(view_text)
+    assert public_view['body'] == answer['body'] and all((secret not in view_text for secret in ('Alice', 'Bob', 'Carol')))
+    assert all((page['sha256'] == reference['sha256'].removeprefix('sha256:') for page in pages))
+    assert pages[0]['view_sha256'] == 'sha256:' + hashlib.sha256(view_text.encode()).hexdigest()
+    assert pages[0]['view_sha256'] != reference['sha256']
+    from data_agent.agent.compact import write_transcript
+    transcript = write_transcript(loop.session_id, saved['messages'])
+    private_originals = [original_answer, private_path, transcript]
+    private_bytes = {path: path.read_bytes() for path in private_originals}
+    assert all((any((secret in raw.decode('utf-8') for secret in ('Alice', 'Bob', 'Carol'))) for raw in private_bytes.values()))
+    manifest = root / 'artifacts.json'
+    manifest_raw = manifest.read_bytes()
+    records = json.loads(manifest_raw)
+    with create_app().test_client() as http:
+        for url in ('/api/artifacts/' + loop.session_id, '/api/sessions/' + loop.session_id + '/artifacts-list'):
+            response = http.get(url)
+            assert response.status_code == 200 and (not any((row.get('type') == 'accepted_answer' for row in response.get_json())))
+            assert all((secret not in response.get_data(as_text=True) for secret in ('Alice', 'Bob', 'Carol')))
+        import os
+        for private_original in private_originals:
+            exact = 'sessions/' + loop.session_id + '/' + private_original.relative_to(root).as_posix()
+            aliases = [exact, 'sessions/' + loop.session_id + '/analyses/../' + private_original.relative_to(root).as_posix()]
+            if os.name == 'nt':
+                aliases.append(exact.upper())
+            for alias in aliases:
+                response = http.get('/api/files/' + alias)
+                assert response.status_code == 403 and all((secret not in response.get_data(as_text=True) for secret in ('Alice', 'Bob', 'Carol')))
+        from data_agent.session.history import register_artifact
+        try:
+            for private_original in (private_path, transcript):
+                exact = 'sessions/' + loop.session_id + '/' + private_original.relative_to(root).as_posix()
+                register_artifact(loop.session_id, exact, 'legacy_analysis_detail', 'Alice Bob Carol')
+                assert http.get('/api/files/' + exact).status_code == 403
+            for catalog in (public_artifacts(loop.session_id, context=loop.context), Context().run(lambda: public_artifacts(loop.session_id))):
+                assert all((row.get('type') != 'legacy_analysis_detail' for row in catalog))
+                assert all((secret not in json.dumps(catalog, ensure_ascii=False) for secret in ('Alice', 'Bob', 'Carol')))
+        finally:
+            manifest.write_bytes(manifest_raw)
+        try:
+            manifest.write_text(json.dumps([row for row in records if row.get('path') != public_reference]), encoding='utf-8')
+            assert http.get('/api/files/' + public_reference).status_code == 403
+            assert read_answer(loop.session_id, reference) == answer
+        finally:
+            manifest.write_bytes(manifest_raw)
+    import io
+    import data_agent.agent.repl as repl
+    from rich.console import Console
+    output = io.StringIO()
+    monkeypatch.setattr(repl, 'console', Console(file=output, width=350, color_system=None))
+    monkeypatch.setattr(repl, 'AgentLoop', lambda **kwargs: loop)
+    monkeypatch.setattr(repl, 'list_sessions', lambda: [])
+    commands = iter(['/artifacts', 'exit'])
+    monkeypatch.setattr(repl, '_repl_input', lambda *args, **kwargs: next(commands))
+    repl.run_repl()
+    listing = output.getvalue()
+    assert original_answer.name not in listing and all((secret not in listing for secret in ('Alice', 'Bob', 'Carol')))
+    assert original_answer.read_bytes() == private_answer and manifest.read_bytes() == manifest_raw
+    assert all((path.read_bytes() == raw for path, raw in private_bytes.items()))
+    assert hashlib.sha256(private_path.read_bytes()).hexdigest() == raw_sha
+    assert sum((request['purpose'] == 'execution_authorization' for request in sdk)) == 1
+    c14 = next((request for request in sdk if request['purpose'] == 'execution_authorization'))
+    assert [row['name'] for row in json.loads(c14['messages'][-1]['content'])['proposed_actions'].values()] == ['preview_data']
+    (tmp_path / 'disclosure-originals.json').write_text(json.dumps({'sdk': sdk, 'answer': answer, 'warm': warm, 'cold': cold_view, 'private_sha256': raw_sha, 'expected_sum': 150}, ensure_ascii=False), encoding='utf-8')

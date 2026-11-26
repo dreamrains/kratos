@@ -4,7 +4,7 @@ from tests.test_trusted_publication_semantics import engine
 
 
 def test_current_results_render_the_published_formal_claims(engine):
-    from data_agent.agent.trust_view import build_trust_view
+    from data_agent.agent.publication.answer_source import build_view
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import seed
     from tests.test_n2_publication_simplification import ReceiptAuthor
@@ -27,16 +27,15 @@ def test_current_results_render_the_published_formal_claims(engine):
                  if t.get('kind') == 'claim' and t.get('disposition') == 'accepted' and t['ref'] in claims]
     assert published, 'formal answer published claims'
     assert {claim['value'] for claim in published} == {12}
-    view = build_trust_view(loop.context.analysis_state, session_id=loop.session_id)
+    view,_=build_view(answer,'turn')
     # Formal facts belong to the exact accepted-answer cards; a completed
     # producer's optional preview is not an alternate current calculation.
-    cards = {row['id']:row for row in view['workbench']['verified_conclusions']}
-    assert not view['workbench']['current_results']
+    cards = {row['id']:row for row in view['claims']}
     for claim in published:
         assert claim['id'] in cards
         card = cards[claim['id']]
         value = claim.get('value')
         dataset = claim.get('scope', {}).get('dataset')
-        assert value is not None and str(value) in card['summary'], claim['id']
-        assert dataset and dataset == card['dataset'], claim['id']
-        assert card['answer_id'] == answer['answer_id']
+        assert value is not None and str(value) in view['body'], claim['id']
+        assert dataset and dataset == card['target']['dataset'], claim['id']
+        assert view['answer_id'] == answer['answer_id']

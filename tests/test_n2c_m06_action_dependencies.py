@@ -18,7 +18,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(e
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from tests.support.n2_browser_author import M06MatrixAuthor
     from tests.test_n2_multiturn_context import fixed_client
-    from tests.test_shared_contract_normal_chains import _events, _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _events, _cold_refresh_answer
     from tests.support.publication_inputs import read_original_frame
     from tests.support.source_units import external_source_write
 
@@ -122,7 +122,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(e
             assert repeated['status']=='completed' and repeated['reply_content']==answer['body']
             assert len(loop.context.analysis_state.tool_receipts)==receipt_count and len(dispatches)==call_count
             assert answer_path.read_bytes()==answer_bytes
-        assert _cold_refresh_export(cfg, sid, saved, answer)['export_sha256']
+        assert _cold_refresh_answer(cfg, sid, saved, answer)['export_sha256']
         (tmp_path / 'dependency-evidence.json').write_text(json.dumps({
             'choice': choice, 'expected_net': net, 'independent_sum_action': aggregate,
             'confirmation_id': card['confirmation_id'], 'accepted_answer': answer,
@@ -138,7 +138,7 @@ def test_original_m06_five_questions_keep_three_real_confirmations_and_versioned
     from scripts.testing.run_p08_http_matrix import _choice
     from tests.support.n2_browser_author import M06MatrixAuthor
     from tests.test_n2_multiturn_context import fixed_client
-    from tests.test_shared_contract_normal_chains import _events,_cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _events,_cold_refresh_answer
     _,cfg=engine
     author=M06MatrixAuthor();dispatches=[];sdk=fixed_client(author,dispatches)
     manager=AgentManager(client_factory=lambda **_:sdk,auxiliary_client_factory=sdk.for_purpose)
@@ -201,7 +201,7 @@ def test_original_m06_five_questions_keep_three_real_confirmations_and_versioned
     assert old!=new and old['version_id']!=new['version_id']
     assert all(path.read_bytes()==raw for path,raw in saved_originals.items())
     last_saved,last_answer=answers[-1]
-    _cold_refresh_export(cfg,sid,last_saved,last_answer)
+    _cold_refresh_answer(cfg,sid,last_saved,last_answer)
     assert all(path.read_bytes()==raw for path,raw in saved_originals.items())
     (tmp_path/'full-original-chain.json').write_text(json.dumps({'original_questions':spec['prompts'],
         'cards':cards,'runs':runs,'answers':[answer for _,answer in answers],'sdk':dispatches,'Provider':0},

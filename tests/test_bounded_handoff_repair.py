@@ -109,12 +109,12 @@ def _saved(cfg, sid):
 
 def test_normal_http_native_short_continuation_preserves_real_products_cold_and_export(engine, monkeypatch, tmp_path, host_reviews):
     from tests.support.publication_runtime import _NativeProductModel
-    from tests.test_shared_contract_normal_chains import _app, _events, _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _app, _events, _cold_refresh_answer
     from data_agent.agent.publication import runtime
     _, cfg = engine
     main = _NativeProductModel('', 'orders', 'describe_dataset',
-        {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, [], expected_result_available=True)
-    reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True)
+        {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, [], expected_result_available=True, authorization_permissions='all')
+    reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True, authorization_permissions='all')
     app, manager = _app(main, reviewer)
     sid = 'bounded_native_continuation'
     with app.test_client() as http:
@@ -135,7 +135,7 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         assert first_outcome['status'] == 'answered' and first_answer['audit_status'] == 'reviewed'
         assert first_requirement['source_request'] == '加载附件为orders；给出记录数和amount合计，保留未知单位与限制。'
         follow = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
-            expected_result_available=True, preparatory_calls=[('continue_analysis', {'task_id': owner})])
+            expected_result_available=True, preparatory_calls=[('continue_analysis', {'task_id': owner})], authorization_permissions='all')
         active.client = follow
         review_count = len(reviewer.audit_requests)
         host_review_count = len(host_reviews)
@@ -174,7 +174,7 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         assert follow.calls == ['continue_analysis']
         assert len(reviewer.authorization_requests) == 1
         assert len(reviewer.audit_requests) == 2
-    result = _cold_refresh_export(cfg, sid, saved, answer)
+    result = _cold_refresh_answer(cfg, sid, saved, answer)
     assert result['export']['status'] == 'exported'
     first_refreshed = [m for m in result['refresh']['messages'] if m.get('answer_ref') == first_ref]
     assert len(first_refreshed) == 1 and first_refreshed[0]['content'] == first_answer['body']
@@ -190,7 +190,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
     seed(loop)
     first = _NativeProductModel('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':['amount']}, [],
-        expected_result_available=True)
+        expected_result_available=True, authorization_permissions='all')
     loop.client = first
     loop.auxiliary_llm_client = first
     declare_review_original(loop,original='报告orders记录数与amount合计，保留单位未知与观察限制。')
@@ -200,7 +200,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
     old = read_answer(loop.session_id, old_ref)
     assert owner and all(row['status']=='answered' for row in old['requirement_outcomes'])
     follow = _NativeProductModel('', None, None, {}, [], expected_result_available=True,
-        preparatory_calls=[('continue_analysis', {'task_id':owner})])
+        preparatory_calls=[('continue_analysis', {'task_id':owner})], authorization_permissions='all')
     loop.client = follow
     loop.auxiliary_llm_client = follow
     declare_review_original(loop,original='好的，继续；还要交付尚未观察的未来月份结果。')
@@ -216,7 +216,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
 
 def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_reset(engine, tmp_path):
     from tests.support.publication_runtime import _NativeProductModel
-    from tests.test_shared_contract_normal_chains import _app, _events, _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _app, _events, _cold_refresh_answer
     _, cfg = engine
     from dataclasses import asdict
     from data_agent.agent.execution_control import ToolExecutionBudget
@@ -242,8 +242,8 @@ def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_re
     main = Main('', 'orders', None, {}, [], expected_root_kind='result', expected_result_available=True,
         preparatory_calls=[('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}),
             ('preview_data', {'name': 'orders', 'n': 3}), ('preview_data', {'name': 'orders', 'n': 3}),
-            ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})])
-    reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True)
+            ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})], authorization_permissions='all')
+    reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True, authorization_permissions='all')
     app, manager = _app(main, reviewer)
     sid = 'bounded_refusal_finalization'
     with app.test_client() as http:
@@ -293,7 +293,7 @@ def test_duplicate_refusal_finalizes_existing_results_without_retry_or_budget_re
         values = [c['value'] for c in answer['source_snapshot']['claims']]
         assert 12 in values and 120 in values
         assert any('duplicate tool call' in str(m.get('content')) for m in loop.messages if m.get('role') == 'tool')
-    cold = _cold_refresh_export(cfg, sid, saved, answer)
+    cold = _cold_refresh_answer(cfg, sid, saved, answer)
     (tmp_path / 'refusal-tail-qualified.json').write_text(json.dumps({
         'answer_id': answer['answer_id'], 'answer_ref': saved['answer_ref'],
         'body_sha256': 'sha256:' + hashlib.sha256(answer['body'].encode()).hexdigest(),

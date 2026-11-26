@@ -78,7 +78,7 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
     selection=[{'kind':'claim','tool':'describe_dataset','dataset':'orders'},
         {'kind':'claim','tool':'list_data','parameters':{'catalog_scope':'current_visible','catalog_output':'datasets'}},
         {'kind':'claim','tool':'list_data','parameters':{'catalog_scope':'current_visible','catalog_output':'transform_history'}}]
-    main = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls,product_filters=selection)
+    main = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls,product_filters=selection, authorization_permissions='all')
     class CatalogAuthor(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kwargs):
             from tests.support.execution_authorization import is_authorization_request
@@ -93,7 +93,7 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
                     'operations':list(permission['operations']),'fields':None,'row_scope':None,'allow_derived':True})
                 call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
             return response
-    auxiliary = CatalogAuthor(content, 'orders', 'describe_dataset', args, specs, precalls)
+    auxiliary = CatalogAuthor(content, 'orders', 'describe_dataset', args, specs, precalls, authorization_permissions='all')
     loop, answer = _joint_http_answer(engine, tmp_path, main, ['orders'],
         [pd.DataFrame({'amount': [1, 2]})], sid, auxiliary_client=auxiliary)
     assert not main.audit_requests and len(auxiliary.audit_requests) == 1 and main is not auxiliary
@@ -129,17 +129,16 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
     original_message = next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'))
     body_before = read_answer(sid, original_message['answer_ref'])['body']
     originals = list((cfg.sessions_resolved / sid / 'analyses').glob('answer_*.json'))
-    markdown = list((cfg.sessions_resolved / sid / 'reports').glob('*.md'))
-    assert markdown and any(body_before in p.read_text('utf8') for p in markdown)
-    immutable = {p: p.read_bytes() for p in originals + markdown}
+    immutable={p:p.read_bytes() for p in originals}
+    endpoint='/api/sessions/'+sid+'/replies/'+original_message['reply_id']+'/evidence'
     calls = list(main.calls)
     manager = AgentManager(client_factory=lambda **kw: main, auxiliary_client_factory=lambda: auxiliary)
     app = create_app()
     app.config['agent_manager'] = manager
     with app.test_client() as http:
-        cold_view = http.get('/api/sessions/' + sid + '/trust').get_json()
+        cold_view = http.get(endpoint).get_json()
     assert manager.get(sid) is None and main.calls == calls  # Read-only consumer cannot create a Loop.
-    assert ids <= {c['id'] for c in cold_view['workbench']['verified_conclusions']}
+    assert ids <= {c['id'] for c in cold_view['claims']} and cold_view['body']==body_before
     cold_loop = manager.get_or_create(sid)  # Actual supported Manager cold owner.
     assert cold_loop is not loop and cold_loop.context is not loop.context and main.calls == calls
     assert restored and restored[-1][1] is True
@@ -164,8 +163,8 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
         with pytest.raises(ValueError, match='目录快照或当前授权可见对象已变化'):
             load_result_reference(receipt['detail_ref']['path'], expected_receipt_id=receipt['id'])
     with app.test_client() as http:
-        changed = http.get('/api/sessions/' + sid + '/trust').get_json()
-    assert not ids & {c['id'] for c in changed['workbench']['verified_conclusions']}
+        changed = http.get(endpoint).get_json()
+    assert changed==cold_view
     cold_manager = AgentManager(client_factory=lambda **kw: main, auxiliary_client_factory=lambda: auxiliary)
     app.config['agent_manager'] = cold_manager
     # No same-session live context: original consumer must restore/recheck the
@@ -176,9 +175,9 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
     with pytest.raises(ValueError, match='目录快照或当前授权可见对象已变化'):
         read_products(cold_loop.context.analysis_state, receipt)
     with app.test_client() as http:
-        changed_cold = http.get('/api/sessions/' + sid + '/trust').get_json()
+        changed_cold = http.get(endpoint).get_json()
     assert cold_manager.get(sid) is None and main.calls == calls
-    assert not ids & {c['id'] for c in changed_cold['workbench']['verified_conclusions']}
+    assert changed_cold==cold_view
     # Compatibility fixture: real old flat metadata retains dataset originals
     # but has no persisted graph. Unknown must not hide the historical AA or
     # invalidate independent current row arithmetic.
@@ -189,12 +188,12 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
         read_products(cold_loop.context.analysis_state, receipt)
     assert unavailable.value.code == 'product_currentness_unknown'
     with app.test_client() as http:
-        old_flat = http.get('/api/sessions/' + sid + '/trust').get_json()
-    assert not ids & {c['id'] for c in old_flat['workbench']['verified_conclusions']}
-    assert ids <= {c['id'] for c in old_flat['workbench']['pending_findings'] if c['status'] == 'unassessed'}
+        old_flat = http.get(endpoint).get_json()
+    assert old_flat==cold_view
     rows = {c['id'] for c in answer['source_snapshot']['claims']
         if c['target'].get('statistic') == 'rows' and c['target'].get('tool') == 'describe_dataset'}
-    assert rows and rows <= {c['id'] for c in old_flat['workbench']['verified_conclusions']}
+    row_receipt=next(r for r in cold_loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset')
+    assert rows and rows <= {c['id'] for c in read_products(cold_loop.context.analysis_state,row_receipt)[0]}
     assert read_answer(sid, original_message['answer_ref'])['body'] == body_before
     assert all(p.read_bytes() == raw for p, raw in immutable.items())
     (tmp_path / 'catalog-recovery-currentness.json').write_text(json.dumps({

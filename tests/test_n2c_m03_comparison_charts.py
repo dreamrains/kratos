@@ -214,7 +214,7 @@ def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.facts import load_receipt_result
     from tests.support.chart_publication import _chart_aggregation_values
-    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _cold_refresh_answer
     cfg=get_config();originals={};download_bytes={}
     with use_agent_context(loop.context):
         current=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] in {'compare_periods','create_chart'}]
@@ -240,7 +240,7 @@ def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp
                 originals.update({p:p.read_bytes() for p in (metadata_path,html)})
                 download_bytes[result['artifact_path']]=html.read_bytes()
     saved,=[m for m in load_session(loop.session_id)['messages'] if m.get('answer_ref',{}).get('answer_id')==answer['answer_id']]
-    _cold_refresh_export(cfg,loop.session_id,saved,answer,artifact_bytes=download_bytes)
+    _cold_refresh_answer(cfg,loop.session_id,saved,answer,artifact_bytes=download_bytes)
     assert all(path.read_bytes()==raw for path,raw in originals.items())
 
 

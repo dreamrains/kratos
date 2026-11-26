@@ -42,8 +42,8 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
                 response.tool_calls[0].raw_arguments=json.dumps(response.tool_calls[0].arguments,ensure_ascii=False)
             return response
     first = OriginalScopeModel(QUESTION, 'orders', 'ask_user_question', CARD, [],
-                               [('start_analysis', {'datasets': ['orders']})])
-    reviewer = _NativeProductModel('', None, None, None, [], expected_result_available=False,review_original=QUESTION)
+                               [('start_analysis', {'datasets': ['orders']})], authorization_permissions='all')
+    reviewer = _NativeProductModel('', None, None, None, [], expected_result_available=False,review_original=QUESTION, authorization_permissions='all')
     app, manager = _app(first, reviewer)
     sid = 'binding_retirement_' + proposal
     with app.test_client() as http:
@@ -73,7 +73,7 @@ def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engi
             None if proposal == 'terminal' else 'describe_dataset',
             None if proposal == 'terminal' else {'name': 'day_one' if proposal == 'current' else 'orders',
                                                'record_count': True, 'sum_columns': ['amount']}, [],
-            prefix if proposal == 'current' else [], expected_result_available=proposal == 'current')
+            prefix if proposal == 'current' else [], expected_result_available=proposal == 'current', authorization_permissions='all')
         app2, manager2 = _app(after, reviewer)
         with app2.test_client() as http:
             resumed = _events(http.post('/api/chat/resume', json={'session_id': sid,
@@ -168,7 +168,7 @@ def test_new_request_cannot_take_withdrawal_permission_from_retired_owner(engine
     seed(loop)
     run(loop, '报告orders的amount原合计。', [
         ('start_analysis', {'datasets': ['orders']}),
-        ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})])
+        ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})], authorization_permissions='all')
     state = loop.context.analysis_state
     ref = deepcopy(state.accepted_answers[-1])
     original = read_answer(loop.session_id, ref)
@@ -180,7 +180,7 @@ def test_new_request_cannot_take_withdrawal_permission_from_retired_owner(engine
     original_bytes = raw_path.read_bytes()
     scope = {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}
     author, result = run(loop, '只撤回orders的amount合计，保留历史结果。',
-                         [('withdraw_current_analysis', {'scope': scope})])
+                         [('withdraw_current_analysis', {'scope': scope})], authorization_permissions='all')
     assert len(author.authorization_requests) == 1, result
     assert read_answer(loop.session_id, ref) == original and raw_path.read_bytes() == original_bytes
     assert any(r['tool_name'] == 'withdraw_current_analysis' for r in state.tool_receipts), result

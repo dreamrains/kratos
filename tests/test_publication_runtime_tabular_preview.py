@@ -21,45 +21,53 @@ from tests.support.review_observation import observe_review
 from tests.test_trusted_publication_semantics import engine, execute
 
 
-@pytest.mark.parametrize("tool,case,compact",[("quick_profile","unused_missing",False),("quick_profile","infinite",True),("assess_readiness","infinite",False),("assess_readiness","regular",False)])
-def test_normal_app_diagnostic_actual_columns_method_boundary_sse_save_refresh_export(engine,tool,case,compact):
-    import hashlib,pandas as pd
+@pytest.mark.parametrize('tool,case,compact', [('quick_profile', 'unused_missing', False), ('quick_profile', 'infinite', True), ('assess_readiness', 'infinite', False), ('assess_readiness', 'regular', False)])
+def test_normal_app_diagnostic_actual_columns_method_boundary_sse_save_refresh_export(engine, tool, case, compact):
+    import hashlib, pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    _,cfg=engine;frame=pd.DataFrame({"amount":[1.,2.,3.]})
-    if case=="infinite":frame.loc[1,"amount"]=float("inf")
-    if case=="unused_missing":frame["unused"]=None
-    args={"name":"experiment",**({"compact":compact} if tool=="quick_profile" else {"intent":"classification"})}
-    params={"profile_compact":compact} if tool=="quick_profile" else {"readiness_intent":"classification"}
-    status_key="readiness" if tool=="quick_profile" else "overall"
-    specs=[{"kind":"table","scope":{"datasets":["experiment"],"parameters":dict(params,diagnostic_output=key)}} for key in ["column_diagnostics",status_key]]
-    content="请载入上传数据为experiment，交付列级基础诊断和检查状态；无关列问题不能阻断独立分析，诊断不代表任何方法前提已验证。"
-    model=_NativeProductModel(content,"experiment",tool,args,specs);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
+    _, cfg = engine
+    frame = pd.DataFrame({'amount': [1.0, 2.0, 3.0]})
+    if case == 'infinite':
+        frame.loc[1, 'amount'] = float('inf')
+    if case == 'unused_missing':
+        frame['unused'] = None
+    args = {'name': 'experiment', **({'compact': compact} if tool == 'quick_profile' else {'intent': 'classification'})}
+    params = {'profile_compact': compact} if tool == 'quick_profile' else {'readiness_intent': 'classification'}
+    status_key = 'readiness' if tool == 'quick_profile' else 'overall'
+    specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': dict(params, diagnostic_output=key)}} for key in ['column_diagnostics', status_key]]
+    content = '请载入上传数据为experiment，交付列级基础诊断和检查状态；无关列问题不能阻断独立分析，诊断不代表任何方法前提已验证。'
+    model = _NativeProductModel(content, 'experiment', tool, args, specs, authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
-    sid="s3_diagnostic49_"+tool+"_"+case;data=frame.to_csv(index=False).encode("utf-8")
+    sid = 's3_diagnostic49_' + tool + '_' + case
+    data = frame.to_csv(index=False).encode('utf-8')
     with app.test_client() as http:
-        ticket=upload_csv(http, data, "experiment.csv")
-        assert ticket["sha256"]=="sha256:"+hashlib.sha256(data).hexdigest();model.ticket=ticket
-        response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]})
+        ticket = upload_csv(http, data, 'experiment.csv')
+        assert ticket['sha256'] == 'sha256:' + hashlib.sha256(data).hexdigest()
+        model.ticket = ticket
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
         events = read_sse_events(response)
-        ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
-        refreshed=http.get("/api/sessions/"+sid).get_json()
-    saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-    assert answer["body"]==saved["content"]==ends[0]["reply_content"]
-    assert answer["requirement_outcomes"][0]["status"]=="answered",answer
-    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')];values={c["basis_refs"][0]["result_path"][0]:c["value"] for c in claims}
-    assert values[status_key]=="ready_with_warnings"
-    assert values["column_diagnostics"]["amount"]["source_rows"]==3
-    assert values["column_diagnostics"]["amount"]["nonfinite_count"]==(1 if case=="infinite" else 0)
-    if case=="unused_missing":assert values["column_diagnostics"]["unused"]["missing_count"]==3
-    assert "具体可行性由所选方法" in answer["body"] and "不授予统计、预测或因果验证" in answer["body"]
-    assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
-    exported=export_assistant_reply(sid,answer["body"],"md")
-    assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
-    receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]==tool)
-    assert verified_dispatch_original(manager.get(sid),receipt)[0]['requirement_ids'] and not {'plan_id','plan_sha256','step_id','task_id'}.intersection(receipt) and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
+        ends = [d for e, d in events if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)['messages'][-1]
+    answer = read_answer(sid, saved['answer_ref'])
+    assert answer['body'] == saved['content'] == ends[0]['reply_content']
+    assert answer['requirement_outcomes'][0]['status'] == 'answered', answer
+    req = answer['source_snapshot']['requirements'][0]
+    claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
+    values = {c['basis_refs'][0]['result_path'][0]: c['value'] for c in claims}
+    assert values[status_key] == 'ready_with_warnings'
+    assert values['column_diagnostics']['amount']['source_rows'] == 3
+    assert values['column_diagnostics']['amount']['nonfinite_count'] == (1 if case == 'infinite' else 0)
+    if case == 'unused_missing':
+        assert values['column_diagnostics']['unused']['missing_count'] == 3
+    assert '具体可行性由所选方法' in answer['body'] and '不授予统计、预测或因果验证' in answer['body']
+    assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
+    receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == tool))
+    assert verified_dispatch_original(manager.get(sid), receipt)[0]['requirement_ids'] and (not {'plan_id', 'plan_sha256', 'step_id', 'task_id'}.intersection(receipt)) and (receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']])
 
 
 @pytest.mark.parametrize("n", [-1, 0, 51, 100, True, 1.5, "10", None])
@@ -141,105 +149,104 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
     _, cfg = engine
-    total = 0 if case == "empty" else 3 if case == "short" else 60
-    n = 1 if case == "one" else 50 if case in {"limit", "short"} else 100 if case == "rejected" else 10
+    total = 0 if case == 'empty' else 3 if case == 'short' else 60
+    n = 1 if case == 'one' else 50 if case in {'limit', 'short'} else 100 if case == 'rejected' else 10
     expected = min(n, total)
-    frame = pd.DataFrame({"row_id": range(total), "amount": range(total)})
-    content = "预览上传数据，将其命名为experiment；按源表当前顺序提供前" + str(n) + "行，并说明请求行数、实际返回数和源表总行数，不能把预览说成全表交付。"
-    params = {} if case == "rejected" else {"preview_n": n}
-    specs = [{"kind": "table", "scope": {"datasets": ["experiment"], "parameters": dict(params, preview_output=output)}} for output in ["data", "observation"]]
-    args = {"name": "experiment"}
-    if case != "default": args["n"] = n
+    frame = pd.DataFrame({'row_id': range(total), 'amount': range(total)})
+    content = '预览上传数据，将其命名为experiment；按源表当前顺序提供前' + str(n) + '行，并说明请求行数、实际返回数和源表总行数，不能把预览说成全表交付。'
+    params = {} if case == 'rejected' else {'preview_n': n}
+    specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': dict(params, preview_output=output)}} for output in ['data', 'observation']]
+    args = {'name': 'experiment'}
+    if case != 'default':
+        args['n'] = n
+
     class PreviewReviewModel(_NativeProductModel):
+
         def observe_host_review(self, review):
             super().observe_host_review(review)
-            part,=[p for p in review['parts'] if p.get('request_root')]
-            assert part["text"] == content
-            previews = [c for c in review["claims"] if c.get("target", {}).get("tool") == "preview_data"]
-            if case == "rejected":
-                assert n == 100 and not previews
+            part, = [p for p in review['parts'] if p.get('request_root')]
+            assert part['text'] == content
+            previews = [c for c in review['claims'] if c.get('target', {}).get('tool') == 'preview_data']
+            if case == 'rejected':
+                assert n == 100 and (not previews)
             else:
-                products = [c for c in previews if c["target"].get("business_product", {}).get("kind") == "table"]
+                products = [c for c in previews if c['target'].get('business_product', {}).get('kind') == 'table']
                 assert len(products) == 2
-                values = {c["target"]["business_product"]["parameters"]["preview_output"]: c["value"] for c in products}
-                assert all(c["target"]["dataset"] == "experiment" and c["target"]["parameters"] == registry.get(c["target"]['tool']).effective_arguments(args)
-                    and c["target"]["business_product"]["parameters"]["preview_n"] == n for c in products)
-                assert values["data"] == [{"row_id": i, "amount": i} for i in range(expected)]
-                assert values["observation"] == {"preview_limit": 50, "requested_rows": n, "returned_rows": expected,
-                    "row_order": "current_dataset_order", "scope": "first_rows", "source_rows": total}
+                values = {c['target']['business_product']['parameters']['preview_output']: c['value'] for c in products}
+                assert all((c['target']['dataset'] == 'experiment' and c['target']['parameters'] == registry.get(c['target']['tool']).effective_arguments(args) and (c['target']['business_product']['parameters']['preview_n'] == n) for c in products))
+                assert values['data'] == [{'row_id': i, 'amount': i} for i in range(expected)]
+                assert values['observation'] == {'preview_limit': 50, 'requested_rows': n, 'returned_rows': expected, 'row_order': 'current_dataset_order', 'scope': 'first_rows', 'source_rows': total}
 
-        def review_live(self,view):
-            response=super().review_live(view)
-            if case=='rejected':
-                doc=json.loads(response.text)
-                for row in doc['decisions'].values():row['reason']='本次前100行预览未计算；数据载入不代替所请求的预览结果。'
-                response.text=json.dumps(doc,ensure_ascii=False)
+        def review_live(self, view):
+            response = super().review_live(view)
+            if case == 'rejected':
+                doc = json.loads(response.text)
+                for row in doc['decisions'].values():
+                    row['reason'] = '本次前100行预览未计算；数据载入不代替所请求的预览结果。'
+                response.text = json.dumps(doc, ensure_ascii=False)
             return response
-
-    model = PreviewReviewModel(content, "experiment", "preview_data", args, specs, expected_result_available=case != "rejected")
+    model = PreviewReviewModel(content, 'experiment', 'preview_data', args, specs, expected_result_available=case != 'rejected', authorization_permissions='all')
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
-    sid = "s3_preview_" + case; raw = frame.to_csv(index=False).encode("utf-8")
+    sid = 's3_preview_' + case
+    raw = frame.to_csv(index=False).encode('utf-8')
     with app.test_client() as http, observe_review(model):
-        ticket = upload_csv(http, raw, "preview.csv")
-        assert ticket["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest(); model.ticket = ticket
-        response = http.post("/api/chat", json={"session_id": sid, "message": content, "uploads": [ticket]})
+        ticket = upload_csv(http, raw, 'preview.csv')
+        assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+        model.ticket = ticket
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
         events = read_sse_events(response)
-        ends = [d for e, d in events if e == "turn_end"]
-        assert len(ends) == 1 and ends[0]["status"] == "completed", events
-        refreshed = http.get("/api/sessions/" + sid).get_json()
-    saved = load_session(sid)["messages"][-1]; answer = read_answer(sid, saved["answer_ref"])
-    assert answer["body"] == saved["content"] == ends[0]["reply_content"]
-    assert answer["requirement_outcomes"][0]["status"] == ("partial" if case == "rejected" else "answered"), answer
-    assert answer["audit_status"] == "reviewed" and len(model.audit_requests) == 1
-    if case == "rejected":
-        coverage = [t for t in answer["render_trace"] if t["kind"] == "request"]
-        assert len(coverage) == 1 and coverage[0]["disposition"] == "reject"
-        missing=coverage[0]['obligation_checks']
-        assert missing and all(c['outcome']=='missing' and c['support_refs']==[] for c in missing)
-        # Host-owned segments must still cover the entire unfulfilled original.
-        cursor=0
-        for check in sorted(missing,key=lambda c:c['source']['start']):
-            assert check['source']['start']==cursor
-            cursor=check['source']['end']
-        assert cursor==len(content)
-        rejected = [m for m in load_session(sid)["messages"] if m.get("role") == "tool" and m.get("name") == "preview_data"]
+        ends = [d for e, d in events if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)['messages'][-1]
+    answer = read_answer(sid, saved['answer_ref'])
+    assert answer['body'] == saved['content'] == ends[0]['reply_content']
+    assert answer['requirement_outcomes'][0]['status'] == ('partial' if case == 'rejected' else 'answered'), answer
+    assert answer['audit_status'] == 'reviewed' and len(model.audit_requests) == 1
+    if case == 'rejected':
+        coverage = [t for t in answer['render_trace'] if t['kind'] == 'request']
+        assert len(coverage) == 1 and coverage[0]['disposition'] == 'reject'
+        missing = coverage[0]['obligation_checks']
+        assert missing and all((c['outcome'] == 'missing' and c['support_refs'] == [] for c in missing))
+        cursor = 0
+        for check in sorted(missing, key=lambda c: c['source']['start']):
+            assert check['source']['start'] == cursor
+            cursor = check['source']['end']
+        assert cursor == len(content)
+        rejected = [m for m in load_session(sid)['messages'] if m.get('role') == 'tool' and m.get('name') == 'preview_data']
         assert len(rejected) == 1
-        issue, _ = json.JSONDecoder().raw_decode(rejected[0]["content"])
-        assert issue["code"] == "invalid_tool_arguments" and issue["phase"] == "admission" and issue["path"] == ["n"]
-        assert any(error["path"] == ["n"] and "100" in error["message"] and "50" in error["message"] for error in json.loads(issue["error"]))
-        assert not any(c["target"]["tool"] == "preview_data" for c in answer["source_snapshot"]["claims"])
-        assert not any(r["tool_name"] == "preview_data" for r in manager.get(sid).context.analysis_state.tool_receipts)
+        issue, _ = json.JSONDecoder().raw_decode(rejected[0]['content'])
+        assert issue['code'] == 'invalid_tool_arguments' and issue['phase'] == 'admission' and (issue['path'] == ['n'])
+        assert any((error['path'] == ['n'] and '100' in error['message'] and ('50' in error['message']) for error in json.loads(issue['error'])))
+        assert not any((c['target']['tool'] == 'preview_data' for c in answer['source_snapshot']['claims']))
+        assert not any((r['tool_name'] == 'preview_data' for r in manager.get(sid).context.analysis_state.tool_receipts))
     else:
-        values = {c["basis_refs"][0]["result_path"][0]: c["value"] for c in answer["source_snapshot"]["claims"] if c["target"]["tool"] == "preview_data"}
-        assert values["data"] == frame.head(expected).to_dict("records")
-        assert values["observation"]["requested_rows"] == n and values["observation"]["returned_rows"] == expected and values["observation"]["source_rows"] == total
-        assert "预览" in answer["body"] and "全表" in answer["body"]
-        receipt = next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"] == "preview_data")
-        assert verified_dispatch_original(manager.get(sid),receipt)[0]['requirement_ids'] and not {'plan_id','plan_sha256','step_id','task_id'}.intersection(receipt) and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
-    assert [name for name in model.calls if name!="tool_search"]==["load_data", "start_analysis", "preview_data"]
-    loaded = [r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"] == "load_data"]
-    assert len(loaded) == 1 and loaded[0]["arguments"] == {"source": "upload:" + ticket["upload_id"], "name": "experiment"}
-    assert ticket["filename"] == "preview.csv"
-    upload_directory = cfg.sessions_resolved / sid / "uploads" / ticket["upload_id"]
-    upload_path = upload_directory / ticket["filename"]
-    record_path = upload_directory / "upload.json"
+        values = {c['basis_refs'][0]['result_path'][0]: c['value'] for c in answer['source_snapshot']['claims'] if c['target']['tool'] == 'preview_data'}
+        assert values['data'] == frame.head(expected).to_dict('records')
+        assert values['observation']['requested_rows'] == n and values['observation']['returned_rows'] == expected and (values['observation']['source_rows'] == total)
+        assert '预览' in answer['body'] and '全表' in answer['body']
+        receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'preview_data'))
+        assert verified_dispatch_original(manager.get(sid), receipt)[0]['requirement_ids'] and (not {'plan_id', 'plan_sha256', 'step_id', 'task_id'}.intersection(receipt)) and (receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']])
+    assert [name for name in model.calls if name != 'tool_search'] == ['load_data', 'start_analysis', 'preview_data']
+    loaded = [r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'load_data']
+    assert len(loaded) == 1 and loaded[0]['arguments'] == {'source': 'upload:' + ticket['upload_id'], 'name': 'experiment'}
+    assert ticket['filename'] == 'preview.csv'
+    upload_directory = cfg.sessions_resolved / sid / 'uploads' / ticket['upload_id']
+    upload_path = upload_directory / ticket['filename']
+    record_path = upload_directory / 'upload.json'
     assert upload_directory.resolve().is_relative_to((cfg.sessions_resolved / sid).resolve())
-    assert not upload_directory.is_symlink() and not upload_path.is_symlink() and not record_path.is_symlink()
-    original_record = json.loads(record_path.read_text(encoding="utf-8"))
-    assert original_record["status"] == "loaded" and original_record["session_id"] == sid
-    assert original_record["upload_id"] == ticket["upload_id"] and original_record["filename"] == ticket["filename"]
+    assert not upload_directory.is_symlink() and (not upload_path.is_symlink()) and (not record_path.is_symlink())
+    original_record = json.loads(record_path.read_text(encoding='utf-8'))
+    assert original_record['status'] == 'loaded' and original_record['session_id'] == sid
+    assert original_record['upload_id'] == ticket['upload_id'] and original_record['filename'] == ticket['filename']
     assert upload_path.read_bytes() == raw
-    assert original_record["size"] == ticket["size"] == len(raw)
-    assert original_record["sha256"] == ticket["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
-    source_id = "sha256:" + hashlib.sha256(str(upload_path.resolve()).encode("utf-8")).hexdigest()
-    assert loaded[0]["operation_binding"]["input_file"]["source_id"] == source_id
-    assert loaded[0]["data_identities"]["experiment"]["source_origins"] == [{"kind": "uploaded_file",
-        "file_sha256": ticket["sha256"], "source_id": source_id, "session_id": sid}]
-    assert loaded[0]["operation_binding"]["input_file"]["sha256"] == ticket["sha256"]
-    assert loaded[0]["data_identities"]["experiment"]["source_origins"][0]["file_sha256"] == ticket["sha256"]
-    assert any(m.get("answer_ref") == saved["answer_ref"] for m in refreshed["messages"])
-    exported = export_assistant_reply(sid, answer["body"], "md")
-    assert answer["body"] in (cfg.sessions_resolved / sid / "reports" / exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+    assert original_record['size'] == ticket['size'] == len(raw)
+    assert original_record['sha256'] == ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+    source_id = 'sha256:' + hashlib.sha256(str(upload_path.resolve()).encode('utf-8')).hexdigest()
+    assert loaded[0]['operation_binding']['input_file']['source_id'] == source_id
+    assert loaded[0]['data_identities']['experiment']['source_origins'] == [{'kind': 'uploaded_file', 'file_sha256': ticket['sha256'], 'source_id': source_id, 'session_id': sid}]
+    assert loaded[0]['operation_binding']['input_file']['sha256'] == ticket['sha256']
+    assert loaded[0]['data_identities']['experiment']['source_origins'][0]['file_sha256'] == ticket['sha256']
+    assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))

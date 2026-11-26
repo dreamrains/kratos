@@ -197,7 +197,6 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     reference_claim_ids.intersection_update(row[0] for row in context['claims'])
     reference_catalog = build_reference_catalog([p for cid,p in available['claim'].items() if cid in reference_claim_ids],
         product_slots=context['product_slots'], requirements=[owner],
-        rule_context=getattr(loop, '_effective_rule_context', {}),
         execution_texts=[row for row in read.execution_texts
             if row['origin']['product_ref'] in eligible[row['origin']['product_kind']]])
     # Source-specific operands are restricted to saved rendered products/paths;
@@ -526,13 +525,11 @@ def _publication_service_for(loop, raw):
     _owned_snapshots._verify_publication_state(loop,snapshot.as_dict(),read)
     if (cache is None or cache.snapshot.digest!=snapshot.digest or cache.product_detail_paths!=read.product_detail_paths
             or cache.current_disclosure!=read.review_context.get('current_disclosure') or cache.quantity_refs!=read.quantity_refs
-            or cache.report_titles!=read.review_context.get('deferred_report_titles',[])
-            or cache.rule_context!=getattr(loop,'_publication_rule_context',{})):
+):
         # One audit budget belongs to this turn even if a late snapshot changed.
         used=getattr(loop,"_publication_audit_used",False)
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
             current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
-            rule_context=getattr(loop,"_publication_rule_context",{}),
             prior_context=read.review_context, execution_texts=read.execution_texts,
             product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
         loop._publication_service=cache
@@ -567,8 +564,7 @@ def _commit_retained_repair(loop, code, pending):
     if (loop.session_id != frozen['session_id'] or source.get('request_id') != frozen['request_id']
             or loop._publication_turn_id != frozen['turn_id']
             or encode(loop.context.workspace._publication_source_identities()) != frozen['sources_json']
-            or encode(goals) != frozen['goals_json']
-            or encode(getattr(loop, '_effective_rule_context', {})) != frozen['rules_json']):
+            or encode(goals) != frozen['goals_json']):
         raise ContractError('stale_terminal_repair', '预算阻断后原问、来源、权限或范围已变化，不能复用旧草案。')
     saved = pending['prepared']
     read = pending['runtime']
@@ -633,12 +629,10 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         retain_from=answer)
 
 
-def _independent_reviewed_text(answer, current, owners, rule_context, *, state, execution_texts=(), current_disclosure=None,
+def _independent_reviewed_text(answer, current, owners, *, state, execution_texts=(), current_disclosure=None,
                                quantity_refs=None, product_detail_paths=None):
     """Keep exact reviewed spans whose full original support remains available."""
     _render_spans = {}
-    if answer.get('review_context', {}).get('rule_context', {}) != rule_context:
-        return []
     if answer.get('review_context', {}).get('current_disclosure') != current_disclosure:
         return []
     old = answer['source_snapshot']
@@ -688,7 +682,7 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
             from .answer_references import validate_host_bindings
             try:
                 validate_host_bindings({'claims':current['claims'], 'requirements':current['requirements'],
-                    'rule_context':rule_context, 'execution_texts':execution_texts, '_quantity_refs':quantity_refs},
+                    'execution_texts':execution_texts, '_quantity_refs':quantity_refs},
                     dict(part,text=rendered_text(answer,part, spans=_render_spans)))
             except ContractError:
                 continue
@@ -717,10 +711,9 @@ def _independent_reviewed_text(answer, current, owners, rule_context, *, state, 
     return retained
 
 
-def _retained_product_presentations(answer,snapshot,owners,current_disclosure,detail_paths,*,rule_context):
+def _retained_product_presentations(answer,snapshot,owners,current_disclosure,detail_paths):
     """Reuse accepted presentations only at the same original product and scope."""
     _render_spans = {}
-    if answer.get('review_context',{}).get('rule_context',{})!=rule_context:return []
     if answer.get('review_context',{}).get('current_disclosure')!=current_disclosure:return []
     from .renderer import presentation_slots
     host=snapshot.as_dict()
@@ -778,26 +771,16 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
     draft = PreparedDraft(encode(document), snapshot.digest, snapshot=snapshot,
         product_admissions=prepared.product_admissions if prepared else read.admissions, product_owners=owners,
         literal_evidence=prepared.literal_evidence if prepared else None)
-    rule_context = getattr(loop, '_publication_rule_context', {}) if prepared or retain_from else {}
-    retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners, rule_context,
+    retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners,
         state=loop.context.analysis_state, execution_texts=read.execution_texts,
         current_disclosure=read.review_context.get('current_disclosure'), quantity_refs=read.quantity_refs,
         product_detail_paths=read.product_detail_paths) if retain_from else []
     retained_presentation=(_retained_product_presentations(retain_from,snapshot,owners,
-        read.review_context.get('current_disclosure'),read.product_detail_paths,rule_context=rule_context) if retain_from else [])
-    retained_titles=[]
-    if (retain_from and retain_from.get('review_context',{}).get('rule_context',{})==rule_context
-            and retain_from.get('review_context',{}).get('current_disclosure')==read.review_context.get('current_disclosure')):
-        retained_titles=[{'binding':deepcopy(part['report_title_binding']),'context_sha256':part['report_context_sha256']}
-            for part in accepted_render_rows(retain_from,{'constraint'}, spans=_render_spans)
-            if part.get('purpose')=='report_title' and part.get('semantic_reviewed')
-            and part.get('report_title_binding') in [row['binding'] for row in read.review_context.get('deferred_report_titles',[])]
-            and part.get('report_context_sha256')
-            and part.get('proposed_text')==part['report_title_binding']['title']]
-    service = PublicationService(snapshot, model_view_issue=issue, rule_context=rule_context,
+        read.review_context.get('current_disclosure'),read.product_detail_paths) if retain_from else [])
+    service = PublicationService(snapshot, model_view_issue=issue,
                                  prior_context=read.review_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
-                                 retained_text=retained_text, retained_presentation=retained_presentation,retained_report_titles=retained_titles,
+                                 retained_text=retained_text, retained_presentation=retained_presentation,
                                  execution_texts=read.execution_texts,
                                  product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
     composed = service.publish(draft)
@@ -946,130 +929,6 @@ def _commit(loop,assistant_msg,final_text):
         return "最终回答未能可靠保存，未发布成功结果："+code+"。"
 
 
-def export_report_deliveries(loop, _require_permission=_require_execution_permission):
-    """Approved post-commit operation: preserve the sole AcceptedAnswer bytes."""
-    _render_spans = {}
-    from data_agent.tools.report import export_assistant_reply,export_session_history,_conversation_outputs
-    from data_agent.agent.operation_contracts import operation_spec
-    from data_agent.agent.operation_effects import resolve_operation_effect
-    from data_agent.agent.publication.renderer import effect_text
-    from data_agent.utils.atomic_files import rollback_atomic_writes
-    answer=getattr(loop,"_accepted_answer",None)
-    if not answer:return
-    owners=[m for m in loop.messages if m.get("answer_id")==answer["answer_id"]]
-    if len(owners)!=1 or not owners[0].get("reply_id"):raise ContractError("operation_reply","Saved answer has no unique reply owner.")
-    owner=owners[0];source={"reply_id":owner["reply_id"],"answer_ref":deepcopy(owner["answer_ref"])}
-    if accepted_answers.read_answer(loop.session_id,source["answer_ref"])!=answer:raise ContractError("operation_reply","Saved answer changed before export.")
-    accepted_answers._revalidate_filter_scopes(accepted_answers._snapshot_current_claims(answer['source_snapshot']),
-                              loop=loop, snapshot=answer['source_snapshot'])
-    state = loop.context.analysis_state
-    current={r["id"] for r in answer["source_snapshot"]["requirements"] if not r["withdrawn"]}
-    from data_agent.agent.request_context import current_request_root
-    req = current_request_root(state, loop.messages)
-    if req is None or req['id'] not in current:
-        return
-    pending = {}
-    # Native deferred calls are execution proposals of this exact original
-    # request. They schedule an actual effect after persistence, without
-    # manufacturing a new necessary delivery or accepting a producer flag
-    # as proof that an export already happened.
-    for registered in list(state.tool_receipts):
-        if (registered.get('tool_name')!='export_conversation'
-                or registered.get('request_requirement_id')!=req['id']):
-            continue
-        try:
-            _,receipt,result,_=load_receipt_result(session_id=loop.session_id,receipt_id=registered['id'],operation=True)
-        except (ValueError,OSError,KeyError,TypeError):
-            loop._post_commit_export_failed=True
-            loop._post_commit_export_notice='报告导出失败；原分析答案已保存，延后导出请求原件不可核。'
-            continue
-        if result.get('status')!='deferred':continue
-        spec=operation_spec('export_conversation',receipt['method_parameters'])
-        for d in receipt.get('execution_deliveries',[]):
-            if (d.get('kind')=='operation' and d.get('scope',{}).get('operation')==spec
-                    and d['id'] in receipt.get('required_delivery_ids',[])
-                    and d.get('requirement_id')==req['id']):
-                pending[d['id']] = d, receipt, spec['arguments']
-    if (not pending and any(origin['delivery']['kind']=='operation'
-            and origin['delivery']['scope'].get('operation',{}).get('action')=='export_conversation'
-            for origin in req.get('request_obligations',()))
-            and not getattr(loop, '_post_commit_export_failed', False)):
-        loop._post_commit_export_failed = True
-        loop._post_commit_export_notice = '原分析答案已保存，未登记本次正式答复的导出。'
-    for delivery, accepted, args in pending.values():
-        prior=[r for r in state.tool_receipts if r.get("tool_name")=="export_conversation" and delivery["id"] in r.get("required_delivery_ids",[])]
-        done=False
-        for receipt in prior:
-            try:
-                effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=receipt["id"])
-                if effect and (effect.get('details',{}).get('source_reply')==source if args.get('reply_target','conversation')=='current_answer'
-                        else receipt.get('operation_binding',{}).get('source_snapshot')==accepted['operation_binding'].get('source_snapshot')):
-                    done=True;break
-            except (ValueError,OSError,KeyError,TypeError):pass
-        if done:continue
-        failure=req.get("source_binding",{}).get("operation_failures",{}).get(delivery["id"],{})
-        if failure.get("source_reply")==source:
-            loop._post_commit_export_failed=True
-            loop._post_commit_export_notice=failure["reason"]
-            continue
-        before_receipts=deepcopy(state.tool_receipts)
-        before_requirements=deepcopy(state.answer_requirements)
-        before_turn_receipts=list(loop.context.turn_receipt_ids)
-        binding=operation_effects.capture_execution_binding(loop, "export_conversation",args,admission=accepted,capture_operation=False)
-        binding['operation_binding']=deepcopy(accepted['operation_binding'])
-        from data_agent.session.history import list_artifacts
-        binding['operation_binding']['existing_artifact_paths']=[row['path'] for row in list_artifacts(loop.session_id)]
-        for key in ('execution_deliveries','input_data_identities'):
-            if key in accepted:binding[key]=deepcopy(accepted[key])
-        binding.update(request_requirement_id=req['id'],requirement_ids=[req["id"]],required_delivery_ids=[delivery["id"]])
-        if args.get('reply_target','conversation')=='current_answer':binding['operation_binding']['source_reply']=deepcopy(source)
-        binding=operation_effects.seal_execution_binding(loop,binding)
-        turn_state=getattr(loop.context,"turn_state",None)
-        try:
-            from .facts import deferred_report_titles
-            title=next((row['binding'] for row in deferred_report_titles(loop.context,req['id']) if row['binding']['receipt_id']==accepted['id']),None)
-            if title is None or not any(part.get('purpose')=='report_title' and part.get('semantic_reviewed')
-                    and part.get('report_title_binding')==title and part.get('proposed_text')==args['title']
-                    for part in accepted_render_rows(answer,{'constraint'}, spans=_render_spans)):
-                raise ContractError('report_title_unassessed','原报告标题未获本次正式接受。')
-            _require_permission(loop, "export_conversation", args)
-            if turn_state is not None:
-                turn_state.ensure_can_call("export_conversation",args,source_version=source["answer_ref"]["sha256"])
-                turn_state.record_tool_call("export_conversation",args,source_version=source["answer_ref"]["sha256"])
-            with rollback_atomic_writes():
-                if args.get('reply_target','conversation')=='current_answer':
-                    result=export_assistant_reply(loop.session_id,format=args['format'],reply_id=source['reply_id'],title=args['title'],include_charts=args['include_charts'],_in_transaction=True)
-                else:
-                    result=export_session_history(loop.session_id,format=args['format'],title=args['title'],include_charts=args['include_charts'],
-                        _source_binding=accepted['operation_binding']['source_snapshot'],_in_transaction=True)
-                if result.get("error"):raise ValueError(result["error"])
-                result.update(parameters=args)
-                if args.get('reply_target','conversation')=='current_answer':result['source_reply']=deepcopy(source)
-                result["outputs"]=_conversation_outputs(loop.session_id,result)
-                if accepted_answers.read_answer(loop.session_id,source["answer_ref"])!=answer:raise ValueError("Original accepted answer changed during export")
-                rid=loop._record_turn_tool_result("export_conversation",encode(result),args,"post_commit_"+delivery["id"],result,execution_binding=binding)
-                if not rid:raise ValueError("Original export receipt could not be saved")
-                effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
-                notice=effect_text(effect);state.save()
-                if turn_state is not None:turn_state.record_tool_success()
-        except Exception as exc:
-            state.tool_receipts=before_receipts
-            state.answer_requirements=before_requirements
-            loop.context.turn_receipt_ids=before_turn_receipts
-            result={"error":"Current accepted report export failed: "+str(exc),"error_type":"conversation_export_failed","source_reply":source}
-            loop._record_turn_tool_result("export_conversation",encode(result),args,"post_commit_failed_"+delivery["id"],result,execution_binding=binding)
-            notice="报告导出失败；原分析答案已保存。"
-            failed_req=next(r for r in state.answer_requirements if r["id"]==req["id"])
-            failed_req.setdefault("source_binding",{}).setdefault("operation_failures",{}).setdefault(delivery["id"],{"code":"conversation_export_failed","reason":notice}).update(source_reply=deepcopy(source),details=deepcopy(result))
-            state.save()
-            loop._post_commit_export_failed=True
-            if turn_state is not None:turn_state.record_tool_error("export_conversation",args,result["error"])
-        from data_agent.llm.client import ToolCall
-        loop._post_commit_export_events.append(loop._tool_progress_event(
-            ToolCall('post_commit_'+delivery['id'],'export_conversation',args),0))
-        loop._post_commit_export_notice="；".join(filter(None,[getattr(loop,"_post_commit_export_notice",""),notice]))
-        web={'summary':notice,**({'status':'failed'} if result.get('error') else {})}
-        loop._post_commit_export_events.append({"type":"tool_result","name":"export_conversation","tool_call_id":"post_commit_"+delivery["id"],"web":web,"duration_ms":0})
 
 
 class ReadOnlySessionError(ValueError):

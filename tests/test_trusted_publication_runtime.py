@@ -53,7 +53,7 @@ def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,mo
     original='计算当前记录数'
     model=_NativeProductModel(original,'orders','describe_dataset',{'name':'orders','record_count':True},[
         {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
     def change_before_commit(loop,message,body):
         assert '12' in body and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
         if fault=='history_revision':push_messages(loop.session_id,[{'role':'user','content':'新需求','request_id':'new'}])
@@ -92,7 +92,7 @@ def test_pure_knowledge_remains_empty_facts_with_loaded_data(engine):
     loop,_=engine
     execute(loop,"describe_dataset",{"name":"orders"})
     request(loop,"什么是回归分析？",kind="knowledge")
-    loop.auxiliary_llm_client=_NativeProductModel('什么是回归分析？',None,None,[],[])
+    loop.auxiliary_llm_client=_NativeProductModel('什么是回归分析？',None,None,[],[], authorization_permissions='all')
     loop.auxiliary_llm_client.review_originals.add('什么是回归分析？')
     loop.auxiliary_llm_client.review_texts.add('回归描述变量间的条件关系，不证明因果。')
     snapshot=component_snapshot(loop)
@@ -129,45 +129,43 @@ def test_requirement_original_source_survives_actual_compaction_and_tamper_is_lo
     assert projected[0]["gap"]["status"]=="evidence_insufficient"
 
 
-@pytest.mark.parametrize("streaming",[False,True])
-@pytest.mark.parametrize("kind",["knowledge","result"])
-def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine,monkeypatch,streaming,kind):
+@pytest.mark.parametrize('streaming', [False, True])
+@pytest.mark.parametrize('kind', ['knowledge', 'result'])
+def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine, monkeypatch, streaming, kind):
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.publication.answer_source import build_view
     from data_agent.session.public_messages import assistant_replies
-    loop,cfg=engine
-    content="什么是回归分析？" if kind=="knowledge" else "计算当前记录数"
-    scope=None if kind=="knowledge" else {"datasets":["orders"],"quantity":"rows"}
-    loop.client=AppClient(loop,None if kind=="knowledge" else "describe_dataset",{"name":"orders"},authorization_permissions="none" if kind=="knowledge" else "all")
+    loop, cfg = engine
+    content = '什么是回归分析？' if kind == 'knowledge' else '计算当前记录数'
+    scope = None if kind == 'knowledge' else {'datasets': ['orders'], 'quantity': 'rows'}
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    loop.client = AppClient(loop, None if kind == 'knowledge' else 'describe_dataset', {'name': 'orders'}, authorization_permissions='none' if kind == 'knowledge' else 'all')
     if streaming:
-        declare_review_original(loop,original=content)
-        events=list(loop.stream_turn(content))
-        assert not [e for e in events if e["type"] in {"error","suspended"}],events
-        body="".join(e["text"] for e in events if e["type"]=="text_delta")
+        declare_review_original(loop, original=content)
+        events = list(loop.stream_turn(content))
+        assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
+        body = ''.join((e['text'] for e in events if e['type'] == 'text_delta'))
     else:
-        declare_review_original(loop,original=content)
-        body=loop.run_turn_structured(content).content
-    stored=load_session(loop.session_id)
-    terminal=stored["messages"][-1]
-    assert terminal["content"]==body
-    assert "answer_ref" in terminal,body
-    accepted=read_answer(loop.session_id,terminal["answer_ref"])
-    assert accepted["body"]==body and accepted["requirement_outcomes"][0]["status"]=="answered"
-    expected_audits=1
-    expected_authorizations=int(kind=="result")
-    assert len(loop.client.native.audit_requests)==expected_audits
-    assert len(loop.client.native.authorization_requests)==expected_authorizations
-    assert loop.client.called==len(loop.client.native.calls)+1+expected_audits+len(loop.client.native.authorization_requests)
-    assert accepted["audit_status"]=="reviewed"
-    replies=assistant_replies(stored["messages"],loop.session_id)
-    result=export_assistant_reply(loop.session_id,body,reply_id=replies[-1]["reply_id"])
-    assert result["status"]=="exported",result
-    path=cfg.sessions_resolved/loop.session_id/"reports"/result["artifact_path"].split("/")[-1]
-    assert accepted["answer_id"] in path.read_text(encoding="utf-8") and body in path.read_text(encoding="utf-8")
-    view=build_workbench_view(loop.context.analysis_state)
-    assert {c["id"] for c in view["verified_conclusions"]}=={t["ref"] for t in accepted["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
+        declare_review_original(loop, original=content)
+        body = loop.run_turn_structured(content).content
+    stored = load_session(loop.session_id)
+    terminal = stored['messages'][-1]
+    assert terminal['content'] == body
+    assert 'answer_ref' in terminal, body
+    accepted = read_answer(loop.session_id, terminal['answer_ref'])
+    assert accepted['body'] == body and accepted['requirement_outcomes'][0]['status'] == 'answered'
+    expected_audits = 1
+    expected_authorizations = int(kind == 'result')
+    assert len(loop.client.native.audit_requests) == expected_audits
+    assert len(loop.client.native.authorization_requests) == expected_authorizations
+    assert loop.client.called == len(loop.client.native.calls) + 1 + expected_audits + len(loop.client.native.authorization_requests)
+    assert accepted['audit_status'] == 'reviewed'
+    replies = assistant_replies(stored['messages'], loop.session_id)
+    assert replies[-1]['content'] == body and replies[-1]['reply_id'] == terminal['reply_id']
+    view, _ = build_view(accepted, 'turn')
+    assert {c['id'] for c in view['claims']} == {t['ref'] for t in accepted['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
 
 
 def test_old_session_is_readonly_at_api_manager_and_direct_loop(engine):
@@ -203,7 +201,7 @@ def test_repeated_commit_is_one_terminal_one_reference(engine):
     original='计算当前记录数'
     model=_NativeProductModel(original,'orders','describe_dataset',{'name':'orders','record_count':True},[
         {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
     loop.client=loop.auxiliary_llm_client=model
     result=observed_turn(loop,original)
     first=load_canonical_history(loop.session_id)
@@ -270,45 +268,46 @@ def test_actual_curve_points_use_only_current_durable_scale(engine,response,unit
         with pytest.raises(ValueError): resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
-@pytest.mark.parametrize("streaming",[False,True])
-@pytest.mark.parametrize("answer",["raw","skipped","cancelled"])
-def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_execute(engine,monkeypatch,streaming,answer):
+@pytest.mark.parametrize('streaming', [False, True])
+@pytest.mark.parametrize('answer', ['raw', 'skipped', 'cancelled'])
+def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_execute(engine, monkeypatch, streaming, answer):
     from data_agent.agent.confirmation.runtime import build_action_registry
     from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
-    from data_agent.session.history import load_canonical_history,load_session
-    loop,cfg=engine
-    request(loop,"确认金额口径并计算记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
+    from data_agent.session.history import load_canonical_history, load_session
+    loop, cfg = engine
+    request(loop, '确认金额口径并计算记录数', {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     from data_agent.agent.request_context import ensure_request_root
-    ensure_request_root(loop)  # The suspended app fixture retains its original canonical request.
+    ensure_request_root(loop)
     from tests.support.publication_runtime import kernel_request_frame
     from data_agent.llm.client import ToolCall
-    kernel_request_frame(loop,['ask_user_question'],proposed=[ToolCall('original_mapping','ask_user_question',{'question':'确认金额口径'})])
-    current=load_canonical_history(loop.session_id)
-    candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id=loop._publication_turn_id,workspace=loop.context.workspace,canonical_history=current,source_message_ref=current.messages[-1]["request_id"],exact_span="金额口径",dataset="orders",column="amount")
+    kernel_request_frame(loop, ['ask_user_question'], proposed=[ToolCall('original_mapping', 'ask_user_question', {'question': '确认金额口径'})])
+    current = load_canonical_history(loop.session_id)
+    candidate = build_measurement_mapping_candidate(session_id=loop.session_id, turn_id=loop._publication_turn_id, workspace=loop.context.workspace, canonical_history=current, source_message_ref=current.messages[-1]['request_id'], exact_span='金额口径', dataset='orders', column='amount')
     from data_agent.agent.confirmation import runtime as confirmation_runtime
-    confirmation_runtime.request_confirmation(loop,candidate)
-    service=confirmation_runtime.confirmation_service(loop);record=service.checkpoint(loop.session_id)
-    loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
+    confirmation_runtime.request_confirmation(loop, candidate)
+    service = confirmation_runtime.confirmation_service(loop)
+    record = service.checkpoint(loop.session_id)
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    declare_review_original(loop, original='确认金额口径并计算记录数')
 
-    declare_review_original(loop,original="确认金额口径并计算记录数")
-
-    def resume(response=answer,key="business_answer"):
+    def resume(response=answer, key='business_answer'):
         if streaming:
-            events=list(loop.resume_turn_streaming(record.confirmation_id,response,expected_version=record.version,idempotency_key=key))
-            assert not [e for e in events if e["type"]=="error"],events
-            return "".join(e["text"] for e in events if e["type"]=="text_delta")
-        return loop.resume_turn(record.confirmation_id,response,expected_version=record.version,idempotency_key=key).content
-    body=resume()
-    message=load_session(loop.session_id)["messages"][-1]
-    assert message["content"]==body and message.get("answer_ref"),body
-    saved=load_canonical_history(loop.session_id)
-    calls=loop.client.called
-    assert resume()==body and loop.client.called==calls and load_canonical_history(loop.session_id)==saved
-    # A different operation is validated by the same confirmation kernel, never cached as success.
+            events = list(loop.resume_turn_streaming(record.confirmation_id, response, expected_version=record.version, idempotency_key=key))
+            assert not [e for e in events if e['type'] == 'error'], events
+            return ''.join((e['text'] for e in events if e['type'] == 'text_delta'))
+        return loop.resume_turn(record.confirmation_id, response, expected_version=record.version, idempotency_key=key).content
+    body = resume()
+    message = load_session(loop.session_id)['messages'][-1]
+    assert message['content'] == body and message.get('answer_ref'), body
+    saved = load_canonical_history(loop.session_id)
+    calls = loop.client.called
+    assert resume() == body and loop.client.called == calls and (load_canonical_history(loop.session_id) == saved)
     if not streaming:
-        assert resume("unconfirmed","different_answer").startswith("Error:")
-        assert loop.client.called==calls and load_canonical_history(loop.session_id)==saved
+        assert resume('unconfirmed', 'different_answer').startswith('Error:')
+        assert loop.client.called == calls and load_canonical_history(loop.session_id) == saved
 
 
 
@@ -460,7 +459,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
     assert read_answer(loop.session_id, selected) == original
 
 
-def test_workbench_api_after_restart_reads_same_answer_and_original_saved_data(engine,monkeypatch):
+def test_exact_evidence_after_restart_reads_saved_answer_without_recalculating_data(engine,monkeypatch):
     from data_agent.web.app import create_app
     loop,cfg=engine
     request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
@@ -474,21 +473,22 @@ def test_workbench_api_after_restart_reads_same_answer_and_original_saved_data(e
     def inspect_cold():
         with use_agent_context(AgentContext(session_id="other",workspace=Workspace())):
             with app.test_client() as client:
-                response=client.get("/api/sessions/"+loop.session_id+"/trust")
+                response=client.get("/api/sessions/"+loop.session_id+"/replies/"+next(m["reply_id"] for m in reversed(loop.messages) if m.get("answer_ref"))+"/evidence")
                 assert response.status_code==200,response.json
-                assert {c["id"] for c in response.json["workbench"]["verified_conclusions"]}=={t["ref"] for t in loop._accepted_answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
+                assert {c["id"] for c in response.json["claims"]}=={t["ref"] for t in loop._accepted_answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
+                before=response.get_json()
                 data=cfg.sessions_resolved/loop.session_id/"data"/"orders.parquet"
                 if not data.exists(): data=data.with_suffix(".pkl")
                 data.unlink()
-                response=client.get("/api/sessions/"+loop.session_id+"/trust")
-                assert response.json["workbench"]["verified_total"]==0
+                response=client.get("/api/sessions/"+loop.session_id+"/replies/"+next(m["reply_id"] for m in reversed(loop.messages) if m.get("answer_ref"))+"/evidence")
+                assert response.status_code==200 and response.get_json()==before
 
     from contextvars import Context
     Context().run(inspect_cold)
 
 
-def test_workbench_invalidates_only_claims_using_changed_source(engine):
-    from data_agent.agent.workbench_view import build_workbench_view
+def test_current_products_invalidate_only_the_changed_source(engine):
+    from data_agent.agent.publication.answer_source import build_view
     import pandas as pd
     loop,_=engine
     persist_original_data(loop,"independent",pd.DataFrame({"value":[1,2,3]}))
@@ -497,14 +497,19 @@ def test_workbench_invalidates_only_claims_using_changed_source(engine):
     execute(loop,"describe_dataset",{"name":"independent"})
     snapshot=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert persist_component_answer(loop,{"role":"assistant"},body) is None
-    initial=build_workbench_view(loop.context.analysis_state)
-    independent={c["id"] for c in initial["verified_conclusions"] if c["dataset"]=="independent"}
-    orders={c["id"] for c in initial["verified_conclusions"] if c["dataset"]=="orders"}
-    assert independent and orders
-    with changed_original_data(loop,"orders",pd.DataFrame({"amount":[99]})) as changed:
-        view=build_workbench_view(changed.context.analysis_state)
-    assert {c["id"] for c in view["verified_conclusions"]}==independent
-    assert {r["id"] for r in view["pending_findings"] if r["status"]=="stale"}==orders
+    from data_agent.agent.publication.products import read_products
+    state=loop.context.analysis_state
+    receipts={r['arguments']['name']:r for r in state.tool_receipts if r['tool_name']=='describe_dataset'}
+    originals={name:read_products(state,row)[0] for name,row in receipts.items()}
+    assert originals['independent'] and originals['orders']
+    reference=state.accepted_answers[-1]
+    from data_agent.agent.publication.accepted_answers import read_answer
+    saved=read_answer(loop.session_id,reference)
+    with changed_original_data(loop,'orders',pd.DataFrame({'amount':[99]})) as changed:
+        assert read_products(changed.context.analysis_state,receipts['independent'])[0]==originals['independent']
+        with pytest.raises(ValueError):read_products(changed.context.analysis_state,receipts['orders'])
+        assert read_answer(loop.session_id,reference)==saved
+
 
 
 def test_curve_scale_original_confirmation_survives_compaction(engine):
@@ -549,7 +554,7 @@ def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engi
             if response.has_tool_calls: response.text="Unaccepted intermediate assertion: 999 rows."
             return response
     actual_arguments={"name":"orders","record_count":True,"sum_columns":[]}
-    loop.client=IntermediateClient(loop,"describe_dataset",actual_arguments)
+    loop.client=IntermediateClient(loop, 'describe_dataset', actual_arguments, authorization_permissions='all')
     if fault:
         import data_agent.session.history as store
         original=store.commit_accepted_answer
@@ -586,16 +591,18 @@ def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engi
         assert len(loop.context.analysis_state.accepted_answers)==1
 
 
-def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reopening_it(engine,monkeypatch):
+def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reopening_it(engine, monkeypatch):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
-    loop,_=engine
-    first="Compute current row count"
-    loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
-    declare_review_original(loop,original=first)
-    original=loop.run_turn_structured(first).content
-    first_ref=load_session(loop.session_id)["messages"][-1]["answer_ref"]
-    current="Explain regression as general knowledge"
+    loop, _ = engine
+    first = 'Compute current row count'
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    declare_review_original(loop, original=first)
+    original = loop.run_turn_structured(first).content
+    first_ref = load_session(loop.session_id)['messages'][-1]['answer_ref']
+    current = 'Explain regression as general knowledge'
     from copy import deepcopy
 
     class Capture(AppClient):
@@ -605,54 +612,55 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
             if '</accepted_answer_contract>' in system:
                 self.main_messages = deepcopy(messages)
             return super().chat(messages, system=system, **kwargs)
-
-    loop.client = Capture(loop, authorization_permissions="none")
-    declare_review_original(loop,original=current)
-    response=loop.run_turn_structured(current).content
-    ref=load_session(loop.session_id)["messages"][-1]["answer_ref"]
-    accepted=read_answer(loop.session_id,ref)
-    assert accepted["source_snapshot"]["claims"]==[] and len(accepted["requirement_outcomes"])==1
-    assert accepted["requirement_outcomes"][0]["status"]=="answered"
-    assert len(loop.client.native.authorization_requests)==0
-    assert accepted["audit_status"]=="reviewed" and loop.client.called==2
-    assert len(loop.client.native.audit_requests)==1 and loop.client.native.calls==[]
+    loop.client = Capture(loop, authorization_permissions='none')
+    declare_review_original(loop, original=current)
+    response = loop.run_turn_structured(current).content
+    ref = load_session(loop.session_id)['messages'][-1]['answer_ref']
+    accepted = read_answer(loop.session_id, ref)
+    assert accepted['source_snapshot']['claims'] == [] and len(accepted['requirement_outcomes']) == 1
+    assert accepted['requirement_outcomes'][0]['status'] == 'answered'
+    assert len(loop.client.native.authorization_requests) == 0
+    assert accepted['audit_status'] == 'reviewed' and loop.client.called == 2
+    assert len(loop.client.native.audit_requests) == 1 and loop.client.native.calls == []
     assert [m['content'] for m in loop.client.main_messages if m['role'] == 'user'] == [first, current]
-    assert any(m['role'] == 'assistant' and m['content'] == original for m in loop.client.main_messages)
-    assert read_answer(loop.session_id,first_ref)["body"]==original
-    assert first not in response and len(loop.context.analysis_state.answer_requirements)==2
+    assert any((m['role'] == 'assistant' and m['content'] == original for m in loop.client.main_messages))
+    assert read_answer(loop.session_id, first_ref)['body'] == original
+    assert first not in response and len(loop.context.analysis_state.answer_requirements) == 2
 
 
-def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_old_values(engine,monkeypatch):
+def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_old_values(engine, monkeypatch):
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import published_refs
     from tests.test_native_business_contracts import PublicModel
-    loop,_=engine
-    first='Compute current row count'
-    loop.client=AppClient(loop,'describe_dataset',{'name':'orders'})
-    declare_review_original(loop,original=first)
+    loop, _ = engine
+    first = 'Compute current row count'
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    declare_review_original(loop, original=first)
     loop.run_turn_structured(first)
-    state=loop.context.analysis_state;rid=state.answer_requirements[0]['id']
-    previous=read_answer(loop.session_id,state.accepted_answers[0])
-    current='Withdraw row count requirement'
-    model=PublicModel([('withdraw_current_analysis',{})],root_kind='operation')
-    loop.client=loop.auxiliary_llm_client=model
-    declare_review_original(loop,original=current)
-    events=list(loop.stream_turn(current))
-    assert not [e for e in events if e['type']=='error'],events
-    terminal=load_session(loop.session_id)['messages'][-1]
-    accepted=read_answer(loop.session_id,terminal['answer_ref'])
-    assert accepted['body'] and accepted['body']==''.join(e['text'] for e in events if e['type']=='text_delta')
-    assert not published_refs(accepted,'claim')
-    assert all(not row['claim_ids'] and not row.get('context_claim_ids')
-        for row in accepted['source_snapshot']['requirements'])
-    statuses={o['requirement_id']:o['status'] for o in accepted['requirement_outcomes']}
-    current_goal=next(r for r in accepted['source_snapshot']['requirements'] if r.get('request_root') and r.get('source_request')==current)
-    assert statuses[rid]=='withdrawn' and statuses[current_goal['id']]=='answered'
-    assert next(r for r in state.answer_requirements if r['id']==rid)['lifecycle_status']=='withdrawn'
-    effect,=[e for e in accepted['source_snapshot']['effects'] if e['action']=='withdraw_current_analysis']
-    assert effect['arguments']=={'scope':None} and 'withdraw_current_analysis' in model.calls
-    assert len(state.accepted_answers)==2 and read_answer(loop.session_id,state.accepted_answers[0])==previous
+    state = loop.context.analysis_state
+    rid = state.answer_requirements[0]['id']
+    previous = read_answer(loop.session_id, state.accepted_answers[0])
+    current = 'Withdraw row count requirement'
+    model = PublicModel([('withdraw_current_analysis', {})], root_kind='operation', authorization_permissions='all')
+    loop.client = loop.auxiliary_llm_client = model
+    declare_review_original(loop, original=current)
+    events = list(loop.stream_turn(current))
+    assert not [e for e in events if e['type'] == 'error'], events
+    terminal = load_session(loop.session_id)['messages'][-1]
+    accepted = read_answer(loop.session_id, terminal['answer_ref'])
+    assert accepted['body'] and accepted['body'] == ''.join((e['text'] for e in events if e['type'] == 'text_delta'))
+    assert not published_refs(accepted, 'claim')
+    assert all((not row['claim_ids'] and (not row.get('context_claim_ids')) for row in accepted['source_snapshot']['requirements']))
+    statuses = {o['requirement_id']: o['status'] for o in accepted['requirement_outcomes']}
+    current_goal = next((r for r in accepted['source_snapshot']['requirements'] if r.get('request_root') and r.get('source_request') == current))
+    assert statuses[rid] == 'withdrawn' and statuses[current_goal['id']] == 'answered'
+    assert next((r for r in state.answer_requirements if r['id'] == rid))['lifecycle_status'] == 'withdrawn'
+    effect, = [e for e in accepted['source_snapshot']['effects'] if e['action'] == 'withdraw_current_analysis']
+    assert effect['arguments'] == {'scope': None} and 'withdraw_current_analysis' in model.calls
+    assert len(state.accepted_answers) == 2 and read_answer(loop.session_id, state.accepted_answers[0]) == previous
 
 @pytest.mark.parametrize("statistic,expected",[("mean",15.0),("max",20),("profit",None)])
 def test_describe_statistics_keep_exact_field_identity_and_do_not_invent_other_statistics(engine,statistic,expected):
@@ -682,7 +690,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     import pandas as pd
     from pathlib import Path
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.publication.answer_source import build_view
     from tests.test_native_business_contracts import PublicModel,seed,register_current_hypotheses
     from tests.support.review_observation import observed_turn
     loop,_=engine;seed(loop)
@@ -694,7 +702,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     class Model(PublicModel):
         def __init__(self):
             super().__init__([('continue_analysis',{}),
-                ('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})],root_kind='result')
+                ('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})],root_kind='result', authorization_permissions='all')
             self.review_originals.add('登记这些竞争假设；本轮仅登记候选，不验证成立。')
             self.hypothesis_relations={'amount changes':'supported' if positive else 'unresolved'}
             self.expected_result_available=positive;self.product_filters=[];self.fired=False
@@ -747,13 +755,18 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     current=next(r for r in answer['source_snapshot']['requirements'] if r['text']=='检验当前假设 h1')
     assert (next(o for o in answer['requirement_outcomes'] if o['requirement_id']==current['id'])['status']=='answered')==positive
     if status=='postcommit_artifact':artifact.write_text('{}',encoding='utf-8')
-    view=build_workbench_view(state);verified={c['id']:c for c in view['verified_conclusions']}
-    if status=='supported':assert verified[hid]['relation']=='supported'
-    else:
-        assert hid not in verified
-        pending=next(p for p in view['pending_findings'] if p['id']==hid)
-        assert pending['status']==('stale' if status=='postcommit_artifact' else 'evidence_insufficient')
-        if status!='postcommit_artifact':assert pending['relation']=='unresolved' and pending['gap']==span_text(answer, trace)
+    from data_agent.agent.hypotheses import candidate_execution_scope,candidate_evidence_snapshot
+    from data_agent.agent.publication.accepted_answers import hypothesis_fragment_current
+    from data_agent.agent.publication.snapshots import snapshot_for_turn
+    current=snapshot_for_turn(loop,_save=False).as_dict()
+    candidate=next((p for p in current['hypotheses'] if p['hypothesis_id']==hid),None)
+    reusable=hypothesis_fragment_current(trace,part,candidate,
+        {c['id']:c for c in answer['source_snapshot']['claims']},{c['id']:c for c in current['claims']},
+        execution_scope=candidate_execution_scope(state,part,answer['source_snapshot'].get('hypothesis_execution_contexts',{})))
+    assert reusable is (status!='postcommit_artifact')
+    if status!='postcommit_artifact':
+        assert trace['relation']==('supported' if positive else 'unresolved')
+        assert candidate_evidence_snapshot(state,part,execution_contexts=answer['source_snapshot'].get('hypothesis_execution_contexts',{}))==part['evidence_snapshot']
     assert read_answer(loop.session_id,ref)['body']==answer['body']
     assert original_path.read_bytes()==original_bytes
 
@@ -812,7 +825,6 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     from data_agent.session.public_messages import public_messages, assistant_replies, accepted_chart_artifacts
     import data_agent.session.public_messages as projection
     from data_agent.tools.visualization import _save_chart
-    from data_agent.tools.report import export_assistant_reply, export_session_history, _conversation_source
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.blueprints.chat import _feed_events
@@ -845,7 +857,7 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     unselected, = [r for r in catalogue if r['type']=='chart' and r['path'] != public_path]
     original_charts = {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in session_charts_dir(sid).iterdir() if p.is_file()}
     original_receipts = deepcopy(loop.context.analysis_state.tool_receipts)
-    _, source = _conversation_source(sid, True)
+    source = public_messages(saved["messages"],sid)
     reads = []
     helper_calls = []
     def observed_artifacts(item, owner_sid, **kwargs):
@@ -868,7 +880,7 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
         assert grouped_owner['chart_paths'] == [] and helper_calls == []
         assert Context().run(accepted_chart_artifacts, message, sid) == expected
         assert reads == [(sid, message['answer_ref'])]
-    assert _conversation_source(sid, True, source)[1] == source
+    assert public_messages(saved["messages"],sid)==source
     # Progress for an unselected chart must never enter the accepted reply's export.
     tool_progress = {'role':'tool','content':'Chart saved: ' + unselected['path']}
     grouped, = assistant_replies([{'role':'assistant','reply_id':message['reply_id'],'tool_calls':[{'id':'chart'}]},
@@ -906,40 +918,6 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     assert not any(event in {'tool_call','tool_result'} for event,_ in packets)
     assert loop.context.analysis_state.tool_receipts == original_receipts
 
-    class Graphs(HTMLParser):
-        def __init__(self):super().__init__();self.graphs=[]
-        def handle_starttag(self, tag, attrs):
-            attrs=dict(attrs)
-            if 'plotly-graph-div' in attrs.get('class','').split():self.graphs.append(attrs['id'])
-    def exported_text(result):
-        assert result['status']=='exported', result
-        return (cfg.sessions_resolved.parent/result['artifact_path']).read_text(encoding='utf-8')
-    for format in ('html','markdown'):
-        helper_calls.clear()
-        with monkeypatch.context() as local:
-            local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
-            reply = exported_text(Context().run(export_assistant_reply, sid, format=format, reply_id=message['reply_id']))
-            assert helper_calls == [(sid, message['answer_ref'], body)]
-            helper_calls.clear()
-            whole = exported_text(Context().run(export_session_history, sid, format=format))
-            assert helper_calls == []
-        if format=='html':
-            reply_graphs=Graphs();reply_graphs.feed(reply)
-            whole_graphs=Graphs();whole_graphs.feed(whole)
-            assert len(reply_graphs.graphs)==1 and reply_graphs.graphs[0] in whole_graphs.graphs
-            assert 'Unselected catalogue chart' not in reply
-            # Whole conversation export covers persisted public history.
-            # A private catalogue file has no reviewed publication authority.
-            assert len(whole_graphs.graphs)==1 and 'Unselected catalogue chart' not in whole
-        else:
-            assert body in reply and body in whole
-            assert 'Unselected catalogue chart' not in reply and 'Unselected catalogue chart' not in whole
-    helper_calls.clear()
-    with monkeypatch.context() as local:
-        local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
-        without_charts = exported_text(Context().run(export_assistant_reply, sid, format='html', reply_id=message['reply_id'], include_charts=False))
-        assert helper_calls == []
-        hidden_graphs=Graphs();hidden_graphs.feed(without_charts);assert hidden_graphs.graphs==[]
     assert read_answer(sid,message['answer_ref']) == answer
     assert original_charts == {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in session_charts_dir(sid).iterdir() if p.is_file()}
 
@@ -972,8 +950,6 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
             with app.test_client() as http:
                 refused = http.get('/api/sessions/' + sid)
                 assert refused.status_code == 409 and 'messages' not in refused.get_json()
-            refused_export = Context().run(export_assistant_reply, sid, reply_id=message['reply_id'])
-            assert refused_export['error_type'] == 'unbound_reply' and 'artifact_path' not in refused_export
     assert 'accepted_artifacts' not in public_messages([injected], sid)[0]
     assert Context().run(accepted_chart_artifacts,wrong_body,sid)==[]
     assert Context().run(accepted_chart_artifacts,wrong_id,sid)==[]
@@ -1023,27 +999,11 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
         assert not any(event in {'tool_call','tool_result'} for event,_ in invalid_packets)
         # This real saved AA has no tool-log chart paths, so rejected selected
         # metadata cannot obtain an embed from the unrelated catalogue chart.
-        invalid_export=Context().run(export_assistant_reply,sid,format='html',reply_id=message['reply_id'])
-        invalid_html=exported_text(invalid_export)
-        parsed=Graphs();parsed.feed(invalid_html);assert parsed.graphs==[]
         selected_path.unlink()
         assert Context().run(accepted_chart_artifacts,message,sid)==[]
     finally:selected_path.write_bytes(raw)
     assert Context().run(accepted_chart_artifacts,message,sid)==expected
     assert read_answer(sid,message['answer_ref'])==answer
-    assert _conversation_source(sid,True,source)[1]==source
+    assert public_messages(saved["messages"],sid)==source
     assert loop.context.analysis_state.tool_receipts==original_receipts
-    # The actual successful negative-case HTML export legitimately registers
-    # one new report. Every pre-existing manifest row stays exact and ordered.
-    previous_records=json.loads(manifest_raw)
-    current_records=json.loads(manifest_path.read_bytes())
-    assert current_records[:len(previous_records)]==previous_records
-    added_report,=current_records[len(previous_records):]
-    report_path=cfg.sessions_resolved.parent/invalid_export['artifact_path']
-    assert report_path.is_file() and report_path.resolve().parent==(cfg.sessions_resolved/sid/'reports').resolve()
-    report_sha='sha256:'+hashlib.sha256(report_path.read_bytes()).hexdigest()
-    assert added_report['path']==invalid_export['artifact_path'] and added_report['path'] not in {r['path'] for r in previous_records}
-    assert added_report['type']=='conversation_html' and added_report['description']=='Assistant Reply'
-    assert added_report['sha256']==report_sha and added_report['id']=='artifact_'+hashlib.sha256((added_report['path']+report_sha).encode()).hexdigest()[:24]
-    assert set(added_report)=={'id','sha256','path','type','description','registered_at'} and isinstance(added_report['registered_at'],str) and added_report['registered_at']
-    assert report_path.read_text(encoding='utf-8')==invalid_html
+    assert manifest_path.read_bytes()==manifest_raw

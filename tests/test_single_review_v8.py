@@ -166,51 +166,19 @@ def test_future_coordinate_label_does_not_claim_an_observation_or_unit():
     assert q['claims'][0]['value'][-1]['x']==7 and len(q['claims'][0]['value'])==7
 
 
-def rule_context(*layers):
-    values=[{'scope':scope,'source':source,'text':text,'sha256':digest(text)} for scope,source,text in layers]
-    return {'layers':values,'sha256':digest(encode(values)),
-            'prompt':'<project_rules>\n'+'\n---\n'.join(v['text'] for v in values)+'\n</project_rules>'}
 
 
-def test_effective_rule_layers_are_identical_to_prompt_and_override_in_order(tmp_path):
-    from data_agent.knowledge.rules import ProjectRules
-    from data_agent.agent.publication.review_rules import rule_catalog
-    rules=ProjectRules(tmp_path/'rules.md');rules.path.write_bytes(b'- significance_alpha: 0.05\n')
-    snapshot=rules.prompt_snapshot()
-    assert snapshot['prompt']==rules.get_rules_for_prompt()
-    # The live owner's rule catalog carries the effective (session-overriding)
-    # value in declared layer order; a global-only value never overrides it.
-    q=scoped('项目统计约定的显著性水平为0.01。',curve=False)
-    q['rule_context']=rule_context(('global','global.md','- significance_alpha: 0.05'),('session','session.md','- significance_alpha: 0.01'))
-    catalog=rule_catalog(q)
-    assert catalog['project_alpha']['value']==0.01 and catalog['project_alpha']['source']['scope']=='session'
-    from data_agent.agent.publication.answer_references import compile_runs
-    refs = part_reference_catalog(q, q['parts'][0])
-    ref = next(key for key, value in refs.items() if value.get('rule_id') == 'project_alpha')
-    compiled = compile_runs([{'text': '项目统计约定的显著性水平为'}, {'ref': ref}, {'text': '。'}], refs)
-    assert compiled['text'] == q['parts'][0]['text']
-    q['parts'][0]['host_bindings'] = compiled['host_bindings']
-    result,status=live_evaluate(q,{'p':'accept'})
-    assert result['p']['disposition']=='accept' and status=='reviewed', result
-    q2=scoped('项目统计约定的显著性水平为0.05。',curve=False)
-    q2['rule_context']=rule_context(('global','global.md','- significance_alpha: 0.05'),('session','session.md','- significance_alpha: 0.01'))
-    assert rule_catalog(q2)['project_alpha']['value']==0.01  # order, not value match, decides
-    result2,_=live_evaluate(q2,{'p':'accept'})
-    assert result2['p']['issue']['code']=='audit_numeric_coverage'
-    assert snapshot['layers'][0]['sha256']==digest('- significance_alpha: 0.05\n')
 
 
 def test_rules_never_grant_source_unit_or_invented_reliability():
     # A statistical alpha cannot grant an observed series a factual scale:
     # the host leaves 55% unbound without a verified scale and rejects accept.
     q=scoped('原观测为55%。')
-    q['rule_context']=rule_context(('global','rules.md','- significance_alpha: 0.05'))
     result,status=live_evaluate(q,{'p':'accept'})
     assert status!='reviewed' and result['p']['issue']['code']=='audit_numeric_coverage'
     # An invented reliability reading stays the semantic judge's call: the
     # fixed author gaps it instead of the rule value blessing months.
     q2=scoped('至少3个自然月才可靠。',curve=False)
-    q2['rule_context']=rule_context(('global','rules.md','- 比较: comparison_multiple_groups 2 distinct_groups'))
     result2,status2=live_evaluate(q2,{'p':{'disposition':'gap','reason':'组数必要条件不建立自然月可靠性。'}})
     assert result2['p']['disposition']=='reject' and q2['parts'][0]['text']=='至少3个自然月才可靠。'
 
@@ -283,10 +251,9 @@ def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary
     assert raw['sections'][0]['parts'][0]['text']==good+bad
 
 
-@pytest.mark.parametrize('numeric_rule', [False,True])
-def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_once_review(engine, monkeypatch, tmp_path, numeric_rule):
+def test_normal_http_consultation_has_no_products_and_uses_once_review(engine, monkeypatch, tmp_path):
     from tests.support.publication_runtime import _NativeProductModel
-    from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_answer
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     _,cfg=engine
@@ -298,26 +265,12 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
     monkeypatch.setattr(PublicationService, '_evaluate_review', observe)
     text='p值是在原假设成立时，观察到当前或更极端结果的概率；不是原假设为真的概率。'
     sid='single_review_v8_consultation'
-    if numeric_rule:
-        from data_agent.knowledge.rules import ProjectRules
-        from data_agent.tools import knowledge_tools
-        rules=ProjectRules(tmp_path/'actual-project-rules.md')
-        rules.path.write_bytes(b'- significance_alpha: 0.05\n')
-        rules._session_knowledge_path(sid).parent.mkdir(parents=True,exist_ok=True)
-        rules._session_knowledge_path(sid).write_text('- significance_alpha: 0.01\n',encoding='utf-8')
-        monkeypatch.setattr('data_agent.knowledge.rules.get_project_rules',lambda:rules)
     class Main(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kw):
             self.actual_system=system
             response=super().chat(messages,system=system,tools=tools,**kw)
-            if numeric_rule and response.tool_calls and response.tool_calls[0].name=='submit_answer':
-                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                ref, = [key for key,row in _current_answer_references(view).items() if row.get('rule_id')=='project_alpha']
-                assert _current_answer_references(view)[ref]['value']==.01
-                response.tool_calls[0].arguments['content'].append({'purpose':'knowledge','runs':[
-                    {'text':'项目统计约定的显著性水平为'},{'ref':ref},{'text':'。'}]})
             return response
-    main=Main(text,None,None,{},[],expected_root_kind='explanation',expected_result_available=True)
+    main=Main(text,None,None,{},[],expected_root_kind='explanation',expected_result_available=True, authorization_permissions='all')
     reviewer=_NativeProductModel('',None,None,{},[],expected_root_kind='explanation',expected_result_available=True,authorization_permissions='none',review_original='什么是p值，如何正确解释？')
     reviewer.review_texts.update({text,'项目统计约定的显著性水平为0.01。'})
     app,_=_app(main,reviewer)
@@ -329,60 +282,5 @@ def test_normal_http_consultation_has_no_products_and_shares_actual_rules_with_o
         assert text in answer['body'] and all(o['status']=='answered' for o in answer['requirement_outcomes'])
         assert answer['source_snapshot']['claims']==[] and answer['artifact_refs']==[]
         assert not reviewer.authorization_requests and len(reviewer.audit_requests)==1
-        context=requests[0]['rule_context']
-        assert context['prompt'] in main.actual_system
-        assert answer['review_context']['rule_context']==context
-        if numeric_rule:
-            assert '项目统计约定的显著性水平为0.01。' in answer['body'] and answer['issues']==[]
-            bound=[binding for trace in answer['render_trace'] for binding in trace.get('host_bindings',[])
-                   if binding['kind']=='rule']
-            assert len(bound)==1 and bound[0]['proof']['rule']['source']['scope']=='session'
-            assert bound[0]['proof']['rule']['source']['sha256']==digest('- significance_alpha: 0.01')
-    _cold_refresh_export(cfg,sid,saved,answer)
-    if numeric_rule:
-        path=cfg.sessions_resolved/sid/saved['answer_ref']['path']; before=path.read_bytes()
-        rules._session_knowledge_path(sid).write_text('- significance_alpha: 0.02\n',encoding='utf-8')
-        assert read_answer(sid,saved['answer_ref'])==answer and path.read_bytes()==before
-
-
-@pytest.mark.parametrize('object_value,session_value,expected,scope_name',[
-    (None,None,.08,'global'),('.03',None,.03,'object'),('.03','.01',.01,'session'),
-    ('.03','0',0.,'session'),('.03','1',1.,'session'),('.03','1e-2',.01,'session'),
-    ('.03','NaN',None,None),('.03','true',None,None),('.03','-0.01',None,None),('.03','1.1',None,None)])
-def test_significance_alpha_keeps_actual_layers_priority_and_invalid_override_without_default(tmp_path,monkeypatch,object_value,session_value,expected,scope_name):
-    from data_agent.knowledge.rules import ProjectRules
-    from data_agent.agent.publication.review_rules import rule_catalog,validate_rule_context
-    from data_agent.agent.publication.contracts import ContractError
-    rules=ProjectRules(tmp_path/'global.md')
-    rules.path.write_text('- significance_alpha: 0.08\n',encoding='utf-8')
-    obj=tmp_path/'object.md';session=tmp_path/'session.md'
-    monkeypatch.setattr(rules,'_object_knowledge_path',lambda name:obj)
-    monkeypatch.setattr(rules,'_session_knowledge_path',lambda sid:session)
-    if object_value is not None:obj.write_text('- significance_alpha: '+object_value+'\n',encoding='utf-8')
-    if session_value is not None:session.write_text('- significance_alpha: '+session_value+'\n',encoding='utf-8')
-    originals={p:p.read_bytes() for p in (rules.path,obj,session) if p.exists()}
-    snapshot=rules.prompt_snapshot(object_name='actual-object',session_id='actual-session')
-    assert validate_rule_context(snapshot)==snapshot
-    assert snapshot['prompt']==rules.get_rules_for_prompt(object_name='actual-object',session_id='actual-session')
-    catalog=rule_catalog({'rule_context':snapshot})
-    if expected is None:assert 'project_alpha' not in catalog
-    else:
-        rule=catalog['project_alpha'];assert rule['value']==expected and rule['source']['scope']==scope_name
-        origin=rule['source'];start,end=rule['source_span'].values()
-        assert origin['sha256']==digest(origin['text']) and origin['text'][start:end].startswith('- significance_alpha:')
-    changed=deepcopy(snapshot);changed['layers'][-1]['text']+='changed'
-    with pytest.raises(ContractError):validate_rule_context(changed)
-    assert all(p.read_bytes()==raw for p,raw in originals.items())
-
-
-def test_significance_alpha_unknown_keys_do_not_become_a_numeric_convention(tmp_path):
-    from data_agent.knowledge.rules import ProjectRules
-    from data_agent.agent.publication.review_rules import rule_catalog
-    rules=ProjectRules(tmp_path/'rules.md')
-    rules.path.write_text('- significance_alpha: .07\n- significance_alpha_typo: .01\n',encoding='utf-8')
-    assert rule_catalog({'rule_context':rules.prompt_snapshot()})['project_alpha']['value']==.07
-    rules.path.write_text('- unrelated: .01\n',encoding='utf-8');rules.load()
-    assert 'project_alpha' not in rule_catalog({'rule_context':rules.prompt_snapshot()})
-    missing=ProjectRules(tmp_path/'missing.md')
-    assert rule_catalog({'rule_context':missing.prompt_snapshot()})['project_alpha']['value']==.05
-    assert not missing.path.exists()
+        assert len(requests)==1
+    _cold_refresh_answer(cfg,sid,saved,answer)

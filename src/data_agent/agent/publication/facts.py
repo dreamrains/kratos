@@ -485,36 +485,6 @@ def _operation_origin(context, receipt, spec):
     return before
 
 
-def deferred_report_titles(context, requirement_id):
-    """Exact pending tool titles for the existing once-only content review."""
-    from .contracts import digest
-    rows=[]
-    for registered in context.analysis_state.tool_receipts:
-        if registered.get('tool_name')!='export_conversation' or registered.get('request_requirement_id')!=requirement_id:continue
-        try:
-            payload=read_receipt_payload(context,registered)
-            if not isinstance(payload,dict) or payload.get('status')!='deferred':continue
-            _,receipt,result,binding=load_receipt_result(session_id=context.session_id,receipt_id=registered['id'],operation=True)
-            spec=_owner_data_agent_agent_operation_contracts.operation_spec('export_conversation',receipt['method_parameters'])
-            from data_agent.agent.operation_effects import _operation_effect
-            _operation_effect(context,receipt,result,binding)
-            target=spec['arguments'].get('reply_target','conversation')
-            if target=='conversation':
-                from data_agent.tools.report import _conversation_source
-                messages,source=_conversation_source(context.session_id,spec['arguments']['include_charts'],
-                    receipt['operation_binding']['source_snapshot'])
-                material={'target':target,'source_binding':source,'public_messages':messages}
-            else:
-                material={'target':target,'content_ref':'rendered_candidate'}
-        except (ValueError,OSError,KeyError,TypeError):
-            # Product collection owns the named original-file/binding gap.
-            # It cannot become a title candidate or discard unrelated facts.
-            continue
-        rows.append({'binding':{'receipt_id':receipt['id'],'requirement_id':requirement_id,
-            'parameters_sha256':digest(encode(spec['arguments'])),'result_sha256':binding['result_sha256'],
-            'title':spec['arguments']['title'],'reply_target':target,'source_sha256':digest(encode(material))},
-            'source':material})
-    return rows
 
 def historical_source_operation(context, receipt, raw):
     """Validate original structured result bytes and pre-dispatch identity."""

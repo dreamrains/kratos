@@ -136,7 +136,7 @@ def test_r4_sealed_original_parts_remain_readable():
 @pytest.mark.parametrize('required_missing',[False,True])
 def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_cold_export(engine,required_missing):
     from tests.support.publication_runtime import _NativeProductModel
-    from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_answer
     from tests.test_web_upload_binding import _upload
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -164,7 +164,7 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
 
     main=Main('', 'basis_sales','compare_periods',args,[],terminal_content=content,
         product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'table',
-                          'parameters':{'comparison_output':'comparison'}}])
+                          'parameters':{'comparison_output':'comparison'}}], authorization_permissions='all')
     judgments = {}
     class Reviewer(_NativeProductModel):
         def review_live(self, view):
@@ -212,7 +212,7 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
                         'reason':'保留独立10/40合计、不同窗口日均与原条件；原问必需门槛无依据时不能签完成。'}
             return Response(text=encode({'command':'submit_review','decisions':decisions}))
 
-    reviewer=Reviewer('', 'basis_sales','compare_periods',args,[])
+    reviewer=Reviewer('', 'basis_sales','compare_periods',args,[], authorization_permissions='all')
     reviewer.review_texts.update({BAD_GATE,BAD_MATH,GOOD_MATH,GOOD_GATE,GOOD})
     app,manager=_app(main,reviewer);sid='professional_'+str(required_missing)
     with app.test_client() as http:
@@ -260,4 +260,4 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
         from data_agent.agent.publication.review_contract import PROTOCOL
         assert reviewer.audit_requests[0]['protocol']==PROTOCOL
         assert sum(r['tool_name']=='compare_periods' for r in loop.context.analysis_state.tool_receipts)==1
-    _cold_refresh_export(cfg,sid,saved,a)
+    _cold_refresh_answer(cfg,sid,saved,a)

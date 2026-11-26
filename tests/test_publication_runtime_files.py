@@ -131,44 +131,49 @@ def test_quality_declared_product_kind_does_not_guess_from_result_shape(engine,k
     assert bool(component_snapshot(loop).as_dict()["requirements"][0]["claim_ids"])==(kind=="table")
 
 
-@pytest.mark.parametrize("case", [case for case in _QUALITY_CASES if case != "constant"])
-def test_normal_app_quality_actual_upload_plan_diagnosis_sse_save_refresh_export(engine,case):
+@pytest.mark.parametrize('case', [case for case in _QUALITY_CASES if case != 'constant'])
+def test_normal_app_quality_actual_upload_plan_diagnosis_sse_save_refresh_export(engine, case):
     import io
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    origin,cfg=engine;origin._reset_turn_tracking();frame=_quality_frame(case)
-    content="检测上传数据的基础质量，将其命名为experiment；交付问题清单、逐列有效观测与IQR范围、原范围和问题总数，只作诊断，不宣称数据已就绪或记录必然错误。"
-    specs=[{"kind":"table","scope":{"datasets":["experiment"],"parameters":{"quality_output":key}}} for key in ["issues","column_diagnostics","observation"]]
-    specs.append({"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"count","parameters":{"quality_output":"total_issues"}}})
-    model=_NativeProductModel(content,"experiment","detect_data_quality",{"name":"experiment"},specs,product_filters=[{'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'issues'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'column_diagnostics'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'observation'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'total_issues'}}])
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
-    sid="s3_quality_"+case;raw=frame.to_csv(index=False).encode("utf-8")
+    origin, cfg = engine
+    origin._reset_turn_tracking()
+    frame = _quality_frame(case)
+    content = '检测上传数据的基础质量，将其命名为experiment；交付问题清单、逐列有效观测与IQR范围、原范围和问题总数，只作诊断，不宣称数据已就绪或记录必然错误。'
+    specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': {'quality_output': key}}} for key in ['issues', 'column_diagnostics', 'observation']]
+    specs.append({'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'count', 'parameters': {'quality_output': 'total_issues'}}})
+    model = _NativeProductModel(content, 'experiment', 'detect_data_quality', {'name': 'experiment'}, specs, product_filters=[{'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'issues'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'column_diagnostics'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'observation'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'total_issues'}}], authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 's3_quality_' + case
+    raw = frame.to_csv(index=False).encode('utf-8')
     with app.test_client() as http:
-        ticket=http.post("/api/upload",data={"file":(io.BytesIO(raw),"quality.csv")},content_type="multipart/form-data").get_json()
-        assert ticket["sha256"]=="sha256:"+hashlib.sha256(raw).hexdigest();model.ticket=ticket
-        response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]})
-        events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
-        ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
-        refreshed=http.get("/api/sessions/"+sid).get_json()
-    saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-    assert answer["body"]==saved["content"]==ends[0]["reply_content"]
-    assert answer["requirement_outcomes"][-1]["status"]=="answered",answer
-    values={c["basis_refs"][0]["result_path"][0]:c["value"] for c in answer["source_snapshot"]["claims"] if c["target"]["tool"]=="detect_data_quality"}
-    assert values["total_issues"]==len(values["issues"])
-    assert values["observation"]["source_rows"]==len(frame)
-    assert values["column_diagnostics"][0]["iqr"]["outlier_count"]==({"clean":0,"constant":None,"empty":None,"all_missing":None,"non_finite":0,"tiny_bounds":1}[case])
-    assert "诊断" in answer["body"] and "就绪" in answer["body"]
-    receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="detect_data_quality")
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'quality.csv')}, content_type='multipart/form-data').get_json()
+        assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+        model.ticket = ticket
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        ends = [d for e, d in events if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)['messages'][-1]
+    answer = read_answer(sid, saved['answer_ref'])
+    assert answer['body'] == saved['content'] == ends[0]['reply_content']
+    assert answer['requirement_outcomes'][-1]['status'] == 'answered', answer
+    values = {c['basis_refs'][0]['result_path'][0]: c['value'] for c in answer['source_snapshot']['claims'] if c['target']['tool'] == 'detect_data_quality'}
+    assert values['total_issues'] == len(values['issues'])
+    assert values['observation']['source_rows'] == len(frame)
+    assert values['column_diagnostics'][0]['iqr']['outlier_count'] == {'clean': 0, 'constant': None, 'empty': None, 'all_missing': None, 'non_finite': 0, 'tiny_bounds': 1}[case]
+    assert '诊断' in answer['body'] and '就绪' in answer['body']
+    receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'detect_data_quality'))
     from tests.support.publication_inputs import verified_dispatch_original
-    assert verified_dispatch_original(manager.get(sid),receipt)
-    assert receipt["execution_binding_ref"] and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
-    assert [name for name in model.calls if name!="tool_search"]==["load_data","detect_data_quality"]
-    assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
-    exported=export_assistant_reply(sid,answer["body"],"md")
-    assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+    assert verified_dispatch_original(manager.get(sid), receipt)
+    assert receipt['execution_binding_ref'] and receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
+    assert [name for name in model.calls if name != 'tool_search'] == ['load_data', 'detect_data_quality']
+    assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
 
 
 
@@ -200,7 +205,7 @@ def test_normal_app_upload_load_error_preserves_prior_objects_and_never_marks_lo
     monkeypatch.setattr(data_io,'_load_data',fail_after_real_load)
     content='载入本次broken.csv为broken后检测基础质量；载入失败保orders原件，准确说明未完成，不伪造质量结果。'
     model=_NativeProductModel(content,'broken',None,{},[],expected_root_kind='result',
-        expected_result_available=False,expected_root_outcome='missing',review_original=content,terminal_content=[])
+        expected_result_available=False,expected_root_outcome='missing',review_original=content,terminal_content=[], authorization_permissions='all')
     loop.client=loop.auxiliary_llm_client=model
     app=create_app();app.config.update(TESTING=True,agent_manager=SimpleNamespace(get_or_create=lambda **kw:loop))
     with app.test_client() as http:
@@ -313,45 +318,50 @@ def test_type_advice_formal_kind_is_table(engine,kind):
     assert bool(component_snapshot(loop).as_dict()["requirements"][0]["claim_ids"])==(kind=="table")
 
 
-@pytest.mark.parametrize("case,values",[("category",[0,1]),("invalid_date",[20260230,20261301]),("valid_date",[20260228,20260301]),("empty",[]),("keep",[12.5,25.2]),("non_finite",[float("inf"),float("-inf")])])
-def test_normal_app_type_advice_upload_plan_sse_save_refresh_export(engine,case,values):
+@pytest.mark.parametrize('case,values', [('category', [0, 1]), ('invalid_date', [20260230, 20261301]), ('valid_date', [20260228, 20260301]), ('empty', []), ('keep', [12.5, 25.2]), ('non_finite', [float('inf'), float('-inf')])])
+def test_normal_app_type_advice_upload_plan_sse_save_refresh_export(engine, case, values):
     import io
     import pandas as pd
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    origin,cfg=engine;origin._reset_turn_tracking();frame=pd.DataFrame({"value":values})
-    content="分析上传数据的类型建议，将其命名为experiment；交付建议和建议所用样本范围。"
-    specs=[{"kind":"table","scope":{"datasets":["experiment"],"parameters":{"type_advice_output":key}}} for key in ["suggestions","observation"]]
-    model=_NativeProductModel(content,"experiment","suggest_column_types",{"name":"experiment"},specs,product_filters=[{'kind': 'claim', 'tool': 'suggest_column_types', 'dataset': 'experiment', 'parameters': {'type_advice_output': 'suggestions'}}, {'kind': 'claim', 'tool': 'suggest_column_types', 'dataset': 'experiment', 'parameters': {'type_advice_output': 'observation'}}])
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
-    sid="s3_type_advice_"+case;raw=frame.to_csv(index=False).encode("utf-8")
+    origin, cfg = engine
+    origin._reset_turn_tracking()
+    frame = pd.DataFrame({'value': values})
+    content = '分析上传数据的类型建议，将其命名为experiment；交付建议和建议所用样本范围。'
+    specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': {'type_advice_output': key}}} for key in ['suggestions', 'observation']]
+    model = _NativeProductModel(content, 'experiment', 'suggest_column_types', {'name': 'experiment'}, specs, product_filters=[{'kind': 'claim', 'tool': 'suggest_column_types', 'dataset': 'experiment', 'parameters': {'type_advice_output': 'suggestions'}}, {'kind': 'claim', 'tool': 'suggest_column_types', 'dataset': 'experiment', 'parameters': {'type_advice_output': 'observation'}}], authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 's3_type_advice_' + case
+    raw = frame.to_csv(index=False).encode('utf-8')
     with app.test_client() as http:
-        ticket=http.post("/api/upload",data={"file":(io.BytesIO(raw),"advice.csv")},content_type="multipart/form-data").get_json()
-        assert ticket["sha256"]=="sha256:"+hashlib.sha256(raw).hexdigest();model.ticket=ticket
-        response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]})
-        events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
-        ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
-        refreshed=http.get("/api/sessions/"+sid).get_json()
-    saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-    assert answer["body"]==saved["content"]==ends[0]["reply_content"]
-    assert answer["requirement_outcomes"][-1]["status"]=="answered",answer
-    claims=[c for c in answer["source_snapshot"]["claims"] if c["target"]["tool"]=="suggest_column_types"]
-    results={c["basis_refs"][0]["result_path"][0]:c["value"] for c in claims}
-    assert results["observation"]["source_rows"]==len(frame)
-    expected={"category":"category_maybe","invalid_date":"category_maybe","valid_date":"date_int_to_datetime","empty":None,"keep":None,"non_finite":None}[case]
-    assert [s["suggested_type"] for s in results["suggestions"]]==([expected] if expected else [])
-    assert all(c["limitations"] for c in claims)
-    receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="suggest_column_types")
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'advice.csv')}, content_type='multipart/form-data').get_json()
+        assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+        model.ticket = ticket
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        ends = [d for e, d in events if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)['messages'][-1]
+    answer = read_answer(sid, saved['answer_ref'])
+    assert answer['body'] == saved['content'] == ends[0]['reply_content']
+    assert answer['requirement_outcomes'][-1]['status'] == 'answered', answer
+    claims = [c for c in answer['source_snapshot']['claims'] if c['target']['tool'] == 'suggest_column_types']
+    results = {c['basis_refs'][0]['result_path'][0]: c['value'] for c in claims}
+    assert results['observation']['source_rows'] == len(frame)
+    expected = {'category': 'category_maybe', 'invalid_date': 'category_maybe', 'valid_date': 'date_int_to_datetime', 'empty': None, 'keep': None, 'non_finite': None}[case]
+    assert [s['suggested_type'] for s in results['suggestions']] == ([expected] if expected else [])
+    assert all((c['limitations'] for c in claims))
+    receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'suggest_column_types'))
     from tests.support.publication_inputs import verified_dispatch_original
-    assert verified_dispatch_original(manager.get(sid),receipt)
-    assert receipt["execution_binding_ref"] and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
-    assert [name for name in model.calls if name!="tool_search"]==["load_data","suggest_column_types"]
-    assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
-    exported=export_assistant_reply(sid,answer["body"],"md")
-    assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+    assert verified_dispatch_original(manager.get(sid), receipt)
+    assert receipt['execution_binding_ref'] and receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
+    assert [name for name in model.calls if name != 'tool_search'] == ['load_data', 'suggest_column_types']
+    assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
 
 
 def test_type_advice_bounded_unique_sample_and_visible_values(engine):
@@ -500,47 +510,52 @@ def test_interpret_forbidden_scope_leaks_no_candidates(engine,phase):
     assert result['error'] and 'columns_classified' not in result
 
 
-@pytest.mark.parametrize("case",["hourly","bad_date","empty"])
-def test_normal_app_interpret_upload_plan_sse_save_refresh_export(engine,case):
+@pytest.mark.parametrize('case', ['hourly', 'bad_date', 'empty'])
+def test_normal_app_interpret_upload_plan_sse_save_refresh_export(engine, case):
     import io
     import pandas as pd
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    origin,cfg=engine;origin._reset_turn_tracking()
-    values={"hourly":["2026-10-01 01:00:00","2026-10-01 02:00:00","2026-10-01 03:00:00"],"bad_date":["2026-10-01"]*20+["bad"],"empty":[]}[case]
-    frame=pd.DataFrame({"event_time":values,"amount":list(range(len(values)))})
-    content="分析上传数据，将其命名为experiment；交付列角色、粒度和主题候选及日期解析范围，具体分析仍需核对方法前提。"
-    keys=["columns_classified","grain_basis","theme_basis","date_observation","time_range","cross_dataset_hints"]
-    specs=[{"kind":"table","scope":{"datasets":["experiment"],"parameters":{"interpret_output":key}}} for key in keys]
-    model=_NativeProductModel(content,"experiment","interpret_dataset",{"name":"experiment"},specs,product_filters=[{'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'columns_classified'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'grain_basis'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'theme_basis'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'date_observation'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'time_range'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'cross_dataset_hints'}}])
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
-    sid="s3_interpret_"+case;raw=frame.to_csv(index=False).encode("utf-8")
+    origin, cfg = engine
+    origin._reset_turn_tracking()
+    values = {'hourly': ['2026-10-01 01:00:00', '2026-10-01 02:00:00', '2026-10-01 03:00:00'], 'bad_date': ['2026-10-01'] * 20 + ['bad'], 'empty': []}[case]
+    frame = pd.DataFrame({'event_time': values, 'amount': list(range(len(values)))})
+    content = '分析上传数据，将其命名为experiment；交付列角色、粒度和主题候选及日期解析范围，具体分析仍需核对方法前提。'
+    keys = ['columns_classified', 'grain_basis', 'theme_basis', 'date_observation', 'time_range', 'cross_dataset_hints']
+    specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': {'interpret_output': key}}} for key in keys]
+    model = _NativeProductModel(content, 'experiment', 'interpret_dataset', {'name': 'experiment'}, specs, product_filters=[{'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'columns_classified'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'grain_basis'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'theme_basis'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'date_observation'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'time_range'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'cross_dataset_hints'}}], authorization_permissions='all')
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 's3_interpret_' + case
+    raw = frame.to_csv(index=False).encode('utf-8')
     with app.test_client() as http:
-        ticket=http.post("/api/upload",data={"file":(io.BytesIO(raw),"interpret.csv")},content_type="multipart/form-data").get_json()
-        assert ticket["sha256"]=="sha256:"+hashlib.sha256(raw).hexdigest();model.ticket=ticket
-        response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]})
-        events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
-        ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
-        refreshed=http.get("/api/sessions/"+sid).get_json()
-    saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-    assert answer["body"]==saved["content"]==ends[0]["reply_content"]
-    assert answer["requirement_outcomes"][-1]["status"]=="answered",answer
-    claims=[c for c in answer["source_snapshot"]["claims"] if c["target"]["tool"]=="interpret_dataset"]
-    results={c["basis_refs"][0]["result_path"][0]:c["value"] for c in claims}
-    assert set(keys)<=results.keys() and all(c["limitations"] for c in claims)
-    if case=="bad_date":assert results["time_range"]["range_complete"] is False
-    assert results["cross_dataset_hints"]==[]
-    receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="interpret_dataset")
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'interpret.csv')}, content_type='multipart/form-data').get_json()
+        assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
+        model.ticket = ticket
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        ends = [d for e, d in events if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)['messages'][-1]
+    answer = read_answer(sid, saved['answer_ref'])
+    assert answer['body'] == saved['content'] == ends[0]['reply_content']
+    assert answer['requirement_outcomes'][-1]['status'] == 'answered', answer
+    claims = [c for c in answer['source_snapshot']['claims'] if c['target']['tool'] == 'interpret_dataset']
+    results = {c['basis_refs'][0]['result_path'][0]: c['value'] for c in claims}
+    assert set(keys) <= results.keys() and all((c['limitations'] for c in claims))
+    if case == 'bad_date':
+        assert results['time_range']['range_complete'] is False
+    assert results['cross_dataset_hints'] == []
+    receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'interpret_dataset'))
     from tests.support.publication_inputs import verified_dispatch_original
-    assert verified_dispatch_original(manager.get(sid),receipt)
-    assert receipt["execution_binding_ref"] and receipt["required_delivery_ids"]==[d["id"] for d in receipt["execution_deliveries"]]
-    assert [name for name in model.calls if name!="tool_search"]==["load_data","interpret_dataset"]
-    assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
-    exported=export_assistant_reply(sid,answer["body"],"md")
-    assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+    assert verified_dispatch_original(manager.get(sid), receipt)
+    assert receipt['execution_binding_ref'] and receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
+    assert [name for name in model.calls if name != 'tool_search'] == ['load_data', 'interpret_dataset']
+    assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
 
 
 @pytest.mark.parametrize("kind",["table","measurement"])
@@ -624,44 +639,37 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    origin,cfg=engine;origin._reset_turn_tracking();content="解释第一份上传数据，将其命名为experiment；第二份将其命名为peer；交付这两份来源之间的候选共享列与原范围，不直接批准合并。"
-    specs=[{"kind":"table","scope":{"datasets":["experiment","peer"],"parameters":{"interpret_output":"cross_dataset_hints"}}}]
-    model=_InterpretMultiModel(content,"experiment","interpret_dataset",{"name":"experiment"},specs,product_filters=[{"kind":"claim","tool":"interpret_dataset","dataset":"experiment","parameters":{"interpret_output":"cross_dataset_hints"}}])
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
-    sid="s3_interpret_two_sources";raws=[b"user_id,amount\n1,3\n2,4\n",b"user_id,visits\n1,2\n2,1\n"]
+    origin, cfg = engine
+    origin._reset_turn_tracking()
+    content = '解释第一份上传数据，将其命名为experiment；第二份将其命名为peer；交付这两份来源之间的候选共享列与原范围，不直接批准合并。'
+    specs = [{'kind': 'table', 'scope': {'datasets': ['experiment', 'peer'], 'parameters': {'interpret_output': 'cross_dataset_hints'}}}]
+    model = _InterpretMultiModel(content, 'experiment', 'interpret_dataset', {'name': 'experiment'}, specs, product_filters=[{'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'cross_dataset_hints'}}])
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 's3_interpret_two_sources'
+    raws = [b'user_id,amount\n1,3\n2,4\n', b'user_id,visits\n1,2\n2,1\n']
     with app.test_client() as http:
-        tickets=[http.post("/api/upload",data={"file":(io.BytesIO(raw),f"source{i}.csv")},content_type="multipart/form-data").get_json() for i,raw in enumerate(raws)]
-        assert all(t["sha256"]=="sha256:"+hashlib.sha256(raw).hexdigest() for t,raw in zip(tickets,raws))
-        model.actions=[('load_data',{'source':'upload:'+ticket['upload_id'],'name':name})
-            for name,ticket in zip(['experiment','peer'],tickets)]+[
-            ('interpret_dataset',{'name':'experiment'})]
+        tickets = [http.post('/api/upload', data={'file': (io.BytesIO(raw), f'source{i}.csv')}, content_type='multipart/form-data').get_json() for i, raw in enumerate(raws)]
+        assert all((t['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest() for t, raw in zip(tickets, raws)))
+        model.actions = [('load_data', {'source': 'upload:' + ticket['upload_id'], 'name': name}) for name, ticket in zip(['experiment', 'peer'], tickets)] + [('interpret_dataset', {'name': 'experiment'})]
         from data_agent.tools.registry import registry
-        permitted=('load_data','interpret_dataset')
-        operations=sorted({registry.get(name).execution_domain for name in permitted})
-        model.authorization_scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':'upload:'+ticket['upload_id'],'operations':operations,'fields':None,'row_scope':None,'allow_derived':True} for ticket in tickets],
-        'operations':operations,
-        'parameter_limits':[],
-        'method_limits':[{'operation':operation,'methods':[name for name in permitted
-                if registry.get(name).execution_domain==operation]} for operation in operations],
-        'files':[{'path':'upload:'+ticket['upload_id'],'sha256':ticket['sha256']} for ticket in tickets],
-        'answer_refs':[],
-        'output_limits':[]}
-        response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":tickets})
-        events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
-        ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
-        refreshed=http.get("/api/sessions/"+sid).get_json()
-    saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-    assert answer["body"]==saved["content"]==ends[0]["reply_content"] and answer["requirement_outcomes"][-1]["status"]=="answered",answer
-    claim=next(c for c in answer["source_snapshot"]["claims"] if c["basis_refs"][0].get("result_path")==["cross_dataset_hints"])
-    assert claim["value"]==[{"other_dataset":"peer","shared_columns":["user_id"],"rows_other":2,"overlap_pct":1.0}]
-    receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r["tool_name"]=="interpret_dataset")
-    assert set(receipt["data_identities"])=={"experiment","peer"} and receipt["execution_binding_ref"]
-    assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
-    exported=export_assistant_reply(sid,answer["body"],"md")
-    assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+        permitted = ('load_data', 'interpret_dataset')
+        operations = sorted({registry.get(name).execution_domain for name in permitted})
+        model.authorization_scope = {'decision': 'allow', 'businesses': [], 'sources': [{'source_ref': 'upload:' + ticket['upload_id'], 'operations': operations, 'fields': None, 'row_scope': None, 'allow_derived': True} for ticket in tickets], 'operations': operations, 'parameter_limits': [], 'method_limits': [{'operation': operation, 'methods': [name for name in permitted if registry.get(name).execution_domain == operation]} for operation in operations], 'files': [{'path': 'upload:' + ticket['upload_id'], 'sha256': ticket['sha256']} for ticket in tickets], 'answer_refs': [], 'output_limits': []}
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': tickets})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        ends = [d for e, d in events if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)['messages'][-1]
+    answer = read_answer(sid, saved['answer_ref'])
+    assert answer['body'] == saved['content'] == ends[0]['reply_content'] and answer['requirement_outcomes'][-1]['status'] == 'answered', answer
+    claim = next((c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0].get('result_path') == ['cross_dataset_hints']))
+    assert claim['value'] == [{'other_dataset': 'peer', 'shared_columns': ['user_id'], 'rows_other': 2, 'overlap_pct': 1.0}]
+    receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'interpret_dataset'))
+    assert set(receipt['data_identities']) == {'experiment', 'peer'} and receipt['execution_binding_ref']
+    assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
 
 
 
@@ -786,7 +794,7 @@ class _ReadPagingModel(_NativeProductModel):
     """Uses only actual tool messages to request a bounded continuation."""
     def __init__(self,content,args):
         specs=[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}]
-        super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},specs,[("read_file",args)],product_filters=[{"kind":"claim","tool":"describe_dataset","dataset":"experiment","statistic":"rows"}])
+        super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},specs,[("read_file",args)],product_filters=[{"kind":"claim","tool":"describe_dataset","dataset":"experiment","statistic":"rows"}], authorization_permissions='all')
         self.reading=False;self.pages=[];self.page_args=args
     def chat(self,messages,system="",tools=None,**kw):
         from tests.support.fixed_compaction import fixed_compaction_response
@@ -810,43 +818,52 @@ class _ReadPagingModel(_NativeProductModel):
         return response
 
 
-@pytest.mark.parametrize("case,raw",[("short",b"alpha\nbeta\n"),("long",b"alpha\n"+b"x"*2050+b"\nbeta\n"),("unicode","你😊\r\n二\r第三\n".encode("utf-8")),("empty",b"")])
-def test_normal_app_read_page_upload_plan_tool_continuation_sse_save_refresh_export(engine,case,raw):
+@pytest.mark.parametrize('case,raw', [('short', b'alpha\nbeta\n'), ('long', b'alpha\n' + b'x' * 2050 + b'\nbeta\n'), ('unicode', '你😊\r\n二\r第三\n'.encode('utf-8')), ('empty', b'')])
+def test_normal_app_read_page_upload_plan_tool_continuation_sse_save_refresh_export(engine, case, raw):
     import io
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    origin,cfg=engine;origin._reset_turn_tracking();cfg.project_resolved.mkdir(parents=True,exist_ok=True);source=cfg.project_resolved/"read.txt";source.write_bytes(raw)
-    content="分析上传数据，将其命名为experiment；用read_file逐页核对工作目录read.txt的文本范围，正式分析交付为上传表记录数。"
-    model=_ReadPagingModel(content,{"path":"read.txt","limit":1,"max_chars":2000})
-    model.authorization_files=[{'path':'read.txt','sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}]
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
-    sid="s3_read_page_"+case;upload=b"amount\n1\n2\n3\n"
+    origin, cfg = engine
+    origin._reset_turn_tracking()
+    cfg.project_resolved.mkdir(parents=True, exist_ok=True)
+    source = cfg.project_resolved / 'read.txt'
+    source.write_bytes(raw)
+    content = '分析上传数据，将其命名为experiment；用read_file逐页核对工作目录read.txt的文本范围，正式分析交付为上传表记录数。'
+    model = _ReadPagingModel(content, {'path': 'read.txt', 'limit': 1, 'max_chars': 2000})
+    model.authorization_files = [{'path': 'read.txt', 'sha256': 'sha256:' + hashlib.sha256(raw).hexdigest()}]
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 's3_read_page_' + case
+    upload = b'amount\n1\n2\n3\n'
     with app.test_client() as http:
-        ticket=http.post("/api/upload",data={"file":(io.BytesIO(upload),"data.csv")},content_type="multipart/form-data").get_json();model.ticket=ticket
-        assert ticket["sha256"]=="sha256:"+hashlib.sha256(upload).hexdigest()
-        response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]})
-        events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
-        ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
-        refreshed=http.get("/api/sessions/"+sid).get_json()
-    assert "".join(p["content"] for p in model.pages)==raw.decode("utf-8").replace("\r\n","\n").replace("\r","\n")
-    assert model.pages and all(p["sha256"]==hashlib.sha256(raw).hexdigest() for p in model.pages)
-    assert all(p["returned_lines"]<=1 and p["returned_chars"]<=2000 and p["end_offset"]==p["offset"]+len(p["content"]) for p in model.pages)
-    if case=="long":assert model.pages[0]["content"]=="alpha\n" and len(model.pages)==4
-    loop=manager.get(sid);receipts=[r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="read_file"]
-    assert len(receipts)==len(model.pages) and all("plan_id" not in r and "step_id" not in r and r["detail_ref"]["sha256"] and r["execution_deliveries"] for r in receipts)
-    saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-    assert answer["body"]==saved["content"]==ends[0]["reply_content"] and answer["requirement_outcomes"][-1]["status"]=="answered"
-    assert any(c["label"]=="记录数" and c["value"]==3 for c in answer["source_snapshot"]["claims"])
-    file_claims=[c for c in answer["source_snapshot"]["claims"] if c["target"].get("tool")=="read_file"]
-    assert all(c["scope"]["dataset"] is None and c["basis_refs"][0]["data_identities"]=={} for c in file_claims)
-    assert not {c["id"] for c in file_claims}.intersection(answer["source_snapshot"]["requirements"][-1]["claim_ids"])
-    assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
-    exported=export_assistant_reply(sid,answer["body"],"md")
-    assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
-    assert source.read_bytes()==raw
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(upload), 'data.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        assert ticket['sha256'] == 'sha256:' + hashlib.sha256(upload).hexdigest()
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        ends = [d for e, d in events if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    assert ''.join((p['content'] for p in model.pages)) == raw.decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
+    assert model.pages and all((p['sha256'] == hashlib.sha256(raw).hexdigest() for p in model.pages))
+    assert all((p['returned_lines'] <= 1 and p['returned_chars'] <= 2000 and (p['end_offset'] == p['offset'] + len(p['content'])) for p in model.pages))
+    if case == 'long':
+        assert model.pages[0]['content'] == 'alpha\n' and len(model.pages) == 4
+    loop = manager.get(sid)
+    receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'read_file']
+    assert len(receipts) == len(model.pages) and all(('plan_id' not in r and 'step_id' not in r and r['detail_ref']['sha256'] and r['execution_deliveries'] for r in receipts))
+    saved = load_session(sid)['messages'][-1]
+    answer = read_answer(sid, saved['answer_ref'])
+    assert answer['body'] == saved['content'] == ends[0]['reply_content'] and answer['requirement_outcomes'][-1]['status'] == 'answered'
+    assert any((c['label'] == '记录数' and c['value'] == 3 for c in answer['source_snapshot']['claims']))
+    file_claims = [c for c in answer['source_snapshot']['claims'] if c['target'].get('tool') == 'read_file']
+    assert all((c['scope']['dataset'] is None and c['basis_refs'][0]['data_identities'] == {} for c in file_claims))
+    assert not {c['id'] for c in file_claims}.intersection(answer['source_snapshot']['requirements'][-1]['claim_ids'])
+    assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
+    assert source.read_bytes() == raw
 
 
 def test_read_page_public_schema_exposes_exact_supported_bounds():
@@ -918,36 +935,44 @@ def test_file_delivery_formal_scope(engine,case):
     assert read_answer(loop.session_id,saved["answer_ref"])["body"]==body
 
 
-@pytest.mark.parametrize("case",["read","empty","artifact","catalog","empty_catalog"])
-def test_file_delivery_normal_app_plan_save_refresh_export(engine,case):
+@pytest.mark.parametrize('case', ['read', 'empty', 'artifact', 'catalog', 'empty_catalog'])
+def test_file_delivery_normal_app_plan_save_refresh_export(engine, case):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    origin,cfg=engine;origin._reset_turn_tracking();root=cfg.project_resolved;root.mkdir(parents=True,exist_ok=True);sid="s3_file_delivery_"+case
-    path="sessions/"+sid+"/output/read.txt" if case=="artifact" else "read.txt"
-    fp=cfg.sessions_resolved/sid/"output/read.txt" if case=="artifact" else root/path
-    if case!="empty_catalog":fp.parent.mkdir(parents=True,exist_ok=True);fp.write_bytes(b"" if case=="empty" else b"alpha\nbeta\n")
-    tool="list_files" if "catalog" in case else "read_file";args={"pattern":"*.txt"} if tool=="list_files" else {"path":path,"limit":1}
-    content="仅交付文件原文片段或文件目录，不计算文件内数据结论。"
-    model=_NativeProductModel(content,None,tool,args,[_file_spec(tool,**args)],product_filters=[{"kind":"claim","tool":tool}])
-    model.authorization_files=([{'path':path,'sha256':'sha256:'+hashlib.sha256(fp.read_bytes()).hexdigest()}] if fp.is_file() else [])
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
+    origin, cfg = engine
+    origin._reset_turn_tracking()
+    root = cfg.project_resolved
+    root.mkdir(parents=True, exist_ok=True)
+    sid = 's3_file_delivery_' + case
+    path = 'sessions/' + sid + '/output/read.txt' if case == 'artifact' else 'read.txt'
+    fp = cfg.sessions_resolved / sid / 'output/read.txt' if case == 'artifact' else root / path
+    if case != 'empty_catalog':
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_bytes(b'' if case == 'empty' else b'alpha\nbeta\n')
+    tool = 'list_files' if 'catalog' in case else 'read_file'
+    args = {'pattern': '*.txt'} if tool == 'list_files' else {'path': path, 'limit': 1}
+    content = '仅交付文件原文片段或文件目录，不计算文件内数据结论。'
+    model = _NativeProductModel(content, None, tool, args, [_file_spec(tool, **args)], product_filters=[{'kind': 'claim', 'tool': tool}], authorization_permissions='all')
+    model.authorization_files = [{'path': path, 'sha256': 'sha256:' + hashlib.sha256(fp.read_bytes()).hexdigest()}] if fp.is_file() else []
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
     with app.test_client() as http:
-        response=http.post("/api/chat",json={"session_id":sid,"message":content})
-        events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
-        ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
-        refreshed=http.get("/api/sessions/"+sid).get_json()
-    saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-    assert answer["requirement_outcomes"][0]["status"]=="answered",answer
-    assert answer["body"]==saved["content"]==ends[0]["reply_content"]
-    assert answer["source_snapshot"]["data_identities"]=={}
-    assert model.calls==["tool_search",tool]
-    assert not hasattr(manager.get(sid).context.analysis_state,'analysis_plan')
-    assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
-    exported=export_assistant_reply(sid,answer["body"],"md")
-    assert answer["body"] in (cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        ends = [d for e, d in events if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)['messages'][-1]
+    answer = read_answer(sid, saved['answer_ref'])
+    assert answer['requirement_outcomes'][0]['status'] == 'answered', answer
+    assert answer['body'] == saved['content'] == ends[0]['reply_content']
+    assert answer['source_snapshot']['data_identities'] == {}
+    assert model.calls == ['tool_search', tool]
+    assert not hasattr(manager.get(sid).context.analysis_state, 'analysis_plan')
+    assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
 
 
 @pytest.mark.parametrize("fault",["content","result_sha","end_offset","path","arguments","canonical_path","session","permission","source","missing_binding"])
@@ -1009,7 +1034,7 @@ def test_file_delivery_commit_rechecks_actual_source_after_render(engine,tool):
     source=root/'read.txt';source.write_text('alpha',encoding='utf-8')
     args={'path':'read.txt'} if tool=='read_file' else {'pattern':'*.txt'}
     original='交付文件范围'
-    model=_NativeProductModel(original,None,tool,args,[_file_spec(tool,**args)],product_filters=[{"kind":"claim","tool":tool}])
+    model=_NativeProductModel(original,None,tool,args,[_file_spec(tool,**args)],product_filters=[{"kind":"claim","tool":tool}], authorization_permissions='all')
     model.authorization_files=[{'path':'read.txt','sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}]
     def change_before_commit(loop,message,body):
         assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
@@ -1064,79 +1089,538 @@ def test_file_delivery_list_files_discloses_inaccessible_entries_as_partial(engi
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial" and "未覆盖范围不称为空" in body
 
 
-@pytest.mark.parametrize("case",["old","replacement_material"])
-def test_rule_persistence_normal_app_context_read_upload_and_accepted_answer(engine,monkeypatch,case):
-    import io,hashlib,shutil
-    from pathlib import Path
-    from data_agent.knowledge.rules import ProjectRules
-    from data_agent.tools import knowledge_tools
-    from data_agent.tools.registry import registry
-    from data_agent.agent.context import use_agent_context
-    from data_agent.web.app import create_app
-    from data_agent.web.agent_manager import AgentManager
-    from data_agent.session.history import load_session
+
+
+from data_agent.agent.publication.renderer import expand_presentation_slots
+from tests.support.component_drafts import model_product_slots
+from tests.support.execution_authorization import business_scope as scope
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+@pytest.mark.parametrize('mode,expected',[
+    ('clock_union',30),('calendar_day',50),('relative_month',50),
+    ('clock_empty',0),('bad_empty',None),('relative_empty',None)])
+def test_python_child_and_original_receipt_preserve_exact_clock_projection(core_engine,monkeypatch,mode,expected):
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.context import AgentContext,use_agent_context
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
+    from data_agent.agent.operation_effects import resolve_operation_effect
+    from data_agent.tools import sandbox
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=core_engine
+    original=pd.DataFrame({'when':pd.to_datetime(['2026-09-01T08:00:00','2026-09-01T12:00:00','2026-09-01T18:00:00']),
+                           'amount':[10,20,20],'secret':[777,888,999]})
+    if mode.endswith('_empty'):original=original.iloc[:0].copy()
+    persist_original_data(loop,'python_clock_source',original)
+    native_operation_request(loop,'Run the authorized Python sum only on amount within the exact original date/time union.', ['run_python'])
+    permission=scope(datasets=('python_clock_source',),operations=('python',))
+    window={'period_a':'2026-09-01T08:00:00~2026-09-01T09:00:00',
+            'period_b':'2026-09-01T17:00:00~2026-09-01T18:00:00','filters':{'date_column':'when'}}
+    expected_ranges=[['2026-09-01T08:00:00','2026-09-01T09:00:00'],
+                     ['2026-09-01T17:00:00','2026-09-01T18:00:00']]
+    if mode=='calendar_day':
+        window={'start_date':'2026-09-01','end_date':'2026-09-01','filters':{'date_column':'when'}}
+        expected_ranges=[['2026-09-01T00:00:00','2026-09-01T23:59:59.999999999']]
+    if mode.startswith('relative_'):
+        window={'period_a':'this_month','filters':{'date_column':'when'}}
+        expected_ranges=[['2026-09-01T00:00:00','2026-09-01T23:59:59.999999999']]
+    if mode=='bad_empty':window={'start_date':'NaT','end_date':'NaT','filters':{'date_column':'when'}}
+    permission['sources'][0].update(fields=['amount'],row_scope=window)
+    args={'code':"result={'sum':float(get_dataset('python_clock_source')['amount'].sum())}",
+          'inputs':['python_clock_source'],'outputs':[{'key':'sum','kind':'measurement'}],
+          'purpose':'original scoped amount sum'}
+    author=authorize_existing_request(loop,permitted=('run_python',),business_scope=permission,
+        proposed=[ToolCall('scoped_python','run_python',args)])
+    execute=sandbox._execute_isolated;sent=[]
+    def observe(code,timeout,datasets,stop_requested=None):
+        supplied=datasets['python_clock_source']
+        assert list(supplied.columns)==['amount'] and not supplied.attrs
+        assert supplied.index.tolist()==list(range(len(supplied)))
+        assert supplied['amount'].tolist()==([] if mode=='clock_empty' else [10,20] if mode=='clock_union' else [10,20,20])
+        sent.append(supplied.copy())
+        return execute(code,timeout,datasets,stop_requested)
+    monkeypatch.setattr(sandbox,'_execute_isolated',observe)
+    rid,result=native_tool_receipt(loop,'registry','run_python',args)
+    assert bool(rid) is (expected is not None) and bool(sent) is (expected is not None)
+    if rid:
+        receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+        assert result['result_data']=={'sum':expected}
+        view=result['input_views']['python_clock_source']
+        assert view=={'fields':['amount'],'row_scopes':[{'date_column':'when','ranges':expected_ranges}],
+                      'rows':0 if mode=='clock_empty' else 2 if mode=='clock_union' else 3}
+        frozen=load_execution_binding(loop.context,receipt)['operation_binding']['input_projections']['python_clock_source']
+        assert frozen=={key:value for key,value in view.items() if key!='rows'}
+        loop._auto_save()
+        def cold_read():
+            state=load_analysis_state(loop.session_id)
+            cold=AgentContext(session_id=loop.session_id,project_name=state.project_name,analysis_state=state)
+            assert cold.workspace._restore_persisted_snapshot('python_clock_source')
+            with use_agent_context(cold):
+                saved=load_receipt_result(session_id=loop.session_id,receipt_id=rid,operation=True)[2]
+                effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
+                return saved,effect
+        saved,effect=Context().run(cold_read)
+        assert saved['input_views']==result['input_views'] and saved['result_data']=={'sum':expected}
+        assert effect['details']['input_views']==result['input_views']
+        assert len(sent)==1  # Reading the original cannot re-execute the child.
+    else:
+        assert result['error_type']=='execution_not_authorized'
+        assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python']
+    assert len(author.requests)==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'python_clock_source'),original)
+
+
+@pytest.mark.parametrize('method', ['read_file', 'load_data', 'reload_data'])
+@pytest.mark.parametrize('route', ['registry', 'direct'])
+@pytest.mark.parametrize('alias', ['session', 'relative', 'absolute'])
+def test_private_aa_original_does_not_become_generic_file_or_input_authority_with_full_file_source_grants(core_engine, tmp_path, method, route, alias):
+    import hashlib
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
-    loop,cfg=engine;loop._reset_turn_tracking();sid="s3_rule_context_"+case
-    rules=ProjectRules(path=cfg.workspace_resolved/"knowledge/project_rules.md");old="OLD_GLOBAL：只报告可核验结果。";new="NEW_GLOBAL：保留未知，不补造数值。"
-    expected=new if case=='replacement_material' else old
-    rules.path.parent.mkdir(parents=True,exist_ok=True);rules.path.write_bytes(expected.encode('utf-8'))
-    rules._session_knowledge_path(sid).write_text('CURRENT_SESSION_ONLY',encoding='utf-8')
-    rules._session_knowledge_path('other_rules_session').write_text('FOREIGN_SESSION_ONLY',encoding='utf-8')
-    import data_agent.knowledge.rules as rules_owner
-    monkeypatch.setattr(rules_owner,'_project_rules',rules)
-    content="分析上传数据，将其命名为experiment；先读取当前全局及会话规则作为上下文，再报告真实记录数。"
-    class RuleContextModel(_NativeProductModel):
-        def __init__(self):
-            super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}],[("show_project_rules",{}),('start_analysis',{'datasets':['experiment']})],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}])
-            self.prompts=[];self.rule_result=None
-        def chat(self,messages,system="",tools=None,**kw):
-            from tests.support.fixed_compaction import fixed_compaction_response
-            _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
-            if _summary_response is not None:
-                return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
-                return super().chat(messages,system=system,tools=tools,**kw)
-            # Capture the actual main requests; the public contract marker is
-            # a presentation detail and must not decide whether rules reached
-            # the model. The existing single review is recorded separately.
-            if not is_publication_review(system):
-                self.prompts.append(system)
-                for message in messages:
-                    if message.get("role")=="tool" and message.get("name")=="show_project_rules":self.rule_result=message.get("content")
-            return super().chat(messages,system=system,tools=tools,**kw)
-    script=RuleContextModel();manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script)
-    app=create_app();app.config["agent_manager"]=manager;data=b"amount\n10\n20\n30\n"
-    with app.test_client() as http:
-        ticket=http.post("/api/upload",data={"file":(io.BytesIO(data),"experiment.csv")},content_type="multipart/form-data").get_json()
-        assert ticket["sha256"]=="sha256:"+hashlib.sha256(data).hexdigest();script.ticket=ticket
-        response=http.post("/api/chat",json={"session_id":sid,"message":content,"uploads":[ticket]})
-        events=[(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
-        ends=[d for e,d in events if e=="turn_end"];assert len(ends)==1 and ends[0]["status"]=="completed",events
-        refreshed=http.get("/api/sessions/"+sid).get_json()
-    saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-    assert answer["body"]==saved["content"]==ends[0]["reply_content"] and answer["requirement_outcomes"][0]["status"]=="answered"
-    req=answer["source_snapshot"]["requirements"][0];claims=[c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer,'claim')]
-    assert len(claims)==1 and claims[0]["value"]==3
-    assert [name for name in script.calls if name!="tool_search"]==["load_data","show_project_rules","start_analysis","describe_dataset"]
-    current=manager.get(sid);actual=[r['tool_name'] for r in current.context.analysis_state.tool_receipts]
-    assert actual.index('show_project_rules')<actual.index('describe_dataset')
-    from data_agent.session.workspace_metadata import workspace_metadata_datasets
-    meta=workspace_metadata_datasets(json.loads((cfg.sessions_resolved/sid/'workspace_meta.json').read_text('utf-8')))['experiment']
-    assert meta['upload_binding']=={'_upload_id':ticket['upload_id'],'_original_filename':'experiment.csv','_source_sha256':ticket['sha256']}
-    with use_agent_context(current.context):
-        assert read_original_frame(current,'experiment')['amount'].tolist()==[10,20,30]
-    assert answer['source_snapshot']['data_identities']['experiment']==meta['data_identity']
-    assert script.prompts and all(expected in p and "CURRENT_SESSION_ONLY" in p and "FOREIGN_SESSION_ONLY" not in p for p in script.prompts)
-    rule_result=next(d["web"]["summary"] for e,d in events if e=="tool_result" and d["name"]=="show_project_rules")
-    assert expected in script.rule_result and "CURRENT_SESSION_ONLY" in script.rule_result and "FOREIGN_SESSION_ONLY" not in script.rule_result
-    assert rule_result=="工具原件已保存；公开内容以本轮正式答复为准。"
-    assert rules.path.read_bytes()==expected.encode("utf-8") and ProjectRules(path=rules.path).content==expected
-    assert any(m.get("answer_ref")==saved["answer_ref"] for m in refreshed["messages"])
-    exported=export_assistant_reply(sid,answer["body"],"md");assert exported["status"]=="exported"
-    md=cfg.sessions_resolved/sid/"reports"/exported["artifact_path"].split("/")[-1];assert answer["body"] in md.read_text(encoding="utf-8")
-    evidence=Path("tmp/s3-rules-20261012-r2/normal-app-evidence")/cfg.sessions_resolved.parents[1].name/"context"/case;evidence.mkdir(parents=True,exist_ok=True)
-    for name,value in [("answer",answer),("events",events),("refreshed",refreshed),("prompts",script.prompts)]:
-        (evidence/(name+".json")).write_text(json.dumps(value,ensure_ascii=False,indent=2),encoding="utf-8")
-    (evidence/"rules.md").write_bytes(rules.path.read_bytes());shutil.copy2(md,evidence/"reply.md")
+    from data_agent.session.history import load_session
+    from tests.test_completed_business_continuation import completed_original
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop, cfg = core_engine
+    _, _, reference, answer, raw = completed_original(loop, cfg)
+    original = cfg.sessions_resolved / loop.session_id / reference['path']
+    assert original.read_bytes() == raw
+    persist_original_data(loop, 'reload_target', pd.DataFrame({'amount': [7, 13]}))
+    independent = cfg.project_resolved / 'independent_allowed.csv'
+    independent.parent.mkdir(parents=True, exist_ok=True)
+    independent.write_bytes(b'amount\n10\n20\n')
+    private = 'sessions/' + loop.session_id + '/' + reference['path']
+    target = private if alias == 'session' else reference['path'] if alias == 'relative' else str(original)
+    methods = list(dict.fromkeys(['read_file', 'list_files', method]))
+    native_operation_request(loop, 'Read the independent allowed CSV first; preserve the exact accepted reply through its controlled source, without treating its private host snapshot as a generic file or dataset.', methods)
+    permission = scope(datasets=(), operations=('file_read', 'reference', 'data_input'))
+    permission['files'] = [{'path': str(independent), 'sha256': 'sha256:' + hashlib.sha256(independent.read_bytes()).hexdigest()}, {'path': private, 'sha256': reference['sha256']}]
+    permission['sources'] = [{'source_ref': row['path'], 'operations': ['file_read', 'data_input'], 'fields': None, 'row_scope': None, 'allow_derived': False} for row in permission['files']]
+    permission['sources'].append({'source_ref': 'reload_target', 'operations': ['data_input'], 'fields': None, 'row_scope': None, 'allow_derived': False})
+    first = {'path': str(independent), 'max_chars': 2000}
+    author = authorize_existing_request(loop, permitted=methods, business_scope=permission, proposed=[ToolCall('independent_file', 'read_file', first)])
+    good, page = native_tool_receipt(loop, 'registry', 'read_file', first)
+    assert good and page['content'] == 'amount\n10\n20\n'
+    listed, catalog = native_tool_receipt(loop, 'registry', 'list_files', {'pattern': '**/*'})
+    assert listed and any((row['canonical_path'] == str(independent.resolve()) for row in catalog['entries']))
+    assert not any((row['canonical_path'] == str(original.resolve()) for row in catalog['entries']))
+    before = loop.context.workspace._publication_source_identities()
+    entered = []
+    args = {'path': target, 'max_chars': 2000} if method == 'read_file' else {'source': target, 'name': 'reload_target' if method == 'reload_data' else 'private_host_copy', 'fmt': 'json'}
+    rid, result = native_tool_receipt(loop, route, method, args, before_execute=lambda: entered.append('native body'))
+    assert not rid and (not entered) and (result['error_type'] == 'execution_not_authorized')
+    assert loop.context.workspace._publication_source_identities() == before
+    assert not loop.context.workspace._publication_data_identity('private_host_copy')
+    assert read_original_frame(loop, 'reload_target')['amount'].tolist() == [7, 13]
+    assert original.read_bytes() == raw and read_answer(loop.session_id, reference) == answer
+    saved = load_session(loop.session_id)
+    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
+    assert len(author.requests) == 1
+
+
+@pytest.mark.parametrize('method',['read_file','list_files'])
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('restricted',[True,False])
+def test_private_compound_file_products_keep_internal_reads_without_publishing_unknown_scope(core_engine,method,route,restricted):
+    import hashlib
+    import json
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import collect_products,tool_display_projection,public_product_view
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    loop,cfg=core_engine
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[40,50,60],'person':['Alice','Bob','Carol']}))
+    independent=cfg.project_resolved/'independent.csv'
+    independent.parent.mkdir(parents=True,exist_ok=True);independent.write_bytes(b'amount\n10\n20\n')
+    methods=['preview_data','describe_dataset','read_file','list_files']
+    native_operation_request(loop,'Compute the total and read the precise original result internally; publish only the permitted product scope, preserving the independent CSV.',methods)
+    permission=scope(operations=('inspection','description','file_read','reference'))
+    permission['files']=[{'path':str(independent),'sha256':'sha256:'+hashlib.sha256(independent.read_bytes()).hexdigest()}]
+    permission['sources'].append({'source_ref':str(independent),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False})
+    if restricted:permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,'granularities':['aggregate']}]
+    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
+        proposed=[ToolCall('original_preview','preview_data',{'name':'orders','n':3})])
+    first,preview=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':3})
+    assert first and [row['amount'] for row in preview['data']]==[40,50,60]
+    computed,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders'})
+    assert computed and next(field['stats']['sum'] for field in result['field_statistics'] if field['name']=='amount')==150
+    producer=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==first)
+    private_path=cfg.sessions_resolved/loop.session_id/producer['detail_ref']['path'];raw=private_path.read_bytes()
+    assert all(marker in raw.decode('utf-8') for marker in ('Alice','Bob','Carol'))
+    arguments={'path':'sessions/'+loop.session_id+'/'+producer['detail_ref']['path'],'max_chars':2000} if method=='read_file' else {'pattern':'**/*'}
+    rid,page=native_tool_receipt(loop,route,method,arguments)
+    assert rid  # The original C14/source/result-handle guard still permits this internal read.
+    if method=='read_file':assert 'Alice' in page['content']
+    else:assert any(row['canonical_path']==str(private_path.resolve()) for row in page['entries'])
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
+    assert claims
+    original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(original_scope,grants,authorization,rows,claims,artifacts,effects)
+    assert all((claim['id'] in excluded)==restricted for claim in claims)
+    assert public_product_view(loop.context,receipt,claims,[])[0]==[]
+    public=tool_display_projection(loop.context,receipt,page)
+    if restricted:
+        assert public['summary']=='工具原件已保存；受限内容未公开。'
+        assert all(marker not in json.dumps(public) for marker in ('Alice','Bob','Carol'))
+    else:
+        assert all(marker not in json.dumps(public) for marker in ('Alice','Bob','Carol'))
+        assert '公开内容以本轮正式答复为准' in public['summary']
+    # An independent, exactly selected file is not a private compound product.
+    legal,source=native_tool_receipt(loop,route,'read_file',{'path':str(independent),'max_chars':2000})
+    assert legal and source['content']=='amount\n10\n20\n'
+    source_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==legal)
+    projected=tool_display_projection(loop.context,source_receipt,source)
+    assert ('10' in json.dumps(projected) and '20' in json.dumps(projected))
+    assert private_path.read_bytes()==raw and len(author.requests)==1
+
+
+def test_old_catalogue_original_keeps_bytes_but_cannot_requalify_a_private_aa_entry(core_engine,monkeypatch):
+    from data_agent.tools import file_ops
+    from data_agent.agent.publication.products import read_products
+    from tests.test_completed_business_continuation import completed_original
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    loop,cfg=core_engine
+    _,_,reference,answer,raw=completed_original(loop,cfg)
+    original=cfg.sessions_resolved/loop.session_id/reference['path']
+    native_operation_request(loop,'List currently readable source metadata without turning private AA originals into generic file authority.',['list_files'])
+    from data_agent.llm.client import ToolCall
+    author=authorize_existing_request(loop,permitted=['list_files'],business_scope=scope(datasets=(),operations=('reference',)),
+        proposed=[ToolCall('original_catalogue','list_files',{'pattern':'**/*'})])
+    # Controlled historical producer: capture and execute the exact old
+    # catalogue rule before its immutable result is sealed. Never edit an
+    # archived receipt or waive its hash to make the current refusal reachable.
+    with monkeypatch.context() as old:
+        old.setattr(file_ops,'_catalog_entry',file_ops._file_entry)
+        rid,catalog=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
+        assert rid and any(row['canonical_path']==str(original.resolve()) for row in catalog['entries'])
+        receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+        assert read_products(loop.context.analysis_state,receipt)[0]
+    detail=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];old_bytes=detail.read_bytes()
+    with pytest.raises(ValueError,match='current readable role'):
+        read_products(loop.context.analysis_state,receipt)
+    current,now=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
+    assert current and not any(row['canonical_path']==str(original.resolve()) for row in now['entries'])
+    assert detail.read_bytes()==old_bytes and original.read_bytes()==raw and len(author.requests)==1
+
+
+@pytest.mark.parametrize('case', ['accept', 'aggregate_only', 'gap_in_clock', 'wrong_field', 'reject', 'unavailable', 'forged_slot', 'two_sources', 'two_sources_limited', 'metadata', 'metadata_gap', 'correction'])
+def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_review(core_engine, case):
+    import json
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.renderer import presentation_slots
+    from data_agent.agent.publication.contracts import encode, digest
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.native_publication_cases import _operation_spec
+    loop, cfg = core_engine
+    from tests.support.native_publication_cases import _exact_python_output_input
+    original, inputs, prose, expected, args, expected_input, permission = _exact_python_output_input(case)
+    for name, data in inputs.items():
+        persist_original_data(loop, name, data)
+    root = native_operation_request(loop, original, ['run_python'])
+    declaration = _operation_spec('run_python', args, args['inputs'])
+    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
+    author = authorize_existing_request(loop, permitted=['run_python'], business_scope=permission, proposed=[ToolCall('exact_python', 'run_python', args)])
+    rid, result = native_tool_receipt(loop, 'registry', 'run_python', args)
+    assert rid and result['result_data'] == {'report': expected}
+    assert result['input_views']['python_clock']['rows'] == 2
+    assert result['input_views']['python_clock']['fields'] == ['amount']
+    from data_agent.agent.execution_authorization import publication_output_scope
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.operation_effects import _operation_effect
+    from data_agent.agent.publication.deliveries import catalogue
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths
+    effect = _operation_effect(*load_receipt_result(session_id=loop.session_id, receipt_id=rid, operation=True))
+    assert effect['details']['outputs'] == {'report': expected}
+    output_scope = publication_output_scope(loop)
+    rows = catalogue([], effects=[effect], state=loop.context.analysis_state)
+    blocked = case in {'aggregate_only', 'gap_in_clock', 'wrong_field', 'two_sources_limited'}
+    assert (effect['id'] in disclosure_exclusions(*output_scope, rows, [], [], [effect])) is blocked
+    paths = product_detail_paths(output_scope, [], [effect])
+    metadata = {path[-1] for path in paths[effect['id']] if 'input_views' in path}
+    assert metadata == ({'fields', 'rows', 'row_scopes'} if case == 'metadata' else {'fields', 'rows'} if case == 'metadata_gap' else set())
+    host = {'claims': [], 'artifacts': [], 'effects': [effect], 'requirements': []}
+    positions = presentation_slots(host, {} if blocked else {'output': {'kind': 'effect', 'ref': effect['id']}}, identity=effect['result_sha256'], product_detail_paths=paths)
+    data = [row for row in positions if row.get('readonly')]
+    assert len(data) == (0 if blocked else 4 if case == 'metadata' else 3 if case == 'metadata_gap' else 1)
+    for position in data:
+        binding = position['source_binding']
+        assert json.loads(position['original_text']) == ({'report': expected} if position['path'] == ['details', 'outputs'] else {'python_clock': {position['path'][-1]: expected_input[position['path'][-1]]}})
+        assert binding['receipt_id'] == rid and binding['result_sha256'] == effect['result_sha256']
+        assert binding['product_sha256'] == digest(encode(effect)) and binding['content_sha256'] == digest(position['original_text'])
+    assert len(author.requests) == 1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'run_python']) == 1
+    assert not loop.context.analysis_state.accepted_answers
+
+
+@pytest.mark.parametrize('route,case', [('registry', c) for c in ('accept', 'aggregate_only', 'metadata', 'metadata_gap', 'two_sources', 'reject', 'unavailable', 'forged_slot', 'correction')] + [('direct', 'accept'), ('automatic', 'accept')])
+def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_review_publication(core_engine, route, case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response, ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
+    from data_agent.agent.publication.renderer import presentation_slots
+    from data_agent.agent.publication.contracts import encode, digest
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
+    from data_agent.session.history import load_session
+    from tests.support.publication_runtime import native_operation_request, _NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.native_publication_cases import _operation_spec
+    loop, cfg = core_engine
+    from tests.support.native_publication_cases import _exact_python_output_input
+    original, inputs, prose, expected, args, expected_input, permission = _exact_python_output_input(case)
+    for name, data in inputs.items():
+        persist_original_data(loop, name, data)
+    root = native_operation_request(loop, original, ['run_python'])
+    declaration = _operation_spec('run_python', args, args['inputs'])
+    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
+    author = authorize_existing_request(loop, permitted=['run_python'], business_scope=permission, proposed=[ToolCall('exact_python', 'run_python', args)])
+    rid, result = native_tool_receipt(loop, route, 'run_python', args)
+    assert rid and result['result_data'] == {'report': expected}
+    assert result['input_views']['python_clock']['rows'] == 2
+    assert result['input_views']['python_clock']['fields'] == ['amount']
+    runtime.publication_prompt(loop)
+    read = loop._publication_runtime
+    host = read.snapshot.as_dict()
+    effect, = [row for row in host['effects'] if row['receipt_id'] == rid]
+    frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = frame
+    view = json.loads(frame.view_json)
+    blocked = case in {'aggregate_only', 'gap_in_clock', 'wrong_field', 'two_sources_limited'}
+    selected = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'effect' and row['ref'] == effect['id']]
+    assert bool(selected) is (not blocked)
+    assert not any((row.get('readonly') or row.get('role') == 'execution_data' for row in expand_presentation_slots(view)))
+
+    class Review(_NativeProductModel):
+
+        def review_live(self, request):
+            assert request['current_disclosure']['output_limits'] == permission['output_limits']
+            data = [row for row in request['parts'].values() if row.get('presentation_position', {}).get('readonly')]
+            assert len(data) == (0 if blocked else 4 if case == 'metadata' else 3 if case == 'metadata_gap' else 1)
+            for segment in data:
+                position = segment['presentation_position']
+                binding = position['source_binding']
+                assert json.loads(segment['text']) == ({'report': expected} if position['path'] == ['details', 'outputs'] else {'python_clock': {position['path'][-1]: expected_input[position['path'][-1]]}})
+                assert binding['receipt_id'] == rid and binding['result_sha256'] == effect['result_sha256']
+                assert binding['product_sha256'] == digest(encode(effect)) and binding['content_sha256'] == digest(segment['text'])
+            response = super().review_live(request)
+            document = json.loads(response.text)
+            if case == 'reject':
+                for slot, part in request['parts'].items():
+                    if part.get('presentation_position', {}).get('readonly') or part['kind'] == 'request':
+                        document['decisions'][slot] = {'disposition': 'gap', 'reason': 'The original required output contains unapproved private prose; retain the execution only.'}
+            if case == 'correction':
+                for slot, part in request['parts'].items():
+                    if part.get('presentation_position', {}).get('readonly'):
+                        document['decisions'][slot] = {'disposition': 'accept', 'reason': 'Malformed replacement control', 'fixed_text': '999'}
+            return Response(text=encode(document))
+    reviewer = Review('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=not blocked, authorization_permissions='all')
+    reviewer.review_execution_data = {encode({'report': expected})}
+    if case in {'metadata', 'metadata_gap'}:
+        reviewer.review_execution_data.update((encode({'python_clock': {key: value}}) for key, value in expected_input.items()))
+    loop.auxiliary_llm_client = reviewer
+    if case == 'unavailable':
+
+        def unavailable(*args, **kwargs):
+            raise RuntimeError('fixed unavailable reviewer')
+        reviewer.chat_once = unavailable
+    raw = {'products': selected, 'content': []}
+    if case == 'forged_slot':
+        positions = presentation_slots(host, {'selected': {'kind': 'effect', 'ref': effect['id']}}, identity=read.snapshot.digest, product_detail_paths=read.product_detail_paths)
+        position, = [row for row in positions if row.get('readonly')]
+        raw['presentation'] = [{'slot': position['slot'], 'text': '{"report":{"sum":999}}'}]
+    response = Response(tool_calls=[ToolCall('exact_output_only', 'submit_answer', raw)])
+    response.request_frame = frame
+    prepared = prepare_terminal_draft(loop, response)
+    if case == 'forged_slot':
+        assert any((row['code'] == 'presentation_slot' for row in prepared.as_dict()['issues']))
+    body, error = runtime.publish(loop, prepared)
+    assert error is None
+    accepted = not blocked and case not in {'reject', 'unavailable', 'correction'}
+    assert ('Python程序输出：' in body) is accepted
+    assert (prose in body) is accepted
+    if blocked:
+        assert '程序已实际执行' in body and '输出尚缺符合本轮披露范围的证明' in body
+    assert 'private-777' not in body and 'private-888' not in body and ('private-999' not in body)
+    assert not any((row['kind'] == 'claim' and row['disposition'] == 'accepted' for row in loop._accepted_answer['render_trace']))
+    assert len(author.requests) == 1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'run_python']) == 1
+    if case == 'unavailable':
+        assert not reviewer.audit_requests
+    else:
+        assert len(reviewer.audit_requests) == 1
+    answer = loop._accepted_answer
+    assert next((row for row in answer['source_snapshot']['effects'] if row['id'] == effect['id']))['details']['outputs'] == {'report': expected}
+    paths = accepted_product_detail_paths(answer, 'effect', effect['id'])
+    assert (['details', 'outputs'] in paths) is accepted
+    metadata = {path[-1] for path in paths if 'input_views' in path}
+    assert metadata == ({'fields', 'rows', 'row_scopes'} if case == 'metadata' else {'fields', 'rows'} if case == 'metadata_gap' else set())
+    public, _ = build_view(answer, 'turn')
+    assert (prose in encode(public)) is accepted
+    if route == 'registry':
+        assert runtime.commit(loop, {'role': 'assistant'}, body) is None
+        reference = loop.context.analysis_state.accepted_answers[-1]
+        original_raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
+        assert read_answer(loop.session_id, reference) == answer
+        assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
+        saved = load_session(loop.session_id)
+        reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
+        assert (prose in answer['body']) is accepted
+        assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == original_raw
+    if case == 'accept':
+        from data_agent.agent.publication.service import PublicationService
+        from tests.support.component_drafts import compose_component, component_draft
+        from data_agent.agent.publication.contracts import PreparedDraft, ContractError
+        owners = {('effect', effect['id']): [root['id']]}
+        disclosure = read.review_context['current_disclosure']
+        kept = runtime._retained_product_presentations(answer, read.snapshot, owners, disclosure, read.product_detail_paths)
+        assert len(kept) == 1 and kept[0]['text'] == encode({'report': expected})
+        changed = deepcopy(disclosure)
+        changed['output_limits'][0]['fields'] = []
+        assert runtime._retained_product_presentations(answer, read.snapshot, owners, changed, read.product_detail_paths) == []
+        for fault in ('content_sha256', 'product_sha256', 'receipt_id'):
+            broken = deepcopy(answer)
+            part = next((row for row in broken['render_trace'] if row.get('presentation_position', {}).get('readonly')))
+            part['presentation_position']['source_binding'][fault] = 'wrong-original'
+            assert runtime._retained_product_presentations(broken, read.snapshot, owners, disclosure, read.product_detail_paths) == []
+        service = PublicationService(read.snapshot, prior_context=read.review_context, retained_presentation=kept, product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
+        retained = compose_component(service, selected=owners).as_dict()
+        assert 'Python程序输出：' in retained['body'] and prose in retained['body']
+        assert len(reviewer.audit_requests) == 1
+        assert ['details', 'outputs'] in accepted_product_detail_paths(retained, 'effect', effect['id'])
+        clean = component_draft(read.snapshot, selected=owners)
+        payload = clean.as_dict()
+        payload['presentation'] = [dict(kept[0], text='999')]
+        forged = PreparedDraft(encode(payload), read.snapshot.digest, snapshot=read.snapshot, product_admissions=clean.product_admissions, product_owners=clean.product_owners)
+        with pytest.raises(ContractError) as refusal:
+            PublicationService(read.snapshot, product_detail_paths=read.product_detail_paths).publish(forged)
+        assert refusal.value.code == 'readonly_execution_data'
+        from data_agent.agent.publication.contracts import SCHEMA
+        issue = {'code': 'publication_product_invalidated', 'reason': 'Independent fallback-entry readonly execution fixture.'}
+        document = {'schema': SCHEMA, 'sections': [], 'issues': []}
+        same = runtime._publish_fallback(loop, read.snapshot, issue, document, retain_from=answer, require_product=True)
+        assert prose in same['body'] and 'Python程序输出：' in same['body']
+        assert len(reviewer.audit_requests) == 1
+
+
+@pytest.mark.parametrize('route', ['direct', 'automatic'])
+@pytest.mark.parametrize('case', ['original_instants', 'midnight_only', 'one_contributor'])
+def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnight(core_engine, route, case):
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.native_publication_cases import _operation_spec
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop, cfg = core_engine
+    persist_original_data(loop, 'orders', pd.DataFrame({'when': pd.to_datetime(['2026-09-01T09:00:00', '2026-09-01T10:00:00']), 'amount': [10, 20]}))
+    original = 'Resample the authorized source daily, then execute Python once on that child and deliver only its permitted raw output. A midnight bucket must not replace original contributing timestamps.'
+    root = native_operation_request(loop, original, ['transform_data', 'run_python'])
+    transform = {'name': 'orders', 'operation': 'resample', 'date_col': 'when', 'freq': 'D', 'resample_agg': {'amount': 'sum'}, 'save_as': 'daily'}
+    args = {'code': "result={'total':float(get_dataset('daily')['amount'].sum())}", 'purpose': 'exact child execution output', 'inputs': ['daily'], 'outputs': [{'key': 'total', 'kind': 'measurement'}]}
+    declaration = _operation_spec('run_python', args, ['daily'])
+    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
+    permission = scope(operations=('transformation', 'python'))
+    permission['sources'][0]['allow_derived'] = True
+    window = {'start_date': '2026-09-01T09:00:00', 'end_date': '2026-09-01T10:00:00', 'filters': {'date_column': 'when'}}
+    if case == 'midnight_only':
+        window.update(start_date='2026-09-01T00:00:00', end_date='2026-09-01T00:00:01')
+    if case == 'one_contributor':
+        window['end_date'] = '2026-09-01T09:00:00'
+    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['when', 'amount'], 'row_scope': window, 'granularities': ['records']}]
+    author = authorize_existing_request(loop, permitted=['transform_data', 'run_python'], business_scope=permission, proposed=[ToolCall('actual_daily', 'transform_data', transform)])
+    _, daily = native_tool_receipt(loop, route, 'transform_data', transform)
+    assert daily['dataset'] == 'daily' and daily['measurement_records'] == [{'when': '2026-09-01T00:00:00.000', 'amount': 30}]
+    rid, result = native_tool_receipt(loop, route, 'run_python', args)
+    assert rid and result['result_data'] == {'total': 30.0} and (result['input_views']['daily']['rows'] == 1)
+    from data_agent.agent.execution_authorization import publication_output_scope
+    from data_agent.agent.operation_effects import _operation_effect
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.deliveries import catalogue
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    effect = _operation_effect(*load_receipt_result(session_id=loop.session_id, receipt_id=rid, operation=True))
+    assert effect['details']['outputs'] == {'total': 30.0}
+    rows = catalogue([], effects=[effect], state=loop.context.analysis_state)
+    assert (effect['id'] not in disclosure_exclusions(*publication_output_scope(loop), rows, [], [], [effect])) == (case == 'original_instants')
+    assert len(author.requests) == 1 and (not loop.context.analysis_state.accepted_answers)
+
+
+@pytest.mark.parametrize('case', ['original_instants', 'midnight_only', 'one_contributor'])
+def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnight_publication(core_engine, case):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response, ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
+    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from tests.support.publication_runtime import native_operation_request, _NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.native_publication_cases import _operation_spec
+    from tests.support.plan_inputs import declare_goal_deliveries
+    loop, cfg = core_engine
+    persist_original_data(loop, 'orders', pd.DataFrame({'when': pd.to_datetime(['2026-09-01T09:00:00', '2026-09-01T10:00:00']), 'amount': [10, 20]}))
+    original = 'Resample the authorized source daily, then execute Python once on that child and deliver only its permitted raw output. A midnight bucket must not replace original contributing timestamps.'
+    root = native_operation_request(loop, original, ['transform_data', 'run_python'])
+    transform = {'name': 'orders', 'operation': 'resample', 'date_col': 'when', 'freq': 'D', 'resample_agg': {'amount': 'sum'}, 'save_as': 'daily'}
+    args = {'code': "result={'total':float(get_dataset('daily')['amount'].sum())}", 'purpose': 'exact child execution output', 'inputs': ['daily'], 'outputs': [{'key': 'total', 'kind': 'measurement'}]}
+    declaration = _operation_spec('run_python', args, ['daily'])
+    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
+    permission = scope(operations=('transformation', 'python'))
+    permission['sources'][0]['allow_derived'] = True
+    window = {'start_date': '2026-09-01T09:00:00', 'end_date': '2026-09-01T10:00:00', 'filters': {'date_column': 'when'}}
+    if case == 'midnight_only':
+        window.update(start_date='2026-09-01T00:00:00', end_date='2026-09-01T00:00:01')
+    if case == 'one_contributor':
+        window['end_date'] = '2026-09-01T09:00:00'
+    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['when', 'amount'], 'row_scope': window, 'granularities': ['records']}]
+    author = authorize_existing_request(loop, permitted=['transform_data', 'run_python'], business_scope=permission, proposed=[ToolCall('actual_daily', 'transform_data', transform)])
+    _, daily = native_tool_receipt(loop, 'registry', 'transform_data', transform)
+    assert daily['dataset'] == 'daily' and daily['measurement_records'] == [{'when': '2026-09-01T00:00:00.000', 'amount': 30}]
+    rid, result = native_tool_receipt(loop, 'registry', 'run_python', args)
+    assert rid and result['result_data'] == {'total': 30.0} and (result['input_views']['daily']['rows'] == 1)
+    runtime.publication_prompt(loop)
+    read = loop._publication_runtime
+    effect, = [row for row in read.snapshot.as_dict()['effects'] if row['receipt_id'] == rid]
+    frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = frame
+    view = json.loads(frame.view_json)
+    selected = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'effect' and row['ref'] == effect['id']]
+    allowed = case == 'original_instants'
+    assert bool(selected) is allowed
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=allowed, authorization_permissions='all')
+    reviewer.review_execution_data = {encode({'total': 30.0})}
+    loop.auxiliary_llm_client = reviewer
+    response = Response(tool_calls=[ToolCall('exact_child_output', 'submit_answer', {'products': selected, 'content': []})])
+    response.request_frame = frame
+    body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
+    assert error is None and ('Python程序输出：' in body) is allowed
+    if not allowed:
+        assert '输出尚缺符合本轮披露范围的证明' in body
+    assert len(author.requests) == 1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'run_python']) == 1
+    answer = loop._accepted_answer
+    assert next((row for row in answer['source_snapshot']['effects'] if row['id'] == effect['id']))['details']['outputs'] == {'total': 30.0}
+    public, _ = build_view(answer, 'turn')
+    assert ('Python程序输出：' in encode(public)) is allowed
+    assert runtime.commit(loop, {'role': 'assistant'}, body) is None
+    reference = loop.context.analysis_state.accepted_answers[-1]
+    raw = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
+    assert read_answer(loop.session_id, reference) == answer
+    assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
+    assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == raw

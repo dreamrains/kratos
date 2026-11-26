@@ -18,7 +18,7 @@ class WindowReview:
     def __init__(self, original, declaration, statement, *, missing_chart=False, wrong_window=False, chart_declaration=None):
         from tests.support.publication_runtime import _NativeProductModel
         self.guard = _NativeProductModel('', None, None, None, [], review_original=original,
-                                         review_proposals=[declaration, *([chart_declaration] if chart_declaration else [])])
+                                         review_proposals=[declaration, *([chart_declaration] if chart_declaration else [])], authorization_permissions='all')
         self.guard.review_hypotheses.add(statement)
         self.original, self.statement = original, statement
         self.missing_chart, self.wrong_window = missing_chart, wrong_window
@@ -246,7 +246,7 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     main=_NativeProductModel(prompt,'original','describe_dataset',
         dict(name='original',record_count=False,sum_columns=['amount']),[declaration],
         preparatory_calls=[('continue_analysis',{})],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'original','quantity':'mean'}])
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'original','quantity':'mean'}], authorization_permissions='all')
     reviewer=WindowReview(inputs['original'],inputs['declaration'],inputs['statement'])
     declare_review_original(reviewer.guard,original=prompt,proposals=[declaration])
     sdk=[]
@@ -261,7 +261,7 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     assert any(c['value']==20 and c['target'].get('statistic')=='mean' and c['scope']['dataset']=='original' for c in answer['source_snapshot']['claims'])
     assert read_answer(loop.session_id,original_ref)==old and original_path.read_bytes()==raw
     followup='继续原窗口命题，保留原正式答复，不新增测量。'
-    continued=_NativeProductModel(followup,None,'continue_analysis',{},[],expected_result_available=None)
+    continued=_NativeProductModel(followup,None,'continue_analysis',{},[],expected_result_available=None, authorization_permissions='all')
     declare_review_original(continued,original=inputs['original'],proposals=[inputs['declaration'],declaration])
     loop.client=loop.auxiliary_llm_client=continued
     count=len(state.tool_receipts)
@@ -309,3 +309,198 @@ def test_hypothesis_cold_metadata_check_uses_exact_owner_without_raw_access(engi
         answer['source_snapshot']['hypothesis_execution_contexts']))
     assert result['state']==('unassessed' if fault else 'current'),result
     assert path.read_bytes()==original and len(reviewer.requests)==1
+
+
+from tests.support.publication_runtime import AppClient, declare_review_original
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+def test_hypotheses_use_actual_measurements_without_a_plan(core_engine):
+    from tests.support.publication_runtime import _NativeProductModel
+    loop,_=core_engine
+    original='检验 orders 的 amount 变化，保留竞争解释和证据不足边界。'
+    statement='orders 的 amount 随时间上升。'
+    actions=[('propose_hypotheses',{'data':'orders','candidates':[
+        {'statement':statement,'claim_type':'descriptive','target_metrics':['amount']},
+        {'statement':'orders 的 amount 在观测窗口内保持不变。','claim_type':'descriptive','target_metrics':['amount']}]}),
+        ('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})]
+    author=_NativeProductModel('',None,None,None,[],actions,batch_actions=False, authorization_permissions='all')
+    loop.client=loop.auxiliary_llm_client=author
+    declare_review_original(loop,original=original)
+    events=list(loop.stream_turn(original))
+    assert not [e for e in events if e['type'] in {'error','suspended'}],events
+    from data_agent.agent.publication.accepted_answers import read_answer
+    answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    source=answer['source_snapshot']
+    assert len(source['hypotheses'])==2
+    assert source['hypothesis_execution_contexts']
+    assert any(c['target'].get('tool')=='analyze_time_series' for c in source['claims'])
+    assert len(author.authorization_requests)==1
+    for context in source['hypothesis_execution_contexts'].values():
+        assert context['business_requirement_id']
+        assert all(row['execution_binding_ref'] for row in context['executions'])
+
+
+
+def _three_original_hypothesis_requests(engine):
+    """Three original requests through the native business and once-review chain."""
+    from tests.test_native_business_contracts import PublicModel,seed,register_current_hypotheses
+    from tests.support.review_observation import observed_turn
+    from data_agent.agent.publication.accepted_answers import read_answer
+    loop,cfg=engine;seed(loop)
+    source=cfg.sessions_resolved/loop.session_id/'data'/'orders.pkl'
+    source_bytes=source.read_bytes()
+    assert loop.context.workspace.get('orders')['amount'].tolist()==[10]*6+[20]*6
+    originals=['当前描述假设','需要区分订单量因果影响','保留当前 amount 趋势原测量']
+    class Model(PublicModel):
+        def __init__(self,actions):
+            super().__init__(actions, root_kind='result', batch_actions=True, authorization_permissions='all')
+            self.coalesce_tools = {'continue_analysis', 'analyze_time_series'}
+            from data_agent.tools.registry import registry
+            for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
+            self.hypothesis_relations={'amount changes':'supported','orders cause amount changes':'unresolved'}
+            self.product_filters=[{'kind':'claim','tool':'analyze_time_series','dataset':'orders','parameters':{'time_series_output':'trend'}}]
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            for part in (p for p in request['parts'] if p['kind']=='hypothesis'):
+                refs=[c['id'] for c in request['claims'] if c['id'] in part['claim_refs']
+                    and c.get('target',{}).get('business_product',{}).get('parameters',{}).get('time_series_output')=='trend']
+                assert refs
+            assert any(r['text']==self.current_content for r in request['requirements'])
+        def review_live(self,view):
+            response=super().review_live(view)
+            document=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='request' and part['text']==originals[1]:
+                    document['decisions'][slot].update(disposition='gap',reason='候选解释：orders cause amount changes 仍未决；描述性趋势不能证明订单量因果影响。')
+            from data_agent.llm.client import Response
+            return Response(text=json.dumps(document,ensure_ascii=False))
+    register_current_hypotheses(loop,[
+        {'statement':'amount changes','claim_type':'descriptive','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}},
+        {'statement':'orders cause amount changes','claim_type':'causal','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}}])
+    trend=('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})
+    for content,actions in zip(originals,[[('continue_analysis',{}),trend],[('continue_analysis',{}),trend],[('continue_analysis',{})]]):
+        model=Model(actions);model.current_content=content;loop.client=loop.auxiliary_llm_client=model
+        before=len(loop.context.analysis_state.accepted_answers)
+        observed_turn(loop,content)
+        assert len(loop.context.analysis_state.accepted_answers)==before+1 and len(model.audit_requests)==1
+        answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+        current=next(r for r in answer['source_snapshot']['requirements'] if r['text']==content)
+        status=next(o['status'] for o in answer['requirement_outcomes'] if o['requirement_id']==current['id'])
+        assert status==('partial' if content==originals[1] else 'answered')
+    assert source.read_bytes()==source_bytes
+    return loop.context.analysis_state
+
+
+def test_three_original_hypothesis_requests_keep_exact_facts_relations_and_readable_gap(engine):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.renderer import accepted_render_rows,rendered_text
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from contextvars import Context
+    state=_three_original_hypothesis_requests(engine);loop,cfg=engine
+    answers=[read_answer(loop.session_id,r) for r in state.accepted_answers]
+    supported=[r for a in answers for r in accepted_render_rows(a,{'hypothesis'},visible=True) if r.get('relation')=='supported']
+    unresolved=[(a,r) for a in answers for r in accepted_render_rows(a,{'hypothesis'},visible=True) if r.get('relation')=='unresolved']
+    assert supported and unresolved
+    a,r=next((a,r) for a,r in unresolved if 'orders cause amount changes' in rendered_text(a,r))
+    assert r['semantic_reviewed'] and '未决' in rendered_text(a,r)
+    root=next(req for req in a['source_snapshot']['requirements'] if req['source_request']=='需要区分订单量因果影响')
+    outcome=next(o for o in a['requirement_outcomes'] if o['requirement_id']==root['id'])
+    assert outcome['status']=='partial'
+    request_trace=next(t for t in a['render_trace'] if t['kind']=='request' and root['id'] in t['requirement_ids'])
+    explanation=rendered_text(a,request_trace)
+    assert explanation and explanation not in {ref['answer_id'] for ref in state.accepted_answers}
+    assert '候选解释：orders cause amount changes' in explanation and '未决' in explanation
+    before={cfg.sessions_resolved/loop.session_id/ref['path']:(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes() for ref in state.accepted_answers}
+    app=create_app();app.config['agent_manager']=AgentManager(client_factory=lambda **_:object())
+    def cold():
+        with app.test_client() as http:
+            for answer in answers:
+                message=next(m for m in load_session(loop.session_id)['messages'] if m.get('answer_id')==answer['answer_id'])
+                response=http.get('/api/sessions/'+loop.session_id+'/replies/'+message['reply_id']+'/evidence')
+                assert response.status_code==200 and response.get_json()['body']==answer['body']
+                assert read_answer(loop.session_id,message['answer_ref'])==answer
+    Context().run(cold)
+    assert all(path.read_bytes()==raw for path,raw in before.items())
+
+
+def test_original_hypothesis_archive_fault_preserves_independent_actual_measurements(engine):
+    from data_agent.agent.publication.snapshots import snapshot_for_turn
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.products import read_products
+    from pathlib import Path
+    state=_three_original_hypothesis_requests(engine);loop,cfg=engine
+    before=read_answer(loop.session_id,state.accepted_answers[-1])
+    healthy=snapshot_for_turn(loop,_save=False).as_dict()
+    assert healthy['hypotheses'] and healthy['claims']
+    original=Path(state.hypothesis_sets[0]['artifact_path']);raw=original.read_bytes()
+    original.write_bytes(b'{}')
+    try:
+        broken=snapshot_for_turn(loop,_save=False).as_dict()
+        assert not broken['hypotheses']
+        assert any(read_products(state,r)[0] for r in state.tool_receipts if r['tool_name']=='analyze_time_series')
+        assert read_answer(loop.session_id,state.accepted_answers[-1])==before
+    finally:original.write_bytes(raw)
+
+
+def test_original_hypothesis_source_change_rejects_current_measurements_and_keeps_history(engine):
+    import pandas as pd
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.support.source_units import changed_original_data
+    state=_three_original_hypothesis_requests(engine);loop,cfg=engine
+    originals=[read_answer(loop.session_id,r) for r in state.accepted_answers]
+    receipt=next(r for r in state.tool_receipts if r['tool_name']=='analyze_time_series')
+    assert read_products(state,receipt)[0]
+    before=loop.context.workspace._publication_data_identity('orders')
+    with changed_original_data(loop,'orders',pd.DataFrame({'amount':[99]})) as changed:
+        assert changed.context.workspace._publication_data_identity('orders')!=before
+        with pytest.raises(ValueError):read_products(changed.context.analysis_state,receipt)
+        assert [read_answer(loop.session_id,r) for r in state.accepted_answers]==originals
+
+
+def test_named_version_replacement_keeps_original_answers_and_publishes_only_new_measurement(engine):
+    from tests.test_native_business_contracts import PublicModel
+    state=_three_original_hypothesis_requests(engine);loop,cfg=engine
+    from data_agent.agent.publication.accepted_answers import read_answer
+    old_ids={r['ref'] for ref in state.accepted_answers for r in read_answer(loop.session_id,ref)['render_trace'] if r['kind'] in {'claim','hypothesis'} and r['disposition']=='accepted'}
+    originals={cfg.sessions_resolved/loop.session_id/ref['path']:(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
+        for ref in state.accepted_answers}
+    source=cfg.project_resolved/'orders-new.csv';source.parent.mkdir(parents=True,exist_ok=True)
+    source.write_text('amount\n99\n',encoding='utf-8')
+    content='当前新版 amount 合计'
+    class Model(PublicModel):
+        def __init__(self):
+            super().__init__([('reload_data',{'source':str(source),'name':'orders'}),
+                ('replace_current_analysis_source',{'data':'orders','replacement':'orders'}),
+                ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],root_kind='result', authorization_permissions='all')
+            from data_agent.tools.registry import registry
+            for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
+            self.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','metric':'amount','statistic':'sum'},
+                {'kind':'effect','action':'reload_data'},{'kind':'effect','action':'replace_current_analysis_source'}]
+        def observe_host_review(self,request):
+            super().observe_host_review(request)
+            support=[c for c in request['claims'] if c.get('target',{}).get('tool')=='describe_dataset'
+                and c['target'].get('metric')=='amount' and c['target'].get('statistic')=='sum']
+            assert len(support)==1 and support[0]['value']==99
+        def review_live(self,view):
+            response=super().review_live(view)
+            document=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='request' and part['text']!=content:
+                    document['decisions'][slot].update(disposition='gap',
+                        reason='Original new sum is computed; old hypotheses have not been reverified on the new source.')
+            from data_agent.llm.client import Response
+            return Response(text=json.dumps(document,ensure_ascii=False))
+    model=Model();loop.client=loop.auxiliary_llm_client=model
+    from tests.support.review_observation import observed_turn
+    before=len(state.accepted_answers);observed_turn(loop,content)
+    assert len(state.accepted_answers)==before+1 and len(model.audit_requests)==1
+    assert all(p.read_bytes()==raw for p,raw in originals.items())
+    from data_agent.agent.publication.answer_source import build_view
+    answer=read_answer(loop.session_id,state.accepted_answers[-1]);view,_=build_view(answer,'turn')
+    assert any(c['value']==99 for c in view['claims'])
+    assert not old_ids & {c['id'] for c in view['claims']}
+    assert not any(r.get('semantic_reviewed') and r.get('relation') in {'supported','refuted'} for r in answer['render_trace'] if r['kind']=='hypothesis')

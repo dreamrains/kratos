@@ -132,7 +132,7 @@ def test_product_observation_is_available_before_stream_terminal(tmp_path, monke
     monkeypatch.setattr(driver.requests, 'post', lambda *a, **kw: Live([]))
     body = 'A visible result'
     def get_projection(method, url):
-        if url.endswith('/trust'):
+        if url.endswith('/analysis'):
             return {'inflight_reply': {'turn_id': 'live', 'content': body}}
         return {'status': 'completed', 'turn_id': 'live'}
 
@@ -296,22 +296,6 @@ def test_accounting_stop_marks_remaining_cases_without_sending_them(tmp_path, mo
     assert records[-1]["scenario"]=="M02" and records[-1]["classification"]=="blocked_not_started"
 
 
-def test_export_checks_http_download_against_owned_bytes_and_original_body(tmp_path, monkeypatch):
-    driver=_driver()
-    path=tmp_path/"sessions/s1/reports/out.md"
-    path.parent.mkdir(parents=True)
-    path.write_bytes(b"exported original body")
-    monkeypatch.setattr(driver,"_json",lambda *args:{"status":"exported","artifact_path":"sessions/s1/reports/out.md"})
-    class Response:
-        content=b"exported original body"
-        def raise_for_status(self):pass
-    monkeypatch.setattr(driver.requests,"get",lambda *args,**kw:Response())
-    snapshot={"accepted_answers":{"a1":{"body":"original body"}}}
-    assert driver._export_evidence("http://local",tmp_path,"s1",snapshot)["content_verified"]
-    assert not driver._export_evidence("http://local",tmp_path,"s1",{"accepted_answers":{}})["content_verified"]
-    Response.content=b"different download"
-    with pytest.raises(RuntimeError,match="owned export bytes"):
-        driver._export_evidence("http://local",tmp_path,"s1",snapshot)
 
 
 @pytest.mark.parametrize("failure", ["projection", "tool", "host_failure", "confirmation", "sha", "sse", "cross_session", "unknown", "budget"])
@@ -505,20 +489,6 @@ def test_sse_rejects_cross_session_stale_or_missing_turn_identity(monkeypatch, t
         driver._chat("http://local","/api/chat",{"message":"frozen"})
 
 
-@pytest.mark.parametrize("changed",[False,True])
-def test_export_normalizes_only_line_endings_and_still_rejects_missing_content(tmp_path,monkeypatch,changed):
-    driver=_driver();path=tmp_path/"sessions/s1/reports/out.md";path.parent.mkdir(parents=True)
-    content="来源\r\n金额：120\r\n限制：仅当前文件".encode("utf-8")
-    if changed:content=content.replace(b"120",b"999")
-    path.write_bytes(content)
-    monkeypatch.setattr(driver,"_json",lambda *a:{"status":"exported","artifact_path":"sessions/s1/reports/out.md"})
-    class Response:
-        def raise_for_status(self):pass
-    response=Response();response.content=content
-    monkeypatch.setattr(driver.requests,"get",lambda *a,**k:response)
-    result=driver._export_evidence("http://local",tmp_path,"s1",{"accepted_answers":{"a1":{"body":"来源\n金额：120\n限制：仅当前文件"}}})
-    assert result["content_verified"] is (not changed)
-    assert result["download_bytes"]==len(content)
 
 
 @pytest.mark.parametrize("host_gap", [None,{"status":"failed"},{"status":"evidence_insufficient"}])

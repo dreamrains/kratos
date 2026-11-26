@@ -72,7 +72,7 @@ def test_one_complete_slot_delivers_original_objects_and_useful_analysis(engine,
 def test_partial_six_source_explanation_is_completed_without_recomputing_facts_or_charts(engine, tmp_path, monkeypatch):
     """Named current neighbor; the sealed M03 matrix wording is unchanged."""
     from plotly.graph_objects import Figure
-    from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
     monkeypatch.setattr(Figure,'to_image',lambda *a,**k: (_ for _ in ()).throw(OSError('HTML required')))
@@ -152,7 +152,7 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
         assert set(wire['unselected_evidence']).isdisjoint(product['source'] for product in wire['products'].values() if product['kind']=='claim')
         assert read_answer(sid,ref)==old and old_path.read_bytes()==old_bytes
         assert all((engine[1].sessions_resolved/sid/row['path']).read_bytes()==chart_bytes[row['id']] for row in old['artifact_refs'])
-        _cold_refresh_export(engine[1],sid,current_saved,answer)
+        _cold_refresh_answer(engine[1],sid,current_saved,answer)
         (tmp_path/'partial-continuation.json').write_text(json.dumps({'original_neighbor':original,
             'old':old,'new':answer,'wire':wire,'old_bytes_sha256':hashlib.sha256(old_bytes).hexdigest()},ensure_ascii=False),encoding='utf-8')
 

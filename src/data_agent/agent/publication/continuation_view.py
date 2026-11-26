@@ -2,7 +2,7 @@
 
 An old answer is offered by exact identity. Its full body is loaded only after
 selection; current obligations and deliberately read evidence keep their values.
-Canonical history, workbench products and publication proofs are unchanged.
+Canonical history, current products and publication proofs are unchanged.
 """
 from copy import deepcopy
 import re
@@ -128,7 +128,7 @@ def readback_product_choices(loop, root, baselines, headers, canonical_products,
     return values, records, unavailable
 
 
-def partial_delivery_refs(host, request_id, baselines, *, rule_context=None,
+def partial_delivery_refs(host, request_id, baselines, *,
                           rewrite_origins=None):
     """Find previously rendered products with the exact current proof.
 
@@ -215,7 +215,7 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None,
                                 raise ContractError('execution_text_current', '执行文本的原产品已变化。')
                             execution_texts.append({key:deepcopy(proof[key]) for key in ('text','origin')})
                         validate_host_bindings({'claims':list(product_maps['claim'].values()),
-                            'requirements':list(current.values()),'rule_context':rule_context or {},
+                            'requirements':list(current.values()),
                             'execution_texts':execution_texts},
                             part)
                         valid_texts.append(part)
@@ -233,8 +233,7 @@ def partial_delivery_refs(host, request_id, baselines, *, rule_context=None,
                 offered = set().union(*refs.values()) | {part['part_id'] for part in texts}
                 spans = checked.setdefault(rid, [])
                 checks = []
-                if (continuation_requirement_identity(original) == continuation_requirement_identity(requirement)
-                        and baseline.get('rule_context', {}) == (rule_context or {})):
+                if continuation_requirement_identity(original) == continuation_requirement_identity(requirement):
                     for check in baseline.get('published_checks', {}).get(rid, ()):
                         source = check['source']
                         span = source['start'], source['end']

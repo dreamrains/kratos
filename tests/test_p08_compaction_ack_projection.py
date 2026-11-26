@@ -37,34 +37,23 @@ def _save_compacted_session(tmp_path, monkeypatch, sid):
 
 
 def test_compaction_ack_does_not_steal_reply_identity(tmp_path, monkeypatch):
-    _save_compacted_session(tmp_path, monkeypatch, "ack-export-1")
-    from data_agent.tools.report import export_assistant_reply
+    _save_compacted_session(tmp_path,monkeypatch,'ack-export-1')
+    from data_agent.session.history import load_session
+    from data_agent.session.public_messages import assistant_replies
+    raw=load_session('ack-export-1')['messages']
+    projected=public_messages(raw,'ack-export-1')
+    replies=assistant_replies(raw,'ack-export-1')
+    assert replies[-1]['reply_id']==_ORIGINAL_REPLY_ID
+    assert replies[-1]['content']==_FINAL_ANSWER
+    assert next(m for m in projected if m.get('reply_id')==_ORIGINAL_REPLY_ID)['content']==_FINAL_ANSWER
 
-    # 前端在压缩前收到的身份：reply_id=原组 id，内容=无 ACK 的分组
-    result = export_assistant_reply(
-        "ack-export-1", _FINAL_ANSWER, "markdown", reply_id=_ORIGINAL_REPLY_ID,
-    )
 
-    assert result.get("artifact_path"), result
-
-
-def test_compaction_ack_is_not_projected_or_exported(tmp_path, monkeypatch):
-    _save_compacted_session(tmp_path, monkeypatch, "ack-export-2")
-    from data_agent.tools.report import export_assistant_reply
-
-    projected = public_messages(
-        json.loads(
-            (tmp_path / "sessions" / "ack-export-2" / "conversation.json").read_text(encoding="utf-8")
-        ),
-        "ack-export-2",
-    )
-    assert all(msg.get("content") != "好的，继续。" for msg in projected)
-
-    result = export_assistant_reply("ack-export-2", _FINAL_ANSWER, "markdown")
-    assert result.get("artifact_path"), result
-    text = (tmp_path / result["artifact_path"]).read_text(encoding="utf-8")
-    assert "好的，继续。" not in text
-    assert "12 条订单，合计 120" in text
+def test_compaction_ack_is_not_projected(tmp_path, monkeypatch):
+    _save_compacted_session(tmp_path,monkeypatch,'ack-export-2')
+    raw=json.loads((tmp_path/'sessions'/'ack-export-2'/'conversation.json').read_text(encoding='utf-8'))
+    projected=public_messages(raw,'ack-export-2')
+    assert all(m.get('content')!='好的，继续。' for m in projected)
+    assert any(m.get('content')==_FINAL_ANSWER for m in projected)
 
 
 def test_genuine_ack_wording_away_from_marker_is_kept(tmp_path, monkeypatch):

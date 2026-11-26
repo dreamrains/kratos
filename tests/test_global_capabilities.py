@@ -32,31 +32,6 @@ def _reset_config(monkeypatch, tmp_path):
 import pytest
 
 
-def test_rule_persistence_show_merges_only_global_and_current_session(tmp_path,monkeypatch):
-    from data_agent.config import get_config
-    from data_agent.knowledge.rules import ProjectRules
-    from data_agent.tools import knowledge_tools
-    from data_agent.tools.registry import registry
-    from data_agent.agent.context import AgentContext,use_agent_context
-    from data_agent.session.workspace import Workspace
-    cfg=get_config();monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
-    rules=ProjectRules(path=tmp_path/"global_rules.md");rules.path.write_text("GLOBAL_RULE",encoding="utf-8")
-    rules._session_knowledge_path("rules_A").write_text("LOCAL_A",encoding="utf-8")
-    rules._session_knowledge_path("rules_B").write_text("LOCAL_B",encoding="utf-8")
-    monkeypatch.setattr(knowledge_tools,"get_project_rules",lambda:rules)
-    for sid,own,other in [("rules_A","LOCAL_A","LOCAL_B"),("rules_B","LOCAL_B","LOCAL_A")]:
-        from data_agent.agent.loop import AgentLoop
-        loop=AgentLoop(client=object(),session_id=sid)
-        with use_agent_context(loop.context):
-            native_operation_request(loop,'显示当前会话规则及全局规则，不读取其他会话规则。',['show_project_rules'])
-            from data_agent.llm.client import ToolCall
-            from tests.support.execution_authorization import authorize_existing_request
-            authorize_existing_request(loop,permitted=('show_project_rules',),
-                proposed=[ToolCall('current_rules','show_project_rules',{})])
-            receipt,result=native_tool_receipt(loop,'registry','show_project_rules',{},result_kind='tool')
-            assert not result.is_error,result
-            value=result.summary
-            assert "GLOBAL_RULE" in value and own in value and other not in value
 
 
 def test_retired_remote_tools_and_management_have_no_runtime_surface():
@@ -108,3 +83,57 @@ def test_static_method_directory_and_exact_read_have_no_management_state(engine)
         assert client.get('/api/skills').get_json() == rows
         assert client.post('/api/skills',json={'name':'new','source':'arbitrary'}).status_code == 405
         assert client.post('/api/skills/full_report/disable').status_code == 404
+
+
+def test_removed_peripheral_products_have_no_tools_commands_or_routes():
+    from data_agent.tools import discover_tools
+    from data_agent.tools.registry import registry
+    from data_agent.web.app import create_app
+    discover_tools()
+    retired={'export_conversation','search_knowledge','retrieve_knowledge_context','show_project_rules'}
+    assert retired.isdisjoint(registry._tools) and 'export_data' in registry._tools
+    app=create_app()
+    routes={r.rule for r in app.url_map.iter_rules()}
+    assert not {f'/api/sessions/<session_id>/{suffix}' for suffix in ('trust','export','export-reply')} & routes
+    assert not any(r.startswith(('/api/management/','/api/knowledge/')) for r in routes)
+    with app.test_client() as http:
+        capabilities=http.get('/api/capabilities').get_json()
+        assert {'export','report'}.isdisjoint(c['name'] for c in capabilities['commands'])
+        assert not any('export-reply' in path or path.endswith('/trust') for path in capabilities['endpoints'])
+
+
+def test_web_capabilities_describe_cli_parity_and_local_mode():
+    from data_agent.web.app import create_app
+
+    app = create_app()
+    client = app.test_client()
+    resp = client.get("/api/capabilities")
+
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["terminology"]["primary_entity"] == "project"
+    assert body["mode"]["profile"] == "local_personal_client"
+    assert body["mode"]["local_execution"] is True
+    assert body["privacy"]["default_host"] == "127.0.0.1"
+    assert body['privacy']['llm_role'] == 'request_understanding_analysis_and_explanation'
+    assert '/api/upload' in body['endpoints'] and '/api/uploads' not in body['endpoints']
+    assert any(rule.rule=='/api/upload' and 'POST' in rule.methods for rule in app.url_map.iter_rules())
+
+    command_names = {item["name"] for item in body["commands"]}
+    assert {"project", "analysis"} <= command_names
+    assert not {"report","export"} & command_names
+
+    assert "tasks" not in command_names
+    assert client.get("/api/tasks").status_code == 404
+
+    project = next(item for item in body["commands"] if item["name"] == "project")
+    assert project["variants"] == ["create", "list", "select"]
+    assert project["cli"] == ["/project create", "/project list", "/project select"]
+    assert project["api"] == ["/api/projects", "/api/sessions"]
+
+    capability_ids = {item["id"] for item in body["capabilities"]}
+    assert "fallback.python" in capability_ids
+    assert "artifact.conversation_export" not in capability_ids
+    assert "artifact.analysis_brief" not in capability_ids
+    assert "artifact.formal_report" not in capability_ids
+    assert "/api/sessions/<session_id>/report" not in body["endpoints"]

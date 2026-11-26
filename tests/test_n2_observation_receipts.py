@@ -29,7 +29,7 @@ def test_current_projection_changes_are_observed_without_signing_usefulness(monk
                    ('current', 'incidental row count'), ('current', 'requested comparison')])
     def read(method, url):
         if url.endswith('/run-state'): return state
-        assert method == 'GET' and url.endswith('/owned/trust')
+        assert method == 'GET' and url.endswith('/owned/analysis')
         turn, content = next(bodies)
         return {'inflight_reply': {'turn_id': turn, 'content': content}}
     monkeypatch.setattr(driver.requests, 'post', lambda *a, **k: Stream())

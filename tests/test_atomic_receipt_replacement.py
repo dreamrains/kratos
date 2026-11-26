@@ -118,3 +118,41 @@ def test_detail_identity_never_overwrites_a_different_result(tmp_path, monkeypat
     with pytest.raises(ValueError, match='identity collision'):
         persist_detail('immutable_detail', 'same_call', {'value':2})
     assert path.read_bytes() == original
+
+
+from tests.support.execution_authorization import authorize_description_request as authorize
+from tests.support.execution_authorization import business_scope as scope
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+def test_hot_auto_save_preserves_changed_durable_source_and_c14_stops_next_read(core_engine,monkeypatch):
+    from pathlib import Path
+    import pandas as pd
+    from functools import wraps
+    from data_agent.config import get_config
+    from data_agent.tools.registry import registry
+    from tests.support.source_units import external_source_write
+    from tests.support.publication_runtime import native_tool_receipt
+    loop,_=core_engine
+    author=authorize(loop,scope(operations=('inspection',)))
+    rid,result=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':1})
+    assert rid and result['observation']['source_rows']==12 and result['data'][0]['amount']==10
+    directory=get_config().sessions_resolved/loop.session_id
+    original=next((directory/'data').glob('orders.*'))
+    old=original.read_bytes()
+    external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
+    changed=original.read_bytes()
+    assert changed!=old
+    metadata=(directory/'workspace_meta.json').read_bytes()
+    loop._auto_save()
+    assert original.read_bytes()==changed and (directory/'workspace_meta.json').read_bytes()==metadata
+    import sys
+    producer=registry.get('preview_data').func;calls=[]
+    previous=sys.getprofile()
+    def observe(frame,event,arg):
+        if event=='call' and frame.f_code is producer.__code__:calls.append(True)
+    sys.setprofile(observe)
+    try:rid,error=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':2})
+    finally:sys.setprofile(previous)
+    assert not rid and error['error_type']=='stale_request_source'
+    assert not calls and len(author.requests)==1
+    assert original.read_bytes()==changed

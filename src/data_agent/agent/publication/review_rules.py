@@ -1,31 +1,13 @@
-"""Request-local rule origins, not business confirmations or a fact store."""
-from copy import deepcopy
+"""Reference the actual tools' necessary method conditions."""
 
 from .contracts import ContractError, digest, encode
 
 
-def validate_rule_context(context):
-    if not context:
-        return {}
-    if set(context) != {'prompt', 'layers', 'sha256'} or context['sha256'] != digest(encode(context['layers'])):
-        raise ContractError('audit_rule_identity', '生效规则快照身份不一致。')
-    for layer in context['layers']:
-        if (set(layer) != {'scope', 'source', 'text', 'sha256'}
-                or layer['scope'] not in {'global', 'object', 'session'}
-                or layer['sha256'] != digest(layer['text'])):
-            raise ContractError('audit_rule_identity', '规则层内容与实际原始来源不一致。')
-    merged='\n---\n'.join(layer['text'] for layer in context['layers'] if layer['text'].strip())
-    expected='<project_rules>\n'+merged+'\n</project_rules>' if merged.strip() else '(无项目规则)'
-    if context['prompt'] != expected:
-        raise ContractError('audit_rule_identity', '审核规则不是主请求实际使用的合并内容。')
-    return deepcopy(context)
 
 
-def rule_catalog(request):
+def rule_catalog():
     from data_agent.tools.eda import review_method_preconditions
-    context=validate_rule_context(request.get('rule_context', {}))
-    from data_agent.knowledge.rules import statistical_conventions
-    rules=statistical_conventions(context.get('layers', []))
+    rules={}
     for name, condition in review_method_preconditions().items():
         rules[name]={'kind':'method_condition',**condition,
             'definition_sha256':digest(encode(condition)),

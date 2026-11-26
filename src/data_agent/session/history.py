@@ -56,25 +56,13 @@ def _session_dir(session_id: str) -> Path:
         raise ValueError("Invalid session id")
     d = _sessions_dir() / session_id
     d.mkdir(parents=True, exist_ok=True)
-    for sub in ("analyses", "charts", "reports"):
+    for sub in ("analyses", "charts"):
         (d / sub).mkdir(exist_ok=True)
     return d
 
 
-def _try_index_session_evidence(session_id: str) -> None:
-    try:
-        from data_agent.knowledge.evidence import EvidenceStore
-
-        EvidenceStore().index_session(session_id)
-    except Exception:
-        logger.debug("Session evidence indexing skipped", exc_info=True)
 
 
-def session_knowledge_dir(session_id: str) -> Path:
-    """返回会话级知识目录路径，自动创建。"""
-    d = _session_dir(session_id) / "knowledge"
-    d.mkdir(exist_ok=True)
-    return d
 
 
 # ── JSONL 追加式持久化 ──────────────────────────────────────
@@ -294,7 +282,6 @@ def save_session(
     merge_protect: bool = True,
     expected_history_revision: int | None = None,
     expected_history_sha256: str | None = None,
-    index_evidence: bool = True,
 ) -> str:
     """保存会话到 sessions/<session_id>/。写入 conversation.json 并清空 JSONL。
 
@@ -373,8 +360,6 @@ def save_session(
     unlink_with_rollback(sdir / "conversation.jsonl")
     _write_json_atomic(sdir / "meta.json", meta)
 
-    if index_evidence:
-        _try_index_session_evidence(session_id)
 
     return session_id
 
@@ -749,10 +734,6 @@ def session_charts_dir(session_id: str) -> Path:
     return d
 
 
-def session_reports_dir(session_id: str) -> Path:
-    d = _session_dir(session_id) / "reports"
-    d.mkdir(exist_ok=True)
-    return d
 
 
 # ── 分析记录归档 ──────────────────────────────────────────
@@ -938,7 +919,7 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
             raise CanonicalHistoryConflict("History changed before accepted answer commit")
         if answer["schema"]!=SCHEMA or answer["session_id"]!=session_id or digest(answer["body"])!=answer["content_sha256"]:
             raise ValueError("Invalid accepted answer identity")
-        old_refs, old_scopes, old_updated = state.accepted_answers, state.workbench_answers, state.updated_at
+        old_refs, old_updated = state.accepted_answers, state.updated_at
         path=sdir/"analyses"/("answer_"+answer["answer_id"][-24:]+".json")
         original_bytes = path.read_bytes() if path.exists() else None
         if original_bytes is not None and encode(json.loads(original_bytes)) != encode(answer):
@@ -960,12 +941,6 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
                     raise OSError("Accepted answer could not be read back")
                 reference = {key: answer[key] for key in ("answer_id", "snapshot_digest", "content_sha256")}
                 reference.update(path=path_from_session, sha256="sha256:"+hashlib.sha256(raw).hexdigest())
-                # Cache actual accepted membership, including reviewed advice.
-                # Empty consultation membership skips reads through the same
-                # index; a mode label cannot hide formal guidance.
-                from data_agent.agent.workbench_view import workbench_answer_scope
-                owners = {row['id']: row.get('request_requirement_id') for row in state.tool_receipts}
-                state.workbench_answers = {**old_scopes, reference['sha256']: workbench_answer_scope(answer, owners)}
                 state.accepted_answers = [r for r in old_refs if r["answer_id"] != reference["answer_id"]] + [reference]
                 state_path = state.save()
                 if encode(json.loads(state_path.read_bytes())) != encode(state.to_dict()):
@@ -987,7 +962,7 @@ def commit_accepted_answer(session_id, messages, assistant_msg, state, answer, e
                 if interrupt_event.is_set():
                     raise ContractError("cancelled", "本轮已停止。")
         except BaseException:
-            state.accepted_answers, state.workbench_answers, state.updated_at = old_refs, old_scopes, old_updated
+            state.accepted_answers, state.updated_at = old_refs, old_updated
             raise
         return committed
 
@@ -1122,8 +1097,7 @@ def rewind_session(session_id, round_num=None, loop=None, *, undo=False, runs=No
                     if archived.read_bytes()!=raw:
                         raise OSError('Original canonical history could not be archived exactly')
                 save_session(replacement,session_id,merge_protect=False,
-                    expected_history_revision=snapshot.revision,expected_history_sha256=snapshot.sha256,
-                    index_evidence=False)
+                    expected_history_revision=snapshot.revision,expected_history_sha256=snapshot.sha256)
                 state.save(archive_current=True)
                 written=load_canonical_history(session_id)
                 if written.sha256 != _history_sha256(replacement):
@@ -1169,7 +1143,6 @@ def rewind_session(session_id, round_num=None, loop=None, *, undo=False, runs=No
                 if scope_before is not None and callable(getattr(loop,'_AgentLoop__context_operation',None)):
                     loop._AgentLoop__context_operation('bind_dispatch',scope_before)
             raise
-        _try_index_session_evidence(session_id)
         return {'message':('Restored the exact pre-rewind history and business state' if undo else
                     f'Rewound to before round {round_num}, removed {removed} messages'),
                 'removed':removed,'round':round_num,'user_message':target if isinstance(target,str) else '',

@@ -96,103 +96,105 @@ def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
     _, cfg = engine
-    denied = case in {"positive_inf", "negative_inf", "excel_bytes"}
-    fmt = "json" if case in {"positive_inf","negative_inf"} else "excel" if case.startswith("excel_") else case
-    content = "只将当前experiment完整导出为指定格式文件，提供本次下载。"
-    args = {"name": "experiment", "path": "output/current." + {"excel": "xlsx"}.get(fmt, fmt), "fmt": fmt}
-    specs = [{"kind": "artifact", "scope": {"datasets": ["experiment"]}}]
-    ExportModel=_NativeProductModel
-    model = ExportModel(content, "experiment", tool, args, specs)
+    denied = case in {'positive_inf', 'negative_inf', 'excel_bytes'}
+    fmt = 'json' if case in {'positive_inf', 'negative_inf'} else 'excel' if case.startswith('excel_') else case
+    content = '只将当前experiment完整导出为指定格式文件，提供本次下载。'
+    args = {'name': 'experiment', 'path': 'output/current.' + {'excel': 'xlsx'}.get(fmt, fmt), 'fmt': fmt}
+    specs = [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}]
+    ExportModel = _NativeProductModel
+    model = ExportModel(content, 'experiment', tool, args, specs)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
-    sid = "s3_export_" + tool + "_" + case
+    sid = 's3_export_' + tool + '_' + case
     loop = manager.get_or_create(sid)
-    frame = pd.DataFrame({"amount": [0.423456789012345, 2.5], "text": ["中文", "original"]})
-    if fmt == "json":
-        frame["amount"] = [1.2345678901234567, 5e-324]
-        frame["when"] = [pd.Timestamp("2026-10-11T12:34:56.123456789+08:00"), pd.NaT]
-    if case == "excel_high":
-        frame["amount"] = [1.2345678901234567, 2.5]
-        frame["large"] = pd.Series([9007199254740993, 42], dtype="Int64")
-        frame["text"] = ["=1+1", "plain"]
-    if case == "excel_time":
-        frame["when"] = [pd.Timestamp("2026-10-11T12:34:56.123456789+08:00"), pd.NaT]
-        frame["elapsed"] = [pd.Timedelta("1 days 00:00:00.123456789"), pd.NaT]
-    if case == "excel_bytes": frame["raw_bytes"] = [b"abc", b"def"]
-    if case in {"positive_inf","negative_inf"}: frame["amount"] = [float("inf") if case == "positive_inf" else -float("inf"), 2.5]
+    frame = pd.DataFrame({'amount': [0.423456789012345, 2.5], 'text': ['中文', 'original']})
+    if fmt == 'json':
+        frame['amount'] = [1.2345678901234567, 5e-324]
+        frame['when'] = [pd.Timestamp('2026-10-11T12:34:56.123456789+08:00'), pd.NaT]
+    if case == 'excel_high':
+        frame['amount'] = [1.2345678901234567, 2.5]
+        frame['large'] = pd.Series([9007199254740993, 42], dtype='Int64')
+        frame['text'] = ['=1+1', 'plain']
+    if case == 'excel_time':
+        frame['when'] = [pd.Timestamp('2026-10-11T12:34:56.123456789+08:00'), pd.NaT]
+        frame['elapsed'] = [pd.Timedelta('1 days 00:00:00.123456789'), pd.NaT]
+    if case == 'excel_bytes':
+        frame['raw_bytes'] = [b'abc', b'def']
+    if case in {'positive_inf', 'negative_inf'}:
+        frame['amount'] = [float('inf') if case == 'positive_inf' else -float('inf'), 2.5]
     with use_agent_context(loop.context):
-        persist_original_data(loop,"experiment", frame)
-        identity = loop.context.workspace._publication_data_identity("experiment")
+        persist_original_data(loop, 'experiment', frame)
+        identity = loop.context.workspace._publication_data_identity('experiment')
         from data_agent.tools.data_io import _record_trust_workflow
-        _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset="experiment", df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path="")
+        _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset='experiment', df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
     app = app_with_manager(manager)
     with app.test_client() as http:
-        response = http.post("/api/chat", json={"session_id": sid, "message": content})
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content})
         events = read_sse_events(response)
-        ends = [d for e, d in events if e == "turn_end"]
+        ends = [d for e, d in events if e == 'turn_end']
         if denied:
-            assert len(ends)==1 and ends[0]["status"]=="failed",events
+            assert len(ends) == 1 and ends[0]['status'] == 'failed', events
             assert not loop.context.analysis_state.accepted_answers
-            assert not list((cfg.sessions_resolved/sid/"output").glob("export_*"))
-            assert any(m.get("role")=="tool" and ("Excel导出拒绝" if case=="excel_bytes" else "JSON导出拒绝") in m.get("content","") for m in loop.messages)
-            assert not any(r["tool_name"]==tool for r in loop.context.analysis_state.tool_receipts)
-            assert not any(m.get("answer_ref") for m in http.get("/api/sessions/"+sid).get_json()["messages"])
+            assert not list((cfg.sessions_resolved / sid / 'output').glob('export_*'))
+            assert any((m.get('role') == 'tool' and ('Excel导出拒绝' if case == 'excel_bytes' else 'JSON导出拒绝') in m.get('content', '') for m in loop.messages))
+            assert not any((r['tool_name'] == tool for r in loop.context.analysis_state.tool_receipts))
+            assert not any((m.get('answer_ref') for m in http.get('/api/sessions/' + sid).get_json()['messages']))
             return
-        assert len(ends)==1 and ends[0]["status"]=="completed",events
-        saved=load_session(sid)["messages"][-1];answer=read_answer(sid,saved["answer_ref"])
-        assert answer["body"]==saved["content"]==ends[0]["reply_content"]
-        assert answer["requirement_outcomes"][0]["status"] == "answered", answer
-        req = next(r for r in answer["source_snapshot"]["requirements"] if not r["withdrawn"])
-        assert published_refs(answer,"artifact") and not req["claim_ids"]
-        artifact = next(a for a in answer["source_snapshot"]["artifacts"] if a["id"] == published_refs(answer,"artifact")[0])
-        download = http.get("/api/files/sessions/" + sid + "/" + artifact["path"])
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        saved = load_session(sid)['messages'][-1]
+        answer = read_answer(sid, saved['answer_ref'])
+        assert answer['body'] == saved['content'] == ends[0]['reply_content']
+        assert answer['requirement_outcomes'][0]['status'] == 'answered', answer
+        req = next((r for r in answer['source_snapshot']['requirements'] if not r['withdrawn']))
+        assert published_refs(answer, 'artifact') and (not req['claim_ids'])
+        artifact = next((a for a in answer['source_snapshot']['artifacts'] if a['id'] == published_refs(answer, 'artifact')[0]))
+        download = http.get('/api/files/sessions/' + sid + '/' + artifact['path'])
         assert download.status_code == 200, artifact
-        actual = cfg.sessions_resolved / sid / artifact["path"]
+        actual = cfg.sessions_resolved / sid / artifact['path']
         assert download.data == actual.read_bytes()
-        if fmt == "json":
+        if fmt == 'json':
             records = json.loads(download.data)
-            assert [r["amount"] for r in records] == frame["amount"].tolist()
-            assert [r["when"] for r in records] == [frame.iloc[0]["when"].isoformat(), None]
-        elif case == "excel_time":
+            assert [r['amount'] for r in records] == frame['amount'].tolist()
+            assert [r['when'] for r in records] == [frame.iloc[0]['when'].isoformat(), None]
+        elif case == 'excel_time':
             from openpyxl import load_workbook
-            workbook = load_workbook(actual,data_only=False);sheet=workbook.active
-            assert sheet["C2"].value==frame["when"].iloc[0].isoformat() and sheet["C2"].data_type=="s"
-            assert sheet["D2"].value==frame["elapsed"].iloc[0].isoformat() and sheet["D2"].data_type=="s"
-            assert sheet["C3"].value is None and sheet["D3"].value is None
-            assert "时间或时长转文本" in answer["body"] and "when" in answer["body"] and "elapsed" in answer["body"]
+            workbook = load_workbook(actual, data_only=False)
+            sheet = workbook.active
+            assert sheet['C2'].value == frame['when'].iloc[0].isoformat() and sheet['C2'].data_type == 's'
+            assert sheet['D2'].value == frame['elapsed'].iloc[0].isoformat() and sheet['D2'].data_type == 's'
+            assert sheet['C3'].value is None and sheet['D3'].value is None
+            assert '时间或时长转文本' in answer['body'] and 'when' in answer['body'] and ('elapsed' in answer['body'])
             workbook.close()
-        elif case == "excel_high":
+        elif case == 'excel_high':
             from openpyxl import load_workbook
-            workbook = load_workbook(actual, data_only=False); sheet = workbook.active
+            workbook = load_workbook(actual, data_only=False)
+            sheet = workbook.active
             assert sheet['A2'].value == '1.2345678901234567' and sheet['A2'].data_type == 's'
             assert sheet['C2'].value == '9007199254740993' and sheet['C2'].data_type == 's'
             assert sheet['B2'].value == '=1+1' and sheet['B2'].data_type == 's'
             assert sheet['A3'].value == 2.5 and sheet['A3'].data_type == 'n'
-            assert '数值转文本' in answer['body'] and 'amount' in answer['body'] and 'large' in answer['body']
+            assert '数值转文本' in answer['body'] and 'amount' in answer['body'] and ('large' in answer['body'])
             workbook.close()
         else:
-            restored = pd.read_csv(actual) if fmt == "csv" else pd.read_excel(actual)
-            assert restored["amount"].tolist() == frame["amount"].tolist()
-            assert restored["text"].tolist() == frame["text"].tolist()
-        refreshed = http.get("/api/sessions/" + sid).get_json()
-        assert any(m.get("answer_ref") == saved["answer_ref"] for m in refreshed["messages"])
-        working = cfg.sessions_resolved / sid / "output" / ("current." + {"excel": "xlsx"}.get(fmt, fmt))
-        working.write_bytes(b"later working file overwrite")
-        assert http.get("/api/files/sessions/" + sid + "/" + artifact["path"]).data == download.data
-    assert [n for n in model.calls if n!="tool_search"]==["start_analysis",tool]
-    receipt = next(r for r in loop.context.analysis_state.tool_receipts if r["tool_name"] == tool)
-    assert verified_dispatch_original(loop,receipt)[0]['requirement_ids'] and not {'plan_id','plan_sha256','step_id','task_id'}.intersection(receipt)
-    assert receipt["data_identities"]["experiment"] == identity
-    if case == "excel_high":
+            restored = pd.read_csv(actual) if fmt == 'csv' else pd.read_excel(actual)
+            assert restored['amount'].tolist() == frame['amount'].tolist()
+            assert restored['text'].tolist() == frame['text'].tolist()
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+        assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
+        working = cfg.sessions_resolved / sid / 'output' / ('current.' + {'excel': 'xlsx'}.get(fmt, fmt))
+        working.write_bytes(b'later working file overwrite')
+        assert http.get('/api/files/sessions/' + sid + '/' + artifact['path']).data == download.data
+    assert [n for n in model.calls if n != 'tool_search'] == ['start_analysis', tool]
+    receipt = next((r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == tool))
+    assert verified_dispatch_original(loop, receipt)[0]['requirement_ids'] and (not {'plan_id', 'plan_sha256', 'step_id', 'task_id'}.intersection(receipt))
+    assert receipt['data_identities']['experiment'] == identity
+    if case == 'excel_high':
         from data_agent.agent.publication.facts import load_receipt_result
         with use_agent_context(loop.context):
             _, _, raw, _ = load_receipt_result(session_id=sid, receipt_id=receipt['id'])
         assert raw['format_audit']['numeric_as_text_total'] == 2
-    exported = export_assistant_reply(sid, answer["body"], "md")
-    assert answer["body"] in (cfg.sessions_resolved / sid / "reports" / exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("tool", ["export_data"])
@@ -386,83 +388,369 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.tools.report import export_assistant_reply
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response, ToolCall
     from data_agent.tools.data_io import _record_trust_workflow
     _, cfg = engine
-    content = "只将当前experiment完整导出为指定格式文件，提供本次下载。"
-    args = {"name": "experiment", "path": "output/current." + {"excel": "xlsx"}.get(fmt, fmt), "fmt": fmt}
-    ExportModel=_NativeProductModel
-    model = ExportModel(content, "experiment", tool, args, [{"kind": "artifact", "scope": {"datasets": ["experiment"]}}])
+    content = '只将当前experiment完整导出为指定格式文件，提供本次下载。'
+    args = {'name': 'experiment', 'path': 'output/current.' + {'excel': 'xlsx'}.get(fmt, fmt), 'fmt': fmt}
+    ExportModel = _NativeProductModel
+    model = ExportModel(content, 'experiment', tool, args, [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
-    sid = "s3_atomic_" + tool + "_" + fmt + "_" + phase
+    sid = 's3_atomic_' + tool + '_' + fmt + '_' + phase
     loop = manager.get_or_create(sid)
+
     def install(values):
-        frame = pd.DataFrame({"amount": values, "text": ["中文", "original"]})
+        frame = pd.DataFrame({'amount': values, 'text': ['中文', 'original']})
         with use_agent_context(loop.context):
             if not loop.context.workspace._publication_data_identity('experiment'):
-                persist_original_data(loop,"experiment",frame)
+                persist_original_data(loop, 'experiment', frame)
             else:
                 from tests.support.publication_inputs import load_original_input
-                source=cfg.workspace_resolved/'inbox'/'experiment-version.csv'
-                source.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(source,index=False)
-                loaded,result=load_original_input(loop,source,'experiment',action='reload_data')
-                assert loaded and result['status']=='loaded',result
-            _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset="experiment", df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path="")
+                source = cfg.workspace_resolved / 'inbox' / 'experiment-version.csv'
+                source.parent.mkdir(parents=True, exist_ok=True)
+                frame.to_csv(source, index=False)
+                loaded, result = load_original_input(loop, source, 'experiment', action='reload_data')
+                assert loaded and result['status'] == 'loaded', result
+            _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset='experiment', df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
     install([10, 20])
     app = app_with_manager(manager)
+
     def turn(http):
-        response = http.post("/api/chat", json={"session_id": sid, "message": model.content})
+        response = http.post('/api/chat', json={'session_id': sid, 'message': model.content})
         events = read_sse_events(response)
-        ends = [d for e, d in events if e == "turn_end"]
-        assert len(ends) == 1 and ends[0]["status"] == "completed", events
-        saved = load_session(sid)["messages"][-1]
-        answer = read_answer(sid, saved["answer_ref"])
-        assert answer["body"] == saved["content"] == ends[0]["reply_content"]
-        return saved, answer
-    own = cfg.sessions_resolved / sid; working = own / "output" / ("current." + {"excel": "xlsx"}.get(fmt, fmt))
+        ends = [d for e, d in events if e == 'turn_end']
+        assert len(ends) == 1 and ends[0]['status'] == 'completed', events
+        saved = load_session(sid)['messages'][-1]
+        answer = read_answer(sid, saved['answer_ref'])
+        assert answer['body'] == saved['content'] == ends[0]['reply_content']
+        return (saved, answer)
+    own = cfg.sessions_resolved / sid
+    working = own / 'output' / ('current.' + {'excel': 'xlsx'}.get(fmt, fmt))
     with app.test_client() as http:
         first_saved, first = turn(http)
-        assert first["requirement_outcomes"][-1]["status"] == "answered", first
-        artifact = first["source_snapshot"]["artifacts"][0]
-        download_url = "/api/files/sessions/" + sid + "/" + artifact["path"]
-        old_download = http.get(download_url).data; old_working = working.read_bytes()
-        manifest = (own / "artifacts.json").read_bytes()
-        published = {p.name: p.read_bytes() for p in (own / "output").glob("export_*")}
-        prior_receipts = {r["id"] for r in loop.context.analysis_state.tool_receipts if r["tool_name"] == tool}
-        install([30, 40]); current_identity = loop.context.workspace.get_data_identity("experiment")
-        model=_NativeProductModel("将当前experiment新版重新完整导出为指定格式文件，提供本次下载。",
-            "experiment",tool,args,[{"kind":"artifact","scope":{"datasets":["experiment"]}}])
-        loop.client=loop.auxiliary_llm_client=model
-        accepted=deepcopy(loop.context.analysis_state.accepted_answers)
+        assert first['requirement_outcomes'][-1]['status'] == 'answered', first
+        artifact = first['source_snapshot']['artifacts'][0]
+        download_url = '/api/files/sessions/' + sid + '/' + artifact['path']
+        old_download = http.get(download_url).data
+        old_working = working.read_bytes()
+        manifest = (own / 'artifacts.json').read_bytes()
+        published = {p.name: p.read_bytes() for p in (own / 'output').glob('export_*')}
+        prior_receipts = {r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == tool}
+        install([30, 40])
+        current_identity = loop.context.workspace.get_data_identity('experiment')
+        model = _NativeProductModel('将当前experiment新版重新完整导出为指定格式文件，提供本次下载。', 'experiment', tool, args, [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}], authorization_permissions='all')
+        loop.client = loop.auxiliary_llm_client = model
+        accepted = deepcopy(loop.context.analysis_state.accepted_answers)
         with monkeypatch.context() as fault:
-            fired=_export_failure(fault,working,own/"output",fmt,phase)
-            response=http.post("/api/chat",json={"session_id":sid,"message":model.content})
+            fired = _export_failure(fault, working, own / 'output', fmt, phase)
+            response = http.post('/api/chat', json={'session_id': sid, 'message': model.content})
             events = read_sse_events(response)
-        assert fired==[phase] and [d["status"] for e,d in events if e=="turn_end"]==["failed"],events
-        assert loop.context.analysis_state.accepted_answers==accepted
+        assert fired == [phase] and [d['status'] for e, d in events if e == 'turn_end'] == ['failed'], events
+        assert loop.context.analysis_state.accepted_answers == accepted
         assert working.read_bytes() == old_working
-        current_manifest = json.loads((own / "artifacts.json").read_bytes())
+        current_manifest = json.loads((own / 'artifacts.json').read_bytes())
         previous_manifest = json.loads(manifest)
-        assert all(entry in current_manifest for entry in previous_manifest)
-        assert [entry for entry in current_manifest if entry["type"] == "file"] == [entry for entry in previous_manifest if entry["type"] == "file"]
+        assert all((entry in current_manifest for entry in previous_manifest))
+        assert [entry for entry in current_manifest if entry['type'] == 'file'] == [entry for entry in previous_manifest if entry['type'] == 'file']
         additions = [entry for entry in current_manifest if entry not in previous_manifest]
-        assert all(entry["type"] not in {"accepted_answer","file"} for entry in additions)
-        assert {p.name: p.read_bytes() for p in (own / "output").glob("export_*")} == published
-        assert not list((own / "output").glob(".atomic-*.tmp"))
+        assert all((entry['type'] not in {'accepted_answer', 'file'} for entry in additions))
+        assert {p.name: p.read_bytes() for p in (own / 'output').glob('export_*')} == published
+        assert not list((own / 'output').glob('.atomic-*.tmp'))
         assert http.get(download_url).data == old_download
-        assert read_answer(sid, first_saved["answer_ref"]) == first
-        assert [n for n in model.calls if n!="tool_search"]==["start_analysis",tool]
-        assert {r["id"] for r in loop.context.analysis_state.tool_receipts if r["tool_name"] == tool} == prior_receipts
-        assert loop.context.workspace.get_data_identity("experiment") == current_identity
-        refreshed = http.get("/api/sessions/" + sid).get_json()
-        assert {m.get("answer_ref", {}).get("path") for m in refreshed["messages"] if m.get("answer_ref")} >= {first_saved["answer_ref"]["path"]}
-        exported = export_assistant_reply(sid, first["body"], "md")
-        assert first["body"] in (own / "reports" / exported["artifact_path"].split("/")[-1]).read_text(encoding="utf-8")
+        assert read_answer(sid, first_saved['answer_ref']) == first
+        assert [n for n in model.calls if n != 'tool_search'] == ['start_analysis', tool]
+        assert {r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == tool} == prior_receipts
+        assert loop.context.workspace.get_data_identity('experiment') == current_identity
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+        assert {m.get('answer_ref', {}).get('path') for m in refreshed['messages'] if m.get('answer_ref')} >= {first_saved['answer_ref']['path']}
     restarted = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
-    app.config["agent_manager"] = restarted
+    app.config['agent_manager'] = restarted
     with app.test_client() as http:
         assert http.get(download_url).data == old_download
-        assert any(m.get("answer_ref") == first_saved["answer_ref"] for m in http.get("/api/sessions/" + sid).get_json()["messages"])
-    assert read_answer(sid, first_saved["answer_ref"]) == first
+        assert any((m.get('answer_ref') == first_saved['answer_ref'] for m in http.get('/api/sessions/' + sid).get_json()['messages']))
+    assert read_answer(sid, first_saved['answer_ref']) == first
+
+
+from tests.support.execution_authorization import business_scope as scope
+from tests.support.publication_runtime import native_tool_receipt
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+@pytest.mark.parametrize('fmt',['csv','excel','json'])
+@pytest.mark.parametrize('mode,visible',[
+    ('unrestricted',True),('all_fields',True),('amount_only',False),
+    ('aggregate_only',False),('window_union',True),('window_excludes_last',False),('unknown_date',False)])
+def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_row(core_engine,monkeypatch,tmp_path,fmt,mode,visible):
+    import hashlib
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import collect_products,tool_display_projection
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.session.public_messages import public_artifacts
+    from data_agent.session.history import list_artifacts
+    from data_agent.web.app import create_app
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=core_engine
+    original=pd.DataFrame({'when':['2026-09-01','2026-09-10','2026-09-10'],
+                           'person':['Alice','Bob','Carol'],'amount':[10,20,30]})
+    if mode=='unknown_date':original.loc[1,'when']=None
+    persist_original_data(loop,'export_source',original)
+    native_operation_request(loop,'Export the authorized original table; disclose only the selected complete output scope.',
+                             ['export_data'])
+    permission=scope(datasets=('export_source',),operations=('data_export',))
+    if mode!='unrestricted':
+        row_scope=None
+        if mode.startswith('window_') or mode=='unknown_date':
+            row_scope={'period_a':'2026-09-01~2026-09-01',
+                       'period_b':'2026-09-02~2026-09-02' if mode=='window_excludes_last' else '2026-09-10~2026-09-10',
+                       'filters':{'date_column':'when'}}
+        permission['output_limits']=[{'source_ref':'export_source',
+            'fields':['amount'] if mode=='amount_only' else list(original.columns),
+            'row_scope':row_scope,'granularities':['aggregate'] if mode=='aggregate_only' else ['records']}]
+    args={'name':'export_source','path':'output/working.'+{'excel':'xlsx'}.get(fmt,fmt),'fmt':fmt}
+    author=authorize_existing_request(loop,permitted=('export_data',),business_scope=permission,
+        proposed=[ToolCall('export_original','export_data',args)])
+    rid,result=native_tool_receipt(loop,'registry','export_data',args)
+    assert rid and result['shape']=={'rows':3,'columns':3}
+    assert result['output_scope']=={'granularity':'records','fields':list(original.columns),'row_scope':None}
+    root=cfg.sessions_resolved/loop.session_id
+    path=cfg.sessions_resolved.parent/result['artifact_path']
+    raw=path.read_bytes()
+    assert result['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+    actual=pd.read_csv(path) if fmt=='csv' else pd.read_excel(path) if fmt=='excel' else pd.read_json(path)
+    assert actual['amount'].tolist()==[10,20,30] and actual['person'].tolist()==['Alice','Bob','Carol']
+    assert len(actual)==3 and actual['when'].notna().sum()==(2 if mode=='unknown_date' else 3)
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,
+        receipt_ids={rid},_with_rows=True)
+    artifact,=artifacts
+    assert artifact['target']['output_scope']==result['output_scope']
+    scope_original,grants,authorization=receipt_output_scope(loop.context,receipt)
+    excluded=disclosure_exclusions(scope_original,grants,authorization,rows,claims,artifacts,effects)
+    assert (artifact['id'] not in excluded) is visible
+    public=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
+    assert (result['artifact_path'] in public['summary']) is visible
+    loop._auto_save()
+    state=(root/'analysis_state.json').read_bytes()
+    warm=public_artifacts(loop.session_id,context=loop.context)
+    cold=Context().run(lambda:public_artifacts(loop.session_id))
+    for reader,projected in (('warm',warm),('cold',cold)):
+        assert any(row.get('id')==artifact['id'] for row in projected) is visible,(reader,projected)
+    with create_app().test_client() as http:
+        for url in ('/api/artifacts/'+loop.session_id,'/api/sessions/'+loop.session_id+'/artifacts-list'):
+            response=http.get(url)
+            assert response.status_code==200
+            assert any(row.get('id')==artifact['id'] for row in response.get_json()) is visible
+        downloaded=http.get('/api/files/'+result['artifact_path'])
+        assert downloaded.status_code==(200 if visible else 403)
+        if visible:assert downloaded.data==raw
+        from urllib.parse import urlencode
+        query=urlencode({'session_id':loop.session_id,'receipt_id':rid})
+        from pathlib import Path
+        working_reference='sessions/'+loop.session_id+'/output/'+Path(result['destination']).name
+        for reference in (working_reference,working_reference.replace('/output/','/output/../output/')):
+            assert http.get('/api/files/'+reference).status_code==403
+            working=http.get('/api/files/'+reference+'?'+query)
+            assert working.status_code==(200 if visible else 403)
+            if visible:assert working.data==raw
+        assert http.get('/api/files/'+working_reference+'?'+urlencode({'session_id':loop.session_id,'receipt_id':'missing'})).status_code==403
+    assert path.read_bytes()==raw and (root/'analysis_state.json').read_bytes()==state
+    assert len(author.requests)==1 and len(list_artifacts(loop.session_id))==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'export_source'),original)
+    (tmp_path/'export-disclosure-original.json').write_text(json.dumps({
+        'result':result,'public':cold,'expected_visible':visible,'original_sha256':result['sha256']},ensure_ascii=False),encoding='utf-8')
+
+
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('limit,allowed',[
+    ('all_fields',True),('amount_only',False),('window_union',True),
+    ('window_excludes_last',False),('unknown_date',False)])
+def test_export_source_acl_checks_all_copied_columns_and_each_row_before_writing(core_engine,limit,allowed,route):
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=core_engine
+    original=pd.DataFrame({'when':['2026-09-01','2026-09-10','2026-09-10'],
+                           'person':['Alice','Bob','Carol'],'amount':[10,20,30]})
+    if limit=='unknown_date':original.loc[1,'when']=None
+    persist_original_data(loop,'copy_source',original)
+    native_operation_request(loop,'Export the complete original table only if all copied columns and rows are within the source ACL.',
+                             ['export_data'])
+    permission=scope(datasets=('copy_source',),operations=('data_export',))
+    grant=permission['sources'][0]
+    grant['fields']=['amount'] if limit=='amount_only' else list(original.columns)
+    if limit.startswith('window_') or limit=='unknown_date':
+        grant['row_scope']={'period_a':'2026-09-01~2026-09-01',
+            'period_b':'2026-09-02~2026-09-02' if limit=='window_excludes_last' else '2026-09-10~2026-09-10',
+            'filters':{'date_column':'when'}}
+    args={'name':'copy_source','path':'output/source_acl.csv','fmt':'csv'}
+    author=authorize_existing_request(loop,permitted=('export_data',),business_scope=permission,
+        proposed=[ToolCall('copy_all','export_data',args)])
+    entered=[]
+    rid,result=native_tool_receipt(loop,route,'export_data',args,before_execute=lambda:entered.append('actual export'))
+    assert bool(rid) is allowed and bool(entered) is allowed
+    if allowed:
+        file=cfg.sessions_resolved.parent/result['artifact_path']
+        exported=pd.read_csv(file)
+        assert exported['amount'].tolist()==[10,20,30] and exported['person'].tolist()==['Alice','Bob','Carol']
+        assert result['output_scope']['fields']==list(original.columns)
+    else:
+        assert result['error_type']=='execution_not_authorized'
+        assert not (cfg.sessions_resolved/loop.session_id/'output'/'source_acl.csv').exists()
+        assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_data']
+    assert len(author.requests)==1
+    pd.testing.assert_frame_equal(read_original_frame(loop,'copy_source'),original)
+
+
+@pytest.mark.parametrize('route',['registry','direct'])
+@pytest.mark.parametrize('target',['proof','transcript','answer','registered_copy','download','lost_download'])
+def test_export_working_destination_cannot_replace_originals_and_later_legal_export_keeps_same_c14(core_engine,route,target):
+    import hashlib
+    import json
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.compact import write_transcript
+    from data_agent.session.history import list_artifacts,register_artifact
+    from data_agent.web.app import create_app
+    from tests.test_completed_business_continuation import completed_original
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.publication_inputs import read_original_frame
+    loop,cfg=core_engine
+    original_answer=None
+    if target=='answer':
+        _,_,reference,accepted,raw=completed_original(loop,cfg)
+        original_answer=(reference,accepted,raw)
+    persist_original_data(loop,'export_source',pd.DataFrame({'amount':[10,20]}))
+    native_operation_request(loop,'Export the exact two original amount rows to a legal working file, preserving all published downloads and private proof originals.', ['export_data'])
+    permission=scope(datasets=('export_source',),operations=('data_export',))
+    arguments={'name':'export_source','path':'output/working.csv','fmt':'csv'}
+    author=authorize_existing_request(loop,permitted=['export_data'],business_scope=permission,
+        proposed=[ToolCall('first_working_copy','export_data',arguments)])
+    rid,result=native_tool_receipt(loop,'registry','export_data',arguments)
+    assert rid and result['output_scope']=={'granularity':'records','fields':['amount'],'row_scope':None}
+    own=cfg.sessions_resolved/loop.session_id
+    published=cfg.sessions_resolved.parent/result['artifact_path'];published_raw=published.read_bytes()
+    assert pd.read_csv(published)['amount'].tolist()==[10,20]
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    if target=='proof':path=own/receipt['detail_ref']['path']
+    elif target=='transcript':path=write_transcript(loop.session_id,loop.messages)
+    elif target=='answer':path=own/original_answer[0]['path']
+    elif target=='registered_copy':
+        path=own/'output'/'working.csv'
+        register_artifact(loop.session_id,'sessions/'+loop.session_id+'/output/working.csv','file','Registered original')
+    else:path=published
+    before=path.read_bytes();manifest=own/'artifacts.json';manifest_raw=manifest.read_bytes()
+    identity=loop.context.workspace._publication_data_identity('export_source')
+    try:
+        if target=='lost_download':
+            manifest.write_text(json.dumps([row for row in list_artifacts(loop.session_id) if row['path']!=result['artifact_path']]),encoding='utf-8')
+            with create_app().test_client() as http:
+                assert http.get('/api/files/'+result['artifact_path']).status_code==403
+        entered=[]
+        refused,failed=native_tool_receipt(loop,route,'export_data',{
+            'name':'export_source','path':'sessions/'+loop.session_id+'/'+path.relative_to(own).as_posix(),'fmt':'csv'},
+            before_execute=lambda:entered.append('export producer'))
+        assert not refused and not entered and failed['error_type']=='execution_not_authorized'
+        assert path.read_bytes()==before and published.read_bytes()==published_raw
+        assert loop.context.workspace._publication_data_identity('export_source')==identity
+    finally:manifest.write_bytes(manifest_raw)
+    working=cfg.project_resolved/'independent_working.csv'
+    working.parent.mkdir(parents=True,exist_ok=True);working.write_bytes(b'amount\n999\n')
+    later,exported=native_tool_receipt(loop,route,'export_data',{'name':'export_source','path':str(working),'fmt':'csv'})
+    assert later and pd.read_csv(working)['amount'].tolist()==[10,20]
+    assert exported['artifact_path']!=result['artifact_path']
+    assert published.read_bytes()==published_raw and 'sha256:'+hashlib.sha256(published_raw).hexdigest()==result['sha256']
+    assert path.read_bytes()==before
+    assert read_original_frame(loop,'export_source')['amount'].tolist()==[10,20]
+    assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='export_data'])==2
+    assert len(author.requests)==1
+    if original_answer:
+        from data_agent.agent.publication.accepted_answers import read_answer
+        reference,accepted,raw=original_answer
+        assert (own/reference['path']).read_bytes()==raw and read_answer(loop.session_id,reference)==accepted
+
+
+@pytest.mark.parametrize('route',['registry','direct'])
+def test_shared_project_working_copies_require_their_exact_receipt_and_original_scope(detached_engine,route):
+    import hashlib
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from types import SimpleNamespace
+    from urllib.parse import urlencode
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.agent.context import use_agent_context
+    from data_agent.llm.client import ToolCall
+    from data_agent.session.workspace import Workspace
+    from data_agent.session.history import list_artifacts
+    from data_agent.web.app import create_app
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    first,cfg=detached_engine
+    destination=cfg.project_resolved/'shared_export.csv'
+    destination.parent.mkdir(parents=True,exist_ok=True)
+    other=AgentLoop(client=object(),session_id='independent_export_session')
+    other.context.workspace=Workspace()
+    outputs=[];authors=[]
+    for loop,restricted in ((first,True),(other,False)):
+        with use_agent_context(loop.context):
+            persist_original_data(loop,'export_source',pd.DataFrame({'amount':[10,20]}))
+            args={'name':'export_source','path':str(destination),'fmt':'csv'}
+            native_operation_request(loop,'Export this selected original table; preserve its independent disclosure scope.', ['export_data'])
+            permission=scope(datasets=('export_source',),operations=('data_export',))
+            if restricted:permission['output_limits']=[{'source_ref':'export_source','fields':None,'row_scope':None,'granularities':['aggregate']}]
+            author=authorize_existing_request(loop,permitted=['export_data'],business_scope=permission,
+                proposed=[ToolCall('shared_working_copy','export_data',args)])
+            rid,result=native_tool_receipt(loop,route,'export_data',args)
+            assert rid and result['shape']=={'rows':2,'columns':1}
+            assert pd.read_csv(destination)['amount'].tolist()==[10,20]
+            loop._auto_save();outputs.append((loop,rid,result));authors.append(author)
+    raw=destination.read_bytes();assert outputs[0][2]['sha256']==outputs[1][2]['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+    unrelated=cfg.project_resolved/'same_bytes_other_source.csv';unrelated.write_bytes(raw)
+    original_manifest=list_artifacts(other.session_id)
+    def check(warm):
+        app=create_app()
+        if warm:app.config['agent_manager']=SimpleNamespace(get=lambda sid:next((loop for loop in (first,other) if loop.session_id==sid),None))
+        with app.test_client() as http:
+            for loop,rid,result in outputs:
+                query=urlencode({'session_id':loop.session_id,'receipt_id':rid})
+                for name in ('shared_export.csv','./shared_export.csv','folder/../shared_export.csv'):
+                    bare='/api/files/'+name
+                    assert http.get(bare).status_code==403
+                    response=http.get(bare+'?'+query)
+                    assert response.status_code==(403 if loop is first else 200)
+                    if loop is other:assert response.data==raw
+                assert http.get('/api/files/same_bytes_other_source.csv?'+query).status_code==403
+                other_rid=outputs[1 if loop is first else 0][1]
+                assert http.get('/api/files/shared_export.csv?'+urlencode({'session_id':loop.session_id,'receipt_id':other_rid})).status_code==403
+                formal=http.get('/api/files/'+result['artifact_path'])
+                assert formal.status_code==(403 if loop is first else 200)
+                if loop is other:assert formal.data==raw
+            destination.write_bytes(b'amount\n999\n')
+            try:
+                second_query=urlencode({'session_id':other.session_id,'receipt_id':outputs[1][1]})
+                assert http.get('/api/files/shared_export.csv?'+second_query).status_code==403
+                formal=http.get('/api/files/'+outputs[1][2]['artifact_path'])
+                assert formal.status_code==200 and formal.data==raw
+            finally:destination.write_bytes(raw)
+    check(True);Context().run(lambda:check(False))
+    # Losing the exact formal registration never falls back to the mutable copy.
+    index=cfg.sessions_resolved/other.session_id/'artifacts.json';index_raw=index.read_bytes()
+    try:
+        index.write_text('[]',encoding='utf-8')
+        with create_app().test_client() as http:
+            query=urlencode({'session_id':other.session_id,'receipt_id':outputs[1][1]})
+            assert http.get('/api/files/shared_export.csv?'+query).status_code==403
+            assert http.get('/api/files/'+outputs[1][2]['artifact_path']).status_code==403
+    finally:index.write_bytes(index_raw)
+    assert list_artifacts(other.session_id)==original_manifest and destination.read_bytes()==raw and unrelated.read_bytes()==raw
+    assert all(len(author.requests)==1 for author in authors)
+    assert all(len(loop.context.analysis_state.tool_receipts)==1 for loop in (first,other))

@@ -78,7 +78,7 @@ def test_normal_distribution_time_original_units_same_answer_save_cold_export(en
     if tool=='distribution_analysis':kind='measurement';scope['quantity']='mean';args=dict(name='sales',columns='amount')
     else:kind='table';params.update(time_series_date_col='day',time_series_value_col='amount',time_series_output='statistics');args=dict(name='sales',date_col='day',value_col='amount')
     specs=[dict(kind=kind,scope=scope),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))];content='加载附件将其命名为sales；交付amount的分布均值或日期day对应时序原四项描述统计，amount源单位currency；独立行数保留，不把统计值视为预测或因果。'
-    model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),specs,preparatory_calls=[(tool,args)]);loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'native_units_'+tool)
+    model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),specs,preparatory_calls=[(tool,args)], authorization_permissions='all');loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'native_units_'+tool)
     claims=[c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['tool_name']==tool and c['target'].get('source_unit_proof')]
     assert answer['requirement_outcomes'][0]['status']=='answered' and claims and 'CNY' in answer['body']
     assert all(c['target']['source_unit_proof']['units']==['CNY'] for c in claims)

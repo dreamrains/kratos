@@ -107,9 +107,11 @@ def test_management_center_shell_exists(html, js, css):
 
 def test_management_center_uses_chinese_settings_interaction(html, js):
     assert "返回应用" in html
-    assert "技能" in html
-    assert "知识库" in html
-    assert "会话搜索" in html
+    assert "分析方法材料" in html
+    assert "在新标签页打开" in html
+    assert "\ufffd" not in html and "鍦ㄦ柊" not in html
+    assert "知识库" not in html
+    assert "会话搜索" not in html
     assert "方法材料由版本控制维护" in html
     assert "MCP 服务器" not in html and "记忆" not in html
     assert "添加技能" not in html and "添加服务器" not in html
@@ -134,7 +136,7 @@ class TestArtifactFileServing:
         from data_agent.web.app import create_app
         from tests.support.publication_runtime import native_operation_request,native_tool_receipt
         from tests.support.execution_authorization import authorize_existing_request
-        from tests.test_core_business_scope import scope as business_scope
+        from tests.support.execution_authorization import business_scope
         loop,cfg=engine
         monkeypatch.setattr(cfg,'project_dir',tmp_path/'project')
         base=cfg.project_resolved if scope=='project' else cfg.sessions_resolved
@@ -502,20 +504,6 @@ class TestSessionIndicator:
         assert "animate-ping" in html
 
 
-class TestExportReply:
-    """3.4 Per-reply export button."""
-
-    def test_export_single_reply_method(self, js):
-        assert "exportSingleReply" in js
-
-    # Export contents, formats and unique downloads are exercised by the
-    # behavioral SSE contract and test_export_projection_roundtrip, rather
-    # than requiring frontend-owned MIME literals or a particular Blob form.
-
-    def test_export_popover_html(self, html):
-        assert "exportSingleReply(turns[parseInt(activePopover.slice(7))], 'html')" in html
-        assert "exportSingleReply(turns[parseInt(activePopover.slice(7))], 'markdown')" in html
-        assert "Copy as Markdown" not in html
 
 
 class TestLineSpacing:
@@ -540,16 +528,13 @@ class TestComposerAndKratosIcons:
         assert "top: 50%" in css
 
     def test_kratos_icons_are_used_for_requested_actions(self, html):
-        assert "icons/kratos-export.svg" in html
         assert "icons/kratos-compress.svg" in html
         assert "icons/kratos-rewind.svg" in html
-        assert "kratos-icon-export" in html
         assert "kratos-icon-compact" in html
         assert "kratos-icon-rewind" in html
 
     def test_kratos_icon_assets_are_served(self, client):
         for filename in [
-            "kratos-export.svg",
             "kratos-compress.svg",
             "kratos-rewind.svg",
         ]:
@@ -566,40 +551,18 @@ class TestComposerAndKratosIcons:
 class TestWorkbenchRedesign:
     """4.1-4.3 Workbench simplified to single Outputs panel."""
 
-    def test_outputs_panel_header(self, html):
-        assert ">Outputs<" in html or "Outputs" in html or "输出" in html or "产出物" in html
 
-    def test_no_workbench_tab_in_js(self, js):
-        assert "workbenchTab" not in js
 
-    def test_no_analysis_state_grid(self, html):
-        assert "Analysis State" not in html
 
-    def test_no_workflow_tasks_in_workbench(self, html):
-        assert "Workflow Tasks" not in html
 
-    def test_report_generation_section(self, html):
-        assert "生成报告" not in html
-        assert "generateSessionReport(" not in html
 
-    def test_conversation_export_section(self, html):
-        assert "exportConversation('html')" in html
-        assert "exportConversation('markdown')" in html
-        assert "exportConversation('pdf')" not in html
 
     def test_artifacts_section_unlimited(self, html):
         assert "Artifacts" in html
         assert "sessionArtifacts.slice(0, 8)" not in html
 
-    def test_analysis_stage_indicator(self, html):
-        assert "analysisSummary.stage" in html
 
-    def test_stage_color_coding(self, html):
-        assert "bg-green-500" in html
-        assert "bg-blue-500" in html
 
-    def test_artifact_open_link(self, html):
-        assert "group-hover/art:text-brand" in html
 
 
 # =====================================================
@@ -752,3 +715,54 @@ class TestConfirmationWorkbenchWording:
         assert "relationship.evidence" not in html
         assert "relationship.uncertainties" not in html
         assert "diagnostic_only" not in html
+
+
+def test_analysis_state_endpoint_emits_strict_json_without_changing_raw_measurements(tmp_path,monkeypatch):
+    from data_agent.config import get_config
+    cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    sid = "state_nonfinite"
+    path=tmp_path/'sessions'/sid/'analysis_state.json'
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text(json.dumps({'session_id': sid, 'evidence_records': [{'id': 'ev_actual', 'dataset': 'orders', 'measurements': [{'metric': 'amount', 'value': 120}, {'metric': 'undefined_statistic', 'value': float('nan')}, {'metric': 'unbounded_statistic', 'value': float('inf')}, {'metric': 'negative_unbounded', 'value': -float('inf')}]}]},ensure_ascii=False),encoding='utf-8')
+    before = path.read_bytes()
+    from data_agent.web.app import create_app
+    response = create_app().test_client().get(f"/api/sessions/{sid}/analysis")
+    def invalid_constant(value): raise AssertionError("nonstandard JSON constant: "+value)
+    payload = json.loads(response.get_data(as_text=True), parse_constant=invalid_constant)
+    assert response.status_code == 200
+    assert "state" not in payload and "goal" not in payload["summary"]
+    from data_agent.web.event_bus import _json_safe
+    internal_projection=_json_safe(json.loads(before))
+    assert [m["value"] for m in internal_projection["evidence_records"][0]["measurements"]] == [120,None,None,None]
+    assert payload["summary"]["evidence_records"] == 1
+    assert path.read_bytes() == before
+
+
+def test_web_analysis_state_endpoint_and_reset(tmp_path, monkeypatch):
+    from data_agent.config import get_config
+    cfg = get_config()
+    monkeypatch.setattr(cfg, 'sessions_dir', tmp_path / 'sessions')
+    session_id = 'web_analysis_state'
+    state_dir = tmp_path / 'sessions' / session_id
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / 'analysis_state.json').write_text(json.dumps({'session_id': session_id, 'project_name': 'Revenue', 'goal': '分析收入下降原因', 'stage': 'execute', 'data_state': 'data_loaded', 'data_requirements': [{'id': 'req_1', 'goal': '收入分析'}], 'analysis_spec': {'id': 'spec_1', 'goal': '收入下降归因'}, 'evidence_records': [{'id': 'ev_1', 'claim': '收入下降主要来自渠道 A'}], 'pending_confirmations': [{'id': 'cf_1', 'status': 'pending'}]}, ensure_ascii=False), encoding='utf-8')
+    from data_agent.web.app import create_app
+    client = create_app().test_client()
+    resp = client.get(f'/api/sessions/{session_id}/analysis')
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert 'state' not in body and 'goal' not in body['summary']
+    from data_agent.agent.analysis_state import load_analysis_state
+    assert load_analysis_state(session_id).goal == '分析收入下降原因'
+    assert body['summary']['requirements'] == 1
+    assert body['summary']['has_spec'] is True
+    assert body['summary']['evidence_records'] == 1
+    assert body['summary']['workflow_notes'] == 1
+    assert body['summary']['pending_confirmations'] == 0
+    reset_resp = client.post(f'/api/sessions/{session_id}/analysis/reset')
+    assert reset_resp.status_code == 200
+    reset_body = reset_resp.get_json()
+    assert 'state' not in reset_body and 'goal' not in reset_body['summary']
+    assert load_analysis_state(session_id).goal == ''
+    assert reset_body['summary']['stage'] == 'discover'
+    assert reset_body['summary']['evidence_records'] == 0

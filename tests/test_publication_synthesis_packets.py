@@ -95,19 +95,22 @@ def test_structured_result_preview_does_not_duplicate_raw_json_into_publication(
     assert has_number(body, 'revenue：前期', 1818) and has_number(body, 'revenue：后期', 684)
 
 
-def test_loop_persists_packet_without_exposing_receipts_after_finalization(engine,monkeypatch):
+def test_loop_persists_packet_without_exposing_receipts_after_finalization(engine, monkeypatch):
     from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    loop,_=engine;content="计算当前记录数"
-    loop.client=AppClient(loop,"describe_dataset",{"name":"orders"})
-    declare_review_original(loop,original=content)
-    body=loop.run_turn_structured(content).content
-    message=load_session(loop.session_id)["messages"][-1]
-    answer=read_answer(loop.session_id,message["answer_ref"])
-    assert body==answer["body"]==message["content"] and "12" in body
-    assert "本轮计算收据" not in body and "snapshot_digest" not in body
-    assert len(loop.context.analysis_state.accepted_answers)==1
+    loop, _ = engine
+    content = '计算当前记录数'
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    declare_review_original(loop, original=content)
+    body = loop.run_turn_structured(content).content
+    message = load_session(loop.session_id)['messages'][-1]
+    answer = read_answer(loop.session_id, message['answer_ref'])
+    assert body == answer['body'] == message['content'] and '12' in body
+    assert '本轮计算收据' not in body and 'snapshot_digest' not in body
+    assert len(loop.context.analysis_state.accepted_answers) == 1
 
 
 def test_packet_digest_changes_when_validation_or_result_content_changes(engine):

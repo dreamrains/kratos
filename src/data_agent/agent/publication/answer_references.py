@@ -114,7 +114,7 @@ def execution_text_catalog(texts):
     return catalog
 
 
-def build_reference_catalog(claims, product_slots=None, requirements=(), source_labels=(), rule_context=None,
+def build_reference_catalog(claims, product_slots=None, requirements=(), source_labels=(),
                             execution_texts=()):
     """Build stable handles; never infer a measurement from labels or prose.
 
@@ -274,7 +274,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
         if label in origins:
             catalog[_handle(kind, [kind, label])]['source_claim_refs'] = sorted(origins[label])
     from data_agent.agent.publication.review_rules import rule_catalog
-    for key, rule in rule_catalog({'rule_context': rule_context or {}}).items():
+    for key, rule in rule_catalog().items():
         identity = {'rule_id': key, 'rule': rule}
         catalog[_handle('rule', identity)] = {'kind': 'rule', 'rule_id': key,
             'value': rule['value'], 'unit': rule['unit'], 'rule': deepcopy(rule),
@@ -874,7 +874,6 @@ def part_reference_catalog(request, part):
     versions = {value for claim in claims
                 for value in request.get('claim_source_labels', {}).get(claim['id'], [])}
     catalog = build_reference_catalog(claims, requirements=requirements, source_labels=versions,
-                                      rule_context=request.get('rule_context', {}),
                                       execution_texts=request.get('execution_texts', ()))
     # Source labels retain the host snapshot's origins across a lean semantic
     # view. Only quantity/product operands are narrowed by segment evidence;

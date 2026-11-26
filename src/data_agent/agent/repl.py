@@ -198,7 +198,6 @@ def _print_help() -> None:
     help_text = """**可用命令：**
 
 - `/help` - 显示帮助
-- `/export [markdown]` - 导出当前对话分析结果（默认 HTML）
 - `/compact` - 手动压缩上下文
 - `/clear` - 清空对话历史
 - `/rewind` - 回退对话到之前的状态
@@ -479,19 +478,7 @@ def run_repl() -> None:
         _print_help()
         return None
 
-    def cmd_report(args: str):
-        return ToolResult(summary=(
-            "Brief/formal report artifacts are disabled. Ask directly in chat for a "
-            "current-session synthesis, or use /export html or /export markdown "
-            "to save the conversation analysis."
-        ))
 
-    def cmd_export(args: str):
-        fmt = args.strip().lower() if args else "html"
-        if fmt not in ("html", "markdown", "md", "pdf"):
-            fmt = "html"
-        format_str = "markdown" if fmt in ("markdown", "md") else fmt
-        return f"请将当前对话中的分析结果导出为{format_str}格式文件，使用 export_conversation 工具。"
 
     def cmd_compact(args: str):
         if loop.messages:
@@ -859,8 +846,6 @@ def run_repl() -> None:
     # Register all commands
     CMD.register("exit", cmd_exit, "退出并自动保存", aliases=["q"])
     CMD.register("help", cmd_help, "显示帮助信息", aliases=["h", "?"])
-    CMD.register("report", cmd_report, "已弃用：请直接在对话中要求综合分析，或使用 /export")
-    CMD.register("export", cmd_export, "导出当前对话分析结果 (html/markdown)")
     CMD.register("compact", cmd_compact, "手动压缩上下文")
     CMD.register("clear", cmd_clear, "清空对话历史")
     CMD.register("data", cmd_data, "预加载数据文件")

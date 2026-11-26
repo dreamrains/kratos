@@ -9,13 +9,15 @@ from tests.test_trusted_publication_runtime import AppClient
 
 
 @pytest.fixture
-def stream_loop(tmp_path,monkeypatch):
+def stream_loop(tmp_path, monkeypatch):
     from data_agent.config import get_config
-    cfg=get_config()
-    monkeypatch.setattr(cfg,"sessions_dir",tmp_path/"sessions")
-    monkeypatch.setattr(cfg,"workspace_dir",tmp_path/"workspace")
-    loop=AgentLoop(client=object(),session_id="stream-lifecycle")
-    loop.client=AppClient(loop)
+    cfg = get_config()
+    monkeypatch.setattr(cfg, 'sessions_dir', tmp_path / 'sessions')
+    monkeypatch.setattr(cfg, 'workspace_dir', tmp_path / 'workspace')
+    loop = AgentLoop(client=object(), session_id='stream-lifecycle')
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    loop.client = AppClient(loop, authorization_permissions='all')
     return loop
 
 

@@ -99,7 +99,7 @@ def serve_file(filepath: str):
     from data_agent.agent.publication.accepted_answers import is_answer_original
     from data_agent.session.artifact_paths import is_private_session_original
     if is_answer_original(resolved) or is_private_session_original(resolved,sessions=cfg.sessions_resolved):
-        return jsonify({'error':'Use the accepted reply, evidence detail or exact reply export.'}),403
+        return jsonify({'error':'Use the accepted reply or its exact evidence detail.'}),403
 
     if request.args:
         if (set(request.args)!={'session_id','receipt_id'}
@@ -118,7 +118,7 @@ def serve_file(filepath: str):
         relative = resolved.relative_to(sessions).parts
         from data_agent.session.artifact_paths import ARTIFACT_DIRS
         if len(relative)<3 or relative[1] not in ARTIFACT_DIRS:
-            return jsonify({'error':'Use the public session or accepted reply export.'}),403
+            return jsonify({'error':'Use the public session or accepted reply.'}),403
         if len(relative) == 3 and relative[1] == 'charts' and resolved.suffix in {'.html','.json','.png'}:
             session_id = relative[0]
             html_ref = f'sessions/{session_id}/charts/{resolved.stem}.html'

@@ -42,11 +42,11 @@ SCENARIO_PROMPT_PREFIXES = {
 
 DEFAULT_ACTIONS = {
     "M01": ["refresh"],
-    "M02": ["export_markdown", "refresh"],
-    "M03": ["compact_context", "export_markdown", "refresh"],
-    "M04": ["inspect_workbench", "refresh"],
-    "M05": ["export_markdown", "refresh"],
-    "M06": ["export_markdown", "refresh"],
+    "M02": ["refresh"],
+    "M03": ["compact_context", "refresh"],
+    "M04": ["inspect_evidence", "refresh"],
+    "M05": ["refresh"],
+    "M06": ["refresh"],
 }
 
 # Only M06 is authorized to suspend on a real business-scope confirmation
@@ -84,8 +84,6 @@ MECHANICAL_ORACLES: list[dict] = [
      "principle": "VP-P8-12.1(调用核算完整性)", "type": "ledger"},
     {"id": "ledger_max_duration", "scenario": "*", "dim": "execution", "blocking": True,
      "principle": "VP-G6(宿主 deadline 生效)", "type": "ledger"},
-    {"id": "export_dual_artifacts", "scenario": "*", "dim": "transfer", "blocking": True,
-     "principle": "CP-CR06(图文对应、导出一致)/VP-P8-12.1(生命周期一致性)", "type": "export"},
     {"id": "extrapolated_value_receipt_bound", "scenario": "*", "dim": "evidence", "blocking": True,
      "principle": "VP-4.1(允许标注的待验证解释,禁止无依据外推)", "type": "extrapolation"},
     {"id": "yoy_requires_crossyear_receipt", "scenario": "*", "dim": "evidence", "blocking": True,
@@ -436,59 +434,9 @@ def _family_value(fit: dict, x: float) -> float | None:
     return None
 
 
-def _export_content_matches(sdir, actions, reply_exports):
-    """Recheck the frozen operation, exact accepted owner and exported bytes."""
-    required = set(actions) & {'export_markdown', 'export_reply_markdown'}
-    if not required:
-        return True, 'export action not in frozen actions'
-    try:
-        rows = [json.loads(line) for line in (sdir.parent.parent/'http-matrix.jsonl').read_text('utf-8').splitlines() if line.strip()]
-        messages = _read_json(sdir/'conversation.json') or []
-        refs = (_read_json(sdir/'analysis_state.json') or {}).get('accepted_answers', [])
-        answers = {}
-        for ref in refs:
-            path = (sdir/ref['path']).resolve()
-            if not path.is_relative_to((sdir/'analyses').resolve()):return False, 'answer path escaped session'
-            raw = path.read_bytes()
-            if 'sha256:'+hashlib.sha256(raw).hexdigest() != ref['sha256']:return False, 'answer original changed'
-            answer = json.loads(raw)
-            if (answer['answer_id'] != ref['answer_id'] or answer['session_id'] != sdir.name
-                    or 'sha256:'+hashlib.sha256(answer['body'].encode()).hexdigest() != ref['content_sha256']):
-                return False, 'answer owner or body changed'
-            answers[answer['answer_id']] = answer
-        for action in required:
-            expected = reply_exports if action == 'export_reply_markdown' else [None]
-            if not expected:return False, 'reply export lacks frozen target'
-            for spec in expected:
-                exports = [r for r in rows if r.get('session_id') == sdir.name and r.get('action') == action
-                           and (spec is None or r.get('turn') == spec['turn'])]
-                if len(exports) != 1:return False, 'missing or ambiguous export receipt'
-                row = exports[0]
-                path = (sdir.parent.parent/row['response']['artifact_path']).resolve()
-                if not path.is_relative_to((sdir/'reports').resolve()):return False, 'export path escaped session'
-                raw = path.read_bytes()
-                if not raw or 'sha256:'+hashlib.sha256(raw).hexdigest() != row['download_sha256']:
-                    return False, 'export original changed or empty'
-                ids = list(answers)
-                if spec is not None:
-                    if spec['format'] != 'markdown':return False, 'unfrozen export format'
-                    turns = [r for r in rows if r.get('session_id') == sdir.name and r.get('turn') == spec['turn']
-                             and r.get('terminal') == 'completed' and not r.get('action')]
-                    if len(turns) != 1 or turns[0]['terminal_payload']['reply_id'] != row.get('reply_id'):
-                        return False, 'export target differs from frozen turn'
-                    owners = [m for m in messages if m.get('reply_id') == row['reply_id'] and m.get('answer_ref')]
-                    if len(owners) != 1:return False, 'reply lacks unique accepted owner'
-                    ids = [owners[0]['answer_ref']['answer_id']]
-                text = raw.decode('utf-8').replace('\r\n','\n')
-                if not ids or set(row.get('accepted_answer_ids', [])) != set(ids) or any(
-                        answers[aid]['body'].replace('\r\n','\n') not in text or aid not in text for aid in ids):
-                    return False, 'export differs from the exact accepted objects'
-        return True, 'frozen exports retain exact accepted bodies and identities'
-    except (ValueError, OSError, KeyError, TypeError):
-        return False, 'export evidence or accepted original unavailable'
 
 
-def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None, *, reply_exports=()) -> dict:
+def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None) -> dict:
     actions = list(actions if actions is not None else DEFAULT_ACTIONS.get(scenario, []))
     checks: list[dict] = []
 
@@ -554,11 +502,6 @@ def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None, *
         f"unauthorized_types={unauthorized}" if unauthorized else "no unauthorized confirmations",
         o["blocking"], o["dim"], o["principle"],
     ))
-
-    # 4. Frozen export content/identity. Historical oracle ID is retained.
-    o = _oracle_meta("export_dual_artifacts")
-    export_ok, detail = _export_content_matches(sdir, actions, reply_exports)
-    checks.append(_check(export_ok, o["id"], detail, o["blocking"], o["dim"], o["principle"]))
 
     # 7. extrapolated % values must be receipt-bound or uncertainty-marked (blocking)
     o = _oracle_meta("extrapolated_value_receipt_bound")
@@ -687,7 +630,6 @@ def _browser_assessments(run_dir: Path, freeze: dict) -> dict:
                     status=receipt["status"]
                     if status!=row["visual_status"] or status not in {"passed","failed","unassessed"}:raise ValueError("invalid browser status")
                     expected=list(protocol.get("visual_checks",{}).get("confirmation" if checkpoint.startswith("confirmation:") else "scenario_end",[]))
-                    if checkpoint=="scenario_end" and set(spec.get("actions",[])) & {'export_markdown','export_reply_markdown'}:expected.append("exports")
                     checks=receipt.get("checks",{})
                     if not isinstance(checks,dict):raise ValueError("visual receipt checks must be an object")
                     if status=="passed" and (not expected or any(checks.get(k)!="passed" for k in expected) or not receipt.get("evidence")):
@@ -800,7 +742,7 @@ def audit_run_dir(run_dir: Path) -> dict:
             if scenario is None:
                 continue
             spec = frozen.get('scenario_inputs', {}).get(scenario, {})
-            sessions[sdir.name] = audit_session(sdir, scenario=scenario, actions=spec.get('actions'), reply_exports=spec.get('reply_exports', ()))
+            sessions[sdir.name] = audit_session(sdir, scenario=scenario, actions=spec.get('actions'))
 
     browser_assessments=_browser_assessments(run_dir,frozen)
     any_blocking = any(a["status"]=="failed" for a in browser_assessments.values()) or any(

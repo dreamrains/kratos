@@ -138,45 +138,56 @@ def test_search_does_not_silently_drop_matches(engine,monkeypatch,route,keyword)
  result=json.loads(tool_search(keyword) if route=='direct' else native_method_result(loop,'tool_search',{'keyword':keyword}).summary)
  _save_discovery(route+'_'+keyword+'.json',{'result':result,'registered_tools':_discovery_inventory(),'active_groups':sorted(registry._get_active_groups()),'active_definitions':registry.active_definitions(),'provider_calls':0})
  assert _discovery_complete(result)
-@pytest.mark.parametrize('keyword',['name','data'])
-def test_normal_app_discovery_scope_is_transparent_and_data_answer_remains_real(engine,monkeypatch,keyword):
- from data_agent.web.app import create_app
- from data_agent.web.agent_manager import AgentManager
- from data_agent.session.history import load_session
- from data_agent.agent.publication.accepted_answers import read_answer
- from data_agent.tools.report import export_assistant_reply
- _,cfg=engine;monkeypatch.setitem(globals(),'_DISCOVERY_CASE_OUT',_DISCOVERY_OUT/'evidence'/cfg.sessions_resolved.parents[1].name);sid='tool_discovery_'+keyword
- content='分析上传数据，将其命名为experiment；先检索关键词'+keyword+'的可用工具供后续选择；本次正式结果只报告实际记录数，工具目录不当作数据事实。'
- class Observe(_NativeProductModel):
-  def chat(self,*args,**kwargs):
-   from tests.support.execution_authorization import is_authorization_request
-   if is_authorization_request(kwargs.get('tools')):
-       return super().chat(*args,**kwargs)
-   self.schemas_seen.append(kwargs.get('tools'))
-   return super().chat(*args,**kwargs)
- script=Observe(content,'experiment','describe_dataset',{'name':'experiment'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}],[('tool_search',{'keyword':keyword})],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':'rows'}]);script.schemas_seen=[]
- manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script);app=create_app();app.config['agent_manager']=manager
- data=b'amount\n10\n20\n30\n'
- with app.test_client() as http:
-  ticket=http.post('/api/upload',data={'file':(io.BytesIO(data),'experiment.csv')},content_type='multipart/form-data').get_json();script.ticket=ticket
-  response=http.post('/api/chat',json={'session_id':sid,'message':content,'uploads':[ticket]})
-  events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
-  refreshed=http.get('/api/sessions/'+sid).get_json()
- saved=load_session(sid);answer=read_answer(sid,saved['messages'][-1]['answer_ref']);result=json.JSONDecoder().raw_decode(next(m['content'] for m in manager.get(sid).messages if m.get('role')=='tool' and m.get('name')=='tool_search'))[0]
- export=export_assistant_reply(sid,answer['body'],'md');assert export['status']=='exported';md=cfg.sessions_resolved/sid/'reports'/export['artifact_path'].split('/')[-1]
- _save_discovery('normal_'+keyword+'.json',{'result':result,'registered_tools':_discovery_inventory(),'events':events,'answer':answer,'saved':saved,'refreshed':refreshed,'calls':script.calls,'schemas_seen':script.schemas_seen,'session_dir':str(cfg.sessions_resolved/sid),'csv_text':data.decode(),'upload_ticket':ticket,'export':export,'md_path':str(md),'provider_calls':0});(_DISCOVERY_CASE_OUT/('normal_'+keyword+'.md')).write_bytes(md.read_bytes())
- ends=[d for e,d in events if e=='turn_end'];assert len(ends)==1 and ends[0]['status']=='completed' and ends[0]['reply_content']==answer['body']
- req=next(r for r in answer['source_snapshot']['requirements'] if r.get('request_root'));assert req['text']==content
- shown={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
- delivered=[c for c in answer['source_snapshot']['claims'] if c['id'] in shown];assert len(delivered)==1 and delivered[0]['value']==3 and delivered[0]['label']=='记录数'
- assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==req['id'])['status']=='answered'
- assert all(p['tool_name']=='describe_dataset' for c in answer['source_snapshot']['claims'] for p in c['basis_refs'])
- assert saved['messages'][-1]['content']==answer['body'] and answer['body'] in md.read_text(encoding='utf-8')
- assert any(m.get('answer_ref')==saved['messages'][-1]['answer_ref'] for m in refreshed['messages'])
- assert _discovery_complete(result)
- public_summary=next(d['web']['summary'] for e,d in events if e=='tool_result' and d['name']=='tool_search')
- assert all(row['name'] in public_summary for row in result['tools'])
- assert str(result['returned']) in public_summary
+@pytest.mark.parametrize('keyword', ['name', 'data'])
+def test_normal_app_discovery_scope_is_transparent_and_data_answer_remains_real(engine, monkeypatch, keyword):
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    _, cfg = engine
+    monkeypatch.setitem(globals(), '_DISCOVERY_CASE_OUT', _DISCOVERY_OUT / 'evidence' / cfg.sessions_resolved.parents[1].name)
+    sid = 'tool_discovery_' + keyword
+    content = '分析上传数据，将其命名为experiment；先检索关键词' + keyword + '的可用工具供后续选择；本次正式结果只报告实际记录数，工具目录不当作数据事实。'
+
+    class Observe(_NativeProductModel):
+
+        def chat(self, *args, **kwargs):
+            from tests.support.execution_authorization import is_authorization_request
+            if is_authorization_request(kwargs.get('tools')):
+                return super().chat(*args, **kwargs)
+            self.schemas_seen.append(kwargs.get('tools'))
+            return super().chat(*args, **kwargs)
+    script = Observe(content, 'experiment', 'describe_dataset', {'name': 'experiment'}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}}], [('tool_search', {'keyword': keyword})], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'rows'}], authorization_permissions='all')
+    script.schemas_seen = []
+    manager = AgentManager(client_factory=lambda **kw: script, auxiliary_client_factory=lambda: script)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    data = b'amount\n10\n20\n30\n'
+    with app.test_client() as http:
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(data), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        script.ticket = ticket
+        response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': [ticket]})
+        events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+    saved = load_session(sid)
+    answer = read_answer(sid, saved['messages'][-1]['answer_ref'])
+    result = json.JSONDecoder().raw_decode(next((m['content'] for m in manager.get(sid).messages if m.get('role') == 'tool' and m.get('name') == 'tool_search')))[0]
+    _save_discovery('normal_' + keyword + '.json', {'result': result, 'registered_tools': _discovery_inventory(), 'events': events, 'answer': answer, 'saved': saved, 'refreshed': refreshed, 'calls': script.calls, 'schemas_seen': script.schemas_seen, 'session_dir': str(cfg.sessions_resolved / sid), 'csv_text': data.decode(), 'upload_ticket': ticket, 'provider_calls': 0})
+    ends = [d for e, d in events if e == 'turn_end']
+    assert len(ends) == 1 and ends[0]['status'] == 'completed' and (ends[0]['reply_content'] == answer['body'])
+    req = next((r for r in answer['source_snapshot']['requirements'] if r.get('request_root')))
+    assert req['text'] == content
+    shown = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+    delivered = [c for c in answer['source_snapshot']['claims'] if c['id'] in shown]
+    assert len(delivered) == 1 and delivered[0]['value'] == 3 and (delivered[0]['label'] == '记录数')
+    assert next((o for o in answer['requirement_outcomes'] if o['requirement_id'] == req['id']))['status'] == 'answered'
+    assert all((p['tool_name'] == 'describe_dataset' for c in answer['source_snapshot']['claims'] for p in c['basis_refs']))
+    assert saved['messages'][-1]['content'] == answer['body']
+    assert any((m.get('answer_ref') == saved['messages'][-1]['answer_ref'] for m in refreshed['messages']))
+    assert _discovery_complete(result)
+    public_summary = next((d['web']['summary'] for e, d in events if e == 'tool_result' and d['name'] == 'tool_search'))
+    assert all((row['name'] in public_summary for row in result['tools']))
+    assert str(result['returned']) in public_summary
 
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('keyword',['name','data','column','analysis plan','competing hypotheses','synthesize','kitchen sink plan'])

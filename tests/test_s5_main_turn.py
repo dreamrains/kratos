@@ -51,7 +51,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         from contextvars import Context
         def independent_get():
             with app.test_client() as http:
-                view = http.get('/api/sessions/m05_current/trust').get_json()
+                view = http.get('/api/sessions/m05_current/analysis').get_json()
                 early.append(view)
         Context().run(independent_get)
     replay = M05Transport(before_final=observe, fault=proposal_fault, original_calculation=_original_prompts()[0])
@@ -88,8 +88,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         assert any(c['value'] == 120 and c['target'].get('metric') == 'amount' and c['target'].get('statistic') == 'sum' for c in delivered)
         assert all(o['status'] == 'answered' for o in answer1['requirement_outcomes'])
         assert {p['purpose'] for p in answer1['render_trace'] if p.get('kind')=='text' and p.get('disposition')=='accepted'}=={'interpretation','limitation','conditional_action'}
-        assert early and any(g['status'] == 'ready' and '12' in g['rendered_content'] and '120' in g['rendered_content']
-                             for g in early[0]['workbench']['current_results'])
+        assert early and early[0]['summary']['data_state']=='data_loaded'
         second = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompts[1]}))
         ends2 = [v for e, v in second if e == 'turn_end']
         assert len(ends2) == 1 and ends2[0]['status'] == 'completed', second
@@ -140,8 +139,9 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         assert not presentation['claim_ids']  # Context never adds mandatory business facts.
         assert {p['purpose'] for p in answer2['render_trace'] if p.get('kind')=='text' and p.get('disposition')=='accepted'}=={'interpretation','limitation','conditional_action'}
         assert answer1['body'] == read_answer(sid, next(m['answer_ref'] for m in saved1['messages'] if m.get('answer_ref')))['body']
-        fresh = http.get(f'/api/sessions/{sid}/trust').get_json()
-        assert fresh['workbench']['verified_total'] >= 2
+        endpoint=f"/api/sessions/{sid}/replies/{ends2[0]['reply_id']}/evidence"
+        fresh=http.get(endpoint).get_json()
+        assert len(fresh['claims'])==2 and fresh['body']==answer2['body']
         def assert_formal_replies():
             refreshed = http.get(f'/api/sessions/{sid}').get_json()
             replies = {m['answer_id']: m['content'] for m in refreshed['messages'] if m.get('answer_id')}
@@ -172,22 +172,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
             raise AssertionError('GET must not recompute a verified product')
         with monkeypatch.context() as patch:
             patch.setattr(native, 'resolve_native_products', forbidden_reexecution)
-            assert http.get(f'/api/sessions/{sid}/trust').get_json()['workbench']['verified_total'] >= 2
-        exported = http.post(f'/api/sessions/{sid}/export-reply', json={'reply_id': ends2[0]['reply_id'], 'format': 'markdown'}).get_json()
-        assert exported.get('artifact_path'), exported
-        from scripts.testing.p08_scenario_audit import _export_content_matches
-        import hashlib
-        run_dir = cfg.sessions_resolved.parent
-        download = http.get('/api/files/' + exported['artifact_path'])
-        assert download.status_code == 200
-        raw_export = download.data
-        assert raw_export == (run_dir/exported['artifact_path']).read_bytes()
-        export_rows = [{'session_id':sid,'turn':2,'terminal':'completed','terminal_payload':{'reply_id':ends2[0]['reply_id']}},
-            {'session_id':sid,'turn':2,'action':'export_reply_markdown','reply_id':ends2[0]['reply_id'],
-             'accepted_answer_ids':[answer2['answer_id']], 'response':exported,
-             'download_sha256':'sha256:'+hashlib.sha256(raw_export).hexdigest()}]
-        (run_dir/'http-matrix.jsonl').write_text('\n'.join(json.dumps(r) for r in export_rows),'utf-8')
-        assert _export_content_matches(cfg.sessions_resolved/sid, ['export_reply_markdown'], [{'turn':2,'format':'markdown'}])[0]
+            assert http.get(endpoint).get_json()==fresh
         monkeypatch.setitem(app.config, 'agent_manager', warm_manager)
         product_receipt = next(r for r in state2['tool_receipts'] if r.get('product_ref'))
         original_path = cfg.sessions_resolved / sid / product_receipt['detail_ref']['path']
@@ -195,12 +180,13 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
         (tmp_path / 'original-result-before-fault.bin').write_bytes(original_bytes)
         try:
             original_path.write_bytes(original_bytes + b' ')
-            invalid = http.get(f'/api/sessions/{sid}/trust').get_json()['workbench']
-            assert not invalid['verified_conclusions']
-            assert any(g['status'] == 'stale' and g['id'] in selected_ids
-                       for g in invalid['pending_findings'])
-            assert not any(g['status'] == 'ready' and g['receipt_id'] == product_receipt['id']
-                           for g in invalid['current_results'])
+            from data_agent.agent.publication.products import read_products
+            from data_agent.agent.publication.contracts import ContractError
+            from data_agent.agent.context import use_agent_context
+            with use_agent_context(warm_manager.get(sid).context):
+                with pytest.raises(ContractError) as invalid:read_products(warm_manager.get(sid).context.analysis_state,product_receipt)
+            assert invalid.value.code=='result_file_digest'
+            assert http.get(endpoint).get_json()==fresh and read_answer(sid,original_ref)==answer1
         finally:
             original_path.write_bytes(original_bytes)
     assert all(c['num_retries'] == 0 for c in replay.calls)
@@ -241,7 +227,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
     from data_agent.web.app import create_app
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from tests.support.m05_transport import M05Transport, _original_prompts
-    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _cold_refresh_answer
 
     _, cfg = engine
     spec = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']
@@ -296,7 +282,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
                 assert manager.get(sid).context.analysis_state.tool_receipts == list(before)
                 assert not author.rewrite_repairs and len(author.audit_requests) == 1
                 assert original_bytes == (cfg.sessions_resolved / sid / original_ref['path']).read_bytes()
-                assert _cold_refresh_export(cfg, sid, message, answer)['export_sha256']
+                assert _cold_refresh_answer(cfg, sid, message, answer)['export_sha256']
                 return
             assert answer['body'] == terminal['reply_content'] and lead[number] in answer['body']
             assert answer['audit_status'] == 'reviewed' and all(o['status'] == 'answered' for o in answer['requirement_outcomes']), answer['issues']
@@ -332,30 +318,9 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
             for r in author.audit_requests] == [[prompt] for prompt in spec['prompts']]
     for ref, answer, _ in answers:
         saved, = [m for m in load_session(sid)['messages'] if m.get('answer_ref') == ref]
-        assert _cold_refresh_export(cfg, sid, saved, answer)['export_sha256']
-    from data_agent.agent import workbench_view
-    opened = []
-
-    def observed_read(session_id, reference):
-        opened.append(reference['answer_id'])
-        return read_answer(session_id, reference)
-
-    monkeypatch.setattr(workbench_view, 'read_answer', observed_read)
-    with app.test_client() as http:
-        workbench = http.get(f'/api/sessions/{sid}/trust').get_json()['workbench']
-    assert opened == [answers[-1][0]['answer_id']]
-    final_products = set(answers[-1][2])
-    assert {c['id'] for c in workbench['verified_conclusions'] if c['id'] in final_products} == final_products
-    current_opens = opened.copy()
-    from data_agent.agent.analysis_state import load_analysis_state
-    mixed = load_analysis_state(sid)
-    mixed.workbench_answers.pop(answers[0][0]['sha256'])
-    opened.clear()
-    assert workbench_view.build_workbench_view(mixed) == workbench
-    assert opened == [answers[0][0]['answer_id'], answers[-1][0]['answer_id']]
+        assert _cold_refresh_answer(cfg, sid, saved, answer)['export_sha256']
     assert read_answer(sid, answers[0][0]) == answers[0][1]
-    (tmp_path / 'workbench-answer-opens.json').write_text(
-        json.dumps({'current': current_opens, 'mixed': opened}), 'utf-8')
+
 
 
 @pytest.mark.parametrize('fault', ['session', 'cancel', 'source', 'extra_source', 'revision', 'owner'])

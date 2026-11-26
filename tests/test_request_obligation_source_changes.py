@@ -75,7 +75,7 @@ def test_open_duty_uses_the_same_actual_text_review_without_a_fake_product(engin
         {'kind':'interpretation','scope':{'datasets':['orders']}}]}
     author=ClosedAuthor(original,'orders','describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']},[],
         [('start_analysis',start)],product_filters=[],review_proposals=start['obligations'],
-        terminal_content=[{'purpose':'interpretation','text':explanation}] if with_explanation else [])
+        terminal_content=[{'purpose':'interpretation','text':explanation}] if with_explanation else [], authorization_permissions='all')
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))

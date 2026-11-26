@@ -15,8 +15,7 @@ logger = get_logger("project_manager")
 class ProjectManager:
     """Manage user-facing analysis projects.
 
-    Projects are organization containers. They do not own long-term knowledge;
-    global knowledge and session context handle that separately.
+    Projects organize sessions. Each session owns its data, history and analysis context.
     """
 
     def __init__(self, projects_dir: Optional[Path] = None):

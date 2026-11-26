@@ -193,7 +193,7 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     from tests.test_n2_multiturn_context import fixed_client
     from tests.test_n2_request_delivery import RemainingReview
-    from tests.test_shared_contract_normal_chains import _app, _answer, _cold_refresh_export, _events
+    from tests.test_shared_contract_normal_chains import _app, _answer, _cold_refresh_answer, _events
     _, cfg = engine
     member = 'tmp/n2-real-1110-r3a/sessions/992d3925939e/analyses/answer_da9799b2ec019aca65c37e28.json'
     with ZipFile('artifacts/n2-natural-20261110-r3/natural-run.zip') as archive:
@@ -266,7 +266,7 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])==(history_part=='s18p0')
     assert (prose[history_part] in answer['body'])==(history_part=='s18p0')
     assert original_path.read_bytes() == before
-    _cold_refresh_export(cfg, sid, message, answer)
+    _cold_refresh_answer(cfg, sid, message, answer)
     (tmp_path/'context-real-prose.json').write_text(json.dumps({'historical_part':history_part,
         'first':old,'follow':answer,'pages':follow.pages,'review':review.wire,'new_receipts':new_receipts},ensure_ascii=False),encoding='utf8')
 

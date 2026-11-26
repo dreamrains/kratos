@@ -110,7 +110,7 @@ def test_sealed_search_and_named_near_misses_do_not_hide_identity_detail(engine,
 
 @pytest.mark.parametrize('mode',['native','python','original_dataframe','boolean_measurement','read_set'])
 def test_r4_window_contract_through_http_execution_publication_and_cold_consumers(engine,tmp_path,mode):
-    from tests.test_shared_contract_normal_chains import _app,_events,_answer,_cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _app,_events,_answer,_cold_refresh_answer
     queries,args,prompt = r4_stimuli()
     raw=original('fixtures/M01-action.csv')
     assert hashlib.sha256(raw).hexdigest()=='a5374e58a931846541c13841523e1378a4525b9ce8dcab2cdd3837e74f0a8fc5'
@@ -214,6 +214,6 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
     offered=[t['function'] for request in raw_transport.payloads for t in request.get('tools',[]) if t['function']['name']==method]
     assert offered and all(t['parameters']['additionalProperties'] is False for t in offered)
     assert all(request['num_retries']==0 for request in raw_transport.payloads)
-    _cold_refresh_export(engine[1],sid,saved,answer)
+    _cold_refresh_answer(engine[1],sid,saved,answer)
     (tmp_path/'legal-chain.json').write_text(json.dumps(dict(events=events,answer=answer,
         requests=raw_transport.payloads,review=reviewer.wire,layer='actual SDK seam/local ordinary-entry contracts, not natural discovery or semantic acceptance'),ensure_ascii=False),'utf-8')

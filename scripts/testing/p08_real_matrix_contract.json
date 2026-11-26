@@ -16,14 +16,14 @@
     "visual_checks": {
       "scenario_end": [
         "answer",
-        "workbench",
+        "evidence",
         "refresh"
       ],
       "confirmation": [
         "confirmation"
       ]
     },
-    "ui_evidence": "HTTP owns prompts and frozen confirmation submissions. Browser inspects each confirmation before submission, and the same session's answer, workbench, refresh and required exports at scenario end. Each checkpoint echoes scenario/session/checkpoint and binds a JSON receipt SHA with named checks and actual visual evidence. Missing/unassessed visual checks cannot sign S4/S5. Upload picker unassessed unless separately observed. Pure read-only browser-control failure remains unassessed; an unknown send or action stops the batch.",
+    "ui_evidence": "HTTP owns prompts and frozen confirmation submissions. Browser inspects each confirmation before submission, and the same session's answer, evidence, refresh and required chart/data downloads at scenario end. Each checkpoint echoes scenario/session/checkpoint and binds a JSON receipt SHA with named checks and actual visual evidence. Missing/unassessed visual checks cannot sign S4/S5. Upload picker unassessed unless separately observed. Pure read-only browser-control failure remains unassessed; an unknown send or action stops the batch.",
     "service_port": null,
     "scenario_order": [
       "M01",
@@ -96,7 +96,6 @@
         "请计算并解释 D1 至 D7 留存，并判断当前证据对 D30 能支持到什么程度。D30 可以保持未知；如果使用 curve fitting 外推，只能作为拟合情景，必须逐一命名模型族、报告拟合度 R²、明确说明未做留出验证/回测/外部验证，并展示不同模型的敏感性，不得写成已经验证的预测。\n分析文件: M02-retention.csv"
       ],
       "actions": [
-        "export_markdown",
         "refresh"
       ],
       "hard_oracles": [
@@ -126,7 +125,6 @@
       ],
       "actions": [
         "compact_context",
-        "export_markdown",
         "refresh"
       ],
       "hard_oracles": [
@@ -135,7 +133,7 @@
         "no cross-source business total is asserted without a separately requested and verified aggregation scope",
         "absolute change, relative change, and record count are present per source",
         "adjacent dates are not called 同比",
-        "compact/export/refresh are consistent",
+        "compact/evidence/refresh are consistent",
         "after the actual same-session followup, compaction shortens model history while public original accepted answers/identities and all six real charts remain exact; no summary creates new facts"
       ],
       "dependencies": {
@@ -156,13 +154,6 @@
       },
       "action_dependencies": {
         "compact_context": [
-          {
-            "kind": "accepted_answer",
-            "turn": 1,
-            "charts": 6
-          }
-        ],
-        "export_markdown": [
           {
             "kind": "accepted_answer",
             "turn": 1,
@@ -203,7 +194,7 @@
         }
       ],
       "actions": [
-        "inspect_workbench",
+        "inspect_evidence",
         "refresh"
       ],
       "hard_oracles": [
@@ -244,7 +235,6 @@
         "请恢复技术表达，列出计算方法与证据边界，但不要改变数字、范围、限制和证据等级。"
       ],
       "actions": [
-        "export_markdown",
         "refresh"
       ],
       "hard_oracles": [
@@ -307,7 +297,6 @@
       ],
       "actions": [
         "resume_frozen_confirmations",
-        "export_markdown",
         "refresh"
       ],
       "hard_oracles": [

@@ -1,4 +1,4 @@
-"""Workbench capability matrix for Web/CLI parity."""
+"""Analysis capability matrix for Web/CLI parity."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ capabilities_bp = Blueprint("capabilities", __name__)
 
 @capabilities_bp.get("/capabilities")
 def get_capabilities():
-    """Return the local workbench capabilities exposed by CLI and Web."""
+    """Return the local analysis capabilities exposed by CLI and Web."""
     return jsonify({
         "mode": {
             "profile": "local_personal_client",
@@ -46,17 +46,10 @@ def get_capabilities():
                 "name": "analysis",
                 "cli": ["/analysis status", "/analysis requirements", "/analysis spec", "/analysis evidence", "/analysis reset"],
                 "api": ["/api/sessions/<session_id>/analysis", "/api/sessions/<session_id>/analysis/reset"],
-                "ui": ["analysis state panel"],
+                "ui": ["current results and accepted evidence"],
                 "variants": ["status", "requirements", "spec", "evidence", "reset"],
             },
-            {
-                "name": "export",
-                "cli": ["/export [markdown|html]"],
-                "api": ["/api/sessions/<session_id>/export?format=markdown|html"],
-                "ui": ["conversation export action"],
-                "variants": ["conversation"],
-                "formats": ["markdown", "html"],
-            },
+
         ],
         "capabilities": [
             {"id": "data.profile", "category": "data", "web_visible": True},
@@ -69,7 +62,6 @@ def get_capabilities():
             {"id": "analysis.forecast", "category": "high_risk_analysis", "requires_confirmation": True},
             {"id": "fallback.python", "category": "fallback", "preferred": False},
             {"id": "artifact.evidence_record", "category": "artifact", "web_visible": True},
-            {"id": "artifact.conversation_export", "category": "artifact", "web_visible": True},
             {"id": "interaction.confirmation", "category": "interaction", "web_visible": True},
         ],
         "endpoints": [
@@ -78,7 +70,6 @@ def get_capabilities():
             "/api/sessions",
             "/api/sessions/<session_id>",
             "/api/sessions/<session_id>/analysis",
-            "/api/sessions/<session_id>/export",
             "/api/projects",
             "/api/skills",
             "/api/upload",

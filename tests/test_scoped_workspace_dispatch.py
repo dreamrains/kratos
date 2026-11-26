@@ -22,7 +22,9 @@ from data_agent.session.workspace import Workspace, workspace
 from tests.support.workspace_scope import (_isolate_workspace_storage,_install_unclassified_reader,_install_unsafe_classified_reader,authorize_scope,observe_probe,assert_probe_reached)
 from data_agent.tools.registry import ToolCapability, ToolDefinition, registry
 
-from tests.support.publication_runtime import kernel_request_frame, kernel_response, _native_scope_guard
+from tests.support.publication_runtime import kernel_request_frame, kernel_response
+from data_agent.agent.execution_authorization import require_tool_permission
+from data_agent.agent.publication.contracts import ContractError
 
 
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
@@ -757,8 +759,9 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
     authorize_scope(loop)
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
-        raw_guard=_native_scope_guard(loop,calls[-1].name,dict(calls[-1].arguments))
-        assert 'dataset_outside_request_scope' in raw_guard,raw_guard
+        with pytest.raises(ContractError) as refused:
+            require_tool_permission(loop,calls[-1].name,dict(calls[-1].arguments))
+        assert refused.value.code=='execution_not_authorized'
     finally:
         setattr(type(loop), "_current_execution_scope_guard", original_public)
         if original_mangled is missing:
@@ -914,8 +917,9 @@ def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
     authorize_scope(loop)
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
-        raw_guard=_native_scope_guard(loop,calls[-1].name,dict(calls[-1].arguments))
-        assert 'dataset_outside_request_scope' in raw_guard,raw_guard
+        with pytest.raises(ContractError) as refused:
+            require_tool_permission(loop,calls[-1].name,dict(calls[-1].arguments))
+        assert refused.value.code=='execution_not_authorized'
     finally:
         setattr(execution_scope_module, shadow_name, original)
 
@@ -984,8 +988,9 @@ def test_real_agent_loop_create_chart_guard_ignores_public_preparation_shadow(
     authorize_scope(loop)
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
-        raw_guard=_native_scope_guard(loop,calls[-1].name,dict(calls[-1].arguments))
-        assert 'dataset_outside_request_scope' in raw_guard,raw_guard
+        with pytest.raises(ContractError) as refused:
+            require_tool_permission(loop,calls[-1].name,dict(calls[-1].arguments))
+        assert refused.value.code=='execution_not_authorized'
     finally:
         setattr(execution_scope_module, "prepare_chart_for_snapshot", original)
 

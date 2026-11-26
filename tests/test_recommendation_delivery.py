@@ -61,40 +61,43 @@ def _normal(engine,tmp_path,original,parts,**kwargs):
     return loop,answer,author
 
 
-def _guidance(loop):
+def _guidance(loop, *, purposes=('conditional_action',)):
     from data_agent.agent.context import use_agent_context
-    from data_agent.agent.workbench_view import build_workbench_view
-    with use_agent_context(loop.context):view=build_workbench_view(loop.context.analysis_state)
-    return view,view['reviewed_guidance']
-
-
-def _same_original(loop,answer,texts):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.workbench_view import build_workbench_view
-    from data_agent.agent.context import use_agent_context
-    from data_agent.tools.report import export_assistant_reply
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.agent.publication.snapshots import snapshot_for_turn
+    from data_agent.agent.publication.runtime import _independent_reviewed_text
+    reference=loop.context.analysis_state.accepted_answers[-1]
+    answer=read_answer(loop.session_id,reference)
+    with use_agent_context(loop.context):
+        current=snapshot_for_turn(loop,_save=False)
+        read=loop.context.publication_read
+        rows=_independent_reviewed_text(answer,current.as_dict(),read.default_owners,
+            state=loop.context.analysis_state,execution_texts=read.execution_texts,
+            current_disclosure=read.review_context.get('current_disclosure'),
+            quantity_refs=read.quantity_refs,product_detail_paths=read.product_detail_paths)
+    return build_view(answer,'turn')[0],[row for row in rows if row.get('purpose') in purposes]
+
+
+def _same_original(loop, answer, texts):
+    from contextvars import Context
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.renderer import accepted_render_rows,rendered_text
+    from data_agent.agent.publication.answer_source import build_view
     from data_agent.session.history import load_session
     from data_agent.config import get_config
-    cfg=get_config();sid=loop.session_id
+    sid=loop.session_id
     message=next(m for m in load_session(sid)['messages'] if m.get('answer_id')==answer['answer_id'])
-    ref=message['answer_ref'];path=cfg.sessions_resolved/sid/ref['path'];original=path.read_bytes()
-    warm,rows=_guidance(loop)
-    from data_agent.agent.trust_view import build_trust_view
-    with use_agent_context(loop.context):assert build_trust_view(loop.context.analysis_state)['status']=='ready'
-    assert {r['text'] for r in rows}==set(texts)
-    assert all(r['answer_id']==answer['answer_id'] and answer['body'][r['start']:r['end']]==r['text'] for r in rows)
-    # A cold display reads the exact accepted fragments without a model or
-    # replaying a suggested analysis. Its currentness uses the same sources.
-    restored=load_analysis_state(sid)
-    with use_agent_context(None):cold=build_workbench_view(restored)
-    assert cold['reviewed_guidance']==rows
-    for fmt in ('md','html'):
-        with use_agent_context(loop.context):export=export_assistant_reply(sid,answer['body'],fmt,reply_id=message['reply_id'])
-        assert export['status']=='exported',export
-        rendered=(cfg.sessions_resolved/sid/'reports'/export['artifact_path'].split('/')[-1]).read_text(encoding='utf-8')
-        assert all(text in rendered for text in texts)
-    assert read_answer(sid,ref)==answer and path.read_bytes()==original
+    reference=message['answer_ref']
+    path=get_config().sessions_resolved/sid/reference['path'];raw=path.read_bytes()
+    rows=[row for row in accepted_render_rows(answer,{'text'},visible=True)
+          if row.get('purpose')=='conditional_action' and row.get('semantic_reviewed')]
+    assert {rendered_text(answer,row) for row in rows}==set(texts)
+    assert all(answer['body'][row['start']:row['end']]==rendered_text(answer,row) for row in rows)
+    warm,_=build_view(answer,'turn')
+    cold=Context().run(lambda:build_view(read_answer(sid,reference),'turn')[0])
+    assert cold==warm and cold['answer_id']==answer['answer_id'] and all(text in cold['body'] for text in texts)
+    assert read_answer(sid,reference)==answer and path.read_bytes()==raw
     return warm,rows
 
 
@@ -204,3 +207,173 @@ def test_source_free_consultation_delivers_specific_steps_and_the_same_reviewed_
         assert not author.calls and not answer['source_snapshot']['data_identities']
         assert [call['purpose'] for call in sdk]==['main','publication_review']
     _same_original(active,answer,[guidance])
+
+
+@pytest.mark.parametrize('fault', ['none', 'reject', 'unassessed', 'other_requirement', 'changed_version', 'receipt_tamper', 'unrelated_version', 'old_untyped', 'answer_tamper'])
+def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_inference(engine, fault):
+    from copy import deepcopy
+    import hashlib
+    import io
+    import pandas as pd
+    from data_agent.web.app import create_app
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.llm.client import Response
+    from data_agent.session.history import load_session, save_session
+    from data_agent.session.workspace import Workspace, persisted_receipt_identity_matches
+    from data_agent.web.agent_manager import AgentManager
+    from tests.test_n2_multiturn_context import ReturnAuthor, fixed_client, original_request_gap
+
+    loop, cfg = engine
+    sid = "workbench_guidance"
+    folder = cfg.sessions_resolved / sid
+    payment, window, arpu = "当前支付额", "另一个独立窗口判断", "当前完整用户ARPU"
+    limitation = "同范围全体有效用户分母未提供，付费记录数不能替代该分母。"
+    action = "补充同范围全体有效用户分母，确认口径后再重算ARPU。"
+    guidance = [{"purpose": "limitation", "text": limitation},
+                {"purpose": "conditional_action", "text": action}]
+    author = None
+    sdk = []
+
+    class GuidanceAuthor(ReturnAuthor):
+        def review_live(self, view):
+            result = super().review_live(view)
+            if self.original in {arpu, window}:
+                result = original_request_gap(result, view, self.original, "原范围的分母或窗口尚未核定。")
+            if self.original != arpu:
+                return result
+            if fault == "unassessed":
+                return Response(text="{}")
+            payload = json.loads(result.text)
+            if fault == "reject":
+                for slot, part in view["parts"].items():
+                    if part["kind"] == "text":
+                        payload["decisions"][slot] = {"disposition": "gap", "reason": "未取得同需求审核。"}
+            return Response(text=json.dumps(payload, ensure_ascii=False))
+
+    def client():
+        return fixed_client(author, sdk)
+
+    app = create_app()
+    manager = AgentManager(client_factory=lambda **_: client(), auxiliary_client_factory=client)
+    app.config["agent_manager"] = manager
+
+    def turn(http, question, actions=(), parts=(), statistic=None, uploads=()):
+        nonlocal author
+        author = GuidanceAuthor(question, list(actions), tuple(name for name, _ in actions),
+                                list(parts), statistic=statistic, select=None)
+        existing = manager.get(sid)
+        if existing:
+            existing.client = existing.auxiliary_llm_client = client()
+        offset = len(sdk)
+        response = http.post("/api/chat", json={"session_id": sid, "message": question, "uploads": list(uploads)})
+        assert response.status_code == 200
+        stream = response.get_data(as_text=True)
+        saved = load_session(sid)
+        assert saved, stream
+        replies = [m for m in saved["messages"] if m.get("answer_ref")
+                    and any(r.get("source_request") == question for r in
+                        read_answer(sid, m["answer_ref"])["source_snapshot"]["requirements"])]
+        assert len(replies) == 1, stream
+        message, = replies
+        answer = read_answer(sid, message["answer_ref"])
+        if question in {arpu, window}:
+            assert len(author.audit_requests) == 1, [row["purpose"] for row in sdk[offset:]]
+        return message, answer
+
+    def upload(http, name, frame):
+        raw = frame.to_csv(index=False).encode("utf-8")
+        response = http.post("/api/upload", data={"file": (io.BytesIO(raw), name + ".csv")},
+                             content_type="multipart/form-data")
+        assert response.status_code == 200
+        ticket = response.get_json()
+        assert ticket["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
+        _, prepared = turn(http, f"请计算本轮附件 {name}.csv 的记录数。",
+            (("start_analysis", {"datasets": [name]}),
+             ("describe_dataset", {"name": name, "record_count": True})),
+            statistic="rows", uploads=[ticket])
+        assert any(c["value"] == len(frame) for c in prepared["source_snapshot"]["claims"])
+
+    measure = (("start_analysis", {"datasets": ["orders"]}),
+               ("describe_dataset", {"name": "orders", "record_count": False, "sum_columns": ["amount"]}))
+    with app.test_client() as http:
+        upload(http, "orders", loop.context.workspace.get("orders"))
+        if fault == "unrelated_version":
+            upload(http, "other", pd.DataFrame({"amount": [3]}))
+            turn(http, "独立其他来源合计", (
+                ("start_analysis", {"datasets": ["other"]}),
+                ("describe_dataset", {"name": "other", "record_count": False, "sum_columns": ["amount"]})),
+                statistic="sum")
+        turn(http, window, parts=guidance if fault == "other_requirement" else [
+            {"purpose": "limitation", "text": "另一个窗口尚未指定。"}])
+        _, payment_answer = turn(http, payment, measure, statistic="sum")
+        assert any(row["value"] == 180 for row in payment_answer["source_snapshot"]["claims"])
+        message, original = turn(http, arpu, measure, () if fault == "other_requirement" else guidance, "sum")
+        target, = [r for r in original["source_snapshot"]["requirements"] if r["source_request"] == arpu]
+        assert not any(c["target"].get("statistic") == "arpu" for c in original["source_snapshot"]["claims"])
+        outcome, = [o for o in original["requirement_outcomes"] if o["requirement_id"] == target["id"]]
+        assert outcome["status"] != "answered"
+        ref = message["answer_ref"]
+        path = folder / ref["path"]
+        saved_bytes = path.read_bytes()
+        state = manager.get(sid).context.analysis_state
+        if fault in {"changed_version", "unrelated_version"}:
+            dataset = "orders" if fault == "changed_version" else "other"
+            identity = original["source_snapshot"]["data_identities"]["orders"]
+            assert persisted_receipt_identity_matches(sid, "orders", identity)
+            changed = Workspace()
+            changed.add(dataset, pd.DataFrame({"amount": [999]}))
+            assert changed.persist_dataset(sid, dataset)
+            changed.save_meta(sid, [dataset])
+            assert persisted_receipt_identity_matches(sid, "orders", identity) == (dataset != "orders")
+        if fault == "receipt_tamper":
+            receipt = next(r for r in reversed(state.tool_receipts) if r["tool_name"] == "describe_dataset")
+            assert receipt["request_requirement_id"] == target["id"]
+            (folder / receipt["detail_ref"]["path"]).write_bytes(b"{}")
+        if fault == "answer_tamper":
+            path.write_bytes(saved_bytes + b" ")
+        if fault == "old_untyped":
+            # Install a separate historical read fixture without changing the real answer bytes.
+            historical = deepcopy(original)
+            historical["schema"] = "answer_bindings.v3"
+            for trace in historical["render_trace"]:
+                for key in ("purpose", "claim_refs", "semantic_reviewed"):
+                    trace.pop(key, None)
+            old_path = path.with_name("historical_untyped.json")
+            old_bytes = json.dumps(historical, ensure_ascii=False).encode("utf-8")
+            old_path.write_bytes(old_bytes)
+            old_ref = dict(ref, path=old_path.relative_to(folder).as_posix(),
+                           sha256="sha256:" + hashlib.sha256(old_bytes).hexdigest())
+            state.accepted_answers[-1] = old_ref
+            state.save()
+            saved = load_session(sid)
+            for row in saved["messages"]:
+                if row.get("answer_ref") == ref:
+                    row["answer_ref"] = old_ref
+            save_session(saved["messages"], sid, merge_protect=False)
+            assert read_answer(sid, old_ref)["body"] == original["body"]
+        original_loop=manager.get(sid)
+        app.config['agent_manager']=AgentManager(client_factory=lambda **_:object(),auxiliary_client_factory=lambda:object())
+        endpoint=f'/api/sessions/{sid}/replies/{message["reply_id"]}/evidence'
+        response=http.get(endpoint)
+        if fault=='answer_tamper':
+            assert response.status_code==409
+            from data_agent.agent.publication.contracts import ContractError
+            with pytest.raises(ContractError):read_answer(sid,ref)
+            assert path.read_bytes()==saved_bytes+b' '
+            return
+        assert response.status_code==200
+        assert response.get_json()['body']==original['body']
+        if fault=='old_untyped':
+            from data_agent.agent.publication.renderer import accepted_render_rows
+            rows=[r for r in accepted_render_rows(read_answer(sid,old_ref),{'text'},visible=True)
+                  if r.get('semantic_reviewed') and r.get('purpose') in {'conditional_action','limitation'}]
+        else:
+            _,rows=_guidance(original_loop,purposes=('conditional_action','limitation'))
+        selected=[r for r in rows if target['id'] in r.get('requirement_ids',())]
+        if fault in {'none','unrelated_version'}:
+            assert {r['text'] for r in selected}=={limitation,action}
+            assert len(selected)==2 and all(r.get('semantic_reviewed') for r in selected)
+            assert all(original['body'][r['start']:r['end']]==r['text'] for r in selected)
+        else:
+            assert not any(r['text'] in {limitation,action} for r in selected)
+        assert path.read_bytes()==saved_bytes and read_answer(sid,ref)==original

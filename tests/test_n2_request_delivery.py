@@ -17,20 +17,19 @@ from tests.support.publication_runtime import _NativeProductModel, published_ref
 
 
 class DirectMain(_NativeProductModel):
+
     def __init__(self, tool, arguments, *, content=(), dataset='orders'):
-        super().__init__('', dataset, tool, arguments, [], terminal_content=list(content),
-                         product_filters=[], expected_result_available=True)
+        super().__init__('', dataset, tool, arguments, [], terminal_content=list(content), product_filters=[], expected_result_available=True, authorization_permissions='all')
         self.live = []
         self.offered = []
 
     def chat(self, messages, system='', **kwargs):
         response = super().chat(messages, system=system, **kwargs)
-        if any(call.name == 'submit_answer' for call in response.tool_calls):
+        if any((call.name == 'submit_answer' for call in response.tool_calls)):
             from data_agent.agent.context import get_current_context
-            from data_agent.agent.workbench_view import build_workbench_view
             state = get_current_context().analysis_state
-            root = next(r for r in reversed(state.answer_requirements) if r.get('request_root'))
-            self.live = build_workbench_view(state, current_request=root)['current_results']
+            root = next((r for r in reversed(state.answer_requirements) if r.get('request_root')))
+            self.live = current_request_products(_product_context(), root)
             self.offered = model_product_slots(json.loads(system.split('</accepted_answer_contract>\n', 1)[1]))
             for call in response.tool_calls:
                 call.arguments = {'content': deepcopy(self.terminal_content)}
@@ -39,7 +38,7 @@ class DirectMain(_NativeProductModel):
 
 class RemainingReview(_NativeProductModel):
     def __init__(self, originals=(), texts=(), hypotheses=(), proposals=()):
-        super().__init__('', None, None, {}, [], review_proposals=proposals)
+        super().__init__('', None, None, {}, [], review_proposals=proposals, authorization_permissions='all')
         self.review_originals.update(originals)
         self.review_texts.update(texts)
         self.review_hypotheses.update(hypotheses)
@@ -79,8 +78,8 @@ def test_default_host_products_honor_the_authored_position(engine, position):
 
 def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tmp_path):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.workbench_view import build_workbench_view
-    from data_agent.agent.trust_view import build_trust_view
+    from data_agent.agent.publication.products import current_request_products
+    from data_agent.agent.publication.answer_source import build_view
     loop,_=engine
     seed(loop)
     main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
@@ -102,11 +101,11 @@ def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tm
         for m in loop.messages if m.get('role')=='tool' and m.get('name')=='preview_data']
     assert preview_error['code']=='execution_not_authorized'
     assert len(main.authorization_requests)==1
-    assert build_workbench_view(state)['current_results']==[]
-    view=build_trust_view(state,session_id=loop.session_id)
-    assert not view['workbench']['current_results']
+    from data_agent.agent.request_context import current_request_root
+    assert current_request_products(loop.context,current_request_root(state,loop.messages))==[]
+    view,_=build_view(answer,'turn')
     published=set(published_refs(answer,'claim'))
-    assert published.issubset({c['id'] for c in view['workbench']['verified_conclusions']})
+    assert published.issubset({c['id'] for c in view['claims']})
     assert read_answer(loop.session_id,state.accepted_answers[-1])==answer
 
 
@@ -268,7 +267,7 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
     assert supporting and any(r['tool_name']==tool for r in state.tool_receipts)
     assert not set(published_refs(answer,'claim')).intersection(c['id'] for c in supporting)
     assert not {r['ref'] for r in main.offered.values() if r['included_by_default']}.intersection(c['id'] for c in supporting)
-    for body in [answer['body'], *[g['rendered_content'] for g in main.live]]:
+    for body in [answer['body'], *[g['reply_content'] for g in main.live]]:
         assert 'internal_diagnostic_marker' not in body and path.name not in body
     assert '180' in answer['body'] and path.read_bytes()==original
     authorization, = main.authorization_requests
@@ -280,10 +279,11 @@ def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(e
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
-    from data_agent.agent import workbench_view
+    import sys
+    from data_agent.agent.publication import products as product_owner
     from data_agent.agent.publication import native
     preview_reads = []
-    render, project = workbench_view.current_results, native._native_products
+    render, project = current_request_products, native._native_products
     in_workbench = False
     def observe_workbench(*args, **kwargs):
         nonlocal in_workbench
@@ -293,7 +293,7 @@ def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(e
     def observe_product(context, receipt, *args, **kwargs):
         if in_workbench:preview_reads.append(receipt['id'])
         return project(context,receipt,*args,**kwargs)
-    monkeypatch.setattr(workbench_view,'current_results',observe_workbench)
+    monkeypatch.setattr(sys.modules[__name__],'current_request_products',observe_workbench)
     monkeypatch.setattr(native,'_native_products',observe_product)
     main = DirectMain('preview_data', {'name':'orders', 'n':12})
     main.actions.append(('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}))
@@ -317,14 +317,8 @@ def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(e
     import re
     for day, amount in enumerate([10]*6+[20]*6,1):
         assert re.search(rf'2026-09-{day:02}\s+{amount}\b',wire)
-    preview, = [g for g in main.live if g['receipt_id']==receipt['id']]
-    assert preview['status']=='ready' and 'reply_content' not in preview
+    assert not any(g['receipt_id']==receipt['id'] for g in main.live)
     assert receipt['id'] not in preview_reads
-    body=preview['rendered_content']
-    for day in range(1,13):assert f'2026-09-{day:02}' in body
-    assert all(label.replace('_','\\_') in body for label in [
-        'amount','day','requested_rows','returned_rows','source_rows','preview_limit','row_order','first_rows','columns'])
-    assert '| 12 |' in body and '| 50 |' in body
     measured, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
     _,_,count_original,_=load_receipt_result(session_id=loop.session_id,receipt_id=measured['id'])
     assert count_original['shape']['rows']==12 and measured['id']!=receipt['id']
@@ -377,7 +371,6 @@ def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
 def test_original_exact_quantity_uses_one_review_and_only_its_required_product(engine, kind):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
-    from data_agent.tools.report import export_assistant_reply
     loop, cfg = engine
     seed(loop)
     text = '只报告当前orders记录数。' if kind != 'sum' else '只报告当前orders的amount合计。'
@@ -385,16 +378,15 @@ def test_original_exact_quantity_uses_one_review_and_only_its_required_product(e
     if kind == 'mixed':
         text += '解释比较前应固定什么口径。'
         content = [{'purpose': 'interpretation', 'text': '比较前应固定来源、字段与统计口径。'}]
-    main = DirectMain('describe_dataset', {'name':'orders', 'record_count':kind!='sum',
-        'sum_columns':['amount'] if kind=='sum' else []}, content=content)
+    main = DirectMain('describe_dataset', {'name': 'orders', 'record_count': kind != 'sum', 'sum_columns': ['amount'] if kind == 'sum' else []}, content=content)
     reviewer = RemainingReview()
-    loop.client, loop.auxiliary_llm_client = main, reviewer
+    loop.client, loop.auxiliary_llm_client = (main, reviewer)
     reviewer.review_originals.add(text)
     reviewer.review_texts.update(['比较前应固定来源、字段与统计口径。'])
-    declare_review_original(loop,original=text)
+    declare_review_original(loop, original=text)
     result = loop.run_turn_structured(text)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
-    assert all(row['status'] == 'answered' for row in answer['requirement_outcomes']), (result, answer['issues'])
+    assert all((row['status'] == 'answered' for row in answer['requirement_outcomes'])), (result, answer['issues'])
     assert len(reviewer.wire) == 1
     assert answer['audit_status'] == 'reviewed'
     refs = published_refs(answer, 'claim')
@@ -405,26 +397,20 @@ def test_original_exact_quantity_uses_one_review_and_only_its_required_product(e
     trace, = [t for t in answer['render_trace'] if t['kind'] == 'request']
     assert trace['semantic_reviewed'] is True
     q, = reviewer.wire
-    assert [p['text'] for p in q['parts'].values() if p['kind']=='request'] == [text]
+    assert [p['text'] for p in q['parts'].values() if p['kind'] == 'request'] == [text]
     assert len(q['current_candidate']['products']) == 1
     from data_agent.agent.publication.renderer import claim_text
-    extras = [c for c in answer['source_snapshot']['claims'] if c['id'] not in refs
-              and type(c['value']) in {int,float}]
+    extras = [c for c in answer['source_snapshot']['claims'] if c['id'] not in refs and type(c['value']) in {int, float}]
     assert extras
     extra = extras[0]
-    # Workbench may group scalars in a table; scope/limitations need not be
-    # repeated after every cell. The unrequested fact remains inspectable there.
     from data_agent.agent.publication.renderer import _shown_claim_value
     extra_cell = '| ' + extra['label'] + ' | ' + _shown_claim_value(extra, for_table=True) + ' |'
-    assert main.live and all(extra_cell not in group.get('reply_content', '') for group in main.live)
-    assert any(extra_cell in group['rendered_content'] for group in main.live)
+    assert main.live and all((extra_cell not in group.get('reply_content', '') for group in main.live))
+    assert extra['id'] in {row['ref'] for row in main.offered.values()}
     assert {r['ref'] for r in main.offered.values() if r['included_by_default']} == set(refs)
     saved = load_session(loop.session_id)
-    message = next(m for m in saved['messages'] if m.get('answer_id') == answer['answer_id'])
+    message = next((m for m in saved['messages'] if m.get('answer_id') == answer['answer_id']))
     assert message['content'] == answer['body']
-    exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=message['reply_id'],
-                                      title='Bounded original delivery', include_charts=False)
-    assert not exported.get('error'), exported
     assert read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1]) == answer
 
 
@@ -435,7 +421,7 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
     main = DirectMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]})
     # Existing independent author reports the missing original result.
     reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
-                                  expected_root_outcome='missing', expected_result_available=False,review_original='报告orders记录数和amount合计。')
+                                  expected_root_outcome='missing', expected_result_available=False,review_original='报告orders记录数和amount合计。', authorization_permissions='all')
     loop.client, loop.auxiliary_llm_client = main, reviewer
     original = '报告orders记录数和amount合计。'
     declare_review_original(loop,original=original)
@@ -541,3 +527,6 @@ def test_explicit_quantity_in_broad_analysis_does_not_auto_select_extra_statisti
     assert all(row['status']=='answered' for row in answer['requirement_outcomes'])
     assert not answer['issues']
     assert {row['ref'] for row in main.offered.values() if row['included_by_default']}<=refs
+
+from data_agent.agent.publication.products import current_request_products
+from data_agent.agent.context import get_current_context as _product_context

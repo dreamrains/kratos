@@ -98,12 +98,14 @@ def test_cli_cold_history_displays_same_saved_answer_and_rejects_altered_identit
     from tests.support.publication_runtime import AppClient, declare_review_original
     loop, _ = engine
     question = '报告 orders 的真实记录数。'
-    author = AppClient(loop, 'describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]})
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    author = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}, authorization_permissions='all')
     loop.client = loop.auxiliary_llm_client = author
     declare_review_original(loop, original=question)
     loop.run_turn_structured(question)
     saved = load_session(loop.session_id)
-    message = next(m for m in saved['messages'] if m.get('answer_ref'))
+    message = next((m for m in saved['messages'] if m.get('answer_ref')))
     answer = read_answer(loop.session_id, message['answer_ref'])
     output = StringIO()
     monkeypatch.setattr(repl, 'console', Console(file=output, width=240, force_terminal=False))
@@ -111,69 +113,72 @@ def test_cli_cold_history_displays_same_saved_answer_and_rejects_altered_identit
     assert '12' in output.getvalue() and '暂不可核' not in output.getvalue()
     assert 'describe_dataset' in output.getvalue() and 'record_count=True' not in output.getvalue()
     assert 'sum_columns=[]' not in output.getvalue()
-    assert any('record_count' in call['function']['arguments'] for row in saved['messages']
-        for call in row.get('tool_calls',()) if call['function']['name']=='describe_dataset')
-    for patch in ({'content':'foreign value 999'}, {'answer_id':'foreign-answer'}, {'answer_sha256':'sha256:'+'0'*64}):
-        output.seek(0);output.truncate(0)
+    assert any(('record_count' in call['function']['arguments'] for row in saved['messages'] for call in row.get('tool_calls', ()) if call['function']['name'] == 'describe_dataset'))
+    for patch in ({'content': 'foreign value 999'}, {'answer_id': 'foreign-answer'}, {'answer_sha256': 'sha256:' + '0' * 64}):
+        output.seek(0)
+        output.truncate(0)
         invalid = deepcopy(saved['messages'])
-        invalid[next(i for i,m in enumerate(invalid) if m.get('answer_ref'))].update(patch)
+        invalid[next((i for i, m in enumerate(invalid) if m.get('answer_ref')))].update(patch)
         repl._print_resumed_conversation(invalid, loop.session_id)
         assert '暂不可核' in output.getvalue() and 'foreign value 999' not in output.getvalue()
     assert load_session(loop.session_id) == saved
     assert read_answer(loop.session_id, message['answer_ref']) == answer
 
 
-@pytest.mark.parametrize('undo',[False,True])
-def test_cli_rewind_and_undo_share_business_state_and_allow_a_new_original(engine,monkeypatch,undo):
+@pytest.mark.parametrize('undo', [False, True])
+def test_cli_rewind_and_undo_share_business_state_and_allow_a_new_original(engine, monkeypatch, undo):
     import data_agent.agent.repl as repl
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.request_context import current_request_root
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_necessary_scope import scope_request
-    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,AppClient,declare_review_original
-    loop,cfg,_,_,_=scope_request(engine,content='计算orders的真实记录数。')
-    owner=deepcopy(current_request_root(loop.context.analysis_state,loop.messages))
-    removed=native_operation_request(loop,'继续原orders业务。',['continue_analysis'])
-    receipt,result=native_tool_receipt(loop,'registry','continue_analysis',{})
-    assert receipt and result['status']=='continued'
-    original_rows=deepcopy(loop.context.analysis_state.answer_requirements)
-    original_receipts=deepcopy(loop.context.analysis_state.tool_receipts)
-    dispatch=cfg.sessions_resolved/loop.session_id/next(r for r in original_receipts if r['id']==receipt)['execution_binding_ref']['path']
-    original_dispatch=dispatch.read_bytes()
-    text='独立计算orders的amount合计。'
-    author=AppClient(loop,'describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})
-    loop.client=loop.auxiliary_llm_client=author
-    declare_review_original(loop,original=text)
-    commands=['/rewind','2','y','']+(['/rewind undo'] if undo else [])+[text,'exit']
-    entered=[]
-    def command(*a,**kw):
-        value=commands.pop(0)
-        if value in {'/rewind undo',text}:
-            state=load_analysis_state(loop.session_id)
-            if value=='/rewind undo' or not undo:
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt, AppClient, declare_review_original
+    loop, cfg, _, _, _ = scope_request(engine, content='计算orders的真实记录数。')
+    owner = deepcopy(current_request_root(loop.context.analysis_state, loop.messages))
+    removed = native_operation_request(loop, '继续原orders业务。', ['continue_analysis'])
+    receipt, result = native_tool_receipt(loop, 'registry', 'continue_analysis', {})
+    assert receipt and result['status'] == 'continued'
+    original_rows = deepcopy(loop.context.analysis_state.answer_requirements)
+    original_receipts = deepcopy(loop.context.analysis_state.tool_receipts)
+    dispatch = cfg.sessions_resolved / loop.session_id / next((r for r in original_receipts if r['id'] == receipt))['execution_binding_ref']['path']
+    original_dispatch = dispatch.read_bytes()
+    text = '独立计算orders的amount合计。'
+    from tests.test_native_business_contracts import seed as _qualify_original_inputs
+    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    author = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}, authorization_permissions='all')
+    loop.client = loop.auxiliary_llm_client = author
+    declare_review_original(loop, original=text)
+    commands = ['/rewind', '2', 'y', ''] + (['/rewind undo'] if undo else []) + [text, 'exit']
+    entered = []
+
+    def command(*a, **kw):
+        value = commands.pop(0)
+        if value in {'/rewind undo', text}:
+            state = load_analysis_state(loop.session_id)
+            if value == '/rewind undo' or not undo:
                 assert removed['id'] not in {r['id'] for r in state.answer_requirements}
-                kept=next(r for r in state.answer_requirements if r['id']==owner['id'])
+                kept = next((r for r in state.answer_requirements if r['id'] == owner['id']))
                 assert not kept.get('continuation_refs')
             else:
-                assert state.answer_requirements==original_rows and state.tool_receipts==original_receipts
+                assert state.answer_requirements == original_rows and state.tool_receipts == original_receipts
             assert loop._active_request_frame is None and loop.context.turn_state is None
-            assert loop.context.workspace_scope.phase=='idle'
-            assert loop._last_jsonl_idx==len(loop.messages)
+            assert loop.context.workspace_scope.phase == 'idle'
+            assert loop._last_jsonl_idx == len(loop.messages)
             entered.append(value)
         return value
-    monkeypatch.setattr(repl,'AgentLoop',lambda **kw:loop)
-    monkeypatch.setattr(repl,'list_sessions',lambda:[])
-    monkeypatch.setattr(repl,'_repl_input',command)
+    monkeypatch.setattr(repl, 'AgentLoop', lambda **kw: loop)
+    monkeypatch.setattr(repl, 'list_sessions', lambda: [])
+    monkeypatch.setattr(repl, '_repl_input', command)
     repl.run_repl()
-    assert entered==(['/rewind undo'] if undo else [])+[text]
-    state=load_analysis_state(loop.session_id)
-    assert bool(any(r['id']==removed['id'] for r in state.answer_requirements))==undo
-    assert sum(r['id']==receipt for r in state.tool_receipts)==int(undo)
-    assert dispatch.read_bytes()==original_dispatch
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
-    assert answer['source_snapshot']['requirements'][0]['source_request']==text
-    assert any(c['value']==180 for c in answer['source_snapshot']['claims'])
-    assert answer['requirement_outcomes'][0]['status']=='answered'
+    assert entered == (['/rewind undo'] if undo else []) + [text]
+    state = load_analysis_state(loop.session_id)
+    assert bool(any((r['id'] == removed['id'] for r in state.answer_requirements))) == undo
+    assert sum((r['id'] == receipt for r in state.tool_receipts)) == int(undo)
+    assert dispatch.read_bytes() == original_dispatch
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert answer['source_snapshot']['requirements'][0]['source_request'] == text
+    assert any((c['value'] == 180 for c in answer['source_snapshot']['claims']))
+    assert answer['requirement_outcomes'][0]['status'] == 'answered'
 
 
 def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(engine,monkeypatch):

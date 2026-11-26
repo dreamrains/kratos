@@ -1419,15 +1419,6 @@ def effect_text(effect):
             result+='\n\n'+_cell(_present(['completion_gap'],'部分来源范围未完整覆盖；已创建对象、真实零与未知保持。','limitation'))
         return result
     obj=effect["object"];identity=obj["identity"]
-    if effect["action"]=="export_conversation":
-        if effect["arguments"].get("reply_target")=="current_answer":
-            artifact={'description':_present(['object','name'],'下载')+effect['details']['format'].upper()+_present(['details','format'],'当前报告'),'path':obj['name'],'session_id':effect['session_id']}
-            return _cell(_present(['action'],'当前报告已导出：','status_text'))+artifact_text(artifact)+_cell(_present(['details','source_reply'],'；精确原回复 '))+_cell(effect['details']['source_reply']['reply_id'])+_cell(_present(['permission_scope'],'；原正文及保存时交付状态未改写。','limitation'))
-        label=_present(['object','name'],'下载')+effect['details']['format'].upper()+_present(['details','format'],'会话文件')
-        artifact={"description":label,"path":obj["name"],"session_id":effect["session_id"]}
-        result=_cell(_present(['action'],'会话导出部分完成：' if effect.get('completion_gap') else '会话已导出：','status_text'))+artifact_text(artifact)
-        if effect.get('completion_gap'):result+='；'+_cell(_present(['completion_gap','reason'],effect['completion_gap']['reason'],'limitation'))
-        return result+_cell(_present(['permission_scope'],'；范围为调用前已保存的公开会话快照；导出不验证正文中的数据结论。','limitation'))
     shown=identity.get("version_id") if obj["kind"]=="dataset" else identity.get("sha256")
     gap=effect.get("completion_gap")
     result=_cell(_present(['action'],'操作部分完成：' if gap else '操作完成：','status_text'))+_cell(effect['action'])+_cell(_present(['object','name'],'；对象 '))+_cell(obj['name'])+_cell(_present(['object','identity'],'；已核身份 '))+_cell(str(shown))

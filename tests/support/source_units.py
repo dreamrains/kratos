@@ -112,7 +112,7 @@ class _Ac25MultiInitial(_NativeProductModel):
         # typed duties; the ordinary author continues to require no registration.
         calls.insert(0,('start_analysis',{'datasets':names}))
         super().__init__(content, '', tool, args or {'name':'sales_b'}, specs,calls,
-             expected_result_available=False)
+             expected_result_available=False,authorization_permissions=('tool_search','start_analysis','load_data','describe_dataset','transform_data','compare_periods'))
         self.tickets = {}
 
 
@@ -124,10 +124,10 @@ class _Ac25Continue(_NativeProductModel):
             assert addition['scope']['quantity'] == 'mean'
             super().__init__(content, '', 'distribution_analysis',
                 {'name':names[0], 'columns':','.join(addition['scope']['metrics'])}, [addition],
-                [('continue_analysis', {})], expected_result_available=expected_result_available)
+                [('continue_analysis', {})], expected_result_available=expected_result_available,authorization_permissions=('tool_search','continue_analysis','distribution_analysis'))
         else:
             super().__init__(content, '', 'continue_analysis', {}, [],
-                expected_result_available=expected_result_available)
+                expected_result_available=expected_result_available,authorization_permissions=('tool_search','continue_analysis','distribution_analysis'))
         self.pre_compute = None
     def chat(self, messages, system='', **kwargs):
         from tests.support.fixed_compaction import fixed_compaction_response

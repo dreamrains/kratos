@@ -294,7 +294,7 @@ def test_execution_save_meta_serializes_only_scope_approved_dataset_details(
 def test_loop_profile_and_session_meta_use_scoped_facade(tmp_path, monkeypatch):
     from tests.support.publication_inputs import persist_original_data
     loop = AgentLoop(client=object(), session_id="s1")
-    monkeypatch.setattr(loop, "_build_retrieval_query", lambda messages: "")
+
     persist_original_data(loop,"bound", pd.DataFrame({"visible": [1]}))
     persist_original_data(loop,"secret", pd.DataFrame({"hidden_column": [9876]}))
 

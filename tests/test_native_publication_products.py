@@ -156,7 +156,7 @@ def test_remaining_actual_families_publish_original_results_and_current_sources(
     from tests.support.publication_runtime import _NativeProductModel
     # This is a fact/source mechanism oracle, not a natural semantic test.
     # Provide its original one-review dependency explicitly for this case.
-    loop.auxiliary_llm_client=_NativeProductModel('fixed fact verification',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('fixed fact verification',None,None,{},[], authorization_permissions='all')
     frame=pd.DataFrame({"day":list(pd.date_range("2026-09-01",periods=40))*2,"x":list(range(1,41))*2,
         "amount":[2*x+1+(i//40)*5 for i,x in enumerate(list(range(1,41))*2)],"group":["A"]*40+["B"]*40,
         "user":["u"+str(i%10) for i in range(80)],"class":[i%2 for i in range(80)],
@@ -494,7 +494,7 @@ def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,produ
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine
     from tests.support.publication_runtime import _NativeProductModel
-    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[], authorization_permissions='all')
     persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"amount":range(1,31)}))
     scope={"datasets":["orders"],"metrics":["amount"]}
     scope.update({"quantity":"mean"} if product=="mean" else {"parameters":{"forecast_periods":3}})
@@ -529,7 +529,7 @@ def test_actual_calculation_does_not_close_the_original_open_explanation(engine)
     declare_goal_deliveries(loop,[(loop.context.turn_requirement_ids[0],explanation['kind'],explanation['scope'])])
     reviewer=_NativeProductModel('',None,None,None,[explanation],review_original=original,expected_result_available=False,
         review_proposals=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},
-            {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}}])
+            {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}}], authorization_permissions='all')
     loop.auxiliary_llm_client=reviewer
     _,count=execute(loop,'describe_dataset',{'name':'orders'})
     assert count['shape']['rows']==12
@@ -677,3 +677,300 @@ def test_explanation_context_keeps_nonowned_source_claims_and_all_limits(engine)
         packed=dict(zip(view["claim_fields"],row))
         assert packed["value"]==by_id[packed["id"]]["value"]
         assert view["catalog_context"]["limitations"][packed["limitations_ref"]]==by_id[packed["id"]]["limitations"]
+
+
+from tests.support.component_drafts import model_product_slots
+from tests.support.execution_authorization import business_scope as scope
+from tests.support.publication_runtime import AppClient, declare_review_original
+from tests.support.publication_runtime import native_tool_receipt
+from tests.support.rendered_text import table_rows,visible_text
+from tests.test_trusted_publication_semantics import engine as core_engine
+
+@pytest.mark.parametrize('cold',[False,True])
+@pytest.mark.parametrize('filtered',[False,True])
+def test_actual_ratio_method_metadata_survives_derive_and_cold_correction(core_engine,cold,filtered):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.llm.client import ToolCall
+    from data_agent.session.history import load_session
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
+    loop,cfg=core_engine
+    persist_original_data(loop,'ratio_source',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),
+        'cost':[10,20,30,40],'orders':[2,4,5,8]}))
+    output='ratio_filtered' if filtered else 'ratio_source_per_order'
+    args={'name':'ratio_source','field_name':'per_order','expression':'cost / orders'}
+    native_operation_request(loop,('派生每单成本，筛选cost大于等于20，再按两期分子合计除以分母合计比较。' if filtered else '派生每单成本，并按两期分子合计除以分母合计比较。'),['derive_field','compare_periods'])
+    initial=authorize_existing_request(loop,permitted='all',proposed=[ToolCall('derive_ratio','derive_field',args)])
+    rid,result=native_tool_receipt(loop,'automatic','derive_field',args)
+    assert rid and result['dataset']=='ratio_source_per_order'
+    if filtered:
+        transformed,subset=native_tool_receipt(loop,'automatic','transform_data',{'name':'ratio_source_per_order',
+            'operation':'filter','condition':'cost >= 20','save_as':output})
+        assert transformed and subset['rows']==3
+    loop._auto_save()
+    meta=json.loads((cfg.sessions_resolved/loop.session_id/'workspace_meta.json').read_bytes())
+    assert meta['datasets'][output]['column_algebra']['per_order']=={
+        'operator':'non_additive','numerator':'cost','denominator':'orders'}
+    def compare(target):
+        args={'name':output,'date_col':'day','metrics':'per_order',
+            'period_a':'2026-09-01~2026-09-02','period_b':'2026-09-03~2026-09-04'}
+        _,refused=native_tool_receipt(target,'automatic','compare_periods',args)
+        assert refused['error_type']=='non_additive_metric_requires_formula'
+        rid,result=native_tool_receipt(target,'automatic','compare_periods',dict(args,metric_formulas={
+            'per_order':{'operator':'ratio_of_sums','numerator':'cost','denominator':'orders'}}))
+        assert rid and result['metrics']['per_order']['exact_aggregates']['period_a']==5
+        assert result['metrics']['per_order']['exact_aggregates']['period_b']==pytest.approx(70/13)
+        assert not any(r['tool_name']=='start_analysis' for r in target.context.analysis_state.tool_receipts)
+    if cold:
+        def reload():
+            restored=AgentLoop(client=object(),session_id=loop.session_id)
+            restored.messages=load_session(loop.session_id)['messages']
+            restored._restore_workspace()
+            with use_agent_context(restored.context):
+                native_operation_request(restored,'比较当前每单成本的两期窗口，保留原比率公式。',['compare_periods'])
+                author=authorize_existing_request(restored,permitted='all',proposed=[ToolCall('read_ratio','compare_periods',{
+                    'name':output,'metrics':'per_order','date_col':'day',
+                    'period_a':'2026-09-01~2026-09-02','period_b':'2026-09-03~2026-09-04'})])
+                compare(restored)
+                assert len(author.requests)==1
+        Context().run(reload)
+    else:
+        compare(loop)
+    assert len(initial.requests)==1
+
+
+@pytest.mark.parametrize('date_fields', [[], ['day'], ['day', 'PRIVATE_DATE_Alice']])
+def test_selected_total_qualifies_each_saved_date_observation_separately(core_engine, date_fields):
+    import json
+    import pandas as pd
+    from contextvars import Context
+    from data_agent.llm.client import Response, ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.answer_source import build_view
+    from data_agent.agent.publication.renderer import Renderer
+    from data_agent.agent.publication.contracts import encode, digest
+    from data_agent.session.history import load_session
+    from data_agent.session.public_messages import public_messages
+    from tests.support.publication_runtime import native_operation_request, _NativeProductModel
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.rendered_text import has_numeric_literal
+    loop, cfg = core_engine
+    frame = pd.DataFrame({'day': pd.to_datetime(['2020-07-01', '2020-07-03']), 'PRIVATE_DATE_Alice': pd.to_datetime(['2030-01-01', '2030-01-09']), 'amount': [10, 20]})
+    persist_original_data(loop, 'orders', frame)
+    original = 'Report the actual amount total and only permitted typed date observations. Observation coverage is not a collection cutoff or a requested execution window.'
+    root = native_operation_request(loop, original, ['describe_dataset'])
+    declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}}
+    declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
+    permission = scope()
+    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount', *date_fields], 'row_scope': None, 'granularities': ['aggregate']}]
+    args = {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}
+    author = authorize_existing_request(loop, permitted=['describe_dataset'], business_scope=permission, proposed=[ToolCall('describe_original', 'describe_dataset', args)])
+    rid, result = native_tool_receipt(loop, 'registry', 'describe_dataset', args)
+    assert rid and result['field_statistics'][0]['stats']['sum'] == 30
+    assert result['observation_window']['columns']['day']['distinct_values'] == 2
+    runtime.publication_prompt(loop)
+    offered = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = offered
+    view = json.loads(offered.view_json)
+    selected, = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'claim' and row['target'].get('metric') == 'amount' and (row['target'].get('statistic') == 'sum')]
+    claim = next((row for row in loop._publication_runtime.snapshot.as_dict()['claims'] if row['id'] == model_product_slots(view)[selected]['ref']))
+    assert set(claim['target']['observed_date_columns']['columns']) == {'day', 'PRIVATE_DATE_Alice'}
+    poisoned = deepcopy(claim)
+    poisoned['scope'].update(population='PRIVATE_SCOPE_Alice', grain='PRIVATE_GRAIN_Alice', time_scope=encode({'parameters': {'condition': 'PRIVATE_PARAMETER_Alice'}, 'other': 'PRIVATE_OTHER_Alice'}))
+    renderer = Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
+    renderer.add_product('claim', poisoned, context=[poisoned], part_id='isolated_scope', requirement_ids=[root['id']])
+    isolated = renderer.body
+    assert all((value not in isolated for value in ('PRIVATE_SCOPE_Alice', 'PRIVATE_GRAIN_Alice', 'PRIVATE_PARAMETER_Alice', 'PRIVATE_OTHER_Alice')))
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    loop.auxiliary_llm_client = reviewer
+    response = Response(tool_calls=[ToolCall('publish_total', 'submit_answer', {'products': [selected], 'content': []})])
+    response.request_frame = offered
+    body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
+    assert error is None and has_numeric_literal(body, 30) and ('采集截止：未知' in body)
+    for column, stamp in [('day', '2020-07-01'), ('PRIVATE_DATE_Alice', '2030-01-01')]:
+        assert (stamp in body) == (column in date_fields)
+    assert ('PRIVATE_DATE_Alice' in visible_text(body)) == ('PRIVATE_DATE_Alice' in date_fields)
+    assert ('未获本轮披露资格' in body) == (len(date_fields) < 2)
+    assert len(author.requests) == 1 and len(reviewer.audit_requests) <= 1
+    assert runtime.commit(loop, {'role': 'assistant'}, body) is None
+    reference = loop.context.analysis_state.accepted_answers[-1]
+    path = cfg.sessions_resolved / loop.session_id / reference['path']
+    raw = path.read_bytes()
+    answer = read_answer(loop.session_id, reference)
+    from data_agent.agent.publication.answer_source import accepted_product_detail_paths
+    expected_paths = [['target', 'observed_date_columns', 'columns', column] for column in date_fields]
+    assert sorted(accepted_product_detail_paths(answer, 'claim', claim['id'])) == sorted(expected_paths)
+    public, _ = build_view(answer, 'turn')
+    assert ('PRIVATE_DATE_Alice' in visible_text(public['body'])) == ('PRIVATE_DATE_Alice' in date_fields)
+    if 'PRIVATE_DATE_Alice' not in date_fields:
+        assert 'PRIVATE_DATE_Alice' not in encode(public)
+    assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
+    saved = load_session(loop.session_id)
+    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
+    shown_messages = public_messages(saved['messages'], loop.session_id)
+    shown_reply = next((row for row in shown_messages if row.get('answer_ref') == reference))
+    assert ('PRIVATE_DATE_Alice' in visible_text(shown_reply['content'])) == ('PRIVATE_DATE_Alice' in date_fields)
+    if 'PRIVATE_DATE_Alice' not in date_fields:
+        assert 'PRIVATE_DATE_Alice' not in encode(shown_messages)
+    content = answer['body']
+    assert has_numeric_literal(content,30,html=False) and ('PRIVATE_DATE_Alice' in visible_text(content))==('PRIVATE_DATE_Alice' in date_fields)
+    if 'PRIVATE_DATE_Alice' not in date_fields:
+        assert 'PRIVATE_DATE_Alice' not in content
+    assert path.read_bytes() == raw and digest(raw.decode('utf-8')) == reference['sha256']
+    from tests.support.publication_runtime import NativeRewriteModel
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.support.review_observation import observed_turn
+    receipts = deepcopy(loop.context.analysis_state.tool_receipts)
+    rewrite = NativeRewriteModel()
+    sdk = []
+    declare_review_original(rewrite, original=original, proposals=[declaration])
+    loop.client = fixed_client(rewrite, sdk)
+    loop.auxiliary_llm_client = fixed_client(rewrite, sdk)
+    result = observed_turn(loop, '保留原口径与已发表结果，改写为简述，不新增计算或日期详情。')
+    newer_ref = loop.context.analysis_state.accepted_answers[-1]
+    newer = read_answer(loop.session_id, newer_ref)
+    assert newer_ref != reference and all((row['status'] == 'answered' for row in newer['requirement_outcomes'])), result
+    assert has_numeric_literal(newer['body'], 30)
+    for column, stamp in [('day', '2020-07-01'), ('PRIVATE_DATE_Alice', '2030-01-01')]:
+        assert (stamp in newer['body']) == (column in date_fields)
+    assert sorted(accepted_product_detail_paths(newer, 'claim', claim['id'])) == sorted(expected_paths)
+    assert [row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'describe_dataset'] == [row for row in receipts if row['tool_name'] == 'describe_dataset']
+    assert path.read_bytes() == raw
+
+
+@pytest.mark.parametrize('date_fields',[[],['day'],['day','PRIVATE_DATE_Alice']])
+def test_describe_actual_method_members_follow_the_shared_scalar_body_component(core_engine,date_fields):
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication.products import read_products
+    from data_agent.agent.publication.renderer import Renderer
+    from data_agent.agent.publication.presentation_scope import product_detail_paths
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.rendered_text import has_numeric_literal
+    loop,_=core_engine
+    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20],
+        'day':pd.to_datetime(['2020-07-01','2020-07-03']),
+        'PRIVATE_DATE_Alice':pd.to_datetime(['2030-01-01','2030-01-09'])}))
+    root=native_operation_request(loop,'Compute the original row count and amount total, with permitted typed date observations.',['describe_dataset'])
+    permission=scope();permission['output_limits']=[{'source_ref':'orders','fields':['amount',*date_fields],
+        'row_scope':None,'granularities':['aggregate','metadata']}]
+    arguments={'name':'orders','record_count':True,'sum_columns':['amount']}
+    author=authorize_existing_request(loop,permitted=['describe_dataset'],business_scope=permission,
+        proposed=[ToolCall('two_real_scalars','describe_dataset',arguments)])
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',arguments)
+    assert rid and result['shape']['rows']==2 and result['field_statistics'][0]['stats']['sum']==30
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    claims,_=read_products(loop.context.analysis_state,receipt)
+    products=[next(row for row in claims if row['target'].get('statistic')==statistic) for statistic in ('rows','sum')]
+    paths=product_detail_paths(receipt_output_scope(loop.context,receipt),products,[])
+    renderer=Renderer(product_detail_paths=paths);renderer.bind_products(products)
+    for product in products:renderer.add_claim(product,part_id=product['id'],ref=product['id'],requirement_ids=[root['id']])
+    body=renderer.body
+    assert has_numeric_literal(body,2) and has_numeric_literal(body,30)
+    actual=[row for row in renderer.trace if row['kind']=='claim']
+    assert len(actual)==2 and len({(row['start'],row['end']) for row in actual})==1
+    expected=[['target','observed_date_columns','columns',name] for name in date_fields]
+    for product in products:assert sorted(renderer.displayed_detail_paths(product))==sorted(expected)
+    for name,stamp in [('day','2020-07-01'),('PRIVATE_DATE_Alice','2030-01-01')]:assert (stamp in body)==(name in date_fields)
+    assert len(author.requests)==1
+
+
+@pytest.mark.parametrize('consumer',['forecast','synthesize_time_series','run_python','create_chart'])
+@pytest.mark.parametrize('operation',['filter','rename','resample'])
+@pytest.mark.parametrize('gap',[False,True])
+def test_native_derived_publication_readers_keep_parent_instants_and_future_coordinates(core_engine,monkeypatch,consumer,operation,gap):
+    import json
+    import numpy as np
+    import pandas as pd
+    from data_agent.llm.client import ToolCall
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.products import read_products,collect_products
+    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
+    from data_agent.agent.execution_authorization import receipt_output_scope
+    from data_agent.agent.publication.turns import RequestFrame
+    from tests.support.publication_runtime import native_operation_request
+    from tests.support.execution_authorization import authorize_existing_request
+    from tests.support.plan_inputs import declare_goal_deliveries
+    from tests.support.native_publication_cases import _operation_spec
+    loop,_=core_engine
+    dates=pd.date_range('2026-09-01T09:00:00',periods=30)
+    parent=pd.DataFrame({'when':[pd.Timestamp('2026-08-01T09:00:00'),*dates],'amount':[999,*range(1,31)]},index=[0]*31)
+    persist_original_data(loop,'parent',parent)
+    if consumer=='synthesize_time_series':
+        persist_original_data(loop,'other',pd.DataFrame({'when':dates,'orders':range(101,131)}))
+    first={'name':'parent','operation':'filter','condition':"when >= '2026-09-01'",'save_as':'child' if operation=='filter' else 'selected'}
+    second=({'name':'selected','operation':'rename','rename_mapping':{'when':'child_clock'},'save_as':'child'} if operation=='rename' else
+        {'name':'selected','operation':'resample','date_col':'when','freq':'D','resample_agg':{'amount':'sum'},'save_as':'child'})
+    column='child_clock' if operation=='rename' else 'when'
+    args=({'name':'child','date_col':column,'target_col':'amount','periods':3,'method':'auto'} if consumer=='forecast' else
+        {'datasets':'child,other','date_col':column,'metrics':'child:amount,other:orders'} if consumer=='synthesize_time_series' else
+        {'inputs':['child'],'code':"df=get_dataset('child'); result={'total':int(df['amount'].sum())}",'outputs':[{'key':'total','kind':'measurement'}],'purpose':'original raw output'} if consumer=='run_python' else
+        {'data':'child','chart_type':'line','x_col':column,'y_col':'amount','purpose':'exploratory','title':'Native child original values'})
+    if consumer=='synthesize_time_series' and operation=='rename':
+        # Both explicitly selected inputs use the same actual date-role name;
+        # each still resolves to its own original source identity and clock.
+        other={'name':'other','operation':'rename','rename_mapping':{'when':'child_clock'},'save_as':'other_child'}
+        args['datasets']='child,other_child';args['metrics']='child:amount,other_child:orders'
+    original='Use the native child and deliver only permitted actual members. Keep original parent instants distinct from child day labels and future forecast coordinates.'
+    root=native_operation_request(loop,original,['transform_data',consumer])
+    names=('parent','other') if consumer=='synthesize_time_series' else ('parent',)
+    permission=scope(datasets=names,operations=('transformation','modeling','python','chart'))
+    for source in permission['sources']:source['allow_derived']=True
+    window=({'period_a':'2026-09-01T09:00:00~2026-09-14T09:00:00','period_b':'2026-09-16T09:00:00~2026-10-03T23:59:59','filters':{'date_column':'when'}} if gap else
+        {'start_date':'2026-09-01T09:00:00','end_date':'2026-10-03T23:59:59','filters':{'date_column':'when'}})
+    permission['output_limits']=[{'source_ref':'parent','fields':None,'row_scope':window,'granularities':['records','aggregate','metadata']}]
+    author=authorize_existing_request(loop,permitted=['transform_data',consumer],business_scope=permission,
+        proposed=[ToolCall('actual_filter','transform_data',first)])
+    first_id,filtered=native_tool_receipt(loop,'registry','transform_data',first);assert first_id and filtered['rows']==30
+    if operation!='filter':assert native_tool_receipt(loop,'registry','transform_data',second)[0]
+    if consumer=='synthesize_time_series' and operation=='rename':assert native_tool_receipt(loop,'registry','transform_data',other)[0]
+    declaration=({'kind':'forecast','scope':{'datasets':['child'],'metrics':['amount'],'parameters':{'forecast_periods':3,'forecast_date_col':column,'forecast_method':'auto','forecast_output':'forecast'}}} if consumer=='forecast' else
+        {'kind':'series','scope':{'datasets':args['datasets'].split(','),'metrics':['amount','orders'],'parameters':{'synthesis_date_col':column,'synthesis_metrics':dict(part.split(':') for part in args['metrics'].split(',')),'synthesis_output':'aligned_data'}}} if consumer=='synthesize_time_series' else
+        {'kind':'chart','scope':{'datasets':['child'],'metrics':['amount'],'parameters':{'chart_type':'line'}}} if consumer=='create_chart' else
+        _operation_spec(consumer,args,['child']))
+    declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
+    fits=[];fit=np.polyfit
+    def observed_fit(*values,**kwargs):fits.append(1);return fit(*values,**kwargs)
+    monkeypatch.setattr(np,'polyfit',observed_fit)
+    if consumer=='create_chart':
+        from plotly.graph_objects import Figure
+        def unavailable(self,**kwargs):raise RuntimeError('Fixed renderer unavailable; interactive original arrays retained.')
+        monkeypatch.setattr(Figure,'to_image',unavailable)
+    rid,result=native_tool_receipt(loop,'registry',consumer,args,result_kind='tool' if consumer=='create_chart' else 'data')
+    assert rid and len(author.requests)==1
+    receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
+    current=receipt_output_scope(loop.context,receipt)
+    if consumer=='create_chart':
+        assert not result.is_error
+        _,graphs,_,_,_,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
+        graph,=graphs
+        assert (graph['id'] not in disclosure_exclusions(*current,rows,[],graphs,[]))==(not gap)
+    else:
+        if consumer=='forecast':
+            assert [row['yhat'] for row in result['forecast']]==[31.,32.,33.] and len(fits)==2
+            assert result['backtest_split']['training_points']==27 and result['backtest_split']['validation_points']==3
+        elif consumer=='synthesize_time_series':assert len(result['aligned_data'])==30 and result['aligned_data'][14]['child']==15
+        else:assert result['result_data']=={'total':465} and result['input_views']['child']['rows']==30
+        runtime.publication_prompt(loop)
+        frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+        offered={row['ref'] for row in model_product_slots(json.loads(frame.view_json)).values()}
+        if consumer=='run_python':
+            effect,=[row for row in loop._publication_runtime.snapshot.as_dict()['effects'] if row['receipt_id']==rid]
+            assert (effect['id'] in offered)==(not gap)
+        else:
+            claims,_=read_products(loop.context.analysis_state,receipt)
+            by_path={tuple(row['basis_refs'][0]['result_path']):row for row in claims}
+            path=('date_range',) if consumer=='forecast' else ('aligned_data',)
+            assert (by_path[path]['id'] in offered)==(not gap)
+            if consumer=='forecast':assert by_path[('forecast',)]['id'] in offered and len(fits)==2
+    assert len(fits)==(2 if consumer=='forecast' else 0)

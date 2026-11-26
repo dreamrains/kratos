@@ -127,9 +127,6 @@ def _frozen_matrix_contract(root: Path, port: int, diagnostic_turns=None) -> dic
             spec["confirmations"] = {n: action for n, action in spec.get("confirmations", {}).items() if int(n) <= count}
             if count < total:
                 spec["actions"] = ["refresh"]
-                if scenario == 'M05' and count >= 2:
-                    spec['actions'].append('export_reply_markdown')
-                    spec['reply_exports'] = [{'turn': 2, 'format': 'markdown'}]
         contract["diagnostic_selection"] = diagnostic_turns
         contract["diagnostic_unexecuted_turns"] = [{"scenario": s, "turn": n}
             for s in MATRIX_IDS for n in range(diagnostic_turns.get(s, 0) + 1, original_counts[s] + 1)]

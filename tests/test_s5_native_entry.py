@@ -340,7 +340,7 @@ def test_original_non_describe_native_choices_reach_real_products(engine,streami
     persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=30),
         'x':range(1,31),'amount':range(1,31)}))
     loop.context.workspace.save_meta(loop.session_id)
-    model=_NativeProductModel('计算当前原方法的完整结果','orders',tool,args,[],product_filters=[{'kind':'claim','tool':tool}])
+    model=_NativeProductModel('计算当前原方法的完整结果','orders',tool,args,[],product_filters=[{'kind':'claim','tool':tool}], authorization_permissions='all')
     loop.client=model;loop.auxiliary_llm_client=model
     text='请列出当前会话可见数据；找不到 missing_orders 时只说明缺口。' if tool=='list_data' else '请实际计算当前orders的'+tool+'完整结果，保留方法边界。'
     declare_review_original(loop,original=text)
@@ -393,7 +393,7 @@ def test_native_empty_catalog_is_bound_metadata_and_does_not_fabricate_data(engi
         assert store.persist_dataset(loop.session_id,name)
     store.save_meta(loop.session_id)
     loop.context.workspace=store
-    model=_NativeProductModel('核当前可见目录',None,'list_data',{},[])
+    model=_NativeProductModel('核当前可见目录',None,'list_data',{},[], authorization_permissions='all')
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='核当前可见数据目录；没有文件时说明缺口。')
     result=list(loop.stream_turn('核当前可见数据目录；没有文件时说明缺口。')) if streaming else loop.run_turn_structured('核当前可见数据目录；没有文件时说明缺口。')
@@ -409,7 +409,7 @@ def test_native_receipt_cannot_rewrite_original_selected_parameters(engine,later
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
-    model=_NativeProductModel('计算amount分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[])
+    model=_NativeProductModel('计算amount分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[], authorization_permissions='all')
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='计算orders中amount的原分布。')
     loop.run_turn_structured('计算orders中amount的原分布。')
@@ -430,7 +430,7 @@ def test_completed_requests_do_not_consume_future_execution_plan_capacity(engine
     loop,_=engine
     originals=[]
     for turn in range(13):
-        model=_NativeProductModel('本次只核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
+        model=_NativeProductModel('本次只核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
         loop.client=model;loop.auxiliary_llm_client=model
         declare_review_original(loop,original=f'第{turn+1}个独立请求，请核orders当前记录数。')
         result=loop.run_turn_structured(f'第{turn+1}个独立请求，请核orders当前记录数。')
@@ -450,7 +450,7 @@ def test_new_native_call_keeps_prior_failure_without_borrowing_its_step(engine,m
     from data_agent.tools import eda
     loop,_=engine
     state=loop.context.analysis_state
-    model=_NativeProductModel('计算分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[])
+    model=_NativeProductModel('计算分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[], authorization_permissions='all')
     loop.client=model;loop.auxiliary_llm_client=model
     with monkeypatch.context() as fault:
         fault.setattr(eda,'_distribution_columns',lambda *a,**kw:(_ for _ in ()).throw(ValueError('frozen original execution failure')))
@@ -462,7 +462,7 @@ def test_new_native_call_keeps_prior_failure_without_borrowing_its_step(engine,m
     outputs=get_config().sessions_resolved/loop.session_id/'tool_outputs'
     dispatches={p:p.read_bytes() for p in outputs.glob('dispatch_*_detail.json')}
     assert dispatches and not any(r['tool_name']=='distribution_analysis' for r in state.tool_receipts)
-    model=_NativeProductModel('独立核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[])
+    model=_NativeProductModel('独立核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[], authorization_permissions='all')
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='另一个独立请求：只核orders记录数。')
     result=loop.run_turn_structured('另一个独立请求：只核orders记录数。')
@@ -482,7 +482,6 @@ def test_real_feedback_repair_keeps_original_header_method_and_limit_positions(e
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.answer_source import build_view
-    from data_agent.tools.report import _publication_appendix
     from tests.support.m05_transport import M05Transport
     loop,cfg=engine
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
@@ -506,13 +505,12 @@ def test_real_feedback_repair_keeps_original_header_method_and_limit_positions(e
     assert sum(row['tool_name']=='describe_dataset' for row in state.tool_receipts)==1
     raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
     view,_=build_view(answer,'turn');assert view['method_detail_status']=='complete'
-    assert '必要方法详情已公开' in _publication_appendix(answer)
     assert build_view(read_answer(loop.session_id,ref),'turn')[0]==view
     assert (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
 
 
 @pytest.mark.parametrize('streaming',[False,True])
-@pytest.mark.parametrize('drift',['move','source','rules'])
+@pytest.mark.parametrize('drift',['move','source'])
 def test_real_feedback_repair_cannot_move_position_or_reuse_changed_source_or_rules(engine,streaming,drift):
     import pandas as pd
     from data_agent.llm.client import LLMClient
@@ -527,15 +525,6 @@ def test_real_feedback_repair_cannot_move_position_or_reuse_changed_source_or_ru
     if drift=='source':
         from tests.support.source_units import external_source_write
         transport.before_repair=lambda:external_source_write(loop,'orders',original_data.iloc[:-1].copy())
-    elif drift=='rules':
-        def change_rules():
-            from data_agent.knowledge.rules import get_project_rules
-            from data_agent.agent.publication.review_rules import validate_rule_context
-            rules=get_project_rules();path=rules._session_knowledge_path(loop.session_id)
-            path.parent.mkdir(parents=True,exist_ok=True);path.write_text('Use exact original field identities.\n- significance_alpha: 0.03',encoding='utf-8')
-            loop._effective_rule_context=rules.prompt_snapshot(session_id=loop.session_id)
-            validate_rule_context(loop._effective_rule_context)
-        transport.before_repair=change_rules
     loop.client=LLMClient(model_id='private/native-offline',max_tokens=65536,transport=transport,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     declare_review_original(loop,original=original)
@@ -557,7 +546,6 @@ def test_formal_method_status_distinguishes_coverage_gaps_and_old_unproved_recor
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.answer_source import build_view
-    from data_agent.tools.report import _publication_appendix
     from tests.support.m05_transport import M05Transport
     loop,cfg=engine
     persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':[10]*12}))
@@ -573,11 +561,9 @@ def test_formal_method_status_distinguishes_coverage_gaps_and_old_unproved_recor
     for row in limited['render_trace']:
         row['product_detail_paths']=[]
     assert build_view(limited,'turn')[0]['method_detail_status']=='partial'
-    assert '必要方法详情部分未公开' in _publication_appendix(limited)
     legacy=deepcopy(answer)
     for row in legacy['render_trace']:row.pop('product_detail_paths',None)
     assert build_view(legacy,'turn')[0]['method_detail_status']=='unknown'
-    assert '不足以核定' in _publication_appendix(legacy)
     assert all(build_view(candidate,'turn')[0]['body']==answer['body'] for candidate in (limited,legacy))
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
 

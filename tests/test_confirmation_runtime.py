@@ -746,7 +746,7 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
     suspended = _request_runtime_question(loop)
 
     from tests.support.publication_runtime import _NativeProductModel
-    model=_NativeProductModel('done',None,None,None,[])
+    model=_NativeProductModel('done',None,None,None,[], authorization_permissions='all')
     loop.client=loop.auxiliary_llm_client=model
     from tests.support.publication_runtime import declare_review_original
     declare_review_original(loop,original='Which metric should be used?')

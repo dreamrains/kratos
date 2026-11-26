@@ -6,7 +6,6 @@ DATASET_OPERATIONS=frozenset({"derive_features","derive_field","clean_data","app
 
 
 
-CONVERSATION_OPERATIONS=frozenset({"export_conversation"})
 
 INPUT_OPERATIONS=frozenset({'load_data','reload_data','load_sql'})
 
@@ -17,7 +16,7 @@ RECORD_OPERATIONS={'record_data_requirement':('data_requirement','requirement_id
     'record_analysis_spec':('analysis_spec','analysis_spec_id'),
     'record_evidence_record':('evidence_record','evidence_id')}
 
-OPERATION_TOOLS=CONVERSATION_OPERATIONS | DATASET_OPERATIONS | INPUT_OPERATIONS | BUSINESS_OPERATIONS | PROGRAM_OPERATIONS | RECORD_OPERATIONS.keys()
+OPERATION_TOOLS=DATASET_OPERATIONS | INPUT_OPERATIONS | BUSINESS_OPERATIONS | PROGRAM_OPERATIONS | RECORD_OPERATIONS.keys()
 
 def operation_requested(action,arguments):
     return action in OPERATION_TOOLS and (action not in {"top_n","synthesize_time_series"} or bool(arguments.get("save_as")))
@@ -43,17 +42,12 @@ def operation_spec(action,arguments):
         for name in optional:
             if args.get(name) is None:
                 args.pop(name, None)
-    if action in CONVERSATION_OPERATIONS and args.get("reply_target")=="conversation":
-        args.pop("reply_target")  # Preserve historical normalized operation identities.
     if not operation_requested(action,args):raise ContractError("operation_arguments","TopN 操作交付须指定 save_as 新对象。")
     if action=="transform_data":
         import json
         from data_agent.tools.data_transform import _transform_parameters
         args={"name":args["name"],"operation":args["operation"],"save_as":args["save_as"],
             "params":json.dumps(_transform_parameters(args),ensure_ascii=False,sort_keys=True,separators=(",",":"))}
-    if action in CONVERSATION_OPERATIONS:
-        from data_agent.tools.report import _conversation_format
-        args["format"]=_conversation_format(args["format"])
     result={"action":action,"arguments":args};encode(result);return result
 
 def operation_sources(action,arguments):

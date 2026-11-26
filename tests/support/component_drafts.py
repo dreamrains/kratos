@@ -19,7 +19,7 @@ def model_product_slots(view):
 
 
 
-def component_draft(snapshot, *, sections=(), selected=None, issues=(), rule_context=None, execution_texts=()):
+def component_draft(snapshot, *, sections=(), selected=None, issues=(), execution_texts=()):
     from data_agent.agent.publication.answer_references import build_reference_catalog, compile_runs
     from data_agent.agent.publication.deliveries import formal_product_owners, product_admissions
     from data_agent.agent.publication.products import _product_maps
@@ -40,7 +40,7 @@ def component_draft(snapshot, *, sections=(), selected=None, issues=(), rule_con
                     compiled=compile_runs(part.pop('runs'),build_reference_catalog(
                         [claims[ref] for ref in part.get('claim_refs',()) if ref in claims],
                         requirements=[requirements[rid] for rid in section['requirement_ids'] if rid in requirements],
-                        rule_context=rule_context or {}, execution_texts=execution_texts))
+                        execution_texts=execution_texts))
                 except ContractError as exc:
                     issues.append({'code':exc.code,'reason':str(exc),'path':exc.path,
                         'part_id':f'component:{section_index}:{part_index}',
@@ -64,7 +64,7 @@ def component_draft(snapshot, *, sections=(), selected=None, issues=(), rule_con
 
 def compose_component(service, *, sections=(), selected=None, issues=()):
     return service.publish(component_draft(service.snapshot,sections=sections,selected=selected,
-        issues=issues,rule_context=service.rule_context,execution_texts=service.execution_texts))
+        issues=issues,execution_texts=service.execution_texts))
 
 
 def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, requirement_ids=None, _save=True):
@@ -165,14 +165,13 @@ def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()
     if (service is None or service.snapshot.digest!=snapshot.digest or service.current_disclosure!=disclosure
             or service.quantity_refs!=quantities):
         service=PublicationService(snapshot,auditor=lambda request:_review_once(loop,request),
-            rule_context=getattr(loop,'_publication_rule_context',{}),
             prior_context=current_read.review_context if current_read is not None else None,
             quantity_refs=quantities,
             execution_texts=execution_parameter_texts(loop.context,snapshot.as_dict()),
             product_detail_paths=current_read.product_detail_paths if current_read is not None else None,
             model_view_issue=getattr(loop,'_publication_model_view_issue',None))
     prepared=component_draft(snapshot,sections=sections,selected=selected,issues=issues,
-        rule_context=service.rule_context,execution_texts=service.execution_texts)
+        execution_texts=service.execution_texts)
     answer=service.publish(prepared)
     loop._publication_service=service
     loop._component_history=history

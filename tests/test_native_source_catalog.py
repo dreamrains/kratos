@@ -123,7 +123,7 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.request_requirements import business_receipt_current
 
     response = declared_diag18_sdk_response()
     model = original_m04_model(RunTrace(tmp_path))
@@ -244,10 +244,9 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
             proof=next(c for c in changes if c['data']==effect['arguments']['data'] and c['replacement']==effect['arguments']['replacement'])
             assert effect['object']['identity']['change_sha256']==digest(encode(proof))
         assert read_answer(sid, state.accepted_answers[0]) == answers[0]
-        workbench = build_workbench_view(state)
-        first_ids = {t['ref'] for t in answers[0]['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
-        assert not first_ids & {c['id'] for c in workbench['verified_conclusions']}
-        assert first_ids <= {c['id'] for c in workbench['pending_findings'] if c['status'] == 'stale'}
+        first_ids={t['ref'] for t in answers[0]['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+        prior_receipts={b['receipt_id'] for c in answers[0]['source_snapshot']['claims'] if c['id'] in first_ids for b in c['basis_refs']}
+        assert prior_receipts and all(not business_receipt_current(state,r) for r in state.tool_receipts if r['id'] in prior_receipts)
     assert sum(json.loads(line)['event'] == 'scripted_semantic_audit'
         for line in (tmp_path/'runtime.jsonl').read_text('utf-8').splitlines()) == 2
     assert len(model.original_authorization_requests)==2

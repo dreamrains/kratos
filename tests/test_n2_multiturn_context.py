@@ -103,9 +103,7 @@ class UnresolvedReferenceAuthor(ReturnAuthor):
         actions = [('describe_dataset', {'name':independent, 'record_count':True,'sum_columns':[]})] if independent else []
         permissions = ('continue_analysis', *(('describe_dataset',) if vote_describe or independent else ()),
                        )
-        super().__init__(original, actions, permissions,
-            [{'purpose':'limitation','text':'所指的历史业务尚未确认，本轮未计算该业务的记录数。'}],
-            statistic='rows', select=None)
+        super().__init__(original, actions, permissions, [{'purpose': 'limitation', 'text': '所指的历史业务尚未确认，本轮未计算该业务的记录数。'}], statistic='rows', select=None)
         self.scope_datasets = (independent,) if independent else ()
         self.scope_upload_names = ('independent.csv',) if independent else ()
         self.scope_limits = [{'tool':'describe_dataset','parameter':'sum_columns','values':[[]]}]
@@ -369,7 +367,7 @@ def test_c06_exact_readback_rejects_wrong_answer_member_or_current_origin(engine
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
-    normal_run(loop,A,[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})])
+    normal_run(loop,A,[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})], authorization_permissions='all')
     state=loop.context.analysis_state
     reference=deepcopy(state.accepted_answers[-1])
     answer=read_answer(loop.session_id,reference)
@@ -620,7 +618,7 @@ def test_cumulative_readback_keeps_both_precise_answers_after_cold_load(engine, 
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_canonical_history
     from tests.test_native_business_contracts import seed
-    from tests.test_shared_contract_normal_chains import _app, _cold_refresh_export, _events
+    from tests.test_shared_contract_normal_chains import _app, _cold_refresh_answer, _events
 
     warm, cfg = engine
     seed(warm)
@@ -684,7 +682,7 @@ def test_cumulative_readback_keeps_both_precise_answers_after_cold_load(engine, 
     assert linked == {ref['answer_id'] for ref in refs}
     assert all(row['status'] == 'answered' for row in result['requirement_outcomes'])
     saved, = [row for row in refresh['messages'] if row.get('answer_ref') == accepted[-1]]
-    assert _cold_refresh_export(cfg, sid, saved, result)
+    assert _cold_refresh_answer(cfg, sid, saved, result)
 
 
 @pytest.mark.parametrize('binding_changed', [False, True], ids=['still-current', 'changed-business-binding'])
@@ -927,7 +925,6 @@ def test_publication_review_does_not_open_over_budget_optional_knowledge(engine,
 
 
 def test_reply_candidates_and_workbench_open_only_selected_history(engine, tmp_path, monkeypatch):
-    from data_agent.agent import workbench_view
     from data_agent.agent.publication import runtime
     from data_agent.web.app import create_app
     from tests.test_native_business_contracts import seed
@@ -957,23 +954,24 @@ def test_reply_candidates_and_workbench_open_only_selected_history(engine, tmp_p
     assert candidate['content_sha256'] == first['content_sha256'] and 'requirement_outcomes' not in candidate
     assert first['answer_id'] not in opened
 
-    monkeypatch.setattr(workbench_view, 'read_answer', observe)
     opened.clear()
     app = create_app()
-    url = f'/api/sessions/{loop.session_id}/trust'
+    from data_agent.session.history import load_session
+    reply=next(m for m in load_session(loop.session_id)['messages'] if m.get('answer_ref')==first)
+    url=f"/api/sessions/{loop.session_id}/replies/{reply['reply_id']}/evidence"
     with app.test_client() as http:
         panel = http.get(url)
         assert panel.status_code == 200
         assert opened == [original['answer_id']] and knowledge['answer_id'] not in opened
-        workbench = panel.get_json()['workbench']
-        assert any(c['answer_id'] == original['answer_id'] for c in workbench['verified_conclusions'])
+        evidence=panel.get_json()
+        assert evidence['answer_id']==original['answer_id'] and evidence['body']==original['body']
         good = cfg.sessions_resolved / loop.session_id / first['path']
         good.write_bytes(b'{}')
-        invalid = http.get(url).get_json()['workbench']
-        assert not any(c['answer_id'] == original['answer_id'] for c in invalid['verified_conclusions'])
-        assert any(c['id'] == original['answer_id'] and c['status'] == 'unassessed' for c in invalid['pending_findings'])
+        invalid=http.get(url)
+        assert invalid.status_code==409
+        invalid=invalid.get_json()
     (tmp_path/'history-consumers.json').write_text(json.dumps(
-        {'main_sdk':sdk[offset], 'opens':opened, 'workbench':workbench, 'corrupt':invalid},
+        {'main_sdk':sdk[offset], 'opens':opened, 'evidence':evidence, 'corrupt':invalid},
         ensure_ascii=False), 'utf8')
 
 
@@ -1741,7 +1739,7 @@ def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_
     from data_agent.agent.request_context import _source
     from data_agent.session.history import branch_session, load_canonical_history
     from data_agent.session.public_messages import public_messages
-    from data_agent.tools.report import _conversation_source
+    from data_agent.session.public_messages import _expanded_public_history
     from data_agent.web.agent_manager import AgentManager
 
     loop, _ = engine
@@ -1760,8 +1758,9 @@ def test_many_valid_archives_keep_oldest_request_for_cold_consumers(engine, tmp_
     saved = load_canonical_history(loop.session_id)
     assert _source(saved, 'original-0') == 'Question 0.'
     assert any(m.get('request_id') == 'original-0' for m in public_messages(saved.messages, loop.session_id))
-    _, source = _conversation_source(loop.session_id, include_charts=False)
-    assert len(source['archives']) == 34
+    archives=[]
+    expanded=_expanded_public_history(saved.messages,loop.session_id,strict=True,archive_digests=archives)
+    assert len(archives)==34 and any(m.get('request_id')=='original-0' for m in expanded)
     branch = branch_session(loop.session_id, 'continued archive history')
     assert branch['success'], branch
     child = load_canonical_history(branch['session_id'])
@@ -1896,10 +1895,10 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
                for row in wire['prior_business'])
     continuation, = [row for row in wire['proposed_actions'].values() if row['name'] == 'continue_analysis']
     assert values == {('independent',2),('refund_current',2)}
-    from data_agent.agent.workbench_view import build_workbench_view
-    view = build_workbench_view(loop.context.analysis_state)
-    assert {(row['dataset'], row['answer_id']) for row in view['verified_conclusions']
-            if row['id'] in accepted} == {(name, current['answer_id']) for name, _ in values}
+    from data_agent.agent.publication.answer_source import build_view
+    view,_=build_view(current,'turn')
+    assert {(row['target']['dataset'],view['answer_id']) for row in view['claims']
+            if row['id'] in accepted} == {(name,current['answer_id']) for name,_ in values}
     root, = [row for row in loop.context.analysis_state.answer_requirements
              if row.get('request_root') and row['original_text']==question]
     assert root['business_requirement_id']==root['id']
@@ -2188,7 +2187,6 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
     from data_agent.llm.client import ToolCall
     from tests.test_native_business_contracts import seed
     from tests.test_upload_object_binding import _single_business_upload
-
     loop, _ = engine
     seed(loop)
     _single_business_upload(loop, 400, 'independent.csv', dated=True)
@@ -2200,53 +2198,48 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
         measure = {'name': 'orders', 'record_count': True}
     elif mode == 'changed-object':
         measure['name'] = 'independent'
-    actions = [ToolCall('preview', 'preview_data', {'name':'orders','n':3}),
-               ToolCall('compute', 'describe_dataset', measure)]
+    actions = [ToolCall('preview', 'preview_data', {'name': 'orders', 'n': 3}), ToolCall('compute', 'describe_dataset', measure)]
     rounds = [actions] if mode == 'same-batch' else [[action] for action in actions]
     previews = []
 
     class Author(ReturnAuthor):
+
         def chat(self, messages, system='', **kwargs):
             if '</accepted_answer_contract>\n' in system and rounds:
                 return Response(tool_calls=rounds.pop(0))
             response = super().chat(messages, system=system, **kwargs)
-            if any(call.name == 'submit_answer' for call in response.tool_calls):
+            if any((call.name == 'submit_answer' for call in response.tool_calls)):
                 from data_agent.agent.publication import presentation_scope
-                from data_agent.agent.workbench_view import build_workbench_view
                 from data_agent.agent.request_context import current_request_root
 
                 def refuse_consumer_selection(*args, **kwargs):
                     pytest.fail('Workbench must consume the publication selection.')
-
                 state = loop.context.analysis_state
                 with monkeypatch.context() as patch:
                     patch.setattr(presentation_scope, 'presentation_products', refuse_consumer_selection)
-                    previews.extend(build_workbench_view(state, current_request=current_request_root(state, loop.messages))['current_results'])
+                    previews.extend(current_request_products(_product_context(), current_request_root(state, loop.messages)))
             return response
-
     sdk = []
     author = Author(question, [], ('preview_data', 'describe_dataset'), [], select=None, statistic='sum')
     author.scope_datasets = ('orders',)
-    author.scope_limits = [{'tool':'describe_dataset','parameter':'sum_columns','values':[['amount']]}]
+    author.scope_limits = [{'tool': 'describe_dataset', 'parameter': 'sum_columns', 'values': [['amount']]}]
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
-    declare_review_original(loop,original=question)
+    declare_review_original(loop, original=question)
     events = list(loop.stream_turn(question))
-    state, answer = loop.context.analysis_state, loop._accepted_answer
+    state, answer = (loop.context.analysis_state, loop._accepted_answer)
     receipts = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     refs = {row['ref'] for row in answer['render_trace'] if row['kind'] == 'claim' and row['disposition'] == 'accepted'}
-    values = {(c['target']['dataset'], c['value']) for c in answer['source_snapshot']['claims']
-              if c['id'] in refs and c['target'].get('tool')=='describe_dataset'}
-    (tmp_path / 'original-action-rounds.json').write_text(json.dumps(dict(question=question, sdk=sdk, events=events,
-        receipts=receipts, answer=answer), ensure_ascii=False), encoding='utf-8')
+    values = {(c['target']['dataset'], c['value']) for c in answer['source_snapshot']['claims'] if c['id'] in refs and c['target'].get('tool') == 'describe_dataset'}
+    (tmp_path / 'original-action-rounds.json').write_text(json.dumps(dict(question=question, sdk=sdk, events=events, receipts=receipts, answer=answer), ensure_ascii=False), encoding='utf-8')
     permissions = [json.loads(r['messages'][-1]['content']) for r in sdk if r['purpose'] == 'execution_authorization']
-    assert len(permissions) <= 1 and not any(a['name'] == 'start_analysis' for p in permissions for a in p['proposed_actions'].values())
+    assert len(permissions) <= 1 and (not any((a['name'] == 'start_analysis' for p in permissions for a in p['proposed_actions'].values())))
     if mode in {'changed-metric', 'changed-object'}:
-        assert not receipts and not values
-        assert any(e.get('issue', {}).get('code') == 'execution_not_authorized' for e in events)
+        assert not receipts and (not values)
+        assert any((e.get('issue', {}).get('code') == 'execution_not_authorized' for e in events))
     else:
         assert len(receipts) == 1 and values == {('orders', 180)}
         assert len(permissions) == 1
-        live = '\n'.join(row.get('reply_content', '') for row in previews)
+        live = '\n'.join((row.get('reply_content', '') for row in previews))
         assert '180' in live and '记录数：12' not in live
 
 
@@ -2277,8 +2270,7 @@ def test_history_selection_uses_exact_members_not_cumulative_keywords(engine, tm
 
     class Author(ReturnAuthor):
         def __init__(self):
-            super().__init__(original, [('continue_analysis', {'readback': deepcopy(default)})],
-                             ('continue_analysis',), [], statistic='sum')
+            super().__init__(original, [('continue_analysis', {'readback': deepcopy(default)})], ('continue_analysis',), [], statistic='sum')
             if permit_optional:
                 self.readback_permissions.append({'answer_ref': first_ref['answer_id'], 'product_refs': [rows['id']]})
             self.offered = []
@@ -2340,3 +2332,6 @@ def test_history_selection_uses_exact_members_not_cumulative_keywords(engine, tm
         'sdk': sdk[offset:], 'originals': [first_ref, second_ref], 'answer': combined,
         'expected': {'default_sum': 180, 'optional_rows': 12, 'selected': select_optional and permit_optional}},
         ensure_ascii=False), encoding='utf-8')
+
+from data_agent.agent.publication.products import current_request_products
+from data_agent.agent.context import get_current_context as _product_context

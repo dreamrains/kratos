@@ -185,7 +185,7 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
     class Model(_NativeProductModel):
         tickets={}
         def __init__(self,*a,**kw):
-            super().__init__(*a,**kw);self.audits=[]
+            super().__init__(*a,**kw, authorization_permissions='all');self.audits=[]
         def observe_host_review(self,request):
             super().observe_host_review(request)
             assert {c['scope']['dataset'] for c in request['claims']}==set(names)
@@ -252,8 +252,7 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
             self.validate_review_input(view)
             self.audits.append(deepcopy(view))
             return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied',originals=[content],proposals=self.specs)
-    model=Model(content,names[0],tool,args,specs,prep,
-        terminal_content=[{'purpose':purpose,'text':text} for purpose,text,decision,name,value in texts])
+    model=Model(content, names[0], tool, args, specs, prep, terminal_content=[{'purpose': purpose, 'text': text} for purpose, text, decision, name, value in texts], authorization_permissions='all')
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,'original_n_'+case+'_'+language)
     assert len(model.audits)==1
     for purpose,text,decision,name,value in texts:assert (text in answer['body'])==(decision=='accept')
@@ -275,7 +274,7 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
 def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_path,last):
     from tests.support.publication_runtime import request,draft
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.publication.products import read_products
     from data_agent.agent.publication.contracts import digest,ContractError
     from data_agent.session.history import load_session
     loop,cfg=engine;request(loop,'计算当前orders记录数',{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}})
@@ -301,7 +300,7 @@ def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_p
         with pytest.raises(ContractError) as rejected:_publication_owner.publish(loop,final)
         assert rejected.value.code=='request_terminal_draft'
         assert not loop.context.analysis_state.accepted_answers and not loop._accepted_answer
-        assert any('12' in row['rendered_content'] for row in build_workbench_view(loop.context.analysis_state)['current_results'])
+        assert any(c['value']==12 for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset' for c in read_products(loop.context.analysis_state,r)[0])
         answer=None
     # The host document is already compiled. Its corruption never opens a
     # second model JSON task; only the normal typed terminal owns one correction.
@@ -310,78 +309,87 @@ def test_original_n12_empty_and_repeated_invalid_publication_kernel(engine,tmp_p
         Provider=0,scope='host document; original typed response correction tested separately'),ensure_ascii=False,indent=2),'utf8')
 
 
-@pytest.mark.parametrize('streaming',[False,True])
-@pytest.mark.parametrize('candidates',[('','valid'),('','invalid candidate'),('invalid candidate','')],ids=['empty_then_valid','empty_then_invalid','invalid_then_empty'])
-def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounded_terminal(engine,tmp_path,streaming,candidates):
+@pytest.mark.parametrize('streaming', [False, True])
+@pytest.mark.parametrize('candidates', [('', 'valid'), ('', 'invalid candidate'), ('invalid candidate', '')], ids=['empty_then_valid', 'empty_then_invalid', 'invalid_then_empty'])
+def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounded_terminal(engine, tmp_path, streaming, candidates):
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import digest
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.workbench_view import build_workbench_view
+    from data_agent.agent.publication.products import read_products
     from data_agent.session.history import load_session
-    from data_agent.tools.report import export_assistant_reply
     from data_agent.tools.data_io import load_data
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
-    loop,cfg=engine
-    path=cfg.workspace_resolved/'inbox'/'orders.csv';path.parent.mkdir(parents=True,exist_ok=True)
-    read_original_frame(loop,'orders').to_csv(path,index=False);loaded,result=load_original_input(loop,path,'orders',action='reload_data');assert loaded and result['status']=='loaded'
-    content='计算orders的amount合计；只交付当前原记录内的实际值，不推断总体。'
-    spec={'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}
+    loop, cfg = engine
+    path = cfg.workspace_resolved / 'inbox' / 'orders.csv'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    read_original_frame(loop, 'orders').to_csv(path, index=False)
+    loaded, result = load_original_input(loop, path, 'orders', action='reload_data')
+    assert loaded and result['status'] == 'loaded'
+    content = '计算orders的amount合计；只交付当前原记录内的实际值，不推断总体。'
+    spec = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}}
+
     class Model(_NativeProductModel):
-        def __init__(self,*a,**kw):super().__init__(*a,**kw);self.candidates_seen=[]
-        def chat(self,messages,system='',**kw):
+
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw, authorization_permissions='all')
+            self.candidates_seen = []
+
+        def chat(self, messages, system='', **kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(kw.get('tools')):
-                return super().chat(messages,system=system,**kw)
+                return super().chat(messages, system=system, **kw)
             if not is_publication_review(system) and self.candidates_seen:
-                assert len(self.candidates_seen)<2,'Original terminal correction permits at most two candidates.'
+                assert len(self.candidates_seen) < 2, 'Original terminal correction permits at most two candidates.'
                 self.terminal_requests.clear()
-            response=super().chat(messages,system=system,**kw)
-            if response.tool_calls and response.tool_calls[0].name=='submit_answer':
-                value=candidates[len(self.candidates_seen)]
+            response = super().chat(messages, system=system, **kw)
+            if response.tool_calls and response.tool_calls[0].name == 'submit_answer':
+                value = candidates[len(self.candidates_seen)]
                 self.candidates_seen.append(value)
-                return response if value=='valid' else Response(text=value)
+                return response if value == 'valid' else Response(text=value)
             return response
-    model=Model(content,'orders','describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']},[spec])
-    loop.client=loop.auxiliary_llm_client=model
+    model = Model(content, 'orders', 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}, [spec], authorization_permissions='all')
+    loop.client = loop.auxiliary_llm_client = model
     if streaming:
-        declare_review_original(loop,original=content)
-        events=list(loop.stream_turn(content));body=''.join(e['text'] for e in events if e['type']=='text_delta')
+        declare_review_original(loop, original=content)
+        events = list(loop.stream_turn(content))
+        body = ''.join((e['text'] for e in events if e['type'] == 'text_delta'))
     else:
-        declare_review_original(loop,original=content)
-        result=loop.run_turn_structured(content);body=result.content;events=[]
-    saved=load_session(loop.session_id);message=next((m for m in reversed(saved['messages']) if m.get('answer_ref')),None)
-    answer=read_answer(loop.session_id,message['answer_ref']) if message else None
-    (tmp_path/'n12-normal-initial.json').write_text(json.dumps(dict(streaming=streaming,candidates=model.candidates_seen,
-        events=events,saved=saved,answer=answer,calls=model.calls,Provider=0),ensure_ascii=False,indent=2),'utf8')
-    assert model.candidates_seen==list(candidates) and loop._turn_finalization_recovery_used
-    assert [c for c in model.calls if c!='tool_search']==['describe_dataset']
-    assert sum(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)==1
-    if candidates[-1]!='valid':
-        # Two invalid original returns close failed. A prior candidate is not
-        # repaired or promoted to a new AcceptedAnswer; the real computation stays.
-        assert answer is None and not loop.context.analysis_state.accepted_answers
-        assert any('180' in r['rendered_content'] for r in build_workbench_view(loop.context.analysis_state)['current_results'])
-        if streaming:assert any(e['type']=='error' for e in events) and not body
+        declare_review_original(loop, original=content)
+        result = loop.run_turn_structured(content)
+        body = result.content
+        events = []
+    saved = load_session(loop.session_id)
+    message = next((m for m in reversed(saved['messages']) if m.get('answer_ref')), None)
+    answer = read_answer(loop.session_id, message['answer_ref']) if message else None
+    (tmp_path / 'n12-normal-initial.json').write_text(json.dumps(dict(streaming=streaming, candidates=model.candidates_seen, events=events, saved=saved, answer=answer, calls=model.calls, Provider=0), ensure_ascii=False, indent=2), 'utf8')
+    assert model.candidates_seen == list(candidates) and loop._turn_finalization_recovery_used
+    assert [c for c in model.calls if c != 'tool_search'] == ['describe_dataset']
+    assert sum((r['tool_name'] == 'describe_dataset' for r in loop.context.analysis_state.tool_receipts)) == 1
+    if candidates[-1] != 'valid':
+        assert answer is None and (not loop.context.analysis_state.accepted_answers)
+        assert any(c['value']==180 for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset' for c in read_products(loop.context.analysis_state,r)[0])
+        if streaming:
+            assert any((e['type'] == 'error' for e in events)) and (not body)
         return
-    assert answer and body==answer['body']==message['content'] and '180' in body
-    assert answer['draft_digest']!=digest(candidates[0])
+    assert answer and body == answer['body'] == message['content'] and ('180' in body)
+    assert answer['draft_digest'] != digest(candidates[0])
     assert 'invalid candidate' not in body and 'tool_calls' not in body
-    assert len(loop.context.analysis_state.accepted_answers)==1 and all(r['status']=='answered' for r in answer['requirement_outcomes'])
-    if streaming:assert not any(e['type'] in {'error','suspended'} for e in events)
-    exported=export_assistant_reply(loop.session_id,body,'md',reply_id=message['reply_id']);assert exported['status']=='exported'
-    assert body in (cfg.sessions_resolved/loop.session_id/'reports'/exported['artifact_path'].split('/')[-1]).read_text('utf8')
-    manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager
-    with app.test_client() as http:refreshed=http.get('/api/sessions/'+loop.session_id).get_json()
-    assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==body for m in refreshed['messages'])
-    assert read_answer(loop.session_id,message['answer_ref'])==answer
-    (tmp_path/'n12-normal-final.json').write_text(json.dumps(dict(answer=answer,refresh=refreshed,export=exported,
-        Provider=0,remote_MCP=0,visual='unassessed'),ensure_ascii=False,indent=2),'utf8')
+    assert len(loop.context.analysis_state.accepted_answers) == 1 and all((r['status'] == 'answered' for r in answer['requirement_outcomes']))
+    if streaming:
+        assert not any((e['type'] in {'error', 'suspended'} for e in events))
+    manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
+    app = create_app()
+    app.config['agent_manager'] = manager
+    with app.test_client() as http:
+        refreshed = http.get('/api/sessions/' + loop.session_id).get_json()
+    assert any((m.get('answer_ref') == message['answer_ref'] and m['content'] == body for m in refreshed['messages']))
+    assert read_answer(loop.session_id, message['answer_ref']) == answer
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -423,7 +431,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
         frame=pd.DataFrame({'amount':[10]*12});specs=[{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['amount'],'quantity':'sum'}},{'kind':'measurement','scope':{'datasets':['sales'],'quantity':'rows'}}];content='加载附件将其命名为sales；只计算当前单一完整原文件的amount合计与记录数，不推断市场，不因12行否定精确加总。';tool='describe_dataset';args={'name':'sales'}
     else:
         frame=pd.DataFrame({'day':range(1,366),'retention':[round(.5*i**(-.4),4) for i in range(1,366)]});specs=[{'kind':'series','scope':{'datasets':['sales'],'metrics':['retention'],'parameters':{'zero_values':'keep'}}}];content='加载附件将其命名为sales；交付365天全部结构化留存观察，不因含天字判定短期，零值明确保留；不预测未来。';tool='curve_fitting';args={'name':'sales','x_col':'day','y_col':'retention','zero_values':'keep'}
-    model=_NativeProductModel(content,'sales',tool,args,specs)
+    model=_NativeProductModel(content,'sales',tool,args,specs, authorization_permissions='all')
     if case=='small_single':
         loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_c_'+case)
     else:
@@ -472,7 +480,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine,tmp_pat
                 {key:len(json.dumps(value,ensure_ascii=False)) for key,value in context.items()},indent=2),encoding='utf-8')
         monkeypatch.setattr(reference_owner,'compact_reference_tables',observe_view)
         model.product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':'sales','product_kind':'series'}]
-        auxiliary=YearSeriesReview(content,'sales',tool,deepcopy(args),deepcopy(specs))
+        auxiliary=YearSeriesReview(content,'sales',tool,deepcopy(args),deepcopy(specs), authorization_permissions='all')
         precalls=[];original_execute=registry.execute
         def observe_execute(name,params):
             if name=='curve_fitting':

@@ -57,8 +57,6 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref, *, native_read
 def _validate_baseline_metadata_origin(loop, frame, *, native_read):
     if native_read:
         frame.validate_admission(loop)
-        if encode(getattr(loop,'_effective_rule_context',{})) != frame.rules_json:
-            raise ContractError('stale_request_rules','主请求实际规则上下文发生变化。')
     else:
         _validate_terminal_origin(loop, frame)
 
@@ -240,7 +238,7 @@ def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepare
     parts = list(dict.fromkeys(issue['part_id'] for issue in repairable))
     frozen = {key: getattr(frame, key) for key in
         ('session_id', 'turn_id', 'request_id', 'sources_json', 'goals_json',
-         'bindings_json', 'products_json', 'rules_json', 'method_json')}
+         'bindings_json', 'products_json', 'method_json')}
     token = digest(encode({'frame': frozen, 'arguments': raw}))
     loop._terminal_repair = {'token': token, 'parts': parts, 'arguments': deepcopy(raw),
         'channel': channel, 'frame': frozen, 'prepared': prepared, 'runtime': loop._publication_runtime,
@@ -325,7 +323,6 @@ class RequestFrame:
     goals_json: str = "[]"
     products_json: str = "{}"
     bindings_json: str = "[]"
-    rules_json: str = "{}"
     permission_json: str = "null"
     tool_contracts_json: str = "{}"
     checked_starts: set = field(default_factory=set, init=False, compare=False, repr=False)
@@ -366,7 +363,7 @@ class RequestFrame:
                    encode(sources), encode(view), encode(tools or []), encode(loop._current_method_binding()),
                    encode(source), encode(goals), encode(getattr(loop, '_publication_terminal_products', {})),
                    encode(getattr(loop, '_publication_terminal_requirements', [])),
-                   encode(getattr(loop,"_effective_rule_context",{})), encode(_permission(loop)),
+                   encode(_permission(loop)),
                    tool_contracts_json=encode(_contracts([t['name'] for t in tools or []])))
 
     def source_span(self, source_ref=None):
@@ -524,8 +521,6 @@ class RequestFrame:
         if load_canonical_history(loop.session_id).sha256 != self.history_digest:
             raise ContractError("stale_request_frame", "请求期间原消息或需求发生未声明变化。")
         import json
-        if encode(getattr(loop,'_effective_rule_context',{}))!=self.rules_json:
-            raise ContractError('stale_request_rules','主请求实际规则上下文发生变化。')
         current = loop.context.workspace._publication_source_identities()
         if current != json.loads(self.sources_json):
             raise ContractError("stale_request_source", "请求期间来源版本发生变化。")
@@ -1003,7 +998,6 @@ def _prepare_terminal_draft(loop, response):
     from data_agent.agent.publication.snapshots import recheck_publication, snapshot_for_turn
     frame = response.request_frame
     frame.validate(loop)
-    loop._publication_rule_context = json.loads(frame.rules_json)
     call, offered = _terminal_submission(loop, response)
     # Preserve the actual transport JSON until strict duplicate/Unicode parsing.
     original = getattr(call, 'raw_arguments', None)
@@ -1267,7 +1261,7 @@ def _prepare_terminal_draft(loop, response):
                                       + (compiled['claim_refs'] if compiled else [])))
             if numeric_context is None:
                 numeric_context = quantity_binding_context(snapshot, requirements=requirements,
-                    rule_context=loop._publication_rule_context, execution_texts=execution_texts,
+                    execution_texts=execution_texts,
                     quantity_refs=loop._publication_runtime.quantity_refs)
             numeric_part={'part_id':f'content:{index}', 'kind':'text', 'purpose':item['purpose'],'text':rendered_text,
                  'requirement_ids':ids, 'claim_refs':refs,
@@ -1351,7 +1345,7 @@ def _prepare_terminal_draft(loop, response):
                     slice_host_bindings(compiled['text'],compiled['host_bindings'],span['start'],span['end'])
             if numeric_context is None:
                 numeric_context = quantity_binding_context(snapshot, requirements=requirements,
-                    rule_context=loop._publication_rule_context, execution_texts=execution_texts,
+                    execution_texts=execution_texts,
                     quantity_refs=loop._publication_runtime.quantity_refs)
             part = {'part_id':f'presentation:{index}','kind':'text','purpose':'limitation',
                 'text':compiled['text'],'requirement_ids':rids,'claim_refs':refs,
@@ -1380,7 +1374,7 @@ def _prepare_terminal_draft(loop, response):
                              'execution_progress': response.text}}),
                          fresh_snapshot.digest, snapshot=fresh_snapshot, product_admissions=admissions,
                          product_owners=owners,
-                         literal_evidence=encode({'rules':loop._publication_rule_context, 'parts':literal_evidence,
+                         literal_evidence=encode({'parts':literal_evidence,
                              'quantities_sha256':digest(encode(loop._publication_runtime.quantity_refs))}))
     _request_part_repair(loop, frame, raw, channel, original, diagnostics, prepared=prepared)
     return prepared

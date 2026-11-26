@@ -183,7 +183,7 @@ class TestParallelToolExecution:
         model = OrderedCatalog(content, None, None, None, [],
             [("list_data", {}), ("list_data", {})], batch_actions=True,
             expected_result_available=False, expected_root_kind="result",
-            terminal_content=[{"purpose":"limitation", "text":"当前只读取目录，未执行统计计算，不提供分析结论。"}])
+            terminal_content=[{"purpose":"limitation", "text":"当前只读取目录，未执行统计计算，不提供分析结论。"}], authorization_permissions='all')
         loop.client = loop.auxiliary_llm_client = model
         declare_review_original(loop,original=content)
         events = list(loop.stream_turn(content))

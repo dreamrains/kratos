@@ -81,16 +81,16 @@ def test_unselected_formula_directory_survives_canonical_original_key_order():
     assert list(args['metric_formulas'])==['z_unused','a_unused']
 
 
-def test_inline_ratio_normal_http_producer_publication_cold_refresh_export(engine):
-    from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_export
+def test_inline_ratio_normal_http_producer_publication_cold_refresh_answer(engine):
+    from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
     from tests.test_web_upload_binding import _upload
     from tests.support.publication_runtime import _NativeProductModel
     _, cfg = engine
     args = arguments('inline')
     main = _NativeProductModel('', 'ratio_sales', 'compare_periods', args, [],
         product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'table',
-                          'parameters':{'comparison_output':'comparison'}}])
-    reviewer = _NativeProductModel('', 'ratio_sales', 'compare_periods', args, [],review_original='报告本附件9月7至13日与14至20日四项合计，另以campaign_cost合计除以orders合计报告cost_per_order；仅描述，不推断因果。')
+                          'parameters':{'comparison_output':'comparison'}}], authorization_permissions='all')
+    reviewer = _NativeProductModel('', 'ratio_sales', 'compare_periods', args, [],review_original='报告本附件9月7至13日与14至20日四项合计，另以campaign_cost合计除以orders合计报告cost_per_order；仅描述，不推断因果。', authorization_permissions='all')
     app, manager = _app(main,reviewer)
     sid = 'r4_inline_ratio'
     with app.test_client() as http:
@@ -115,4 +115,4 @@ def test_inline_ratio_normal_http_producer_publication_cold_refresh_export(engin
         assert set(table['value'])==set(METRICS+['cost_per_order'])
         assert table['value']['cost_per_order']==result['metrics']['cost_per_order']
         assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
-    _cold_refresh_export(cfg,sid,saved,answer)
+    _cold_refresh_answer(cfg,sid,saved,answer)

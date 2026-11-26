@@ -196,29 +196,28 @@ def test_rootless_projection_cannot_publish_or_commit(engine):
 def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bind):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
-    from data_agent.tools.report import export_assistant_reply
     loop, cfg = engine
     seed(loop)
-    first = DirectMain('describe_dataset', {'name':'orders', 'record_count':True,'sum_columns':['amount']})
+    first = DirectMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
     loop.client = loop.auxiliary_llm_client = first
-    declare_review_original(loop,original='报告orders记录数和amount合计。')
+    declare_review_original(loop, original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
     state = loop.context.analysis_state
     reference = deepcopy(state.accepted_answers[-1])
     old = read_answer(loop.session_id, reference)
-    assert old['audit_status'] == 'reviewed' and len(first.audit_requests)==1
-    assert all(r['status'] == 'answered' for r in old['requirement_outcomes'])
+    assert old['audit_status'] == 'reviewed' and len(first.audit_requests) == 1
+    assert all((r['status'] == 'answered' for r in old['requirement_outcomes']))
     old_bytes = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
     producers = [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     follow = ContinueMain(bind=bind)
     if bind:
-        follow.terminal_content = []  # The new request is reviewed against the exact prior answer.
+        follow.terminal_content = []
     loop.client = loop.auxiliary_llm_client = follow
-    declare_review_original(loop,original='好的，继续。')
+    declare_review_original(loop, original='好的，继续。')
     loop.run_turn_structured('好的，继续。')
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     assert answer['answer_id'] != old['answer_id']
-    assert all(r['status'] == 'answered' for r in answer['requirement_outcomes']), answer['issues']
+    assert all((r['status'] == 'answered' for r in answer['requirement_outcomes'])), answer['issues']
     assert follow.calls == (['continue_analysis'] if bind else [])
     assert [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset'] == producers
     if bind:
@@ -226,30 +225,22 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
         assert answer['audit_status'] == 'reviewed'
         prior, = review['historical_delivery']
         assert prior['answer_id'] == reference['answer_id'] and prior['products']
-        original_reply = next(m['reply_id'] for m in loop.messages if m.get('answer_ref') == reference)
-        assert '/?session_id='+loop.session_id+'&reply_id='+original_reply in answer['body']
-        assert any(t.get('answer_ref') == reference and t['kind'] == 'continuation' for t in answer['render_trace'])
+        original_reply = next((m['reply_id'] for m in loop.messages if m.get('answer_ref') == reference))
+        assert '/?session_id=' + loop.session_id + '&reply_id=' + original_reply in answer['body']
+        assert any((t.get('answer_ref') == reference and t['kind'] == 'continuation' for t in answer['render_trace']))
     else:
-        # Without a business binding the host has no exact inherited proof;
-        # optional prose still uses the existing once-review path.
         q, = follow.audit_requests
-        assert q['claims'] == [] and {p['text'] for p in q['parts'].values() if p['kind']=='request'} == {'好的，继续。'}
+        assert q['claims'] == [] and {p['text'] for p in q['parts'].values() if p['kind'] == 'request'} == {'好的，继续。'}
         assert 'requests' not in q
-    assert all(not v['claims'] and 'reusable_products' not in v and not model_product_slots(v) for v in follow.views)
-    assert all('body' not in b and 'published_products' not in b
-               for v in follow.views for b in v['reusable_answers'])
-    assert all(any(m.get('role') == 'assistant' and m.get('content') == old['body'] for m in messages)
-               and any(m.get('role') == 'tool' and m.get('name') == 'describe_dataset' for m in messages)
-               for messages in follow.sent_messages)
-    assert not [t for t in answer['render_trace'] if t['kind'] in {'claim','artifact'} and t['disposition'] == 'accepted']
+    assert all((not v['claims'] and 'reusable_products' not in v and (not model_product_slots(v)) for v in follow.views))
+    assert all(('body' not in b and 'published_products' not in b for v in follow.views for b in v['reusable_answers']))
+    assert all((any((m.get('role') == 'assistant' and m.get('content') == old['body'] for m in messages)) and any((m.get('role') == 'tool' and m.get('name') == 'describe_dataset' for m in messages)) for messages in follow.sent_messages))
+    assert not [t for t in answer['render_trace'] if t['kind'] in {'claim', 'artifact'} and t['disposition'] == 'accepted']
     assert read_answer(loop.session_id, reference) == old
     assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == old_bytes
     saved = load_session(loop.session_id)
-    message = next(m for m in saved['messages'] if m.get('answer_ref') == reference)
+    message = next((m for m in saved['messages'] if m.get('answer_ref') == reference))
     assert message['content'] == old['body']
-    exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=message['reply_id'],
-                                      title='Original host result', include_charts=False)
-    assert not exported.get('error'), exported
 
 
 def test_partial_continuation_keeps_original_delivery_without_dispatching_it_again(engine):
@@ -302,7 +293,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     from data_agent.session.history import load_canonical_history, load_session, save_session
     from data_agent.web.agent_manager import AgentManager
     from tests.support.publication_runtime import published_refs
-    from tests.test_shared_contract_normal_chains import _cold_refresh_export
+    from tests.test_shared_contract_normal_chains import _cold_refresh_answer
 
     loop, cfg = engine
     seed(loop)
@@ -373,7 +364,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     assert tuple(r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset') == receipts
     saved, = [m for m in load_session(loop.session_id)['messages']
               if m.get('answer_ref') == state.accepted_answers[-1]]
-    assert _cold_refresh_export(cfg, loop.session_id, saved, answer_c)['export_sha256']
+    assert _cold_refresh_answer(cfg, loop.session_id, saved, answer_c)['export_sha256']
 
 
 @pytest.mark.parametrize('selected_missing', [False, True], ids=['exact-option', 'stale-accepted-answer'])
@@ -793,21 +784,21 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     from data_agent.agent.publication.answer_source import provided_outputs
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
-    from data_agent.tools.report import export_assistant_reply
     from data_agent.web.app import create_app
     from data_agent.session.uploads import bind_uploads_to_session, stage_bound_uploads
     from plotly.graph_objects import Figure
     loop, cfg = engine
+
     def png_unavailable(*args, **kwargs):
         raise OSError('Optional PNG unavailable; actual HTML is required.')
     monkeypatch.setattr(Figure, 'to_image', png_unavailable)
     sealed = Path('artifacts/n2-convergence-20261104-r1')
-    manifest = {r['path']: r for r in json.loads((sealed/'real-originals-manifest.json').read_text('utf-8'))}
+    manifest = {r['path']: r for r in json.loads((sealed / 'real-originals-manifest.json').read_text('utf-8'))}
     matrix = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M03']
     uploads = []
-    with ZipFile(sealed/'real-originals.zip') as archive, create_app().test_client() as http:
+    with ZipFile(sealed / 'real-originals.zip') as archive, create_app().test_client() as http:
         for filename in matrix['fixtures']:
-            member = 'fixtures/'+filename
+            member = 'fixtures/' + filename
             raw = archive.read(member)
             assert hashlib.sha256(raw).hexdigest() == manifest[member]['sha256']
             ticket = http.post('/api/upload', data={'file': (BytesIO(raw), filename)})
@@ -816,141 +807,115 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             uploads.append(ticket.get_json())
     turn_context = stage_bound_uploads(loop, bind_uploads_to_session(loop.session_id, uploads))
     names = [Path(f).stem for f in matrix['fixtures']]
-    actions = [('tool_search', {'keyword':'create_chart'}), ('tool_search', {'keyword':'compare_periods'})]
+    actions = [('tool_search', {'keyword': 'create_chart'}), ('tool_search', {'keyword': 'compare_periods'})]
     from tests.test_n2_publication_simplification import comparison_registration
     actions.append(comparison_registration(names, matrix['prompts'][0]))
-    actions += [('compare_periods', {'name':name,'date_col':'date','metrics':['amount'],
-        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02',
-        **({'dimensions':'source'} if chart_purpose == 'exploratory' else {})}) for name in names]
-    actions += [('create_chart', {'data':name,'chart_type':'bar','x_col':'date','y_col':'amount',
-        'title':name, 'purpose':chart_purpose,'scale_mode':'raw'}) for name in names]
+    actions += [('compare_periods', {'name': name, 'date_col': 'date', 'metrics': ['amount'], 'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02', **({'dimensions': 'source'} if chart_purpose == 'exploratory' else {})}) for name in names]
+    actions += [('create_chart', {'data': name, 'chart_type': 'bar', 'x_col': 'date', 'y_col': 'amount', 'title': name, 'purpose': chart_purpose, 'scale_mode': 'raw'}) for name in names]
+
     class SixSourceMain(_NativeProductModel):
+
         def chat(self, messages, system='', **kwargs):
-            # Separate native calculation and chart batches so the normal
-            # between-response compaction boundary is actually exercised.
             charts = []
-            if (chart_purpose == 'evidence' and '</accepted_answer_contract>\n' in system
-                    and self.actions and self.actions[0][0] != 'create_chart'):
-                start = next((i for i, (name, _) in enumerate(self.actions) if name=='create_chart'), None)
+            if chart_purpose == 'evidence' and '</accepted_answer_contract>\n' in system and self.actions and (self.actions[0][0] != 'create_chart'):
+                start = next((i for i, (name, _) in enumerate(self.actions) if name == 'create_chart'), None)
                 if start is not None:
-                    charts, self.actions = self.actions[start:], self.actions[:start]
+                    charts, self.actions = (self.actions[start:], self.actions[:start])
             response = super().chat(messages, system=system, **kwargs)
             from data_agent.agent.publication.live_review import INSTRUCTIONS
             if system == INSTRUCTIONS and chart_purpose == 'exploratory':
-                # Original six-formal-chart oracle: a fixed accept is not a
-                # semantic witness. Keep the original negative in the same
-                # denominator and send its independent gap via the one review.
-                q=json.loads(messages[-1]['content'])
-                assert not any(p['kind']=='artifact' for p in q['products'].values())
-                assert len(q['unpublished_artifacts'])==6
-                raw=json.loads(response.text)
-                for slot,part in q['parts'].items():
-                    if part['kind']=='request':raw['decisions'][slot]={'disposition':'gap','reason':'缺少六个来源各自的正式图表；探索产物不抵正式交付。'}
+                q = json.loads(messages[-1]['content'])
+                assert not any((p['kind'] == 'artifact' for p in q['products'].values()))
+                assert len(q['unpublished_artifacts']) == 6
+                raw = json.loads(response.text)
+                for slot, part in q['parts'].items():
+                    if part['kind'] == 'request':
+                        raw['decisions'][slot] = {'disposition': 'gap', 'reason': '缺少六个来源各自的正式图表；探索产物不抵正式交付。'}
                 from data_agent.llm.client import Response
-                return Response(text=json.dumps(raw,ensure_ascii=False))
+                return Response(text=json.dumps(raw, ensure_ascii=False))
             for call in response.tool_calls:
                 if call.name == 'submit_answer':
                     offered = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                    call.arguments['products']=[slot for slot,row in model_product_slots(offered).items()
-                        if row.get('members') or row['kind']=='artifact']
+                    call.arguments['products'] = [slot for slot, row in model_product_slots(offered).items() if row.get('members') or row['kind'] == 'artifact']
             self.actions.extend(charts)
             return response
     permitted = ('start_analysis', 'compare_periods', 'create_chart')
-    first = SixSourceMain('', None, None, None, [], actions, terminal_content=[],
-        product_filters=[], expected_root_kind='result', batch_actions=True,
-        authorization_permissions=permitted)
+    first = SixSourceMain('', None, None, None, [], actions, terminal_content=[], product_filters=[], expected_root_kind='result', batch_actions=True, authorization_permissions=permitted)
     first.coalesce_tools = {'start_analysis', 'compare_periods', 'create_chart'}
     loop.client = loop.auxiliary_llm_client = first
     original_prepare = loop._prepare_provider_request
     compacted_search = []
     running_charts = []
+
     def compact_discovery(receipts):
-        if not compacted_search and sum(r['tool_name']=='compare_periods' for r in receipts)==6:
-            assert not any(r['tool_name']=='create_chart' for r in receipts)
+        if not compacted_search and sum((r['tool_name'] == 'compare_periods' for r in receipts)) == 6:
+            assert not any((r['tool_name'] == 'create_chart' for r in receipts))
             micro_compact(loop.session_id, loop.messages, provided=provided_outputs(loop))
-            compacted_search.extend(deepcopy(m) for m in loop.messages if m.get('name')=='tool_search'
-                and m.get('content','').startswith('[Compacted:'))
+            compacted_search.extend((deepcopy(m) for m in loop.messages if m.get('name') == 'tool_search' and m.get('content', '').startswith('[Compacted:')))
             assert compacted_search
             assert 'create_chart' in loop.context.turn_state.discovered_tools
-
     if chart_purpose == 'exploratory':
-        # Its concrete chart slots travel with the comparisons in the sole
-        # C14. The scheduler still reaches each chart after those receipts.
         invoke = loop._invoke_tool
 
         def observe_invoke(call, *args, **kwargs):
             if call.name == 'create_chart':
                 compact_discovery(loop.context.analysis_state.tool_receipts)
             return invoke(call, *args, **kwargs)
-
         monkeypatch.setattr(loop, '_invoke_tool', observe_invoke)
 
     def prepare():
         receipts = loop.context.analysis_state.tool_receipts
         if chart_purpose == 'evidence':
             compact_discovery(receipts)
-        if not running_charts and sum(r['tool_name']=='create_chart' for r in receipts)==6:
-            from data_agent.agent.workbench_view import build_workbench_view
+        if not running_charts and sum((r['tool_name'] == 'create_chart' for r in receipts)) == 6:
             from data_agent.agent.request_context import current_request_root
             state = loop.context.analysis_state
             root = current_request_root(state, loop.messages)
-            results = build_workbench_view(state, current_request=root)['current_results']
-            assert not any(row.get('reply_artifacts') for row in results)
+            results = current_request_products(_product_context(), root)
+            assert not any((row.get('reply_artifacts') for row in results))
             from data_agent.agent.publication.products import collect_products
-            running_charts.extend(collect_products(state,loop.session_id)[1])
-            assert len(running_charts)==6 and not state.accepted_answers
+            running_charts.extend(collect_products(state, loop.session_id)[1])
+            assert len(running_charts) == 6 and (not state.accepted_answers)
         return original_prepare()
     monkeypatch.setattr(loop, '_prepare_provider_request', prepare)
-    declare_review_original(loop,original=matrix['prompts'][0])
+    declare_review_original(loop, original=matrix['prompts'][0])
     events = list(loop.stream_turn(matrix['prompts'][0], turn_context=turn_context))
-    assert not [e for e in events if e['type'] in {'error','suspended'}], events
+    assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
     state = loop.context.analysis_state
     reference = deepcopy(state.accepted_answers[-1])
     old = read_answer(loop.session_id, reference)
-    assert (all(r['status']=='answered' for r in old['requirement_outcomes'])
-            if chart_purpose=='evidence' else any(r['status']!='answered' for r in old['requirement_outcomes'])), old['issues']
-    assert old['audit_status']=='reviewed' and len(first.audit_requests)==1
-    assert compacted_search and len(old['artifact_refs']) == (6 if chart_purpose=='evidence' else 0)
-    if chart_purpose=='evidence':
+    assert all((r['status'] == 'answered' for r in old['requirement_outcomes'])) if chart_purpose == 'evidence' else any((r['status'] != 'answered' for r in old['requirement_outcomes'])), old['issues']
+    assert old['audit_status'] == 'reviewed' and len(first.audit_requests) == 1
+    assert compacted_search and len(old['artifact_refs']) == (6 if chart_purpose == 'evidence' else 0)
+    if chart_purpose == 'evidence':
         assert {a['id']: a['sha256'] for a in running_charts} == {a['id']: a['sha256'] for a in old['artifact_refs']}
-        assert all(a['target']['chart_binding']['publication_level']=='result_bound' for a in old['artifact_refs'])
+        assert all((a['target']['chart_binding']['publication_level'] == 'result_bound' for a in old['artifact_refs']))
     else:
-        assert all(a['target']['chart_binding']['publication_level']=='exploratory' for a in running_charts)
-    chart_searches = [r for r in state.tool_receipts if r['tool_name']=='tool_search'
-                     and r['arguments'].get('keyword')=='create_chart']
-    assert len(chart_searches)==1
-    assert len([r for r in state.tool_receipts if r['tool_name']=='compare_periods'])==6
-    published = {t['ref'] for t in old['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
-    for number in range(1,7):
-        claims = [c for c in old['source_snapshot']['claims'] if c['id'] in published
-                  and c['target'].get('dataset') == f'M03-source-{number}'
-                  and c['target']['business_product']['kind']=='measurement']
-        # The original asks for both amounts, changes and counts. The shared
-        # comparison table carries those cells; calendar-day metadata need not
-        # be independently selected as ten additional scalar blocks.
-        all_measurements = [c for c in old['source_snapshot']['claims']
-            if c['target'].get('dataset') == f'M03-source-{number}'
-            and c['target'].get('business_product', {}).get('kind') == 'measurement']
-        assert sorted(c['value'] for c in all_measurements)==sorted([number*10.,number*11.,number*1.,10.,1,1,1,1,2,2])
-        assert all(c['id'] in published for c in claims)
-        table, = [c for c in old['source_snapshot']['claims'] if c['id'] in published
-            and c['target'].get('dataset') == f'M03-source-{number}'
-            and c['target'].get('business_product', {}).get('parameters', {}).get('comparison_output') == 'comparison']
+        assert all((a['target']['chart_binding']['publication_level'] == 'exploratory' for a in running_charts))
+    chart_searches = [r for r in state.tool_receipts if r['tool_name'] == 'tool_search' and r['arguments'].get('keyword') == 'create_chart']
+    assert len(chart_searches) == 1
+    assert len([r for r in state.tool_receipts if r['tool_name'] == 'compare_periods']) == 6
+    published = {t['ref'] for t in old['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+    for number in range(1, 7):
+        claims = [c for c in old['source_snapshot']['claims'] if c['id'] in published and c['target'].get('dataset') == f'M03-source-{number}' and (c['target']['business_product']['kind'] == 'measurement')]
+        all_measurements = [c for c in old['source_snapshot']['claims'] if c['target'].get('dataset') == f'M03-source-{number}' and c['target'].get('business_product', {}).get('kind') == 'measurement']
+        assert sorted((c['value'] for c in all_measurements)) == sorted([number * 10.0, number * 11.0, number * 1.0, 10.0, 1, 1, 1, 1, 2, 2])
+        assert all((c['id'] in published for c in claims))
+        table, = [c for c in old['source_snapshot']['claims'] if c['id'] in published and c['target'].get('dataset') == f'M03-source-{number}' and (c['target'].get('business_product', {}).get('parameters', {}).get('comparison_output') == 'comparison')]
         from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
         metric = complete_comparison_metrics(table, old['source_snapshot']['claims'])['amount']
-        assert [metric[k] for k in ('period_a','period_b','diff','change_pct')] == [number*10.,number*11.,number*1.,10.]
-        assert [metric['observation'][k]['source_rows'] for k in ('period_a','period_b')] == [1,1]
-        assert sum(line.startswith(f'来源与口径：M03-source-{number}') for line in old['body'].splitlines()) == 1
-    session = cfg.sessions_resolved/loop.session_id
-    originals = {p.relative_to(session).as_posix():p.read_bytes() for p in session.joinpath('charts').iterdir() if p.is_file()}
-    assert len([n for n in originals if n.endswith('.html')])==6
+        assert [metric[k] for k in ('period_a', 'period_b', 'diff', 'change_pct')] == [number * 10.0, number * 11.0, number * 1.0, 10.0]
+        assert [metric['observation'][k]['source_rows'] for k in ('period_a', 'period_b')] == [1, 1]
+        assert sum((line.startswith(f'来源与口径：M03-source-{number}') for line in old['body'].splitlines())) == 1
+    session = cfg.sessions_resolved / loop.session_id
+    originals = {p.relative_to(session).as_posix(): p.read_bytes() for p in session.joinpath('charts').iterdir() if p.is_file()}
+    assert len([n for n in originals if n.endswith('.html')]) == 6
     receipts = deepcopy(state.tool_receipts)
-    assert all(r.get('product_ref') for r in receipts if r['tool_name']=='compare_periods')
+    assert all((r.get('product_ref') for r in receipts if r['tool_name'] == 'compare_periods'))
     if chart_purpose == 'evidence':
         from data_agent.agent.context import use_agent_context
         from data_agent.agent.publication.contracts import ContractError
         from data_agent.tools.visualization import verify_chart_product_evidence
-
         assert not state.evidence_records
         producers = {r['arguments']['name']: r for r in receipts if r['tool_name'] == 'compare_periods'}
         chart_metadata = [json.loads(raw) for name, raw in originals.items() if name.endswith('.json')]
@@ -961,10 +926,8 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             assert proof['receipt_ids'] == [producers[metadata['dataset']]['id']]
         original = chart_metadata[0]
         wrong_source = dict(original, dataset=chart_metadata[1]['dataset'])
-        other = next(r for r in receipts if r['tool_name'] == 'create_chart'
-                     and r['arguments']['data'] == original['dataset'])
-        wrong_result = dict(original, result_binding={'receipt_id': other['id'],
-            'result_sha256': other['structured_result_sha256']})
+        other = next((r for r in receipts if r['tool_name'] == 'create_chart' and r['arguments']['data'] == original['dataset']))
+        wrong_result = dict(original, result_binding={'receipt_id': other['id'], 'result_sha256': other['structured_result_sha256']})
         with use_agent_context(loop.context):
             verify_chart_product_evidence(loop.context, original)
             for invalid in (wrong_source, wrong_result):
@@ -972,76 +935,69 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
                     verify_chart_product_evidence(loop.context, invalid)
                 assert rejected.value.code == 'chart_evidence_binding_mismatch'
     from data_agent.tools import eda
+
     def no_reaggregation(*args, **kwargs):
         raise AssertionError('Completed original comparison was recalculated.')
     monkeypatch.setattr(eda, '_period_comparison_result', no_reaggregation)
+
     class CoveredFollowup(ContinueMain):
+
         def chat(self, messages, system='', **kwargs):
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                assert not any(row.get('text', '').endswith('.csv')
-                               for row in _current_answer_references(view).values())
-            response=super().chat(messages, system=system, **kwargs)
+                assert not any((row.get('text', '').endswith('.csv') for row in _current_answer_references(view).values()))
+            response = super().chat(messages, system=system, **kwargs)
             from data_agent.agent.publication.live_review import INSTRUCTIONS
-            if system==INSTRUCTIONS and chart_purpose=='exploratory':
-                q=json.loads(messages[-1]['content']);raw=json.loads(response.text)
-                assert not any(p['kind']=='artifact' for p in q['products'].values())
-                for slot,p in q['parts'].items():
-                    if p['kind']=='request':raw['decisions'][slot]={'disposition':'gap','reason':'原问的六正式图仍未交付，不能沿旧部分事实升级完成。'}
+            if system == INSTRUCTIONS and chart_purpose == 'exploratory':
+                q = json.loads(messages[-1]['content'])
+                raw = json.loads(response.text)
+                assert not any((p['kind'] == 'artifact' for p in q['products'].values()))
+                for slot, p in q['parts'].items():
+                    if p['kind'] == 'request':
+                        raw['decisions'][slot] = {'disposition': 'gap', 'reason': '原问的六正式图仍未交付，不能沿旧部分事实升级完成。'}
                 from data_agent.llm.client import Response
-                return Response(text=json.dumps(raw,ensure_ascii=False))
+                return Response(text=json.dumps(raw, ensure_ascii=False))
             return response
-
     follow = CoveredFollowup()
     follow.review_originals.update(first.review_originals)
     follow.review_proposals.update(first.review_proposals)
-    # The continuation has no authored prose. The new original still gets
-    # one review against the exact selected historical delivery.
     follow.terminal_content = []
     loop.client = loop.auxiliary_llm_client = follow
-    declare_review_original(loop,original=matrix['prompts'][1])
+    declare_review_original(loop, original=matrix['prompts'][1])
     loop.run_turn_structured(matrix['prompts'][1])
     latest = read_answer(loop.session_id, state.accepted_answers[-1])
-    assert (all(r['status']=='answered' for r in latest['requirement_outcomes'])
-            if chart_purpose=='evidence' else any(r['status']!='answered' for r in latest['requirement_outcomes'])), latest['issues']
+    assert all((r['status'] == 'answered' for r in latest['requirement_outcomes'])) if chart_purpose == 'evidence' else any((r['status'] != 'answered' for r in latest['requirement_outcomes'])), latest['issues']
     assert follow.calls == ['continue_analysis']
     assert state.tool_receipts[:len(receipts)] == receipts
     assert [r['tool_name'] for r in state.tool_receipts[len(receipts):]] == ['continue_analysis']
-    if chart_purpose=='evidence':
+    if chart_purpose == 'evidence':
         review, = follow.audit_requests
         carried, = review['historical_delivery']
         assert carried['answer_id'] == reference['answer_id']
-        assert sum(review['products'][slot]['kind'] == 'artifact' for slot in carried['products']) == 6
-        assert all(not v['claims'] and not model_product_slots(v) and 'reusable_products' not in v for v in follow.views)
-        assert latest['audit_status']=='reviewed'
-        original_reply=next(m['reply_id'] for m in loop.messages if m.get('answer_ref')==reference)
-        assert '/?session_id='+loop.session_id+'&reply_id='+original_reply in latest['body']
+        assert sum((review['products'][slot]['kind'] == 'artifact' for slot in carried['products'])) == 6
+        assert all((not v['claims'] and (not model_product_slots(v)) and ('reusable_products' not in v) for v in follow.views))
+        assert latest['audit_status'] == 'reviewed'
+        original_reply = next((m['reply_id'] for m in loop.messages if m.get('answer_ref') == reference))
+        assert '/?session_id=' + loop.session_id + '&reply_id=' + original_reply in latest['body']
     else:
-        assert follow.audit_requests and latest['audit_status']=='reviewed'
+        assert follow.audit_requests and latest['audit_status'] == 'reviewed'
         assert not latest['artifact_refs']
     before = len(loop.messages)
     from data_agent.session.history import load_canonical_history, save_session
     saved_history = load_canonical_history(loop.session_id)
     compacted = loop.compact_context(saved_history.messages, loop._compact_state, token_threshold=0)
     assert loop._compact_state.has_compacted and len(compacted) < before
-    save_session(compacted, loop.session_id, merge_protect=False,
-                 expected_history_revision=saved_history.revision, expected_history_sha256=saved_history.sha256)
+    save_session(compacted, loop.session_id, merge_protect=False, expected_history_revision=saved_history.revision, expected_history_sha256=saved_history.sha256)
     loop.messages[:] = load_canonical_history(loop.session_id).messages
     loop._last_jsonl_idx = len(loop.messages)
     from data_agent.session.public_messages import public_messages
     saved = load_session(loop.session_id)
-    message = next(m for m in public_messages(saved['messages'], loop.session_id) if m.get('answer_ref')==reference)
-    assert message['content']==old['body'] and read_answer(loop.session_id, reference)==old
-    assert {n:(session/n).read_bytes() for n in originals} == originals
-    exported = export_assistant_reply(loop.session_id, format='markdown', reply_id=message['reply_id'],
-                                      title='Original six sources', include_charts=True)
-    assert not exported.get('error'), exported
-    from tests.test_shared_contract_normal_chains import _cold_refresh_export
-    cold = _cold_refresh_export(cfg, loop.session_id, message, old)
+    message = next((m for m in public_messages(saved['messages'], loop.session_id) if m.get('answer_ref') == reference))
+    assert message['content'] == old['body'] and read_answer(loop.session_id, reference) == old
+    assert {n: (session / n).read_bytes() for n in originals} == originals
+    from tests.test_shared_contract_normal_chains import _cold_refresh_answer
+    cold = _cold_refresh_answer(cfg, loop.session_id, message, old)
     assert cold['export']['status'] == 'exported'
-    (tmp_path/'actual-followup-requests.json').write_text(json.dumps({
-        'main_views':follow.views,'messages':follow.sent_messages,'review':follow.audit_requests,
-        'old_answer':reference,'new_answer':state.accepted_answers[-1],
-        'chart_sha256':{n:hashlib.sha256(raw).hexdigest() for n,raw in originals.items()},'export':exported,
-        'cold_export_sha256':cold['export_sha256']},
-        ensure_ascii=False,indent=2),encoding='utf-8')
+
+from data_agent.agent.publication.products import current_request_products
+from data_agent.agent.context import get_current_context as _product_context

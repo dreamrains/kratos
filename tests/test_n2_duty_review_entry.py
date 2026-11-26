@@ -54,7 +54,7 @@ def _products_only_main():
     from tests.support.publication_runtime import _NativeProductModel
     return _NativeProductModel('', 'orders', 'describe_dataset',
                                {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']},
-                               SCALE_DELIVERIES, terminal_content=[], expected_result_available=True)
+                               SCALE_DELIVERIES, terminal_content=[], expected_result_available=True, authorization_permissions='all')
 
 
 @pytest.mark.parametrize('original', ['评估当前订单规模。', '给出记录数和amount合计，保留未知单位与限制。'])
@@ -87,7 +87,7 @@ def test_unsupported_original_is_reviewed_once_and_cannot_claim_a_result(engine)
     from tests.support.publication_runtime import _NativeProductModel
     loop, _ = engine
     seed(loop)
-    loop.client = _NativeProductModel('', None, None, {}, [], terminal_content=[])
+    loop.client = _NativeProductModel('', None, None, {}, [], terminal_content=[], authorization_permissions='all')
     reviewer = DutyReview('评估当前订单规模。', 'satisfied')
     loop.auxiliary_llm_client = reviewer
     declare_review_original(loop,original='评估当前订单规模。')
