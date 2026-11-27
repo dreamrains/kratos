@@ -44,7 +44,10 @@ def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool
     raw_rows=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['receipt_id']==auxiliary_id and c['basis_refs'][0]['result_path']==['result_data','rows'])
     assert raw_rows['value']==auxiliary['result_data']['rows']==4 and raw_rows['target'].get('completion_gap')
     assert any(t['kind']=='claim' and t['ref']==raw_rows['id'] and t['disposition']=='accepted' for t in loop._accepted_answer['render_trace'])
-    assert has_number(body,'rows',4)
+    from tests.support.rendered_text import span_text
+    assert any('{"rows":4}' in visible_text(span_text(loop._accepted_answer,t))
+        for t in loop._accepted_answer['render_trace']
+        if t['kind']=='claim' and t['ref']==raw_rows['id'] and t['disposition']=='accepted')
     auxiliary_req=next(r for r in host.as_dict()['requirements'] if r['text']=='辅助 Python 描述')
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==auxiliary_req['id'])['status']!='answered'
     from data_agent.agent.publication.facts import _safe_path
@@ -89,25 +92,51 @@ def test_grouped_values_keep_count_size_nunique_and_source_rows(engine):
 
 
 def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
-    loop, cfg, rid, result = _grouped(engine, dated=True)
-    window=result["source_observation"]["observation_window"]["columns"]["date"]
-    assert window=={"min":"2026-09-01 00:00:00","max":"2026-09-04 00:00:00","non_null_rows":4,"distinct_values":4}
-    snap=component_snapshot(loop); claims=snap.as_dict()["claims"]
-    days=next(c for c in claims if c.get("derivation",{}).get("operator")=="inclusive_calendar_days")
-    assert days["value"]==4 and days["unit"]=="天"
-    assert days["derivation"]["operand_paths"]==[
-        ["source_observation","observation_window","columns","date","min"],
-        ["source_observation","observation_window","columns","date","max"],
-    ]
-    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', [])); assert error is None
-    assert "2026-09-01 00:00:00" in body and "2026-09-04 00:00:00" in body
-    assert (has_pair(body, '源观测日期含首尾日数', '4 天') or '源观测日期含首尾日数：4 天' in visible_text(body))
-    frame=loop.context.workspace.get("sales"); frame.loc[0,"date"]=pd.Timestamp("2026-08-31")
-    external_source_write(loop,"sales",frame)
-    changed=component_snapshot(loop)
-    assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in changed.as_dict()["claims"])
-    body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(draft(changed)).get('sections', [])); assert error is None
-    assert "2026-09-01 00:00:00" not in body and "证据不足" in body
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn,observe_commit
+    from tests.test_native_business_contracts import seed
+    from data_agent.session.history import load_session
+    loop,cfg=engine
+    frame=_source();frame['date']=pd.date_range('2026-09-01',periods=4)
+    persist_original_data(loop,'sales',frame);seed(loop,datasets=('sales',))
+    original='保留分组各计数、原始行数和观测日期'
+    parameters={'group_by':['channel'],'agg':{'amount':['sum','count','size'],'order_id':['nunique']}}
+    args={'name':'sales','save_as':'by_channel','operation':'group_aggregate','group_by':['channel'],
+        'aggregations':[{'column':'amount','functions':['sum','count','size']},{'column':'order_id','functions':['nunique']}]}
+    model=_NativeProductModel(original,'sales','transform_data',args,[],
+        product_filters=[{'kind':'claim','tool':'transform_data','dataset':'sales','parameters':{'transform_output':output}}
+                         for output in ('measurement_records','source_observation')]+[
+                         {'kind':'claim','tool':'transform_data','dataset':'by_channel','parameters':{'transform_output':'derived_rows'}}],
+        authorization_permissions=('transform_data',))
+    loop.client=loop.auxiliary_llm_client=model
+    def change_before_commit(owner,message,body):
+        assert '2026-09-01 00:00:00' in body and '2026-09-04 00:00:00' in body
+        assert has_pair(body,'源观测日期含首尾日数','4 天') or '源观测日期含首尾日数：4 天' in visible_text(body)
+        candidate=owner._accepted_answer
+        day,=[c for c in candidate['source_snapshot']['claims'] if c.get('derivation',{}).get('operator')=='inclusive_calendar_days']
+        assert day['value']==4 and day['unit']=='天'
+        assert day['derivation']['operand_paths']==[
+            ['source_observation','observation_window','columns','date','min'],
+            ['source_observation','observation_window','columns','date','max']]
+        executed,=[receipt for receipt in owner.context.analysis_state.tool_receipts if receipt['tool_name']=='transform_data']
+        assert executed['method_parameters']['name']=='sales' and executed['method_parameters']['save_as']=='by_channel'
+        assert json.loads(executed['method_parameters']['params'])==parameters
+        changed=frame.copy();changed.loc[0,'date']=pd.Timestamp('2026-08-31')
+        external_source_write(owner,'sales',changed,restore=True)
+    with observe_commit(change_before_commit) as commits:
+        result=observed_turn(loop,original)
+    assert len(commits)==1 and commits[0]['error']
+    assert commits[0]['before'].messages==commits[0]['after'].messages
+    assert not loop.context.analysis_state.accepted_answers
+    assert not any(message.get('answer_ref') for message in load_session(loop.session_id)['messages'])
+    from tests.support.publication_inputs import read_original_frame
+    assert read_original_frame(loop,'sales')['date'].min()==pd.Timestamp('2026-08-31')
+    assert len(model.audit_requests)==len(model.authorization_requests)==1
+    (cfg.sessions_resolved.parent/'aggregate-date-source-fault.original.json').write_text(json.dumps({
+        'original':original,'authorization':model.authorization_requests,'review':model.audit_requests,
+        'candidate':commits[0]['candidate'],'error':commits[0]['error'],'result':str(result),
+        'before_history_sha':commits[0]['before'].sha256,'after_history_sha':commits[0]['after'].sha256},
+        ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 def test_current_presentation_request_changes_only_the_verified_aggregate_claim(engine,tmp_path):
@@ -186,6 +215,9 @@ def test_partial_scope_requires_resolved_same_session_business_confirmation(engi
     from data_agent.agent.request_requirements import resolve_confirmation
     loop,cfg,candidate,service,rid,result=_formula(engine,choice=None if fault=="pending" else "skipped" if fault=="skipped" else "both")
     current=ConfirmationRequest.from_candidate(candidate)
+    if fault=='pending':
+        assert not rid and result['status']=='suspended'
+        assert not any(receipt['tool_name']=='transform_data' for receipt in loop.context.analysis_state.tool_receipts)
     if fault=="foreign_session": current=replace(current,session_id="foreign_session")
     if fault=="forged_response": _change_record(loop,cfg,service,candidate,response="forged_choice")
     if fault=="changed_scope": _change_record(loop,cfg,service,candidate,spec_version="changed_spec")
@@ -193,8 +225,14 @@ def test_partial_scope_requires_resolved_same_session_business_confirmation(engi
     if fault=="changed_source":
         frame=loop.context.workspace.get("promo");frame.loc[0,"increment"]+=1
         external_source_write(loop,"promo",frame,restore=True)
-        # The original card must fail against this real successor version;
-        # rebuilding a card would change the identity under examination.
+        from data_agent.session.history import load_canonical_history
+        fresh=loop.context.workspace._publication_measurement_candidate(session_id=loop.session_id,
+            turn_id=candidate.turn_id,canonical_history=load_canonical_history(loop.session_id),
+            **candidate.resolution_params['measurement_mapping'])
+        assert fresh is not None and fresh.data_version!=current.data_version
+        # Qualify the original card ID against the actual successor version.
+        # No replacement card is registered or answered.
+        current=replace(current,data_version=fresh.data_version)
     if fault=="corrupt":
         from data_agent.agent.confirmation.store import ConfirmationStore
         ConfirmationStore(cfg.sessions_resolved,loop.session_id).events_path.write_text('broken',encoding='utf-8')
@@ -270,7 +308,8 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
     receipts=deepcopy(loop.context.analysis_state.tool_receipts)
     if fault=="changed_source":
         with use_agent_context(loop.context):
-            frame=loop.context.workspace.get("sales");frame.loc[0,"amount"]=99;external_source_write(loop,"sales",frame)
+            from tests.support.publication_inputs import read_original_frame
+            frame=read_original_frame(loop,'sales');frame.loc[0,"amount"]=99;external_source_write(loop,"sales",frame)
     if fault=="missing_answer": (cfg.sessions_resolved/loop.session_id/ref["path"]).unlink()
     if fault in {"changed_source","missing_answer"}:
         with use_agent_context(loop.context),pytest.raises((ContractError,ValueError,OSError)):
@@ -294,7 +333,10 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
             return refusal
         monkeypatch.setattr(runtime,'_commit',changed_before_commit)
     result=observed_turn(loop,'请改成分析师表达，保留同一限制。')
-    assert loop.context.analysis_state.tool_receipts==receipts
+    expected_receipts=deepcopy(receipts)
+    if fault=='dispatch_changed_during_commit':
+        next(r for r in expected_receipts if r.get('execution_binding_ref'))['execution_binding_ref']['sha256']='sha256:'+'0'*64
+    assert loop.context.analysis_state.tool_receipts==expected_receipts
     assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
     if fault=='dispatch_changed_during_commit':
         assert attempted and len(loop.context.analysis_state.accepted_answers)==1,result
@@ -494,7 +536,9 @@ def _formula(engine,*,choice="both",columns=None,missing=False):
         service.respond(loop.session_id,candidate.confirmation_id,response,record.version,"aggregate_choice")
     if columns is not None:
         request(loop,"报告已观测的订单金额原列合计",{'kind':'table','scope':{'datasets':['promo']}})
-    rid,result=execute(loop,"transform_data",{"name":"promo","save_as":"promo_group","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":col,"functions":["sum"]} for col in (columns if columns is not None else ["order_amount","increment","coupon","channel_cost"])]})
+    from tests.support.publication_runtime import native_tool_receipt
+    rid,result=native_tool_receipt(loop,'registry',"transform_data",{"name":"promo","save_as":"promo_group","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":col,"functions":["sum"]} for col in (columns if columns is not None else ["order_amount","increment","coupon","channel_cost"])]})
+    assert rid or choice is None and result.get('status')=='suspended',result
     return loop,cfg,candidate,service,rid,result
 
 
