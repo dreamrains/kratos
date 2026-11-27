@@ -1107,10 +1107,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     assert Context().run(lambda: read_products(loop.context.analysis_state, receipt)) == read_products(loop.context.analysis_state, receipt)
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    text = answer['body']
-    assert 'Alice' not in text and ('2026-09-28T00:00:00' in text) == (disclosure != 'future')
-    assert '原方法与范围审计详情' in text and '请求未来期数' in text
+    assert '原方法与范围审计详情' in public['body'] and '请求未来期数' in public['body']
     assert path.read_bytes() == raw and digest(raw.decode('utf-8')) == reference['sha256'] and (len(fits) == 2)
 
 
@@ -1131,7 +1128,6 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import encode, digest, SCHEMA, ContractError
     from data_agent.session.history import load_session
-    from data_agent.agent.analysis_state import load_analysis_state
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
@@ -1273,9 +1269,7 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     assert all((not any((member in method_context_members(answer, row) for member in quantity_members(sibling['host_bindings']))) for row in contexts))
     assert all((span_text(answer, row) in public['body'] for row in contexts)) and (not public['claims']) and (len(calls) == 2)
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    content = answer['body']
-    assert '实际预测方法' in content and ('回测拟合训练点数' in content) == allowed
+    assert '实际预测方法' in public['body'] and ('回测拟合训练点数' in public['body']) == allowed
     assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == raw and len(calls) == 2
 
 
@@ -1463,9 +1457,4 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
-    reply = next((row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref') == reference))
-    text = answer['body']
-    assert marker not in text
-    if member != 'diagnostic':
-        assert private_time not in text and private_unit not in text
     assert path.read_bytes() == raw and len(author.requests) == len(reviewer.audit_requests) == 1

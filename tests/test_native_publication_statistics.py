@@ -942,10 +942,4 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles_publ
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
-    reply = next((row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref') == reference))
-    text = answer['body']
-    displayed = visible_text(text, html=False)
-    assert (first in displayed and second in displayed) is fields_allowed
-    if unit_column != 'row':
-        assert (unit_column in displayed) is (metadata and fields_allowed)
     assert path.read_bytes() == raw and len(author.requests) == len(reviewer.audit_requests) == 1

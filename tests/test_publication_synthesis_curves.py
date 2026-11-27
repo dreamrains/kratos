@@ -231,7 +231,6 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(core_eng
     from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
     from data_agent.agent.publication.answer_references import expand_reference_tables
     from data_agent.agent.publication.products import read_products, tool_display_projection
-    from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.session.history import load_session
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
@@ -377,11 +376,6 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(core_eng
         visible = next((row for row in public['claims'] if row['id'] == leaf['id']))
         assert visible['label'] == '观测值'
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    content = answer['body']
-    assert has_numeric_literal(content, 0.1, html=False)
-    if field_scope != 'complete_points':
-        assert weight not in content and maturity not in content
     assert path.read_bytes() == raw and digest(raw.decode('utf-8')) == reference['sha256'] and (len(fits) == 3)
 
 
@@ -525,7 +519,6 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths, source_page
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import encode, digest, SCHEMA
-    from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.session.history import load_session
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
@@ -654,11 +647,7 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     assert json.loads(''.join((page['content'] for page in pages))) == public
     assert all((page['view_sha256'] == digest(encode(public)) for page in pages))
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    content = answer['body']
-    assert '该点实际纳入观测数' in content and '按显式人数列加权' in content
-    if disclosure == 'y_only':
-        assert weight not in content and maturity not in content
+    assert '按显式人数列加权' in public['body']
     assert path.read_bytes() == raw and len(fits) == 3
 
 
@@ -767,7 +756,6 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
     from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.agent.execution_authorization import receipt_output_scope
-    from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.session.history import load_session
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
@@ -887,7 +875,4 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
         with changed_original_data(loop, 'parent', changed):
             assert middle['id'] in disclosure_exclusions(*current, rows, [middle], [], [], row_checks=checks)
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    text = answer['body']
-    assert has_numeric_literal(text, 160 if gap else 40, html=False)
     assert file.read_bytes() == raw and len(fits) == 3

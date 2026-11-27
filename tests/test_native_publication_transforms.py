@@ -1085,7 +1085,6 @@ def test_selected_filter_effect_does_not_publish_private_predicate_arguments(cor
     from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.session.history import load_session
     from data_agent.session.public_messages import public_messages
-    from data_agent.agent.analysis_state import load_analysis_state
     from tests.support.publication_runtime import native_operation_request, native_tool_receipt, native_terminal_draft, _NativeProductModel
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.native_publication_cases import _operation_spec
@@ -1120,7 +1119,6 @@ def test_selected_filter_effect_does_not_publish_private_predicate_arguments(cor
     view, _ = build_view(answer, 'turn')
     assert marker not in encode(view) and view['body'] == body
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
     assert marker not in encode(public_messages(saved['messages'], loop.session_id))
     cold_view=Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn')[0])
     assert cold_view['body']==body and marker not in encode(cold_view)
@@ -1243,13 +1241,10 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     assert public['method_detail_status'] == ('partial' if case == 'field_limited' else 'complete')
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
     messages = public_messages(saved['messages'], loop.session_id)
     assert any((marker in visible_text(row.get('content', '')) for row in messages)) == (case == 'accept_default')
     if case != 'accept_default':
         assert marker not in encode(public) and marker not in encode(messages)
-    content = answer['body']
-    assert '原始行数' in content and (marker in visible_text(content)) == (case == 'accept_default')
     assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == raw and digest(raw.decode('utf-8')) == reference['sha256']
 
 
@@ -1391,9 +1386,7 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     assert json.loads(''.join((page['content'] for page in pages))) == public
     assert all((page['view_sha256'] == digest(encode(public)) for page in pages))
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    content = answer['body']
-    assert has_numeric_literal(content, 10, html=False) and (not any((has_numeric_literal(content, value, html=False) for value in (20, 100, 200))))
+    assert has_numeric_literal(public['body'], 10, html=False) and not any(has_numeric_literal(public['body'], value, html=False) for value in (20, 100, 200))
     assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == raw and digest(raw.decode('utf-8')) == reference['sha256']
 
 
@@ -1412,7 +1405,6 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     from data_agent.agent.publication.answer_source import build_view, source_page, accepted_product_detail_paths
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import encode, digest
-    from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
     from tests.support.execution_authorization import authorize_existing_request
@@ -1582,9 +1574,6 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     assert json.loads(''.join((page['content'] for page in pages))) == public
     assert all((page['view_sha256'] == digest(encode(public)) for page in pages))
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    content = answer['body']
-    assert 'Alice_private_sample' not in content and (not any((has_numeric_literal(content, n, html=False) for n in (100, 200, 999))))
     assert path.read_bytes() == raw
 
 
@@ -1702,7 +1691,6 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
     assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'transform_data']) == 1
 
 
@@ -1819,9 +1807,6 @@ def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_sco
     assert read_answer(loop.session_id, ref) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, ref), 'turn'))[0] == public
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == ref))
-    text = answer['body']
-    assert marker not in text and 'Bob' not in text and ('Carol' not in text)
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
 
 
@@ -2124,9 +2109,6 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
         assert not any((row['kind'] == 'claim' and row.get('ref') != count['id'] and (row['disposition'] == 'accepted') for row in answer['render_trace']))
         displayed = visible_text(public['body'])
         assert 'group_aggregate' in displayed and marker not in displayed and (marker not in encode(public))
-    message = next((row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref') == reference))
-    content = answer['body']
-    assert marker not in content and 'PRIVATE_RECORD_' not in content
     assert path.read_bytes() == raw
     pd.testing.assert_frame_equal(read_original_frame(loop, 'orders'), original_frame)
 

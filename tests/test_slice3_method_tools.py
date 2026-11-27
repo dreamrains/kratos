@@ -541,7 +541,9 @@ def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(htt
     content = '分析上传的每日聚合留存，将其命名为f2；预测后续6期留存并说明实际回测范围；证据不足时说明缺口，我同意计算也不能替代验证。'
     args = {'name': 'f2', 'target_col': 'retention', 'date_col': 'date', 'periods': 6, 'method': 'auto'}
     specs = [{'kind': 'forecast', 'scope': {'datasets': ['f2'], 'metrics': ['retention'], 'parameters': {'forecast_periods': 6, 'forecast_date_col': 'date', 'forecast_method': 'auto', 'forecast_output': 'forecast'}}}]
-    model = _NativeProductModel(content, 'f2', 'forecast', args, specs,  authorization_permissions='all')
+    model = _NativeProductModel(content, 'f2', 'forecast', args, specs,
+        product_filters=[{'kind':'claim','tool':'forecast','dataset':'f2'}],
+        authorization_permissions=('load_data','forecast','tool_search'))
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -561,7 +563,16 @@ def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(htt
     assert answer['body'] == msg['content'] == ends[0]['reply_content']
     assert answer['requirement_outcomes'][0]['status'] == 'answered'
     coverage = next((t['obligation_checks'] for t in answer['render_trace'] if t['kind'] == 'request'))
-    assert coverage[0]['outcome'] == ('satisfied' if enough else 'legitimate_unknown')
+    assert coverage[0]['outcome']=='satisfied'
+    observation,=[c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['observation']]
+    assert observation['value']['source_rows']==observation['value']['time_points']==n
+    method=observation['target']['forecast_method']
+    assert method['status']==('supported' if enough else 'limited')
+    assert method['reason_code']==('' if enough else 'insufficient_time_points')
+    if not enough:
+        backtest,=[c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['backtest']]
+        assert backtest['value']=={} and method['backtest_split'] is None
+    assert len(model.audit_requests)==len(model.authorization_requests)==1
     if enough:
         curve = next((c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path'] == ['forecast']))
         assert [x['yhat'] for x in curve['value']] == pytest.approx([0.8 - 0.01 * i for i in range(24, 30)])

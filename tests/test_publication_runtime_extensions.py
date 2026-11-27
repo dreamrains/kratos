@@ -75,6 +75,9 @@ def test_normal_standalone_skill_catalogue_delivers_actual_scope(http_engine, tm
     app.config['agent_manager'] = manager
     with app.test_client() as http:
         response = http.post('/api/chat', json={'session_id': sid, 'message': content})
+        from tests.support.publication_runtime import read_sse_events
+        events=read_sse_events(response)
+        assert len([d for e,d in events if e=='turn_end' and d['status']=='completed'])==1,events
         refreshed = http.get('/api/sessions/' + sid).get_json()
     saved = load_session(sid)
     answer = read_answer(sid, saved['messages'][-1]['answer_ref']) if saved['messages'][-1].get('answer_ref') else None
@@ -213,7 +216,7 @@ def test_static_method_reads_follow_actual_current_catalogue_without_directory_g
     other=root/'catalog_on/private.txt';other.write_bytes(raw)
     native_operation_request(loop,'列出当前静态方法目录并读取catalog_on材料原文片段；只引用目录实际列出的材料，不安装或注入。',['list_skills','read_file'])
     author=authorize_existing_request(loop,proposed=[ToolCall('catalogue','list_skills',{}) if fault!='no_producer' else ToolCall('unproduced_read','read_file',{'path':selected})],permitted=['list_skills','read_file'],
-        files=[{'path':selected,'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
+        files=[] if fault=='no_producer' else [{'path':selected,'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
     receipt=None
     if fault!='no_producer':
         rid,result=native_tool_receipt(loop,route,'list_skills',{});assert rid and len(result['skills'])==2

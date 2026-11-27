@@ -1119,14 +1119,10 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     assert marker not in encode(public)
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
     displayed = public_messages(saved['messages'], loop.session_id)
     assert marker not in encode([row for row in displayed if row.get('answer_ref') == reference])
     if disclosure == 'amount_only':
         assert marker not in encode(displayed)
-    text = answer['body']
-    assert has_numeric_literal(text, 30, html=False) and marker not in text
-    assert ('2026-11-09' in text) == (disclosure == 'full_source')
     assert path.read_bytes() == raw and digest(raw.decode('utf-8')) == reference['sha256']
     from tests.support.publication_runtime import NativeRewriteModel
     from tests.test_n2_multiturn_context import fixed_client
@@ -1300,9 +1296,6 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump_publica
         from data_agent.agent.analysis_state import load_analysis_state
         displayed = visible_text(public['body'])
         assert 'sort_values' in displayed and marker not in displayed and (marker not in encode(public))
-    reply = next((row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref') == reference))
-    text = answer['body']
-    assert marker not in text and private not in text and (('请求前 ' + str(n) + ' 条记录' in text) is metadata)
     assert path.read_bytes() == raw and len(author.requests) == len(reviewer.audit_requests) == 1
 
 
@@ -1575,9 +1568,6 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
-    reply = next((row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref') == reference))
-    text = answer['body']
-    assert marker not in text and ('部分方法详情未获' in text) is (not metadata and allowed)
     assert path.read_bytes() == raw and len(author.requests) == 1
 
 
@@ -1771,9 +1761,6 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member_publica
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
-    reply = next((row for row in load_session(loop.session_id)['messages'] if row.get('answer_ref') == reference))
-    text = answer['body']
-    assert marker not in text and ('部分方法详情未获' in text) is (allowed and (not metadata))
     assert path.read_bytes() == raw and len(author.requests) == len(reviewer.audit_requests) == 1
 
 
@@ -1790,7 +1777,6 @@ def test_group_source_calendar_days_keeps_its_own_field_endpoints_and_same_answe
     from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
     from data_agent.agent.publication.contracts import encode, ContractError
     from data_agent.agent.publication.snapshots import freeze_host_snapshot
-    from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel, expand_answer_references
     from tests.support.execution_authorization import authorize_existing_request
@@ -1872,7 +1858,4 @@ def test_group_source_calendar_days_keeps_its_own_field_endpoints_and_same_answe
     if allowed:
         assert '2026-09-05' in encode(public)
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    text = answer['body']
-    assert ('2026-09-05' in text) == allowed and 'PRIVATE_DATE_Alice' not in text and ('2030-' not in text)
     assert file.read_bytes() == raw

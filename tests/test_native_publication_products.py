@@ -818,16 +818,11 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(core_en
         assert 'PRIVATE_DATE_Alice' not in encode(public)
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
     shown_messages = public_messages(saved['messages'], loop.session_id)
     shown_reply = next((row for row in shown_messages if row.get('answer_ref') == reference))
     assert ('PRIVATE_DATE_Alice' in visible_text(shown_reply['content'])) == ('PRIVATE_DATE_Alice' in date_fields)
     if 'PRIVATE_DATE_Alice' not in date_fields:
         assert 'PRIVATE_DATE_Alice' not in encode(shown_messages)
-    content = answer['body']
-    assert has_numeric_literal(content,30,html=False) and ('PRIVATE_DATE_Alice' in visible_text(content))==('PRIVATE_DATE_Alice' in date_fields)
-    if 'PRIVATE_DATE_Alice' not in date_fields:
-        assert 'PRIVATE_DATE_Alice' not in content
     assert path.read_bytes() == raw and digest(raw.decode('utf-8')) == reference['sha256']
     from tests.support.publication_runtime import NativeRewriteModel
     from tests.test_n2_multiturn_context import fixed_client

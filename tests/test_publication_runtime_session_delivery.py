@@ -277,10 +277,7 @@ def test_s3_normal_cli_original_values_in_owned_context_plan_save_refresh_export
     with use_agent_context(loop.context):
         identity = loop.context.workspace._publication_data_identity('experiment')
     assert identity['source_origins'][0]['file_sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
-    md = answer['body'].encode('utf-8')
-    assert answer['body'] in md.decode('utf-8').replace('\r\n', '\n')
     out = Path(os.environ.get('DATA_AGENT_S3_ASK_EVIDENCE', str(tmp_path / 'evidence')))
     out.mkdir(parents=True, exist_ok=True)
     stem = 'normal_cli_' + str(multi) + '_' + ambient
     (out / (stem + '.json')).write_text(json.dumps({'raw_hex': raw.hex(), 'answer': answer, 'saved': saved, 'refreshed': refreshed, 'view': view, 'identity': identity, 'record': record.to_dict(), 'state': loop.context.analysis_state.to_dict(), 'calls': model.calls, 'provider_calls': 0}, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
-    (out / (stem + '.md')).write_bytes(md)

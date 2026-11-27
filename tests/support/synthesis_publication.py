@@ -102,10 +102,18 @@ def _open_answer(host,text,disposition,*,claim_refs=None,runs=None,expect_error=
         return bind(payload,document(payload,decisions))
     answer=compose_component(PublicationService(scoped,auditor=audit),sections=raw['sections']).as_dict()
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-    assert len(calls)==1 and submitted_text_part(calls[0])['claim_refs']==refs
+    assert len(calls)==1
+    if expect_error=='unbound_text_quantity':
+        assert not [part for part in calls[0]['parts'] if part['kind']=='text']
+        assert text not in answer['body']
+        assert any(issue['code']==expect_error and issue['part_id']=='s0p0' for issue in answer['issues']),answer['issues']
+    else:
+        assert submitted_text_part(calls[0])['claim_refs']==refs
     expected=[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims'] if c['id'] in set(refs) | {cid for req in requirements if not req['withdrawn'] for cid in req['claim_ids']+req.get('context_claim_ids',[])}]
     assert [{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in calls[0]['claims']]==expected
-    if expect_error is None:
+    if expect_error=='unbound_text_quantity':
+        pass  # The invalid draft text never becomes a semantic review slot.
+    elif expect_error is None:
         assert answer['audit_status']=='reviewed', answer['issues']
     else:
         assert answer['audit_status']!='reviewed' and any(issue['code']==expect_error for issue in answer['issues'])

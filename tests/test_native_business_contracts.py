@@ -1641,7 +1641,7 @@ def test_quoted_measurement_keeps_the_real_column_in_the_saved_answer(engine, tm
     shown = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     sums = [c for c in shown if c['target'].get('statistic') == 'sum']
     assert [(c['target']['metric'], c['value']) for c in sums] == [('A合计和B', 11)]
-    assert len(model.audit_requests) == 1 and (not model.authorization_requests)
+    assert len(model.audit_requests) == len(model.authorization_requests) == 1
 
 
 @pytest.mark.parametrize('suffix', ['，只统计2026-09-01', '，只统计2026-09-01，只保留已支付记录', '只统计2026-09-01'])

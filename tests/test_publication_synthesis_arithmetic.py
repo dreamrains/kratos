@@ -20,7 +20,7 @@ def test_explicit_arithmetic_mismatch_is_rejected_but_correct_rounding_passes(en
     # validator, not authority for observed people or an unverified data scale.
     host=_arithmetic_consultation()
     wrong='日新增22400人，D7留存5.1%，约为1.14万人。'
-    answer,_=_open_answer(host,wrong,'reject');assert wrong not in answer['body']
+    answer,_=_open_answer(host,wrong,'reject',expect_error='unbound_text_quantity');assert wrong not in answer['body']
     original,text,runs=_original_arithmetic_example()
     answer,calls=_open_answer(host,text,'accept',runs=runs)
     assert original in answer['body'] and calls[0]['claims']==[]
@@ -48,7 +48,7 @@ def test_nonzero_mean_cannot_be_described_as_zero_cv_denominator(engine,mean):
         'display':{'style':'raw','decimals':0}}))
     answer,calls=_open_answer(host,correct,'accept',runs=replace_spans(correct,replacements));assert correct in answer['body']
     if mean:
-        answer,calls=_open_answer(host,wrong,'reject');assert wrong not in answer['body']
+        answer,calls=_open_answer(host,wrong,'reject',expect_error='unbound_text_quantity');assert wrong not in answer['body']
     assert next(c['value'] for c in calls[0]['claims'] if isinstance(c['value'],dict))==value
 
 
@@ -60,7 +60,7 @@ def test_missing_cost_cannot_be_rewritten_as_zero_by_pronoun(engine):
         assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==host.as_dict()['claims']
 
 
 def test_arithmetic_ignores_date_prefix_and_an_explicitly_corrected_quote(engine):
@@ -82,7 +82,7 @@ def test_unconfirmed_amount_unit_rejects_currency_rewrite_but_allows_explicit_un
     assert all(c['unit'] is None for c in host.as_dict()['claims'])
     for text,decision in [('每单都是10块钱，12单合计120块。','reject'),('amount 合计为120，金额单位未知，不能写成120元。','accept'),('金额单位未知，但每单10元。','reject'),('合计120元（金额单位未知）。','reject')]:
         runs=_table_fields(host,text,[('120',['amount'],0,0),('120',['amount'],0,1)]) if decision=='accept' else None
-        answer,calls=_open_answer(host,text,decision,runs=runs)
+        answer,calls=_open_answer(host,text,decision,runs=runs,expect_error=None if decision=='accept' else 'unbound_text_quantity')
         assert (text in answer['body'])==(decision=='accept')
     assert _claim_override(loop,host,unit='CNY').code=='typed_terminal_schema'
 

@@ -50,7 +50,7 @@ def test_plain_language_non_ledger_inference_is_rejected(engine):
     loop,_=_python_result(engine,{'amount':10,'rows':12})
     host=component_snapshot(loop)
     for text,disposition in [('每笔 amount 都是 10。这大概率是份占位/样例数据，不是真账本。', 'reject')]:
-        answer,calls=_open_answer(host,text,disposition)
+        answer,calls=_open_answer(host,text,disposition,runs=_table_number(host,text,'10',['amount']))
         assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -62,8 +62,10 @@ def test_unqualified_human_rule_and_constructed_sample_claims_are_rejected(engin
     host=component_snapshot(loop)
     for text,disposition in [('样本极小（12 行）且为人为规则数据。', 'reject'), ('各来源均上涨 10%，呈现出构造样例特征，更可能是数据本身为样例。', 'reject'), ('各来源均上涨 10%；需确认该文件是否为构造样例。', 'accept')]:
         runs=_period_percent_run(host,text) if '10%' in text else None
-        answer,calls=_open_answer(host,text,disposition,runs=runs)
-        assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
+        error='unbound_text_quantity' if text=='样本极小（12 行）且为人为规则数据。' else None
+        answer,calls=_open_answer(host,text,disposition,runs=runs,expect_error=error)
+        assert len(calls)==1
+        if error is None:assert submitted_text_part(calls[0])['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         assert calls[0]['claims']==host.as_dict()['claims']
@@ -255,7 +257,6 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     from data_agent.agent.publication.renderer import Renderer
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
-    from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
     from tests.support.execution_authorization import authorize_existing_request
@@ -384,11 +385,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
 
     assert 'Alice' not in encode(public)
     saved = load_session(loop.session_id)
-    reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    text = answer['body']
-    assert 'Alice' not in text
-    if allowed:
-        assert all((has_record(text, row, html=False) for row in expected))
+    if allowed:assert all(has_record(public['body'], row, html=False) for row in expected)
     assert path.read_bytes() == raw and digest(raw.decode('utf-8')) == reference['sha256']
     from tests.support.publication_inputs import read_original_frame
     child = read_original_frame(loop, 'aligned')

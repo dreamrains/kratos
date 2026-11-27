@@ -208,11 +208,8 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(engine, monk
     with use_agent_context(loop.context):
         identity = loop.context.workspace._publication_data_identity('experiment')
     save()
-    md = answer['body'].encode('utf-8')
-    assert answer['body'] in md.decode('utf-8').replace('\r\n', '\n')
     capture.update(answer=answer, refreshed=refreshed, view=view, state=loop.context.analysis_state.to_dict(), identity=identity, record=confirmation_runtime.confirmation_service(loop).get(sid, active['confirmation_id']).to_dict(), after_events_hex=events_path.read_bytes().hex())
     save()
-    (out / (stem + '.md')).write_bytes(md)
     if mode == 'legacy_collision':
         current = load_canonical_history(sid)
         capture['historical_after'] = {'messages': current.messages, 'sha256': current.sha256}

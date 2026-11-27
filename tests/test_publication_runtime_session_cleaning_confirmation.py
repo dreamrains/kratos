@@ -95,9 +95,6 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(http_e
         approved = next((r['necessary_scope'] for r in answer['source_snapshot']['requirements'] if r.get('necessary_scope')))
         assert approved['confirmation_id'] == record.confirmation_id and approved['results'][0]['scope'] == scope
     _s3_assert_exact_evidence(view, answer)
-    md = answer['body'].encode('utf-8')
-    assert answer['body'] in md.decode('utf-8').replace('\r\n', '\n')
-    (out / (stem + '.md')).write_bytes(md)
 
 
 @pytest.mark.parametrize('case', ['material', 'unrelated_rows', 'unrelated_profit', 'missing_original'])
@@ -184,9 +181,6 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(http_engine, monke
             assert len([r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'compare_periods']) == 1
             assert claims[0]['value'][metric]['exact_aggregates'] == {'period_a': 28.0 if metric == 'profit' else 70.0, 'period_b': 77.0 if metric == 'profit' else 140.0, 'diff': 49.0 if metric == 'profit' else 70.0}
     loop = manager.get(sid)
-    md = answer['body'].encode('utf-8')
-    assert answer['body'] in md.decode('utf-8').replace('\r\n', '\n')
-    (out / ('q12_actual_producer_' + case + '.md')).write_bytes(md)
 
 
 @pytest.mark.parametrize('restart', [False, True])

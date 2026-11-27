@@ -130,8 +130,6 @@ def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(
     with use_agent_context(loop.context):
         persist_original_data(loop, 'experiment', frame)
         identity = loop.context.workspace._publication_data_identity('experiment')
-        from data_agent.tools.data_io import _record_trust_workflow
-        _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset='experiment', df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
     app = app_with_manager(manager)
     with app.test_client() as http:
         response = http.post('/api/chat', json={'session_id': sid, 'message': content})
@@ -393,7 +391,6 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response, ToolCall
-    from data_agent.tools.data_io import _record_trust_workflow
     _, cfg = http_engine
     content = '只将当前experiment完整导出为指定格式文件，提供本次下载。'
     args = {'name': 'experiment', 'path': 'output/current.' + {'excel': 'xlsx'}.get(fmt, fmt), 'fmt': fmt}
@@ -416,7 +413,6 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
                 frame.to_csv(source, index=False)
                 loaded, result = load_original_input(loop, source, 'experiment', action='reload_data')
                 assert loaded and result['status'] == 'loaded', result
-            _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset='experiment', df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
     install([10, 20])
     app = app_with_manager(manager)
 

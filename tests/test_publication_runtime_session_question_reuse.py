@@ -487,10 +487,7 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
         identity = loop.context.workspace._publication_data_identity('right')
     assert identity['source_origins'][0]['file_sha256'] == tickets[1]['sha256'] == 'sha256:' + hashlib.sha256(raws['right']).hexdigest()
     assert tickets[0]['sha256'] != tickets[1]['sha256']
-    md = answer['body'].encode('utf-8')
-    assert answer['body'] in md.decode('utf-8').replace('\r\n', '\n')
     out = Path(os.environ.get('DATA_AGENT_S3_ASK_EVIDENCE', str(cfg.sessions_resolved / 'evidence')))
     out.mkdir(parents=True, exist_ok=True)
     stem = 'normal_unbound_new_request_' + str(restart)
     (out / (stem + '.json')).write_text(json.dumps({'raw_hex': {n: r.hex() for n, r in raws.items()}, 'tickets': tickets, 'first_text': first_text, 'second_text': second_text, 'first': first, 'old': old, 'original': original.to_dict(), 'second': second, 'current': current, 'expired': expired.to_dict(), 'fresh': fresh.to_dict(), 'stale': stale, 'final': final, 'replay': replay, 'answer': answer, 'saved': saved, 'refreshed': refreshed, 'view': view, 'identity': identity, 'state': loop.context.analysis_state.to_dict(), 'calls': calls, 'provider_calls': 0}, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
-    (out / (stem + '.md')).write_bytes(md)
