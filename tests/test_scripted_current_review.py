@@ -316,7 +316,7 @@ def test_browser_author_uses_actual_uploads_and_keeps_three_format_downloads(eng
     from tests.test_n2_publication_simplification import sealed_file
     from tests.test_shared_contract_normal_chains import _app, _events, _answer
 
-    fixture_loop, _ = engine
+    fixture_loop, cfg = engine
     fixture_loop._reset_turn_tracking()
     author=N2BrowserAuthor(RunTrace(tmp_path))
     requests=[]
@@ -336,11 +336,32 @@ def test_browser_author_uses_actual_uploads_and_keeps_three_format_downloads(eng
             tickets.append(ticket)
         events=_events(http.post('/api/chat',json={'session_id':sid,
             'message':author.matrix['M03']['prompts'][0],'uploads':tickets}))
-        loop,_,first=_answer(http,manager,sid,events)
+        loop,first_saved,first=_answer(http,manager,sid,events)
         assert len(first['artifact_refs'])==6 and all(o['status']=='answered' for o in first['requirement_outcomes']),first['issues']
         initial_calls=[r['id'] for r in loop.context.analysis_state.tool_receipts
                        if r['tool_name'] in {'compare_periods','create_chart'}]
         assert len(initial_calls)==12
+        original_path=cfg.sessions_resolved/sid/first_saved['answer_ref']['path']
+        original_bytes=original_path.read_bytes()
+        from data_agent.web.agent_manager import AgentManager
+        def cold_manager():
+            return AgentManager(client_factory=lambda **_:fixed_client(author,requests),
+                                auxiliary_client_factory=lambda:fixed_client(author,requests))
+        manager=cold_manager();app.config['agent_manager']=manager
+        refresh=http.get('/api/sessions/'+sid).get_json()
+        assert any(row.get('answer_ref')==first_saved['answer_ref'] and row['content']==first['body']
+                   for row in refresh['messages']) and manager.get(sid) is None
+        events=_events(http.post('/api/chat',json={'session_id':sid,'message':author.matrix['M03']['prompts'][1]}))
+        (tmp_path/'browser-author-cold-followup.json').write_text(json.dumps({
+            'events':events,'requests':requests,'errors':author.errors},ensure_ascii=False),encoding='utf-8')
+        loop,_,continued=_answer(http,manager,sid,events)
+        assert all(o['status']=='answered' for o in continued['requirement_outcomes']),continued['issues']
+        from data_agent.session.history import load_canonical_history
+        before=load_canonical_history(sid)
+        compact=http.post('/api/compact',json={'session_id':sid,'focus':'六源原图与完整比较的准确原件'})
+        assert compact.status_code==200 and manager.get(sid)._compact_state.has_compacted
+        assert load_canonical_history(sid).message_count<before.message_count
+        manager=cold_manager();app.config['agent_manager']=manager
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':DOWNLOAD_QUESTION}))
         loop,_,answer=_answer(http,manager,sid,events)
         assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
@@ -357,4 +378,5 @@ def test_browser_author_uses_actual_uploads_and_keeps_three_format_downloads(eng
                     pd.read_json(io.StringIO(response.data.decode('utf-8')),convert_dates=False))
             actual['date']=pd.to_datetime(actual['date'])
             pd.testing.assert_frame_equal(actual,expected)
+        assert original_path.read_bytes()==original_bytes
     (tmp_path/'browser-author-sdk.json').write_text(json.dumps(requests,ensure_ascii=False),encoding='utf-8')
