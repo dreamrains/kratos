@@ -841,7 +841,10 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             return response
 
     from data_agent.agent.publication.live_review import INSTRUCTIONS
-    model=MatrixAuthor(RunTrace(tmp_path))
+    model=MatrixAuthor(RunTrace(tmp_path),authorization_oracle={prompt:(
+        'load_data','tool_search','start_analysis','continue_analysis','preview_data','describe_dataset',
+        'ask_user_question','replace_current_analysis_source','propose_hypotheses','compare_periods')
+        for prompt in MatrixAuthor._s2_inputs()['M04']['prompts']})
     app = create_app()
     from tests.support.sdk_roundtrip import observe_roundtrips, assert_valid_roundtrips
     transport,sdk_rows=observe_roundtrips(monkeypatch,_sdk_transport(model))
@@ -1547,7 +1550,8 @@ def test_complete_trailing_explanation_preserves_plain_measurement(engine):
     originals = ['记录数并说明解释和限制', 'amount原合计，并说明仍未核验的口径', '报告orders的和平金额合计']
     expected = [('rows', None, 2), ('sum', 'amount', 30), ('sum', '和平金额', 90)]
     for original, (statistic, metric, value) in zip(originals, expected):
-        model, result = run(loop, original, [('describe_dataset', {'name': 'orders', 'record_count': statistic == 'rows', 'sum_columns': [metric] if metric else []})], authorization_permissions='all')
+        model, result = run(loop, original, [('describe_dataset', {'name': 'orders', 'record_count': statistic == 'rows', 'sum_columns': [metric] if metric else []})], product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders',
+            'statistic':statistic,**({'metric':metric} if metric else {})}],authorization_permissions='all')
         answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
         visible = published_refs(answer, 'claim')
         assert any((c['id'] in visible and c['value'] == value and (c['target'].get('statistic') == statistic) and (c['target'].get('metric') == metric) for c in answer['source_snapshot']['claims']))
@@ -1561,7 +1565,8 @@ def test_explanation_conjunction_is_not_a_new_calculation(engine, operand, quant
     loop, _ = engine
     seed(loop)
     original = '报告orders的' + operand + '并说明解释和限制'
-    model, result = run(loop, original, [('describe_dataset', {'name': 'orders', 'record_count': 'rows' in quantities, 'sum_columns': ['amount'] if 'sum' in quantities else []})], authorization_permissions='all')
+    model, result = run(loop, original, [('describe_dataset', {'name': 'orders', 'record_count': 'rows' in quantities, 'sum_columns': ['amount'] if 'sum' in quantities else []})], product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders',
+        'statistic':quantity,**({'metric':'amount'} if quantity=='sum' else {})} for quantity in quantities],authorization_permissions='all')
     receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset']
     assert len(receipts) == 1 and len(model.authorization_requests) == 1
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
@@ -1575,7 +1580,8 @@ def test_joint_measurement_with_explanation_keeps_the_real_local_first_answer(en
     from tests.support.publication_runtime import published_refs
     loop, _ = engine
     seed(loop)
-    model, _ = run(loop, '报告orders的amount合计和记录数并说明解释和限制', [('start_analysis', {'datasets': ['orders']}), ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})], authorization_permissions='all')
+    model, _ = run(loop, '报告orders的amount合计和记录数并说明解释和限制', [('start_analysis', {'datasets': ['orders']}), ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})], product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':quantity}
+        for quantity in ('rows','sum')],authorization_permissions='all')
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     shown = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     assert {c['value'] for c in shown if c['target'].get('statistic') == 'sum'} == {180}
@@ -1587,6 +1593,7 @@ def test_joint_measurement_with_explanation_keeps_the_real_local_first_answer(en
 @pytest.mark.parametrize('quotes', [('`', '`'), ('“', '”'), ('"', '"')])
 def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
     import pandas as pd
+    from data_agent.llm.client import ToolCall
     loop, _ = engine
     frame = pd.DataFrame({'A': [1.0, 2.0], 'B': [3.0, 4.0], 'A合计和B': [5.0, 6.0]})
     from tests.support.publication_inputs import persist_original_data
@@ -1615,7 +1622,6 @@ def test_quoted_measurement_field_cannot_authorize_its_parts(engine, quotes):
         assert bool(rid) == (column == 'A'), result
     unclosed = '报告orders的' + quotes[0] + 'A合计和B合计'
     native_operation_request(loop, unclosed, ['describe_dataset'])
-    from data_agent.llm.client import ToolCall
     args = {'name': 'orders', 'record_count': False, 'sum_columns': ['A']}
     author = authorize_existing_request(loop, permitted='none', proposed=[ToolCall('opaque_original', 'describe_dataset', args)])
     denied, error = native_tool_receipt(loop, 'registry', 'describe_dataset', args)
@@ -1629,7 +1635,8 @@ def test_quoted_measurement_keeps_the_real_column_in_the_saved_answer(engine, tm
     from tests.support.publication_runtime import _NativeProductModel, published_refs
     from tests.support.slice3_publication import _joint_http_answer
     question = '加载附件将其命名为orders；报告orders的' + quotes[0] + 'A合计和B' + quotes[1] + '合计。'
-    model = _NativeProductModel(question, 'orders', 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['A合计和B']}, [], authorization_permissions='all')
+    model = _NativeProductModel(question, 'orders', 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['A合计和B']}, [], product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders',
+        'statistic':'sum','metric':'A合计和B'}],authorization_permissions='all')
     loop, answer = _joint_http_answer(engine, tmp_path, model, ['orders'], [pd.DataFrame({'A': [1.0, 2.0], 'B': [3.0, 4.0], 'A合计和B': [5.0, 6.0]})], 'literal_column')
     shown = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     sums = [c for c in shown if c['target'].get('statistic') == 'sum']
@@ -1721,7 +1728,7 @@ def test_original_total_survives_once_review_recovery_with_retired_document_requ
     class Author(_NativeProductModel):
 
         def __init__(self):
-            super().__init__(QUESTION,'orders','describe_dataset',args,[declaration],review_original=QUESTION,expected_root_outcome='missing',authorization_permissions=('describe_dataset','tool_search'))
+            super().__init__(QUESTION,'orders','describe_dataset',args,[declaration],review_original=QUESTION,expected_result_available=False,authorization_permissions=('describe_dataset','tool_search'))
             self.review_texts = {method}
             self.terminals = 0
 

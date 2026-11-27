@@ -1,3 +1,4 @@
+from tests.support.audit_return import submitted_text_part
 from tests.support.publication_inputs import persist_original_data
 """Source provenance, bounded language, and unsupported descriptions of original data."""
 from tests.support.component_drafts import component_snapshot
@@ -20,10 +21,10 @@ def test_constant_sample_does_not_license_data_origin_or_population_claims(engin
     for text,disposition in [('amount 全等于 10，极可能是脱敏/占位/示意数据，真实业务波动为零。', 'reject'), ('amount 全等于 10；需确认该文件是否为占位或样例数据。', 'accept')]:
         runs=_table_number(host,text,'10',['amount'])
         answer,calls=_open_answer(host,text,disposition,runs=runs)
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==text
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==host.as_dict()['claims']
 
 
 def test_program_literal_citation_never_grants_method_or_unknown_percentage(engine):
@@ -50,10 +51,10 @@ def test_plain_language_non_ledger_inference_is_rejected(engine):
     host=component_snapshot(loop)
     for text,disposition in [('每笔 amount 都是 10。这大概率是份占位/样例数据，不是真账本。', 'reject')]:
         answer,calls=_open_answer(host,text,disposition)
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==text
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==host.as_dict()['claims']
 
 
 def test_unqualified_human_rule_and_constructed_sample_claims_are_rejected(engine):
@@ -62,10 +63,10 @@ def test_unqualified_human_rule_and_constructed_sample_claims_are_rejected(engin
     for text,disposition in [('样本极小（12 行）且为人为规则数据。', 'reject'), ('各来源均上涨 10%，呈现出构造样例特征，更可能是数据本身为样例。', 'reject'), ('各来源均上涨 10%；需确认该文件是否为构造样例。', 'accept')]:
         runs=_period_percent_run(host,text) if '10%' in text else None
         answer,calls=_open_answer(host,text,disposition,runs=runs)
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==text
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==host.as_dict()['claims']
 
 
 @pytest.mark.parametrize('text', [
@@ -84,7 +85,7 @@ def test_fixed_provenance_rejection_preserves_eight_original_inputs_and_host_fac
     loop, _ = _python_result(engine, {'amount': 10, 'rows': 7})
     host = component_snapshot(loop)
     answer, calls = _open_answer(host, text, 'reject')
-    assert len(calls) == 1 and calls[0]['parts'][0]['text'] == text
+    assert len(calls) == 1 and submitted_text_part(calls[0])['text'] == text
     assert text not in answer['body']
     assert answer['source_snapshot']['claims'] == host.as_dict()['claims']
 
@@ -105,7 +106,7 @@ def test_bounded_provenance_language_and_source_labels_publish(text,engine):
         ref,=[key for key,row in catalog.items() if row['kind']=='identifier' and row['text']=='M01-sales.csv']
         runs=[{'text':'分析文件: '},{'ref':ref}]
     answer,calls=_open_answer(host,text,'accept',runs=runs)
-    assert len(calls)==1 and calls[0]['parts'][0]['text']==text
+    assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
     assert (text in answer['body'])==('accept'=='accept')
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -125,10 +126,10 @@ def test_provenance_question_is_not_misread_as_an_asserted_origin(engine):
     host=component_snapshot(loop)
     for text,disposition in [('请确认该文件是完整、抽样还是测试数据？', 'accept')]:
         answer,calls=_open_answer(host,text,disposition)
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==text
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==host.as_dict()['claims']
 
 
 def test_ordinary_sample_size_language_is_not_a_provenance_classification(engine):
@@ -148,10 +149,10 @@ def test_ordinary_sample_size_language_is_not_a_provenance_classification(engine
         ref=exact_ref(build_reference_catalog(host.as_dict()['claims']),claim['id'],[])
         start=text.index('7')
         answer,calls=_open_answer(host,text,disposition,runs=replace_spans(text,[(start,start+1,{'ref':ref})]))
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==text
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]
+        assert calls[0]['claims']==host.as_dict()['claims']
 
 
 @pytest.mark.parametrize("text,disposition", [
@@ -168,7 +169,7 @@ def test_non_assertive_or_negated_provenance_mentions_publish(text,disposition,e
     # the true program returned only two numbers, with no provenance assertion.
     assert [c['value'] for c in host.as_dict()['claims']]==[{'amount':10,'rows':7}]
     answer,calls=_open_answer(host,text,disposition)
-    assert len(calls)==1 and calls[0]['parts'][0]['text']==text
+    assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
     assert (text in answer['body'])==(disposition=='accept')
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 

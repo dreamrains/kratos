@@ -444,7 +444,7 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
     main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
     # Existing independent author reports the missing original result.
     reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
-                                  expected_root_outcome='missing', expected_result_available=False,review_original='报告orders记录数和amount合计。', authorization_permissions='all')
+                                   expected_result_available=False,review_original='报告orders记录数和amount合计。', authorization_permissions='all')
     loop.client, loop.auxiliary_llm_client = main, reviewer
     original = '报告orders记录数和amount合计。'
     declare_review_original(loop,original=original,proposals=main.specs)

@@ -377,7 +377,7 @@ class AppClient:
 
 class _NativeProductModel:
     """One public-only model fixture; never reads state, receipts or workspace."""
-    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,expected_root_outcome='satisfied',expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='none',reload_targets=(),review_original=None,review_proposals=()):
+    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='none',reload_targets=(),review_original=None,review_proposals=()):
         self.content,self.dataset,self.tool,self.args,self.specs=content,dataset,tool,args,specs
         self.review_originals={review_original} if review_original is not None else set()
         # In a data/action fixture, content is the constructor's original
@@ -442,7 +442,6 @@ class _NativeProductModel:
         if tool:self.actions.append((tool, self.args))
         self.audit_requests=[]
         self.expected_result_available = expected_result_available
-        self.expected_root_outcome = expected_root_outcome
         self.expected_root_kind = expected_root_kind or ('operation' if specs and all(d['kind']=='operation' for d in specs)
             else 'result' if tool else 'explanation')
         operations={s.get('scope',{}).get('operation',{}).get('action') for s in specs}

@@ -80,6 +80,7 @@ def _review_current_scope(engine, tmp_path, *, cite):
     author.batch_actions = True
     author.coalesce_tools = {name for name, _ in actions}
     author.product_filters = []
+    author.review_texts.add('原值7。')
     requests = []
     frame = pd.DataFrame({'amount': range(7)})
     _, answer = _joint_http_answer(engine, tmp_path, author, ['current', 'other'], [frame, frame],

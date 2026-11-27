@@ -594,20 +594,22 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
                 claims=[claim for claim in claims if claim not in actual]
             return claims,gaps
         monkeypatch.setattr(native,'_native_products',missing_sequence)
-    req=component_snapshot(loop).as_dict()["requirements"][0]
+    projection={}
+    req=component_snapshot(loop,observed_projection=projection).as_dict()["requirements"][0]
+    delivery,=[row for row in projection.values() if row['kind']=='forecast']
     if fault=="internal_contract":
         assert native_calls and all(c['session_id']==loop.session_id and c['receipt_id']==rid for c in native_calls)
     if fault=="post_dispatch":
         from tests.test_native_publication_statistics import _declared_delivery_gap
         assert native_calls and all(call['receipt_id']==rid for call in native_calls)
-        assert _declared_delivery_gap(loop)=='evidence_insufficient' and not req['claim_ids']
-        assert '没有实际预测序列' in req['gap']['reason']
+        assert delivery['gap']['status']=='evidence_insufficient' and not req['claim_ids']
+        assert '没有实际预测序列' in delivery['gap']['reason']
         assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='forecast'])==1
     else:
         from tests.test_native_publication_statistics import _declared_delivery_gap
-        assert _declared_delivery_gap(loop)=='failed',req
-        assert ("product_scope_mismatch" if fault=="parameter" else "result_contract_mismatch") in req["gap"]["reason"]
-        assert "没有实际预测序列" not in req["gap"]["reason"]
+        assert delivery['gap']['status']=='failed',delivery
+        assert ("product_scope_mismatch" if fault=="parameter" else "result_contract_mismatch") in delivery['gap']['reason']
+        assert "没有实际预测序列" not in delivery['gap']['reason']
 
 
 def test_large_requested_table_expands_past_64k_tokens_and_hard_limit_never_truncates_rows(engine,monkeypatch):

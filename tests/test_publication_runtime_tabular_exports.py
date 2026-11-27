@@ -106,7 +106,9 @@ def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(
     args = {'name': 'experiment', 'path': 'output/current.' + {'excel': 'xlsx'}.get(fmt, fmt), 'fmt': fmt}
     specs = [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}]
     ExportModel = _NativeProductModel
-    model = ExportModel(content, 'experiment', tool, args, specs)
+    model = ExportModel(content, 'experiment', tool, args, specs,
+        authorization_permissions=('export_data','tool_search'),product_filters=[{'kind':'artifact'}],
+        expected_result_available=not denied)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     sid = 's3_export_' + tool + '_' + case
     loop = manager.get_or_create(sid)
@@ -396,7 +398,8 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
     content = '只将当前experiment完整导出为指定格式文件，提供本次下载。'
     args = {'name': 'experiment', 'path': 'output/current.' + {'excel': 'xlsx'}.get(fmt, fmt), 'fmt': fmt}
     ExportModel = _NativeProductModel
-    model = ExportModel(content, 'experiment', tool, args, [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}])
+    model = ExportModel(content, 'experiment', tool, args, [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}],
+        authorization_permissions=('export_data','tool_search'),product_filters=[{'kind':'artifact'}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     sid = 's3_atomic_' + tool + '_' + fmt + '_' + phase
     loop = manager.get_or_create(sid)
@@ -440,7 +443,8 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
         prior_receipts = {r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == tool}
         install([30, 40])
         current_identity = loop.context.workspace.get_data_identity('experiment')
-        model = _NativeProductModel('将当前experiment新版重新完整导出为指定格式文件，提供本次下载。', 'experiment', tool, args, [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}], authorization_permissions='all')
+        model = _NativeProductModel('将当前experiment新版重新完整导出为指定格式文件，提供本次下载。', 'experiment', tool, args, [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}],
+            authorization_permissions=('export_data','tool_search'),product_filters=[{'kind':'artifact'}],expected_result_available=False)
         loop.client = loop.auxiliary_llm_client = model
         accepted = deepcopy(loop.context.analysis_state.accepted_answers)
         with monkeypatch.context() as fault:
@@ -680,7 +684,7 @@ def test_export_working_destination_cannot_replace_originals_and_later_legal_exp
 
 
 @pytest.mark.parametrize('route',['registry','direct'])
-def test_shared_project_working_copies_require_their_exact_receipt_and_original_scope(detached_engine,route):
+def test_shared_project_working_copies_require_their_exact_receipt_and_original_scope(http_engine,route):
     import hashlib
     import json
     import pandas as pd
@@ -695,7 +699,7 @@ def test_shared_project_working_copies_require_their_exact_receipt_and_original_
     from data_agent.web.app import create_app
     from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
-    first,cfg=detached_engine
+    first,cfg=http_engine
     destination=cfg.project_resolved/'shared_export.csv'
     destination.parent.mkdir(parents=True,exist_ok=True)
     other=AgentLoop(client=object(),session_id='independent_export_session')

@@ -533,7 +533,7 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
     loop,cfg=engine;seed(loop)
     from tests.test_n2_current_evidence import DirectMain,ContinueMain
     first=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}, authorization_permissions='all')
-    first.expected_root_outcome='missing';first.expected_result_available=False
+    first.expected_result_available=False
     loop.client=loop.auxiliary_llm_client=first
     declare_review_original(loop,original='请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。')
     loop.run_turn_structured('请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。')
@@ -599,7 +599,7 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
     persist_original_data(loop,'orders',frame);seed(loop)
     original_text='请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。'
     first=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}, authorization_permissions='all')
-    first.expected_root_outcome='missing';first.expected_result_available=False
+    first.expected_result_available=False
     loop.client=loop.auxiliary_llm_client=first;
     declare_review_original(loop,original=original_text)
     loop.run_turn_structured(original_text)

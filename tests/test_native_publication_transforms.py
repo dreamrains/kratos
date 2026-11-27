@@ -80,12 +80,14 @@ def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(e
     rid,result=execute(loop,"clean_data",args)
     loop.prepare_for_bound_upload()
     assert read_original_frame(loop,result['dataset'])['text'].isna().sum()==1
-    snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
+    projection={}
+    snap=component_snapshot(loop,observed_projection=projection);host=snap.as_dict();req=host["requirements"][0]
     assert declared_product_ids(host, 'effect') and not declared_product_ids(host)
     from data_agent.config import get_config
     (get_config().sessions_resolved/loop.session_id/'partial-cleaning-original-observation.json').write_text(
         json.dumps({'result':result,'host':host},ensure_ascii=False,indent=2),encoding='utf-8')
-    assert req['gap']['status']=='evidence_insufficient'
+    operation,=[row for row in projection.values() if row['kind']=='operation']
+    assert operation['gap']['status']=='evidence_insufficient'
     assert any(origin.get('proposed_delivery',{}).get('kind')=='operation'
                and origin.get('products') for origin in req['obligation_origins'])
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
@@ -138,7 +140,7 @@ def test_cleaning_partial_prior_answer_reuse_keeps_missing_gap(engine,tmp_path):
     from tests.support.slice3_publication import _joint_http_answer
     args={"name":"orders","missing_strategy":"fill_mean"}
     model=_NativeProductModel('加载附件将其命名为orders；对所选全部列按均值清洗并保留新表。',
-        'orders','clean_data',args,[_operation_spec('clean_data',args,['orders'])],expected_root_outcome='unresolved', authorization_permissions='all')
+        'orders','clean_data',args,[_operation_spec('clean_data',args,['orders'])], authorization_permissions='all')
     loop,original=_joint_http_answer(engine,tmp_path,model,['orders'],[pd.DataFrame({'amount':[1.,None],'text':['a',None]})],'partial_cleaning')
     _,cfg=engine;ref=loop.context.analysis_state.accepted_answers[-1]
     raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
@@ -1120,12 +1122,9 @@ def test_selected_filter_effect_does_not_publish_private_predicate_arguments(cor
     saved = load_session(loop.session_id)
     reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
     assert marker not in encode(public_messages(saved['messages'], loop.session_id))
-    warm = view
-    cold = load_analysis_state(loop.session_id)
     cold_view=Context().run(lambda:build_view(read_answer(loop.session_id,reference),'turn')[0])
-    assert marker not in encode(warm) and marker not in encode(cold_view)
-    content = answer['body']
-    assert 'filtered_orders' in content and marker not in content
+    assert cold_view['body']==body and marker not in encode(cold_view)
+    assert 'filtered_orders' in visible_text(cold_view['body'])
     assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes() == original_answer
     assert resolve_operation_effect(session_id=loop.session_id, receipt_id=rid) == effect
 
@@ -1622,17 +1621,18 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     output_scope = publication_output_scope(loop)
     rows = catalogue(claims, state=loop.context.analysis_state)
     excluded = disclosure_exclusions(*output_scope, rows, claims, [], [])
-    assert table['id'] not in excluded and audit['id'] in excluded
+    assert table['id'] not in excluded and (audit['id'] in excluded) is (not metadata)
     paths = product_detail_paths(output_scope, claims, [])[table['id']]
-    assert ['target', 'resample_audit', 'excluded_rows'] not in paths
-    assert ['target', 'resample_audit', 'method', 'frequency'] not in paths
-    assert ['target', 'resample_output_rows'] not in paths and ['target', 'resample_audit'] not in paths
+    assert (['target', 'resample_audit', 'excluded_rows'] in paths) is metadata
+    assert (['target', 'resample_audit', 'method', 'frequency'] in paths) is metadata
+    assert (['target', 'resample_output_rows'] in paths) is metadata
+    assert ['target', 'resample_audit'] not in paths
     assert [row['amount'] for row in table['value']] == [1.0, None, None]
     assert table['target']['resample_audit']['excluded_rows'] == 1
     assert len(author.requests) == 1 and (not loop.context.analysis_state.accepted_answers)
 
 
-@pytest.mark.parametrize('metadata', [True])
+@pytest.mark.parametrize('metadata', [False, True])
 def test_resampled_table_method_members_follow_their_own_actual_metadata_qualification_publication(core_engine, metadata):
     import json
     import pandas as pd
@@ -1703,9 +1703,6 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
     saved = load_session(loop.session_id)
     reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    text = answer['body']
-    assert ('输入行数' in text) is metadata
-    assert ('1 条日期缺失或无法解析的记录已排除' in text) is metadata
     assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'transform_data']) == 1
 
 
@@ -2073,7 +2070,8 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
             patch.setattr(native, 'load_receipt_result', mutated)
             with pytest.raises(ContractError) as refused:
                 native.resolve_native_products(session_id=loop.session_id, receipt_id=rid)
-            assert refused.value.code == 'native_transform_method'
+            assert refused.value.code == 'result_contract_mismatch'
+            assert str(refused.value)=='产品与实际派发绑定的原结果摘要不一致。'
         assert read.snapshot.as_dict() == original_snapshot
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = frame

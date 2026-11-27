@@ -490,7 +490,7 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
             'dataset':'sales','method':'native descriptive comparison','tool_calls':['analyze_time_series','compare_periods'],
             'result_summary':'Original native trend and period totals.','limitations':['不能识别渠道成因'],'confidence':'medium'}})]
     model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],
-        expected_root_outcome='legitimate_unknown',terminal_content=[{'purpose':'interpretation','text':'整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'}],
+        terminal_content=[{'purpose':'interpretation','text':'整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'}],
         product_filters=[dict(kind='claim',tool='analyze_time_series',dataset='sales',parameters={'time_series_output':'trend'}),
             dict(kind='claim',tool='compare_periods',dataset='sales',parameters={'comparison_output':'comparison'})],
         batch_actions=True, authorization_permissions='all')
@@ -816,7 +816,7 @@ def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tm
     content_parts=[{'purpose':'interpretation','text':text}]
     if case=='distinguishing_steps':content_parts.append({'purpose':'conditional_action','text':'下一步先按segment分组核对day窗口及orders基线，再补充对照分组与分配信息设计区分性检验；目前未执行这些步骤，渠道成因仍未决。'})
     model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],
-        batch_actions=True, expected_root_outcome='legitimate_unknown',terminal_content=content_parts, authorization_permissions='all')
+        batch_actions=True, terminal_content=content_parts, authorization_permissions='all')
     model.coalesce_tools = {name for name, _ in actions}
     model.hypothesis_relations={statement(n):'supported' if n==selected else 'unresolved' for n in names}
     model.hypothesis_relations.update({causal(n):'unresolved' for n in names})

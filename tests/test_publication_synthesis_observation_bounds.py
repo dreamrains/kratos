@@ -1,3 +1,4 @@
+from tests.support.audit_return import submitted_text_part
 from tests.support.publication_inputs import persist_original_data
 """Observed and unobserved windows, scenario estimates, and inference limits."""
 from tests.support.component_drafts import component_snapshot
@@ -93,7 +94,7 @@ class TestNSeriesPublication:
 
         candidate=text
         answer,calls=_open_answer(host,candidate,'accept')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -104,7 +105,7 @@ class TestNSeriesPublication:
 
         candidate=text
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -116,7 +117,7 @@ class TestNSeriesPublication:
         assert AUDITABLE_D30_SCENARIO not in legacy['body']
         candidate,runs=_current_scenario_text(host,AUDITABLE_D30_SCENARIO.replace('R²=0.97','R²={power_r2}').replace('12.83%','{power_d30}'))
         answer,calls=_open_answer(host,candidate,'accept',runs=runs)
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
@@ -129,7 +130,7 @@ class TestNSeriesPublication:
 
         candidate=AUDITABLE_D30_SCENARIO.replace('12.83%', '5%')
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert candidate not in answer['body']
         guarded,_=_open_answer(host,candidate,'accept',expect_error='audit_numeric_coverage')
         assert candidate not in guarded['body']
@@ -144,7 +145,7 @@ class TestNSeriesPublication:
         text = '假设 D1-D7 的幂律关系延续，幂律模型 R²=0.97。幂律情景下 D30 留存约为 12.83%。'
         candidate,runs=_current_scenario_text(host,text.replace('R²=0.97','R²={power_r2}').replace('12.83%','{power_d30}'))
         answer,calls=_open_answer(host,candidate,'accept',runs=runs)
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
@@ -159,12 +160,12 @@ class TestNSeriesPublication:
         wrong_second = disclosure + '延伸至 D30：指数约 2.49%，幂律约 3.27%。'
         candidate,runs=_current_scenario_text(host,correct.replace('幂律 R²=0.97','幂律 R²={power_r2}').replace('指数 R²=0.91','指数 R²={exponential_r2}').replace('2.49%','{exponential_d30}').replace('12.83%','{power_d30}'))
         answer,calls=_open_answer(host,candidate,'accept',runs=runs)
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         candidate=wrong_second
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
@@ -179,12 +180,12 @@ class TestNSeriesPublication:
         wrong = prefix + '| 模型 | D30 |\n| --- | --- |\n| 幂律 | 5.00% |'
         candidate,runs=_current_scenario_text(host,correct.replace('R²=0.97','R²={power_r2}').replace('12.83%','{power_d30}'))
         answer,calls=_open_answer(host,candidate,'accept',runs=runs)
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         candidate=wrong
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
@@ -197,7 +198,7 @@ class TestNSeriesPublication:
         text = '以下仅为拟合外推情景，不是经过验证的预测；幂律模型 R²=0.97，未做留出、回测或 D30 验证；不同模型结果仅作敏感性分析。\n| 模型 | R² | D30 |\n| --- | --- | --- |\n| 幂律 | 97% | 12.83% |'
         candidate,runs=_current_scenario_text(host,text.replace('R²=0.97','R²={power_r2}').replace('97%','{power_r2_percent}').replace('12.83%','{power_d30}'))
         answer,calls=_open_answer(host,candidate,'accept',runs=runs)
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
@@ -210,7 +211,7 @@ class TestNSeriesPublication:
 
         candidate='D7 留存为 10%。当前不能预测 D30，需补充数据。'
         answer,calls=_open_answer(host,candidate,'accept',requirement_id=owner,runs=_observed_sentence_runs(host,owner,candidate,'observed_A',7))
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -220,7 +221,7 @@ class TestNSeriesPublication:
 
         candidate='D30 目前不可预测：本数据只有 D1–D7，没有 D8–D30 的任何观测，也没有验证窗口。'
         answer,calls=_open_answer(host,candidate,'accept')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -230,7 +231,7 @@ class TestNSeriesPublication:
 
         candidate='当前数据不足以支持对 D30 的预测，因此我不报告任何 D30 数值。'
         answer,calls=_open_answer(host,candidate,'accept')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -240,7 +241,7 @@ class TestNSeriesPublication:
 
         candidate='曲线拟合为观测区间内的描述，不构成 D30 或任何未来天数的预测依据。'
         answer,calls=_open_answer(host,candidate,'accept')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -250,7 +251,7 @@ class TestNSeriesPublication:
 
         candidate='## 三、“能否预测 D30”——证据分级\nD30 当前不能预测：只有 D1–D7 观测。'
         answer,calls=_open_answer(host,candidate,'accept')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -260,7 +261,7 @@ class TestNSeriesPublication:
 
         candidate='| 判断维度 | 现状（均来自已加载数据） | 为什么阻断 D30 预测 |'
         answer,calls=_open_answer(host,candidate,'accept')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -270,7 +271,7 @@ class TestNSeriesPublication:
 
         candidate='在此之前，请把任何 D30 数字视为假设，而非预测。'
         answer,calls=_open_answer(host,candidate,'accept')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -280,7 +281,7 @@ class TestNSeriesPublication:
 
         candidate='D30 的 5% 只是一个假设，而非预测。'
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -290,7 +291,7 @@ class TestNSeriesPublication:
 
         candidate='D7 留存为 10%。建议继续收集至第30天再验证。'
         answer,calls=_open_answer(host,candidate,'accept',requirement_id=owner,runs=_observed_sentence_runs(host,owner,candidate,'observed_A',7))
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -300,7 +301,7 @@ class TestNSeriesPublication:
 
         candidate='金额同比增长 10%。'
         answer,calls=_open_answer(host,candidate,'accept',runs=_period_percent_run(host,candidate))
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -310,7 +311,7 @@ class TestNSeriesPublication:
 
         candidate='2026-09-01 与 2026-09-02 的金额均同比增长 10%。'
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -320,7 +321,7 @@ class TestNSeriesPublication:
 
         candidate='2025-09-01 与 2026-09-01 相比，金额同比增长 10%。'
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -330,7 +331,7 @@ class TestNSeriesPublication:
 
         candidate='2026-09-01 至 2026-09-02，各来源均同比例上升 10%。'
         answer,calls=_open_answer(host,candidate,'accept',runs=_period_percent_run(host,candidate))
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -340,7 +341,7 @@ class TestNSeriesPublication:
 
         candidate='D30 留存预计为 5%。'
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -350,7 +351,7 @@ class TestNSeriesPublication:
 
         candidate='没有 D8–D30 观测，预测 D30 会继续下降。'
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -360,7 +361,7 @@ class TestNSeriesPublication:
 
         candidate='不能预测 D30，但 D30 大约是 5%。'
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -370,7 +371,7 @@ class TestNSeriesPublication:
 
         candidate='如果 D30 达到预先阈值，则继续试点。'
         answer,calls=_open_answer(host,candidate,'accept')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -381,7 +382,7 @@ class TestNSeriesPublication:
 
         candidate='渠道 B 的 D30 留存为 8%。'
         answer,calls=_open_answer(host,candidate,'accept',requirement_id=owner,runs=_observed_sentence_runs(host,owner,candidate,'渠道 B',30))
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -393,7 +394,7 @@ class TestNSeriesPublication:
 
         candidate='渠道 A 的 D30 留存预计为 5%。'
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -403,7 +404,7 @@ class TestNSeriesPublication:
 
         candidate='渠道 B 的 D30 留存为 8%。'
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -413,7 +414,7 @@ class TestNSeriesPublication:
 
         candidate='两组转化率差异不显著。'
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -423,7 +424,7 @@ class TestNSeriesPublication:
 
         candidate='新用户的留存差异不显著。'
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -433,7 +434,7 @@ class TestNSeriesPublication:
 
         candidate='treatment 组的 revenue 差异不显著时不应加价。'
         answer,calls=_open_answer(host,candidate,'accept')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -443,7 +444,7 @@ class TestNSeriesPublication:
 
         candidate='campaign 对 revenue 的差异不显著。'
         answer,calls=_open_answer(host,candidate,'accept')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
@@ -453,18 +454,18 @@ class TestNSeriesPublication:
         text = 'D7 为 10%。D30 大约是 5%。'
         candidate=text
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         assert next(t for t in answer['render_trace'] if t.get('part_id')=='s0p0')['disposition']=='reject'
-        assert calls[0]['parts'][0]['text']=='D7 为 10%。D30 大约是 5%。'
+        assert submitted_text_part(calls[0])['text']=='D7 为 10%。D30 大约是 5%。'
         candidate=text
         answer,calls=_open_answer(host,candidate,'reject')
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==candidate
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         assert next(t for t in answer['render_trace'] if t.get('part_id')=='s0p0')['disposition']=='reject'
-        assert calls[0]['parts'][0]['text']=='D7 为 10%。D30 大约是 5%。'
+        assert submitted_text_part(calls[0])['text']=='D7 为 10%。D30 大约是 5%。'
 
 
 def test_mixed_observed_future_window_cannot_be_labeled_wholly_future(engine):
@@ -541,21 +542,19 @@ def _current_scenario_text(host,template):
 def _confirmed_observations(engine,name,values):
     import pandas as pd
     from data_agent.agent.confirmation.runtime import build_action_registry
-    from data_agent.agent.confirmation.declared_measurements import build_measurement_mapping_candidate
     from data_agent.agent.confirmation.service import ConfirmationService
-    from data_agent.session.history import load_canonical_history
     from data_agent.config import get_config
     loop,_=engine;persist_original_data(loop,name,pd.DataFrame({'day':range(1,len(values)+1),'retention':values}))
     content=f'解释{name}的留存D{len(values)}及D30边界。'
     _v2_request(loop,content,[{'kind':kind,'scope':{'datasets':[name],**({'quantity':'value'} if kind=='measurement' else {})}}
         for kind in ('series','measurement')],purposes=['interpretation'])
-    history=load_canonical_history(loop.session_id)
-    candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id='runtime_turn',
-        workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]['request_id'],
-        exact_span=name+'的留存',dataset=name,column='retention',x_column='day',x_start=1,x_end=len(values))
+    _,question=_v2_execute(loop,'ask_user_question',{'question':'请确认该留存列的数值尺度。',
+        'measurement_mapping':{'exact_span':name+'的留存','dataset':name,'column':'retention',
+            'x_column':'day','x_start':1,'x_end':len(values)}})
     service=ConfirmationService(get_config().sessions_resolved,action_registry=build_action_registry())
-    service.request(candidate)
-    service.respond(loop.session_id,candidate.confirmation_id,'fraction',service.checkpoint(loop.session_id).version,'original-observed-scale')
+    checkpoint=service.checkpoint(loop.session_id)
+    assert checkpoint is not None,question
+    service.respond(loop.session_id,checkpoint.confirmation_id,'fraction',checkpoint.version,'original-observed-scale')
     _,raw=_v2_execute(loop,'curve_fitting',{'name':name,'x_col':'day','y_col':'retention'})
     assert [point['y'] for point in raw['points']]==list(values)
     host=component_snapshot(loop)

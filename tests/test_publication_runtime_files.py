@@ -201,7 +201,7 @@ def test_normal_app_upload_load_error_preserves_prior_objects_and_never_marks_lo
     monkeypatch.setattr(data_io,'_load_data',fail_after_real_load)
     content='载入本次broken.csv为broken后检测基础质量；载入失败保orders原件，准确说明未完成，不伪造质量结果。'
     model=_NativeProductModel(content,'broken',None,{},[],expected_root_kind='result',
-        expected_result_available=False,expected_root_outcome='missing',review_original=content,terminal_content=[], authorization_permissions='all')
+        expected_result_available=False,review_original=content,terminal_content=[], authorization_permissions='all')
     loop.client=loop.auxiliary_llm_client=model
     app=create_app();app.config.update(TESTING=True,agent_manager=SimpleNamespace(get_or_create=lambda **kw:loop))
     with app.test_client() as http:

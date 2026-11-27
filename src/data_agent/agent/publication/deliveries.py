@@ -441,8 +441,9 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             # An attempted producer can fail before its products exist. Match
             # its sealed dispatch outputs to the original duty with the same
             # scope predicate, solely to attribute that failure, never as facts.
-            def failed_output_ids(rid):
-                if not any(g.get('receipt_id')==rid for g in product_gaps):return set()
+            def attempted_output_ids(rid):
+                if not (any(g.get('receipt_id')==rid for g in product_gaps)
+                        or not candidates and delivery['kind']=='forecast'):return set()
                 from .facts import load_execution_binding
                 try:binding=load_execution_binding(ctx,receipts[rid])
                 except (ValueError,OSError,KeyError,TypeError):return set()
@@ -452,7 +453,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
                     'hypothesis_ids':d['scope'].get('hypothesis_ids',[]),
                     'parameters':d['scope'].get('parameters',{}),'operation':d['scope'].get('operation'),
                     'data_identities':binding.get('input_data_identities',{})},expected,explicit=True)}
-            aliases={rid:failed_output_ids(rid) for rid in delivery_scope_owned}
+            aliases={rid:attempted_output_ids(rid) for rid in delivery_scope_owned}
             associated.update(rid for rid, ids in aliases.items() if ids)
             def concerns_source(gap):
                 receipt=receipts.get(gap.get("receipt_id"),{})
@@ -473,7 +474,7 @@ def project_deliveries(requirements, claims, artifacts=(), *, effects=(), produc
             if not candidates and incompatible and not gaps:
                 gaps.append({"status":"failed","reason":"product_scope_mismatch：实际产物的来源、指标、统计量或业务参数与声明不一致；不能要求用户补数据。"})
             if not candidates and not incompatible and not invalid and delivery["kind"]=="forecast":
-                if ctx is not None and any(r.get("tool_name")=="forecast" and delivery["id"] in r.get("required_delivery_ids",[]) for r in ctx.analysis_state.tool_receipts):
+                if any(receipts[rid].get('tool_name')=='forecast' for rid in associated):
                     gaps.append({"status":"evidence_insufficient","reason":"没有实际预测序列："+delivery["label"]+"。"})
             failure=req.get("source_binding",{}).get("operation_failures",{}).get(delivery["id"])
             if (not candidates and delivery["kind"]=="operation" and isinstance(failure,dict)

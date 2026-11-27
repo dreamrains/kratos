@@ -28,7 +28,7 @@ def test_readonly_reference_exact_bytes_do_not_replace_actual_data(engine, text)
     model = _NativeProductModel(content, 'experiment', 'describe_dataset',
         {'name': 'experiment', 'record_count': True}, [],
         terminal_content=[{'purpose': 'limitation', 'text': limitation}],
-        expected_root_outcome='missing',
+        expected_result_available=False,
         authorization_permissions=('load_data', 'describe_dataset', 'tool_search'),
         product_filters=[{'kind': 'claim', 'statistic': 'rows', 'dataset': 'experiment'}])
     model.review_texts.add(limitation)

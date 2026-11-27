@@ -696,7 +696,7 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
                     if n==9:actions.append(('propose_hypotheses',{'data':'hyp','candidates':candidates}))
                     if n in {2,9}:actions.append(compare('2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
                     if n==3:actions.append(compare('2026-09-02~2026-09-02','2026-09-03~2026-09-03'))
-                self.delegate=_NativeProductModel(self.originals[n-1],None,actions[-1][0],actions[-1][1],[],actions[:-1],expected_root_outcome='legitimate_unknown',
+                self.delegate=_NativeProductModel(self.originals[n-1],None,actions[-1][0],actions[-1][1],[],actions[:-1],
                     product_filters=[dict(kind='claim',tool='compare_periods',dataset='hyp')],
                     terminal_content=[{'purpose':'limitation','text':'两个日期窗口分别判断；窗口变化不能制造同一命题的冲突。渠道原因无对照，保持未决；旧版证据不能背书当前版本。'}],batch_actions=True, authorization_permissions='all')
                 self.delegate.review_originals.update(self.originals)

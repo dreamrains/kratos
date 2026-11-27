@@ -1,3 +1,4 @@
+from tests.support.audit_return import submitted_text_part
 """Exact numeric claims, missing units or costs, and original arithmetic."""
 from tests.support.component_drafts import component_snapshot
 
@@ -56,7 +57,7 @@ def test_missing_cost_cannot_be_rewritten_as_zero_by_pronoun(engine):
     host=component_snapshot(loop)
     for text,disposition in [('渠道成本字段未提供，因此净收益无法计算。口径决定怎么减，数据决定减多少，后者当前为零。', 'reject'), ('渠道成本由账本计算为零；代金券成本字段未提供，因此净收益无法计算。', 'accept')]:
         answer,calls=_open_answer(host,text,disposition)
-        assert len(calls)==1 and calls[0]['parts'][0]['text']==text
+        assert len(calls)==1 and submitted_text_part(calls[0])['text']==text
         assert (text in answer['body'])==(disposition=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         assert calls[0]['claims']==[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims']]

@@ -1021,7 +1021,7 @@ def test_original_i02_normal_question_keeps_sum_and_save_fault_identity(http_eng
             'inputs':['sales'],'outputs':[{'key':'amount合计','kind':'measurement'}]})]
     model=_NativeProductModel(content,'sales','describe_dataset',
         {'name':'sales','record_count':False,'sum_columns':['amount']},[],preparatory,
-        terminal_content=[{'purpose':'limitation','text':limitation}],expected_root_outcome='missing',
+        terminal_content=[{'purpose':'limitation','text':limitation}],expected_result_available=False,
         authorization_permissions=('load_data','tool_search','describe_dataset','run_python') if fault=='python' else
                                   ('load_data','tool_search','describe_dataset'),
         product_filters=[{'kind':'claim','dataset':'sales','metric':'amount','statistic':'sum'}])

@@ -97,7 +97,7 @@ class InvalidSourceAuthor(_ContextAuthor):
         self.fault = fault
         self.expected_result_available = False  # independent missing-source coverage oracle
         self.expected_root_kind='result'
-        self.expected_root_outcome='missing'
+        self.expected_result_available=False
         if fault == 'denied': self.authorization_permissions = ()
 
     def chat(self, messages, system='', tools=None, **kwargs):

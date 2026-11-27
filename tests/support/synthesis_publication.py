@@ -1,3 +1,4 @@
+from tests.support.audit_return import submitted_text_part
 """Source-backed fixtures shared by publication synthesis and native curve tests."""
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 
@@ -101,7 +102,7 @@ def _open_answer(host,text,disposition,*,claim_refs=None,runs=None,expect_error=
         return bind(payload,document(payload,decisions))
     answer=compose_component(PublicationService(scoped,auditor=audit),sections=raw['sections']).as_dict()
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-    assert len(calls)==1 and calls[0]['parts'][0]['claim_refs']==refs
+    assert len(calls)==1 and submitted_text_part(calls[0])['claim_refs']==refs
     expected=[{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in host.as_dict()['claims'] if c['id'] in set(refs) | {cid for req in requirements if not req['withdrawn'] for cid in req['claim_ids']+req.get('context_claim_ids',[])}]
     assert [{k:c[k] for k in ('id','label','value','unit','scope','limitations','target','derivation') if k in c} for c in calls[0]['claims']]==expected
     if expect_error is None:

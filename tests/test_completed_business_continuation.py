@@ -44,7 +44,6 @@ class ContentOnlyContinuation(_NativeProductModel):
         super().__init__('', None, None, None, [], [('continue_analysis', continuation)],
             terminal_content=[{'purpose':'interpretation', 'text':content}], product_filters=[],
             expected_root_kind='result' if missing_result else 'explanation',
-            expected_root_outcome='missing' if missing_result else 'satisfied',
             expected_result_available=False if missing_result else None,
             authorization_permissions=('continue_analysis','read_file','tool_search'),
             review_proposals=continuation.get('obligations',()))
@@ -374,7 +373,7 @@ def test_partial_original_cannot_be_completed_by_content_only_continue(engine):
     seed(loop)
     first = _NativeProductModel('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':[]}, [],
-        expected_result_available=False, expected_root_kind='result', expected_root_outcome='missing', authorization_permissions='all')
+        expected_result_available=False, expected_root_kind='result', authorization_permissions='all')
     loop.client = loop.auxiliary_llm_client = first
     observed_turn(loop,PARTIAL_REQUEST)
     state = loop.context.analysis_state

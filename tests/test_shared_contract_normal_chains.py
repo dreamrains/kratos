@@ -815,7 +815,7 @@ def _cost_chain(engine, tmp_path, missing, *, omit_net=False):
                     self.actions = list(self.plan[2:])   # the dependent plan, one response
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
-    main = CostMain(actions, filters, proposal=proposal, authorization_permissions='all')
+    main = CostMain(actions, filters, proposal=proposal)
     class CostReviewer(_Reviewer):
         def _decisions(self, request):
             self._validate_parts(request)
@@ -1347,10 +1347,16 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     assert all((secret not in json.dumps(refreshed, ensure_ascii=False) for secret in ('Alice', 'Bob', 'Carol')))
     assert any((secret in json.dumps(saved['messages'], ensure_ascii=False) for secret in ('Alice', 'Bob', 'Carol')))
     reply = next((message for message in saved['messages'] if message.get('answer_ref') == reference))
-    content = answer['body']
-    assert answer['body'] in content and all((secret not in content for secret in ('Alice', 'Bob', 'Carol')))
-    assert computed['id'] in content and preview['id'] not in content
-    assert preview['structured_result_sha256'] not in content
+    selected={row['ref'] for row in answer['render_trace']
+              if row['kind']=='claim' and row['disposition']=='accepted'}
+    total,=[claim for claim in answer['source_snapshot']['claims'] if claim['id'] in selected
+            and claim['target'].get('statistic')=='sum' and claim['value']==150]
+    assert {basis['receipt_id'] for basis in total['basis_refs']}=={computed['id']}
+    private_ids={claim['id'] for claim in raw_claims}
+    for view in (warm,cold_view):
+        shown={claim['id'] for claim in view['claims']}
+        assert total['id'] in shown and not private_ids.intersection(shown)
+        assert preview['structured_result_sha256'] not in json.dumps(view)
     assert read_answer(loop.session_id, reference) == answer
     from data_agent.session.public_messages import public_artifacts
     from data_agent.agent.publication.answer_source import source_page

@@ -250,7 +250,7 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     seed(loop)
     args = {'name': 'orders', 'record_count': True}
     first = DirectMain('describe_dataset', args, authorization_permissions='all')
-    first.expected_root_outcome = 'missing'
+    first.expected_result_available=False
     first.expected_result_available = False
     loop.client = loop.auxiliary_llm_client = first
     declare_review_original(loop,original='只报告orders记录数。解释比较前应固定什么口径。')
@@ -302,7 +302,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     state = loop.context.analysis_state
     first = DirectMain('describe_dataset', rows, authorization_permissions='all')
     if partial_first:
-        first.expected_root_outcome = 'missing'
+        first.expected_result_available=False
         first.expected_result_available = False
     loop.client = loop.auxiliary_llm_client = first
     declare_review_original(loop,original='请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。' if partial_first

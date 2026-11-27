@@ -12,6 +12,15 @@ def response(value):
     return Response(text=encode(value))
 
 
+def submitted_text_part(request):
+    """Locate the single submitted text, keeping every captured review part."""
+    parts=request['parts']
+    rows=[row for row in (parts.values() if isinstance(parts,dict) else parts)
+          if row['kind']=='text' and not row.get('presentation_position')]
+    assert len(rows)==1,rows
+    return rows[0]
+
+
 def document(request, decisions):
     """Render explicit fixture business verdicts on their current slots.
 

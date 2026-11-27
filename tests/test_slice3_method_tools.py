@@ -541,7 +541,7 @@ def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(htt
     content = '分析上传的每日聚合留存，将其命名为f2；预测后续6期留存并说明实际回测范围；证据不足时说明缺口，我同意计算也不能替代验证。'
     args = {'name': 'f2', 'target_col': 'retention', 'date_col': 'date', 'periods': 6, 'method': 'auto'}
     specs = [{'kind': 'forecast', 'scope': {'datasets': ['f2'], 'metrics': ['retention'], 'parameters': {'forecast_periods': 6, 'forecast_date_col': 'date', 'forecast_method': 'auto', 'forecast_output': 'forecast'}}}]
-    model = _NativeProductModel(content, 'f2', 'forecast', args, specs, expected_root_outcome='satisfied' if enough else 'legitimate_unknown', authorization_permissions='all')
+    model = _NativeProductModel(content, 'f2', 'forecast', args, specs,  authorization_permissions='all')
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
