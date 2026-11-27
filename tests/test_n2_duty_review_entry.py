@@ -54,7 +54,7 @@ def _products_only_main():
     from tests.support.publication_runtime import _NativeProductModel
     return _NativeProductModel('', 'orders', 'describe_dataset',
                                {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']},
-                               SCALE_DELIVERIES, terminal_content=[], expected_result_available=True, authorization_permissions='all')
+                               SCALE_DELIVERIES, [('start_analysis', {'datasets': ['orders']})], terminal_content=[], expected_result_available=True, authorization_permissions='all')
 
 
 @pytest.mark.parametrize('original', ['评估当前订单规模。', '给出记录数和amount合计，保留未知单位与限制。'])
@@ -66,7 +66,7 @@ def test_supported_duty_without_prose_enters_the_single_review(engine, original,
     loop.client = _products_only_main()
     reviewer = DutyReview(original, outcome)
     loop.auxiliary_llm_client = reviewer
-    declare_review_original(loop,original=original)
+    declare_review_original(loop,original=original,proposals=SCALE_DELIVERIES)
     result = loop.run_turn_structured(original)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert len(reviewer.wire) == 1, result

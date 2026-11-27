@@ -17,6 +17,25 @@ from tests.test_n2_publication_simplification import ReceiptAuthor, sealed_file
 from tests.test_n2_request_delivery import RemainingReview
 
 
+def restore_sealed_r3_session(cfg):
+    """Materialize only the captured session as independent immutable test input."""
+    from zipfile import ZipFile
+    base=Path('artifacts/n2-natural-20261110-r3')
+    manifest=json.loads((base/'natural-run-manifest.json').read_text('utf-8'))
+    prefix='tmp/n2-real-1110-r3a/sessions/992d3925939e/'
+    root=(cfg.sessions_resolved/'992d3925939e').resolve()
+    rows=[row for row in manifest['members'] if row['path'].startswith(prefix)]
+    assert len(rows)==153
+    with ZipFile(base/'natural-run.zip') as archive:
+        for row in rows:
+            raw=archive.read(row['path'])
+            assert len(raw)==row['bytes'] and hashlib.sha256(raw).hexdigest()==row['sha256']
+            target=(root/row['path'][len(prefix):]).resolve()
+            assert target.is_relative_to(root) and not target.exists()
+            target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(raw)
+    return root
+
+
 @pytest.mark.parametrize('grade', [None, 'exploratory', 'result_bound'])
 def test_same_grade_owner_controls_catalogue_selection_fallback_and_closed_completion(grade):
     from data_agent.agent.publication.deliveries import catalogue, formal_product_owners, product_admissions
@@ -193,13 +212,7 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(htt
     from data_agent.llm.client import Response
     _,cfg=http_engine;sid='992d3925939e'
     base=Path('artifacts/n2-natural-20261110-r3')
-    prefix='tmp/n2-real-1110-r3a/sessions/'+sid+'/'
-    root=(cfg.sessions_resolved/sid).resolve()
-    with ZipFile(base/'natural-run.zip') as archive:
-        for entry in archive.namelist():
-            if not entry.startswith(prefix):continue
-            p=(root/entry[len(prefix):]).resolve();assert p.is_relative_to(root)
-            p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(archive.read(entry))
+    root=restore_sealed_r3_session(cfg)
     original={p.name:p.read_bytes() for p in (root/'analyses').glob('answer_*.json')}
     assert len(original)==2
     monkeypatch.setattr(Figure,'to_image',lambda *a,**k: (_ for _ in ()).throw(OSError('Optional PNG unavailable')))

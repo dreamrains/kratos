@@ -794,9 +794,9 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
         archive_reads.append(reference['filename'])
         return original_prefix(sid, reference, marker, **kwargs)
 
-    def observed_prompt(current, *args):
+    def observed_prompt(current, *args, **kwargs):
         before = len(archive_reads)
-        result = original_prompt(current, *args)
+        result = original_prompt(current, *args, **kwargs)
         prompt_checks.append(len(archive_reads) - before)
         return result
 
@@ -902,12 +902,12 @@ def test_publication_review_does_not_open_over_budget_optional_knowledge(engine,
     reads = []
     review_context = snapshot_owner._review_context
 
-    def measure(root, headers, prior, read, sources):
+    def measure(root, headers, prior, read, sources, **kwargs):
         def observe(ref):
             reads.append(ref['answer_id'])
             return read(ref)
 
-        return review_context(root, headers, prior, observe, sources)
+        return review_context(root, headers, prior, observe, sources, **kwargs)
 
     monkeypatch.setattr(snapshot_owner, '_review_context', measure)
     offset = len(sdk)
@@ -1031,17 +1031,13 @@ def test_c14_packs_original_and_effective_source_change_as_one_business(engine, 
     assert any(r.get('request_root') and r['source_turn']==change['request_id']
                for r in new_answer['source_snapshot']['requirements'])
     assert doc['current_request']['text']==question
-    assert len(encode(doc['prior_business']).encode()) + len(encode(doc.get('prior_requests', [])).encode()) <= AUXILIARY_HISTORY_BYTES
+    # The auxiliary quota bounds incidental history; selected business originals stay complete.
+    assert len(encode(doc.get('prior_requests', [])).encode()) <= AUXILIARY_HISTORY_BYTES
     assert not {owner['request_id'],change['request_id']} & {r['request_id'] for r in doc.get('prior_requests', [])}
-    for row, text, shortened in ((owner,original,padding>2),(change,amendment,amendment_padding>0)):
-        if not shortened:
-            assert row['text']==text
-            continue
-        excerpt = row['text_excerpt']
-        assert excerpt['sha256']==digest(text) and excerpt['original_chars']==len(text)
-        assert text.startswith(excerpt['head']) and text[excerpt['tail_start']:]==excerpt['tail']
-        assert len(excerpt['head'])<excerpt['tail_start']<len(text)
-    assert (owner.get('text') or owner['text_excerpt']['head']).startswith('渠道丙退款方案，')
+    for row, text in ((owner,original),(change,amendment)):
+        assert row['text']==text and 'text_excerpt' not in row
+        assert digest(row['text'])==digest(text)
+    assert owner['text'].startswith('渠道丙退款方案，')
     assert any(c['value']==2 and c['target'].get('dataset')=='refund_current' and c['target'].get('statistic')=='rows'
                for c in fresh['source_snapshot']['claims'])
     assert all(r['status']=='answered' for r in fresh['requirement_outcomes']), fresh['issues']
@@ -1296,15 +1292,12 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
     assert base['business_id']==change['business_id'] and base['request_id']!=change['request_id']
     assert change['text']==amendment
     assert change['effective_source_identities']=={'refund_current':doc['source_identities']['refund_current']}
-    assert len(encode(doc['prior_business']).encode()) + len(encode(doc.get('prior_requests', [])).encode()) <= AUXILIARY_HISTORY_BYTES
+    # The auxiliary quota bounds incidental history; selected business originals stay complete.
+    assert len(encode(doc.get('prior_requests', [])).encode()) <= AUXILIARY_HISTORY_BYTES
 
     def check_quote(row, text, quote):
-        excerpt = row.get('text_excerpt', {})
-        visible = [row.get('text', ''), excerpt.get('head', ''), excerpt.get('tail', '')]
-        for span in excerpt.get('reference_spans', []):
-            assert span['text']==text[span['start']:span['end']]
-            visible.append(span['text'])
-        assert any(quote in part for part in visible)
+        assert row['text']==text and 'text_excerpt' not in row
+        assert digest(row['text'])==digest(text) and quote in row['text']
 
     check_quote(base, original, alias)
     if position == 'competing':
@@ -1475,7 +1468,7 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                     return original_request_gap(result, view, question, '原问所指业务换源后的记录数未交付。')
                 if case in invalid_cases:
                     reason=('原问测量描述待核：amount所对应的汇总值，范围2026-01-01。' if opaque else
-                        '原问的amount合计尚未在所需范围交付。'+('2026-01-01。' if window else ''))
+                        '原问的amount 合计尚未在所需范围交付。'+('2026-01-01。' if window else ''))
                     return original_request_gap(result,view,question,reason)
                 return result
 
@@ -1702,8 +1695,7 @@ def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
     assert candidate is not None, [r['text'][:15] for r in document['prior_business']]
     assert candidate['request_id']==owner['source_message_ref'] and candidate['text']==original
     assert candidate['answer_ref']['answer_id']==reference['answer_id'] and candidate['answer_ref']['sha256']==reference['sha256']
-    assert sum(len(encode(row).encode()) for row in document['prior_business']) + sum(
-        len(row['text'].encode()) for row in document.get('prior_requests', [])) <= AUXILIARY_HISTORY_BYTES
+    assert len(encode(document.get('prior_requests', [])).encode()) <= AUXILIARY_HISTORY_BYTES
     receipts = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
     assert len(receipts)==5 + int(switch_attachment) + int(observe_oversized is not None)
     if observe_oversized is not None:

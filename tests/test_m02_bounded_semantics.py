@@ -95,7 +95,7 @@ def test_original_once_review_sees_and_conditions_and_retained_units_do_not_bypa
 
 
 def test_new_read_only_observers_reach_all_old_families_and_scope_rows():
-    o=_observers();base=Path('tmp/s5rf04')
+    o=_observers();base=Path('artifacts/n2c-s4-20261122-r01/deferred-originals/m02-run')
     fixture=json.loads(FIXTURE.read_text('utf-8'))
     actual=json.loads((base/'sessions/932861c4e3d5/tool_outputs/result-81dc0929ef7c-c4cbc90102a8_detail.json').read_bytes())
     assert len(o.curve_numbers(fixture['CSV_text'],actual))==3

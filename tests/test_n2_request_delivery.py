@@ -63,11 +63,13 @@ def test_default_host_products_honor_the_authored_position(engine, position):
     note='这里解释已核统计的读取范围，不作因果推断。'
     main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']},
                     content=[{'position':position,'purpose':'interpretation','text':note}], authorization_permissions='all')
+    main.specs=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}]
+    main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
     reviewer=RemainingReview(authorization_permissions='all')
     loop.client,loop.auxiliary_llm_client=main,reviewer
     reviewer.review_originals.add('报告orders记录数和amount合计，解释口径。')
     reviewer.review_texts.update([note])
-    declare_review_original(loop,original='报告orders记录数和amount合计，解释口径。')
+    declare_review_original(loop,original='报告orders记录数和amount合计，解释口径。',proposals=main.specs)
     loop.run_turn_structured('报告orders记录数和amount合计，解释口径。')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
@@ -85,9 +87,10 @@ def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tm
     main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']}, authorization_permissions='all')
     main.authorization_permissions=('start_analysis','describe_dataset')
     main.actions.insert(0,('preview_data',{'name':'orders','n':12}))
+    main.specs=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}]
     main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
     loop.client=loop.auxiliary_llm_client=main
-    declare_review_original(loop,original='报告orders记录数和amount合计。')
+    declare_review_original(loop,original='报告orders记录数和amount合计。',proposals=main.specs)
     result=loop.run_turn_structured('报告orders记录数和amount合计。')
     state=loop.context.analysis_state
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
@@ -379,11 +382,13 @@ def test_original_exact_quantity_uses_one_review_and_only_its_required_product(e
         text += '解释比较前应固定什么口径。'
         content = [{'purpose': 'interpretation', 'text': '比较前应固定来源、字段与统计口径。'}]
     main = DirectMain('describe_dataset', {'name': 'orders', 'record_count': kind != 'sum', 'sum_columns': ['amount'] if kind == 'sum' else []}, content=content, authorization_permissions='all')
+    main.specs=[{'kind':'measurement','scope':{'datasets':['orders'],**({'metrics':['amount']} if kind=='sum' else {}),'quantity':'sum' if kind=='sum' else 'rows'}}]
+    main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
     reviewer = RemainingReview(authorization_permissions='all')
     loop.client, loop.auxiliary_llm_client = (main, reviewer)
     reviewer.review_originals.add(text)
     reviewer.review_texts.update(['比较前应固定来源、字段与统计口径。'])
-    declare_review_original(loop, original=text)
+    declare_review_original(loop,original=text,proposals=main.specs)
     result = loop.run_turn_structured(text)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert all((row['status'] == 'answered' for row in answer['requirement_outcomes'])), (result, answer['issues'])
@@ -419,12 +424,14 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
     loop, _ = engine
     seed(loop)
     main = DirectMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]}, authorization_permissions='all')
+    main.specs=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}]
+    main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
     # Existing independent author reports the missing original result.
     reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
                                   expected_root_outcome='missing', expected_result_available=False,review_original='报告orders记录数和amount合计。', authorization_permissions='all')
     loop.client, loop.auxiliary_llm_client = main, reviewer
     original = '报告orders记录数和amount合计。'
-    declare_review_original(loop,original=original)
+    declare_review_original(loop,original=original,proposals=main.specs)
     loop.run_turn_structured(original)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     review, = reviewer.audit_requests

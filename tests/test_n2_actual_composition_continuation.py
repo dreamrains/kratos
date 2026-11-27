@@ -15,7 +15,7 @@ def test_complete_retained_answer_is_not_vetoed_by_an_excluded_optional_proposal
     from tests.test_single_review_v8 import request
     from tests.support.audit_return import review_parts, bind
     from data_agent.agent.publication.live_review import scoped_request, review_view
-    q = request('所需字段为用户标识和事件日期；字段缺失时保持未知，当前说明不执行数据分析。', root=True)
+    q = request('所需字段为用户标识和事件日期；字段缺失时保持未知，当前说明不执行数据分析。', curve=False, root=True)
     q['answer_context'] = {'nodes': []}
     if excluded_error:
         q['parts'][1]['submission_issues'] = [{'code': 'answer_reference_foreign',

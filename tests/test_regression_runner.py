@@ -32,7 +32,7 @@ EVIDENCE_NAMES = tuple(
         "ORIGINAL_SCOPE_EVIDENCE PIE_AGGREGATION_EVIDENCE PYTHON_EVIDENCE "
         "STACKED_GROUPS_EVIDENCE SYNTHESIS_ALIAS_EVIDENCE SYNTHESIS_EVIDENCE "
         "SYNTHESIS_PERSISTENCE_EVIDENCE UNBOUND_GROUP_EVIDENCE UPLOAD_ATOMIC_EVIDENCE "
-        "DISTRIBUTION_ID_EVIDENCE"
+        "DISTRIBUTION_ID_EVIDENCE ANALYSIS_SUMMARY_EVIDENCE EVIDENCE_RECORD_EVIDENCE"
     ).split()
 )
 MINI_INI = (
@@ -345,8 +345,8 @@ def test_offline_environment_precedes_test_import_and_runner_import_has_no_side_
         expected = json.loads(Path("expected-names.json").read_text(encoding="utf-8"))
         run = Path(os.environ["WORKSPACE_DIR"]).parent
         mapping = json.loads((run / "evidence-env.json").read_text(encoding="utf-8"))
-        assert set(mapping) == set(expected) and len(mapping) == 31
-        assert len(set(mapping.values())) == 31
+        assert set(mapping) == set(expected) and len(mapping) == 33
+        assert len(set(mapping.values())) == 33
         assert all(os.environ[name] == mapping[name] for name in expected)
         assert all(Path(value).resolve().is_relative_to(run.resolve()) for value in mapping.values())
         assert Path(os.environ["SESSIONS_DIR"]).parent == run

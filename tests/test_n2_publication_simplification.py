@@ -718,18 +718,18 @@ def test_original_products_reach_same_formal_object_and_cold_export(detached_eng
         (tmp_path / 'cold-followup-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')
 
 
-def test_original_six_source_http_reaches_real_review_capacity(engine, tmp_path, monkeypatch):
+def test_original_six_source_http_reaches_real_review_capacity(http_engine, tmp_path, monkeypatch):
     from plotly.graph_objects import Figure
 
     def png_unavailable(*args, **kwargs):
         raise OSError('Optional PNG unavailable; actual HTML remains required.')
     monkeypatch.setattr(Figure, 'to_image', png_unavailable)
-    loop, _, answer, _, _ = run_original(engine, tmp_path, 'M03', review_budget=1024, authorization_permissions='all')
+    loop, _, answer, _, _ = run_original(http_engine, tmp_path, 'M03', review_budget=1024, authorization_permissions='all')
     assert not answer['artifact_refs'] and len(published_refs(answer, 'claim')) == 6
     originals=answer['source_snapshot']['artifacts']
     assert len(originals)==6 and sum(r['tool_name']=='create_chart' for r in loop.context.analysis_state.tool_receipts)==6
     for chart in originals:
-        raw=(engine[1].sessions_resolved/loop.session_id/chart['path']).read_bytes()
+        raw=(http_engine[1].sessions_resolved/loop.session_id/chart['path']).read_bytes()
         assert chart['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
     graph_trace=[row for row in answer['render_trace'] if row['kind']=='artifact']
     assert len(graph_trace)==6 and all(row['disposition']!='accepted' for row in graph_trace)
@@ -737,8 +737,8 @@ def test_original_six_source_http_reaches_real_review_capacity(engine, tmp_path,
     assert '本轮发布前语义审核不可用' in answer['body']
 
 
-def test_unselected_seven_points_are_host_included_from_the_original_duty(engine, tmp_path):
-    _, _, answer, _, _ = run_original(engine,tmp_path,'M02',omit_points=True, authorization_permissions='all')
+def test_unselected_seven_points_are_host_included_from_the_original_duty(http_engine, tmp_path):
+    _, _, answer, _, _ = run_original(http_engine,tmp_path,'M02',omit_points=True, authorization_permissions='all')
     selected = set(published_refs(answer,'claim'))
     points, = [c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path'] == ['points']]
     assert points['id'] in selected
@@ -747,7 +747,7 @@ def test_unselected_seven_points_are_host_included_from_the_original_duty(engine
 
 
 @pytest.mark.parametrize('selection', ['omitted', 'empty', 'null_then_repair'])
-def test_original_six_required_charts_survive_missing_model_selections_and_one_repair(engine, tmp_path, monkeypatch, selection):
+def test_original_six_required_charts_survive_missing_model_selections_and_one_repair(http_engine, tmp_path, monkeypatch, selection):
     from data_agent.llm.client import Response, ToolCall
     from plotly.graph_objects import Figure
     original_chat = ReceiptAuthor.chat
@@ -777,7 +777,7 @@ def test_original_six_required_charts_survive_missing_model_selections_and_one_r
 
     monkeypatch.setattr(ReceiptAuthor, 'chat', submit_without_selection)
     monkeypatch.setattr(Figure, 'to_image', lambda *a, **k: (_ for _ in ()).throw(OSError('Optional PNG')))
-    _, _, answer, main, review = run_original(engine, tmp_path, 'M03', explicit_selection=False, authorization_permissions='all')
+    _, _, answer, main, review = run_original(http_engine, tmp_path, 'M03', explicit_selection=False, authorization_permissions='all')
     assert len(review.wire)==1 and len(repairs)==(1 if selection=='null_then_repair' else 0)
     assert len(answer['artifact_refs'])==6 and len(published_refs(answer, 'claim'))==6
     assert all(outcome['status']=='answered' for outcome in answer['requirement_outcomes'])
@@ -791,11 +791,11 @@ def test_original_six_required_charts_survive_missing_model_selections_and_one_r
 
 
 @pytest.mark.parametrize('scenario', ['M01','M02','M03'])
-def test_unavailable_single_review_retains_only_chosen_products_with_visible_gap(engine,tmp_path,monkeypatch,scenario):
+def test_unavailable_single_review_retains_only_chosen_products_with_visible_gap(http_engine,tmp_path,monkeypatch,scenario):
     from plotly.graph_objects import Figure
     def no_png(*args,**kwargs):raise OSError('Optional PNG only.')
     monkeypatch.setattr(Figure,'to_image',no_png)
-    _,_,answer,main,review = run_original(engine,tmp_path,scenario,unavailable=True, authorization_permissions='all')
+    _,_,answer,main,review = run_original(http_engine,tmp_path,scenario,unavailable=True, authorization_permissions='all')
     assert len(review.wire) == len(review.measurements) == 1
     assert answer['audit_status'] == 'unavailable' and published_refs(answer,'claim')
     assert not [t for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
@@ -807,7 +807,7 @@ def test_unavailable_single_review_retains_only_chosen_products_with_visible_gap
     if scenario == 'M03':
         assert not answer['artifact_refs'] and len(answer['source_snapshot']['artifacts'])==6
         for chart in answer['source_snapshot']['artifacts']:
-            raw=(engine[1].sessions_resolved/answer['source_snapshot']['session_id']/chart['path']).read_bytes()
+            raw=(http_engine[1].sessions_resolved/answer['source_snapshot']['session_id']/chart['path']).read_bytes()
             assert chart['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
     if scenario == 'M02': assert '实际观测\n\n' in answer['body']
     if scenario == 'M01': assert ACTION not in answer['body']

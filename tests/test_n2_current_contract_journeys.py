@@ -56,15 +56,14 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(htt
     from data_agent.agent.publication.contracts import encode
     evidence = Path('artifacts/g3-completion-20261030-r1/real-s5-full-browser-r5')
     manifest = json.loads((evidence/'r5-stopped-originals.manifest.json').read_text('utf-8'))['files']
-    with zipfile.ZipFile(evidence/'r5-stopped-originals.zip') as z:
-        csv_name = next(n for n in z.namelist() if n.startswith('run/fixtures/') and n.endswith('/M01-sales.csv'))
-        raw = z.read(csv_name)
-        assert 'sha256:'+hashlib.sha256(raw).hexdigest() == manifest[csv_name]['sha256']
-        request_raw=z.read('run/provider-requests/0012-request.json')
-        assert 'sha256:'+hashlib.sha256(request_raw).hexdigest()==manifest['run/provider-requests/0012-request.json']['sha256']
-        request = json.loads(request_raw)
-        view = json.loads(request['messages'][-1]['content'])
-        original, = dict.fromkeys(r['source_request'] for r in view['requirements'] if r.get('source_request'))
+    csv_name, = [n for n in manifest if n.startswith('run/fixtures/') and n.endswith('/M01-sales.csv')]
+    raw = (evidence/'deferred-originals'/csv_name).read_bytes()
+    assert 'sha256:'+hashlib.sha256(raw).hexdigest() == manifest[csv_name]['sha256']
+    request_raw=(evidence/'deferred-originals/run/provider-requests/0012-request.json').read_bytes()
+    assert 'sha256:'+hashlib.sha256(request_raw).hexdigest()==manifest['run/provider-requests/0012-request.json']['sha256']
+    request = json.loads(request_raw)
+    view = json.loads(request['messages'][-1]['content'])
+    original, = dict.fromkeys(r['source_request'] for r in view['requirements'] if r.get('source_request'))
     assert len(raw.decode().splitlines()) == 13
     records=list(csv.DictReader(io.StringIO(raw.decode())))
     assert len(records)==12 and sum(Decimal(r['amount']) for r in records)==120

@@ -18,15 +18,15 @@ from tests.test_trusted_publication_semantics import engine
 from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison, comparison_registration, sealed_file
 
-def test_archived_answer_component_excludes_old_products_and_preserves_originals(engine,monkeypatch,tmp_path):
+def test_archived_answer_component_excludes_old_products_and_preserves_originals(http_engine,monkeypatch,tmp_path):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.service import PublicationService
     from tests.test_shared_contract_normal_chains import _app
     from zipfile import ZipFile
-    _,cfg=engine;f=json.loads(Path('artifacts/n2-natural-20261110-r3/freeze.json').read_bytes());sid='992d3925939e'
-    monkeypatch.setattr(cfg,'sessions_dir',Path(f['sessions_dir']));monkeypatch.setattr(cfg,'workspace_dir',Path(f['workspace_dir']))
-    root=cfg.sessions_resolved/sid
+    from tests.test_n2_r3_repair import restore_sealed_r3_session
+    _,cfg=http_engine;sid='992d3925939e'
+    root=restore_sealed_r3_session(cfg)
     before={p.relative_to(root).as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
     app,manager=_app(object(),object());loop=manager.get_or_create(session_id=sid)
     with use_agent_context(loop.context):
@@ -283,7 +283,7 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
         raise OSError('Optional PNG writer unavailable in this witness.')
     monkeypatch.setattr(Figure, 'to_image', html_only)
     case=json.loads(Path('artifacts/n2-publication-simplification-20261110-r5/browser03-capacity-counterexample.json').read_bytes())
-    frame = Path(case['actual_source_frame'])
+    frame = Path('artifacts/n2-publication-simplification-20261110-r5/deferred-originals/browser03-source-frame.original.json')
     raw = frame.read_bytes()
     assert hashlib.sha256(raw).hexdigest()==case['frame_sha256']
     captured = json.loads(raw)['request']

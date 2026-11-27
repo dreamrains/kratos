@@ -9,6 +9,7 @@ import json
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison_registration, sealed_file, run_original, ACTION
 from tests.test_n2_request_delivery import RemainingReview
 from tests.support.publication_runtime import published_refs
@@ -33,7 +34,7 @@ def test_excluded_optional_draft_has_no_vote_over_identical_retained_answer(excl
 
 
 @pytest.mark.parametrize('scenario', ['M01', 'M02', 'M03'])
-def test_one_complete_slot_delivers_original_objects_and_useful_analysis(engine, tmp_path, monkeypatch, scenario):
+def test_one_complete_slot_delivers_original_objects_and_useful_analysis(http_engine, tmp_path, monkeypatch, scenario):
     import tests.test_n2_publication_simplification as original
     from plotly.graph_objects import Figure
     monkeypatch.setattr(Figure, 'to_image', lambda *a, **k: (_ for _ in ()).throw(OSError('HTML required')))
@@ -47,7 +48,7 @@ def test_one_complete_slot_delivers_original_objects_and_useful_analysis(engine,
             super().__init__(actions, (lambda row: bool(row.get('members')) or row['kind']=='artifact') if grouped else choose,
                 ([{'purpose':'interpretation', 'text':analyses[scenario]}, *content] if grouped else content), authorization_permissions=authorization_permissions)
     monkeypatch.setattr(original, 'ReceiptAuthor', Groups)
-    _, _, answer, main, review = run_original(engine, tmp_path, scenario, authorization_permissions='all')
+    _, _, answer, main, review = run_original(http_engine, tmp_path, scenario, authorization_permissions='all')
     assert review.wire[-1]['rendered_candidate']==answer['body']
     assert analyses[scenario] in answer['body']
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
@@ -69,7 +70,7 @@ def test_one_complete_slot_delivers_original_objects_and_useful_analysis(engine,
             assert [c['value']['amount'][k] for k in ('period_a','period_b','diff','change_pct')] == [10*i,11*i,i,10]
 
 
-def test_partial_six_source_explanation_is_completed_without_recomputing_facts_or_charts(engine, tmp_path, monkeypatch):
+def test_partial_six_source_explanation_is_completed_without_recomputing_facts_or_charts(http_engine, tmp_path, monkeypatch):
     """Named current neighbor; the sealed M03 matrix wording is unchanged."""
     from plotly.graph_objects import Figure
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
@@ -124,8 +125,8 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
             assert [metric[key] for key in ('period_a','period_b','diff','change_pct')]==[10*number,11*number,number,10]
             assert [metric['observation'][key]['source_rows'] for key in ('period_a','period_b')]==[1,1]
         ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
-        old_path=engine[1].sessions_resolved/sid/ref['path'];old_bytes=old_path.read_bytes()
-        chart_bytes={row['id']:(engine[1].sessions_resolved/sid/row['path']).read_bytes() for row in old['artifact_refs']}
+        old_path=http_engine[1].sessions_resolved/sid/ref['path'];old_bytes=old_path.read_bytes()
+        chart_bytes={row['id']:(http_engine[1].sessions_resolved/sid/row['path']).read_bytes() for row in old['artifact_refs']}
         assert all(row['sha256']=='sha256:'+hashlib.sha256(chart_bytes[row['id']]).hexdigest() for row in old['artifact_refs'])
         before=deepcopy(loop.context.analysis_state.tool_receipts)
         follow=ReceiptAuthor([('continue_analysis',{})],lambda row:False,[{'purpose':'interpretation','text':explanation}], authorization_permissions='all')
@@ -151,8 +152,8 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
         assert wire['rendered_candidate']==answer['body']
         assert set(wire['unselected_evidence']).isdisjoint(product['source'] for product in wire['products'].values() if product['kind']=='claim')
         assert read_answer(sid,ref)==old and old_path.read_bytes()==old_bytes
-        assert all((engine[1].sessions_resolved/sid/row['path']).read_bytes()==chart_bytes[row['id']] for row in old['artifact_refs'])
-        _cold_refresh_answer(engine[1],sid,current_saved,answer)
+        assert all((http_engine[1].sessions_resolved/sid/row['path']).read_bytes()==chart_bytes[row['id']] for row in old['artifact_refs'])
+        _cold_refresh_answer(http_engine[1],sid,current_saved,answer)
         (tmp_path/'partial-continuation.json').write_text(json.dumps({'original_neighbor':original,
             'old':old,'new':answer,'wire':wire,'old_bytes_sha256':hashlib.sha256(old_bytes).hexdigest()},ensure_ascii=False),encoding='utf-8')
 
@@ -164,7 +165,7 @@ def test_original_illegal_replacements_first_feedback_then_one_legal_submission(
     from data_agent.agent.publication.contracts import encode
     base=Path('artifacts/n2-natural-20261109-r2')
     member='provider-requests/0010-response.json'
-    with ZipFile(base/'run-originals.zip') as z:raw=z.read(member)
+    raw=(base/'deferred-originals'/member).read_bytes()
     manifest=json.loads((base/'run-members.json').read_text('utf-8'))[member]
     assert 'sha256:'+hashlib.sha256(raw).hexdigest()==manifest['sha256'] and len(raw)==manifest['bytes']
     arguments=''.join(call.get('function',{}).get('arguments','') for chunk in json.loads(raw)

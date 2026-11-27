@@ -69,9 +69,9 @@ def test_old_seal_rebuilds_original_proof_without_reexecuting_tool(engine,monkey
         original = native._native_products
         rebuilt = []
 
-        def verify(context, actual, result, binding):
+        def verify(context, actual, result, binding, **kwargs):
             rebuilt.append(actual['id'])
-            return original(context, actual, result, binding)
+            return original(context, actual, result, binding, **kwargs)
 
         monkeypatch.setattr(native, '_native_products', verify)
         assert products.read_products(state, receipt) == expected

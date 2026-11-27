@@ -1,7 +1,7 @@
 """S4: the host includes the required result proven by the sole receipt.
 
 The fixed author selects no product at all.  The original request asks only for
-the two-window difference, so the early workbench projection and the formal
+the two-window difference, so the early body projection and the formal
 draft must both include that one verified comparison product and nothing else.
 Optional statistics stay unselected unless the author asks for them.
 """
@@ -35,7 +35,7 @@ def seed_m01(loop):
 def run_difference(loop, *, authorization_permissions='none'):
     start = ('start_analysis', {
         'datasets': ['M01-action'],
-        'obligations': [{'dataset': 'M01-action', 'source_text': QUOTE}]})
+        'obligations': [{'kind': 'measurement', 'scope': {'datasets': ['M01-action'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {**WINDOWS, 'comparison_date_col': 'date'}}}]})
     compare = ('compare_periods', {
         'name': 'M01-action', 'date_col': 'date',
         'metrics': ['amount'],
@@ -51,7 +51,7 @@ def run_difference(loop, *, authorization_permissions='none'):
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add(PROMPT)
     reviewer.review_texts.update(['两窗口比较为描述性观察，不证明因果。'])
-    declare_review_original(loop,original=PROMPT)
+    declare_review_original(loop,original=PROMPT,proposals=start[1]['obligations'])
     loop.run_turn_structured(PROMPT)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     return main, reviewer, answer
@@ -101,10 +101,10 @@ def test_sole_difference_defaults_follow_the_effective_affirmative_directive(eng
     main=DirectMain('compare_periods',{'name':'M01-action','date_col':'date','metrics':['amount'],**WINDOWS},dataset='M01-action', authorization_permissions='all')
     quote='比较M01-action两个原窗口的amount'
     main.actions.insert(0,('start_analysis',{'datasets':['M01-action'],
-        'obligations':[{'dataset':'M01-action','source_text':quote}]}))
+        'obligations':[{'kind':'measurement','scope':{'datasets':['M01-action'],'metrics':['amount'],'quantity':'difference','parameters':{**WINDOWS,'comparison_date_col':'date'}}}] if required else []}))
     loop.client,loop.auxiliary_llm_client=main,RemainingReview(authorization_permissions='all')
     loop.auxiliary_llm_client.review_originals.add(quote+'，'+directive)
-    declare_review_original(loop,original=quote+'，'+directive)
+    declare_review_original(loop,original=quote+'，'+directive,proposals=main.actions[0][1]['obligations'])
     loop.run_turn_structured(quote+'，'+directive)
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     defaults=[p for p in main.offered.values() if p['included_by_default']]
