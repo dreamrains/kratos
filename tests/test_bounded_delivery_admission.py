@@ -450,7 +450,11 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
         body = answer['body']
         assert 'missing' in body and '上传' in body
         assert body.count('下一步') == 1, body
-        assert not review.authorization_requests
+        authorization, = review.authorization_requests
+        proposal, = authorization['proposed_actions'].values()
+        assert proposal['name']=='start_analysis'
+        assert proposal['action']['arguments']=={'datasets':['missing_orders']}
+        assert authorization['source_identities']=={}
         outcomes = [o['status'] for o in answer['requirement_outcomes'] if o['requirement_id'] == root['id']]
         assert outcomes and outcomes[0] != 'answered', outcomes
     question = '团队复盘会上讨论容易跑题，请只给一个具体下一步动作。'
@@ -478,20 +482,23 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
 def test_missing_source_proposal_checks_the_original_object_and_next_step(tmp_path, isolated_storage, mode):
     _, arguments = missing_orders_action()
     request = M06_PROMPT
-    content=[]
+    absence={'purpose':'limitation','text':'缺少 missing_orders 的原始数据，尚未进行分析。'}
+    content=[absence]
     if mode == 'wrong-object':
+        content=[]
         arguments['datasets'] = ['other_orders']
     elif mode == 'unbound-next-step':
-        content=[{'purpose':'conditional_action','text':'另外提供一个下一步'}]
+        content.append({'purpose':'conditional_action','text':'另外提供一个下一步'})
     elif mode == 'negated-next-step':
         request = request.replace('并只给一个具体下一步动作','不要提供任何下一步')
-        content=[{'purpose':'conditional_action','text':'提供任何下一步'}]
+        content.append({'purpose':'conditional_action','text':'提供任何下一步'})
     class NegativeReview(RemainingReview):
         def review_live(self,view):
             response=super().review_live(view)
             document=json.loads(response.text)
             for slot,part in view['parts'].items():
-                if part['kind']=='request' or part['kind']=='text':
+                if (part['kind']=='request' or part['kind']=='text'
+                        and part.get('purpose')=='conditional_action'):
                     document['decisions'][slot]={'disposition':'gap',
                         'reason':'原问分析未完成；所提内容未提供受本轮允许的具体动作。'}
             from data_agent.llm.client import Response
@@ -515,7 +522,12 @@ def test_missing_source_proposal_checks_the_original_object_and_next_step(tmp_pa
             'original':request,'mode':mode,'events':events,'authorization':review.authorization_requests,
             'review':review.wire,'author_errors':model.errors},ensure_ascii=False),encoding='utf-8')
         _, _, answer = _answer(http, manager, 'missing_scope', events)
-    assert len(review.authorization_requests)==(1 if mode=='wrong-object' else 0)
+    authorization, = review.authorization_requests
+    proposal, = authorization['proposed_actions'].values()
+    assert proposal['name']=='start_analysis'
+    assert proposal['action']['arguments']=={'datasets':['other_orders' if mode=='wrong-object' else 'missing_orders']}
+    assert any(name=='tool_issue' and event.get('code')=='execution_not_authorized'
+               for name,event in events)
     assert not manager.get('missing_scope').context.analysis_state.tool_receipts
     body = answer['body']
     assert '请上传' not in body and 'other' not in body and '997' not in body
@@ -525,8 +537,7 @@ def test_missing_source_proposal_checks_the_original_object_and_next_step(tmp_pa
     if mode != 'wrong-object':
         assert 'missing' in body and '缺少' in body
     else:
-        assert not any(req.get('gap_context', {}).get('code') == 'dataset_missing'
-                       for req in answer['source_snapshot']['requirements'])
+        assert absence['text'] not in body
 
 
 def _turn_data_actions(loop, root):
