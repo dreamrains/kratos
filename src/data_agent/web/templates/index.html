@@ -452,14 +452,6 @@
                                             <span class="opacity-0 group-hover:opacity-100 transition-opacity" x-text="turn._copied ? '已复制' : '复制'"></span>
                                         </button>
                                     </template>
-                                    <template x-if="!turn.isThinking && turn.content">
-                                        <div class="relative" data-popover>
-                                            <button @click.stop="togglePopover('export-' + idx, $event)" class="action-btn group text-stone-400 hover:text-stone-600 dark:hover:text-stone-300">
-                                                <span class="kratos-icon kratos-icon-export" style="--kratos-icon-url: url('{{ url_for('static', filename='icons/kratos-export.svg') }}')" aria-hidden="true"></span>
-                                                <span class="opacity-0 group-hover:opacity-100 transition-opacity">导出</span>
-                                            </button>
-                                        </div>
-                                    </template>
                                 </div>
                             </div>
                         </div>
@@ -471,7 +463,7 @@
             <div class="px-4 pb-4 pt-2">
                 <div class="max-w-3xl mx-auto">
                     <div class="relative input-box">
-                        <p x-show="sessionReadOnly" class="px-4 text-sm text-stone-500" x-text="sessionReadOnlyReason || '历史会话仅供查阅与导出，请新建会话开始分析。'"></p>
+                        <p x-show="sessionReadOnly" class="px-4 text-sm text-stone-500" x-text="sessionReadOnlyReason || '历史会话仅供查阅，请新建会话开始分析。'"></p>
                         <textarea x-ref="inputBox" x-model="inputText" @keydown.enter="if(!$event.shiftKey) { $event.preventDefault(); sendMessage() }"
                                   placeholder="描述你的数据分析任务..." rows="1"
                                   class="composer-input w-full resize-none bg-transparent px-4 pr-24 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed" :disabled="sessionReadOnly || isLoading"></textarea>

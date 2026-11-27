@@ -109,6 +109,9 @@ def test_removed_peripheral_products_have_no_tools_commands_or_routes():
         capabilities=http.get('/api/capabilities').get_json()
         assert {'export','report'}.isdisjoint(c['name'] for c in capabilities['commands'])
         assert not any('export-reply' in path or path.endswith('/trust') for path in capabilities['endpoints'])
+        html=http.get('/').get_data(as_text=True)
+        assert "togglePopover('export-'" not in html and 'kratos-export.svg' not in html
+        assert '仅供查阅与导出' not in html and '历史会话仅供查阅，请新建会话开始分析。' in html
 
 
 def test_web_capabilities_describe_cli_parity_and_local_mode():

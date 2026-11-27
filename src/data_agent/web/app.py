@@ -84,7 +84,7 @@ def create_app() -> Flask:
     @app.before_request
     def protect_legacy_session_mutation():
         from flask import request
-        # Reading/exporting original history stays available; old execution does not.
+        # Reading original history stays available; old execution does not.
         if request.method not in {"POST", "PUT", "PATCH"}:
             return None
         if request.blueprint not in {"chat", "uploads", "commands", "sessions"}:

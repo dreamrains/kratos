@@ -234,7 +234,7 @@ def ensure_native_session_identity(session_id: str) -> None:
     )
     stored = load_session(session_id)
     if is_read_only_session(stored):
-        raise ReadOnlySessionError("旧会话仅供查阅和导出，请新建会话开始分析。")
+        raise ReadOnlySessionError("旧会话仅供查阅，请新建会话开始分析。")
     sdir = _session_dir(session_id)
     path = sdir / "meta.json"
     meta = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
@@ -878,7 +878,7 @@ def _sanitize_messages(messages: list[dict]) -> list[dict]:
             break
 
     # 第 1.5 步：剔除压缩合成 ACK（P1-6 子项 4）——它在合并清洗前被剔除，
-    # 否则与紧随的真实回答合并成一条，回答的 reply_id 丢失、导出失配。
+    # 否则与紧随的真实回答合并成一条，回答的 reply_id 丢失、原答定位失配。
     from data_agent.session.public_messages import drop_compaction_acks
 
     messages = drop_compaction_acks(messages)

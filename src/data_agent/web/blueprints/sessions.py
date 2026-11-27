@@ -1,4 +1,4 @@
-"""Session CRUD, rewind, and export endpoints."""
+"""Session CRUD, exact reply/evidence reads, and rewind endpoints."""
 
 from __future__ import annotations
 
