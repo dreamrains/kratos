@@ -44,12 +44,13 @@ def test_uncomputed_selected_cost_and_insufficient_incremental_effect_have_disti
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     text="计算所选成本口径下净收益；判断促销增量"
-    request(loop,text,{'kind': 'table', 'scope': {'datasets': ['orders'], 'metrics': ['net_profit']}})
+    root=request(loop,text,{'kind': 'table', 'scope': {'datasets': ['orders'], 'metrics': ['net_profit']}})
     state=loop.context.analysis_state
-    install_requirement_fixtures(state,[requirement_fixture(loop.session_id,load_canonical_history(loop.session_id),loop.messages[-1]['request_id'],
+    children=install_requirement_fixtures(state,[requirement_fixture(loop.session_id,load_canonical_history(loop.session_id),loop.messages[-1]['request_id'],
         text[text.index('判断'):],source_start=text.index('判断'),semantic_kind='gap',business_scope={})])
+    declare_review_original(loop,original=text[text.index('判断'):])
     execute(loop,"describe_dataset",{"name":"orders"})
-    snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
+    snap=component_snapshot(loop,requirement_ids=[root['id'],*children]);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     statuses={r["status"] for r in loop._accepted_answer["requirement_outcomes"]}
     assert statuses=={"not_computed","evidence_insufficient"}
     assert any(c["target"].get("statistic")=="sum" and c["value"]==180 for c in snap.as_dict()["claims"])
@@ -84,9 +85,9 @@ def test_mixed_consultation_keeps_explicit_result_obligation(engine,monkeypatch,
     source=cfg.workspace_resolved/"inbox"/"mixed-mean-original.csv"
     source.parent.mkdir(parents=True,exist_ok=True)
     source.write_bytes(loop.context.workspace.get("orders").to_csv(index=False).encode("utf-8"))
-    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
-    native_operation_request(loop,"按原engine CSV建立orders来源合同，供后续同表均值测试。",["reload_data"])
-    loaded,ingested=native_tool_receipt(loop,"registry","reload_data",{"name":"orders","source":str(source)})
+    from tests.support.publication_inputs import load_original_input
+    loaded,ingested=load_original_input(loop,source,'orders',action='reload_data',
+        original="按原engine CSV建立orders来源合同，供后续同表均值测试。")
     assert loaded and ingested["status"]=="loaded",ingested
     from tests.support.publication_runtime import _NativeProductModel, published_refs
     client=_NativeProductModel(content,'orders','describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']},[],
@@ -150,6 +151,7 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine, monk
     calculation_author = AppClient(loop, 'transform_data', args, authorization_permissions='all')
     calculation_author.native.expected_result_available = expected is not None
     calculation_author.native.product_filters = [{'kind': 'claim', 'tool': 'transform_data', 'dataset': 'orders', 'statistic': 'accounting_net'}]
+    declare_review_original(calculation_author, original=content)
     loop.client = loop.auxiliary_llm_client = calculation_author
     if streaming:
         events = list(loop.resume_turn_streaming(record.confirmation_id, response, expected_version=record.version, idempotency_key='accounting_choice'))
@@ -192,6 +194,10 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     loop,cfg=engine
     persist_original_data(loop,"orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry())
+    from tests.test_native_business_contracts import seed
+    from tests.support.execution_authorization import authorize_existing_request
+    from data_agent.llm.client import ToolCall
+    seed(loop)
     previous=None
     for i,content in enumerate(["首次账面净收益","重新计算账面净收益"]):
         request(loop,content,{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['账面净收益'], 'quantity': 'value'}})
@@ -202,6 +208,11 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
             loop.context.analysis_state.requirement_revision+=1
         current=next(r for r in loop.context.analysis_state.answer_requirements if r["source_message_ref"]==source and r["lifecycle_status"]=="active")
         previous=current["id"]
+        authorize_existing_request(loop,permitted=('ask_user_question','transform_data'),
+            proposed=[ToolCall('mapping_constructor_'+str(i),'ask_user_question',{'measurement_mapping':{
+                'exact_span':'账面净收益','dataset':'orders','column':'amount',
+                'cost_scopes':[['coupon'],['coupon','channel']]}})])
+        loop._AgentLoop__context_operation('refresh')
         candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="choice"+str(i),workspace=loop.context.workspace,canonical_history=history,source_message_ref=source,exact_span="账面净收益",dataset="orders",column="amount",cost_scopes=[["coupon"],["coupon","channel"]])
         service.request(candidate);version=service.checkpoint(loop.session_id).version
         service.respond(loop.session_id,candidate.confirmation_id,candidate.options[i].value,version,"choice"+str(i))
@@ -318,6 +329,7 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
     loop.client = AppClient(loop, 'transform_data', {'name': 'orders', 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': col, 'functions': ['sum']} for col in ['amount', 'coupon', 'channel']]}, authorization_permissions='all')
     loop.auxiliary_llm_client = loop.client
+    declare_review_original(loop, original=content)
     if streaming:
         events = list(loop.resume_turn_streaming(record.confirmation_id, chosen.value, expected_version=record.version, idempotency_key='actual_question_choice'))
         assert not [e for e in events if e['type'] == 'error'], events
@@ -662,6 +674,9 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
     initial = AppClient(loop, 'run_python', args, authorization_permissions='all')
     initial.native.product_filters = [{'kind': 'claim', 'tool': 'run_python'}]
+    initial.native.review_execution_data.update(encode(value) for value in (
+        {'amount_sum':180}, {'orders':{'fields':['day','amount']}},
+        {'orders':{'rows':12}}, {'orders':{'row_scopes':[]}}))
     loop.client = loop.auxiliary_llm_client = initial
     observed_turn(loop, '计算金额')
     snap = loop._accepted_answer['source_snapshot']
@@ -791,7 +806,9 @@ def test_data_export_failure_cannot_grant_current_delivery(engine,fault):
         return
     seed(loop)
     original='只导出当前表';args={'name':'orders','path':'output/current.csv'}
-    model=_NativeProductModel(original,'orders','export_data',args,[{'kind':'artifact','scope':{'datasets':['orders']}}], authorization_permissions='all')
+    model=_NativeProductModel(original,'orders','export_data',args,[],
+        product_filters=[{'kind':'artifact','tool':'export_data','dataset':'orders'}],
+        authorization_permissions=('tool_search','export_data'))
     loop.client=loop.auxiliary_llm_client=model
     def change_before_commit(loop,message,body):
         assert len(loop._accepted_answer['artifact_refs'])==1
@@ -836,7 +853,9 @@ def test_independent_data_exports_keep_unchanged_file_after_other_source_changes
     actions=[('start_analysis',{'datasets':['orders','second']}),
         ('export_data',{'name':'orders','path':'output/first.csv'}),
         ('export_data',{'name':'second','path':'output/second.csv'})]
-    model=_NativeProductModel(original,None,None,None,[],actions,expected_root_kind='result', authorization_permissions='all')
+    model=_NativeProductModel(original,None,None,None,[],actions,expected_root_kind='result',
+        product_filters=[{'kind':'artifact','tool':'export_data'}],
+        authorization_permissions=('tool_search','start_analysis','export_data'))
     loop.client=loop.auxiliary_llm_client=model
     def change_before_commit(loop,message,body):
         assert len(loop._accepted_answer['artifact_refs'])==2

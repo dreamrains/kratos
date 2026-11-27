@@ -155,6 +155,20 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
         {'purpose':'conditional_action','text':ACTION}] if legal else [], authorization_permissions='all')
     main.offered=[]
     reviewer=RemainingReview(authorization_permissions='all')
+    if mode=='python':
+        table=[dict(window='A: 2026-09-07~2026-09-13', days=7, amount_sum=700,
+                    campaign_cost_sum=140, net_contribution_sum=560, orders_sum=70, cost_per_order=2.0),
+               dict(window='B: 2026-09-14~2026-09-20', days=7, amount_sum=770,
+                    campaign_cost_sum=175, net_contribution_sum=595, orders_sum=77, cost_per_order=175/77)]
+        originals={'window_comparison':table, 'formula_row_consistent':[{'consistent':True}],
+            'w1_days':7,'w2_days':7,'w1_amount':700,'w2_amount':770,'w1_cost':140,'w2_cost':175,
+            'w1_net':560,'w2_net':595,'w1_orders':70,'w2_orders':77,
+            'w1_cost_per_order':2.0,'w2_cost_per_order':175/77}
+        disclosed=[{key:value} for key,value in originals.items()]
+        disclosed.extend({'M01-action':{key:value}} for key,value in {
+            'fields':['date','amount','campaign_cost','net_contribution','orders'],'rows':14,'row_scopes':[]}.items())
+        reviewer.review_execution_data.update(json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'))
+                                              for value in disclosed)
     from tests.test_llm_app_transport import RawTransport
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT

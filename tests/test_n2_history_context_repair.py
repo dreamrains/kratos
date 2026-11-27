@@ -279,6 +279,7 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
     """Run the archived third question through a new complete six-source conversation."""
     from plotly.graph_objects import Figure
     from tests.test_n2_multiturn_context import fixed_client
+    from tests.support.publication_runtime import declare_review_original
     from tests.test_n2_request_delivery import RemainingReview
     from tests.test_shared_contract_normal_chains import _app, _answer, _events
 

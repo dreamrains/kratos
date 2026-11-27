@@ -88,7 +88,14 @@ def test_real_partial_delivery_is_known_by_actual_identity_without_a_projection_
         expected = {kind: {p['ref'] for p in earlier[0]['published_products'] if p['kind'] == kind}
                     for kind in ('claim', 'artifact', 'effect')}
         assert len(expected['claim']) == 36 and len(expected['artifact']) == 6
-        assert {kind: set(refs) for kind, refs in row['products'].items()} == expected
+        assert {kind: set(refs) for kind, refs in row['products'].items()} == dict(expected, artifact=set())
+        # These exact archived graphs were exploratory. Their old appearance
+        # remains historical data, and cannot confer current formal evidence.
+        artifacts={a['id']:a for a in host['artifacts']}
+        assert set(artifacts)==expected['artifact']
+        assert all(a['target']['parameters']['purpose']=='exploratory' and a['sha256'].startswith('sha256:')
+                   and a['path'].endswith('.html') for a in artifacts.values())
+        assert {a['target']['dataset'] for a in artifacts.values()}=={f'M03-source-{i}' for i in range(1,7)}
         # No complete comparison/background product was invented or selected.
         assert row['products']['effect'] == []
 

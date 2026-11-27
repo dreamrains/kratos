@@ -666,6 +666,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     source_version=loop._tool_source_version(tool.name,arguments)
     if turn_state is not None:turn_state.ensure_can_call(tool.name,arguments,source_version=source_version)
     binding=False
+    continuation=None
     if tool.declare is not None:
         effective=tool.effective_arguments(arguments)
         declarations=tool.declare(loop.context,effective)
@@ -676,7 +677,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
             ('answer_requirements','requirement_revision','active_business_requirement_id','updated_at')}
         previous_ids=list(loop.context.turn_requirement_ids)
         input_retirement=None
-        continuation=None
         try:
             if tool.name in INPUT_OPERATIONS:
                 if tool.name=='reload_data':
@@ -782,7 +782,8 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         if suspension is not None:return suspension
     from data_agent.agent.operation_effects import capture_execution_binding,seal_execution_binding
     binding=seal_execution_binding(loop,capture_execution_binding(loop,tool.name,arguments,admission=binding))
-    frame.accept_admission(loop,binding)
+    frame.accept_admission(loop,{**binding,'_business_continuation':continuation}
+                           if continuation is not None else binding)
     return binding
 
 

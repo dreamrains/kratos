@@ -1508,7 +1508,9 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
             'whole-for-day-wording','whole-for-inline-day','wrong-inline-day','opaque-inline-day',
             'unknown-restriction','unknown-alternate-result','whole-for-column-wording',
             'opaque-restriction','opaque-alternate-result','reuse-as-restriction'}
-        author = MeasurementAuthor(question, actions, permitted, [], select=None, statistic=statistic)
+        content = ([{'purpose':'limitation', 'text':'测量描述待核：amount所对应的汇总值，范围2026-01-01；本轮未计算。'}]
+                   if opaque else [])
+        author = MeasurementAuthor(question, actions, permitted, content, select=None, statistic=statistic)
 
         author.scope_datasets = ('independent',)
         author.scope_upload_names = ('independent.csv',)

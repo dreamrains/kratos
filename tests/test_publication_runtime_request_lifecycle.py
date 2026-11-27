@@ -200,8 +200,9 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
         first = workers.submit(send, dict(session_id=sid, message=content))
         try:
             assert entered.wait(15), 'original AgentLoop did not reach public model boundary'
-            assert len(model.authorization_requests) == 1
-            assert model.authorization_requests[0]['current_request']['text'] == content
+            assert model.authorization_requests == []
+            assert any(m.get('role')=='user' and m.get('content')==content
+                       for m in load_session(sid)['messages'])
             before = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob('*') if p.is_file()}
             calls = list(model.delegate.calls)
             classifications = model.classifications
@@ -210,7 +211,7 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
             after = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob('*') if p.is_file()}
             assert status == 409 and json.loads(rejected)['session_id'] == sid
             assert before == after and calls == model.delegate.calls and (classifications == model.classifications)
-            assert len(model.authorization_requests) == 1, 'Rejected overlap must not enter independent authorization either'
+            assert model.authorization_requests == [], 'Rejected overlap must not enter independent authorization either'
             assert manager.runs.snapshot(sid)['status'] == 'running'
         finally:
             release.set()
@@ -229,7 +230,7 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
     after_ends = [v for k, v in after_events if k == 'turn_end']
     assert status == 200 and len(after_ends) == 1 and (after_ends[0]['status'] == 'completed') and (after_ends[0]['turn_id'] != ends[0]['turn_id'])
     assert [name for name in model.delegate.calls if name != 'tool_search'] == [] and all((p.read_bytes() == v for p, v in originals.items()))
-    assert len(model.authorization_requests) == 2 and model.authorization_requests[1]['current_request']['text'] == model.delegate.content
+    assert model.authorization_requests == []
     app.config['agent_manager'] = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     with app.test_client() as http:
         cold = http.get('/api/sessions/' + sid).get_json()
@@ -242,7 +243,10 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
 def test_s3_r07_execution_notice_keeps_accepted_reply_identity_separate(route,accepted):
     from data_agent.session.public_messages import assign_reply_ids,assistant_replies
     answer={"role":"assistant","content":"原接受答案：3行。","reply_id":"original_reply"}
-    if accepted:answer.update(answer_id="original_answer",answer_ref={"answer_id":"original_answer"},answer_sha256="original_digest")
+    if accepted:
+        from data_agent.agent.publication.contracts import digest
+        sha=digest(answer['content'])
+        answer.update(answer_id="original_answer",answer_ref={"answer_id":"original_answer","content_sha256":sha},answer_sha256=sha)
     notice={"role":"assistant","content":"执行失败：冲突回答。"}
     if route=="projection":notice["reply_id"]="failure_reply"
     messages=[{"role":"user","content":"计算全表记录数。"},answer,notice]
