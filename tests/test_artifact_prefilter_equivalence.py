@@ -118,16 +118,16 @@ def _chart_turn(engine, monkeypatch, tmp_path, change):
 
 
 def _observe_real_resolver(monkeypatch):
-    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication import native
 
-    original = runtime.resolve_artifact
+    original = native.resolve_artifact
     calls = []
 
     def observe(**arguments):
         calls.append(deepcopy(arguments))
         return original(**arguments)
 
-    monkeypatch.setattr(runtime, "resolve_artifact", observe)
+    monkeypatch.setattr(native, "resolve_artifact", observe)
     return calls
 
 
