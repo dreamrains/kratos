@@ -856,6 +856,7 @@ function chatApp() {
                 this.connectionError = e.message;
             } finally {
                 if (state.runGeneration !== runGeneration) return;
+                const needsCompletionRefresh = state._localStreamActive;
                 if (!state._localRunId) state._interruptPending = false;
                 state._localStreamActive = false;
                 if (!['running', 'cancelling'].includes(state.runStatus)) {
@@ -865,13 +866,11 @@ function chatApp() {
                         this.turns = [...state.turns];
                     }
                 }
-                await this.loadSessions();
+                // turn_end already refreshed this generation before EOF.
+                // Only a stream without that terminal needs the fallback read.
+                if (needsCompletionRefresh) await this._refreshCompletedSession(completedSessionId);
                 if (completedSessionId === this.currentSessionId) {
                     this._watchRunState(completedSessionId, state, state.isLoading);
-                    await Promise.all([
-                        this.loadAnalysisState(completedSessionId),
-                        this.loadSessionArtifacts(completedSessionId),
-                    ]);
                 }
                 requestAnimationFrame(() => {
                     const el = document.getElementById('messages-container');
@@ -1055,6 +1054,7 @@ function chatApp() {
                 }
             } finally {
                 if (state.runGeneration !== runGeneration) return;
+                const needsCompletionRefresh = state._localStreamActive;
                 if (!state._localRunId) state._interruptPending = false;
                 state._localStreamActive = false;
                 state._resuming = false;
@@ -1065,13 +1065,9 @@ function chatApp() {
                         this.turns = [...state.turns];
                     }
                 }
-                await this.loadSessions();
+                if (needsCompletionRefresh) await this._refreshCompletedSession(completedSessionId);
                 if (completedSessionId === this.currentSessionId) {
                     this._watchRunState(completedSessionId, state, state.isLoading);
-                    await Promise.all([
-                        this.loadAnalysisState(completedSessionId),
-                        this.loadSessionArtifacts(completedSessionId),
-                    ]);
                 }
                 if (this.currentSessionId === sseSessionId) {
                     requestAnimationFrame(() => {

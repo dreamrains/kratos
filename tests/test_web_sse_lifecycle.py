@@ -327,7 +327,7 @@ async function switchingSessionDoesNotProjectBackgroundCompletion() {
 }
 
 async function staleAnalysisResponseCannotOverwriteNewerProjection() {
-  const app = makeApp();
+  const app = context.__chatApp();
   const pending = [];
   app.currentSessionId = 'session-a';
   fetchImpl = async url => {
@@ -406,7 +406,7 @@ async function evidenceDetailsKeepTheExactAcceptedBodyAndRejectForeignOrLateView
   assert.strictEqual(app.evidenceValue(0), '0');
   assert.strictEqual(app.evidenceValue(null), 'null');
   assert.strictEqual(app.evidenceContext(cold,'c_total'),'Published total: 30\n\n\nMethod: actual sum.\n');
-  assert.deepStrictEqual(app.evidenceSources(cold).map(row => [row.dataset,row.version_id]),[['orders','v1'],['orders','v2']]);
+  assert.deepStrictEqual(Array.from(app.evidenceSources(cold),row => [row.dataset,row.version_id]),[['orders','v1'],['orders','v2']]);
   fetchImpl = async () => jsonResponse({...view,answer_id:'foreign'});
   await app.loadReplyEvidence(cold);
   assert.strictEqual(cold.evidenceView, null);
@@ -471,7 +471,7 @@ async function terminalPublishesBeforeEOFAndOldEOFDoesNotUnlockNextRun() {
     await sending;
     assert.strictEqual(app.isLoading, true);
     assert.strictEqual(state._resuming, true);
-    assert.strictEqual(updates.length, 4);
+    assert.strictEqual(updates.length, 3, 'Old EOF must not refresh or unlock the newer run');
   }
 }
 
@@ -583,7 +583,9 @@ async function exactReplyNavigationSurvivesSuccessfulSessionRefresh() {
   query('latest');
   await app._scrollToRequestedReply('session-b');
   assert.strictEqual(scrolled.length,1); // A foreign session cannot choose its latest reply.
-  const originalUrl = app.acceptedAnswerUrl('aa-original');
+  // Public historical links use the exact AA identity; no retired workbench
+  // URL-builder is needed to exercise the actual navigation consumer.
+  const originalUrl = '/?session_id=session-a&answer_id=aa-original';
   const target = new URL(originalUrl, 'http://localhost');
   assert.strictEqual(target.searchParams.get('session_id'),'session-a');
   assert.strictEqual(target.searchParams.get('answer_id'),'aa-original');
@@ -606,7 +608,6 @@ async function exactReplyNavigationSurvivesSuccessfulSessionRefresh() {
   await app._scrollToRequestedReply('session-a');
   assert.strictEqual(scrolled.length,2);
   assert.ok(app.replyNavigationError.includes('原答定位未找到'));
-  assert.strictEqual(app.acceptedAnswerUrl(null),'');
   app.replyNavigationError = rejection;
   let replaced;
   windowStub.history.replaceState = (_,__,url) => { replaced = url; };

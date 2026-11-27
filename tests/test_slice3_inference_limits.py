@@ -443,6 +443,8 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine, tmp_pa
             args = {'name': 'sales', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'}
         model = _NativeProductModel(content, 'sales', tool, args, specs, authorization_permissions='all')
         if case == 'small_single':
+            model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'sales','statistic':'rows'},
+                {'kind':'claim','tool':'describe_dataset','dataset':'sales','statistic':'sum','metric':'amount'}]
             loop, answer = _joint_http_answer(engine, tmp_path, model, ['sales'], [frame], 'original_c_' + case)
         else:
             from copy import deepcopy
