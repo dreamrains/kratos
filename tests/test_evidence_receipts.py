@@ -242,10 +242,16 @@ def test_publication_boundary_verifies_current_receipted_evidence(engine,monkeyp
     monkeypatch.setattr(registry.get('analyze_time_series'),'func',lambda **kwargs:ToolResult(summary='{}'))
     receipt_id,result=native_tool_receipt(loop,'registry','analyze_time_series',
         {'name':'daily_revenue','date_col':'date','value_col':'revenue'},call_id='call_publish')
-    assert not receipt_id and result['error_type']=='receipt_persistence',result
+    assert receipt_id and result=={},result
     receipt,=[r for r in loop.context.analysis_state.tool_receipts if r.get('tool_call_id')=='call_publish']
     receipt_id=receipt['id']
     assert not receipt.get('product_ref')
+    from data_agent.agent.publication.facts import read_receipt_payload
+    assert read_receipt_payload(loop.context,receipt)=={}
+    claims,_,gaps,_,_=collect_products(loop.context.analysis_state,loop.session_id)
+    assert not claims
+    assert any(gap.get('receipt_id')==receipt_id and gap.get('code')=='receipt_unavailable'
+        and 'time_series_method' in gap['reason'] for gap in gaps)
     payload=_payload(tool_calls=['analyze_time_series']);payload['id']='ev_publish'
     note_id,result=native_tool_receipt(loop,'registry','record_evidence_record',{'record_json':payload})
     state=loop.context.analysis_state
@@ -360,7 +366,8 @@ def test_each_comparison_keeps_its_real_sample_and_window_in_one_evidence_record
         args={'name':'hyp','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-01',
             'period_b':'2026-09-02~'+end}
         rid,result=native_tool_receipt(loop,route,'compare_periods',args)
-        assert rid and result['metrics']['amount']['a']==10 and result['metrics']['amount']['b']==expected_b
+        assert rid and result['metrics']['amount']['exact_aggregates']['period_a']==10
+        assert result['metrics']['amount']['exact_aggregates']['period_b']==expected_b
         assert result['combined']['row_count']==expected_rows
         receipts.append(next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid));results.append(result)
     paths=[cfg.sessions_resolved/loop.session_id/row['detail_ref']['path'] for row in receipts]

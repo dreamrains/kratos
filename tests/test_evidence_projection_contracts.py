@@ -265,7 +265,8 @@ def test_actual_python_subset_never_becomes_first_date_column_scope(engine,rever
     native_operation_request(loop,'Read the exact analysis input; compute only the row for the specified business day.',['run_python'])
     code=('df = get_dataset("analysis")\nselected = df[df['+repr(business)+'] == "2020-01-19"]\n'
           'result = {"rows": int(len(selected)), "observable_revenue": float(selected["amount"].sum())}')
-    rid,result=native_tool_receipt(loop,'registry','run_python',{'code':code,'inputs':['analysis']})
+    rid,result=native_tool_receipt(loop,'registry','run_python',{'code':code,'inputs':['analysis'],
+        'outputs':[{'key':'rows','kind':'measurement'},{'key':'observable_revenue','kind':'measurement'}]})
     assert rid and result['result_data_status']=='available',result
     assert result['result_data']=={'rows':1,'observable_revenue':50.0}
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
