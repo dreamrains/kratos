@@ -511,11 +511,13 @@ class TestSuspensionFlow:
         from data_agent.llm.client import Response,ToolCall
         from tests.support.execution_authorization import FixedAuthorizationClient
         original='帮我分析数据'
-        choices=[{'value':value,'label':label,'results':[{'source_ref':'$original_message',
-            'meaning':label,'scope':{'datasets':[]}}], 'explicit_limit_refs':['$original_message']}
-            for value,label in [('trend','趋势分析'),('attribution','归因分析')]]
+        question={'question':'确认分析方向？',
+            'options':[{'value':'trend','label':'趋势分析'},{'value':'attribution','label':'归因分析'}],
+            'confirmation_type':'goal_choice','decision_context':{
+                'decision_kind':'goal_choice','missing_value':'本次分析目标',
+                'affected_operations':['趋势或归因分析'],'business_scope':'当前原请求'}}
         author=_NativeProductModel(original,None,'ask_user_question',
-            {'question':'确认分析方向？','necessary_scope':{'choices':choices}},[],
+            {'questions':json.dumps([question],ensure_ascii=False)},[],
             authorization_permissions=('ask_user_question',))
         loop=AgentLoop(client=author,auxiliary_llm_client=author,session_id='web_susp_test')
         result=loop.run_turn_structured(original)

@@ -156,7 +156,8 @@ def test_real_producer_choice_consumer_keeps_one_original_c14_and_effect(engine,
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_n2_multiturn_context import fixed_client
-    _, cfg = engine
+    fixture_loop, cfg = engine
+    fixture_loop._reset_turn_tracking()
     first_sdk, second_sdk = [], []
     original = _original(case)
     observations = {'case': case, 'cold': cold, 'original': original,
@@ -204,8 +205,7 @@ def test_real_producer_choice_consumer_keeps_one_original_c14_and_effect(engine,
             detail.write_bytes(original_detail + b' ')
         payload = {'session_id': sid, 'confirmation_id': active['confirmation_id'],
                    'expected_version': active['version'], 'idempotency_key': 'producer_choice_once', 'user_response': 'rows'}
-        from contextvars import Context
-        resumed = Context().run(http.post, '/api/chat/resume', json=payload)
+        resumed = http.post('/api/chat/resume', json=payload)
         capture('resume_http', resume_status=resumed.status_code, resume_body=resumed.get_data(as_text=True))
         final = _events(resumed)
         state = manager.get(sid).context.analysis_state
