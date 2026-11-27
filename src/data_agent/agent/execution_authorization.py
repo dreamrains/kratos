@@ -1245,7 +1245,20 @@ def _create_execution_authorization_owner():
             authorize_once(loop, rewrite={'answer_ref': baseline['answer_ref'],
                                           'scope': arguments['scope'], 'audience': arguments['audience']})
             _accept_authorization_frame(loop, frame)
-        require_resolved_reference(loop, baseline['answer_ref'], arguments=arguments)
+        try:
+            require_resolved_reference(loop, baseline['answer_ref'], arguments=arguments)
+        except ContractError as exc:
+            if exc.code == 'execution_reference_unresolved':
+                # This proposal still has no readable original. A separately
+                # allowed execution scope survives that local terminal error;
+                # use the existing single repair without changing its grant.
+                record = _current_record(loop, canonical)
+                if (record and record['status'] == 'decided'
+                        and record['business_scope']['decision'] == 'allow'
+                        and record['business_scope']['operations']):
+                    raise ContractError('execution_rewrite_scope',
+                        '所提原答不属于本次准确许可；本轮已授权的独立执行范围仍待交付。') from exc
+            raise
         return baseline['answer_ref']
 
     def _bind_workspace_scope(loop,record,sources,grants):

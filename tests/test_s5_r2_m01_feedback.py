@@ -148,6 +148,26 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
     # current original vote supplies semantics, never an echoed coverage map.
     corrected=document(request,rows+[{'part_id':root['part_id'],'disposition':'accept',
         'reason':'Explicit original vote: examples labelled, incorrect quotes denied, rules and limits retained.'}])
+    # The two retired rule-dependent paragraphs cannot be silently kept by
+    # a vote over the former four-paragraph composition.
+    rejected,status=review_parts(request,lambda actual:bind(actual,corrected))
+    assert status=='incomplete' and rejected[root['part_id']]['issue']['code']=='audit_unit_composition'
+    assert all(rejected[p['part_id']]['disposition']=='reject' for p in contents if p['part_id'] in unavailable)
+    assert all(rejected[p['part_id']]['disposition']=='accept' for p in contents if p['part_id'] not in unavailable)
+    # A fixed legal main composition retains the original definition/example
+    # and denials unchanged. Both original questions and their source ranges
+    # remain; the host, rather than an echoed coverage map, settles them.
+    request=deepcopy(request)
+    legal=[p for p in request['parts'] if p['kind']=='text' and p['part_id'] not in unavailable]
+    current_root=next(p for p in request['parts'] if p.get('request_root'))
+    current_root['support_refs']=[p['part_id'] for p in legal]
+    request['parts']=[*legal,current_root]
+    request.pop('_text_evidence',None)
+    request['draft_digest']=digest(encode([authored[0],authored[2]]))
+    request=scoped_request(request);before_review=deepcopy(request)
+    corrected=document(request,[row for row in rows if row['part_id'] not in unavailable]+[
+        {'part_id':root['part_id'],'disposition':'accept',
+         'reason':'Original definition and interpretation are answered by the unchanged example and denials; no project threshold is asserted.'}])
     wrong_level=deepcopy(corrected)
     wrong_level['decisions']['obligation_checks']=deepcopy(original['coverage']['obligation_checks'])
     calls=[]
@@ -156,15 +176,17 @@ def test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_val
             calls.append(deepcopy(actual));return bind(actual,value)
         return review_parts(request,once)
     decisions,status=review(wrong_level)
+    (tmp_path/'q1-current-decisions.json').write_text(encode({'request':request,
+        'decisions':decisions,'status':status,'raw':wrong_level}),encoding='utf-8')
     assert status=='incomplete'
-    assert all(decisions[p['part_id']]['disposition']==('gap' if p['part_id'] in unavailable else 'accept') for p in contents)
+    assert all(decisions[p['part_id']]['disposition']=='accept' for p in legal)
     assert any(issue['code']=='audit_part_ref' and issue['path']==['decisions','obligation_checks']
                for row in decisions.values() for issue in row.get('issues',[]))
     moved=deepcopy(wrong_level);moved['decisions'].pop('obligation_checks')
     assert moved==corrected
     decisions,status=review(moved)
     assert status=='reviewed'
-    assert all(decisions[p['part_id']]['disposition']==('gap' if p['part_id'] in unavailable else 'accept') for p in contents)
+    assert all(decisions[p['part_id']]['disposition']=='accept' for p in legal)
     checks=decisions[root['part_id']]['obligation_checks']
     assert [c['source'] for c in checks]==[r['source'] for r in root['unsettled_ranges']]
     assert len(checks)==2 and all(c['kind']=='explanation' and c['outcome']=='satisfied' for c in checks)

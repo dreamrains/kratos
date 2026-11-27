@@ -729,7 +729,9 @@ class _PartialResampleViewReview:
                 if request['products'][key]['kind']=='claim'}
             text = part['text']
             if 'orders的amount合计' in text:
-                assert not selected and part['scope']['necessary_scope']['results'][0]['scope']=={
+                # The retained table answers the rewrite prefix, not the new
+                # original-table sum. It must remain selected for that prefix.
+                assert selected=={table['id']} and part['scope']['necessary_scope']['results'][0]['scope']=={
                     'datasets':['orders'],'metrics':['amount'],'quantity':'sum'},part
             else:
                 assert table['id'] in selected, part

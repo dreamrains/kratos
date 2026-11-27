@@ -266,11 +266,14 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(htt
         assert not answer['source_snapshot']['claims']
         outcomes={o['requirement_id']:o['status'] for o in answer['requirement_outcomes']}
         assert all(outcomes[rid]=='failed' for rid in prior_roots)
-        unavailable=[r for r in answer['source_snapshot']['requirements']
-                     if r.get('gap_context',{}).get('code')=='source_trust_unavailable']
-        assert prior_roots <= {r['id'] for r in unavailable}
-        assert all(set(r['gap_context']['datasets'])=={f'M03-source-{i}' for i in range(1,7)}
-                   and r['gap_context']['products'] for r in unavailable)
+        captured_roots=[r for r in captured['answer_requirements'] if r.get('request_root')]
+        assert {r['id'] for r in captured_roots}==prior_roots
+        assert all(set(r['source_data_identities'])=={f'M03-source-{i}' for i in range(1,7)}
+                   for r in captured_roots)
+        # The legacy receipts have no current C14 owner. Their private old
+        # snapshot cannot fabricate a current failed-product descriptor.
+        assert all(not r.get('gap_context',{}).get('products')
+                   for r in answer['source_snapshot']['requirements'] if r['id'] in prior_roots)
     assert all((root/'analyses'/name).read_bytes()==raw for name,raw in original.items())
 
 

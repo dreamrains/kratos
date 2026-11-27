@@ -281,6 +281,18 @@ def test_real_bound_upload_continue_keeps_history_but_no_current_execution_relat
     with pytest.raises(ContractError) as refused:
         review_view(q)
     assert refused.value.code=='hypothesis_execution_context'
+    # The two relation proposals exercise their actual local trace owner,
+    # without rerunning this upload chain or bypassing the SDK preflight above.
+    from data_agent.agent.publication.audit import _hypothesis_trace
+    for relation in ('supported','unresolved'):
+        row={'relation':relation,'limitations':[],'disposition':'accept'}
+        decision={'evidence_refs':[]}
+        if relation=='supported':
+            with pytest.raises(ContractError) as missing:_hypothesis_trace(candidate,row,decision)
+            assert missing.value.code=='audit_hypothesis_evidence'
+        else:
+            _hypothesis_trace(candidate,row,decision)
+            assert decision['relation']=='unresolved' and decision['limitations']==[]
 
 
 @pytest.mark.parametrize('fault',['missing_dispatch','damaged_dispatch','foreign_business','new_source_version'])

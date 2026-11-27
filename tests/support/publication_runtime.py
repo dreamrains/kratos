@@ -203,8 +203,8 @@ def native_operation_request(loop, content, tool_names, *, proposed=()):
     loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
     from uuid import uuid4
     loop.messages.append({'role':'user','content':content,'request_id':'msg_'+uuid4().hex})
+    loop._publication_turn_id='turn_'+uuid4().hex
     frame=kernel_request_frame(loop,tool_names,content,proposed=proposed)
-    loop._publication_turn_id=frame.request_id
     if type(loop.client) is object:
         loop.client=_NativeProductModel('',None,None,{},[],expected_root_kind='operation',
             authorization_permissions='none')

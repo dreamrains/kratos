@@ -812,16 +812,11 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     from tests.test_n2_publication_simplification import comparison_registration
     actions.append(comparison_registration(names, matrix['prompts'][0]))
     actions += [('compare_periods', {'name': name, 'date_col': 'date', 'metrics': ['amount'], 'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02', **({'dimensions': 'source'} if chart_purpose == 'exploratory' else {})}) for name in names]
-    actions += [('create_chart', {'data': name, 'chart_type': 'bar', 'x_col': 'date', 'y_col': 'amount', 'title': name, 'purpose': chart_purpose, 'scale_mode': 'raw'}) for name in names]
+    actions += [('create_chart', {'data': name, 'chart_type': 'bar', 'x_col': 'period' if chart_purpose=='evidence' else 'date', 'y_col': 'amount', 'title': name, **({'result_ref':'$comparison_result:'+name} if chart_purpose=='evidence' else {}), 'purpose': chart_purpose, 'scale_mode': 'raw'}) for name in names]
 
-    class SixSourceMain(_NativeProductModel):
-
+    from tests.test_n2_publication_simplification import ReceiptAuthor
+    class SixSourceMain(ReceiptAuthor):
         def chat(self, messages, system='', **kwargs):
-            charts = []
-            if chart_purpose == 'evidence' and '</accepted_answer_contract>\n' in system and self.actions and (self.actions[0][0] != 'create_chart'):
-                start = next((i for i, (name, _) in enumerate(self.actions) if name == 'create_chart'), None)
-                if start is not None:
-                    charts, self.actions = (self.actions[start:], self.actions[:start])
             response = super().chat(messages, system=system, **kwargs)
             from data_agent.agent.publication.live_review import INSTRUCTIONS
             if system == INSTRUCTIONS and chart_purpose == 'exploratory':
@@ -834,15 +829,13 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
                         raw['decisions'][slot] = {'disposition': 'gap', 'reason': '缺少六个来源各自的正式图表；探索产物不抵正式交付。'}
                 from data_agent.llm.client import Response
                 return Response(text=json.dumps(raw, ensure_ascii=False))
-            for call in response.tool_calls:
-                if call.name == 'submit_answer':
-                    offered = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                    call.arguments['products'] = [slot for slot, row in model_product_slots(offered).items() if row.get('members') or row['kind'] == 'artifact']
-            self.actions.extend(charts)
             return response
-    permitted = ('start_analysis', 'compare_periods', 'create_chart')
-    first = SixSourceMain('', None, None, None, [], actions, terminal_content=[], product_filters=[], expected_root_kind='result', batch_actions=True, authorization_permissions=permitted)
-    first.coalesce_tools = {'start_analysis', 'compare_periods', 'create_chart'}
+    permitted = ('load_data', 'start_analysis', 'compare_periods', 'create_chart', 'tool_search')
+    first = SixSourceMain(actions, lambda row: bool(row.get('members')) or row['kind']=='artifact',
+        authorization_permissions=permitted)
+    first.expected_root_kind='result'
+    first.tickets=dict(zip(names, uploads))
+    first.coalesce_tools = {'compare_periods'}
     loop.client = loop.auxiliary_llm_client = first
     original_prepare = loop._prepare_provider_request
     compacted_search = []

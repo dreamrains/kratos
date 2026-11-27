@@ -200,6 +200,10 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
         assert issues[0]['fault_scope']=='call' and issues[0]['path']==['evidence_ids']
     assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
     assert not list((cfg.sessions_resolved/loop.session_id/'charts').glob('*.html'))
+    if fault!='foreign_ids':
+        code='chart_evidence_binding_mismatch' if fault=='changed_source' else 'chart_evidence_required'
+        assert any(m.get('name')=='create_chart' and m.get('tool_issue',{}).get('code')==code
+                   for m in loop.messages)
 
 
 @pytest.mark.parametrize('constant', [True, False])

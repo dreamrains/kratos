@@ -931,7 +931,11 @@ def test_one_response_admits_only_its_verified_source_effects(engine,stream,oper
               if row['name']==actions[0][0]]
     assert len(proposed)==2
     for actual,(_,expected) in zip(proposed,actions):
+        if operation=='derive':
+            assert set(actual)=={'name','operation','save_as','params'}
+            assert json.loads(actual['params'])=={'group_by':['day'],'agg':{'amount':['sum']}}
         for key,value in expected.items():
+            if operation=='derive' and key in {'group_by','aggregations'}:continue
             assert actual[key]==value
     errors=[m.get('tool_issue',{}) for m in loop.messages]
     assert not any(e.get('code')=='stale_request_source' for e in errors)

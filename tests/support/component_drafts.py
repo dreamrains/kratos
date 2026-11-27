@@ -162,11 +162,12 @@ def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()
     current_read=read if read is not None and read.snapshot.digest==snapshot.digest else None
     disclosure=current_read.review_context.get('current_disclosure') if current_read is not None else None
     quantities=current_read.quantity_refs if current_read is not None else None
+    projection=current_read.projection if current_read is not None else None
     if (service is None or service.snapshot.digest!=snapshot.digest or service.current_disclosure!=disclosure
-            or service.quantity_refs!=quantities):
+            or service.quantity_refs!=quantities or service.delivery_projection!=projection):
         service=PublicationService(snapshot,auditor=lambda request:_review_once(loop,request),
             prior_context=current_read.review_context if current_read is not None else None,
-            quantity_refs=quantities,
+            quantity_refs=quantities, delivery_projection=projection,
             execution_texts=execution_parameter_texts(loop.context,snapshot.as_dict()),
             product_detail_paths=current_read.product_detail_paths if current_read is not None else None,
             model_view_issue=getattr(loop,'_publication_model_view_issue',None))

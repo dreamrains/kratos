@@ -249,7 +249,10 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
         receipts = deepcopy(loop.context.analysis_state.tool_receipts)
         follow = _ContextAuthor(old, prose[history_part], continued=True, authorization_permissions='all')
         review.follow = True
-        review.authorization_permissions = ('tool_search', 'read_file', 'continue_analysis')
+        # This new explanation may read the exact published subject. It has
+        # no permission to turn that context into a continued business action.
+        review.authorization_permissions = ('tool_search', 'read_file')
+        review.authorization_answer_refs=[{'answer_ref':ref['answer_id'],'product_refs':None}]
         loop.client = fixed_client(follow, sdk)
         question = '基于刚才六来源结果，解释为什么相对变化一致而绝对变化不同，不要只回原答链接，也不要重复计算。'
         review.review_originals.add(question)
@@ -313,6 +316,7 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
         follow = _ContextAuthor(old, reason, continued=False, authorization_permissions='all')
         loop.client = fixed_client(follow, sdk)
         review.authorization_permissions = ('tool_search', 'read_file')
+        review.authorization_answer_refs=[{'answer_ref':ref['answer_id'],'product_refs':None}]
         review.review_originals.add(question)
         review.review_texts.update([reason])
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': question}))

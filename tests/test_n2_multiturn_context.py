@@ -932,7 +932,7 @@ def test_publication_review_does_not_open_over_budget_optional_knowledge(engine,
         {'reads':reads, 'request':review, 'formal_answer_id':answer['answer_id']}, ensure_ascii=False), 'utf8')
 
 
-def test_reply_candidates_and_workbench_open_only_selected_history(engine, tmp_path, monkeypatch):
+def test_reply_candidates_and_exact_evidence_open_only_selected_history(engine, tmp_path, monkeypatch):
     from data_agent.agent.publication import runtime
     from data_agent.web.app import create_app
     from tests.test_native_business_contracts import seed
@@ -1858,13 +1858,14 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
     change = '请把 m06_promo 改用本轮附件 refund-current.csv，载入 refund_current，报告新版 amount 合计。'
     _single_business_publish(loop, _single_business_upload(loop, 300, 'refund-current.csv', dated=True),
                              300, user=change, alias='refund_current', previous_alias='m06_promo')
-    _single_business_upload(loop, 400, 'independent.csv', dated=True)
+    ticket=_single_business_upload(loop, 400, 'independent.csv', dated=True)
     independent = '请计算本轮独立附件 independent.csv 的记录数。'
     continued = '沿用小雪豹那项的当前附件，补记录数。'
     question = independent + continued if independent_first else continued + '另' + independent
     business, = [req['id'] for req in loop.context.analysis_state.answer_requirements
                  if req.get('request_root') and req['original_text'] == original]
-    local = [('describe_dataset', {'name':'independent','record_count':True,'sum_columns':[]})]
+    local = [('load_data',{'source':'upload:'+ticket.upload_id,'name':'independent'}),
+             ('describe_dataset', {'name':'independent','record_count':True,'sum_columns':[]})]
     history = [('continue_analysis', {'task_id':business, 'obligations':[{
                    'dataset':'refund_current','source_text':continued,
                    'scope':{'datasets':['refund_current'],'quantity':'rows'}}]}),
@@ -1887,7 +1888,7 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
                                             for i, (name,args) in enumerate(actions)])
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
-    author = Author(question, [], ('start_analysis','continue_analysis','describe_dataset'), [],
+    author = Author(question, [], ('load_data','start_analysis','continue_analysis','describe_dataset'), [],
                     select=original, statistic='rows')
     author.scope_datasets=('independent','refund_current')
     author.scope_businesses=(business,)
@@ -1975,7 +1976,7 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
     from tests.test_upload_object_binding import _single_business_upload
 
     loop, _ = engine
-    _single_business_upload(loop, 400, 'independent.csv', dated=True)
+    ticket=_single_business_upload(loop, 400, 'independent.csv', dated=True)
     base = '请计算本轮独立附件 independent.csv 的 amount 合计。'
     dataset = 'independent'
     if case == 'standby-load':
@@ -2006,6 +2007,8 @@ def test_reviewed_r43_original_and_action_boundary(engine, tmp_path, case):
         ('start_analysis', start),
         ('describe_dataset', {'name': dataset, 'sum_columns': ['amount'], 'record_count': False}),
     ]
+    if case in {'requested','sibling-omitted'}:
+        actions.insert(0,('load_data',{'source':'upload:'+ticket.upload_id,'name':'independent'}))
     if case.endswith('-load'):
         upload, = loop._current_uploads['uploads']
         actions = [('load_data', {'source': 'upload:' + upload['upload_id'], 'name': 'standby_alias'})]
@@ -2091,7 +2094,7 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
     from tests.test_upload_object_binding import _single_business_upload
 
     loop, _ = engine
-    _single_business_upload(loop, 400, 'independent.csv', dated=True)
+    ticket=_single_business_upload(loop, 400, 'independent.csv', dated=True)
     question = {
         'standby':'不要使用附件，independent.csv 只作备用。',
         'other-source':'请用现有 orders 的数据拟合，附件只作备用。',
@@ -2099,19 +2102,20 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
     start = ('start_analysis', {'datasets':['independent']})
     fit = ('curve_fitting', {'name':'independent', 'x_col':'date', 'y_col':'amount'})
     proposed_fit = fit
-    batches = [[start, proposed_fit]]
+    batches = [[('load_data',{'source':'upload:'+ticket.upload_id,'name':'independent'}), start, proposed_fit]]
     sdk = []
 
     class FitAuthor(ReturnAuthor):
         def chat(self, messages, system='', tools=None, **kwargs):
             if is_authorization_request(tools):
                 doc = json.loads(messages[-1]['content'])
-                permitted = {'standby':(), 'one-slot':('start_analysis',)}.get(
-                    case, ('start_analysis', 'curve_fitting'))
+                permitted = {'standby':(), 'one-slot':('load_data','start_analysis')}.get(
+                    case, ('load_data','start_analysis', 'curve_fitting'))
                 response = authorization_response(doc, permitted=permitted)
                 grant = response.tool_calls[0].arguments['business_scope']
-                grant['datasets'] = [name for name in ('orders',) if name in doc['source_identities']] if case=='other-source' else grant['datasets']
-                if case=='other-source': grant['files'] = []
+                if case=='other-source':
+                    grant['sources']=[row for row in grant['sources'] if row['source_ref']=='orders']
+                    grant['files']=[]
                 if case=='changed-arguments':
                     grant['parameter_limits'] = [{'tool':'curve_fitting','parameter':'scenario_points','values':[None]}]
                 response.tool_calls[0].raw_arguments = json.dumps(response.tool_calls[0].arguments, ensure_ascii=False)
@@ -2146,7 +2150,8 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
             if call.name == 'curve_fitting':
                 workspace = loop.context.workspace
                 old = workspace._publication_data_identity('independent')
-                workspace.add('independent', pd.DataFrame({'date':['2026-01-01', '2026-01-02'], 'amount':[5, 6]}))
+                from tests.support.source_units import external_source_write
+                external_source_write(loop,'independent', pd.DataFrame({'date':['2026-01-01', '2026-01-02'], 'amount':[5, 6]}))
                 assert workspace._publication_data_identity('independent') != old
             return original_dispatch(call, *args, **kwargs)
 
@@ -2162,7 +2167,8 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
 
             workspace = loop.context.workspace
             original = workspace._publication_data_identity('independent')
-            workspace.add('independent', pd.DataFrame({'date':['2026-01-01','2026-01-02'], 'amount':[5,6]}))
+            from tests.support.source_units import external_source_write
+            external_source_write(loop,'independent', pd.DataFrame({'date':['2026-01-01','2026-01-02'], 'amount':[5,6]}))
             assert workspace._publication_data_identity('independent') != original
     state = loop.context.analysis_state
     receipts = [r for r in state.tool_receipts if r['tool_name'] in {'start_analysis','curve_fitting'}]
@@ -2186,7 +2192,7 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
     c14, = [r for r in sdk if r['purpose'] == 'execution_authorization']
     doc = json.loads(c14['messages'][-1]['content'])
     assert 'attachment_analysis' not in doc
-    assert {action['name'] for action in doc['proposed_actions'].values()} == {'start_analysis', 'curve_fitting'}
+    assert {action['name'] for action in doc['proposed_actions'].values()} == {'load_data','start_analysis', 'curve_fitting'}
     fit_action, = [action['action']['arguments'] for action in doc['proposed_actions'].values()
                    if action['name'] == 'curve_fitting']
     assert fit_action['name'] == 'independent'
@@ -2232,7 +2238,7 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
                 from data_agent.agent.request_context import current_request_root
 
                 def refuse_consumer_selection(*args, **kwargs):
-                    pytest.fail('Workbench must consume the publication selection.')
+                    pytest.fail('Current body must consume the existing publication selection.')
                 state = loop.context.analysis_state
                 with monkeypatch.context() as patch:
                     patch.setattr(presentation_scope, 'presentation_products', refuse_consumer_selection)
@@ -2258,8 +2264,8 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
     else:
         assert len(receipts) == 1 and values == {('orders', 180)}
         assert len(permissions) == 1
-        live = '\n'.join((row.get('reply_content', '') for row in previews))
-        assert '180' in live and '记录数：12' not in live
+        assert previews==[], 'Optional unselected products have no host-default inline owner.'
+        assert '180' in answer['body'] and '记录数：12' not in answer['body']
 
 
 @pytest.mark.parametrize('select_optional,permit_optional', [(False, True), (True, True), (True, False)])
