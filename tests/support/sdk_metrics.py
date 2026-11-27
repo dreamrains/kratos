@@ -72,11 +72,12 @@ def measured_native_calls(label):
     from data_agent.tools import data_understand,eda,data_transform,forecasting,multifile,curve_fitting,factor_analysis,file_ops,statistics
     from data_agent.session.workspace import Workspace
     from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.agent.publication import products,native,renderer,answer_source,answer_references,accepted_answers,contracts
+    from data_agent.agent.publication import products,native,renderer,answer_source,answer_references,accepted_answers,contracts,runtime,snapshots
+    from data_agent.agent.publication.service import PublicationService
     from data_agent.tools import result_reference
     from data_agent.agent.execution_authorization import read_authorization_record,read_authorization_original
     from data_agent.agent.operation_effects import capture_execution_binding,seal_execution_binding
-    from data_agent.session.history import load_canonical_history
+    from data_agent.session.history import load_canonical_history,commit_accepted_answer
     from copy import deepcopy as copy_original
     functions={
         'frame.validate':turns.RequestFrame.validate,
@@ -132,6 +133,14 @@ def measured_native_calls(label):
         'input.commit':Workspace.commit_ingestion,
         'input.namespace_beforeimage':Workspace._namespace_transaction.__wrapped__,
         'terminal.beforeimage':turns.terminal_state_transaction.__wrapped__,
+        'terminal.prepare':turns.prepare_terminal_draft,
+        'publication.snapshot':snapshots.snapshot_for_turn,
+        'publication.service':PublicationService.__init__,
+        'publication.publish':runtime.publish,
+        'publication.compose':PublicationService.publish,
+        'publication.once_review':PublicationService._evaluate_review,
+        'publication.commit':runtime.commit,
+        'answer.save':commit_accepted_answer,
         'state.serialize':AnalysisSessionState.to_dict,
         'file.page_owner':file_ops._read_file_page,
         'history.read':load_canonical_history,

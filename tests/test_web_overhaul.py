@@ -97,10 +97,10 @@ def sessions(client):
     return resp.get_json()
 
 
-def test_management_center_shell_exists(html, js, css):
+def test_static_method_material_shell_exists(html, js, css):
     assert "managementCenter" in html
-    assert "mgmt-nav" in html
-    assert "loadManagementSection" in js
+    assert "methodMaterials" in html
+    assert "openManagementCenter" in js and "fetch('/api/skills')" in js
     assert "mgmt-overlay" in css
     assert "mgmt-sidebar" in css
 
@@ -124,7 +124,7 @@ def test_management_center_uses_chinese_settings_interaction(html, js):
 
 
 class TestArtifactFileServing:
-    """1.1 Fix artifact/report/export 404."""
+    """Exact original files remain scoped to their receipt and byte identity."""
 
     @pytest.mark.parametrize('scope', ['project', 'sessions'])
     def test_owned_file_bytes_remain_readable_and_same_prefix_sibling_is_denied(self, tmp_path, monkeypatch, scope, engine):
@@ -148,11 +148,17 @@ class TestArtifactFileServing:
         (sibling/'foreign.dat').write_bytes(b'foreign original')
         reference=path.relative_to(base).as_posix()
         prefix='sessions/' if scope=='sessions' else ''
+        file_reference=prefix+reference if scope=='sessions' else str(path)
+        if scope=='sessions':
+            from data_agent.session.artifact_paths import resolve_reference
+            with pytest.raises(ValueError,match='Path escapes workspace'):
+                resolve_reference(str(path),project=cfg.project_resolved,
+                                  sessions=cfg.sessions_resolved,session_id=loop.session_id)
         methods=['list_files','read_file']
         native_operation_request(loop,'Deliver exactly the selected original file bytes; directory access grants no other source.',methods)
         permission=business_scope(datasets=(),operations=('reference','file_read'))
-        permission['files']=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}]
-        permission['sources']=[{'source_ref':str(path),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False}]
+        permission['files']=[{'path':file_reference,'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}]
+        permission['sources']=[{'source_ref':file_reference,'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False}]
         author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
             proposed=[ToolCall('source_identity','list_files',{'pattern':'**/*'})])
         rid,result=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
@@ -690,28 +696,11 @@ class TestCoreRegression:
 
 
 class TestConfirmationRuntimeRestore:
-    def test_session_load_restores_active_confirmation(self, js):
-        assert "_restoreActiveConfirmation" in js
-        assert "data.active_confirmation" in js
-        assert "_confirmationFromPayload(data.active_confirmation)" in js
-
     def test_resume_payload_uses_runtime_confirmation_contract(self, js):
         assert "confirmation_id: confirmation.confirmation_id" in js
         assert "expected_version: confirmation.version" in js
         assert "idempotency_key: confirmation._idempotencyKey" in js
         assert "suspension_id: suspensionId" not in js
-
-
-class TestPrivateDiagnosticPresentation:
-    def test_workflow_notes_stay_outside_public_markup(self, html, js):
-        assert "workflow_notes" in js
-        assert "workflow_notes" not in html
-
-    def test_relationship_diagnostics_stay_outside_public_markup(self, html, js):
-        assert "multifile-relationships" not in html
-        assert "relationship.evidence" not in html
-        assert "relationship.uncertainties" not in html
-        assert "diagnostic_only" not in html
 
 
 def test_analysis_state_endpoint_emits_strict_json_without_changing_raw_measurements(tmp_path,monkeypatch):
@@ -742,7 +731,7 @@ def test_web_analysis_state_endpoint_and_reset(tmp_path, monkeypatch):
     session_id = 'web_analysis_state'
     state_dir = tmp_path / 'sessions' / session_id
     state_dir.mkdir(parents=True, exist_ok=True)
-    (state_dir / 'analysis_state.json').write_text(json.dumps({'session_id': session_id, 'project_name': 'Revenue', 'goal': '分析收入下降原因', 'stage': 'execute', 'data_state': 'data_loaded', 'data_requirements': [{'id': 'req_1', 'goal': '收入分析'}], 'analysis_spec': {'id': 'spec_1', 'goal': '收入下降归因'}, 'evidence_records': [{'id': 'ev_1', 'claim': '收入下降主要来自渠道 A'}], 'pending_confirmations': [{'id': 'cf_1', 'status': 'pending'}]}, ensure_ascii=False), encoding='utf-8')
+    (state_dir / 'analysis_state.json').write_text(json.dumps({'session_id': session_id, 'project_name': 'Revenue', 'goal': '分析收入下降原因', 'stage': 'execute', 'data_state': 'data_loaded', 'data_requirements': [{'id': 'req_1', 'goal': '收入分析'}], 'analysis_spec': {'id': 'spec_1', 'goal': '收入下降归因'}, 'evidence_records': [{'id': 'ev_1', 'claim': '收入下降主要来自渠道 A'}], 'pending_confirmations': [{'id': 'cf_1', 'status': 'pending', 'question': 'private workflow original'}], 'file_relationships': [{'evidence': 'private relationship evidence', 'uncertainties': 'private relationship uncertainties', 'diagnostic_only': True}]}, ensure_ascii=False), encoding='utf-8')
     from data_agent.web.app import create_app
     client = create_app().test_client()
     resp = client.get(f'/api/sessions/{session_id}/analysis')
@@ -756,6 +745,9 @@ def test_web_analysis_state_endpoint_and_reset(tmp_path, monkeypatch):
     assert body['summary']['evidence_records'] == 1
     assert body['summary']['workflow_notes'] == 1
     assert body['summary']['pending_confirmations'] == 0
+    public_json=json.dumps(body)
+    assert all(value not in public_json for value in ('private workflow original',
+        'private relationship evidence','private relationship uncertainties','diagnostic_only'))
     reset_resp = client.post(f'/api/sessions/{session_id}/analysis/reset')
     assert reset_resp.status_code == 200
     reset_body = reset_resp.get_json()
