@@ -304,3 +304,55 @@ def test_fixed_native_review_accepts_only_predeclared_business_proposal_shapes(f
         with pytest.raises(AssertionError, match='Unknown business proposal kind/scope'):
             author.validate_review_input(view)
     assert view==before and not author.audit_requests
+
+
+def test_browser_author_uses_actual_uploads_and_keeps_three_format_downloads(engine, tmp_path):
+    import hashlib
+    import io
+    import pandas as pd
+    from urllib.parse import quote
+    from tests.support.n2_browser_author import N2BrowserAuthor, DOWNLOAD_QUESTION
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.test_n2_publication_simplification import sealed_file
+    from tests.test_shared_contract_normal_chains import _app, _events, _answer
+
+    fixture_loop, _ = engine
+    fixture_loop._reset_turn_tracking()
+    author=N2BrowserAuthor(RunTrace(tmp_path))
+    requests=[]
+    app,manager=_app(fixed_client(author,requests),fixed_client(author,requests))
+    sid='browser_author_formats'
+    expected=pd.DataFrame({'date':['2026-09-01','2026-09-02'],'amount':[10,11]})
+    with app.test_client() as http:
+        tickets=[]
+        for i in range(1,7):
+            name=f'M03-source-{i}.csv'
+            raw=sealed_file(name)
+            response=http.post('/api/upload',data={'file':(io.BytesIO(raw),name)})
+            assert response.status_code==200
+            ticket=response.get_json()
+            assert ticket['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+            tickets.append(ticket)
+        events=_events(http.post('/api/chat',json={'session_id':sid,
+            'message':author.matrix['M03']['prompts'][0],'uploads':tickets}))
+        loop,_,first=_answer(http,manager,sid,events)
+        assert len(first['artifact_refs'])==6 and all(o['status']=='answered' for o in first['requirement_outcomes']),first['issues']
+        initial_calls=[r['id'] for r in loop.context.analysis_state.tool_receipts
+                       if r['tool_name'] in {'compare_periods','create_chart'}]
+        assert len(initial_calls)==12
+        events=_events(http.post('/api/chat',json={'session_id':sid,'message':DOWNLOAD_QUESTION}))
+        loop,_,answer=_answer(http,manager,sid,events)
+        assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
+        assert [r['id'] for r in loop.context.analysis_state.tool_receipts
+                if r['tool_name'] in {'compare_periods','create_chart'}]==initial_calls
+        assert len(answer['artifact_refs'])==3
+        for artifact in answer['artifact_refs']:
+            response=http.get('/api/files/'+quote(f"sessions/{sid}/{artifact['path']}",safe='/'))
+            assert response.status_code==200
+            assert artifact['sha256']=='sha256:'+hashlib.sha256(response.data).hexdigest()
+            suffix=artifact['path'].rsplit('.',1)[1]
+            actual=(pd.read_csv(io.BytesIO(response.data)) if suffix=='csv' else
+                    pd.read_excel(io.BytesIO(response.data)) if suffix=='xlsx' else
+                    pd.read_json(io.StringIO(response.data.decode('utf-8')),convert_dates=False))
+            pd.testing.assert_frame_equal(actual,expected)
+    (tmp_path/'browser-author-sdk.json').write_text(json.dumps(requests,ensure_ascii=False),encoding='utf-8')

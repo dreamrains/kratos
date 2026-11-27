@@ -50,7 +50,8 @@ def test_original_s06_normal_unresolved_choice_preserves_independent_original(en
 
     def events(resp):
         return [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
-    _, cfg = engine
+    fixture_loop, cfg = engine
+    fixture_loop._reset_turn_tracking()
     with app.test_client() as http:
         ticket = http.post('/api/upload', data={'file': (io.BytesIO(b'amount,coupon_cost,channel_cost\n10,1,2\n20,2,3\n'), 'sales.csv')}, content_type='multipart/form-data').get_json()
         model.ticket = ticket
@@ -220,12 +221,9 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
                 self.withdrawal_bound = True
             if self.phase == 'followup':
                 slot = next((slot for slot, answer in view['answer_slots'].items() if answer == self.original_id))
-                from tests.support.primary_text import exact_ref
-                from tests.support.publication_runtime import expand_answer_references
                 from tests.support.rewrite_author import rewrite_response
-                number=exact_ref(expand_answer_references(view),self.original_count_id,[])
                 return rewrite_response(view,source_answer=slot,audience='plain',scope='turn',
-                    content=[dict(purpose='interpretation',runs=[{'text':'原文件共'},{'ref':number},{'text':'条记录，仅表示该文件的行数。'}])],
+                    content=[dict(purpose='interpretation',text='原文件的记录数仅表示该文件的行数。')],
                     call_id='original_p6_rewrite_'+str(len(messages)))
             result = super().chat(messages, system=system, tools=tools, **kw)
             if self.phase == 'initial' and result.tool_calls and (result.tool_calls[0].name == 'submit_answer'):
@@ -234,7 +232,7 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
             return result
     model = Model(initial, dataset, 'describe_dataset', dict(name=dataset, record_count=True, sum_columns=[]), [], authorization_permissions='all')
     model.review_originals.update({initial, pending, changed, *['解释最早那次全表行数，第' + str(index + 1) + '轮。' for index in range(21)]})
-    model.review_texts.add('原文件共12条记录，仅表示该文件的行数。')
+    model.review_texts.add('原文件的记录数仅表示该文件的行数。')
     frame = pd.DataFrame(dict(date=pd.date_range('2026-09-01', periods=12), amount=[10.0] * 12))
     loop, first = _joint_http_answer(engine, tmp_path, model, [dataset], [frame], 'original_p6_joint')
     sid = loop.session_id
@@ -369,6 +367,7 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
         def __init__(self, text, *, initial=False, continue_business=False):
             args = dict(name=name, record_count=initial, sum_columns=[] if initial else ['amount'])
             super().__init__(text, name, 'describe_dataset', args, [], [('continue_analysis', {})] if continue_business else [], authorization_permissions='all')
+            self.review_originals.update({'加载附件将其命名为sales，报告全表行数。','报告sales的amount合计，故障场景artifact。','报告sales的amount合计，故障场景save。','故障已解除，现在报告sales的amount合计。'})
             self.initial = initial
             self.continued_original = '报告sales的amount合计，故障场景artifact。' if continue_business else None
             if continue_business:
@@ -541,10 +540,10 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
         real_stream=AgentLoop.stream_turn
         def observed(target,*a,**kw):
             for event in real_stream(target,*a,**kw):
-                if target is loop and event['type']=='text_delta':observe(event['text'],'first_public_delta')
+                if target.session_id==sid and event['type']=='text_delta':observe(event['text'],'first_public_delta')
                 yield event
         monkeypatch.setattr(AgentLoop,'stream_turn',observed)
-        manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager.get_or_create=lambda **kw:loop
+        manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
         app=create_app();app.config['agent_manager']=manager
         with app.test_client() as http:
             response=http.post('/api/chat',json=dict(session_id=sid,message=content));rows=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
@@ -556,7 +555,9 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
         if case!='disconnect':observe(body,'sync_return')
     saved=load_session(sid);owners=[m for m in saved['messages'] if m.get('answer_ref')]
     if case=='disconnect':
-        assert not owners and not timeline and not loop.context.analysis_state.accepted_answers
+        assert not owners and not timeline
+        actual_loop=manager.get(sid) if streaming else loop
+        assert actual_loop is not None and not actual_loop.context.analysis_state.accepted_answers
     else:
         assert len(owners)==1 and len(timeline)==2 and model.finals==(2 if case=='revision' else 1)
         answer=read_answer(sid,owners[0]['answer_ref']);assert answer['body']==body and '180' in body and all(v['status']=='answered' for v in answer['requirement_outcomes'])
@@ -593,6 +594,7 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_eviden
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
                 self.authorization_permissions='none' if self.followup else ('load_data','compare_periods','start_analysis','tool_search')
+                if self.followup:self.authorization_answer_refs=[{'answer_ref':self.original_id,'product_refs':None}]
                 return super().chat(messages,tools=tools,system=system,**kw)
             from data_agent.agent.compact import COMPACTION_INSTRUCTIONS
             if system==COMPACTION_INSTRUCTIONS:
@@ -699,7 +701,14 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
                 self.delegate.review_originals.update(self.originals)
                 self.delegate.hypothesis_relations={up:'supported' if n<8 else 'refuted' if n>=9 else 'unresolved',flat:'refuted' if 3<=n<8 else 'unresolved',cause:'unresolved'}
                 self.prepared=n
-            return self.delegate.chat(messages,system=system,**kw)
+            try:return self.delegate.chat(messages,system=system,**kw)
+            except Exception:
+                if is_publication_review(system):
+                    import traceback
+                    with (tmp_path/'b04-review-first-deviation.jsonl').open('a',encoding='utf-8') as out:
+                        out.write(json.dumps(dict(step=self.number,originals=self.originals,
+                            request=json.loads(messages[-1]['content']),failure=traceback.format_exc()),ensure_ascii=False)+'\n')
+                raise
         def stream_chat_structured(self,*args,**kw):
             from data_agent.llm.client import StreamComplete
             yield StreamComplete(self.chat(*args,**kw))
@@ -809,7 +818,8 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
     from data_agent.llm.client import Response, ToolCall, StreamTextDelta, StreamComplete
     from data_agent.agent.context import use_agent_context
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures, P4_REQUESTS, P4_CARD_METRICS, ScriptedClient
-    _, cfg = engine
+    fixture_loop, cfg = engine
+    fixture_loop._reset_turn_tracking()
     (cfg.workspace_resolved / 'inbox').mkdir(parents=True, exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
     names = ['f2']

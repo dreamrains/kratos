@@ -47,7 +47,8 @@ def selected_baseline_metadata(loop, frame, baseline, answer_ref, *, native_read
             from data_agent.agent.publication.accepted_answers import _archive_product_failure
             if not getattr(error, '_product_view_diagnostic_attempted', False):
                 _archive_product_failure(loop, frame, None, '', error, None, None, None, None,
-                    selection={'metadata_selection': proof, 'workspace_scope': vars(loop.context.workspace_scope)},
+                    selection={'metadata_selection': proof, 'workspace_scope': {**vars(loop.context.workspace_scope),
+                        'allowed_datasets': sorted(loop.context.workspace_scope.allowed_datasets)}},
                     stage='selected_metadata_read')
         except Exception:
             pass  # Diagnostics cannot mask the original product refusal.

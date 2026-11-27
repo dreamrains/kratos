@@ -15,7 +15,7 @@ from tests.test_filter_scope_proof import _frame, _run_filter_actions, CONDITION
 
 
 class WindowReview:
-    def __init__(self, original, declaration, statement, *, missing_chart=False, wrong_window=False, chart_declaration=None):
+    def __init__(self, original, declaration, statement, *, missing_chart=False, wrong_window=False, chart_declaration=None, chart_title=None):
         from tests.support.publication_runtime import _NativeProductModel
         self.guard = _NativeProductModel('', None, None, None, [], review_original=original,
                                          review_proposals=[declaration, *([chart_declaration] if chart_declaration else [])])
@@ -23,6 +23,8 @@ class WindowReview:
         self.original, self.statement = original, statement
         self.missing_chart, self.wrong_window = missing_chart, wrong_window
         self.requests = []
+        self.chart_title=chart_title
+        if chart_title is not None:self.guard.review_titles.add(chart_title)
 
     def chat_once(self, messages, system='', response_format=None, **kwargs):
         assert response_format == {'type': 'json_object'}
@@ -53,8 +55,8 @@ class WindowReview:
                 row.update(relation='supported', limitations=['仅原窗口均值；不代表全表，不证明因果。'])
                 if self.wrong_window:
                     row.update(disposition='gap', relation='unresolved', limitations=['原执行窗口不同，原命题未完成。'])
-            elif part['kind']=='style':
-                assert part.get('purpose')=='chart_presentation' and part['text']=='独立可选原窗口图'
+            elif part['kind'] in {'style','constraint'}:
+                assert part.get('purpose')=='chart_presentation' and part['text']==self.chart_title
             else:
                 assert part['kind'] == 'request'
                 if part.get('purpose') != 'business_obligation':
@@ -148,7 +150,7 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
     assert measurement['request_requirement_id']==root['id']
     assert not hasattr(state,'analysis_plan')
     reviewer = WindowReview(original, declaration, statement, missing_chart=missing_chart, wrong_window=wrong_window,
-                            chart_declaration=chart_declaration)
+                            chart_declaration=chart_declaration,chart_title=chart_arguments['title'] if lose_optional_chart else None)
     sdk = []
     loop.auxiliary_llm_client = fixed_client(reviewer, sdk)
     with use_agent_context(loop.context):
@@ -258,6 +260,8 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
         preparatory_calls=[('continue_analysis',{})],
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'original','quantity':'mean'}], authorization_permissions='all')
     reviewer=WindowReview(inputs['original'],inputs['declaration'],inputs['statement'])
+    reviewer.guard.authorization_permissions=('continue_analysis','describe_dataset','tool_search')
+    reviewer.guard.authorization_source_refs=('original','native_child')
     declare_review_original(reviewer.guard,original=prompt,proposals=[declaration])
     sdk=[]
     loop.client,loop.auxiliary_llm_client=main,fixed_client(reviewer,sdk)
@@ -421,10 +425,11 @@ def test_three_original_hypothesis_requests_keep_exact_facts_relations_and_reada
     root=next(req for req in a['source_snapshot']['requirements'] if req['source_request']=='需要区分订单量因果影响')
     outcome=next(o for o in a['requirement_outcomes'] if o['requirement_id']==root['id'])
     assert outcome['status']=='partial'
-    request_trace=next(t for t in a['render_trace'] if t['kind']=='request' and root['id'] in t['requirement_ids'])
+    request_trace=next(t for t in a['render_trace'] if t['kind']=='gap' and t.get('ref')==root['id'])
     explanation=rendered_text(a,request_trace)
     assert explanation and explanation not in {ref['answer_id'] for ref in state.accepted_answers}
-    assert '候选解释：orders cause amount changes' in explanation and '未决' in explanation
+    assert '需要区分订单量因果影响' in explanation and ('未核' in explanation or '未完成' in explanation)
+    assert '候选解释：orders cause amount changes' in rendered_text(a,r) and '未决' in rendered_text(a,r)
     before={cfg.sessions_resolved/loop.session_id/ref['path']:(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes() for ref in state.accepted_answers}
     app=create_app();app.config['agent_manager']=AgentManager(client_factory=lambda **_:object())
     def cold():
@@ -490,6 +495,7 @@ def test_named_version_replacement_keeps_original_answers_and_publishes_only_new
                 ('replace_current_analysis_source',{'data':'orders','replacement':'orders'}),
                 ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],root_kind='result', authorization_permissions='all')
             self.review_originals.update({'登记这些竞争假设；本轮仅登记候选，不验证成立。','当前描述假设','需要区分订单量因果影响','保留当前 amount 趋势原测量'})
+            self.review_hypotheses.update({'amount changes','orders cause amount changes'})
             from data_agent.tools.registry import registry
             for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
             self.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','metric':'amount','statistic':'sum'},
@@ -503,7 +509,7 @@ def test_named_version_replacement_keeps_original_answers_and_publishes_only_new
             response=super().review_live(view)
             document=json.loads(response.text)
             for slot,part in view['parts'].items():
-                if part['kind']=='request' and part['text']!=content:
+                if part['kind']=='hypothesis' or part['kind']=='request' and part['text']!=content:
                     document['decisions'][slot].update(disposition='gap',
                         reason='Original new sum is computed; old hypotheses have not been reverified on the new source.')
             from data_agent.llm.client import Response

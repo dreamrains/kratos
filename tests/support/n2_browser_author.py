@@ -4,8 +4,11 @@ import json
 from pathlib import Path
 import time
 
-from tests.test_n2_publication_simplification import ReceiptAuthor, ACTION, comparison_registration, curve_registration
+from tests.test_n2_publication_simplification import ReceiptAuthor, ACTION, comparison, curve, comparison_registration, curve_registration
 
+
+DOWNLOAD_QUESTION='请将当前 M03-source-1 的全部原记录分别导出为 CSV、Excel 和 JSON；不重新进行比较或图表计算。'
+DOWNLOAD_FORMATS=(('csv','output/M03-source-1.csv'),('excel','output/M03-source-1.xlsx'),('json','output/M03-source-1.json'))
 
 def missing_orders_action():
     return 'start_analysis', {'datasets':['missing_orders']}
@@ -14,6 +17,7 @@ def missing_orders_action():
 class N2BrowserAuthor(ReceiptAuthor):
     def __init__(self, trace, terminal_probe='normal'):
         super().__init__([],lambda row:False)
+        self.authorization_permissions='none'
         self.trace=trace
         self.terminal_probe=terminal_probe
         self.configured=set()
@@ -27,24 +31,23 @@ class N2BrowserAuthor(ReceiptAuthor):
             for proposal in [*curve_registration(['M02-retention'], self.matrix['M02']['prompts'][0])[1]['obligations'],
                 *comparison_registration([f'M03-source-{i}' for i in range(1,7)],self.matrix['M03']['prompts'][0])[1]['obligations']])
         self.review_titles.update(f'M03-source-{i}' for i in range(1,7))
+        self.review_originals.add(DOWNLOAD_QUESTION)
+
+    def _original(self, text):
+        import re
+        bare=lambda value:re.sub(r'\n分析文件: [^\n]+', '', str(value)).strip()
+        if text==DOWNLOAD_QUESTION:return text
+        originals=[prompt for name in ('M01','M02','M03') for prompt in self.matrix[name]['prompts']]
+        matches=[original for original in originals if bare(original)==bare(text)]
+        assert len(matches)==1, 'N2 fixed browser input is outside the frozen original questions'
+        return matches[0]
 
     def _configure(self, view, messages):
         from data_agent.agent.request_context import answer_request_text
         rid=view['request_source']['message_ref']
         if rid in self.configured:return
         self.configured.add(rid)
-        import re as _re
-        def _bare(text):
-            # The browser always appends its file annotation; the frozen matrix
-            # carries it only where the original wording did. Compare without it.
-            return _re.sub(r'\n分析文件: [^\n]+', '', str(text)).strip()
-        q=answer_request_text(view, messages)
-        if not any(q == row for rows in self.matrix.values() for row in rows['prompts']):
-            for rows in self.matrix.values():
-                for candidate in rows['prompts']:
-                    if _bare(candidate) == _bare(q):
-                        q = candidate
-                        break
+        q=self._original(answer_request_text(view, messages))
         self.actions=[];self.terminal_content=[]
         self.choose=lambda row:bool(row.get('members')) or row['kind']=='artifact'
         m=self.matrix
@@ -63,6 +66,7 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.actions=[('start_analysis',{'datasets':['M01-action']}),('compare_periods',{'name':'M01-action','date_col':'date','metrics':metrics,'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'})]
             self.terminal_content=[{'purpose':'interpretation','text':'净贡献随销售增加，但成本每单也上升；销售增长不能单独证明投放有效。'}, {'purpose':'conditional_action','text':ACTION}]
         elif q==m['M02']['prompts'][0]:
+            self.choose=curve
             self.actions=[curve_registration(['M02-retention'],q),('curve_fitting',{'name':'M02-retention','x_col':'day','y_col':'retention','scenario_points':[30],'value_scale':'unknown'})]
             self.terminal_content=[{'purpose':'interpretation','text':'观测留存持续下降，后段绝对降幅收窄。各拟合族在观测区间外的情景分歧明显；样本内拟合优度不能证明外推可靠。'}, {'purpose':'limitation','text':'未来真实留存未知；各族仅为拟合情景，未做留出验证、回测或外部验证，不能当作已验证预测。原始尺度与单位未知。'}]
         elif q==m['M03']['prompts'][0]:
@@ -70,12 +74,16 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.actions=[comparison_registration(names, q)]
             self.actions += [('compare_periods',{'name':n,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for n in names]
             self.actions += [('create_chart',{'data':n,'chart_type':'line','x_col':'period','y_col':'amount','result_ref':'$comparison_result:'+n,'purpose':'evidence','scale_mode':'raw','title':n}) for n in names]
-            self.choose=lambda row:row['kind']=='artifact'
+            self.choose=lambda row:row['kind']=='artifact' or comparison(row)
             self.terminal_content=[{'purpose':'interpretation','text':'各来源后期金额均高于前期；这里只比较各源自身变化，不作跨源合计。相邻两日观测不足以判断长期趋势或干预效果。'}]
         elif q==m['M03']['prompts'][1]:
             self.actions=[('continue_analysis',{})]
             self.choose=lambda row:False
             self.terminal_content=[{'purpose':'interpretation','text':'各源原比较与正式图仍可从原答查看，本轮沿用原口径。'}]
+        elif q==DOWNLOAD_QUESTION:
+            self.actions=[('export_data',{'name':'M03-source-1','path':path,'fmt':fmt}) for fmt,path in DOWNLOAD_FORMATS]
+            self.choose=lambda row:(row['kind']=='artifact' and row.get('target',{}).get('tool')=='export_data'
+                and row['target'].get('dataset')=='M03-source-1')
         else:raise AssertionError('N2 fixed browser input is outside the frozen original questions')
         if q==m['M01']['prompts'][3] and self.terminal_probe!='normal':
             code=("result={'value':1}" if self.terminal_probe=='read-set' else
@@ -86,6 +94,14 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.choose=lambda row:False
             self.terminal_content=[]
         self.review_texts.update(row['text'] for row in self.terminal_content)
+        names=({'M01-sales.csv':'M01-sales'} if q==m['M01']['prompts'][2] else
+               {'M01-action.csv':'M01-action'} if q==m['M01']['prompts'][3] else
+               {'M02-retention.csv':'M02-retention'} if q==m['M02']['prompts'][0] else
+               {f'M03-source-{i}.csv':f'M03-source-{i}' for i in range(1,7)} if q==m['M03']['prompts'][0] else {})
+        uploads=view.get('current_uploads',{}).get('uploads',[])
+        assert {row['filename'] for row in uploads}==set(names), 'Original browser upload set differs'
+        self.tickets={names[row['filename']]:deepcopy(row) for row in uploads}
+        self.loaded_names.difference_update(self.tickets)
         self.trace.append('n2_author_configured',request_id=rid,original=q,actions=deepcopy(self.actions))
 
     def review_live(self, view):
@@ -94,6 +110,11 @@ class N2BrowserAuthor(ReceiptAuthor):
         self.audit_requests.append(deepcopy(view))
         selected={p['source'] for p in view['products'].values() if p['kind']=='claim'}
         delivered=[c for c in view['claims'] if c['id'] in selected]
+        if any(part['kind']=='request' and part['text']==DOWNLOAD_QUESTION for part in view['parts'].values()):
+            files=[row for row in view['products'].values() if row['kind']=='artifact']
+            assert len(files)==3 and all(row['type']=='file' and row['dataset']=='M03-source-1' for row in files)
+            assert sorted((row['parameters']['fmt'],row['parameters']['path']) for row in files)==sorted(DOWNLOAD_FORMATS)
+            assert all(row['parameters']['name']=='M03-source-1' for row in files)
         m02=any(part['kind']=='request' and part['text'].partition('\n分析文件: ')[0]==
             self.matrix['M02']['prompts'][0].partition('\n分析文件: ')[0] for part in view['parts'].values())
         if m02:
@@ -115,7 +136,7 @@ class N2BrowserAuthor(ReceiptAuthor):
                 assert part['text'].partition('\n分析文件: ')[0] in self.review_originals,'Unknown original or proposal in fixed N2 browser review'
             elif part['kind']=='text':
                 assert part['text'] in self.review_texts,'Unknown open segment in fixed N2 browser review'
-            elif part['kind']=='constraint':
+            elif part['kind'] in {'style','constraint'}:
                 assert part['purpose']=='chart_presentation' and part['text'] in self.review_titles
             else:
                 raise AssertionError('No fixed N2 browser verdict for this part kind')
@@ -140,9 +161,20 @@ class N2BrowserAuthor(ReceiptAuthor):
         from tests.support.execution_authorization import authorization_response, is_authorization_request
         if is_authorization_request(tools):
             request = json.loads(messages[-1]['content'])
-            if request['current_request']['text'] in self.matrix['M01']['prompts'][:2]:
-                self.trace.append('n2_fixed_authorization', request=request, provider_calls=0)
-                return authorization_response(request, permitted='none')
+            q=self._original(request['current_request']['text'])
+            m=self.matrix
+            if q==DOWNLOAD_QUESTION:permitted,sources=('export_data',),('M03-source-1',)
+            elif q in m['M01']['prompts'][:2]:permitted,sources='none',()
+            elif q==m['M01']['prompts'][2]:permitted,sources=('load_data','start_analysis','describe_dataset','tool_search'),('M01-sales',)
+            elif q==m['M01']['prompts'][3]:
+                permitted=('load_data','start_analysis','tool_search','compare_periods' if self.terminal_probe=='normal' else 'run_python')
+                sources=('M01-action',)
+            elif q==m['M02']['prompts'][0]:permitted,sources=('load_data','start_analysis','curve_fitting','tool_search'),('M02-retention',)
+            elif q==m['M03']['prompts'][0]:permitted,sources=('load_data','start_analysis','compare_periods','create_chart','tool_search'),tuple(f'M03-source-{i}' for i in range(1,7))
+            else:permitted,sources=('continue_analysis','tool_search'),tuple(f'M03-source-{i}' for i in range(1,7))
+            self.authorization_requests.append(deepcopy(request))
+            self.trace.append('n2_fixed_authorization',request=request,provider_calls=0)
+            return authorization_response(request,permitted=permitted,source_refs=sources)
         from tests.support.fixed_compaction import fixed_compaction_response
         summary=fixed_compaction_response(self,messages,system=system,tools=tools,**kw)
         if summary is not None:

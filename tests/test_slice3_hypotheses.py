@@ -570,7 +570,10 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
     with pytest.raises(FileNotFoundError):Context().run(read_products,state,comparison)
     assert any(m.get('answer_id')==answer['answer_id'] and m['content']==answer['body'] for m in history['messages'])
     new_content='改为计算sales的amount当前合计，不继承旧假设状态。'
-    next_model=_NativeOriginalModel(new_content,'sales','describe_dataset',{'name':'sales','record_count':True,'sum_columns':['amount']},[], authorization_permissions='all')
+    next_model=_NativeOriginalModel(new_content,'sales','describe_dataset',{'name':'sales','record_count':True,'sum_columns':['amount']},[],
+        product_filters=[dict(kind='claim',tool='describe_dataset',dataset='sales',statistic='sum',metric='amount')],authorization_permissions=('describe_dataset','tool_search'))
+    declare_review_original(next_model,original=content)
+    next_model.review_hypotheses.update({descriptive,causal})
     loop=app.config['agent_manager'].get_or_create(loop.session_id);loop.client=loop.auxiliary_llm_client=next_model
     with use_agent_context(loop.context):
         declare_review_original(loop,original=new_content)
@@ -1009,15 +1012,20 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
                                   auxiliary_client=auxiliary,sdk_requests=sdk)
     assert len(auxiliary.front.requests)==1 and len(auxiliary.requests)==1
     authorization, = [r for r in sdk if r['purpose'] == 'execution_authorization']
-    offered = json.loads(authorization['messages'][-1]['content'])['proposed_actions']
-    assert [p['name'] for p in offered.values()]==['start_analysis']
+    authorization_input=json.loads(authorization['messages'][-1]['content'])
+    offered=authorization_input['proposed_actions']
+    upload,=authorization_input['current_uploads']['uploads']
+    assert [p['name'] for p in offered.values()]==['load_data']
+    assert next(iter(offered.values()))['arguments']=={'name':'reconciliation','source':'upload:'+upload['upload_id']}
+    from hashlib import sha256
+    assert upload['filename']=='reconciliation.csv' and upload['sha256']=='sha256:'+sha256(frame.to_csv(index=False).encode('utf-8')).hexdigest()
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert {'inspection','hypotheses','business_change'}<=set(root['execution_authorization']['business_scope']['operations'])
+    assert {'inspection','hypotheses','business_change','data_input'}==set(root['execution_authorization']['business_scope']['operations'])
     assert len(auxiliary.front.requests)==1
     registration, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
     assert registration['arguments']['datasets'] == actions[0][1]['datasets']
     assert registration['arguments']['obligations'] == [
-        {'kind':spec['kind'],'scope':spec['scope']}
+        {'kind':spec['kind'],'scope':spec['scope'],'source_ref':authorization_input['current_request']['message_ref']}
         for spec in specs]
     sums={c['target']['metric']:c for c in answer['source_snapshot']['claims']
         if c.get('target',{}).get('dataset')=='reconciliation' and c['target'].get('statistic')=='sum'}
@@ -1141,11 +1149,14 @@ def qualify_hypothesis_receipt_boundaries(loop,answer,reviewer,monkeypatch):
         phases.append(dict(phase=label,warm=warm,cold=cold))
     with use_agent_context(loop.context):
         observe('original_actual_receipt',True)
+        from tests.support.execution_authorization import FixedAuthorizationClient
+        loop.auxiliary_llm_client=FixedAuthorizationClient(permitted=('describe_dataset',),source_refs=('sales',))
         unit_request(loop,'独立业务只核sales实际记录数，不改原假设关系。')
         rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'sales','record_count':True,'sum_columns':[]})
         assert rid and result['shape']['rows']==4
         assert state.active_business_requirement_id!=owner
         observe('different_business_actual_count',True)
+        loop.auxiliary_llm_client=FixedAuthorizationClient(permitted=('continue_analysis','describe_dataset'),source_refs=('sales',))
         unit_request(loop,'继续原竞争假设业务，另测全表amount统计，旧关系按实际新增测量重核。')
         rid,result=native_tool_receipt(loop,'registry','continue_analysis',{'task_id':owner})
         assert rid and result['business_requirement_id']==owner
