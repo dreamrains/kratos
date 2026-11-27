@@ -157,7 +157,8 @@ class UnresolvedReferenceAuthor(ReturnAuthor):
 def original_request_gap(result, view, original, reason):
     payload = json.loads(result.text)
     for slot, part in view['parts'].items():
-        if part['kind'] == 'request' and part['text'] == original:
+        if (part['kind'] == 'request' and part['text'] == original
+                and part.get('purpose') != 'business_obligation'):
             payload['decisions'][slot] = {'disposition':'gap', 'reason':reason}
     return Response(text=json.dumps(payload, ensure_ascii=False))
 
@@ -637,8 +638,10 @@ def test_cumulative_readback_keeps_both_precise_answers_after_cold_load(engine, 
     run(warm, ReturnAuthor(B, [], (), [
         {'purpose': 'knowledge', 'text': '右偏分布存在向较大数值延伸的尾部。'},
     ]), sdk, streaming=True)
-    second = run(warm, ReturnAuthor(C, [('continue_analysis', {}), SUM],
-                                   ('continue_analysis', 'describe_dataset'), []), sdk, streaming=True)
+    second_author = ReturnAuthor(C, [('continue_analysis', {}), SUM],
+                                 ('continue_analysis', 'describe_dataset'), [])
+    second_author.fixed_compaction_text = '已报告 orders 实际记录数12；来源、方法及限制保留在准确原件中。'
+    second = run(warm, second_author, sdk, streaming=True)
     earlier = deepcopy(warm.context.analysis_state.accepted_answers)
     assert len(earlier) == 3
     refs = [earlier[0], earlier[2]]
@@ -1469,6 +1472,11 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
         start = {'datasets':['independent']}
         if case in history_labels or new_business:
             start['obligations'] = [{'kind':'measurement','scope':{'datasets':['independent'],'quantity':'rows'}}]
+        elif exact_window or opaque:
+            start['obligations'] = [{'kind':'measurement', 'scope':{
+                'datasets':['independent'], 'metrics':['amount'], 'quantity':'value' if opaque else 'sum',
+                'parameters':{'start_date':'2026-01-01', 'end_date':'2026-01-01',
+                              'filters':{'date_column':'date'}}}}]
         actions = [('load_data',{'source':'upload:'+independent_ticket.upload_id,'name':'independent'}),('start_analysis',start)]
         dataset = 'independent'
         if exact_window or case in {'wrong-day','wrong-inline-day'}:
@@ -1866,9 +1874,11 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
                  if req.get('request_root') and req['original_text'] == original]
     local = [('load_data',{'source':'upload:'+ticket.upload_id,'name':'independent'}),
              ('describe_dataset', {'name':'independent','record_count':True,'sum_columns':[]})]
-    history = [('continue_analysis', {'task_id':business, 'obligations':[{
-                   'dataset':'refund_current','source_text':continued,
-                   'scope':{'datasets':['refund_current'],'quantity':'rows'}}]}),
+    proposal = {'kind':'measurement',
+                   'source_ref':{'message_ref':'$original_message', 'start':question.index(continued),
+                                 'end':question.index(continued)+len(continued)},
+                   'scope':{'datasets':['refund_current'],'quantity':'rows'}}
+    history = [('continue_analysis', {'task_id':business, 'obligations':[deepcopy(proposal)]}),
                ('describe_dataset', {'name':'refund_current','record_count':True})]
 
     ordered = local + history if independent_first else history + local
@@ -1879,7 +1889,11 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
 
         def chat(self, messages, system='', tools=None, **kwargs):
             if '</accepted_answer_contract>\n' in system and self.phase < len(rounds):
-                actions = rounds[self.phase]
+                actions = deepcopy(rounds[self.phase])
+                view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                for name,args in actions:
+                    if name == 'continue_analysis':
+                        args['obligations'][0]['source_ref']['message_ref'] = view['request_source']['message_ref']
                 offered={(tool.get('function') or tool)['name'] for tool in tools or []}
                 if missing := {name for name,_ in actions} - offered:
                     return Response(tool_calls=[ToolCall('discover_mixed_methods','tool_search',{'keyword':' '.join(sorted(missing))})])
@@ -1890,6 +1904,8 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
 
     author = Author(question, [], ('load_data','start_analysis','continue_analysis','describe_dataset'), [],
                     select=original, statistic='rows')
+    author.review_originals.update((original, change))
+    declare_review_original(author, original=question, proposals=[proposal])
     author.scope_datasets=('independent','refund_current')
     author.scope_businesses=(business,)
     author.scope_upload_names=('independent.csv',)
@@ -1913,7 +1929,7 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
     assert not wire.get('prior_reference_incomplete')
     assert any(row['business_id']==business and 'refund_current' in row.get('effective_source_identities',{})
                for row in wire['prior_business'])
-    continuation, = [row for row in wire['proposed_actions'].values() if row['name'] == 'continue_analysis']
+    assert [row['name'] for row in wire['proposed_actions'].values()] == [name for name,_ in rounds[0]]
     assert values == {('independent',2),('refund_current',2)}
     from data_agent.agent.publication.answer_source import build_view
     view,_=build_view(current,'turn')
@@ -1925,7 +1941,8 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
     assert root['business_continuation']['owner_id']==business
     calls = {r['arguments']['name']:r for r in receipts if r['tool_name']=='describe_dataset'}
     assert set(calls)=={'independent','refund_current'}
-    assert continuation['action']['arguments']['task_id'] == business
+    continuation, = [r for r in receipts if r['tool_name'] == 'continue_analysis']
+    assert continuation['arguments']['task_id'] == business
     assert any(row['business_id']==business and row.get('effective_source_identities') == {
         name:{key:identity[key] for key in ('version_id','fingerprint','role')}
         for name,identity in calls['refund_current']['data_identities'].items()}
@@ -2151,7 +2168,7 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
                 workspace = loop.context.workspace
                 old = workspace._publication_data_identity('independent')
                 from tests.support.source_units import external_source_write
-                external_source_write(loop,'independent', pd.DataFrame({'date':['2026-01-01', '2026-01-02'], 'amount':[5, 6]}))
+                external_source_write(loop,'independent', pd.DataFrame({'date':['2026-01-01', '2026-01-02'], 'amount':[5, 6]}), restore=True)
                 assert workspace._publication_data_identity('independent') != old
             return original_dispatch(call, *args, **kwargs)
 
@@ -2168,7 +2185,7 @@ def test_fit_upload_requires_exact_registration_and_method_permission(engine, tm
             workspace = loop.context.workspace
             original = workspace._publication_data_identity('independent')
             from tests.support.source_units import external_source_write
-            external_source_write(loop,'independent', pd.DataFrame({'date':['2026-01-01','2026-01-02'], 'amount':[5,6]}))
+            external_source_write(loop,'independent', pd.DataFrame({'date':['2026-01-01','2026-01-02'], 'amount':[5,6]}), restore=True)
             assert workspace._publication_data_identity('independent') != original
     state = loop.context.analysis_state
     receipts = [r for r in state.tool_receipts if r['tool_name'] in {'start_analysis','curve_fitting'}]

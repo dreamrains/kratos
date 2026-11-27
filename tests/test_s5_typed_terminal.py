@@ -52,9 +52,13 @@ def _submission(frame, payload=None, *, extra=None, text=''):
     return response
 
 
-def _computed(loop):
+def _computed(loop, *, declared_deliveries=()):
     from data_agent.llm.client import ToolCall
     _original_business(loop)
+    if declared_deliveries:
+        from tests.support.plan_inputs import declare_goal_deliveries
+        root, = loop.context.turn_requirement_ids
+        declare_goal_deliveries(loop, [(root, kind, scope) for kind, scope in declared_deliveries])
     frame=_actual_frame(loop)
     events=loop._invoke_tool(ToolCall('describe','describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']}),1,frame)
     assert not any(e['type']=='error' for e in events),events

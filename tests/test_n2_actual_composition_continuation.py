@@ -42,7 +42,25 @@ def _sealed_partial_continuation():
         r.get('request_root') and r['source_turn'] == packet['request_id']
         for r in b['requirements'])]
     assert len(earlier) == 1 and len(earlier[0]['published_products']) == 42
-    return packet['host'], packet['request_id'], earlier
+    from data_agent.agent.publication.continuation_view import partial_delivery_refs
+    # The captured normal input lacked both canonical duty and current proofs.
+    # It remains a negative; a component positive needs the actual AA objects.
+    assert not packet['host']['claims'] and not packet['host']['artifacts']
+    assert not partial_delivery_refs(packet['host'], packet['request_id'], earlier)
+    member='sessions/3c22f66c5388/analyses/answer_c33644fed7b141c8dc5d0533.json'
+    original=Path('artifacts/n2-natural-20261109-r2/deferred-originals/M03-prior-answer.original.json').read_bytes()
+    manifest=json.loads(Path('artifacts/n2-natural-20261109-r2/run-members.json').read_bytes())
+    assert len(original)==manifest[member]['bytes']
+    assert 'sha256:'+hashlib.sha256(original).hexdigest()==manifest[member]['sha256']
+    answer=json.loads(original)
+    assert answer['answer_id']==earlier[0]['answer_id'] and answer['session_id']==earlier[0]['session_id']
+    snapshot=answer['source_snapshot']
+    assert snapshot['requirements']==earlier[0]['requirements']
+    host=deepcopy(packet['host'])
+    host['requirements']=[*deepcopy(snapshot['requirements']), *[r for r in host['requirements']
+        if r.get('request_root') and r['source_turn']==packet['request_id']]]
+    host.update({key:deepcopy(snapshot.get(key,[])) for key in ('claims','artifacts','effects')})
+    return host, packet['request_id'], earlier
 
 
 @pytest.mark.parametrize('fault', [None, 'missing_current_proofs', 'changed_original', 'not_continuation'])

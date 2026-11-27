@@ -63,7 +63,7 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             elif terminal_status == "cancelled":
                 notice = "**已停止：** 本轮执行已取消，未完成的分析不代表有效结论。"
             if notice:
-                # One canonical message feeds live UI, history and exports. Keep
+                # One canonical message feeds live UI, history and exact evidence. Keep
                 # lifecycle metadata out of provider-specific message schemas.
                 messages = loop.messages
                 if not messages or messages[-1].get("content") != notice:

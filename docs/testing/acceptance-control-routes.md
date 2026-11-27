@@ -68,7 +68,7 @@ render_trace去重须检查Renderer全部写入、准确正文／位置和所有
 
 优先现有应用连接和当前支持的浏览器控制入口；实际可见性按当前工具文档获取／重取准确 URL／tab／会话，以新鲜可访问状态或截图核验。重置后重新获取原 tab，不拼接另一会话。控制能力不足单列未核，不新增 Playwright／Selenium 或第二测试框架，不以操作 Codex 桌面窗口代替产品证据。
 
-HTTP可在原App `/api/upload`、`/api/chat`、SSE、会话/导出端点创建并执行，浏览器只读核同session的真实交付。上传picker未实际操作仍unassessed；HTTP上传不证明picker通过。Provider禁用HTTP测试不得把正式P08 real driver指向rehearsal冒充自然证据。
+HTTP可在原App `/api/upload`、`/api/chat`、SSE、会话及保留的图／数据读取端点创建并执行，浏览器只读核同session的真实交付。上传picker未实际操作仍unassessed；HTTP上传不证明picker通过。Provider禁用HTTP测试不得把正式P08 real driver指向rehearsal冒充自然证据。
 
 ### 5.2 上传、发送和确认
 
@@ -80,9 +80,9 @@ fixtures先解析绝对路径，按场景原要求一起上传；优先可见上
 
 ### 5.3 组合路线检查点
 
-沿原HTTP driver同进程/同账本使用`closed_ledger_stdin_v2`：冻结确认卡提交前暂停只读浏览器观察；每场景终点核answer/workbench/refresh，要求导出时加exports。浏览器不二次提交HTTP已执行动作，不增加模型/审核调用。
+沿原HTTP driver同进程/同账本使用`closed_ledger_stdin_v2`：冻结确认卡提交前暂停只读浏览器观察；每场景终点核answer/analysis/evidence/refresh，要求图／数据下载时核downloads。浏览器不二次提交HTTP已执行动作，不增加模型/审核调用。
 
-每收据绑定scenario/session_id/checkpoint、本批证据JSON SHA、status（passed/failed/unassessed）、具名checks和实际截图/DOM/文件路径。checks是对象，如`{"confirmation":"passed"}`或`{"answer":"passed","workbench":"passed","refresh":"passed","exports":"passed"}`，evidence同层列表；形状错误、缺检查或未核不能签passed。旧错误收据只读回放诊断，不能事后改签。
+每收据绑定scenario/session_id/checkpoint、本批证据JSON SHA、status（passed/failed/unassessed）、具名checks和实际截图/DOM/文件路径。checks是对象，如`{"confirmation":"passed"}`或`{"answer":"passed","analysis":"passed","evidence":"passed","refresh":"passed","downloads":"passed"}`，evidence同层列表；形状错误、缺检查或未核不能签passed。旧错误收据只读回放诊断，不能事后改签。
 
 ### 5.4 CP-AC34 桌面、键盘及回退的具名浏览器见证
 

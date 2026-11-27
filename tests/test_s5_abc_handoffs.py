@@ -19,7 +19,9 @@ def test_required_slot_defaults_preserve_original_outputs_for_every_terminal_sel
     from tests.test_s5_typed_terminal import _computed, _submission
     from data_agent.agent.publication.turns import prepare_terminal_draft
     loop, _ = engine
-    frame = _computed(loop)
+    frame = _computed(loop, declared_deliveries=(
+        ('measurement', {'datasets':['M01-sales'], 'quantity':'rows'}),
+        ('measurement', {'datasets':['M01-sales'], 'metrics':['amount'], 'quantity':'sum'})))
     slots = model_product_slots(json.loads(frame.view_json))
     assert slots and all(type(p['included_by_default']) is bool for p in slots.values())
     assert {p['target'].get('statistic') for p in slots.values()
@@ -45,8 +47,11 @@ def test_explicit_required_products_are_truthfully_marked_as_default(engine, tmp
     from tests.support.publication_runtime import native_operation_request, native_tool_receipt
     from data_agent.llm.client import ToolCall
     proposals = [ToolCall('describe', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})]
-    native_operation_request(loop, '报告orders的amount合计和当前记录数，保持原始数值及未知单位边界。',
+    root = native_operation_request(loop, '报告orders的amount合计和当前记录数，保持原始数值及未知单位边界。',
                              [p.name for p in proposals], proposed=proposals)
+    from tests.support.plan_inputs import declare_goal_deliveries
+    declare_goal_deliveries(loop, [(root['id'], 'measurement', {'datasets':['orders'], 'quantity':'rows'}),
+        (root['id'], 'measurement', {'datasets':['orders'], 'metrics':['amount'], 'quantity':'sum'})])
     for call in proposals:
         receipt, result = native_tool_receipt(loop, 'automatic', call.name, call.arguments)
         assert receipt, result

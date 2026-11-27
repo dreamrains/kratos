@@ -18,7 +18,7 @@ def _valid_request(**overrides):
             ConfirmationOption("Revenue", "revenue", "Compare collected revenue."),
             ConfirmationOption("Orders", "orders", "Compare paid order count."),
         ),
-        "blocking_surfaces": ("analysis_execution", "report_generation"),
+        "blocking_surfaces": ("analysis_execution", "publication"),
         "skippable": False,
         "resolution_action": "choose_metric",
         "resolution_params": {"analysis_spec_id": "spec_1"},

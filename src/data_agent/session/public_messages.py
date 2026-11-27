@@ -421,13 +421,13 @@ def assistant_replies(messages: list[dict], session_id: str = "") -> list[dict]:
                 current["content"] = "\n\n".join(filter(None, [current["content"], content.strip()]))
             # A reply may contain intermediate assistant messages followed by
             # one accepted terminal message.  Keep the server-owned terminal
-            # publication binding with the grouped reply; exports must never
+            # publication binding with the grouped reply; public readers must never
             # guess it from the latest packet in the session.
             if message.get("answer_ref"):
                 current["answer_id"] = message["answer_id"]
                 current["answer_ref"] = dict(message["answer_ref"])
                 current["answer_sha256"] = message["answer_sha256"]
-                # One accepted terminal body owns the export, never pre-tool prose.
+                # One accepted terminal body owns the public reply, never pre-tool prose.
                 current["content"] = message["content"]
                 current["chart_paths"] = []
         elif role == "tool" and current is not None and not current.get("answer_ref") and isinstance(content, str):

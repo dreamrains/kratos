@@ -326,6 +326,21 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
   except runtime.ContractError as exc:
    seen[0]['failure_code']=exc.code;seen[0]['failure_reason']=str(exc);raise
  monkeypatch.setattr(runtime,'publish',late)
+ from data_agent.agent.publication import snapshots
+ verify=snapshots._verify_publication_products
+ def observe_products(loop,host,read):
+  try:return verify(loop,host,read)
+  except (runtime.ContractError,FileNotFoundError) as exc:
+   if loop.session_id==sid and seen:
+    seen[0].setdefault('commit_product_failure',{'type':type(exc).__name__,'code':getattr(exc,'code',None)})
+   raise
+ monkeypatch.setattr(snapshots,'_verify_publication_products',observe_products)
+ commit=runtime.commit
+ def observe_commit(loop,*args,**kw):
+  result=commit(loop,*args,**kw)
+  if loop.session_id==sid and seen:seen[0]['commit_error']=result
+  return result
+ monkeypatch.setattr(runtime,'commit',observe_commit)
  raw=b'group,amount\nA,1\nB,2\nC,3\nD,999\n'
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
@@ -336,7 +351,9 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
  assert not any(m.get('answer_ref') for m in saved['messages'])
  assert not any('| D | 999 |' in str(d.get('text','')) for k,d in events if k=='text_delta')
  loop=manager.get(sid)
- assert seen[0]['failure_code']=='request_terminal_draft' and 'stale_terminal_products' in seen[0]['failure_reason']
+ assert seen[0]['commit_product_failure']==({'type':'ContractError','code':'result_file_digest'}
+   if change=='tamper' else {'type':'FileNotFoundError','code':None})
+ assert 'publication_snapshot' in seen[0]['commit_error']
  assert not loop.context.analysis_state.accepted_answers
 
 

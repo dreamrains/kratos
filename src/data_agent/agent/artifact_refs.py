@@ -418,7 +418,6 @@ def declared_field_question(state, fields_by_dataset, *, tool_name, decisions=No
         'blocking_reason': '当前计算明确依赖的字段存在原生产者尚未确认的业务或清洗决定。',
         'risk_fields': list(dict.fromkeys(risk['column'] for risk in risks)),
         'affected_routes': [tool_name], 'affected_operations': [tool_name],
-        'blocked_surfaces': ['analysis_execution', 'report_generation'],
         'business_scope': encode({'business_requirement_id': state.active_business_requirement_id,
             'decisions': sorted(identities, key=lambda risk: (risk['dataset'], risk['column'], risk['record_id']))})}
 

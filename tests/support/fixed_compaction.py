@@ -125,6 +125,11 @@ def fixed_compaction_response(client, messages, system='', tools=None, **kwargs)
     text = extract_fixed_compaction(messages, system=system, tools=tools)
     if text is None:
         return None
+    fixed = getattr(client, 'fixed_compaction_text', None)
+    if fixed is not None:
+        if not isinstance(fixed, str) or not fixed:
+            raise FixedCompactionFixtureError('summary_fixed_response')
+        text = fixed
     # These imports run only after approved application in a real fixture.
     # They use the original host budget owner, never change a call argument.
     from data_agent.config import get_config

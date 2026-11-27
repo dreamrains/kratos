@@ -220,7 +220,29 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     source_products = {('claim',cid) for cid in source_ids}
     source_products.update((row['origin']['product_kind'],row['origin']['product_ref'])
                            for row in source_catalog.values() if row['kind']=='execution_text')
+    associated_answers = {b['answer_id'] for b in baselines if 'requirements' in b}
     for slot, aid in context['answer_slots'].items():
+        if aid not in associated_answers:
+            # Navigation supplies canonical public prose, not an unselected
+            # answer's private snapshot or authority to reuse its products.
+            from data_agent.session.public_messages import _validate_reply_reference
+            replies = [m for m in read.messages if m.get('role') == 'assistant'
+                       and m.get('answer_ref') == registered[aid]
+                       and not m.get('inherited_from') and not m.get('publication_rejected')
+                       and not m.get('execution_internal')]
+            if len(replies) != 1:
+                continue
+            reply, = replies
+            try:
+                _validate_reply_reference(reply)
+            except ValueError:
+                continue
+            supplied = [i for i,m in enumerate(provider_messages)
+                        if m.get('role') == 'assistant' and m.get('content') == reply['content']]
+            body = ({'body_in_history': supplied[0]} if len(supplied) == 1 else {'body': reply['content']})
+            context['answer_materials'][slot] = {'answer_id': aid, **body,
+                'body_sha256': registered[aid]['content_sha256'], 'context_only': True}
+            continue
         original = accepted_answers.read_answer(loop.session_id, registered[aid], reads=read.answer_reads)
         material, catalog = build_view(original, 'turn',method_members=snapshot._method_members, reads=read.answer_reads)
         source_products.update((row['kind'],row['ref']) for row in material['products'])

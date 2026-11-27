@@ -704,7 +704,7 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
     assert old_path.read_bytes() == original_bytes and read_answer(loop.session_id, old_ref) == old
     styles = {r['id'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')}
     assert styles and all((o['status'] == 'answered' for o in latest['requirement_outcomes'] if o['requirement_id'] in styles))
-    assert author.material['outcomes'] == old['requirement_outcomes']
+    assert loop.context.publication_read.rewrite_material['outcomes'] == old['requirement_outcomes']
 
 
 

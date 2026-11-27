@@ -172,7 +172,7 @@ class CommandRegistry:
 
         Returns:
             None  — command handled, nothing to send to LLM
-            str   — chat input to send to the LLM (e.g. /report, /data)
+            str   — chat input to send to the LLM (e.g. /data)
             ToolResult — display result (for unknown commands)
         """
         entry = self._commands.get(name)

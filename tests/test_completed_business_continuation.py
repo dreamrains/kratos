@@ -417,18 +417,14 @@ class ExactContinuationRewrite(_NativeProductModel):
         assert len(slots) == 1
         from tests.support.rewrite_author import supplied_material
         material = supplied_material(view, messages, slots[0])
-        sum_ids = {c['id'] for c in material['claims']
+        response, original = read_selected_answer(self, messages, view, slots[0], tools, source_view=True)
+        if response:
+            return response
+        sum_ids = {c['id'] for c in original['claims']
                    if c['target'].get('statistic')=='sum' and c['target'].get('metric')=='amount'}
+        assert any(c['id'] in sum_ids and c['value'] == 180 for c in original['claims'])
         refs = [key for key, row in _current_answer_references(view).items()
                 if row.get('claim_id') in sum_ids and row.get('path') == []]
-        if not refs:
-            response, original = read_selected_answer(self, messages, view, slots[0], tools, source_view=True)
-            if response:
-                return response
-            assert any(c['id'] in sum_ids and c['value'] == 180 for c in original['claims'])
-            # The next normal author request must offer the source's exact quantity.
-            refs = [key for key, row in _current_answer_references(view).items()
-                    if row.get('claim_id') in sum_ids and row.get('path') == []]
         ref, = refs
         assert _current_answer_references(view)[ref]['value'] == 180
         from tests.support.rendered_text import visible_text

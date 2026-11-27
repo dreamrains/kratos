@@ -314,6 +314,8 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     assert answer_a['requirement_outcomes'][0]['status'] == ('partial' if partial_first else 'answered')
 
     second = ContinueMain()
+    second.fixed_compaction_text = ('已报告 orders 实际记录数12；amount合计尚未计算，口径仍未核验。'
+                                    if partial_first else '已报告 orders 实际记录数12；来源和方法保留在准确原件中。')
     second.actions.append(('describe_dataset', total))
     second.authorization_permissions = ('continue_analysis', 'describe_dataset')
     second.batch_actions = True
@@ -524,6 +526,7 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
     assert {c['value'] for c in original['source_snapshot']['claims']
             if c['id'] in published_refs(original, 'claim')} == {180}
     filler = ContinueMain(bind=False)
+    filler.fixed_compaction_text = '订单复盘分别交付 amount 合计180与记录数12，各有准确原答。团队问题用清单记录问题和负责人。'
     filler.terminal_content = [{'purpose': 'knowledge', 'text': '宜用清单记录问题和负责人。'}]
     loop.client = loop.auxiliary_llm_client = filler
     for word in '甲乙丙丁戊己庚辛壬':
@@ -810,7 +813,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     names = [Path(f).stem for f in matrix['fixtures']]
     actions = [('tool_search', {'keyword': 'create_chart'}), ('tool_search', {'keyword': 'compare_periods'})]
     from tests.test_n2_publication_simplification import comparison_registration
-    actions.append(comparison_registration(names, matrix['prompts'][0]))
+    actions.append(comparison_registration(names, matrix['prompts'][0], chart_type='bar'))
     actions += [('compare_periods', {'name': name, 'date_col': 'date', 'metrics': ['amount'], 'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02', **({'dimensions': 'source'} if chart_purpose == 'exploratory' else {})}) for name in names]
     actions += [('create_chart', {'data': name, 'chart_type': 'bar', 'x_col': 'period' if chart_purpose=='evidence' else 'date', 'y_col': 'amount', 'title': name, **({'result_ref':'$comparison_result:'+name} if chart_purpose=='evidence' else {}), 'purpose': chart_purpose, 'scale_mode': 'raw'}) for name in names]
 

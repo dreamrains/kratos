@@ -296,6 +296,10 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
     _, cfg = http_engine
     original_prompts = json.loads(MATRIX.read_bytes())['scenario_inputs']['M03']['prompts']
     first, review = _six_source_author(charts=True, prompt=original_prompts[0], authorization_permissions='all'), RemainingReview(originals=original_prompts, authorization_permissions='all')
+    names = [f'M03-source-{i}' for i in range(1,7)]
+    declare_review_original(review, original=original_prompts[0],
+        proposals=comparison_registration(names, original_prompts[0])[1]['obligations'])
+    review.review_titles.update(names)
     sdk = []
     app, manager = _app(fixed_client(first, sdk), fixed_client(review, sdk))
     sid = 'six_sources_actual_third'

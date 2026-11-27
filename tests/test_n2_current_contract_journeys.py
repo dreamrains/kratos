@@ -233,7 +233,11 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(htt
     else:
         assert '未来趋势' in answer['body'] and '停止比较' in answer['body']
     assert len(reviewer.audit_requests)==1 and len(reviewer.authorization_requests)==1
-    assert 'record_evidence_record' not in main.calls and 'load_data' not in main.calls
+    assert 'record_evidence_record' not in main.calls
+    loaded, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
+    assert main.calls.count('load_data') == 1
+    assert loaded['arguments']['source'] == 'upload:'+main.ticket['upload_id']
+    assert loaded['arguments']['name'] == main.dataset
     assert 'ask_user_question' not in main.calls
     assert all(args['datasets']==[main.dataset] for name,args in main.proposed_calls if name=='start_analysis')
     assert all(args['name']==main.dataset for name,args in main.proposed_calls if name=='describe_dataset')

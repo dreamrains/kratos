@@ -296,13 +296,8 @@ def _with_decision_context(params: dict[str, Any], request: Any, *, source: str)
             params["host_risk_fields"] = risk_fields
             params["host_affected_routes"] = affected_routes
     if not context["affected_operations"]:
-        blocked = _request_value(request, "blocked_surfaces", ())
-        surfaces = [str(item).strip() for item in (blocked or ()) if str(item).strip()]
-        if surfaces:
-            context["affected_operations"] = surfaces
-        else:
-            # 当前确认暂停当前轮。保留原 Q12 的具名默认操作范围。
-            context["affected_operations"] = list(_FALLBACK_OPERATIONS)
+        # 当前确认暂停当前轮。保留原 Q12 的具名默认操作范围。
+        context["affected_operations"] = list(_FALLBACK_OPERATIONS)
     for key in ("decision_kind", "missing_value", "affected_operations", "business_scope"):
         if context.get(key):
             params.setdefault(key, context[key])

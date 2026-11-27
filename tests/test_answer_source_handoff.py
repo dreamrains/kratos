@@ -244,20 +244,14 @@ def test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope(en
     slot,=views[0]['answer_slots']
     material=supplied_material(views[0],requests[0]['messages'],slot)
     assert material['answer_id']==old['answer_id'] and material['body']==old['body']
-    assert material['outcomes']==old['requirement_outcomes']
-    from data_agent.agent.publication.contracts import public_claim_target
-    from data_agent.agent.publication.answer_source import build_view
-    public,_=build_view(old,'turn');selected={c['id'] for c in public['claims']}
+    source=loop.context.publication_read.rewrite_material
+    assert source['outcomes']==old['requirement_outcomes']
+    selected={row['ref'] for row in old['render_trace']
+              if row['kind']=='claim' and row['disposition']=='accepted'}
     assert selected=={c['id'] for c in old['source_snapshot']['claims']
                      if c['target'].get('statistic')=='sum' and c['value']==180}
-    expected=[]
-    for claim in old['source_snapshot']['claims']:
-        if claim['id'] not in selected:continue
-        row={key:deepcopy(claim[key]) for key in ('id','label','unit','scope','limitations')}
-        row['target']=public_claim_target(claim['target'])
-        row['target'].pop('observed_date_columns',None)
-        expected.append(row)
-    assert material['claims']==expected
+    retained={c['id']:c for c in latest['source_snapshot']['claims'] if c['id'] in selected}
+    assert retained=={c['id']:c for c in old['source_snapshot']['claims'] if c['id'] in selected}
     style=[r['answer_style'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')]
     assert any(s['scope']==read_scope and s['style']=='plain' for s in style)
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw

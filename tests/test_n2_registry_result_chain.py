@@ -179,8 +179,15 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
         permission, = reviewer.authorization_requests
         method = 'compare_periods' if mode=='native' else 'run_python'
         action, = permission['proposed_actions'].values()
-        assert action['name'] == method
+        assert action['name'] == 'load_data'
         loop=manager.get(sid)
+        loaded, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
+        assert loaded['arguments']['source'] == 'upload:'+ticket['upload_id']
+        assert loaded['arguments']['name'] == 'M01-action'
+        actual_calls = [call['function'] for message in loop.messages for call in message.get('tool_calls',())
+                        if call['function']['name']==method]
+        assert len(actual_calls)==1
+        assert json.loads(actual_calls[0]['arguments']) == (params if mode=='native' else args)
         messages=[m for m in loop.messages if m.get('name')=='run_python' and m['role']=='tool']
         if not legal:
             issue=next(m['tool_issue'] for m in messages if 'tool_issue' in m)

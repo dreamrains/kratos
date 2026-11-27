@@ -24,7 +24,7 @@ def _candidate(**overrides):
             ConfirmationOption("Revenue", "revenue"),
             ConfirmationOption("Orders", "orders"),
         ),
-        "blocking_surfaces": ("analysis_execution", "report_generation"),
+        "blocking_surfaces": ("analysis_execution", "publication"),
         "skippable": False,
         "resolution_action": "choose_metric",
         "resolution_params": {
