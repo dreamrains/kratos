@@ -417,7 +417,7 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
     from data_agent.agent.publication.requirements import project_requirements
     loop,cfg=engine
     request(loop,"计算父会话记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    execute(loop,"describe_dataset",{"name":"orders"})
+    execute(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":[]})
     snapshot=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert persist_component_answer(loop,{"role":"assistant"},body) is None
     parent_answer=load_session(loop.session_id)["messages"][-1]["answer_ref"]
@@ -470,7 +470,7 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
         child.auxiliary_llm_client=_NativeProductModel('',None,None,{},[],
             authorization_permissions=('describe_dataset',))
         request(child,"计算分支记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-        execute(child,"describe_dataset",{"name":"orders"})
+        execute(child,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":[]})
         current=component_snapshot(child)
         assert any(c["label"]=="记录数" and c["value"]==1 for c in current.as_dict()["claims"])
     child_context.run(verify_child)
@@ -661,8 +661,7 @@ def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,con
             {'channel':'C','amount_sum':None,'amount_count':0,'amount_size':1,'amount_nunique':0,'order_id_nunique':0}]
 
 
-@pytest.mark.parametrize("path,expected",[( ["result_data","inclusive_days"],12),(["result_data","missing_days"],None),(["stdout"],None),(["dataset_reads",0],None)])
-def test_actual_python_selected_field_cannot_be_satisfied_by_container_or_metadata(engine,path,expected):
+def test_actual_python_selected_field_cannot_be_satisfied_by_container_or_metadata(engine):
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.deliveries import catalogue,matches
     loop,_=engine
@@ -672,18 +671,19 @@ def test_actual_python_selected_field_cannot_be_satisfied_by_container_or_metada
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     rows=catalogue(claims)
     identities={'orders':loop.context.workspace._publication_data_identity('orders')}
-    key=path[-1] if len(path)>1 and isinstance(path[-1],str) else 'unavailable-field'
-    delivery={'id':'selected_date','kind':'measurement','scope':{'datasets':['orders'],
-        'quantity':'value','parameters':{'python_output':key}}}
-    selected=[c for row in rows if matches(delivery,row,identities,explicit=True)
-              for c in claims if c['id'] in row['claim_ids']]
-    if expected is None:
-        assert selected==[], 'Container, stdout, metadata and missing leaves cannot satisfy a declared output'
-    else:
-        claim,=selected
-        assert claim['value']==expected
-        assert claim['basis_refs'][0]['receipt_id']==rid and claim['basis_refs'][0]['result_path']==path
-    amount={**delivery,'id':'selected_amount','scope':{**delivery['scope'],'parameters':{'python_output':'amount_sum'}}}
+    for path,expected in [(['result_data','inclusive_days'],12),(['result_data','missing_days'],None),(['stdout'],None),(['dataset_reads',0],None)]:
+        key=path[-1] if isinstance(path[-1],str) else path[0]
+        delivery={'id':'selected_date','kind':'measurement','scope':{'datasets':['orders'],
+            'quantity':'value','parameters':{'python_output':key}}}
+        selected=[c for row in rows if matches(delivery,row,identities,explicit=True)
+                  for c in claims if c['id'] in row['claim_ids']]
+        if expected is None:
+            assert selected==[], 'Container, stdout, metadata and missing leaves cannot satisfy a declared output'
+        else:
+            claim,=selected
+            assert claim['value']==expected
+            assert claim['basis_refs'][0]['receipt_id']==rid and claim['basis_refs'][0]['result_path']==path
+    amount={'id':'selected_amount','kind':'measurement','scope':{'datasets':['orders'],'quantity':'value','parameters':{'python_output':'amount_sum'}}}
     amount_rows=[row for row in rows if matches(amount,row,identities,explicit=True)]
     amount_row,=amount_rows
     claim,=[c for c in claims if c['id'] in amount_row['claim_ids']]

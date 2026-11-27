@@ -24,10 +24,14 @@ VALUES=[.55,.42,.31,.24,.18,.13,.10]
 def setup_actual(engine,response="fraction",*,scenarios=False):
     loop,cfg=engine
     persist_original_data(loop,"ret_a",pd.DataFrame({"day":range(1,8),"retention":VALUES}))
-    request(loop,"请解释留存序列并判断 D30 证据边界",[{'kind':k,'scope':{'datasets':['ret_a'],'metrics':['retention']}} for k in ['series','fit']+(['scenario'] if scenarios else [])])
+    specs=[{'kind':k,'scope':{'datasets':['ret_a'],'metrics':['retention']}} for k in ['series','fit']+(['scenario'] if scenarios else [])]
+    root=request(loop,"请解释留存序列并判断 D30 证据边界")
+    from tests.support.publication_runtime import declare_review_original
+    declare_review_original(loop,original=root['original_text'],proposals=specs)
+    execute(loop,'start_analysis',{'datasets':['ret_a'],'obligations':specs})
     current=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=current,
-        source_message_ref=current.messages[-1]["request_id"],exact_span="留存序列",dataset="ret_a",column="retention",x_column="day",x_start=1,x_end=7)
+        source_message_ref=root['source_message_ref'],exact_span="留存序列",dataset="ret_a",column="retention",x_column="day",x_start=1,x_end=7)
     assert candidate is not None
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry())
     service.request(candidate);version=service.checkpoint(loop.session_id).version

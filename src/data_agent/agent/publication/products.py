@@ -148,7 +148,20 @@ def read_products(state, receipt, *, previous=None, for_display=False, implement
                         state.session_id, name, info['data_identity']) for name, info in datasets.items())):
                     raise ContractError('product_source_stale', '目录持久来源在读取期间变化。')
                 return public_product_view(context,receipt,*result,method_members=method_members) if for_display else result
-            for name, identity in receipt.get('data_identities', {}).items():
+            needed=dict(receipt.get('data_identities', {}))
+            ancestors={version for identity in needed.values()
+                       for version in identity.get('ancestor_version_ids', ())}
+            # Disclosure of a derived member needs the actual parent schemas
+            # and rows, just as the warm path does. Restore only recorded
+            # ancestors; an absent parent must never become unrestricted scope.
+            for prior in state.tool_receipts:
+                for name,identity in prior.get('input_data_identities', {}).items():
+                    if identity.get('version_id') not in ancestors:
+                        continue
+                    if name in needed and needed[name]!=identity:
+                        raise ContractError('product_source_stale','派生来源的原父版本存在冲突。')
+                    needed[name]=identity
+            for name, identity in needed.items():
                 if (not context.workspace._restore_persisted_snapshot(name)
                         or not context.workspace._receipt_identity_matches(name, identity)):
                     raise ContractError('product_source_stale', '原计算来源版本或原件不可核，不能冷读为当前产品。')

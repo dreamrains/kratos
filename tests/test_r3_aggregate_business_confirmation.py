@@ -18,10 +18,14 @@ from data_agent.agent.publication.native import resolve_native_products
 def scenario(engine,response):
     loop,cfg=engine
     persist_original_data(loop,"sales",pd.DataFrame({"channel":["all","all"],"amount":[10,10]}))
-    request(loop,"请汇总当前销售额，先让我确认它与 amount 列的关系",{'kind': 'measurement', 'scope': {'datasets': ['sales'], 'metrics': ['销售额'], 'quantity': 'value'}})
+    spec={'kind':'measurement','scope':{'datasets':['sales'],'metrics':['销售额'],'quantity':'value'}}
+    root=request(loop,"请汇总当前销售额，先让我确认它与 amount 列的关系")
+    from tests.support.publication_runtime import declare_review_original
+    declare_review_original(loop,original=root['original_text'],proposals=[spec])
+    execute(loop,'start_analysis',{'datasets':['sales'],'obligations':[spec]})
     history=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=history,
-        source_message_ref=history.messages[-1]["request_id"],exact_span="销售额",dataset="sales",column="amount")
+        source_message_ref=root['source_message_ref'],exact_span="销售额",dataset="sales",column="amount")
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry());service.request(candidate)
     version=service.checkpoint(loop.session_id).version
     if response=="skipped":service.skip(loop.session_id,candidate.confirmation_id,version,"skip_mapping")
