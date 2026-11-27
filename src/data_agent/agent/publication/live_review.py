@@ -464,9 +464,10 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
                   for refs in row['products'].values() for ref in refs)
     products = {claim['id'] for claim in request['claims'] if claim['id'] in actual and claim.get('value') is not None
                 and not claim.get('target', {}).get('completion_gap')}
-    products.update(row['id'] for key in ('artifacts', 'effects')
-        for row in request.get('answer_context', {}).get(key, ())
+    products.update(row['id'] for row in request.get('answer_context', {}).get('artifacts', ())
         if not row.get('completion_gap') and not row.get('target', {}).get('completion_gap'))
+    effects = {row['id']: row for row in request.get('answer_context', {}).get('effects', ())
+        if not row.get('completion_gap') and not row.get('target', {}).get('completion_gap')}
     rows = {}
     for unit in request.get('_request_units', ()):
         pid = unit['part_id']
@@ -493,8 +494,17 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
                 for ref in unit['members'])
             if row['disposition'] == 'accept' and changed:
                 raise ContractError('audit_unit_composition', '宿主准入改变了审核预期保留的正文，原问尚未闭合。')
+            duties = _obligations(request, part)
+            # A read-only presentation keeps its producer's proof role. Raw
+            # program execution proves an operation, not business measurements
+            # or an explanation supplied by an independent open-text segment.
+            proof_products = products | {ref for ref, effect in effects.items()
+                if effect['object']['kind'] != 'program_output'
+                or any(duty.get('kind') == 'operation' for duty in duties)}
             supports = [ref for ref in unit['members'] if verdicts[ref]['disposition'] == 'accept'
-                        and not verdicts[ref].get('coverage_excluded')]
+                        and not verdicts[ref].get('coverage_excluded')
+                        and (not _readonly_product_member(parts[ref], part)
+                             or parts[ref]['presentation_position']['owner']['ref'] in proof_products)]
             retained_presentation = set()
             from .continuation_view import exact_rewrite_scope
             owners = [r for r in request['requirements'] if r['id'] in part['requirement_ids']]
@@ -504,13 +514,13 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
             if (rewrite and verdicts.get('style:'+rewrite[0]['id'], {}).get('disposition')=='accept'
                     and not any(duty.get('kind') in {'result','operation'} for duty in _obligations(request,part))):
                 retained_presentation = set().union(*rewrite[3].values()) & actual
-            supports += [ref for ref in part.get('support_refs', ()) if ref in products | retained_presentation]
+            supports += [ref for ref in part.get('support_refs', ()) if ref in proof_products | retained_presentation]
             supports = list(dict.fromkeys(supports))
             accepted = row['disposition'] == 'accept'
             row['obligation_checks'] = [{'source': duty['source'], 'kind': duty.get('kind', 'explanation'),
                 'outcome': 'satisfied' if accepted else 'missing',
                 'support_refs': [ref for ref in supports if ref in duty['products']] if 'products' in duty else supports,
-                'reason': row['reason']} for duty in _obligations(request, part)]
+                'reason': row['reason']} for duty in duties if duty.get('kind') or supports]
             row['evidence_refs'] = list(dict.fromkeys(row.get('evidence_refs', []) + supports))
             if part.get('request_root'):
                 require_obligation_checks(request, part, row, parts, verdicts)
