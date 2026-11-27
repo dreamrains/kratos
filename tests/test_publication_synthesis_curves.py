@@ -331,8 +331,7 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(core_eng
     response = Response(tool_calls=[ToolCall('weighted_terminal', 'submit_answer', terminal)])
     response.request_frame = offered
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
-    from tests.support.rendered_text import visible_text
-    assert error is None and (has_numeric_literal(body, 0.1) or 'Selected curve value: 0.1.' in visible_text(body)) and ('按显式人数列加权' in body)
+    assert error is None and has_numeric_literal(body, 0.1) and ('按显式人数列加权' in body)
     assert ('观测点 7' in body) == (field_scope != 'y_only')
     if field_scope != 'complete_points':
         assert weight not in body and maturity not in body and ('400' not in body)

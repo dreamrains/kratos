@@ -449,30 +449,31 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
     state=child.context.analysis_state
     assert not state.accepted_answers and not state.tool_receipts and not state.evidence_records and not state.answer_requirements
     def verify_child():
-        assert child.context.workspace.list_datasets()=={}
-        request(child,"解释相关与因果的区别",kind="knowledge")
-        current=component_snapshot(child,mode='consultation');host=current.as_dict()
-        assert host["claims"]==[] and host["mode"]=="consultation"
-        rid=host["requirements"][0]["id"]
-        raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[rid],"parts":[{"kind":"text","purpose":"knowledge","text":"相关关系不能独自识别因果。","claim_refs":[]}]}]})
-        text,error=component_candidate(child,snapshot=current,sections=_component_json.loads(raw).get('sections', []));assert error is None and persist_component_answer(child,{"role":"assistant"},text) is None
-        assert read_answer(child_id,load_session(child_id)["messages"][-1]["answer_ref"])["source_snapshot"]["claims"]==[]
-        assert load_session(child_id)["forked_from"]==loop.session_id
-        if compressed:
-            # Copied canonical transcripts preserve chat provenance, not data authority.
-            original=loop.context.analysis_state.answer_requirements
-            projection=project_requirements(SimpleNamespace(answer_requirements=original),load_canonical_history(child_id),{})
-            assert projection[0]["gap"]["status"]=="evidence_insufficient"
-            assert projection[0]['claim_ids']==[]
-        import pandas as pd
-        persist_original_data(child,"orders",pd.DataFrame({"amount":[99]}))
-        from tests.support.publication_runtime import _NativeProductModel
-        child.auxiliary_llm_client=_NativeProductModel('',None,None,{},[],
-            authorization_permissions=('describe_dataset',))
-        request(child,"计算分支记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-        execute(child,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":[]})
-        current=component_snapshot(child)
-        assert any(c["label"]=="记录数" and c["value"]==1 for c in current.as_dict()["claims"])
+        with use_agent_context(child.context):
+            assert child.context.workspace.list_datasets()=={}
+            request(child,"解释相关与因果的区别",kind="knowledge")
+            current=component_snapshot(child,mode='consultation');host=current.as_dict()
+            assert host["claims"]==[] and host["mode"]=="consultation"
+            rid=host["requirements"][0]["id"]
+            raw=encode({"schema":CURRENT_ANSWER_SCHEMA,"sections":[{"requirement_ids":[rid],"parts":[{"kind":"text","purpose":"knowledge","text":"相关关系不能独自识别因果。","claim_refs":[]}]}]})
+            text,error=component_candidate(child,snapshot=current,sections=_component_json.loads(raw).get('sections', []));assert error is None and persist_component_answer(child,{"role":"assistant"},text) is None
+            assert read_answer(child_id,load_session(child_id)["messages"][-1]["answer_ref"])["source_snapshot"]["claims"]==[]
+            assert load_session(child_id)["forked_from"]==loop.session_id
+            if compressed:
+                # Copied canonical transcripts preserve chat provenance, not data authority.
+                original=loop.context.analysis_state.answer_requirements
+                projection=project_requirements(SimpleNamespace(answer_requirements=original),load_canonical_history(child_id),{})
+                assert projection[0]["gap"]["status"]=="evidence_insufficient"
+                assert projection[0]['claim_ids']==[]
+            import pandas as pd
+            persist_original_data(child,"orders",pd.DataFrame({"amount":[99]}))
+            from tests.support.publication_runtime import _NativeProductModel
+            child.auxiliary_llm_client=_NativeProductModel('',None,None,{},[],
+                authorization_permissions=('describe_dataset',))
+            request(child,"计算分支记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
+            execute(child,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":[]})
+            current=component_snapshot(child)
+            assert any(c["label"]=="记录数" and c["value"]==1 for c in current.as_dict()["claims"])
     child_context.run(verify_child)
     assert before=={p.relative_to(parent_root).as_posix():p.read_bytes() for p in parent_root.rglob("*") if p.is_file()}
 

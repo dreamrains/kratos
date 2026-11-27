@@ -72,7 +72,7 @@ def has_numeric_literal(markdown, value,*,html=False):
     text = ' '.join(_read(markdown,html=html).parts)
     pattern = (r'(?<![A-Za-z0-9_.])'
                r'[+-]?(?:\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)'
-               r'(?:[eE][+-]?\d+)?(?![A-Za-z0-9_.])')
+               r'(?:[eE][+-]?\d+)?(?![A-Za-z0-9_]|\.(?!$|\s|[)\]}]))')
     expected = Decimal(str(value))
     return any(Decimal(token.replace(',', '')) == expected
                for token in re.findall(pattern, text))

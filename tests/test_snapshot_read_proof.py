@@ -99,16 +99,19 @@ def test_initial_unavailable_optimization_context_keeps_original_fail_closed_rea
     monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, '_hydrate_ref', counted)
     foreign = AgentContext(session_id='other_read_proof_owner',
         analysis_state=AnalysisSessionState('other_read_proof_owner'))
-    with use_agent_context(foreign):
-        baseline = _owner_data_agent_agent_publication_source_archives.hydrate_refs([record], trust_records=True)
-        assert baseline[0]['trust_resolution']['status'] == 'unassessed'
-        proof = _owner_data_agent_agent_publication_source_archives.begin_collect_read_proof(loop.context.analysis_state, loop.session_id,metadata_selection=None)
-        try:
-            assert _owner_data_agent_agent_publication_source_archives.hydrate_refs([record], trust_records=True, read_proof=proof) == baseline
-            assert _owner_data_agent_agent_publication_source_archives.hydrate_refs([record], trust_records=True, read_proof=proof) == baseline
-            assert proof.finish() is True  # No reuse, no added context requirement.
-        finally:
-            proof.close()
+    from contextvars import Context
+    def foreign_read():
+        with use_agent_context(foreign):
+            baseline = _owner_data_agent_agent_publication_source_archives.hydrate_refs([record], trust_records=True)
+            assert baseline[0]['trust_resolution']['status'] == 'unassessed'
+            proof = _owner_data_agent_agent_publication_source_archives.begin_collect_read_proof(loop.context.analysis_state, loop.session_id,metadata_selection=None)
+            try:
+                assert _owner_data_agent_agent_publication_source_archives.hydrate_refs([record], trust_records=True, read_proof=proof) == baseline
+                assert _owner_data_agent_agent_publication_source_archives.hydrate_refs([record], trust_records=True, read_proof=proof) == baseline
+                assert proof.finish() is True  # No reuse, no added context requirement.
+            finally:
+                proof.close()
+    Context().run(foreign_read)
     assert len(reads) == 3 and Path(record['artifact_path']).read_bytes() == raw
 
 

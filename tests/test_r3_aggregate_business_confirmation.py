@@ -68,9 +68,21 @@ def test_source_version_change_invalidates_prior_business_mapping(engine):
     loop,rid,_,_=scenario(engine,"raw")
     external_source_write(loop,"sales",pd.DataFrame({"channel":["all"],"amount":[99]}),restore=True)
     with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    from tests.support.publication_runtime import native_tool_receipt
+    parameters={"name":"sales","operation":"group_aggregate","group_by":["channel"],
+        "aggregations":[{"column":"amount","functions":["sum","count"]}]}
+    before=list(loop.context.analysis_state.tool_receipts)
+    blocked,issue=native_tool_receipt(loop,'registry','transform_data',parameters)
+    assert not blocked and issue['code']=='stale_request_source'
+    assert loop.context.analysis_state.tool_receipts==before
+    request(loop,'汇总换版后sales的amount原值，不沿用旧销售额映射。',
+        {'kind':'table','scope':{'datasets':['sales'],'parameters':{'transform_operation':'group_aggregate',
+            'transform_parameters':{'group_by':['channel'],'agg':{'amount':['sum','count']}},'transform_output':'measurement_records'}}})
     fresh,_=execute(loop,"transform_data",{"name":"sales","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":"amount","functions":["sum","count"]}]})
     facts=resolve_native_products(session_id=loop.session_id,receipt_id=fresh)[0]
     assert not any(c.get("target",{}).get("statistic")=="business_sum" for c in facts)
+    assert next(c['value'] for c in facts if c['basis_refs'][0]['result_path']==['measurement_records'])==[
+        {'channel':'all','amount_sum':99,'amount_count':1}]
     assert next(c for c in facts if c["basis_refs"][0]["result_path"]==["measurement_records"])["value"]==[{"channel":"all","amount_sum":99,"amount_count":1}]
 
 

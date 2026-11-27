@@ -7,7 +7,7 @@ from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
 from tests.support.component_drafts import compose_component
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
-from tests.support.publication_runtime import audit_reasons
+from tests.support.publication_runtime import audit_reasons, declare_review_original
 """Current grouped frames keep source grain, methods and version identity."""
 from tests.support.rendered_text import visible_text, table_rows, has_pair, has_number, has_record
 
@@ -32,6 +32,10 @@ def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool
         'transform_operation':'group_aggregate','transform_parameters':{'group_by':['channel'],'agg':{'amount':['sum','count','size'],'order_id':['nunique']}},'transform_output':'measurement_records'}}})
     rid,result=execute(loop,"transform_data",{"name":"sales","operation":"group_aggregate","group_by":["channel"],"aggregations":[{"column":"amount","functions":["sum","count","size"]},{"column":"order_id","functions":["nunique"]}]})
     request(loop,"辅助 Python 描述",{'kind': 'measurement', 'scope': {'datasets': ['sales'],'quantity':'value','parameters':{'python_output':'rows'}}})
+    from data_agent.agent.publication.contracts import encode
+    loop.auxiliary_llm_client.review_execution_data.update(encode(value) for value in (
+        {'rows':4},{'sales':{'fields':['channel','order_id','amount']}},
+        {'sales':{'rows':4}},{'sales':{'row_scopes':[]}}))
     auxiliary_id,auxiliary=execute(loop,"run_python",{"code":"df=get_dataset('sales'); result={'rows':len(df)}","purpose":"preserve auxiliary result",'inputs':['sales'],'outputs':[{'key':'rows','kind':'measurement'}]})
     first=result["measurement_records"][0]
     assert first=={"channel":"A","amount_sum":20.0,"amount_count":2,"amount_size":3,"order_id_nunique":2}
@@ -327,7 +331,11 @@ def test_auto_named_grouped_result_requires_one_recorded_derived_identity(engine
     snap=component_snapshot(loop)
     assert any(c["value"]==result["measurement_records"] for c in snap.as_dict()["claims"])
     # An unrelated derived frame is not a second authority; the original result names the exact one.
-    loop.context.workspace.derive("sales","other_derived",loop.context.workspace.get(target),expression="independent derived copy")
+    copied=pd.DataFrame({'channel':['A','B'],'amount_sum':[20.,0.],'amount_count':[2,1],
+        'amount_size':[3,1],'order_id_nunique':[2,1]})
+    created=loop.context.workspace.derive("sales","other_derived",copied,expression="independent derived copy")
+    assert not created.startswith('Error:')
+    assert loop.context.workspace._publication_data_identity('other_derived')['version_id']!=receipt['data_identities'][target]['version_id']
     assert component_snapshot(loop).as_dict()["claims"]==snap.as_dict()["claims"]
     from tests.test_r3_comparison_host_claims import _tamper
     result["dataset"]="other_derived";_tamper(loop,cfg,rid,result)
@@ -370,7 +378,8 @@ def test_tool_schema_executes_nunique_without_collapsing_other_counts(engine):
             "save_as": target_name,
     })
     assert json.loads(result.to_cli())["rows"] == 2
-    frame = loop.context.workspace.get(target_name).set_index("channel")
+    from tests.support.publication_inputs import read_original_frame
+    frame = read_original_frame(loop,target_name).set_index("channel")
     assert frame.loc["A", ["amount_sum", "amount_count", "amount_size", "order_id_nunique"]].tolist() == [20, 2, 3, 2]
     assert pd.isna(frame.loc["B", "amount_sum"])
     assert frame.loc["B", ["amount_count", "amount_size", "order_id_nunique"]].tolist() == [0, 1, 0]
@@ -393,7 +402,11 @@ def _current_grouped(engine,tmp_path):
         'transform_operation':'group_aggregate','transform_parameters':parameters,'transform_output':'derived_rows'}}})
     model=_NativeProductModel(content,'sales','transform_data',{'name':'sales','save_as':'by_channel',
         'operation':'group_aggregate','group_by':['channel'],'aggregations':[
-            {'column':'amount','functions':['sum','count','size']},{'column':'order_id','functions':['nunique']}]},specs, authorization_permissions='all')
+            {'column':'amount','functions':['sum','count','size']},{'column':'order_id','functions':['nunique']}]},specs,
+        product_filters=[{'kind':'claim','tool':'transform_data','dataset':'sales','parameters':{'transform_output':output}}
+                         for output in ('measurement_records','source_observation')]+[
+                         {'kind':'claim','tool':'transform_data','dataset':'by_channel','parameters':{'transform_output':'derived_rows'}}],
+        authorization_permissions='all')
     requests=[]
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[_source()],'current_grouped',sdk_requests=requests)
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
@@ -426,7 +439,7 @@ def _grouped(engine, *, dated=False):
     # Both subject and necessary delivery are canonical before any transform.
     # The output's actual identity can only be captured after it exists.
     delivery=next(d for r in loop.context.analysis_state.answer_requirements if r['id']==requirement_id
-        for d in r['necessary_deliveries'] if d['kind']=='measurement' and d['scope']==derived_scope)
+        for origin in r['request_obligations'] for d in [origin['delivery']] if d['kind']=='measurement' and d['scope']==derived_scope)
     rid,result=execute(loop,"transform_data",{
         "name":"sales","save_as":"by_channel","operation":"group_aggregate","group_by":["channel"],
         "aggregations":[{"column":"amount","functions":["sum","count","size"]},{"column":"order_id","functions":["nunique"]}],
@@ -438,7 +451,7 @@ def _grouped(engine, *, dated=False):
     from data_agent.session.history import load_canonical_history
     declare_goal_deliveries(loop,[])
     retained=next(d for r in loop.context.analysis_state.answer_requirements if r['id']==requirement_id
-        for d in r['necessary_deliveries'] if d['id']==delivery['id'])
+        for origin in r['request_obligations'] for d in [origin['delivery']] if d['id']==delivery['id'])
     assert retained==delivery and retained['scope']==derived_scope
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     row=next(c for c in claims if c['basis_refs'][0]['result_path']==['rows'])
@@ -467,9 +480,12 @@ def _formula(engine,*,choice="both",columns=None,missing=False):
     frame=pd.DataFrame({"channel":["all"]*4,"order_amount":[20,25,35,40],"increment":[20,30,25,35],"coupon":[3,4,2,5],"channel_cost":[2,3,4,1]})
     if missing: frame["channel_cost"]=float("nan")
     persist_original_data(loop,"promo",frame)
-    request(loop,"计算账面净收益",{'kind': 'measurement', 'scope': {'datasets': ['promo'], 'metrics': ['账面净收益'], 'quantity': 'value'}})
+    spec={'kind':'measurement','scope':{'datasets':['promo'],'metrics':['账面净收益'],'quantity':'value'}}
+    root=request(loop,"计算账面净收益")
+    declare_review_original(loop,original=root['original_text'],proposals=[spec])
+    execute(loop,'start_analysis',{'datasets':['promo'],'obligations':[spec]})
     history=load_canonical_history(loop.session_id)
-    candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="aggregate_turn",workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]["request_id"],exact_span="账面净收益",dataset="promo",column="increment",cost_scopes=[["coupon"],["coupon","channel_cost"]])
+    candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="aggregate_turn",workspace=loop.context.workspace,canonical_history=history,source_message_ref=root['source_message_ref'],exact_span="账面净收益",dataset="promo",column="increment",cost_scopes=[["coupon"],["coupon","channel_cost"]])
     assert candidate is not None
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry());service.request(candidate)
     record=service.checkpoint(loop.session_id)

@@ -534,6 +534,9 @@ def _curve_display_scale(claim):
     reviewed = claim.get('target', {}).get('_reviewed_source_scale')
     if reviewed is not None:
         return reviewed['scale'] if reviewed['scale'] in {'fraction', 'percentage_points'} else None
+    binding=claim.get('target',{}).get('curve_scale_binding',{})
+    if binding.get('origin')=='confirmation_response':
+        return {'proportion':'fraction','percent':'percentage_points'}.get(binding.get('unit'))
     display=claim.get('target',{}).get('curve_display',{})
     scale=display.get('value_scale') if display.get('basis') in {'execution_parameters','plan_declaration'} else None
     source=claim.get('target',{}).get('source_unit_proof',{})

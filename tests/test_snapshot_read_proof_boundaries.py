@@ -357,9 +357,14 @@ def test_native_cold_read_has_no_warm_collect_proof_authority(engine, tmp_path):
         cold = manager.get_or_create(session_id=loop.session_id)
         assert cold is not loop
         with use_agent_context(cold.context):
-            assert [c['value'] for c in _amounts(collect_products(cold.context.analysis_state, cold.session_id)[0])] == [30.]
+            from data_agent.agent.publication.snapshots import _metadata_scope_for_request
+            from data_agent.session.history import load_canonical_history
+            selection=_metadata_scope_for_request(cold,load_canonical_history(cold.session_id))
+            assert selection is not None
+            assert [c['value'] for c in _amounts(collect_products(cold.context.analysis_state, cold.session_id,
+                metadata_selection=selection)[0])] == [30.]
             _same_stat_change(ref['artifact_path'])
-            claims, _, gaps, _, _ = collect_products(cold.context.analysis_state, cold.session_id)
+            claims, _, gaps, _, _ = collect_products(cold.context.analysis_state, cold.session_id,metadata_selection=selection)
             assert not _amounts(claims)
             assert any(g.get('code') == 'source_trust' for g in gaps)
     Context().run(cold_read)
