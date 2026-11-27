@@ -17,10 +17,11 @@ from tests.support.publication_runtime import (
     upload_csv,
 )
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('case', ['mean_regular', 'mean_new', 'mean_gone', 'mean_missing', 'sum_zero', 'sum_many', 'sum_daily'])
-def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save_refresh_export(engine, case):
+def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save_refresh_export(http_engine, case):
     import hashlib, math
     import pandas as pd
     from tests.support.native_method_cases import _contribution_frame, _contribution_args
@@ -31,7 +32,7 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
     from data_agent.agent.publication.facts import load_execution_binding
     from tests.support.rendered_text import table_rows, has_record, has_pair, has_number, visible_text
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
-    _, cfg = engine
+    _, cfg = http_engine
     variant = case.split('_', 1)[1]
     frame = _contribution_frame(variant)
     if variant == 'zero':
@@ -200,7 +201,7 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
 
 
 @pytest.mark.parametrize('case', ['regular', 'constant', 'collinear', 'short', 'missing', 'excluded', 'scope'])
-def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_export(engine, case):
+def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_export(http_engine, case):
     import hashlib, math
     from tests.support.native_method_cases import _factor_frame, _factor_args
     from data_agent.web.agent_manager import AgentManager
@@ -210,7 +211,7 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
     from data_agent.agent.publication.facts import load_execution_binding
     from tests.support.rendered_text import table_rows, has_record, has_pair, has_number, visible_text
     from tests.test_trusted_publication_runtime import _s3_distribution_id_save
-    _, cfg = engine
+    _, cfg = http_engine
     frame = _factor_frame(case)
     args = _factor_args('experiment', unit_col='unit', time_col='time')
     features = ['x', 'z', 'constant', 'text'] if case == 'excluded' else ['x', 'z']
@@ -442,7 +443,7 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
     assert observed_outputs == set(outputs)
 
 
-def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_columns(engine, monkeypatch):
+def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_columns(http_engine, monkeypatch):
     import math
     import numpy as np
     from pathlib import Path
@@ -455,7 +456,7 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
     from data_agent.agent.context import get_current_context, use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.facts import load_execution_binding, load_receipt_result
-    _, cfg = engine
+    _, cfg = http_engine
     frame = _factor_frame()
     args = {'name': 'experiment', 'target_col': 'amount', 'features': ''}
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': {'factor_output': 'estimates'}}}]

@@ -15,6 +15,7 @@ from data_agent.tools.registry import registry
 from tests.support.execution_authorization import authorization_response, is_authorization_request
 from tests.support.publication_runtime import _NativeProductModel, read_sse_events as _askq_events, native_tool_receipt,native_operation_request
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 _askq_out=None
@@ -137,7 +138,7 @@ def test_normal_loop_question_suspend_resume_and_original_fact_s3_ask_question(e
     assert any((c['value'] == 3 for c in answer['source_snapshot']['claims']))
 
 
-def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_terminal(engine, tmp_path, monkeypatch):
+def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_terminal(http_engine, tmp_path, monkeypatch):
     import threading
     from concurrent.futures import ThreadPoolExecutor
     from data_agent.web.app import create_app
@@ -145,7 +146,7 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    _, cfg = engine
+    _, cfg = http_engine
     monkeypatch.setattr(cfg, 'project_dir', tmp_path / 'project')
     cfg.project_resolved.mkdir(parents=True, exist_ok=True)
     entered = threading.Event()

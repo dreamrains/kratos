@@ -12,11 +12,11 @@ from tests.support.publication_runtime import (
     upload_csv,
 )
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('case', ['ordered', 'sets', 'aggregate', 'rates', 'missing', 'zero', 'inferred'])
-def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refresh_export(engine, case):
+def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refresh_export(http_engine, case):
     import hashlib
     from copy import deepcopy
     from tests.support.rendered_text import has_record, has_number, has_pair, visible_text
@@ -25,7 +25,7 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     content = '分析上传数据，将其命名为experiment；交付指定漏斗的步骤、整体比例和分组，保留未知与方法边界。'
     if case in {'ordered', 'sets'}:
         frame = pd.DataFrame({'uid': [1] * 3, 'event': ['B', 'A', 'B'], 'time': ['2026-01-01 09:00', '2026-01-01 10:00', '2026-01-01 11:00']})
@@ -154,7 +154,7 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
 
 
 @pytest.mark.parametrize('case', ['regular', 'excluded', 'month_end', 'event_column', 'duplicate', 'single_month'])
-def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(engine, case):
+def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(http_engine, case):
     import hashlib
     from copy import deepcopy
     from tests.support.rendered_text import table_rows, has_pair, has_number, visible_text
@@ -164,7 +164,7 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     frame = _cohort_axis_frame()
     if case == 'excluded':
         frame = pd.concat([frame, pd.DataFrame({'user': [None, 'u4', 'u5', None], 'day': ['2026-03-02', None, 'bad-date', 'bad-date']})], ignore_index=True)
@@ -264,7 +264,7 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
 
 
 @pytest.mark.parametrize('case', ['regular', 'constant', 'singletons', 'missing', 'duplicate', 'single_cluster'])
-def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refresh_export(engine, case):
+def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refresh_export(http_engine, case):
     import hashlib
     from copy import deepcopy
     from decimal import Decimal
@@ -274,7 +274,7 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     frame = pd.DataFrame({'x': [0.0, 0.0, 10.0, 10.0], 'y': [1.0, 3.0, 11.0, 13.0]})
     requested = 2
     expected = 2
@@ -403,7 +403,7 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
 
 
 @pytest.mark.parametrize('case', ['descending', 'ascending', 'columns', 'oversized', 'save', 'operation_only'])
-def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export(engine, case, monkeypatch):
+def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save_refresh_export(http_engine, case, monkeypatch):
     import hashlib
     from copy import deepcopy
     from decimal import Decimal
@@ -415,7 +415,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     frame = pd.DataFrame({'id': ['A', 'B', 'C', 'D'], 'amount': [0.123456789012345, 0.223456789012345, 0.323456789012345, 0.423456789012345]})
     ascending = case == 'ascending'
     columns = 'id' if case == 'columns' else ''

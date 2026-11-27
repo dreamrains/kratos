@@ -15,6 +15,7 @@ from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHE
 from tests.support.publication_runtime import published_refs
 from tests.support.audit_return import response as _review_response, bind as _bind_review, document as _review_document
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 """Publication contract tests: modes. Shared fixtures have one owner."""
 from copy import deepcopy
 from data_agent.agent.publication.contracts import encode, digest
@@ -908,7 +909,7 @@ def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
 
 
 @pytest.mark.parametrize('reject_action', [False, True])
-def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine, reject_action):
+def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(http_engine, reject_action):
     """E2 normal Flask/AgentLoop integration; no live server or visual claim.
 
     The scripted model sees only its public system context and emits proposals.
@@ -921,7 +922,7 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine, 
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.public_messages import assistant_replies
-    _, cfg = engine
+    _, cfg = http_engine
     consultation = '什么是p值，如何正确解释？'
     facts_span = '给出记录数、amount合计、含首尾观测日数'
     action = '只有下一同口径七日窗口净贡献不低于基准期，且成本每单不高于本期，才考虑小规模受控试验；否则暂停增加预算并复核。'
@@ -1043,14 +1044,14 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(engine, 
     replies = assistant_replies(stored['messages'], sid)
 
 
-def test_normal_app_unique_goal_continue_retains_plan_and_fact_identity(engine):
+def test_normal_app_unique_goal_continue_retains_plan_and_fact_identity(http_engine):
     import io,json
     from pathlib import Path
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
 
-    _,cfg=engine
+    _,cfg=http_engine
     from tests.support.publication_runtime import _NativeProductModel
     script=_NativeProductModel("","M01-sales","describe_dataset",{"name":"M01-sales","record_count":True,"sum_columns":["amount"]},[],
         authorization_permissions=('tool_search','load_data','start_analysis','describe_dataset'))
@@ -1215,7 +1216,7 @@ def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault
 
 
 @pytest.mark.parametrize('method', ['pearson', 'spearman'])
-def test_normal_app_correlation_upload_plan_original_matrix_sse_save_refresh_export(engine, method):
+def test_normal_app_correlation_upload_plan_original_matrix_sse_save_refresh_export(http_engine, method):
     """Normal default app, public-only scripted model, real uploads and tool dispatch."""
     import io, hashlib
     from data_agent.llm.client import Response, ToolCall, StreamTextDelta, StreamComplete
@@ -1225,7 +1226,7 @@ def test_normal_app_correlation_upload_plan_original_matrix_sse_save_refresh_exp
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.native_method_cases import _correlation_frame, _correlation_oracle
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-    _, cfg = engine
+    _, cfg = http_engine
     content = f'分析上传数据，将其命名为relationships，给出x、weak、constant的完整{method}相关矩阵。'
     scope = {'datasets': ['relationships'], 'metrics': ['x', 'weak', 'constant'], 'parameters': {'correlation_method': method}}
     script = _NativeProductModel(content, 'relationships', 'correlation_analysis', {'name': 'relationships', 'columns': 'x,weak,constant', 'method': method}, [{'kind': 'table', 'scope': scope}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'correlation_analysis'))

@@ -728,6 +728,7 @@ def test_s2_new_upload_discovers_prior_objects_after_actual_compute(isolated_sto
 # S3 approved parameter contract and original atomic writer ownership.
 import json, pandas as pd
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_trusted_publication_runtime import _NativeProductModel
 import os
 UPLOAD_ATOMIC_E=Path(os.environ.get('DATA_AGENT_S3_UPLOAD_ATOMIC_EVIDENCE','tmp/s3-upload-atomic-20261014-r2/evidence-promoted'));UPLOAD_ATOMIC_E.mkdir(exist_ok=True)
@@ -736,13 +737,13 @@ def _upload_atomic_root_at(tmp_path,length):
  base=tmp_path/'sessions';n=length-len(str(base.resolve()))-1;assert n>0;root=base/('x'*n);root.mkdir(parents=True);assert len(str(root.resolve()))==length;return root
 @pytest.mark.parametrize('length',[140,156])
 @pytest.mark.parametrize('route',['direct','binding','normal'])
-def test_existing_destination_does_not_need_longer_atomic_path_s3_upload_atomic(engine,tmp_path,monkeypatch,length,route):
+def test_existing_destination_does_not_need_longer_atomic_path_s3_upload_atomic(http_engine,tmp_path,monkeypatch,length,route):
  from data_agent.session import uploads
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
  from data_agent.agent.publication.accepted_answers import read_answer
- _,cfg=engine;root=_upload_atomic_root_at(tmp_path,length);monkeypatch.setattr(cfg,'sessions_dir',root);sid='long_bind_case';raw=b'amount\n10\n20\n30\n';record={'value':'preserve'}
+ _,cfg=http_engine;root=_upload_atomic_root_at(tmp_path,length);monkeypatch.setattr(cfg,'sessions_dir',root);sid='long_bind_case';raw=b'amount\n10\n20\n30\n';record={'value':'preserve'}
  if route=='direct':
   parent=root/sid/'uploads'/('a'*32);parent.mkdir(parents=True);dest=parent/'upload.json';dest.write_text(json.dumps(record),encoding='utf-8');error=None
   try:uploads._write_json_atomic(dest,{'value':'new exact'})

@@ -29,6 +29,7 @@ from tests.support.publication_runtime import _NativeProductModel
 from tests.support.source_units import unit_request as request
 from tests.support.rendered_text import has_numeric_literal
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 _planning_out=Path('tmp/s3-planning-records-20261013-r1')
@@ -99,14 +100,14 @@ def test_planning_controls_are_writers_not_readonly_s3_planning(action,route,eng
 
 
 @pytest.mark.parametrize('action,mode', [('record_data_requirement', 'ok'), ('record_analysis_spec', 'ok'), ('record_data_requirement', 'state_after'), ('record_analysis_spec', 'artifact_after'), ('record_data_requirement', 'manifest_after'), ('record_analysis_spec', 'readback')])
-def test_normal_planning_context_then_native_user_delivery_s3_planning(engine, tmp_path, monkeypatch, action, mode):
+def test_normal_planning_context_then_native_user_delivery_s3_planning(http_engine, tmp_path, monkeypatch, action, mode):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response, ToolCall
-    _, cfg = engine
+    _, cfg = http_engine
     content = '加载上传数据并将其命名为experiment；先登记分析需求或展示草案作为规划上下文，再报告当前真实记录数。'
     actions = [(action, _planning_args(action, _planning_payload(action, 'new_' + action))), ('start_analysis', {'datasets': ['experiment']}), ('describe_dataset', {'name': 'experiment', 'record_count': True})]
     model, reviewer, app, manager, sdk = _current_record_author(actions, _record_row,
@@ -169,12 +170,12 @@ def test_planning_json_requires_object_s3_planning(engine, tmp_path, monkeypatch
 
 @pytest.mark.parametrize('action',_planning_actions)
 @pytest.mark.parametrize('review_kind',['operation','result'])
-def test_saved_planning_record_has_original_effect_without_business_or_data_facts(engine,tmp_path,monkeypatch,action,review_kind):
+def test_saved_planning_record_has_original_effect_without_business_or_data_facts(http_engine,tmp_path,monkeypatch,action,review_kind):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session,list_artifacts
     from data_agent.agent.publication.accepted_answers import read_answer
-    _,cfg=engine
+    _,cfg=http_engine
     payload=_planning_payload(action,'save_only_'+action)
     payload['goal']='保存原草案；其中记录数9999只是未核声明。'
     arguments=_planning_args(action,payload)

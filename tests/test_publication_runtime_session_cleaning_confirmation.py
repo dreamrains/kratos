@@ -17,11 +17,12 @@ from tests.support.session_publication import (
     _s3_assert_exact_evidence,
 )
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('injected', [False, True])
 @pytest.mark.parametrize('restart', [False, True])
-def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine, injected, restart):
+def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(http_engine, injected, restart):
     import os
     from pathlib import Path
     from data_agent.web.app import create_app
@@ -30,7 +31,7 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    _, cfg = engine
+    _, cfg = http_engine
     content = '加载附件将其命名为experiment，仅计算全表记录数，不筛选时间，不计算窗口指标。'
     scope = {'datasets': ['experiment'], 'quantity': 'rows'}
     specs = [{'kind': 'measurement', 'scope': scope}]
@@ -101,7 +102,7 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(engine
 
 
 @pytest.mark.parametrize('case', ['material', 'unrelated_rows', 'unrelated_profit', 'missing_original'])
-def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatch, case):
+def test_s3_q12_real_cleaning_producer_normal_original_answer(http_engine, monkeypatch, case):
     import io, os
     from pathlib import Path
     from data_agent.web.app import create_app
@@ -111,7 +112,7 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     import data_agent.tools.data_io as producer
-    _, cfg = engine
+    _, cfg = http_engine
     record = producer._record_trust_workflow
     produced = []
 
@@ -190,7 +191,7 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(engine, monkeypatc
 
 
 @pytest.mark.parametrize('restart', [False, True])
-def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(engine, monkeypatch, restart):
+def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(http_engine, monkeypatch, restart):
     import io, hashlib, os
     from pathlib import Path
     from concurrent.futures import ThreadPoolExecutor
@@ -202,7 +203,7 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(en
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.confirmation.models import UserConfirmationRequired, SuspendedForConfirmation
-    _, cfg = engine
+    _, cfg = http_engine
     content = '分析上传数据，将其命名为comparison，计算前后两个窗口amount的差值，由我确认窗口。'
     args = {'name': 'comparison', 'date_col': 'day', 'metrics': 'amount', 'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'}
     question = {'question': '前后窗口是否采用所列六天范围？', 'confirmation_type': 'time_window', 'options': [{'label': '前期9月1—6日，后期9月7—12日', 'value': 'split6'}, {'label': '另行指定窗口', 'value': 'custom'}]}

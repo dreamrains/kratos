@@ -2,17 +2,17 @@
 from data_agent.agent.publication import accepted_answers as accepted_answer_owner
 from copy import deepcopy
 import pytest
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_publication_runtime_files import _file_spec
 from tests.support.publication_runtime import _NativeProductModel, published_refs
 from tests.test_shared_contract_normal_chains import _app, _events
 
 
 @pytest.mark.parametrize('lost', ['left', 'right', 'both'])
-def test_commit_retains_only_the_original_independent_file_delivery(engine, lost, monkeypatch):
+def test_commit_retains_only_the_original_independent_file_delivery(http_engine, lost, monkeypatch):
     from data_agent.agent.publication import runtime
     from data_agent.session.history import load_canonical_history
-    _, cfg = engine
+    _, cfg = http_engine
     root = cfg.project_resolved
     root.mkdir(parents=True, exist_ok=True)
     files = ['left', 'right']

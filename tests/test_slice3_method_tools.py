@@ -28,6 +28,7 @@ from tests.support.rendered_text import visible_text, has_number, has_record
 from tests.support.review_observation import observe_review
 from tests.support.slice3_publication import _joint_http_answer, _joint_trust_original
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 class _OriginalCurveCoverageModel(_NativeOriginalModel):
@@ -301,7 +302,7 @@ def test_f2_weight_and_maturity_scope_cannot_borrow_another_original_calculation
 
 
 @pytest.mark.parametrize('layout,question', [('long', 'formula'), ('wide', 'formula'), ('long', 'd7_d30')])
-def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engine, tmp_path, layout, question, monkeypatch):
+def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(http_engine, tmp_path, layout, question, monkeypatch):
     import io, hashlib, math
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
@@ -311,7 +312,7 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(engi
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    _, cfg = engine
+    _, cfg = http_engine
     from copy import deepcopy
     from decimal import Decimal
     from data_agent.agent.context import get_current_context
@@ -526,7 +527,7 @@ def test_f2_retention_forecast_requires_actual_ordered_holdout_not_consent(engin
 
 
 @pytest.mark.parametrize('enough', [False, True])
-def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(engine, tmp_path, enough):
+def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(http_engine, tmp_path, enough):
     import io
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
@@ -534,7 +535,7 @@ def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(eng
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    _, cfg = engine
+    _, cfg = http_engine
     n = 24 if enough else 7
     frame = pd.DataFrame({'date': pd.date_range('2026-09-01', periods=n), 'retention': [0.8 - 0.01 * i for i in range(n)]})
     content = '分析上传的每日聚合留存，将其命名为f2；预测后续6期留存并说明实际回测范围；证据不足时说明缺口，我同意计算也不能替代验证。'
@@ -761,7 +762,7 @@ def test_f2_sensitivity_uses_one_filter_and_does_not_repeat_fits(engine,monkeypa
 
 
 @pytest.mark.parametrize('case', ['fraction', 'percentage_points', 'sensitivity'])
-def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine, tmp_path, case, monkeypatch):
+def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(http_engine, tmp_path, case, monkeypatch):
     import io, hashlib
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
@@ -771,7 +772,7 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(engine, 
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    _, cfg = engine
+    _, cfg = http_engine
     from copy import deepcopy
     from decimal import Decimal
     from data_agent.agent.context import get_current_context

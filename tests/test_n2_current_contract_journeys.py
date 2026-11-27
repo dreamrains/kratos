@@ -13,6 +13,7 @@ import zipfile
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_n2_request_delivery import DirectMain
 from tests.support.publication_runtime import published_refs
 
@@ -46,7 +47,7 @@ class CurrentWindowAuthor(DirectMain):
 
 
 @pytest.mark.parametrize('delivery', ['inline', 'direct', 'review_timeout'])
-def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(engine, delivery, monkeypatch):
+def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(http_engine, delivery, monkeypatch):
     from data_agent.llm.client import HardRequestTimeout, Response, ToolCall
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
@@ -168,7 +169,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(eng
         batch_actions=True, authorization_permissions='all')
     if delivery == 'direct':
         main.actions.append(('preview_data', {'name':'orders','n':12}))
-    _,cfg = engine
+    _,cfg = http_engine
     app, manager = _app(main, reviewer)
     sid='n2_original_m01_inline'
     from data_agent.agent.loop import AgentLoop

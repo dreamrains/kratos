@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_n2_publication_simplification import ReceiptAuthor, sealed_file
 from tests.test_n2_request_delivery import RemainingReview
 
@@ -183,14 +184,14 @@ def test_commit_rechecks_exact_grade_metadata_after_the_single_review(engine,mon
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart'])==1
 
 
-def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(engine,monkeypatch):
+def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(http_engine,monkeypatch):
     from zipfile import ZipFile
     from plotly.graph_objects import Figure
     from tests.test_shared_contract_normal_chains import _app, _events, _answer
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response
-    _,cfg=engine;sid='992d3925939e'
+    _,cfg=http_engine;sid='992d3925939e'
     base=Path('artifacts/n2-natural-20261110-r3')
     prefix='tmp/n2-real-1110-r3a/sessions/'+sid+'/'
     root=(cfg.sessions_resolved/sid).resolve()

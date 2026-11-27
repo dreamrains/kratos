@@ -19,15 +19,16 @@ from tests.support.publication_runtime import (
 )
 from tests.support.review_observation import observe_review
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('tool,case,compact', [('quick_profile', 'unused_missing', False), ('quick_profile', 'infinite', True), ('assess_readiness', 'infinite', False), ('assess_readiness', 'regular', False)])
-def test_normal_app_diagnostic_actual_columns_method_boundary_sse_save_refresh_export(engine, tool, case, compact):
+def test_normal_app_diagnostic_actual_columns_method_boundary_sse_save_refresh_export(http_engine, tool, case, compact):
     import hashlib, pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     frame = pd.DataFrame({'amount': [1.0, 2.0, 3.0]})
     if case == 'infinite':
         frame.loc[1, 'amount'] = float('inf')
@@ -144,12 +145,12 @@ def test_preview_delivery_matches_exact_requested_row_count(engine, requested):
 
 
 @pytest.mark.parametrize('case', ['default', 'limit', 'empty', 'rejected'])
-def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and_export(engine, case):
+def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and_export(http_engine, case):
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     total = 0 if case == 'empty' else 3 if case == 'short' else 60
     n = 1 if case == 'one' else 50 if case in {'limit', 'short'} else 100 if case == 'rejected' else 10
     expected = min(n, total)

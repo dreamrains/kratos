@@ -10,7 +10,7 @@ from data_agent.agent.publication.audit import review_parts
 from data_agent.agent.publication.contracts import digest, encode
 from tests.support.audit_return import bind
 from tests.test_single_review_v8 import request
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 def _wire(q):
@@ -36,7 +36,7 @@ def test_duty_bindings_derive_once_per_review(monkeypatch):
 
 
 @pytest.fixture
-def curve_review(engine, monkeypatch):
+def curve_review(http_engine, monkeypatch):
     from data_agent.agent.publication.review_contract import decision_slots
     from tests.test_n2_multiturn_context import fixed_client
     from tests.test_n2_publication_simplification import ReceiptAuthor, sealed_file, MATRIX

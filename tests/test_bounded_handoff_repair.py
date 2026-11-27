@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_publication_audit_view import host_reviews
 from tests.test_single_review_v8 import request, operands
 from data_agent.agent.publication.answer_references import part_reference_catalog, verify_literal
@@ -114,11 +115,11 @@ def _saved(cfg, sid):
     return saved, answer
 
 
-def test_normal_http_native_short_continuation_preserves_real_products_cold_and_export(engine, monkeypatch, tmp_path, host_reviews):
+def test_normal_http_native_short_continuation_preserves_real_products_cold_and_export(http_engine, monkeypatch, tmp_path, host_reviews):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app, _events, _cold_refresh_answer
     from data_agent.agent.publication import runtime
-    _, cfg = engine
+    _, cfg = http_engine
     main = _NativeProductModel('', 'orders', 'describe_dataset',
         {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, [],
         preparatory_calls=[('start_analysis', {'datasets': ['orders']})],
@@ -229,10 +230,10 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
     assert read_answer(loop.session_id, old_ref)==old
 
 
-def test_duplicate_proposals_reuse_existing_results_without_retry_or_budget_reset(engine, tmp_path):
+def test_duplicate_proposals_reuse_existing_results_without_retry_or_budget_reset(http_engine, tmp_path):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app, _events, _cold_refresh_answer
-    _, cfg = engine
+    _, cfg = http_engine
     from dataclasses import asdict
     from data_agent.agent.execution_control import ToolExecutionBudget
     class Main(_NativeProductModel):

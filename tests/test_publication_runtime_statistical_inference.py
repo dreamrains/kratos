@@ -12,16 +12,17 @@ from tests.support.publication_runtime import (
 )
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize("case",["complete","singletons","missing_cell"])
-def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(engine,case):
+def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(http_engine,case):
     import hashlib
     from tests.support.native_method_cases import _did_frame
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _,cfg=engine
+    _,cfg=http_engine
     content="分析上传数据，将其命名为experiment，按treat和period的0/1四组报告outcome的DID点估计及95%区间；平行趋势未验证。"
     scope={"datasets":["experiment"],"metrics":["outcome"],"parameters":{"causal_method":"did"}}
     specs=[{"kind":"measurement","scope":dict(scope,quantity="value",parameters={"causal_method":"did","causal_output":"effect"})},
@@ -56,14 +57,14 @@ def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(engi
 
 
 @pytest.mark.parametrize('case', ['auto', 'ttest', 'mannwhitneyu', 'chi2', 'paired', 'one_pair', 'degenerate'])
-def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(engine, case):
+def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(http_engine, case):
     import hashlib
     import pandas as pd
     from tests.support.native_method_cases import _ab_frame
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     method = case if case in {'auto', 'ttest', 'mannwhitneyu', 'chi2'} else 'ttest'
     frame = _ab_frame(case)
     if case in {'auto', 'ttest', 'mannwhitneyu'}:
@@ -125,7 +126,7 @@ def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(
 
 
 @pytest.mark.parametrize('case', ['regular', 'constant', 'two', 'single', 'missing', 'nonfinite'])
-def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refresh_export(engine, case):
+def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refresh_export(http_engine, case):
     import hashlib
     from copy import deepcopy
     from tests.support.rendered_text import has_record, visible_text
@@ -134,7 +135,7 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     args = {'name': 'experiment', 'columns': 'amount'}
     content = '处理上传数据，将其命名为experiment；交付amount均值和完整分布统计，保留未知推断与排除范围。'
     scope = {'datasets': ['experiment'], 'metrics': ['amount']}

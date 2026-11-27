@@ -17,6 +17,7 @@ import json
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_trusted_publication_runtime import draft, request
 from tests.support.audit_return import bind
 
@@ -106,7 +107,7 @@ def test_legal_review_contract_reaches_a_formal_answer(engine):
 @pytest.mark.parametrize('case, status', [('legal', 'reviewed'), ('renamed-slots', 'incomplete'),
     ('top-level-17', 'unavailable'), ('top-level-22', 'unavailable'), ('missing-slot', 'incomplete'),
     ('top-level-31', 'unavailable'), ('top-level-35', 'unavailable')])
-def test_review_contract_is_sent_and_enforced_at_the_sdk(engine, tmp_path, case, status):
+def test_review_contract_is_sent_and_enforced_at_the_sdk(http_engine, tmp_path, case, status):
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from tests.support.m05_transport import M05Transport, _original_prompts

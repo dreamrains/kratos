@@ -18,6 +18,7 @@ from tests.support.publication_runtime import (
     kernel_request_frame,
 )
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize("tool", ["export_data"])
@@ -90,7 +91,7 @@ def test_json_export_refuses_lossy_values_before_file_or_download(engine, tool, 
 
 
 @pytest.mark.parametrize('tool,case', [('export_data', 'csv'), ('export_data', 'excel'), ('export_data', 'json'), ('export_data', 'positive_inf'), ('export_data', 'negative_inf'), ('export_data', 'excel_high'), ('export_data', 'excel_time'), ('export_data', 'excel_bytes')])
-def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(engine, tool, case):
+def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(http_engine, tool, case):
     from pathlib import Path
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
@@ -98,7 +99,7 @@ def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
-    _, cfg = engine
+    _, cfg = http_engine
     denied = case in {'positive_inf', 'negative_inf', 'excel_bytes'}
     fmt = 'json' if case in {'positive_inf', 'negative_inf'} else 'excel' if case.startswith('excel_') else case
     content = '只将当前experiment完整导出为指定格式文件，提供本次下载。'
@@ -383,7 +384,7 @@ def test_export_failure_preserves_previous_bytes_artifacts_and_source(engine, mo
 
 
 @pytest.mark.parametrize('tool,fmt,phase', [('export_data', 'csv', 'temporary'), ('export_data', 'json', 'snapshot'), ('export_data', 'excel', 'manifest'), ('export_data', 'csv', 'manifest'), ('export_data', 'json', 'temporary'), ('export_data', 'excel', 'snapshot')])
-def test_normal_app_failed_export_keeps_old_download_after_version_change_refresh_and_restart(engine, monkeypatch, tool, fmt, phase):
+def test_normal_app_failed_export_keeps_old_download_after_version_change_refresh_and_restart(http_engine, monkeypatch, tool, fmt, phase):
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -391,7 +392,7 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response, ToolCall
     from data_agent.tools.data_io import _record_trust_workflow
-    _, cfg = engine
+    _, cfg = http_engine
     content = '只将当前experiment完整导出为指定格式文件，提供本次下载。'
     args = {'name': 'experiment', 'path': 'output/current.' + {'excel': 'xlsx'}.get(fmt, fmt), 'fmt': fmt}
     ExportModel = _NativeProductModel

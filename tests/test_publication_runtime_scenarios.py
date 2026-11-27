@@ -13,11 +13,11 @@ from tests.support.publication_runtime import (
     upload_csv,
 )
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('case', ['eleven', 'numeric', 'reverse', 'zero_reverse'])
-def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(engine, case):
+def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(http_engine, case):
     import io, hashlib, pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -27,7 +27,7 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
     from data_agent.agent.publication.facts import load_receipt_result, load_execution_binding
     from data_agent.session.history import list_artifacts
     from tests.support.rendered_text import has_number, has_record, has_pair, visible_text, table_rows
-    _, cfg = engine
+    _, cfg = http_engine
     dispatch_originals = []
 
     def inspect_receipt(actual_receipt):
@@ -184,7 +184,7 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(en
     assert 'sha256:' + hashlib.sha256(answer['body'].encode('utf-8')).hexdigest() == answer['content_sha256'] == saved['answer_sha256']
 
 
-def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engine):
+def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(http_engine):
     import io, hashlib
     import pandas as pd
     from tests.support.native_method_cases import _ml_frame
@@ -201,7 +201,7 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(engi
     from sklearn.ensemble import RandomForestRegressor
     from data_agent.tools import ml
     from data_agent.agent.context import get_current_context
-    _, cfg = engine
+    _, cfg = http_engine
     dispatch_originals = []
 
     def inspect_receipt(actual_receipt):

@@ -16,6 +16,7 @@ import json
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 BAD_GATE = '触发条件：累积至少 2–3 个完整自然月数据后再评估趋势稳定性。'
@@ -134,13 +135,13 @@ def test_r4_sealed_original_parts_remain_readable():
 
 
 @pytest.mark.parametrize('required_missing',[False,True])
-def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_cold_export(engine,required_missing):
+def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_cold_export(http_engine,required_missing):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_answer
     from tests.test_web_upload_binding import _upload
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _,cfg=engine
+    _,cfg=http_engine
     content=[{'purpose':'limitation','text':GOOD}, {'purpose':'conditional_action','text':BAD_GATE},
              {'purpose':'interpretation','text':BAD_MATH}, {'purpose':'interpretation','text':GOOD_MATH}]
     if not required_missing:content.append({'purpose':'conditional_action','text':GOOD_GATE})

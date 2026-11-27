@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 FORMULA = {'operator':'ratio_of_sums','numerator':'campaign_cost','denominator':'orders'}
@@ -81,11 +82,11 @@ def test_unselected_formula_directory_survives_canonical_original_key_order():
     assert list(args['metric_formulas'])==['z_unused','a_unused']
 
 
-def test_inline_ratio_normal_http_producer_publication_cold_refresh_answer(engine):
+def test_inline_ratio_normal_http_producer_publication_cold_refresh_answer(http_engine):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
     from tests.test_web_upload_binding import _upload
     from tests.support.publication_runtime import _NativeProductModel
-    _, cfg = engine
+    _, cfg = http_engine
     args = arguments('inline')
     main = _NativeProductModel('', 'ratio_sales', 'compare_periods', args, [],
         product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'table',

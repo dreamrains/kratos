@@ -14,18 +14,18 @@ from tests.support.publication_runtime import (
 )
 from tests.support.review_observation import observe_review
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('case', ['features', 'clean', 'conversion', 'derive_field', 'optimize_good', 'optimize_not_found', 'transform_filter', 'transform_select', 'transform_rename', 'transform_sort', 'transform_group', 'transform_resample', 'transform_melt', 'transform_pivot'])
-def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(engine, case, tmp_path, monkeypatch):
+def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(http_engine, case, tmp_path, monkeypatch):
     import io, hashlib
     import pandas as pd
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     dataset = 'experiment'
     calls = {'features': ('derive_features', {'name': dataset, 'feature_type': 'lag_features', 'columns': 'amount', 'save_as': 'features'}), 'clean': ('clean_data', {'name': dataset, 'deduplicate': True}), 'conversion': ('apply_type_conversion', {'name': dataset, 'column': 'amount', 'target_type': 'numeric'}), 'derive_field': ('derive_field', {'name': dataset, 'field_name': 'double', 'expression': 'amount * 2'}), 'transform_filter': ('transform_data', {'name': dataset, 'operation': 'filter', 'condition': 'amount > 0'}), 'transform_select': ('transform_data', {'name': dataset, 'operation': 'select', 'columns': ['amount']}), 'transform_rename': ('transform_data', {'name': dataset, 'operation': 'rename', 'rename_mapping': {'amount': 'value'}}), 'transform_sort': ('transform_data', {'name': dataset, 'operation': 'sort', 'sort_by': ['group'], 'ascending': False}), 'transform_group': ('transform_data', {'name': dataset, 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': 'amount', 'functions': ['sum']}]}), 'transform_resample': ('transform_data', {'name': dataset, 'operation': 'resample', 'date_col': 'day', 'freq': 'W', 'resample_agg': {'amount': 'sum'}}), 'transform_melt': ('transform_data', {'name': dataset, 'operation': 'pivot', 'melt_id_vars': ['group'], 'melt_value_vars': ['amount']}), 'transform_pivot': ('transform_data', {'name': dataset, 'operation': 'pivot', 'pivot_index': 'group', 'pivot_columns': 'day', 'pivot_values': 'amount'})}
     if case.startswith('optimize'):
@@ -222,14 +222,14 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
 
 
 @pytest.mark.parametrize('strategy', ['keep', 'drop', 'fill_mean', 'fill_mode', 'fill_constant'])
-def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(engine, strategy):
+def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(http_engine, strategy):
     import hashlib
     import pandas as pd
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     args = {'name': 'experiment', 'missing_strategy': strategy, 'fill_value': '0'}
     content = '处理上传数据，将其命名为experiment；按指定缺失策略清洗全部列，保留新表和未解决缺失。'
     model = _NativeProductModel(content, 'experiment', 'clean_data', args, [_operation_spec('clean_data', args, ['experiment'])], expected_result_available=strategy not in {'fill_mean', 'fill_median'}, authorization_permissions='all')
@@ -276,14 +276,14 @@ def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(engine
 
 
 @pytest.mark.parametrize('kind', ['numeric', 'datetime', 'bool', 'numeric_with_suffix', 'category'])
-def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export(engine, kind):
+def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export(http_engine, kind):
     import hashlib
     import pandas as pd
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     args = {'name': 'experiment', 'column': 'value', 'target_type': kind}
     content = '处理上传数据，将其命名为experiment；按指定类型转换，保留新表并报告未转换坏值。'
     model = _NativeProductModel(content, 'experiment', 'apply_type_conversion', args, [_operation_spec('apply_type_conversion', args, ['experiment'])], expected_result_available=kind == 'category', authorization_permissions='all')
@@ -333,14 +333,14 @@ def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export
 
 
 @pytest.mark.parametrize('wire', ['structured', 'legacy'])
-def test_normal_app_transform_merge_two_uploads_actual_parents_sse_save_export(engine, wire):
+def test_normal_app_transform_merge_two_uploads_actual_parents_sse_save_export(http_engine, wire):
     import hashlib
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response
-    _, cfg = engine
+    _, cfg = http_engine
     args = {'name': 'experiment', 'operation': 'merge'}
     if wire == 'legacy':
         args['params'] = '{"other_name":"second","on":"key","how":"outer"}'
@@ -379,14 +379,14 @@ def test_normal_app_transform_merge_two_uploads_actual_parents_sse_save_export(e
 
 
 @pytest.mark.parametrize('delivery', ['operation', 'table'])
-def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_export(engine, delivery):
+def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_export(http_engine, delivery):
     import hashlib
     import pandas as pd
     from tests.support.native_publication_cases import _operation_spec
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     args = {'name': 'experiment', 'operation': 'resample', 'date_col': 'day', 'freq': 'D', 'resample_agg': {'amount': 'sum'}}
     content = '处理上传数据，将其命名为experiment；按日重采样，保留真实零、未知值、新表与未覆盖的原范围。'
     specs = [_operation_spec('transform_data', args, ['experiment'])] if delivery == 'operation' else [{'kind': 'table', 'scope': {'datasets': ['experiment']}}]

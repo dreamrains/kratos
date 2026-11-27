@@ -8,6 +8,7 @@ import json
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 QUESTION = ('加载附件将其命名为orders；报告orders的amount合计和记录数，只统计2026-09-01。'
@@ -24,13 +25,13 @@ CARD = {'question': 'amount代表销售金额还是退款金额？', 'confirmati
     pytest.param('sum', 'request_execution_authorization.v3', id='sum-v3'),
     pytest.param('terminal', 'request_execution_authorization.v3', id='terminal-v3'),
 ])
-def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(engine, tmp_path, proposal, retired_protocol):
+def test_cold_confirmation_resume_rejects_retired_binding_without_rebinding(http_engine, tmp_path, proposal, retired_protocol):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.publication_runtime import _NativeProductModel, published_refs
     from tests.test_shared_contract_normal_chains import _app, _events
 
-    _, cfg = engine
+    _, cfg = http_engine
     class OriginalScopeModel(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kwargs):
             response=super().chat(messages,system,tools,**kwargs)

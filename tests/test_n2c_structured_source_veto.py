@@ -13,7 +13,7 @@ import pytest
 from data_agent.llm.client import LLMClient
 from data_agent.llm.request_policy import ONE_SHOT
 from data_agent.tools.registry import registry
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_shared_contract_normal_chains import _Main,_app,_events
 from tests.test_n2_request_delivery import RemainingReview
 from tests.test_unknown_first_answer_review import _sdk_transport
@@ -98,8 +98,8 @@ def _run(engine,monkeypatch,form,wire,*,prohibited, authorization_permissions='n
 
 @pytest.mark.parametrize('form',['mapping','fixed','choices','replaces','amendment'])
 @pytest.mark.parametrize('wire',['object','json'])
-def test_declared_question_forms_cannot_decode_around_the_original_source_veto(engine,monkeypatch,form,wire):
-    events,state,review,constructors,records=_run(engine,monkeypatch,form,wire,prohibited=True, authorization_permissions='all')
+def test_declared_question_forms_cannot_decode_around_the_original_source_veto(http_engine,monkeypatch,form,wire):
+    events,state,review,constructors,records=_run(http_engine,monkeypatch,form,wire,prohibited=True, authorization_permissions='all')
     assert not constructors and not records,events
     assert not review.authorization_requests,events
     assert not any(r['tool_name']!='load_data' for r in state.tool_receipts)
@@ -107,8 +107,8 @@ def test_declared_question_forms_cannot_decode_around_the_original_source_veto(e
 
 
 @pytest.mark.parametrize('wire',['object','json'])
-def test_unchanged_legal_mapping_reaches_the_original_card_and_one_c14(engine,monkeypatch,wire):
-    events,_,review,constructors,records=_run(engine,monkeypatch,'mapping',wire,prohibited=False, authorization_permissions='all')
+def test_unchanged_legal_mapping_reaches_the_original_card_and_one_c14(http_engine,monkeypatch,wire):
+    events,_,review,constructors,records=_run(http_engine,monkeypatch,'mapping',wire,prohibited=False, authorization_permissions='all')
     assert len(review.authorization_requests)==1,events
     assert constructors==['build_measurement_mapping_candidate'],events
     assert len(records)==1 and next(iter(records.values())).source=='host_measurement_mapping.v1'

@@ -23,6 +23,7 @@ from tests.support.session_publication import (
     _s3_original_authorization,
 )
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 def _s3_original_comparison_product(claim,dataset,path,kind,quantity=None):
@@ -37,7 +38,7 @@ def _s3_original_comparison_product(claim,dataset,path,kind,quantity=None):
 
 
 @pytest.mark.parametrize('restart', [False, True])
-def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(engine, monkeypatch, restart):
+def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(http_engine, monkeypatch, restart):
     import os
     from pathlib import Path
     from data_agent.web.app import create_app
@@ -47,7 +48,7 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-    _, cfg = engine
+    _, cfg = http_engine
     first_text = '加载上传数据并将其命名为experiment，比较amount的变化；由我选择比较范围。'
     followup = '再次比较experiment的amount，沿用同一比较范围。'
     params = {'comparison_date_col': 'day', 'comparison_dimensions': [], 'comparison_formulas': {}, 'period_a': '2026-10-01~2026-10-07', 'period_b': '2026-10-08~2026-10-14', 'comparison_output': 'comparison'}
@@ -124,7 +125,7 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
 
 
 @pytest.mark.parametrize('restart', [False, True])
-def test_s3_normal_record_only_cost_then_necessary_window_restores_exact_answer(engine, restart):
+def test_s3_normal_record_only_cost_then_necessary_window_restores_exact_answer(http_engine, restart):
     import os
     from pathlib import Path
     from data_agent.web.app import create_app
@@ -133,7 +134,7 @@ def test_s3_normal_record_only_cost_then_necessary_window_restores_exact_answer(
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response, ToolCall
-    _, cfg = engine
+    _, cfg = http_engine
     content = '加载上传数据并将其命名为experiment，我将回答成本口径和窗口；计算amount的分期合计，不要求计算净收益。'
     cost = {'question': '净收益的成本是否包含券成本？', 'options': [{'label': '包含', 'value': 'include'}, {'label': '不包含', 'value': 'exclude'}]}
     window = {'question': '比较窗口采用近7天还是近30天？', 'options': [{'label': '近7天', 'value': 'window7'}, {'label': '近30天', 'value': 'window30'}], 'confirmation_type': 'time_window'}
@@ -204,7 +205,7 @@ def test_s3_normal_record_only_cost_then_necessary_window_restores_exact_answer(
 
 @pytest.mark.parametrize('restart', [False, True])
 @pytest.mark.parametrize('prior_answer', [False, True])
-def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine, restart, prior_answer):
+def test_s3_normal_related_upload_revalidates_question_before_new_answer(http_engine, restart, prior_answer):
     """Public model proposals plus real upload/chat/resume and persisted artifacts."""
     import os
     from pathlib import Path
@@ -214,7 +215,7 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
-    _, cfg = engine
+    _, cfg = http_engine
     first_text = '加载上传数据并将其命名为experiment，比较amount的变化；由我选择比较范围。'
     replacement = '上传附件是experiment的新版，请替换原目标并比较新版amount的变化；由我重新选择比较范围。'
 
@@ -359,7 +360,7 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(engine,
 
 
 @pytest.mark.parametrize('restart', [False, True])
-def test_s3_normal_unbound_old_question_new_request_current_source_once_save_refresh_export(engine, restart):
+def test_s3_normal_unbound_old_question_new_request_current_source_once_save_refresh_export(http_engine, restart):
     import os
     from pathlib import Path
     from data_agent.web.app import create_app
@@ -368,7 +369,7 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response, ToolCall
-    _, cfg = engine
+    _, cfg = http_engine
     left_goal = '分别独立分析left的amount净收益'
     right_goal = '分别独立分析right的amount净收益'
     first_text = '文件甲将其命名为left，文件乙将其命名为right；' + left_goal + '；' + right_goal + '；两表不合并，共同的券成本口径由我先回答。'

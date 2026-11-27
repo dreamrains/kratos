@@ -26,6 +26,7 @@ from tests.support.rendered_text import has_numeric_literal
 from tests.support.rendered_text import visible_text
 from tests.support.slice3_publication import _joint_http_answer
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('response', ['skipped', 'cancelled'])
@@ -654,14 +655,14 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_eviden
     (tmp_path/'b03-continuity.json').write_text(json.dumps(dict(captures=captures,compact=compaction,cold=cold,refresh=refresh,evidence=evidence,original=original,final=last,Provider=0,remote_MCP=0,visual='unassessed',natural_semantics='fixed model/audit;unassessed'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolation(engine,tmp_path,monkeypatch):
+def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolation(http_engine,tmp_path,monkeypatch):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
     from data_agent.session.history import load_session
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.publication.accepted_answers import read_answer
-    _,cfg=engine;cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
+    _,cfg=http_engine;cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     from tests.support.publication_runtime import _NativeProductModel
     up='hyp在9月2日的amount高于9月1日。';flat='hyp在9月3日的amount高于9月2日。';cause='渠道构成导致hyp的amount变化。'
     candidates=[{'statement':text,'claim_type':kind,'target_metrics':['amount']} for text,kind in [(up,'descriptive'),(flat,'descriptive'),(cause,'causal')]]

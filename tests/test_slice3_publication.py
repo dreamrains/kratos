@@ -38,6 +38,7 @@ from tests.support.rendered_text import has_numeric_literal
 from tests.support.slice3_original_inputs import _n_audit_response
 from tests.support.slice3_publication import _joint_http_answer, _p1_original_call
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
@@ -1004,14 +1005,14 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
 
 
 @pytest.mark.parametrize('fault',['','python','save'])
-def test_original_i02_normal_question_keeps_sum_and_save_fault_identity(engine,tmp_path,monkeypatch,fault):
+def test_original_i02_normal_question_keeps_sum_and_save_fault_identity(http_engine,tmp_path,monkeypatch,fault):
     import io
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _,cfg=engine
+    _,cfg=http_engine
     content='加载附件将其命名为sales；导出报告并完整分析：报告amount合计并自动导出本次已保存原答案，不能用此前会话代替。'
     limitation='会话文档导出已退出；本次只交付实际分析结果，未生成所请求的报告文件。'
     preparatory=[]

@@ -9,7 +9,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 class RawTransport:
@@ -59,7 +59,7 @@ class RawTransport:
 
 
 @pytest.mark.parametrize('fault', ['malformed_arguments', 'nonfinite_arguments', 'missing_terminal', 'none'])
-def test_main_raw_transport_normal_app_receipts_and_fail_closed(engine, tmp_path, fault):
+def test_main_raw_transport_normal_app_receipts_and_fail_closed(http_engine, tmp_path, fault):
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.web.app import create_app
@@ -68,7 +68,7 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(engine, tmp_path
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import _NativeProductModel
 
-    _, cfg = engine
+    _, cfg = http_engine
     content = '分析上传文件，将其命名为原始金额；计算amount均值。'
     model = _NativeProductModel(content, '原始金额', 'distribution_analysis',
         {'name': '原始金额', 'columns': 'amount'},

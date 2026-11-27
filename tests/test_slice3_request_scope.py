@@ -40,6 +40,7 @@ from tests.support.slice3_publication import (
     _p1_original_call,
 )
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
@@ -337,7 +338,7 @@ def test_original_i04_normal_equivalent_main_goal_original_delivery(engine,tmp_p
 
 
 @pytest.mark.parametrize("case",["no_data","missing_column"])
-def test_original_i12_normal_missing_data_does_not_create_computed_result(engine,tmp_path,case):
+def test_original_i12_normal_missing_data_does_not_create_computed_result(http_engine,tmp_path,case):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response
     from data_agent.agent.publication.contracts import encode
@@ -346,7 +347,7 @@ def test_original_i12_normal_missing_data_does_not_create_computed_result(engine
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     import io
-    _,cfg=engine;frame,args,spec=_p1_comparison();content="分析sales的amount在2026-09-01至2026-09-06与2026-09-07至2026-09-12的变化；没有sales或amount时请提供必要数据，不能补造。"
+    _,cfg=http_engine;frame,args,spec=_p1_comparison();content="分析sales的amount在2026-09-01至2026-09-06与2026-09-07至2026-09-12的变化；没有sales或amount时请提供必要数据，不能补造。"
     if case=="missing_column":content="加载附件将其命名为sales；"+content
     class Missing(_NativeProductModel):
         def chat(self,messages,system="",**kw):
@@ -389,7 +390,7 @@ def test_original_i12_normal_missing_data_does_not_create_computed_result(engine
 
 
 @pytest.mark.parametrize("language",["zh","en"])
-def test_original_i04_normal_contradiction_waits_for_original_choice_before_analysis(engine,tmp_path,language):
+def test_original_i04_normal_contradiction_waits_for_original_choice_before_analysis(http_engine,tmp_path,language):
     import io
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response,ToolCall
@@ -423,7 +424,7 @@ def test_original_i04_normal_contradiction_waits_for_original_choice_before_anal
                         ('consult','只讨论方法','只讨论amount分析方法，不执行计算',{})]]}
                 self.asked=True;return Response(tool_calls=[ToolCall("original_goal_choice","ask_user_question",{"question":"请确认本次主任务：计算amount合计，还是只讨论分析方法？","confirmation_type":"scope_confirmation","blocking_reason":"原请求双重否定，不能强行选择。","options":[{"label":"计算amount合计","value":"sum"},{"label":"只讨论方法","value":"consult"}],"necessary_scope":json.dumps(proposal,ensure_ascii=False)})])
             return super().chat(messages,system=system,**kw)
-    _,cfg=engine;model=Conflict(content, 'sales', 'describe_dataset', {'name': 'sales', 'record_count': False, 'sum_columns': ['amount']}, [{'kind': 'measurement', 'scope': {'datasets': ['sales'], 'metrics': ['amount'], 'quantity': 'sum'}}], authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager;sid="original_i04_conflict_"+language
+    _,cfg=http_engine;model=Conflict(content, 'sales', 'describe_dataset', {'name': 'sales', 'record_count': False, 'sum_columns': ['amount']}, [{'kind': 'measurement', 'scope': {'datasets': ['sales'], 'metrics': ['amount'], 'quantity': 'sum'}}], authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager;sid="original_i04_conflict_"+language
     def events(response):return [(b.split("\n",1)[0][7:],json.loads(b.split("\ndata: ",1)[1])) for b in response.get_data(as_text=True).split("\n\n") if b.startswith("event:")]
     with app.test_client() as http:
         ticket=http.post("/api/upload",data={"file":(io.BytesIO(b"amount\n10\n20\n30\n"),"sales.csv")},content_type="multipart/form-data").get_json();model.ticket=ticket
@@ -545,7 +546,7 @@ def test_original_q08_normal_failed_sandbox_then_legal_result_without_business_c
     assert loop.context.turn_state.tool_calls<=loop.context.turn_state.budget.max_tool_calls
 
 
-def test_original_q06_normal_loaded_same_filename_original_choice_exact_computation(engine, tmp_path, monkeypatch):
+def test_original_q06_normal_loaded_same_filename_original_choice_exact_computation(http_engine, tmp_path, monkeypatch):
     import io, hashlib
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.llm.client import Response
@@ -555,7 +556,7 @@ def test_original_q06_normal_loaded_same_filename_original_choice_exact_computat
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    _, cfg = engine
+    _, cfg = http_engine
     initial = '第一份附件将其命名为sales_a，第二份附件将其命名为sales_b；报告两份已加载对象各自记录数。'
     query = '分析sales.csv的amount合计；请先明确指的是哪份文件，未选择前不要计算。'
     from data_agent.llm.client import ToolCall
@@ -878,7 +879,7 @@ def test_original_s05_normal_primary_and_actual_auxiliary_client_share_existing_
 
 
 @pytest.mark.parametrize('case', ['six_complete', 'first_gap'])
-def test_original_e01_reused_six_questions_normal_current_app(engine, tmp_path, case, monkeypatch):
+def test_original_e01_reused_six_questions_normal_current_app(http_engine, tmp_path, case, monkeypatch):
     import io, hashlib
     from data_agent.agent.publication.contracts import encode
     from data_agent.web.app import create_app
@@ -889,7 +890,7 @@ def test_original_e01_reused_six_questions_normal_current_app(engine, tmp_path, 
     from data_agent.llm.client import Response, ToolCall, StreamTextDelta, StreamComplete
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
     E = tmp_path
-    _, cfg = engine
+    _, cfg = http_engine
     spans = [f'问题{i}：将source{i}.csv命名为q{i}，计算amount合计。' for i in range(1, 7)]
     content = '\n'.join(spans)
     tickets = []

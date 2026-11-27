@@ -118,6 +118,7 @@ from pathlib import Path
 import json,io,hashlib
 import pytest
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.support.publication_runtime import native_method_result
 from tests.test_trusted_publication_runtime import _NativeProductModel
 from data_agent.tools.registry import registry,tool_search
@@ -139,12 +140,12 @@ def test_search_does_not_silently_drop_matches(engine,monkeypatch,route,keyword)
  _save_discovery(route+'_'+keyword+'.json',{'result':result,'registered_tools':_discovery_inventory(),'active_groups':sorted(registry._get_active_groups()),'active_definitions':registry.active_definitions(),'provider_calls':0})
  assert _discovery_complete(result)
 @pytest.mark.parametrize('keyword', ['name', 'data'])
-def test_normal_app_discovery_scope_is_transparent_and_data_answer_remains_real(engine, monkeypatch, keyword):
+def test_normal_app_discovery_scope_is_transparent_and_data_answer_remains_real(http_engine, monkeypatch, keyword):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     monkeypatch.setitem(globals(), '_DISCOVERY_CASE_OUT', _DISCOVERY_OUT / 'evidence' / cfg.sessions_resolved.parents[1].name)
     sid = 'tool_discovery_' + keyword
     content = '分析上传数据，将其命名为experiment；先检索关键词' + keyword + '的可用工具供后续选择；本次正式结果只报告实际记录数，工具目录不当作数据事实。'

@@ -15,6 +15,7 @@ from zipfile import ZipFile
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison, comparison_registration, sealed_file
 
 def test_archived_answer_component_excludes_old_products_and_preserves_originals(engine,monkeypatch,tmp_path):
@@ -187,14 +188,14 @@ def _check_context_view(follow, old):
 
 @pytest.mark.parametrize('history_part',['s18p0','s19p0'])
 @pytest.mark.parametrize('readback',[False,True])
-def test_explicit_context_question_reads_exact_original_and_requires_real_analysis(engine,tmp_path,history_part,readback):
+def test_explicit_context_question_reads_exact_original_and_requires_real_analysis(http_engine,tmp_path,history_part,readback):
     """The original source arithmetic distinguishes the real explanation from a delivery certificate."""
     from data_agent.llm.client import Response
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     from tests.test_n2_multiturn_context import fixed_client
     from tests.test_n2_request_delivery import RemainingReview
     from tests.test_shared_contract_normal_chains import _app, _answer, _cold_refresh_answer, _events
-    _, cfg = engine
+    _, cfg = http_engine
     member = 'tmp/n2-real-1110-r3a/sessions/992d3925939e/analyses/answer_da9799b2ec019aca65c37e28.json'
     with ZipFile('artifacts/n2-natural-20261110-r3/natural-run.zip') as archive:
         original = json.loads(archive.read(member))
@@ -271,7 +272,7 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
         'first':old,'follow':answer,'pages':follow.pages,'review':review.wire,'new_receipts':new_receipts},ensure_ascii=False),encoding='utf8')
 
 
-def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_slots(engine,monkeypatch,tmp_path):
+def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_slots(http_engine,monkeypatch,tmp_path):
     """Run the archived third question through a new complete six-source conversation."""
     from plotly.graph_objects import Figure
     from tests.test_n2_multiturn_context import fixed_client
@@ -289,7 +290,7 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
     question = '基于第一份六来源结果，解释为什么相对变化一致而绝对变化不同，不要只回原答链接，也不要重复计算。'
     assert any(m.get('role') == 'user' and m.get('content') == question for m in captured['messages'])
     assert case['product_slot_count'] == 72 and case['model_view_issue']['code'] == 'publication_context_size'
-    _, cfg = engine
+    _, cfg = http_engine
     original_prompts = json.loads(MATRIX.read_bytes())['scenario_inputs']['M03']['prompts']
     first, review = _six_source_author(charts=True, prompt=original_prompts[0], authorization_permissions='all'), RemainingReview(originals=original_prompts, authorization_permissions='all')
     sdk = []

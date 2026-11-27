@@ -20,6 +20,7 @@ from zipfile import ZipFile
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_shared_contract_normal_chains import engine as detached_engine
 from tests.support.publication_runtime import _NativeProductModel, published_refs
 from tests.test_n2_request_delivery import RemainingReview
@@ -146,14 +147,14 @@ def curve(row):
 
 
 
-def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_path, monkeypatch):
+def test_original_view_chart_publishes_exact_owned_evidence_link(http_engine, tmp_path, monkeypatch):
     from urllib.parse import quote
     from plotly.graph_objects import Figure
     from data_agent.tools import _utils
     from tests.support.publication_runtime import NativeRewriteModel
     from tests.test_shared_contract_normal_chains import _app, _answer, _cold_refresh_answer, _events
 
-    _, cfg = engine
+    _, cfg = http_engine
     original_name = _utils.sanitize_filename
     # Exercise a real registered filename containing a space, the distinct
     # URL-encoding assertion of the original fixture. Keep the writers intact.

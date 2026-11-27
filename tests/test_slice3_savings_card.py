@@ -25,6 +25,7 @@ from tests.support.publication_runtime import public_request_original, is_public
 from tests.support.slice3_original_inputs import _f1_card_case, _native_accounting_actions
 from tests.support.slice3_publication import _joint_http_answer
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 # F1 original conditions share the existing sandbox and confirmation kernel.
@@ -299,14 +300,14 @@ class _F1NativeRateModel:
 
 
 @pytest.mark.parametrize('case', ['known30', 'known7', 'due', 'choose_buyers', 'choose_payers'])
-def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save_refresh_export(engine, tmp_path, case):
+def test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save_refresh_export(http_engine, tmp_path, case):
     import io, hashlib, time
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.context import use_agent_context
-    _, cfg = engine
+    _, cfg = http_engine
     cards, payments = _f1_frames()
     mode = 'renewal' if case == 'due' else 'buyers'
     days = 7 if case == 'known7' else 30

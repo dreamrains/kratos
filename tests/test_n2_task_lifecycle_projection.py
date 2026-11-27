@@ -4,6 +4,7 @@ import json
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('terminal',['failed','cancelled','unknown'])
@@ -47,7 +48,7 @@ def test_native_progress_uses_actual_tool_definition_and_arguments(engine):
     assert len(set(labels))==3
 
 
-def test_completed_run_with_unselected_program_output_does_not_answer_the_original(engine):
+def test_completed_run_with_unselected_program_output_does_not_answer_the_original(http_engine):
     import io
     from tests.test_n2_publication_simplification import ReceiptAuthor
     from tests.test_n2_request_delivery import RemainingReview

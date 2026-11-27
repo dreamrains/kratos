@@ -11,16 +11,17 @@ from tests.support.publication_runtime import (
     upload_csv,
 )
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('case', ['linear', 'zero', 'constant', 'missing', 'irregular', 'many', 'short'])
-def test_normal_app_time_series_original_windows_heuristics_scope_sse_save_refresh_export(engine, case):
+def test_normal_app_time_series_original_windows_heuristics_scope_sse_save_refresh_export(http_engine, case):
     import hashlib
     from tests.support.native_method_cases import _time_series_frame, _time_series_args
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     frame = _time_series_frame(case)
     args = _time_series_args('experiment')
     params = {'time_series_date_col': 'day', 'time_series_value_col': 'amount'}
@@ -80,14 +81,14 @@ def test_normal_app_time_series_original_windows_heuristics_scope_sse_save_refre
 
 
 @pytest.mark.parametrize('case', ['hourly', 'single', 'missing', 'duplicates', 'short', 'irregular'])
-def test_normal_app_forecast_original_points_unknown_bands_scope_sse_save_refresh_export(engine, case):
+def test_normal_app_forecast_original_points_unknown_bands_scope_sse_save_refresh_export(http_engine, case):
     import hashlib
     import pandas as pd
     from tests.support.native_method_cases import _forecast_frame, _forecast_args
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     frame = _forecast_frame(case)
     args = _forecast_args('experiment', case=case)
     params = {'forecast_periods': args['periods'], 'forecast_date_col': 'day', 'forecast_method': 'auto'}
@@ -140,13 +141,13 @@ def test_normal_app_forecast_original_points_unknown_bands_scope_sse_save_refres
 
 
 @pytest.mark.parametrize('case', ['regular', 'missing', 'nonfinite', 'unknown', 'zero', 'invalid_date', 'new_group', 'ratio', 'ratio_missing'])
-def test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export(engine, case):
+def test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_export(http_engine, case):
     import hashlib
     from tests.support.native_method_cases import _periods_frame, _periods_args
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _, cfg = engine
+    _, cfg = http_engine
     frame = _periods_frame('regular' if case.startswith('ratio') else case)
     args = _periods_args('experiment')
     if case == 'new_group':

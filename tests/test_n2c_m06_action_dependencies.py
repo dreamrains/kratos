@@ -5,12 +5,12 @@ import json
 
 import pytest
 
-from tests.test_trusted_publication_semantics import engine  # noqa: F401
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('choice,net', [('both', 86), ('coupon', 96), ('skipped', None),
                                         ('missing', None), ('wrong_version', None), ('changed_source', None)])
-def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(engine, tmp_path, choice, net):
+def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(http_engine, tmp_path, choice, net):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from data_agent.web.agent_manager import AgentManager
@@ -22,7 +22,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(e
     from tests.support.publication_inputs import read_original_frame
     from tests.support.source_units import external_source_write
 
-    _, cfg = engine
+    _, cfg = http_engine
     author, dispatches = M06MatrixAuthor(), []
     sdk = fixed_client(author, dispatches)
     manager = AgentManager(client_factory=lambda **_: sdk, auxiliary_client_factory=sdk.for_purpose)
@@ -129,7 +129,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(e
             'sdk': dispatches}, ensure_ascii=False), encoding='utf-8')
 
 
-def test_original_m06_five_questions_keep_three_real_confirmations_and_versioned_formula(engine,tmp_path):
+def test_original_m06_five_questions_keep_three_real_confirmations_and_versioned_formula(http_engine,tmp_path):
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
     from data_agent.session.history import load_session
@@ -139,7 +139,7 @@ def test_original_m06_five_questions_keep_three_real_confirmations_and_versioned
     from tests.support.n2_browser_author import M06MatrixAuthor
     from tests.test_n2_multiturn_context import fixed_client
     from tests.test_shared_contract_normal_chains import _events,_cold_refresh_answer
-    _,cfg=engine
+    _,cfg=http_engine
     author=M06MatrixAuthor();dispatches=[];sdk=fixed_client(author,dispatches)
     manager=AgentManager(client_factory=lambda **_:sdk,auxiliary_client_factory=sdk.for_purpose)
     app=create_app();app.config['agent_manager']=manager

@@ -22,6 +22,7 @@ from tests.support.publication_runtime import (
 )
 from tests.test_shared_contract_normal_chains import engine as detached_engine
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 def test_current_model_view_preserves_exact_shared_scope_and_parameters(engine):
@@ -376,13 +377,13 @@ def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(detached_e
 
 
 @pytest.mark.parametrize('case', ['write', 'unsupported'])
-def test_normal_app_sql_read_only_refusal_has_exact_visible_reason(engine, tmp_path, case):
+def test_normal_app_sql_read_only_refusal_has_exact_visible_reason(http_engine, tmp_path, case):
     import sqlite3
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response, ToolCall
-    _, cfg = engine
+    _, cfg = http_engine
     database = tmp_path / 'refusal.sqlite'
     with sqlite3.connect(database) as conn:
         conn.execute('CREATE TABLE incoming(amount INTEGER)')

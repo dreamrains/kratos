@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from data_agent.agent.publication.audit import review_frame
@@ -251,12 +252,12 @@ def test_actual_publisher_retains_exact_accepted_unit_and_derives_only_necessary
     assert raw['sections'][0]['parts'][0]['text']==good+bad
 
 
-def test_normal_http_consultation_has_no_products_and_uses_once_review(engine, monkeypatch, tmp_path):
+def test_normal_http_consultation_has_no_products_and_uses_once_review(http_engine, monkeypatch, tmp_path):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_answer
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _,cfg=engine
+    _,cfg=http_engine
     from data_agent.agent.publication.service import PublicationService
     requests=[];evaluate=PublicationService._evaluate_review
     def observe(service, request):

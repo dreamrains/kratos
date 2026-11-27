@@ -12,13 +12,14 @@ import json
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.support.publication_runtime import _NativeProductModel
 
 
-def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_export(engine,tmp_path):
+def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_export(http_engine,tmp_path):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
     from tests.test_web_upload_binding import _upload
-    _, cfg = engine
+    _, cfg = http_engine
     args = {'name':'m06_promo', 'record_count':True, 'sum_columns':['amount']}
 
     class Main(_NativeProductModel):

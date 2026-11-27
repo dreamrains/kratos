@@ -12,6 +12,7 @@ from data_agent.agent import compact
 from tests.support.publication_runtime import _NativeProductModel
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 def _s3_compact_integrity_evidence(cfg):
@@ -39,13 +40,13 @@ def test_s3_original_e07_existing_unverified_original_not_claimed_or_deleted(eng
  assert path.exists() and path.read_bytes()==before, 'preexisting file must be preserved'
 
 
-def test_s3_original_e07_normal_app_failed_summary_persistence_with_existing_bad_copy_keeps_original(engine,monkeypatch):
+def test_s3_original_e07_normal_app_failed_summary_persistence_with_existing_bad_copy_keeps_original(http_engine,monkeypatch):
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
  from data_agent.session.history import load_session
  from data_agent.agent.publication.accepted_answers import read_answer
  import data_agent.agent.loop as lm
- _,cfg=engine;monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000)
+ _,cfg=http_engine;monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000)
  records=600;text='分析上传数据，将其命名为experiment；按amount降序交付全部600条原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':records,'topn_columns':['amount','label'],'topn_output':'records'};model=_NativeProductModel(text,'experiment','top_n',{'name':'experiment','n':records,'sort_by':'amount','ascending':False,'columns':'amount,label'},[{'kind':'table','scope':{'datasets':['experiment'],'metrics':['amount','label'],'parameters':params}}], authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='compact_integrity';seen=[];real_store=compact._persist_tool_output
  def failed_original(session,key,content):
   if session==sid and len(content)>compact.PERSIST_THRESHOLD:
@@ -106,7 +107,7 @@ def test_s3_original_e07_existing_copy_validated_without_mutation(engine,mode,co
  _s3_compact_integrity_output(cfg,'copy_'+mode+'_'+copy,{'original':content,'before_hex':before.hex(),'after_hex':path.read_bytes().hex(),'result':result,'path':str(path),'mtime_unchanged':True,'provider_calls':0})
 
 
-def test_normal_agentloop_opaque_call_id_and_summary_failure_cannot_escape(engine,monkeypatch):
+def test_normal_agentloop_opaque_call_id_and_summary_failure_cannot_escape(http_engine,monkeypatch):
  import io
  from data_agent.web.app import create_app
  from data_agent.web.agent_manager import AgentManager
@@ -114,7 +115,7 @@ def test_normal_agentloop_opaque_call_id_and_summary_failure_cannot_escape(engin
  from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.llm.client import ToolCall
  import data_agent.agent.loop as lm
- _,cfg=engine;monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000);sid='opaque_id';attempts=[];failures=[];real=Path.open
+ _,cfg=http_engine;monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000);sid='opaque_id';attempts=[];failures=[];real=Path.open
  def guard(p,*a,**kw):
   if a and a[0] in {'x','w','wb','xb'} and p.drive.lower()=='d:' and p.name.startswith('unowned'):
    attempts.append(str(p.resolve()));raise OSError('safely intercepted before unowned write')

@@ -19,6 +19,7 @@ from tests.support.publication_runtime import _NativeProductModel, assert_native
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import native_tool_receipt
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 WRITE_E=Path(os.environ.get('DATA_AGENT_S3_CHART_WRITE_EVIDENCE','tmp/s3-chart-modes-20261014-r2/evidence-writes'));WRITE_E.mkdir(exist_ok=True)
@@ -76,7 +77,7 @@ def test_chart_uuid_collision_does_not_overwrite_existing_s3_chart_write(engine,
 
 
 @pytest.mark.parametrize('fault', ['metadata_after', 'manifest_after'])
-def test_normal_chart_write_failure_user_chain_s3_chart_write(engine, monkeypatch, fault):
+def test_normal_chart_write_failure_user_chain_s3_chart_write(http_engine, monkeypatch, fault):
     import data_agent.tools.visualization as v
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
@@ -85,7 +86,7 @@ def test_normal_chart_write_failure_user_chain_s3_chart_write(engine, monkeypatc
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-    _, cfg = engine
+    _, cfg = http_engine
     fired = _inject_chart_write_faults(monkeypatch, fault)
     content = '加载上传文件，将其命名为experiment；绘制真实amount柱图，失败时不能留下可下载的半成品。'
     p = {'chart_type': 'bar', 'data': 'experiment', 'x_col': 'group', 'y_col': 'amount', 'title': 'Owned chart'}

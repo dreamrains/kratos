@@ -11,6 +11,7 @@ from tests.support.publication_runtime import is_publication_review
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.support.rendered_text import has_numeric_literal
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 """Publication contract tests: semantics. Shared fixtures have one owner."""
 from copy import deepcopy
 from data_agent.agent.publication.contracts import encode
@@ -795,7 +796,7 @@ def _promotion_cost_author(frozen, *, wrong_metric=False, sealed_registration=Fa
 
 @pytest.mark.parametrize('wrong_metric', [False, True])
 @pytest.mark.parametrize('exact_discovery', [False, True])
-def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engine, tmp_path, wrong_metric, exact_discovery):
+def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(http_engine, tmp_path, wrong_metric, exact_discovery):
     import io
     from pathlib import Path
     from scripts.testing.run_p08_http_matrix import _choice
@@ -889,7 +890,7 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(engi
 
 @pytest.mark.parametrize('composer_footer', [False, True], ids=['exact-http', 'browser-composer'])
 @pytest.mark.parametrize('author_route',['matrix_sdk','browser_script_sdk'])
-def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp_path, composer_footer,author_route):
+def test_original_m06_five_prompts_and_three_cards_share_one_session(http_engine, tmp_path, composer_footer,author_route):
     import hashlib
     import io
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -902,7 +903,7 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
     from tests.test_n2_multiturn_context import fixed_client
     from tests.test_shared_contract_normal_chains import _events, _cold_refresh_answer
 
-    _, cfg = engine
+    _, cfg = http_engine
     spec=M06MatrixAuthor().spec
     if author_route=='matrix_sdk':
         author=M06MatrixAuthor()

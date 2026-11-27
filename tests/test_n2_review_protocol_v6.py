@@ -6,7 +6,7 @@ from data_agent.agent.publication import live_review
 from tests.support.audit_return import review_parts
 from tests.support.audit_return import bind
 from tests.test_single_review_v8 import request
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 def _scoped(text='比较之前应先核对分组和观察口径。'):
@@ -15,7 +15,7 @@ def _scoped(text='比较之前应先核对分组和观察口径。'):
     return live_review.scoped_request(q)
 
 
-def test_review_has_only_assigned_duties_and_no_coverage_slots(engine):
+def test_review_has_only_assigned_duties_and_no_coverage_slots(http_engine):
     import json
     from tests.test_n2_multiturn_context import fixed_client
     from tests.test_n2_publication_simplification import ReceiptAuthor

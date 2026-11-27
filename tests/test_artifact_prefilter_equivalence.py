@@ -8,7 +8,7 @@ import json
 
 import pytest
 
-from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 ORIGINAL = "交付当前记录数和原金额图，保留真实来源。"
@@ -124,7 +124,7 @@ def _observe_real_resolver(monkeypatch):
     return calls
 
 
-def test_irrelevant_valid_missing_bad_sha_and_path_alias_preserve_all_products(engine, monkeypatch, tmp_path):
+def test_irrelevant_valid_missing_bad_sha_and_path_alias_preserve_all_products(http_engine, monkeypatch, tmp_path):
     from data_agent.session.history import list_artifacts, register_artifact
 
     def change(root, reference, file):
@@ -146,7 +146,7 @@ def test_irrelevant_valid_missing_bad_sha_and_path_alias_preserve_all_products(e
         assert entries[paths[3]]["sha256"] == reference["sha256"]
         return [entries[path]["id"] for path in paths]
 
-    ref, expected, actual, calls, unrelated, answer = _chart_turn(engine, monkeypatch, tmp_path, change)
+    ref, expected, actual, calls, unrelated, answer = _chart_turn(http_engine, monkeypatch, tmp_path, change)
     assert actual == expected
     assert [call["artifact_id"] for call in calls] == [ref["id"]]
     assert calls[0]["expected_sha256"] == ref["sha256"]
@@ -155,7 +155,7 @@ def test_irrelevant_valid_missing_bad_sha_and_path_alias_preserve_all_products(e
 
 
 @pytest.mark.parametrize("fault", ["file_bytes", "manifest_sha", "raw_path_alias"])
-def test_related_chart_still_requires_exact_manifest_path_and_actual_bytes(engine, monkeypatch, tmp_path, fault):
+def test_related_chart_still_requires_exact_manifest_path_and_actual_bytes(http_engine, monkeypatch, tmp_path, fault):
     from data_agent.session.history import list_artifacts
 
     def change(root, reference, file):
@@ -174,7 +174,7 @@ def test_related_chart_still_requires_exact_manifest_path_and_actual_bytes(engin
             (root / "artifacts.json").write_text(json.dumps(manifest), encoding="utf-8")
         return fault
 
-    ref, expected, actual, calls, touched, answer = _chart_turn(engine, monkeypatch, tmp_path, change)
+    ref, expected, actual, calls, touched, answer = _chart_turn(http_engine, monkeypatch, tmp_path, change)
     assert touched == fault
     assert not actual[1] and not answer["source_snapshot"]["artifacts"] and not answer["artifact_refs"]
     assert (actual[0], actual[2], actual[3], actual[4]) == (expected[0], expected[2], expected[3], expected[4])

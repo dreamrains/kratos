@@ -11,6 +11,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 def test_aggregate_result_rows_describe_the_child_not_the_original_source(engine):
@@ -226,7 +227,7 @@ def test_public_evidence_schema_exposes_executable_conditional_fields(engine):
 
 
 @pytest.mark.parametrize("malformed_scope", [False, True, "persist_fail", "version_change"])
-def test_current_upload_alias_and_original_requirement_share_one_transaction_identity(engine, malformed_scope, monkeypatch):
+def test_current_upload_alias_and_original_requirement_share_one_transaction_identity(http_engine, malformed_scope, monkeypatch):
     import io,inspect
     from copy import deepcopy
     import pandas as pd
@@ -481,7 +482,7 @@ def test_actual_partial_computation_cannot_define_away_original_source_or_metric
     assert '180' in body
 
 
-def test_managed_auxiliary_failure_closes_actual_app_turn_before_dispatch(engine):
+def test_managed_auxiliary_failure_closes_actual_app_turn_before_dispatch(http_engine):
     import litellm
     from data_agent.llm.client import LLMClient, Response, StreamComplete, ToolCall
     from data_agent.web.app import create_app

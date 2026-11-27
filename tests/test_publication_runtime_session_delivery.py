@@ -31,6 +31,7 @@ from tests.support.session_publication import (
 )
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 class _S3OriginalScopeProxy:
@@ -61,7 +62,7 @@ class _S3OriginalScopeFollowup(NativeRewriteModel):
   return Response(tool_calls=[ToolCall('exact_original','submit_answer',dict(source_answer=slots[0],audience='plain',scope='turn',content=[]))])
 
 
-def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_export(engine, monkeypatch):
+def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_export(http_engine, monkeypatch):
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -69,7 +70,7 @@ def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_exp
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.context import use_agent_context
-    _, cfg = engine
+    _, cfg = http_engine
     proxy = _S3OriginalScopeProxy()
     manager = AgentManager(client_factory=lambda **kw: proxy, auxiliary_client_factory=lambda: proxy)
     app = create_app()
@@ -158,7 +159,7 @@ def test_distribution_business_table_precision_unknown_and_literal_cells(conclus
  else:assert str(p_value) in body
 
 
-def test_s3_normal_workbench_eight_facts_and_pending_gap_keep_one_accepted_answer(engine):
+def test_s3_normal_workbench_eight_facts_and_pending_gap_keep_one_accepted_answer(http_engine):
     import os
     from pathlib import Path
     from data_agent.web.app import create_app
@@ -168,7 +169,7 @@ def test_s3_normal_workbench_eight_facts_and_pending_gap_keep_one_accepted_answe
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import Response
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient
-    _,cfg=engine
+    _,cfg=http_engine
     requested="报告记录数及amount的唯一值数、最小值、最大值、合计、均值、中位数、样本标准差"
     missing="判断这些观测能否证明促销增量"
     content="加载上传数据并将其命名为experiment；"+requested+"；"+missing+"。"

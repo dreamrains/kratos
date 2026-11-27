@@ -11,6 +11,7 @@ from copy import deepcopy
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 def _events(response):
@@ -20,7 +21,7 @@ def _events(response):
 
 @pytest.mark.parametrize('actual_capacity', [False, True])
 @pytest.mark.parametrize('proposal_fault', [None, 'producer_scope_once'])
-def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(engine, monkeypatch, tmp_path, actual_capacity, proposal_fault):
+def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(http_engine, monkeypatch, tmp_path, actual_capacity, proposal_fault):
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.web.app import create_app
@@ -29,7 +30,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.support.m05_transport import M05Transport, _original_prompts
 
-    _, cfg = engine
+    _, cfg = http_engine
     from data_agent.agent.publication.service import PublicationService
     host_reviews = []
     evaluate = PublicationService._evaluate_review
@@ -216,7 +217,7 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(e
 
 
 @pytest.mark.parametrize('capacity_refusal', [False, True], ids=['repair', 'capacity'])
-def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, tmp_path, monkeypatch, capacity_refusal):
+def test_original_m05_all_five_rewrites_select_the_first_formal_answer(http_engine, tmp_path, monkeypatch, capacity_refusal):
     from pathlib import Path
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -229,7 +230,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
     from tests.support.m05_transport import M05Transport, _original_prompts
     from tests.test_shared_contract_normal_chains import _cold_refresh_answer
 
-    _, cfg = engine
+    _, cfg = http_engine
     spec = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']
     assets = tmp_path / 'original-inputs'
     assets.mkdir()

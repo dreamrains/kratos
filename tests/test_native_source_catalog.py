@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.support.execution_authorization import is_authorization_request, authorization_response
 
 
@@ -117,7 +118,7 @@ def original_m04_model(trace):
     return OriginalPrefix(trace)
 
 
-def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_ownership(engine, tmp_path):
+def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_ownership(http_engine, tmp_path):
     from scripts.testing.run_p7_browser_rehearsal import RunTrace
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager

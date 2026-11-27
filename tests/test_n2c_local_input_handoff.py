@@ -10,6 +10,7 @@ from data_agent.agent.execution_authorization import require_tool_permission
 from tests.test_shared_contract_normal_chains import _Main, _app, _events
 from tests.test_n2_request_delivery import RemainingReview
 from tests.test_trusted_publication_semantics import engine  # noqa: F401
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('fault',['current','ascii','named_file','wrong_alias','multiple','duplicate_filename',
@@ -50,7 +51,7 @@ def test_explicit_alias_source_and_input_share_exact_binding_but_own_their_prohi
 @pytest.mark.parametrize('fault',['current','wrong_alias','multiple','deny_alias','deny_statistics','only_deny_statistics',
                                 'generic_standby','longer_alias','quoted_longer_alias','possessive',
                                 'corrected_read','corrected_then_denied'])
-def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(engine,fault):
+def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(http_engine,fault):
     from data_agent.agent.context import use_agent_context
     main=_Main([],[]);review=RemainingReview(authorization_permissions='all');review.authorization_permissions='all'
     app,manager=_app(main,review);sid='alias_'+fault
@@ -89,7 +90,7 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
 
 @pytest.mark.parametrize('multiple',[False,True])
 @pytest.mark.parametrize('restriction',['','不要加载任何附件。','不要读取或加载所有附件。'])
-def test_explicit_load_consumes_later_attachment_prohibition_before_local_license(engine,multiple,restriction,monkeypatch):
+def test_explicit_load_consumes_later_attachment_prohibition_before_local_license(http_engine,multiple,restriction,monkeypatch):
     import pandas as pd
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import AgentLoop
@@ -134,7 +135,7 @@ def test_explicit_load_consumes_later_attachment_prohibition_before_local_licens
             assert all(read_original_frame(loop,n)['amount'].tolist()==[10] for n in names)
 
 
-def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write_identity(engine):
+def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write_identity(http_engine):
     main = _Main([], [])
     reviewer = RemainingReview(authorization_permissions='all')
     reviewer.authorization_permissions = 'all'
@@ -231,7 +232,7 @@ def test_this_attachment_alias_keeps_single_ticket_and_original_prohibitions(eng
 
 @pytest.mark.parametrize('restriction',['不要统计本附件。','不要分析本附件。','不要读取或加载本附件。'])
 @pytest.mark.parametrize('consumer',['describe_dataset','run_python','ask_user_question'])
-def test_this_attachment_prohibitions_follow_actual_load_alias_before_computation(engine,monkeypatch,restriction,consumer):
+def test_this_attachment_prohibitions_follow_actual_load_alias_before_computation(http_engine,monkeypatch,restriction,consumer):
     from data_agent.tools.registry import registry
     main=_Main([],[]);review=RemainingReview(authorization_permissions='all');app,manager=_app(main,review)
     sid='this_attachment_'+str(len(restriction))
@@ -278,7 +279,7 @@ def test_attachment_words_inside_a_full_filename_keep_exact_ticket_identity(engi
 
 
 @pytest.mark.parametrize('filename',['M06-promo.csv','本附件.csv'])
-def test_full_attachment_filename_matches_only_the_actual_uploaded_file_through_http(engine,filename):
+def test_full_attachment_filename_matches_only_the_actual_uploaded_file_through_http(http_engine,filename):
     main=_Main([],[]);review=RemainingReview(authorization_permissions='all')
     review.authorization_permissions='none' if filename=='本附件.csv' else 'all'
     app,manager=_app(main,review)
@@ -309,7 +310,7 @@ def test_full_attachment_filename_matches_only_the_actual_uploaded_file_through_
             if c['target'].get('statistic') in {'rows','sum'}}=={'rows':12,'sum':120}
 
 
-def test_actual_input_handoff_refuses_external_version_before_next_computation(engine,monkeypatch):
+def test_actual_input_handoff_refuses_external_version_before_next_computation(http_engine,monkeypatch):
     import pandas as pd
     from tests.support.publication_inputs import read_original_frame
     from tests.support.source_units import external_source_write
@@ -352,11 +353,11 @@ def test_actual_input_handoff_refuses_external_version_before_next_computation(e
     assert root['execution_authorization']['status']=='decided'
 
 
-def test_default_load_name_replaces_the_real_business_source_without_alias_bridge(engine,tmp_path):
+def test_default_load_name_replaces_the_real_business_source_without_alias_bridge(http_engine,tmp_path):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_shared_contract_normal_chains import _raw,_answer,_cold_refresh_answer
-    _,cfg=engine
+    _,cfg=http_engine
     first=_Main([('start_analysis',{'datasets':['orders']}),
         ('describe_dataset',{'name':'orders','record_count':True})],[])
     review=RemainingReview(authorization_permissions='all')
@@ -407,7 +408,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
 
 @pytest.mark.parametrize('fault',['current','report_count','explicit_load_list','swapped_ticket','duplicate_position',
                                 'named_only','read_forbidden','cardinal_read_forbidden','conflicting_load_list'])
-def test_original_ordinal_aliases_bind_actual_ticket_order_before_any_alias_write(engine,fault):
+def test_original_ordinal_aliases_bind_actual_ticket_order_before_any_alias_write(http_engine,fault):
     from data_agent.agent.context import use_agent_context
     main=_Main([],[]);review=RemainingReview(authorization_permissions='all')
     # An alias-only request grants no file reading. C14 owns this semantic
@@ -567,7 +568,7 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
 
 
 @pytest.mark.parametrize('grouped', [False, True])
-def test_original_21_same_name_sources_keep_global_positions_and_group_choice_through_http(engine, tmp_path, grouped):
+def test_original_21_same_name_sources_keep_global_positions_and_group_choice_through_http(http_engine, tmp_path, grouped):
     import json
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session

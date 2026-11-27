@@ -12,6 +12,7 @@ from data_agent.tools.registry import registry
 from tests.support.publication_records import _current_record_author, record_disk_snapshot as _answer_targets_disk
 from tests.support.publication_runtime import _NativeProductModel, request
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 _answer_targets_out=Path('tmp/s3-answer-targets-20261013-r1')
@@ -26,7 +27,7 @@ _answer_targets_routes=['owner'];_answer_targets_modes=['ok','before_save','afte
 
 @pytest.mark.parametrize('route',_answer_targets_routes)
 @pytest.mark.parametrize('mode',_answer_targets_modes)
-def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,monkeypatch,route,mode):
+def test_target_persistence_exact_rollback_s3_answer_targets(http_engine,tmp_path,monkeypatch,route,mode):
     from data_agent.agent.analysis_state import AnalysisSessionState
     from data_agent.session import history
     from data_agent.utils import atomic_files
@@ -34,7 +35,7 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
     from tests.test_shared_contract_normal_chains import _answer, _cold_refresh_answer, _events, _raw
 
     assert route == 'owner' and registry.get('record_answer_targets') is None
-    _, cfg = engine
+    _, cfg = http_engine
     original = '计算amount均值与合计'
     prompt = original + '。\n加载附件，将其命名为orders。\n分析文件: orders.csv'
     source = _raw('orders-v1.csv')

@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 FIXTURE=Path('tests/fixtures/m02-bounded-20261103/original.json')
@@ -135,12 +136,12 @@ def test_new_read_only_observers_reach_all_old_families_and_scope_rows():
 
 
 @pytest.mark.parametrize('confirmed',[False,True])
-def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_export(engine,confirmed):
-    _m02_normal_http(engine, confirmed)
+def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_export(http_engine,confirmed):
+    _m02_normal_http(http_engine, confirmed)
 
 
-def test_m02_unexpected_numeric_admission_rejection_keeps_products_but_not_request_completion(engine):
-    _m02_normal_http(engine, False, challenge_numeric_admission=True)
+def test_m02_unexpected_numeric_admission_rejection_keeps_products_but_not_request_completion(http_engine):
+    _m02_normal_http(http_engine, False, challenge_numeric_admission=True)
 
 
 def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
