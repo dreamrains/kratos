@@ -1112,9 +1112,10 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                     with pytest.raises(ContractError) as wrong_answer:
                         require_resolved_reference(loop, case['child'][0], arguments=arguments)
                     assert wrong_answer.value.code == 'execution_reference_unresolved'
-                    with pytest.raises(ContractError) as wrong_scope:
-                        require_resolved_reference(loop, case['parent'][0], arguments=dict(arguments, scope='session'))
-                    assert wrong_scope.value.code == 'execution_rewrite_scope'
+                    # v5 grants this exact AA's formal members; an expression
+                    # scope is not a second permission. Actual member-subset
+                    # refusal remains in the normal history-selection family.
+                    require_resolved_reference(loop,case['parent'][0],arguments=dict(arguments,scope='session'))
                     with pytest.raises(ContractError) as execution:
                         require_tool_permission(loop, 'describe_dataset', {'name': 'original', 'record_count': True})
                     assert execution.value.code == 'execution_not_authorized'

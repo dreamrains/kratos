@@ -152,9 +152,8 @@ def test_normal_app_list_data_sse_saved_refresh_and_exact_evidence(engine, scope
     with use_agent_context(loop.context):
         frame = _list_catalog_fixture(loop)
         persist_original_data(loop, 'secret', pd.DataFrame({'hidden_marker': [999]}))
-        from data_agent.tools.data_io import _record_trust_workflow
-        for name in names:
-            _record_trust_workflow(session_id=sid, state=loop.context.analysis_state, dataset=name, df=frame, applied=[], needs_confirm=[], quality={}, interpretation_data={}, detail_path='')
+        from tests.test_native_business_contracts import seed
+        seed(loop,datasets=names)
     model.product_filters=[{'kind':'claim','tool':'list_data','parameters':{'catalog_output':key}} for key in ('datasets','transform_history')]
     model.authorization_scope = {'decision': 'allow', 'businesses': [], 'sources': [{'source_ref': _source_name, 'operations': ['reference'], 'fields': None, 'row_scope': None, 'allow_derived': True} for _source_name in names], 'operations': ['reference'], 'parameter_limits': [], 'files': [], 'method_limits': [], 'answer_refs': [], 'output_limits': []}
     app = app_with_manager(manager)
@@ -239,7 +238,7 @@ def test_catalog_metadata_empty_formal_delivery_uses_session_scope(engine):
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
     from data_agent.session.history import load_session
     loop,cfg=engine
-    request(loop,"列出当前授权可见数据",_catalog_metadata_specs()[0])
+    request(loop,"列出当前授权可见数据",_catalog_metadata_specs())
     from tests.support.execution_authorization import authorize_existing_request
     authorize_existing_request(loop,proposed=[ToolCall('empty_selected_catalogue','list_data',{})],permitted=['list_data'],business_scope={'decision':'allow',
         'businesses':[],
@@ -256,7 +255,12 @@ def test_catalog_metadata_empty_formal_delivery_uses_session_scope(engine):
     assert receipt["catalog_binding"]["session_id"]==loop.session_id
     assert receipt["catalog_binding"]["scope_fingerprint"]==receipt["scope_fingerprint"]
     snapshot=component_snapshot(loop)
-    body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []))
+    host=snapshot.as_dict()
+    parts=[dict(kind='claim',ref=claim['id']) for claim in host['claims']
+        if claim['target'].get('tool')=='list_data' and claim['target']['business_product']['parameters']['catalog_output'] in {'datasets','transform_history'}]
+    assert len(parts)==2
+    body,error=component_candidate(loop,snapshot=snapshot,sections=[dict(
+        requirement_ids=[row['id'] for row in host['requirements']],parts=parts)])
     assert error is None and "单位未知" not in body and "授权可见" in body
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert snapshot.as_dict()["data_identities"]=={}
@@ -430,6 +434,7 @@ def test_catalog_snapshot_sees_a_later_object_in_its_explicit_captured_scope(eng
     assert set(before['result']['datasets'])=={'orders'}
     external_source_write(loop,'new_visible',pd.DataFrame({'amount':[17]}))
     assert loop.context.workspace._restore_persisted_snapshot('new_visible')
+    assert loop.context.workspace._restore_persisted_namespace_metadata()
     after=loop.context.workspace._publication_catalog_result(before['binding'])
     assert set(after['result']['datasets'])=={'orders','new_visible'}
     assert after['result']['datasets']['new_visible']['rows']==1

@@ -664,7 +664,8 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
     from tests.support.review_observation import observe_review
     from tests.test_n2_multiturn_context import ReturnAuthor, fixed_client
 
-    _, cfg = engine
+    fixture_loop, cfg = engine
+    fixture_loop._reset_turn_tracking()
     sid = f'h12_current_{route}'
     setup = '请计算本轮附件 sales.csv 的记录数。'
     content = '检验sales的amount变化，未排除的原因保持未决并给出分别需要什么数据及怎样检验的具体动作。'

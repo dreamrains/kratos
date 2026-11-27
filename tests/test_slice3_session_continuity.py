@@ -199,7 +199,8 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
                 self.authorization_permissions = 'none' if self.phase == 'followup' else 'all'
                 return super().chat(messages, system=system, tools=tools, **kw)
             from data_agent.llm.client import ToolCall
-            if system.startswith('你是数据分析对话摘要专家'):
+            from data_agent.agent.compact import COMPACTION_INSTRUCTIONS
+            if system==COMPACTION_INSTRUCTIONS:
                 return Response(text='describe_dataset 已执行；原文件12条记录，原需求及确认仍以原记录为准。')
             if is_publication_review(system):
                 request = json.loads(messages[-1]['content'])
@@ -582,7 +583,8 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_eviden
             if is_authorization_request(tools):
                 self.authorization_permissions='none' if self.followup else ('load_data','compare_periods','start_analysis','tool_search')
                 return super().chat(messages,tools=tools,system=system,**kw)
-            if str(system).startswith('你是数据分析对话摘要专家'):
+            from data_agent.agent.compact import COMPACTION_INSTRUCTIONS
+            if system==COMPACTION_INSTRUCTIONS:
                 return Response(text='compare_periods 已执行；摘要省略各来源细节，完整结果仍在原回执。')
             if is_publication_review(system):return super().chat(messages,tools=tools,system=system,**kw)
             if self.followup:
