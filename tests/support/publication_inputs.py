@@ -106,6 +106,15 @@ def observed_dispatch_original(context,method,arguments):
     return candidates[0]
 
 
+def original_file_grants(directory,names):
+    """Exact caller-named fixture bytes; no inferred permission or dispatch."""
+    from pathlib import Path
+    folder=Path(directory).resolve()
+    paths=[(folder/name).resolve() for name in names]
+    assert all(path.is_relative_to(folder) and path.is_file() for path in paths)
+    return [{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()} for path in paths]
+
+
 def load_original_input(loop,path,name,*,action='load_data',original=None,fmt='',context=''):
     """Explicit file fixture through the original request/C14/input transaction.
 

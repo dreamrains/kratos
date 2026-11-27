@@ -180,6 +180,10 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
                 assert release.wait(15), 'overlap oracle did not release original request'
             return self.delegate.chat(messages, system=system, **kw)
 
+        def chat_once(self, messages, system='', response_format=None, **kw):
+            assert response_format=={'type':'json_object'}
+            return self.chat(messages,system=system,**kw)
+
         def stream_chat_structured(self, *a, **kw):
             from data_agent.llm.client import StreamTextDelta, StreamComplete
             response = self.chat(*a, **kw)

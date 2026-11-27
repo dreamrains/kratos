@@ -706,6 +706,36 @@ class PublicationService:
                 part.pop('text_origin', None)
             if 'host_bindings' in decision:
                 part['host_bindings'] = deepcopy(decision['host_bindings'])
+        # One accepted-duty projection supplies both gap guidance and the
+        # outcome below; explaining a missing result cannot deliver that result.
+        publication_gaps = {}
+        requested_purposes = {}
+        for rid, req in active.items():
+            accepted_projections = []
+            purposes = set(req['open_purposes'])
+            for origin in req.get('obligation_origins', ()):
+                delivery = origin.get('proposed_delivery')
+                if delivery is None:
+                    continue
+                decision = decisions.get('business_obligation:' + delivery['id'], {})
+                if decision.get('disposition') != 'accept' or decision.get('issue'):
+                    continue
+                if delivery['kind'] in OPEN_KINDS:
+                    purposes.add(delivery['kind'])
+                else:
+                    row = (self.delivery_projection or {}).get(delivery['id'])
+                    if row is not None:
+                        accepted_projections.append(row)
+            gap = projected_gap(accepted_projections, req['gap'])
+            if gap is None and req.get('pending_deliveries'):
+                gap = {'status':'not_computed', 'reason':'仍有未完成的必要交付。'}
+            publication_gaps[rid] = gap
+            requested_purposes[rid] = purposes
+
+        def gap_guidance(rid, purpose):
+            return (publication_gaps[rid] is not None and purpose in {'limitation','conditional_action'}
+                    and purpose not in requested_purposes[rid])
+
         published = {kind: set() for kind in available_products}
         delivered_purposes = {rid:set() for rid in active}
         coverage_gaps = {rid:[] for rid in active}
@@ -875,8 +905,7 @@ class PublicationService:
                     for rid in rids:
                         # Gap guidance explains a missing delivery; it does not
                         # supply the missing result or promote its host status.
-                        if not (active[rid]["gap"] is not None and node["purpose"] in {"limitation", "conditional_action"}
-                                and node["purpose"] not in active[rid]["open_purposes"]):
+                        if not gap_guidance(rid, node['purpose']):
                             delivered_purposes[rid].add(node["purpose"])
                         if pure_consultation and active[rid]["open_purposes"] == ["knowledge"]:
                             delivered_purposes[rid].add("knowledge")
@@ -955,7 +984,8 @@ class PublicationService:
                     for context in part.get('method_contexts',()):
                         renderer.add_saved_reference_context(context,source_part_id=parent_trace['part_id'],requirement_ids=owners)
             for rid in owners:
-                delivered_purposes[rid].add(part['purpose'])
+                if not gap_guidance(rid, part['purpose']):
+                    delivered_purposes[rid].add(part['purpose'])
         # Host facts remain deliverable even when the model omits or corrupts
         # its draft. A withdrawn-only binding is not revived by this recovery.
         add_remaining(renderer, published, inline_delivered)
@@ -1032,29 +1062,15 @@ class PublicationService:
                     and t.get('semantic_reviewed') is True and rid in t['requirement_ids']
                     for t in renderer.trace)
                 own_text = any(t['kind'] == 'text' and t['disposition'] == 'accepted'
-                    and t.get('semantic_reviewed') is True and rid in t['requirement_ids'] for t in renderer.trace)
+                    and t.get('semantic_reviewed') is True and rid in t['requirement_ids']
+                    and not gap_guidance(rid, t.get('purpose')) for t in renderer.trace)
                 fulfilled = (any(claims[cid]["value"] is not None for cid in set(req["claim_ids"]) & own['claim'])
                              or bool(set(req["artifact_ids"]) & own['artifact'])
                              or bool(set(req.get("effect_ids",[])) & own['effect'])
                              or bool(delivered_purposes[rid]) or own_text or own_context or own_hypothesis
                              or bool(prior_refs[rid]) or rid in semantic_coverage and bool(
                                  carried_for_request.get('request:' + req['source_turn'])))
-                # A proposed duty contributes its existing mechanical gap
-                # only after the same once review accepts that exact duty.
-                # Reuse the read's projection; do not rebuild or persist it.
-                accepted_projections = []
-                for origin in req.get('obligation_origins', ()):
-                    delivery = origin.get('proposed_delivery')
-                    if delivery is None or delivery['kind'] in OPEN_KINDS:
-                        continue
-                    decision = decisions.get('business_obligation:' + delivery['id'], {})
-                    if decision.get('disposition') == 'accept' and not decision.get('issue'):
-                        row = (self.delivery_projection or {}).get(delivery['id'])
-                        if row is not None:
-                            accepted_projections.append(row)
-                gap = projected_gap(accepted_projections, req["gap"])
-                if gap is None and req.get('pending_deliveries'):
-                    gap = {'status': 'not_computed', 'reason': '仍有未完成的必要交付。'}
+                gap = publication_gaps[rid]
                 if gap is None and reviewed_source_gaps[rid]:
                     gap={'status':'evidence_insufficient',
                          'reason':'原请求所需结果的当前来源证明不可核，不能以未核产品代替该结果。'}

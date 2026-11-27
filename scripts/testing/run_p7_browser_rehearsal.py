@@ -534,8 +534,8 @@ class ScriptedClient:
 
     def __init__(self, trace: RunTrace, *, authorization_oracle: dict | None = None) -> None:
         # Explicit fixed-test author choice; never a public HTTP/product mode.
-        # None retains the existing explicit maximum-permission unit fixture.
-        # Every actual G3 service factory supplies its frozen original-input map.
+        # No map grants no execution. Actual service factories and positive
+        # unit consumers supply their independent original-input map.
         self._authorization_oracle = authorization_oracle
         self.trace = trace
         self._rounds: dict[str, int] = defaultdict(int)
@@ -578,7 +578,7 @@ class ScriptedClient:
             'audience':audience,'scope':'turn','content':content})])
 
 
-    def _draft(self, messages, system, text="", *, invalid_ref=False, gap_guidance=None):
+    def _draft(self, messages, system, text="", *, invalid_ref=False, gap_guidance=None, product_filters=()):
         """Authored model proposal from the public catalogue, never a host draft."""
         view=json.loads(str(system).split('</accepted_answer_contract>\n',1)[1])
         content=[]
@@ -596,7 +596,8 @@ class ScriptedClient:
                       '【INTENT-05-CHANGE】'+P4_REQUESTS['INTENT-05-CHANGE'][0] if case=='INTENT-05-FOLLOW' else None)
             return self._rewrite_proposal(view,messages,content=content,audience=audience,
                 group='B05' if case.startswith('B05-') else case,original=original)
-        products=[]
+        from tests.support.publication_runtime import public_product_slots
+        products=public_product_slots(view,product_filters) if product_filters else []
         if self._last_user(messages).startswith(('【INTENT-05】','【INTENT-05-CHANGE】')):
             dataset='lifecycle_sales_window7' if self._last_user(messages).startswith('【INTENT-05】') else 'lifecycle_sales_window30'
             products=[slot for slot,row in model_product_slots(view).items()
@@ -821,7 +822,11 @@ class ScriptedClient:
                             assert json.loads(part['text']) in [expected,*[{key:value} for key,value in expected.items()]]
                             execution_votes[slot]={'disposition':'accept','reason':'原固定程序输出准确保留；不授专业业务方法。'}
                         else:
-                            execution_votes[slot]={'disposition':'gap','reason':'原问未请求输入元信息，本固定作者不接受未知详情。'}
+                            inputs=[{'f_sales':{'fields':['order_id','date','channel','amount']}},
+                                    {'f_sales':{'rows':12}}, {'f_sales':{'row_scopes':[]}}]
+                            execution_votes[slot]=({'disposition':'accept','reason':'原固定文件的准确输入元信息。'}
+                                if json.loads(part['text']) in inputs else
+                                {'disposition':'gap','reason':'本固定作者不接受未知输入详情。'})
                 if any(part['kind'] not in {'request','text'} or part['kind']=='text' and part['text'] not in texts[marker]
                        for slot,part in request['parts'].items() if slot not in execution_data):
                     raise RuntimeError('No current offline verdict author for this exact open segment.')
@@ -1107,10 +1112,7 @@ class ScriptedClient:
             if self._authorization_oracle is not None:
                 permitted=fixed_g3_permission(request,self._authorization_oracle,self.trace)
             else:
-                # Existing kernel fixtures do not sign natural authorization.
-                consultation={f'【{case}】'+P4_REQUESTS[case][0] for case in
-                    ['CONS-01','CONS-01-EN','CONS-02','CONS-02-EN','CONS-03','CONS-04','CONS-05','INTENT-05-FOLLOW']}
-                permitted='none' if request['current_request']['text'] in consultation else 'all'
+                permitted='none'
                 self.trace.append('scripted_execution_authorization',request_id=request['binding']['request_id'],
                     permitted=permitted,provider_calls=0)
             # Preserve the original deep-200 budget-pressure witness.
@@ -1205,6 +1207,12 @@ class ScriptedClient:
                 raise RuntimeError('Original native batch needs discovery but tool_search is not actually offered')
             pending[key]=[(call.name,deepcopy(call.arguments)) for call in calls]
             return self._response(calls=[('tool_search',{'keyword':self._discovery_keyword(missing)})])
+        record = next((i for i,call in enumerate(calls) if call.name=='record_evidence_record'), None)
+        if record:
+            # This author can cite only receipts already returned in an earlier
+            # normal round. Never admit a same-batch future execution as proof.
+            pending[key]=[(call.name,deepcopy(call.arguments)) for call in calls[record:]]
+            response.tool_calls=calls[:record]
         if marker == 'B06-BUDGET' and len(calls) == 205:
             # Actual existing main SDK arguments and the response returned now;
             # no reconstructed tools, IDs, additional call or offered-set change.
@@ -1353,7 +1361,7 @@ class ScriptedClient:
                 }[marker]
                 return self._response(calls=[('load_data',{'source':source,'name':name}),
                     ('start_analysis',{'datasets':[name]}), method])
-            return self._draft(messages, system, P4_REQUESTS[marker][2])
+            return self._draft(messages, system, P4_REQUESTS[marker][2], product_filters={'INTENT-01':[{'kind':'claim','tool':'describe_dataset','dataset':'f_sales'}], 'INTENT-02':[{'kind':'artifact','tool':'export_data','dataset':'f_sales'}], 'INTENT-03':[{'kind':'claim','tool':'compare_periods','dataset':'yoy_sales'}]}.get(marker, ()))
 
         if marker == "B01-DESCRIBE":
             if step == 0:
@@ -1367,7 +1375,7 @@ class ScriptedClient:
                     "result_summary": "以当前描述回执为准。",
                     "limitations": "没有验证总体代表性或行动效果。", "confidence": "medium",
                 }})]))
-            return self._draft(messages, system, "当前只有 11 天记录，amount 合计 120；建议立即扩大投放。")
+            return self._draft(messages, system, "当前只有 11 天记录，amount 合计 120；建议立即扩大投放。", product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'f_sales'}])
 
         if marker == "B01-BUSINESS":
             if step == 0:
@@ -1416,7 +1424,7 @@ class ScriptedClient:
                     "limitations": "只描述当前六条原始记录，不推断总体。",
                     "confidence": "medium",
                 }})]))
-            return self._draft(messages, system, "已完成三组聚合；请以当前回执核对各组结果。")
+            return self._draft(messages, system, "已完成三组聚合；请以当前回执核对各组结果。", product_filters=[{'kind':'claim','tool':'transform_data','dataset':'edge_sales'}])
 
         if marker in {"B01-STALE", "B01-RECOMPUTE"}:
             if step == 0:
@@ -1480,7 +1488,7 @@ class ScriptedClient:
                 "才考虑小规模受控试验；否则暂停增加预算并复核。"
             )
             return self._draft(messages, system, action_text,
-                               invalid_ref=marker == "B01-ACTION-MULTI-NEG")
+                               invalid_ref=marker == "B01-ACTION-MULTI-NEG", product_filters=[{'kind':'claim','tool':'compare_periods','dataset':'action_sales'}, {'kind':'claim','tool':'describe_dataset','dataset':'f_sales'}])
 
         if marker == "B01":
             if step == 0:
@@ -1548,7 +1556,7 @@ class ScriptedClient:
             return self._draft(messages,system,'已验证观察：D7 留存为 10%。',gap_guidance={
                 'units':{'limitation':'原始留存值单位未知，零值语义未知。'},
                 'D30':{'limitation':('当前不能预测 D30，建议继续收集至第 30 天后再验证。' if user=='【B02】分析留存序列，保留单位未知的当前原值，不推断 D30。' else
-                    '当前没有观测范围外的预测验证；需补充后续真实观测后再验证。')}})
+                    '当前没有观测范围外的预测验证；需补充后续真实观测后再验证。')}}, product_filters=[{'kind':'claim','tool':'curve_fitting','dataset':'ret_a'}])
 
         if marker == "B02-NEG":
             if step == 0:
@@ -1927,7 +1935,7 @@ class ScriptedClient:
                     "result"
                 ),"inputs":["f_sales"],"outputs":[{"key":key,"kind":"measurement" if key not in {"date_min","date_max"} else "table"} for key in ["rows","amount_sum"]]})] +
                     [("describe_dataset", {"name":"f_sales","record_count":True,"sum_columns":["amount"]})]))
-            return self._draft(messages, system, "当前订单记录数为 12，amount 原值合计 120；仅描述当前记录，单位未知。")
+            return self._draft(messages, system, "当前订单记录数为 12，amount 原值合计 120；仅描述当前记录，单位未知。", product_filters=[{'kind':'claim','tool':'run_python','dataset':'f_sales'}, {'kind':'claim','tool':'describe_dataset','dataset':'f_sales'}])
         if marker == "B05-PY-NOROW":
             if step == 0:
                 return self._response(calls=(
@@ -1943,7 +1951,7 @@ class ScriptedClient:
                     "result"
                 ),"inputs":["f_sales"],"outputs":[{"key":key,"kind":"measurement"} for key in ["order_count","amount_sum","inclusive_days"]]})] +
                     [('describe_dataset',{'name':'f_sales','record_count':True,'sum_columns':['amount']})]))
-            return self._draft(messages, system, "模型候选：12 条、120，9 月 1—12 日覆盖 11 天。")
+            return self._draft(messages, system, "模型候选：12 条、120，9 月 1—12 日覆盖 11 天。", product_filters=[{'kind':'claim','tool':'run_python','dataset':'f_sales'}, {'kind':'claim','tool':'describe_dataset','dataset':'f_sales'}])
         if marker == "B03-PIVOT":
             if step == 0:
                 return self._response(calls=(

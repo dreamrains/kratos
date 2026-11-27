@@ -50,7 +50,9 @@ def test_uncomputed_selected_cost_and_insufficient_incremental_effect_have_disti
         text[text.index('判断'):],source_start=text.index('判断'),semantic_kind='gap',business_scope={})])
     declare_review_original(loop,original=text[text.index('判断'):])
     execute(loop,"describe_dataset",{"name":"orders"})
-    snap=component_snapshot(loop,requirement_ids=[root['id'],*children]);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
+    bindings={root['id']:{'gap':{'status':'not_computed','reason':'所选成本口径下的净收益未计算。'}},
+              children[0]:{'gap':{'status':'evidence_insufficient','reason':'没有促销增量的独立证据。'}}}
+    snap=component_snapshot(loop,requirement_ids=[root['id'],*children],bindings=bindings);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     statuses={r["status"] for r in loop._accepted_answer["requirement_outcomes"]}
     assert statuses=={"not_computed","evidence_insufficient"}
     assert any(c["target"].get("statistic")=="sum" and c["value"]==180 for c in snap.as_dict()["claims"])
@@ -146,8 +148,6 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine, monk
     if choice == 'changed_data':
         external_source_write(loop, 'orders', pd.DataFrame({'group': ['c'], 'amount': [100], 'coupon': [2], 'channel': [1]}))
     args = {'name': 'orders', 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': col, 'functions': ['sum']} for col in ['amount', 'coupon', 'channel']]}
-    from tests.test_native_business_contracts import seed as _qualify_original_inputs
-    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
     calculation_author = AppClient(loop, 'transform_data', args, authorization_permissions='all')
     calculation_author.native.expected_result_available = expected is not None
     calculation_author.native.product_filters = [{'kind': 'claim', 'tool': 'transform_data', 'dataset': 'orders', 'statistic': 'accounting_net'}]
@@ -208,11 +208,11 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
             loop.context.analysis_state.requirement_revision+=1
         current=next(r for r in loop.context.analysis_state.answer_requirements if r["source_message_ref"]==source and r["lifecycle_status"]=="active")
         previous=current["id"]
-        authorize_existing_request(loop,permitted=('ask_user_question','transform_data'),
+        authorize_existing_request(loop,permitted=('ask_user_question','start_analysis','transform_data'),
             proposed=[ToolCall('mapping_constructor_'+str(i),'ask_user_question',{'measurement_mapping':{
                 'exact_span':'账面净收益','dataset':'orders','column':'amount',
                 'cost_scopes':[['coupon'],['coupon','channel']]}})])
-        loop._AgentLoop__context_operation('refresh')
+        execute(loop,'start_analysis',{'datasets':['orders']})
         candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="choice"+str(i),workspace=loop.context.workspace,canonical_history=history,source_message_ref=source,exact_span="账面净收益",dataset="orders",column="amount",cost_scopes=[["coupon"],["coupon","channel"]])
         service.request(candidate);version=service.checkpoint(loop.session_id).version
         service.respond(loop.session_id,candidate.confirmation_id,candidate.options[i].value,version,"choice"+str(i))
@@ -328,6 +328,7 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
     loop.client = AppClient(loop, 'transform_data', {'name': 'orders', 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': col, 'functions': ['sum']} for col in ['amount', 'coupon', 'channel']]}, authorization_permissions='all')
+    loop.client.native.product_filters=[{'kind':'claim','tool':'transform_data','dataset':'orders','statistic':'accounting_net'}]
     loop.auxiliary_llm_client = loop.client
     declare_review_original(loop, original=content)
     if streaming:
@@ -356,9 +357,14 @@ def test_existing_rehearsal_emits_only_current_draft_and_bounded_audit(engine,ma
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
     trace=RunTrace(cfg.workspace_resolved.parent)
-    client=ScriptedClient(trace); loop.client=client;loop.auxiliary_llm_client=client
     dataset="action_sales" if kind=="conditional_action" else "f_sales"
     content='【'+marker+'】'+('有条件行动建议' if kind=='conditional_action' else '当前原始金额和记录数')
+    client=ScriptedClient(trace,authorization_oracle={content:[
+        'tool_search','load_data','start_analysis',tool,'record_evidence_record']})
+    from tests.support.publication_inputs import original_file_grants
+    client.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',
+        ['F-ACTION.csv' if kind=='conditional_action' else 'F-SALES.csv'])
+    loop.client=loop.auxiliary_llm_client=client
     declare_review_original(loop,original=content)
     events=list(loop.stream_turn(content))
     stored=load_session(loop.session_id)
@@ -527,7 +533,11 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
     cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True, exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
     trace = RunTrace(cfg.workspace_resolved.parent)
-    client = ScriptedClient(trace)
+    from scripts.testing.run_p7_browser_rehearsal import G3_NATIVE_AUTHORIZATION_ORACLE
+    from tests.support.publication_inputs import original_file_grants
+    client = ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE)
+    files={'INTENT-01':['F-SALES.csv'],'INTENT-03':['F-YOY.csv']}.get(case, [])
+    client.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',files)
     loop.client = client
     loop.auxiliary_llm_client = client
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
@@ -597,7 +607,12 @@ def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,con
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
-    trace=RunTrace(cfg.workspace_resolved.parent);client=ScriptedClient(trace)
+    trace=RunTrace(cfg.workspace_resolved.parent)
+    client=ScriptedClient(trace,authorization_oracle={f"【{marker}】{content}":[
+        'tool_search','load_data','start_analysis',tool,'describe_dataset','record_evidence_record']})
+    from tests.support.publication_inputs import original_file_grants
+    client.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',
+        [{'B02':'F-RET7.csv','B01-EDGE':'F-SALES-EDGE.csv'}.get(marker,'F-SALES.csv')])
     loop.client=client;loop.auxiliary_llm_client=client
     declare_review_original(loop,original=f"【{marker}】{content}")
     events=list(loop.stream_turn(f"【{marker}】{content}"))
@@ -705,6 +720,7 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
                 assert self.material['answer_id'] == old['answer_id']
             return super().chat(messages, system=system, tools=tools, **kwargs)
     author = FieldRewrite()
+    declare_review_original(author, original='计算金额')
     sdk = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
     observed_turn(loop, '只保留金额原值重述')
@@ -730,8 +746,15 @@ def test_inferred_trend_rehearsal_uses_current_hypothesis_plan_across_reload(eng
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
-    client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent));loop.client=client;loop.auxiliary_llm_client=client
     prompts=["分析 hyp 当前 amount 竞争假设和描述性趋势，保留原测量和错误目标拒绝边界。","更新版本后保留旧关系的失效边界。","重新分析当前版本的 amount 竞争假设和描述性趋势。"]
+    operations=[['tool_search','load_data','start_analysis','propose_hypotheses','analyze_time_series','compare_periods'],
+                ['tool_search','reload_data','replace_current_analysis_source'],
+                ['tool_search','continue_analysis','propose_hypotheses','analyze_time_series','compare_periods']]
+    client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent),authorization_oracle={
+        '【B04-INFER】'+question:methods for question,methods in zip(prompts,operations)})
+    from tests.support.publication_inputs import original_file_grants
+    client.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',['F-HYP.csv','F-HYP-FLAT.csv'])
+    loop.client=loop.auxiliary_llm_client=client
     identities=[];owners=[];originals=[]
     for index,content in enumerate(prompts):
         declare_review_original(loop,original='【B04-INFER】'+content)
@@ -888,7 +911,12 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     import csv
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
-    client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent));loop.client=client;loop.auxiliary_llm_client=client
+    original="【INTENT-02】"+P4_REQUESTS["INTENT-02"][0]
+    client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent),authorization_oracle={original:[
+        'tool_search','load_data','start_analysis','export_data']})
+    from tests.support.publication_inputs import original_file_grants
+    client.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',['F-SALES.csv'])
+    loop.client=loop.auxiliary_llm_client=client
     actual_sdk=[];original_next=client._next
     def observed_next(marker,messages,system=None,tools=None):
         offered=json.loads(json.dumps(tools))

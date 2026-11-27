@@ -715,7 +715,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                 from data_agent.agent.confirmation.declared_measurements import bind_source_scale
                 declaration = bind_source_scale(loop, effective, identities)
             if (identities or declarations) and (not owners or root.get('business_requirement_id')==root['id']
-                               and not root.get('business_request')):
+                               and not root.get('business_request') and not root.get('business_continuation')):
                 # The canonical request and the existing C14 scope own this business.
                 # No synthetic start tool, task or model-produced plan is required.
                 from data_agent.tools.analysis_flow import _bind_business_request
