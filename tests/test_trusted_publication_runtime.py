@@ -545,12 +545,18 @@ def test_curve_scale_original_confirmation_survives_compaction(engine):
     from data_agent.agent.request_context import bind_confirmation_request
     # Resume the original card's request, as the actual typed control response
     # does. The later independent consultation is not that card's owner.
-    with bind_confirmation_request(loop.session_id,root['source_message_ref']):
+    with loop._resume_request_owner(candidate.confirmation_id):
+        _,replay=loop._prepare_confirmation_resume(candidate.confirmation_id,'fraction',
+            expected_version=candidate.version,idempotency_key='scale_answer')
+        assert replay is None
+        assert loop.messages[-1]['confirmation_request_id']==root['source_message_ref']
         rid,_=execute(loop,"curve_fitting",{"name":"orders","x_col":"day","y_col":"retention"})
         point=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
         assert point["unit"]=="proportion" and point["value"]==.1
-    point=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
-    assert point["unit"] is None and point["value"]==.1
+    assert sum(r['tool_name']=='curve_fitting' for r in loop.context.analysis_state.tool_receipts)==1
+    with bind_confirmation_request(loop.session_id,'later_11'):
+        point=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
+        assert point["unit"] is None and point["value"]==.1
     with bind_confirmation_request(loop.session_id,root['source_message_ref']):
         archive=cfg.sessions_resolved/loop.session_id/"transcripts"/compacted[0]["canonical_transcript"]["filename"]
         archive.write_text("tampered",encoding="utf-8")
