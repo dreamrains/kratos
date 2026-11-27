@@ -260,7 +260,10 @@ def test_current_original_m04_missing_source_transition_is_independently_refused
     assert model.omissions==[{'data':'M04-hyp-v1','replacement':'M04-hyp-v2'}]
     assert not any(r['tool_name']=='replace_current_analysis_source' for r in state.tool_receipts)
     assert any(o['status']!='answered' for o in answers[1]['requirement_outcomes'])
-    assert [p['text'] for p in model.reviews[-1]['parts'].values() if p['kind']=='request']==spec['prompts'][1:]
+    assert {p['text'] for p in model.reviews[-1]['parts'].values()
+            if p['kind']=='request' and p.get('purpose')!='business_obligation'}==set(spec['prompts'])
+    # Unchanged v1 and the current v2 original are both audited; typed duties
+    # retain their own source positions rather than masquerading as originals.
     refusal=[value for kind,value in events if kind=='tool_issue']
     assert refusal and refusal[0]['code']=='execution_not_authorized' and refusal[0]['name']=='propose_hypotheses'
     assert not any(r['tool_name'] in {'compare_periods','propose_hypotheses'} and r['arguments'].get('name')=='M04-hyp-v2' for r in state.tool_receipts)

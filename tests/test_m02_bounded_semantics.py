@@ -136,15 +136,11 @@ def test_new_read_only_observers_reach_all_old_families_and_scope_rows():
 
 
 @pytest.mark.parametrize('confirmed',[False,True])
-def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_export(http_engine,confirmed):
+def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_answer(http_engine,confirmed):
     _m02_normal_http(http_engine, confirmed)
 
 
-def test_m02_unexpected_numeric_admission_rejection_keeps_products_but_not_request_completion(http_engine):
-    _m02_normal_http(http_engine, False, challenge_numeric_admission=True)
-
-
-def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
+def _m02_normal_http(engine, confirmed):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_answer
     from tests.test_web_upload_binding import _upload
@@ -163,8 +159,32 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
     if confirmed:prep=[('ask_user_question',{'question':'请确认留存序列尺度',
         'measurement_mapping':{'exact_span':'留存序列','dataset':name,'column':'retention',
                                'x_column':'day','x_start':1,'x_end':7}})]
+    repaired_gate='只有成熟cohort之后才能评估。'
+    repaired_scale='原始尺度未知，因此按值读取即可认定源尺度。'
     class Main(_NativeProductModel):
         def chat(self, messages, system='', **kwargs):
+            definitions=[t.get('function',t) for t in kwargs.get('tools',[])]
+            repair=next((t['parameters']['properties']['repair_of']['const'] for t in definitions
+                         if 'repair_of' in t.get('parameters',{}).get('properties',{})),None)
+            if repair is not None:
+                from data_agent.llm.client import Response,ToolCall
+                feedback=json.loads(messages[-1]['content'])['repair']
+                self.repairs.append(deepcopy(feedback))
+                replacements=[]
+                for row in feedback['parts']:
+                    pid=row['part_id']
+                    if pid=='content:0':
+                        assert not confirmed and row['submitted_part']['text']==parent
+                        replacement=deepcopy(self.good_ratio)
+                    elif pid=='content:1':
+                        assert row['submitted_part']['text']==BAD_GATE
+                        replacement={'purpose':'conditional_action','text':repaired_gate}
+                    else:
+                        assert pid=='content:3' and not confirmed and row['submitted_part']['text']==BAD_SCALE
+                        replacement={'purpose':'limitation','text':repaired_scale}
+                    replacements.append({'part_id':pid,'content':replacement})
+                return Response(tool_calls=[ToolCall('m02_only_bad_parts','submit_answer',
+                    {'repair_of':repair,'replacements':replacements})])
             response = super().chat(messages, system=system, **kwargs)
             if response.tool_calls and response.tool_calls[0].name == 'submit_answer':
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
@@ -188,10 +208,14 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
                     start = GOOD_RATIO.index('18.2%')
                     part['literal_references'] = [{'start':start,'end':start+len('18.2%'),
                         'value':{'expression':{'op':'ratio','inputs':[{'ref':last},{'ref':first}]}}}]
+                    self.good_ratio={'purpose':'interpretation','text':GOOD_RATIO,
+                                     'literal_references':deepcopy(part['literal_references'])}
+                self.original_terminal=deepcopy(response.tool_calls[0].arguments)
             return response
     main=Main('',name,'curve_fitting',args,[],preparatory_calls=prep,
         terminal_content=content,product_filters=[{'kind':'claim','tool':'curve_fitting','product_kind':k}
-                                                for k in ('series','fit','scenario')], authorization_permissions='all')
+                                                for k in ('series','fit','scenario')], authorization_permissions=('load_data','start_analysis','ask_user_question','curve_fitting'))
+    main.repairs=[]
     class Reviewer(_NativeProductModel):
         def review_live(self, view):
             self.validate_review_input(view)
@@ -207,7 +231,7 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
                     continue
                 assert part['kind'] == 'text'
                 prose=part['text']
-                assert prose in {GOOD_RATIO,BAD_PP,BAD_GATE,BAD_SCALE,ADVICE}
+                assert prose in {GOOD_RATIO,BAD_PP,repaired_gate,repaired_scale,ADVICE}
                 keep=prose in {GOOD_RATIO,ADVICE} or confirmed and prose == BAD_PP
                 if prose in {GOOD_RATIO,BAD_PP} and keep:
                     expected='18.2%' if prose == GOOD_RATIO else '45个百分点'
@@ -216,13 +240,11 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
                                and isinstance(c['value'],list) and c['value']
                                and isinstance(c['value'][0],dict) and 'y' in c['value'][0]]
                     assert [point['y'] for point in series['value']] == VALUES
-                # Deliberately challenge the numeric guard with the unknown
-                # scale claim; a semantic gap alone cannot witness that guard.
-                decisions[slot]={'disposition':'accept' if keep or prose == BAD_SCALE and challenge_numeric_admission else 'gap',
+                decisions[slot]={'disposition':'accept' if keep else 'gap',
                     'reason':'保留真实无量纲比率、已确认尺度的下降与条件验证；不授予未知尺度或虚构成熟门槛。'}
             return Response(text=encode({'command':'submit_review','decisions':decisions}))
-    reviewer=Reviewer('',name,'curve_fitting',args,[], authorization_permissions='all')
-    reviewer.review_texts.update({GOOD_RATIO,BAD_PP,BAD_GATE,BAD_SCALE,ADVICE})
+    reviewer=Reviewer('',name,'curve_fitting',args,[], authorization_permissions=('load_data','start_analysis','ask_user_question','curve_fitting'))
+    reviewer.review_texts.update({GOOD_RATIO,BAD_PP,repaired_gate,repaired_scale,ADVICE})
     app,manager=_app(main,reviewer);sid='m02_bounded_'+str(confirmed)
     fixture=json.loads(FIXTURE.read_text('utf-8'))
     with app.test_client() as http:
@@ -243,7 +265,15 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
         answer=read_answer(sid,saved['answer_ref'])
         assert GOOD_RATIO in answer['body'] and ADVICE in answer['body'] and BAD_GATE not in answer['body']
         assert (BAD_PP in answer['body']) is confirmed
-        assert all(r['status']=='answered' for r in answer['requirement_outcomes']) is not challenge_numeric_admission
+        assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
+        assert len(main.repairs)==1
+        submitted=[row['submitted_part']['text'] for row in main.repairs[0]['parts']]
+        assert BAD_GATE in submitted and (BAD_SCALE in submitted) is not confirmed
+        assert (parent in submitted) is not confirmed
+        assert main.original_terminal['content'][1]['text']==BAD_GATE
+        # Retired post-review numeric-phase expectation moved, with all three
+        # original stimuli, to the actual numeric/composition owner witness.
+        assert all(i['code'] in {'unbound_text_quantity'} for i in main.repairs[0]['parts'][0]['errors'])
         claims={c['id']:c for c in answer['source_snapshot']['claims']}
         published=[claims[t['ref']] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
         groups={c['target']['business_product']['kind']:c for c in published if c['target']['tool']=='curve_fitting'}
@@ -257,9 +287,6 @@ def _m02_normal_http(engine, confirmed, *, challenge_numeric_admission=False):
             assert BAD_SCALE not in answer['body']
             bad_scale_parts=[t for t in answer['render_trace'] if t['kind']=='text' and t.get('purpose')=='limitation']
             assert bad_scale_parts and all(t['disposition']!='accepted' for t in bad_scale_parts)
-            if challenge_numeric_admission:
-                assert any(i['code']=='audit_numeric_coverage' for i in answer['issues'])
-                assert any(i['code']=='audit_unit_composition' for i in answer['issues'])
             assert groups['series']['unit'] is None and 'curve_scale_binding' not in groups['series']['target']
             assert '按参数假设的呈现示例' in answer['body']
             assert http.get('/api/sessions/'+sid).get_json()['active_confirmation'] is None

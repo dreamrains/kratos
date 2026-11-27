@@ -1074,7 +1074,9 @@ class ScriptedClient:
             if row['kind']=='claim' and (row.get('target',{}).get('tool')=='compare_periods'
                 or number==2 and row.get('target',{}).get('tool')=='preview_data'
                 and row.get('target',{}).get('dataset')=='M04-hyp-v2'
-                and row.get('target',{}).get('business_product',{}).get('parameters',{}).get('preview_output')=='data')]
+                and row.get('target',{}).get('business_product',{}).get('parameters',{}).get('preview_output')=='data')
+                or row['kind']=='effect' and any(e['id']==row['ref'] and e['action']=='propose_hypotheses'
+                    for e in view.get('effects',[])+view.get('reusable_effects',[]))]
             if scenario=='M04' else [])
         return self._response(calls=[('submit_answer',{'content':content,'products':products})])
 

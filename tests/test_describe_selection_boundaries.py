@@ -90,7 +90,11 @@ def test_explicit_row_and_one_column_selection_control_real_computation(engine, 
         'sum': 1278, 'mean': 106.5, 'std': math.sqrt(13), 'min': 101,
         '25%': 103.75, '50%': 106.5, '75%': 109.25, 'max': 112})
     assert not any(c['target'].get('statistic') == 'rows' for c in claims)
-    assert {c['target']['metric'] for c in claims if c['target'].get('metric')} == {'Amount'}
+    numeric_claims=[c for c in claims if c['basis_refs'][0]['result_path'][0]=='field_statistics']
+    assert {c['target']['metric'] for c in numeric_claims} == {'Amount'}
+    observed,=[c for c in claims if c['basis_refs'][0]['result_path'][:2]==['observation_window','columns']]
+    assert observed['target']['metric']=='day' and observed['value']==12
+    assert observed['derivation']['operator']=='inclusive_calendar_days'
     assert any(c['target'].get('statistic') == 'mean' and c['value'] == 106.5 for c in claims)
     actual = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == receipt)
     assert actual['arguments'] == arguments
@@ -105,7 +109,10 @@ def test_omitted_none_profile_keeps_original_fields_statistics_and_arguments(eng
     loop, _ = engine
     _original_source(loop,request='交付 field_source 默认完整概况，保留所有字段及其默认统计；日期只代表已观测范围。')
     assert not registry.get('describe_dataset').argument_errors({'name': 'field_source'})
-    assert registry.get('describe_dataset').argument_errors({'name': 'field_source', 'sum_columns': None})
+    assert not registry.get('describe_dataset').argument_errors({'name': 'field_source', 'sum_columns': None})
+    from data_agent.tools.data_understand import describe_selection
+    schema=loop.context.workspace._native_input_schema('field_source')
+    assert describe_selection({'name':'field_source','sum_columns':None},schema)==describe_selection({'name':'field_source'},schema)
     arguments={'name':'field_source',**({'record_count':count} if count is not None else {})}
     if count is not None:
         actions=[('describe_dataset',arguments)]

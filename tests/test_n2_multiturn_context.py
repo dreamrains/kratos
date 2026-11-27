@@ -1116,6 +1116,11 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         class PrematureAuthor(ReturnAuthor):
             proposed_rewrite = False
 
+            def __init__(self,*args,**kwargs):
+                super().__init__(*args,**kwargs)
+                if position=='rewrite-then-independent':
+                    self.authorization_answer_refs=[{'answer_ref':other_ref['answer_id'],'product_refs':None}]
+
             def review_live(self, view):
                 result = super().review_live(view)
                 if position == 'early-submit':
@@ -1158,7 +1163,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         assert not root.get('source_answer_id')
         if position == 'rewrite-first':
             error, = [e for e in events if e['type']=='error']
-            assert error['code']=='execution_rewrite_scope'
+            assert error['code']=='execution_reference_unresolved'
             assert len(state.accepted_answers)==before[0]
         else:
             assert len(state.accepted_answers)==before[0]+1

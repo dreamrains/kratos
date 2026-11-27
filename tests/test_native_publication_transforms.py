@@ -899,7 +899,8 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         read_args={'path':original_ref['path'],'expected_sha256':original_ref['sha256'].removeprefix('sha256:'),
                    'view':'accepted_answer','source_answer':answer_slot,'scope':'turn','offset':0,'max_chars':2000}
         from tests.support.execution_authorization import authorize_existing_request
-        authorize_existing_request(loop,permitted='all',answer_refs=[{'answer_ref':original_ref,'product_refs':None}],
+        authorize_existing_request(loop,permitted=('continue_analysis','ask_user_question','read_file'),
+            answer_refs=[{'answer_ref':original_ref['answer_id'],'product_refs':None}],
             proposed=[ToolCall('authored-historical-read','read_file',read_args)])
         kernel_request_frame(loop,['continue_analysis','ask_user_question','read_file'],proposed=[
             ToolCall('partial-continue','continue_analysis',{}),
@@ -907,7 +908,7 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
             *[ToolCall('partial-original-read-'+str(offset),'read_file',{**read_args,'offset':offset})
               for offset in range(0,len(encode(original_public)),2000)]])
         continued, result = native_tool_receipt(loop, 'automatic', 'continue_analysis', {})
-        assert continued and result['status'] == 'continued'
+        assert continued and result['status'] == 'continued',result
         assert current_root['business_requirement_id'] == root['id'] and current_root['id'] != root['id']
         selected = _confirm_real_product_scope(loop, {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}, observations)
         need, = selected['necessary_deliveries']

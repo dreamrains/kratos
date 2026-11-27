@@ -412,12 +412,15 @@ def test_m02_preview_does_not_spend_the_only_fit_permission(tmp_path, isolated_s
             ticket = response.get_json()
         else:
             ticket = _upload(http, name)
+        author.tickets={name:ticket}
         events, loop = _run(http, manager, sid, M02_PROMPT, author, reviewer, [ticket])
         _, _, answer = _answer(http, manager, sid, events)
     only_c14, = reviewer.authorization_requests
-    slot, = only_c14['proposed_actions'].values()
+    slot,=only_c14['proposed_actions'].values()
     assert slot['name']=='load_data'
     assert slot['action']['arguments']=={'source':'upload:'+ticket['upload_id'],'name':name,'fmt':'','context':''}
+    offered_ticket,=[row for row in only_c14['current_uploads']['uploads'] if row['upload_id']==ticket['upload_id']]
+    assert offered_ticket['sha256']==ticket['sha256'] and offered_ticket['filename']==name+'.csv'
     state = loop.context.analysis_state
     root = _current_root(state, _last_request_id(loop))
     assert len(_turn_receipts(state, root['id'], 'curve_fitting')) == 1

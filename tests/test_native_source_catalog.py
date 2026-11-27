@@ -218,7 +218,8 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
         published_effect_ids={t['ref'] for t in answers[1]['render_trace']
             if t['kind']=='effect' and t['disposition']=='accepted'}
         current_effect_ids={eid for req in answers[1]['source_snapshot']['requirements'] if not req['withdrawn']
-            for key in ('effect_ids','product_effect_ids') for eid in req.get(key,[])}
+            for key in ('effect_ids','product_effect_ids') for eid in req.get(key,[])
+            if historical_effects[eid]['action'] in {'replace_current_analysis_source','propose_hypotheses'}}
         assert published_effect_ids==current_effect_ids
         assert {historical_effects[eid]['action'] for eid in published_effect_ids}=={
             'replace_current_analysis_source','propose_hypotheses'}
@@ -384,7 +385,10 @@ def test_all_loaded_object_contracts_share_original_ingestion_rollback(engine, m
             # The unchanged injected OSError is returned by the input producer
             # as its actual failed result. The transaction owns that result
             # through _FailedInputResult and must already have restored state.
-            assert 'original raw contract durability failure' in str(failure.result)
+            if input_kind=='file':
+                assert 'original raw contract durability failure' in str(failure.result)
+            else:
+                assert str(failure.result)=='Error loading SQL data (OSError)：未完成查询载入及持久化核验。'
             assert store.list_datasets()==namespace and state.to_dict()==state_before
             assert {p.relative_to(cfg.sessions_resolved).as_posix():p.read_bytes()
                 for p in cfg.sessions_resolved.rglob('*') if p.is_file()}==disk

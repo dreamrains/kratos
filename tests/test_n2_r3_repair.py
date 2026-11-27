@@ -233,8 +233,8 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(htt
         captured=json.loads(archive.read('tmp/n2-real-1110-r3a/sessions/'+sid+'/analysis_state.json'))
     reviewer.review_originals.update(row['original_text'] for row in captured['answer_requirements']
         if row.get('request_root'))
-    reviewer.authorization_answer_refs=[{'answer_ref':ref['answer_id'],'product_refs':None}
-        for ref in captured['accepted_answers']]
+    reviewer.authorization_permissions=('continue_analysis',)
+    reviewer.authorization_source_refs=()
     app,manager=_app(main,reviewer)
     with app.test_client() as http:
         refresh=http.get('/api/sessions/'+sid);assert refresh.status_code==200
@@ -270,10 +270,8 @@ def test_sealed_r3_same_schema_answer_remains_exact_read_only_data(engine, monke
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import SCHEMA, ContractError
     _, cfg = engine
-    frozen = json.loads(Path('artifacts/n2-natural-20261110-r3/freeze.json').read_bytes())
-    sessions, sid = Path(frozen['sessions_dir']), '992d3925939e'
-    monkeypatch.setattr(cfg, 'sessions_dir', sessions)
-    root = sessions / sid
+    sid='992d3925939e'
+    root=restore_sealed_r3_session(cfg)
     before = {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest()
               for p in root.rglob('*') if p.is_file()}
     state = json.loads((root / 'analysis_state.json').read_bytes())

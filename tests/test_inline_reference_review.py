@@ -275,3 +275,26 @@ def test_percentage_point_expression_keeps_its_constraints_at_the_expression_own
             'display': {'style': 'percentage_points', 'decimals': 0}}, {'text': '。'}],
             part_reference_catalog(q, q['parts'][0]))
     assert '百分点' in str(exc.value)
+
+
+@pytest.mark.parametrize('text', [
+    '累积至少1–2个成熟cohort后才能评估。',
+    'D7比D1降低45个百分点。',
+    'retention 单位未声明，0.55=55% 为按值读取。',
+])
+def test_original_m02_numeric_admission_cannot_inherit_a_satisfied_request(text):
+    # Exact former M02 challenge inputs; the live review owner is exercised
+    # directly, without repeating upload/fit/publication for every bad numeral.
+    q=request(text,root=True)
+    span={'start':0,'end':len(q['parts'][1]['text'])}
+    q['parts'][1]['retained_obligations']=[{'source':span,'kind':'result'}]
+    before=deepcopy(q)
+    decisions,status=evaluate(scoped(q),{'p':'accept','root':{
+        'disposition':'accept','evidence_refs':['p'],'reason':'Fixed expected complete explanation.',
+        'obligation_checks':[{'source':span,'kind':'result','outcome':'satisfied',
+            'support_refs':['p'],'reason':'Fixed required explanation is retained.'}]}})
+    assert status=='incomplete'
+    assert decisions['p']['issue']['code']=='audit_numeric_coverage'
+    assert decisions['root']['issue']['code']=='audit_unit_composition'
+    assert decisions['p']['disposition']==decisions['root']['disposition']=='unassessed'
+    assert q==before

@@ -75,6 +75,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
         # all value, source and receipt assertions remain outside that author.
         model = author.turns[2]
         model.net = net
+        author.reviewers[2].net = net  # Independent chosen-card oracle, fixed before resumed execution.
         model.costs = ['coupon_cost'] if choice == 'coupon' else ['coupon_cost', 'channel_cost']
         if choice == 'changed_source':
             identity=loop.context.workspace._publication_data_identity('m06_promo')
