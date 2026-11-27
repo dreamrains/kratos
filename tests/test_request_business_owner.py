@@ -509,7 +509,7 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     old_requirement=next(r for r in answer['source_snapshot']['requirements'] if r['id'] in prior)
     visible={c['id'] for c in answer['source_snapshot']['claims']}
     assert not _published_obligation_checks(answer,old_requirement,visible)
-    follow=PublicModel([('continue_analysis',{})],partial=True,root_kind='result', authorization_permissions='all')
+    follow=PublicModel([('continue_analysis',{})],partial=True,authorization_permissions='all')
     follow.review_originals.update({'报告当前总额并验证未来增长。','请向负责人改写原答，保留数值与未完成项。'})
     follow.terminal_content=[{'purpose':'limitation','text':'未来窗口仍未观测；保留原增长验证缺口。'}]
     loop.client=loop.auxiliary_llm_client=follow

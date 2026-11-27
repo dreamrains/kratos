@@ -368,7 +368,7 @@ def _three_original_hypothesis_requests(engine):
     originals=['当前描述假设','需要区分订单量因果影响','保留当前 amount 趋势原测量']
     class Model(PublicModel):
         def __init__(self,actions):
-            super().__init__(actions, root_kind='result', batch_actions=True, authorization_permissions='all')
+            super().__init__(actions, batch_actions=True, authorization_permissions='all')
             self.coalesce_tools = {'continue_analysis', 'analyze_time_series'}
             for original in ['登记这些竞争假设；本轮仅登记候选，不验证成立。',*originals]:
                 declare_review_original(self,original=original)
@@ -494,7 +494,7 @@ def test_named_version_replacement_keeps_original_answers_and_publishes_only_new
         def __init__(self):
             super().__init__([('reload_data',{'source':str(source),'name':'orders'}),
                 ('replace_current_analysis_source',{'data':'orders','replacement':'orders'}),
-                ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],root_kind='result', authorization_permissions='all')
+                ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],authorization_permissions='all')
             self.review_originals.update({'登记这些竞争假设；本轮仅登记候选，不验证成立。','当前描述假设','需要区分订单量因果影响','保留当前 amount 趋势原测量'})
             self.review_hypotheses.update({'amount changes','orders cause amount changes'})
             from data_agent.tools.registry import registry

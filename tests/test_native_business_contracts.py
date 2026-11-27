@@ -69,7 +69,7 @@ def test_integer_parameters_refuse_noninteger_json_before_execution(engine,monke
 
 
 class PublicModel(_NativeProductModel):
-    def __init__(self, actions, *, partial=False, root_kind=None, batch_actions=True, product_filters=None, authorization_permissions='none'):
+    def __init__(self, actions, *, partial=False, terminal_content=None, batch_actions=True, product_filters=None, authorization_permissions='none'):
         proposals=[]
         for name,arguments in actions:
             if name not in {'start_analysis','continue_analysis'}:continue
@@ -86,7 +86,7 @@ class PublicModel(_NativeProductModel):
                     proposals.append({'kind':'operation','scope':{
                         **({'datasets':sources} if sources else {}),'operation':operation}})
         super().__init__('', 'orders', actions[-1][0], actions[-1][1], [], actions[:-1],
-            expected_root_kind=root_kind or ('operation' if actions[-1][0]=='run_python' and not actions[-1][1].get('inputs') else None),batch_actions=batch_actions,review_proposals=proposals,product_filters=product_filters,authorization_permissions=authorization_permissions)
+            terminal_content=terminal_content,batch_actions=batch_actions,review_proposals=proposals,product_filters=product_filters,authorization_permissions=authorization_permissions)
         self.partial = partial
         self.constraint_verdicts={}
         from uuid import uuid4
@@ -117,12 +117,12 @@ class PublicModel(_NativeProductModel):
         return response
 
 
-def run(loop, text, actions, *, partial=False, relations=None, root_kind=None, batch_actions=True, authorized_files=(), review_originals=(),authorized_sources=None,authorized_source_limits=None,constraint_verdicts=None,execution_data=(),product_filters=None,authorization_permissions='none'):
+def run(loop, text, actions, *, partial=False, relations=None, terminal_content=None, batch_actions=True, authorized_files=(), review_originals=(),authorized_sources=None,authorized_source_limits=None,constraint_verdicts=None,execution_data=(),product_filters=None,authorization_permissions='none'):
     from data_agent.tools.registry import registry
     for name,args in actions:
         assert registry.get(name) is not None, name
         assert not registry.get(name).argument_errors(args), (name,registry.get(name).argument_errors(args))
-    model = PublicModel(actions, partial=partial, root_kind=root_kind, batch_actions=batch_actions, product_filters=product_filters,authorization_permissions=authorization_permissions)
+    model = PublicModel(actions, partial=partial, terminal_content=terminal_content, batch_actions=batch_actions, product_filters=product_filters,authorization_permissions=authorization_permissions)
     # Author the actual original message; scope references never come from a tool result.
     model.content = text
     model.constraint_verdicts=deepcopy(constraint_verdicts or {})
@@ -173,7 +173,7 @@ def register_current_hypotheses(loop, candidates):
     model = PublicModel([
         ('start_analysis', {'datasets': ['orders']}),
         ('propose_hypotheses', {'data': 'orders', 'candidates': deepcopy(candidates)}),
-    ], root_kind='result', batch_actions=True, authorization_permissions='all')
+    ], batch_actions=True, authorization_permissions='all')
     model.coalesce_tools = {'start_analysis', 'propose_hypotheses'}
     model.product_filters=[]
     model.expected_result_available=False
@@ -469,8 +469,7 @@ def test_python_declares_exact_inputs_and_keeps_exploratory_output_boundary(engi
     seed(loop)
     args={'code':"df=get_dataset('orders'); result={'summary':{'rows':len(df),'amount':float(df['amount'].sum())}}",
           'inputs':['orders'],'outputs':[{'key':'summary','kind':'table'}]}
-    model,result=run(loop,'执行自定义代码并交付其探索性结果，不声称预测或因果验证。',[('run_python',args)],root_kind='operation',
-        execution_data=[{'summary':{'rows':12,'amount':180.0}}], authorization_permissions='all')
+    model,result=run(loop,'执行自定义代码并交付其探索性结果，不声称预测或因果验证。',[('run_python',args)],execution_data=[{'summary':{'rows':12,'amount':180.0}}], authorization_permissions='all')
     assert 'run_python' in model.calls,result
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='run_python')
     assert receipt['arguments']['inputs']==['orders'] and receipt['required_delivery_ids']
@@ -611,12 +610,16 @@ def test_source_change_invalidates_transitive_products_only_in_selected_business
 def test_python_without_data_is_a_program_result_not_a_dataset_measurement(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
-    _,result=run(loop,'执行给定日期计算并显示结果。',[('run_python',{
+    model,result=run(loop,'执行给定日期计算并显示结果。',[('run_python',{
         'code':"result={'calendar':{'days':calendar.monthrange(2024,2)[1]}}",'inputs':[],
         'outputs':[{'key':'calendar','kind':'table'}]})],execution_data=[{'calendar':{'days':29}}],
-        product_filters=[{'kind':'effect','action':'run_python'}], authorization_permissions='all')
+        product_filters=[{'kind':'effect','action':'run_python'}],
+        terminal_content=[{'purpose':'interpretation','text':'本次只交付给定程序的实际输出，不将其视为数据集测量。'}],
+        authorization_permissions='all')
     assert loop.context.analysis_state.accepted_answers,(result,loop.messages[-4:])
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert model.calls.count('run_python')==1 and 'start_analysis' not in model.calls
+    assert len(model.authorization_requests)==len(model.audit_requests)==1
     effect=next(e for e in answer['source_snapshot']['effects'] if e['action']=='run_python')
     assert effect['details']['outputs']=={'calendar':{'days':29}},result
     assert '29' in answer['body'] and 'Python程序输出：' in answer['body']
@@ -665,11 +668,14 @@ def test_program_execution_effect_keeps_inputs_and_output_kind_out_of_method_str
     loop,_=engine;seed(loop)
     inputs=['orders'] if with_data else []
     code=("df=get_dataset('orders'); " if with_data else '')+"result={'value':7}"
-    _,result=run(loop,'执行这段原程序并交付其输出，不声明该值为业务统计或预测。',[('run_python',{
+    model,result=run(loop,'执行这段原程序并交付其输出，不声明该值为业务统计或预测。',[('run_python',{
         'code':code,'inputs':inputs,'outputs':[{'key':'value','kind':'measurement'}],
-        'business_parameters':{'start_date':'2026-09-01','end_date':'2026-09-30'}})],root_kind='operation',
-        execution_data=[{'value':7}],product_filters=[{'kind':'effect','action':'run_python'}], authorization_permissions='all')
+        'business_parameters':{'start_date':'2026-09-01','end_date':'2026-09-30'}})],execution_data=[{'value':7}],product_filters=[{'kind':'effect','action':'run_python'}],
+        terminal_content=[{'purpose':'interpretation','text':'本次只交付原程序的实际执行与输出，不声明其为业务统计或预测。'}],
+        authorization_permissions='all')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
+    assert model.calls.count('run_python')==1 and 'start_analysis' not in model.calls
+    assert len(model.authorization_requests)==len(model.audit_requests)==1
     effect=next(e for e in answer['source_snapshot']['effects'] if e['action']=='run_python')
     assert effect['details']['outputs']=={'value':7} and not effect.get('completion_gap')
     assert 'Python程序输出：' in answer['body']
@@ -1183,7 +1189,7 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
             return response
 
     def turn(text,actions,proposal=None):
-        model=InterludeAuthor(actions,root_kind='result',batch_actions=True, authorization_permissions='all')
+        model=InterludeAuthor(actions,batch_actions=True, authorization_permissions='all')
         model.content=text
         if text!=original_text and selection.startswith('new_business'):
             model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':other_name,'statistic':'rows'}]
@@ -1318,7 +1324,7 @@ def test_pending_confirmation_is_owned_by_selected_original_business(engine,monk
         requests = []
         resumed = PublicModel([('compare_periods', {'name': 'orders', 'date_col': 'day', 'metrics': 'amount',
             'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'})],
-            root_kind='result', batch_actions=True, authorization_permissions='all')
+            batch_actions=True, authorization_permissions='all')
         resumed.content = original_text
         client = fixed_client(resumed, requests, model_id='openai/glm-5.3')
 
@@ -1402,7 +1408,7 @@ def test_optional_unverifiable_products_do_not_expand_or_misattribute_original_o
     state.save()
     text = '只交付orders全表记录数；附带比较不能扩大原必要结果。'
     actions = [('start_analysis', {'datasets': ['orders'], **{}}), ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}), ('compare_periods', {'name': 'orders', 'date_col': 'day', 'metrics': 'amount', 'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'})]
-    model = PublicModel(actions, partial=False, root_kind='result', authorization_permissions='all')
+    model = PublicModel(actions, partial=False, authorization_permissions='all')
     model.product_filters = [{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'}]
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop, original=text)

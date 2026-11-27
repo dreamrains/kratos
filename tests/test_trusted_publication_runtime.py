@@ -644,7 +644,7 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
     rid = state.answer_requirements[0]['id']
     previous = read_answer(loop.session_id, state.accepted_answers[0])
     current = 'Withdraw row count requirement'
-    model = PublicModel([('withdraw_current_analysis', {})], root_kind='operation', authorization_permissions='all')
+    model = PublicModel([('withdraw_current_analysis', {})], authorization_permissions='all')
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop, original=current)
     events = list(loop.stream_turn(current))
@@ -702,7 +702,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     class Model(PublicModel):
         def __init__(self):
             super().__init__([('continue_analysis',{}),
-                ('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})],root_kind='result', authorization_permissions='all')
+                ('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})],authorization_permissions='all')
             self.review_originals.add('登记这些竞争假设；本轮仅登记候选，不验证成立。')
             self.hypothesis_relations={'amount changes':'supported' if positive else 'unresolved'}
             self.expected_result_available=positive;self.product_filters=[];self.fired=False
