@@ -187,7 +187,7 @@ def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(
         working = cfg.sessions_resolved / sid / 'output' / ('current.' + {'excel': 'xlsx'}.get(fmt, fmt))
         working.write_bytes(b'later working file overwrite')
         assert http.get('/api/files/sessions/' + sid + '/' + artifact['path']).data == download.data
-    assert [n for n in model.calls if n != 'tool_search'] == ['start_analysis', tool]
+    assert [n for n in model.calls if n != 'tool_search'] == [tool]
     receipt = next((r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == tool))
     assert verified_dispatch_original(loop, receipt)[0]['requirement_ids'] and (not {'plan_id', 'plan_sha256', 'step_id', 'task_id'}.intersection(receipt))
     assert receipt['data_identities']['experiment'] == identity
@@ -460,7 +460,7 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
         assert not list((own / 'output').glob('.atomic-*.tmp'))
         assert http.get(download_url).data == old_download
         assert read_answer(sid, first_saved['answer_ref']) == first
-        assert [n for n in model.calls if n != 'tool_search'] == ['start_analysis', tool]
+        assert [n for n in model.calls if n != 'tool_search'] == [tool]
         assert {r['id'] for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == tool} == prior_receipts
         assert loop.context.workspace.get_data_identity('experiment') == current_identity
         refreshed = http.get('/api/sessions/' + sid).get_json()

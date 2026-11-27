@@ -85,20 +85,44 @@ AUDITABLE_D30_SCENARIO = (
 )
 
 
+@pytest.fixture(scope='module')
+def d30_rule_hosts(tmp_path_factory):
+    """Two immutable rule inputs; no live request/permission survives setup."""
+    from contextvars import Context
+    from tests.support.sdk_metrics import measured_native_calls
+    from tests.test_m02_bounded_semantics import VALUES
+    hosts={}
+    for source in ('power','confirmed'):
+        with pytest.MonkeyPatch.context() as patch:
+            isolated=Context()
+            setup=engine.__wrapped__(tmp_path_factory.mktemp('d30_rule_'+source),patch)
+            pair=isolated.run(next,setup)
+            def prepare():
+                loop,_=pair
+                loop.auxiliary_llm_client.authorization_permissions=(('curve_fitting',)
+                    if source=='power' else ('ask_user_question','curve_fitting'))
+                with measured_native_calls('d30-rule-'+source):
+                    if source=='power':
+                        _curve_actual(pair,scenarios=False)
+                        result=(component_snapshot(loop),None)
+                    else:result=_confirmed_observations(pair,'observed_A',VALUES)
+                assert len(loop.auxiliary_llm_client.authorization_requests)==1
+                assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting'])==1
+                assert not loop.context.analysis_state.accepted_answers
+                return result
+            try:hosts[source]=isolated.run(prepare)
+            finally:isolated.run(next,setup,None)
+    return hosts
+
+
 class TestNSeriesPublication:
 
     @pytest.mark.parametrize('text,source,day_reference',[(text,
         'confirmed' if text=='D7 留存为 10%，当前不能预测 D30。' else 'power',
         '30' if text=='建议继续观测至第 30 天再判断。' else None) for text in LEGAL_D30_BOUNDARIES])
-    def test_n01_legal_d30_paraphrases_publish(self,text,source,day_reference,engine):
-        runs=None;owner=None
-        if source=='confirmed':
-            from tests.test_m02_bounded_semantics import VALUES
-            host,owner=_confirmed_observations(engine,'observed_A',VALUES)
-            runs=_observed_sentence_runs(host,owner,text,'observed_A',7)
-        else:
-            loop,_,rid,result=_curve_actual(engine,scenarios=False)
-            host=component_snapshot(loop)
+    def test_n01_legal_d30_paraphrases_publish(self,text,source,day_reference,d30_rule_hosts):
+        host,owner=d30_rule_hosts[source]
+        runs=_observed_sentence_runs(host,owner,text,'observed_A',7) if source=='confirmed' else None
         if day_reference:
             from data_agent.agent.publication.answer_references import build_reference_catalog
             from tests.support.primary_text import replace_spans
@@ -115,9 +139,8 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
     @pytest.mark.parametrize("text,pre_error", ILLEGAL_D30_CLAIMS)
-    def test_n03_affirmative_d30_claims_are_rejected(self,text,pre_error,engine):
-        loop,_,rid,result=_curve_actual(engine,scenarios=False)
-        host=component_snapshot(loop)
+    def test_n03_affirmative_d30_claims_are_rejected(self,text,pre_error,d30_rule_hosts):
+        host,_=d30_rule_hosts['power']
 
         candidate=text
         answer,calls=_open_answer(host,candidate,'reject',expect_error=pre_error)
