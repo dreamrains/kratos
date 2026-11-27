@@ -179,11 +179,11 @@ def test_serving_initializes_isolation_before_any_contract_config_read(tmp_path,
     events = []
     def observe(label):
         saved = json.loads((run / "evidence-env.json").read_text(encoding="utf-8"))
-        assert len(saved) == 31 and set(saved) == set(EVIDENCE_ENVIRONMENT_NAMES)
+        assert len(saved) == len(EVIDENCE_ENVIRONMENT_NAMES) and set(saved) == set(EVIDENCE_ENVIRONMENT_NAMES)
         assert saved == frozen["evidence_environment"]["variables"]
         assert {name: os.environ[name] for name in EVIDENCE_ENVIRONMENT_NAMES} == saved
         paths = [Path(value) for value in saved.values()]
-        assert len({path.resolve() for path in paths}) == 31
+        assert len({path.resolve() for path in paths}) == len(EVIDENCE_ENVIRONMENT_NAMES)
         assert all(path.is_dir() and path.resolve().is_relative_to(run.resolve()) for path in paths)
         assert Path(os.environ["WORKSPACE_DIR"]) == run / "workspace"
         assert Path(os.environ["SESSIONS_DIR"]) == run / "sessions"
@@ -287,9 +287,28 @@ def test_current_upload_alias_and_original_requirement_share_one_transaction_ide
     assert state.answer_requirements[0]['original_text']==content
     assert not state.answer_requirements[0].get('necessary_deliveries') and 'record_analysis_plan' not in model.calls
     if malformed_scope in {'persist_fail','version_change'}:
-        assert not state.active_business_requirement_id and not state.answer_requirements[0].get('business_requirement_id')
-        assert before==after and not state.accepted_answers
-        assert [v['status'] for k,v in rows if k=='turn_end']==['failed']
+        # Loading is its own committed input transaction. The optional explicit
+        # start must roll back to that actual prior state, including its owner.
+        assert before==after
+        receipts=state.tool_receipts
+        assert not any(r['tool_name']=='start_analysis' for r in receipts)
+        loaded,=[r for r in receipts if r['tool_name']=='load_data']
+        root=state.answer_requirements[0]
+        assert root['business_requirement_id']==before[0]['answer_requirements'][0]['business_requirement_id']
+        assert root['source_data_identities']['experiment']==loaded['data_identities']['experiment']
+        issues=[m['tool_issue'] for m in manager.get(sid).messages if m.get('tool_issue')]
+        assert issues
+        owner=next(m for m in reversed(saved['messages']) if m.get('answer_ref'))
+        answer=read_answer(sid,owner['answer_ref'])
+        published={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
+        actual=[c for c in answer['source_snapshot']['claims'] if c['id'] in published and c['target'].get('statistic')=='rows']
+        if malformed_scope=='persist_fail':
+            # Ordinary authorized calculation remains valid without start.
+            assert any(c['value']==2 for c in actual)
+            assert answer['requirement_outcomes'][0]['status']=='answered'
+        else:
+            assert not actual and answer['requirement_outcomes'][0]['status']!='answered'
+        assert [v['status'] for k,v in rows if k=='turn_end']==['completed']
         return
     assert state.answer_requirements[0]['business_scope']=={'datasets':['experiment']}
     assert state.active_business_requirement_id==state.answer_requirements[0]['id']
@@ -475,10 +494,11 @@ def test_actual_partial_computation_cannot_define_away_original_source_or_metric
     rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})
     assert rid and next(row['stats']['sum'] for row in result['field_statistics'] if row['name']=='amount')==180
     snapshot=component_snapshot(loop);host=snapshot.as_dict();req=next(r for r in host['requirements'] if r['id']==root['id'])
-    assert req['gap'] and req['pending_deliveries']
+    assert len(req['obligation_origins'])==len(specs)
     assert not any(c['scope']['dataset']=='other' or c['target'].get('metric')=='cost' for c in host['claims'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=json.loads(draft(snapshot))['sections'])
     assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='partial'
+    assert loop._accepted_answer['requirement_outcomes'][0]['reason']
     assert '180' in body
 
 

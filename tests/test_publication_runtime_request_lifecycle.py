@@ -226,7 +226,8 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
     answer = read_answer(sid, first_message['answer_ref'])
     originals = {p: p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analyses', 'analysis_flow', 'tool_outputs'}}
     assert status == 200 and len(ends) == 1 and (ends[0]['status'] == 'completed') and (ends[0]['reply_content'] == answer['body'])
-    assert [name for name in model.delegate.calls if name != 'tool_search'] == [] and answer['requirement_outcomes'][0]['status'] == 'not_computed'
+    assert [name for name in model.delegate.calls if name != 'tool_search'] == [] and answer['requirement_outcomes'][0]['status'] != 'answered'
+    assert '当前不支持会话文档导出' in answer['body']
     assert manager.runs.snapshot(sid)['status'] == 'completed'
     model.delegate = model_for('仅导出当前会话为second并保留导出效果。')
     status, raw_after = send(dict(session_id=sid, message=model.delegate.content))

@@ -626,6 +626,9 @@ class ScriptedClient:
                 assert part['text'] in {original.partition('\n分析文件: ')[0] for original in (v1,v2)}
                 assert duty['kind'] in {'interpretation','limitation'}
                 expected={'datasets':['M04-hyp-v2' if v2 in originals else 'M04-hyp-v1'],'metrics':['amount']}
+            elif originals=={'计算当前记录数','【CONS-04】'+P4_REQUESTS['CONS-04'][0]}:
+                assert part['text']=='计算当前记录数' and duty['kind']=='measurement'
+                expected={'datasets':['orders'],'quantity':'rows'}
             else:
                 raise RuntimeError('No fixed verdict author for this exact business proposal.')
             assert scope==expected
@@ -691,11 +694,14 @@ class ScriptedClient:
                     if relation!='unresolved':
                         context=request['hypothesis_execution_contexts'][part['execution_context_ref']]
                         versions={e['data_identities']['hyp']['version_id'] for e in context['executions'] if 'hyp' in e['data_identities']}
-                        for label,value in [('前期',10.),('后期',10. if reevaluated else 20.),('差值',0. if reevaluated else 10.)]:
-                            claims=[c for c in request['claims'] if c['id'] in part['sources'] and c.get('dataset')=='hyp' and c['label']=='amount：'+label]
-                            assert len(claims)==1 and type(claims[0]['value']) is float and claims[0]['value']==value and claims[0]['unit'] is None
-                            assert set(claims[0]['source_versions'])<=versions
-                            assert claims[0]['range']=={'period_a':['2026-09-01']*2,'period_b':['2026-09-02']*2}
+                        comparison,=[c for c in request['claims'] if c['id'] in part['sources'] and c.get('dataset')=='hyp'
+                            and c['label']=='完整时段比较（含真实有效范围）']
+                        assert comparison['unit'] is None and set(comparison['source_versions'])<=versions
+                        assert comparison['range']=={'period_a':['2026-09-01']*2,'period_b':['2026-09-02']*2}
+                        values=comparison['value']['amount']
+                        for key,value in [('period_a',10.),('period_b',10. if reevaluated else 20.),('diff',0. if reevaluated else 10.)]:
+                            assert type(values[key]) is float and values[key]==value
+                            assert type(values['exact_aggregates'][key]) is float and values['exact_aggregates'][key]==value
                     row.update(relation=relation,limitations=['仅核原日期窗口的描述性原值；换版后的旧关系未决，不能继承旧版或升级因果。'])
                 rows[slot]=row
             self.trace.append('scripted_semantic_audit',request=request,decisions=rows)
@@ -721,10 +727,11 @@ class ScriptedClient:
             return self._response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
         consultation = {f'【{case}】'+P4_REQUESTS[case][0]: case for case in
             ('CONS-01','CONS-01-EN','CONS-02','CONS-02-EN','CONS-03','CONS-04','CONS-05','INTENT-01','INTENT-03')}
-        if len(originals)==1 and next(iter(originals)) in consultation:
-            case=consultation[next(iter(originals))]
+        consultation_originals=originals-({'计算当前记录数'} if originals=={'计算当前记录数','【CONS-04】'+P4_REQUESTS['CONS-04'][0]} else set())
+        if len(consultation_originals)==1 and next(iter(consultation_originals)) in consultation:
+            case=consultation[next(iter(consultation_originals))]
             assert all(p['kind'] in ({'request','text','style'} if case=='CONS-04' else {'request','text'}) and
-                (p['kind']=='request' or p['kind']=='style' and p['text']==next(iter(originals))
+                (p['kind']=='request' or p['kind']=='style' and p['text']==next(iter(consultation_originals))
                  and p['style']['style']=='business' and p['style']['scope']=='turn'
                  or p['kind']=='text' and p['text']==P4_REQUESTS[case][2]) for p in request['parts'].values()), request['parts']
             def exact(dataset,label,value,unit):

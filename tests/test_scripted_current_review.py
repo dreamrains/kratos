@@ -219,7 +219,10 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
                       and part['presentation_position']['path'] not in (['value'],['details','outputs']) else 'accept',
                       'reason':'Negative control: overclaim the exact original custom output; optional input metadata withheld.'}
                 for slot,part in request['parts'].items()}}))
-    author=ProgramOnly(RunTrace(cfg.workspace_resolved.parent))
+    author=ProgramOnly(RunTrace(cfg.workspace_resolved.parent),authorization_oracle={original:[
+        'tool_search','load_data','start_analysis','run_python',*(['describe_dataset'] if native else [])]})
+    from tests.support.publication_inputs import original_file_grants
+    author.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',['F-SALES.csv'])
     sdk=[]
     if anchor_mode!='explicit':
         from tests.test_n2_multiturn_context import fixed_client

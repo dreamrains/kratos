@@ -121,6 +121,25 @@ def _validate_transform_result(receipt,result,binding):
             or not all(expected) or identity.get("parent_version_ids")!=expected):
         raise ContractError("native_transform_scope","变换产物的实际参数、全部来源或父版本与原派发不一致。")
 
+    if result.get("aggregate_measurements"):
+        observed=result.get('source_observation')
+        parameters=_transform_parameters(args)
+        for measurement in result['aggregate_measurements']:
+            quantity=measurement['quantity']
+            if (not isinstance(observed,dict) or measurement.get('population')!='all_source_rows'
+                    or measurement.get('source_rows')!=observed.get('rows')
+                    or result.get('rows')!=1 or len(result.get('measurement_records',()))!=1):
+                raise ContractError('native_transform_measurement','聚合测量未绑定完整源记录与唯一原聚合行。')
+            metric=measurement['metric']
+            functions=parameters.get('agg',{}).get(metric) if parameters.get('agg') else None
+            key=(str(metric)+'_'+('size' if quantity=='rows' else quantity)
+                 if isinstance(functions,list) else metric if parameters.get('agg')
+                 else 'count' if quantity in {'rows','count'} else metric)
+            measured=(observed['rows'] if quantity=='rows' else result['measurement_records'][0].get(key))
+            if (quantity not in {'rows','count','sum'} or measurement['value']!=measured
+                    or quantity=='rows' and measurement['value']!=observed['rows']):
+                raise ContractError('native_transform_measurement','聚合测量与原参数绑定的实际聚合值不一致。')
+
 
 def _effect_record(session_id, receipt_id, spec, obj, before, binding, extra):
     return {"id":"eff_"+digest(encode([session_id,receipt_id,spec,obj]))[7:31],"session_id":session_id,

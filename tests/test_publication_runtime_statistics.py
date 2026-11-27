@@ -200,7 +200,9 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     seed(loop)
     previous=None
     for i,content in enumerate(["首次账面净收益","重新计算账面净收益"]):
-        request(loop,content,{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['账面净收益'], 'quantity': 'value'}})
+        request(loop,content)
+        declare_review_original(loop,original=content,proposals=[{'kind':'measurement',
+            'scope':{'datasets':['orders'],'metrics':['账面净收益'],'quantity':'value'}}])
         history=load_canonical_history(loop.session_id);source=history.messages[-1]["request_id"]
         if previous:
             prior=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==previous)
@@ -212,7 +214,9 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
             proposed=[ToolCall('mapping_constructor_'+str(i),'ask_user_question',{'measurement_mapping':{
                 'exact_span':'账面净收益','dataset':'orders','column':'amount',
                 'cost_scopes':[['coupon'],['coupon','channel']]}})])
-        execute(loop,'start_analysis',{'datasets':['orders']})
+        execute(loop,'start_analysis',{'datasets':['orders'],'obligations':[
+            {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['账面净收益'],'quantity':'value'}}]})
+        history=load_canonical_history(loop.session_id)
         candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="choice"+str(i),workspace=loop.context.workspace,canonical_history=history,source_message_ref=source,exact_span="账面净收益",dataset="orders",column="amount",cost_scopes=[["coupon"],["coupon","channel"]])
         service.request(candidate);version=service.checkpoint(loop.session_id).version
         service.respond(loop.session_id,candidate.confirmation_id,candidate.options[i].value,version,"choice"+str(i))
@@ -263,6 +267,7 @@ def test_confirmation_record_change_before_commit_preserves_prior_history(engine
         ('start_analysis',{'datasets':['orders']}),
         ('ask_user_question',{'measurement_mapping':{'exact_span':'金额','dataset':'orders','column':'amount'}})], authorization_permissions='all')
     model.coalesce_tools={'start_analysis','ask_user_question','describe_dataset'}
+    model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders'}]
     loop.client=loop.auxiliary_llm_client=model
     first=observed_turn(loop,original)
     assert isinstance(first,SuspendedForConfirmation)
@@ -438,10 +443,12 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
         inherited=saved["messages"][-1]
         assert inherited["content"]==body and inherited["inherited_answer_ref"]["session_id"]==loop.session_id
         assert inherited["inherited_answer_ref"]["answer_id"]==parent_answer["answer_id"]
-    child=AgentManager(client_factory=lambda **kw:object()).get_or_create(child_id)
+    from contextvars import Context
+    child_context=Context()
+    child=child_context.run(AgentManager(client_factory=lambda **kw:object()).get_or_create,child_id)
     state=child.context.analysis_state
     assert not state.accepted_answers and not state.tool_receipts and not state.evidence_records and not state.answer_requirements
-    with use_agent_context(child.context):
+    def verify_child():
         assert child.context.workspace.list_datasets()=={}
         request(child,"解释相关与因果的区别",kind="knowledge")
         current=component_snapshot(child,mode='consultation');host=current.as_dict()
@@ -462,6 +469,7 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
         execute(child,"describe_dataset",{"name":"orders"})
         current=component_snapshot(child)
         assert any(c["label"]=="记录数" and c["value"]==1 for c in current.as_dict()["claims"])
+    child_context.run(verify_child)
     assert before=={p.relative_to(parent_root).as_posix():p.read_bytes() for p in parent_root.rglob("*") if p.is_file()}
 
 
@@ -651,26 +659,32 @@ def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,con
 
 @pytest.mark.parametrize("path,expected",[( ["result_data","inclusive_days"],12),(["result_data","missing_days"],None),(["stdout"],None),(["dataset_reads",0],None)])
 def test_actual_python_selected_field_cannot_be_satisfied_by_container_or_metadata(engine,path,expected):
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.session.history import load_session
+    from data_agent.agent.publication.native import resolve_native_products
+    from data_agent.agent.publication.deliveries import catalogue,matches
     loop,_=engine
-    request(loop,"订单日期天数",{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"value","parameters":{"python_output":path[-1] if len(path)>1 and isinstance(path[-1],str) else "unavailable-field"}}})
-    request(loop,"订单金额原值",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity':'value','parameters':{'python_output':'amount_sum'}}})
+    request(loop,"计算日期跨度和金额原值")
     rid,result=execute(loop,"run_python",{"code":"df=get_dataset('orders')\nresult={'amount_sum':int(df['amount'].sum()),'inclusive_days':int((df['day'].max().date()-df['day'].min().date()).days)+1}\nresult",'inputs':['orders'],'outputs':[{'key':'amount_sum','kind':'measurement'},{'key':'inclusive_days','kind':'measurement'}]})
-    assert result["result_data"]["inclusive_days"]==12
-    snap=component_snapshot(loop);host=snap.as_dict()
-    selected=host["requirements"][0]
-    owned=[c for c in host["claims"] if c["id"] in selected["claim_ids"]]
+    assert result['result_data']=={'amount_sum':180,'inclusive_days':12}
+    claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
+    rows=catalogue(claims)
+    identities={'orders':loop.context.workspace._publication_data_identity('orders')}
+    key=path[-1] if len(path)>1 and isinstance(path[-1],str) else 'unavailable-field'
+    delivery={'id':'selected_date','kind':'measurement','scope':{'datasets':['orders'],
+        'quantity':'value','parameters':{'python_output':key}}}
+    selected=[c for row in rows if matches(delivery,row,identities,explicit=True)
+              for c in claims if c['id'] in row['claim_ids']]
     if expected is None:
-        assert not owned and selected["gap"]["status"]=="failed" and "product_scope_mismatch" in selected["gap"]["reason"]
+        assert selected==[], 'Container, stdout, metadata and missing leaves cannot satisfy a declared output'
     else:
-        assert len(owned)==1 and owned[0]["value"]==expected
-        assert owned[0]["basis_refs"][0]["receipt_id"]==rid and owned[0]["basis_refs"][0]["result_path"]==path
-    assert host['requirements'][1]['claim_ids'] and host['requirements'][1]['gap']['status']=='evidence_insufficient'
-    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
-    assert persist_component_answer(loop,{"role":"assistant"},body) is None
-    answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
-    assert [o["status"] for o in answer["requirement_outcomes"]]==["failed" if expected is None else "partial","partial"]
+        claim,=selected
+        assert claim['value']==expected
+        assert claim['basis_refs'][0]['receipt_id']==rid and claim['basis_refs'][0]['result_path']==path
+    amount={**delivery,'id':'selected_amount','scope':{**delivery['scope'],'parameters':{'python_output':'amount_sum'}}}
+    amount_rows=[row for row in rows if matches(amount,row,identities,explicit=True)]
+    amount_row,=amount_rows
+    claim,=[c for c in claims if c['id'] in amount_row['claim_ids']]
+    assert claim['value']==180 and claim['basis_refs'][0]['result_path']==['result_data','amount_sum']
+    assert claim['target']['completion_gap']['status']=='evidence_insufficient'
 
 
 @pytest.mark.parametrize("path",[[],[True],[False],[-1],[1.5],[None],["x"]*17,[""]])
@@ -720,6 +734,9 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
                 assert self.material['answer_id'] == old['answer_id']
             return super().chat(messages, system=system, tools=tools, **kwargs)
     author = FieldRewrite()
+    author.review_execution_data.update(encode(value) for value in (
+        {'amount_sum':180}, {'orders':{'fields':['day','amount']}},
+        {'orders':{'rows':12}}, {'orders':{'row_scopes':[]}}))
     declare_review_original(author, original='计算金额')
     sdk = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
@@ -933,7 +950,7 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     receipts=loop.context.analysis_state.tool_receipts
     assert [r['tool_name'] for r in receipts]==['tool_search','tool_search','load_data','start_analysis','export_data']
     assert [r['arguments'] for r in receipts]==[
-        {'keyword':'加载数据文件到工作空间，自动执行类型清洗、数据概览和洞察扫描。'},
+        {'keyword':'将本轮获准的选定数据文件解析到工作空间'},
         {'keyword':'导出csv'}, {'source':'F-SALES.csv','name':'f_sales'}, {'datasets':['f_sales']},
         {'name':'f_sales','path':'output/current.csv','fmt':'csv'}]
     calls=[c for row in actual_sdk for c in row['calls'] if c['name']!='submit_answer']

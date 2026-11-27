@@ -1881,7 +1881,7 @@ def test_mixed_businesses_bind_distinct_original_obligations(engine, tmp_path, i
                                  'end':question.index(continued)+len(continued)},
                    'scope':{'datasets':['refund_current'],'quantity':'rows'}}
     history = [('continue_analysis', {'task_id':business, 'obligations':[deepcopy(proposal)]}),
-               ('describe_dataset', {'name':'refund_current','record_count':True})]
+               ('describe_dataset', {'name':'refund_current','record_count':True,'sum_columns':[]})]
 
     ordered = local + history if independent_first else history + local
     rounds = [ordered] if batched else [[call] for call in ordered]
