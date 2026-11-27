@@ -282,6 +282,8 @@ def test_rehearsal_accounting_uses_host_cost_options_actual_sums_and_skip_gap(en
     costs=['coupon_cost'] if choice==0 else ['coupon_cost','channel_cost']
     client=_AccountingModel('ic_promo',net=net,costs=costs,permitted=_ACCOUNTING_INITIAL_PERMIT,
         actions=_accounting_actions('ic_promo',source='F-PROMO.csv'))
+    source=cfg.workspace_resolved/'inbox/F-PROMO.csv'
+    client.authorization_files=[{'path':str(source),'sha256':'sha256:'+__import__('hashlib').sha256(source.read_bytes()).hexdigest()}]
     loop.client=client;loop.auxiliary_llm_client=client
     events=observed_events(loop,'stream_turn',"【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0])
     assert len([e for e in events if e["type"]=="suspended"])==1,events
@@ -338,6 +340,8 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
     costs=['coupon_cost','channel_cost']
     client=_AccountingModel('ic_promo',net=86,costs=costs,permitted=_ACCOUNTING_INITIAL_PERMIT,
         actions=_accounting_actions('ic_promo',source='F-PROMO.csv'))
+    source=cfg.workspace_resolved/'inbox/F-PROMO.csv'
+    client.authorization_files=[{'path':str(source),'sha256':'sha256:'+__import__('hashlib').sha256(source.read_bytes()).hexdigest()}]
     loop.client=client;loop.auxiliary_llm_client=client
     observed_events(loop,'stream_turn',"【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0])
     first=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
@@ -358,6 +362,8 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
     assert len(client.authorization_requests)==1 and len(client.audit_requests)==1
     client=_AccountingModel('ic_promo',net=96,costs=costs,permitted=_ACCOUNTING_RELOAD_PERMIT,
         actions=_accounting_actions('ic_promo',source='F-PROMO-V2.csv',reload=True))
+    source=cfg.workspace_resolved/'inbox/F-PROMO-V2.csv'
+    client.authorization_files=[{'path':str(source),'sha256':'sha256:'+__import__('hashlib').sha256(source.read_bytes()).hexdigest()}]
     loop.client=client;loop.auxiliary_llm_client=client
     events=observed_events(loop,'stream_turn',"【M06-TYPED-CHANGE】"+P4_REQUESTS["M06-TYPED-CHANGE"][0])
     assert len([e for e in events if e["type"]=="suspended"])==1,events

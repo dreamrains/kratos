@@ -230,9 +230,9 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(htt
             return response
     reviewer=Gap(authorization_permissions='all')
     with ZipFile(base/'natural-run.zip') as archive:
-        captured=json.loads(archive.read('tmp/n2-real-1110-r3a/sessions/'+sid+'/conversation.json'))
-    reviewer.review_originals.update(m['content'] for m in captured
-        if m.get('role')=='user' and not m.get('is_confirmation_response'))
+        captured=json.loads(archive.read('tmp/n2-real-1110-r3a/sessions/'+sid+'/analysis_state.json'))
+    reviewer.review_originals.update(row['original_text'] for row in captured['answer_requirements']
+        if row.get('request_root'))
     app,manager=_app(main,reviewer)
     with app.test_client() as http:
         refresh=http.get('/api/sessions/'+sid);assert refresh.status_code==200

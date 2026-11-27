@@ -15,6 +15,7 @@ import json
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_trusted_publication_pipeline import claim, requirement, snapshot, draft, text_part, outcomes
 from tests.support.audit_return import bind
 from tests.test_publication_audit_view import host_reviews
@@ -67,8 +68,8 @@ def test_business_completion_consumes_actual_owned_current_effect(engine,fault,h
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_v2'}),
         ('describe_dataset',{'name':'orders_v2','record_count':False,'sum_columns':['amount']})], authorized_files=(path,), authorization_permissions='all')
     request=deepcopy(host_reviews[-1]);part=next(p for p in request['parts'] if p.get('text')=='同一业务换成新表重新计算。')
-    from data_agent.agent.publication.review_contract import PROTOCOL
-    assert model.audit_requests[-1]['protocol'] == PROTOCOL
+    # The closed typed source transition requires no open semantic decision.
+    assert not model.audit_requests
     effect=next(e for e in request['answer_context']['effects'] if e['action']=='replace_current_analysis_source')
     requirement=next(r for r in request['requirements'] if r.get('required_business_effects'))
     expected=requirement['required_business_effects'][0]
@@ -145,6 +146,7 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
     model=ReturnAuthor(prompt,actions,[name for name,_ in actions],[],
         select='当前业务A查看orders前三行并计算总额。')
     model.authorization_files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
+    model.review_originals.update(['独立业务B计算orders总额。','当前业务A查看orders前三行并计算总额。'])
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=prompt)
     result=loop.run_turn_structured(prompt)
@@ -167,7 +169,7 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
 
 
 
-def test_current_original_m04_missing_source_transition_is_independently_refused(engine,tmp_path,monkeypatch,host_reviews):
+def test_current_original_m04_missing_source_transition_is_independently_refused(http_engine,tmp_path,monkeypatch,host_reviews):
     """Original questions/CSV, current SDK; omit only the same-business transition."""
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace
     from scripts.testing.run_p08_real_matrix import _write_fixtures
@@ -242,7 +244,7 @@ def test_current_original_m04_missing_source_transition_is_independently_refused
             if n==1:
                 assert all(o['status']=='answered' for o in answers[0]['requirement_outcomes'])
                 oldref=deepcopy(state.accepted_answers[0])
-                oldraw=(engine[1].sessions_resolved/sid/oldref['path']).read_bytes()
+                oldraw=(http_engine[1].sessions_resolved/sid/oldref['path']).read_bytes()
                 old_owner=state.active_business_requirement_id
                 old_business=deepcopy(next(r for r in state.answer_requirements if r['id']==old_owner))
     assert len(model.authorizations)<=2 and len(model.reviews)==2
@@ -256,7 +258,7 @@ def test_current_original_m04_missing_source_transition_is_independently_refused
     # No previous business was admitted after the missing native transition.
     # This is first-refusal evidence, not proof of old-business audit coverage.
     assert host_reviews[-1]['requirements']
-    assert (engine[1].sessions_resolved/sid/oldref['path']).read_bytes()==oldraw
+    assert (http_engine[1].sessions_resolved/sid/oldref['path']).read_bytes()==oldraw
     assert read_answer(sid,oldref)==answers[0]
     assert state.active_business_requirement_id==old_owner
     assert next(r for r in state.answer_requirements if r['id']==old_owner)==old_business
@@ -282,7 +284,8 @@ def test_explicit_independent_new_business_total30_keeps_old_business_and_answer
     model,result=run(loop,'另建独立业务B：加载新文件并计算新表amount总额；保留业务A与旧答。',[
         ('load_data',{'source':str(path),'name':'independent30'}),
         ('start_analysis',{'datasets':['independent30']}),
-        ('describe_dataset',{'name':'independent30','record_count':False,'sum_columns':['amount']})], authorized_files=(path,), authorization_permissions='all')
+        ('describe_dataset',{'name':'independent30','record_count':False,'sum_columns':['amount']})], authorized_files=(path,),review_originals=('独立业务A：计算orders总额。',),
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'independent30','statistic':'sum'}], authorization_permissions='all')
     assert len(state.accepted_answers)==2,result
     fresh=read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in fresh['requirement_outcomes'])

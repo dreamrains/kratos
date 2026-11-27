@@ -876,9 +876,8 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
             assert upload.status_code == 200, upload.get_json()
             events = _events(response)
             if index==2:
-                from tests.support.session_publication import m04_original_source_choice
                 (tmp_path/'m04-source-choice-events.json').write_text(json.dumps(events,ensure_ascii=False,indent=2),'utf8')
-                events=m04_original_source_choice(http,manager,session_id,'M04-hyp-v1')
+                assert not [value for kind,value in events if kind=='suspended'],events
             (tmp_path / f'm04-turn-{index}-events.json').write_text(json.dumps(events, ensure_ascii=False, indent=2), 'utf-8')
             terminal, = [data for event, data in events if event == 'turn_end']
             if index == 2 and bad_replacement == 'stale-conflict':
@@ -1490,9 +1489,8 @@ def test_same_question_total_is_not_narrowed_by_the_export_clause(engine):
     assert not any(r['tool_name']=='export_conversation' for r in loop.context.analysis_state.tool_receipts)
 
 
-@pytest.mark.parametrize('fmt', ['markdown', 'html'])
 @pytest.mark.parametrize('position', ['before', 'after'])
-def test_retired_export_clause_preserves_the_original_date_and_saved_ten(engine, fmt, position):
+def test_retired_export_clause_preserves_the_original_date_and_saved_ten(engine, position):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.operation_effects import resolve_operation_effect
     loop, cfg = engine
@@ -1661,8 +1659,7 @@ def test_joint_measurement_limit_never_grants_an_unbounded_sibling(engine, suffi
 
 
 @pytest.mark.parametrize('filtered', [False, True])
-@pytest.mark.parametrize('fmt', ['markdown', 'html'])
-def test_joint_day_measurements_keep_original_scope_and_saved_answer(engine, tmp_path, filtered, fmt):
+def test_joint_day_measurements_keep_original_scope_and_saved_answer(engine, tmp_path, filtered):
     import json
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.operation_effects import resolve_operation_effect

@@ -968,11 +968,7 @@ class ScriptedClient:
             actions=[('load_data',{'source':'upload:'+row['upload_id'],'name':row['dataset']})
                 for row in view.get('current_uploads',{}).get('uploads',[])]
             if scenario=='M04' and number==2:
-                relations=[{'upload_id':row['upload_id'],'relation':'replace',
-                    'candidates':list(view['current_uploads']['prior_objects'])}
-                    for row in view['current_uploads']['uploads']]
-                actions[:0]=[('continue_analysis',{}),('ask_user_question',{'upload_object_binding':json.dumps({
-                    'source_ref':view['request_source']['message_ref'],'relations':relations},ensure_ascii=False)})]
+                actions[:0]=[('continue_analysis',{})]
             if scenario=='M01' and number==3 or scenario=='M05' and number==1:
                 actions.append(('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']}))
             elif scenario=='M01' and number==4:
@@ -1030,7 +1026,7 @@ class ScriptedClient:
         marker=f'S2-{scenario}-{number}';self._rounds[marker]+=1
         self.trace.append('s2_native_decision',scenario=scenario,number=number,step=self._rounds[marker])
         if queues[key]:
-            if key==('M04',2) and queues[key][0][0] in {'continue_analysis','ask_user_question'}:
+            if key==('M04',2) and queues[key][0][0]=='continue_analysis':
                 name,args=queues[key][0]
                 if name not in offered:return self._response(calls=[('tool_search',{'keyword':self._discovery_keyword(name)})])
                 queues[key].pop(0)

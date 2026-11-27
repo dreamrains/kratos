@@ -1502,7 +1502,8 @@ def resolve_confirmation(
             permission_current = True
             host_binding=record.resolution_params.get('host_binding',{})
             original_request=record.continuation_context.get('request_id')
-            native_scope=(host_binding.get('status')=='host_bound' and original_request
+            native_scope=((host_binding.get('status')=='host_bound' or record.source=='host_measurement_mapping.v1')
+                and original_request
                 and any(r.get('request_root') and r.get('execution_authorization')
                         and r.get('source_message_ref')==original_request
                         for r in loop.context.analysis_state.answer_requirements))

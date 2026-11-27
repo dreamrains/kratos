@@ -259,7 +259,10 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                         'reason':'原请求所需实际产物的当前来源证明不可核，不能把未核原件当作可用结果。'}
             gaps = [p['gap'] for p in explicit if p['gap']]
             if gaps:
-                binding['gap'] = {'status': 'evidence_insufficient', 'reason': '；'.join(g['reason'] for g in gaps)}
+                if binding.get('gap'):gaps=[binding['gap'],*gaps]
+                statuses={g['status'] for g in gaps}
+                status=next(label for label in ('failed','needs_confirmation','evidence_insufficient','not_computed') if label in statuses)
+                binding['gap'] = {'status':status, 'reason':'；'.join(g['reason'] for g in gaps)}
             alternatives = [p['label'] for p in explicit if p['has_alternatives']]
             if alternatives:
                 reason = '同一必要范围存在多个有效候选，结果尚未确定：' + '、'.join(alternatives) + '。'

@@ -100,8 +100,10 @@ class ReturnAuthor(_NativeProductModel):
 class UnresolvedReferenceAuthor(ReturnAuthor):
     """Propose a wrong continuation despite an incomplete C14 history."""
     def __init__(self, original, other, *, independent=None, vote_describe=True):
-        actions = [('describe_dataset', {'name':independent, 'record_count':True,'sum_columns':[]})] if independent else []
-        permissions = ('continue_analysis', *(('describe_dataset',) if vote_describe or independent else ()),
+        actions = [('load_data',{'source':'$independent_upload','name':independent}),
+                   ('describe_dataset', {'name':independent, 'record_count':True,'sum_columns':[]})] if independent else []
+        permissions = ('continue_analysis', *(('load_data',) if independent else ()),
+                       *(('describe_dataset',) if vote_describe or independent else ()),
                        )
         super().__init__(original, actions, permissions, [{'purpose': 'limitation', 'text': '所指的历史业务尚未确认，本轮未计算该业务的记录数。'}], statistic='rows', select=None)
         self.scope_datasets = (independent,) if independent else ()
@@ -132,6 +134,10 @@ class UnresolvedReferenceAuthor(ReturnAuthor):
                 independent = [ToolCall(f'independent_{i}', name, args)
                                for i, (name, args) in enumerate(self.actions)]
                 self.actions.clear()
+                for call in independent:
+                    if call.name=='load_data':
+                        ticket,=[u for u in view['current_uploads']['uploads'] if u['filename']=='independent.csv']
+                        call.arguments['source']='upload:'+ticket['upload_id']
                 calls = independent[:1]
                 if self.attempt_historical:
                     other, = [task for task in view['business_tasks']['tasks'] if task['original_text']==self.other]
@@ -1121,6 +1127,10 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
             def chat(self, messages, system='', tools=None, **kwargs):
                 if '</accepted_answer_contract>\n' in system:
                     view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+                    for name,arguments in self.actions:
+                        if name=='load_data' and arguments.get('source')=='$spare_upload':
+                            ticket,=[u for u in view['current_uploads']['uploads'] if u['filename']=='spare.csv']
+                            arguments['source']='upload:'+ticket['upload_id']
                     slot, = [slot for slot, aid in view['answer_slots'].items() if aid==other_ref['answer_id']]
                     if position=='rewrite-first' or (position=='rewrite-then-independent' and not self.proposed_rewrite):
                         self.proposed_rewrite = True
@@ -1129,8 +1139,9 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
                 return super().chat(messages, system, tools, **kwargs)
 
         executes = position=='rewrite-then-independent'
-        actions = [('describe_dataset',{'name':'spare','record_count':True,'sum_columns':[]})] if executes else []
-        author = PrematureAuthor(question, actions, ('describe_dataset',) if executes else (), [{'purpose':'limitation','text':'历史原答尚未确定。'}],
+        actions = [('load_data',{'source':'$spare_upload','name':'spare'}),
+                   ('describe_dataset',{'name':'spare','record_count':True,'sum_columns':[]})] if executes else []
+        author = PrematureAuthor(question, actions, ('load_data','describe_dataset') if executes else (), [{'purpose':'limitation','text':'历史原答尚未确定。'}],
                                  statistic='rows' if executes else None)
         author.scope_datasets = ('spare',) if executes else ()
         author.scope_upload_names = ('spare.csv',) if executes else ()
@@ -1140,9 +1151,9 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         declare_review_original(loop,original=question)
         events = list(loop.stream_turn(question))
         (tmp_path/'obligation-binding-sdk.json').write_text(json.dumps(requests,ensure_ascii=False),encoding='utf-8')
-        assert len([r for r in requests if r['purpose']=='execution_authorization']) == int(executes)
+        assert len([r for r in requests if r['purpose']=='execution_authorization']) == int(executes or position=='rewrite-first')
         fresh_receipts = state.tool_receipts[before[1]:]
-        assert [r['tool_name'] for r in fresh_receipts if r['tool_name']!='tool_search']==(['describe_dataset'] if executes else [])
+        assert [r['tool_name'] for r in fresh_receipts if r['tool_name']!='tool_search']==(['load_data','describe_dataset'] if executes else [])
         root, = [r for r in state.answer_requirements if r.get('request_root') and r['original_text']==question]
         assert not root.get('source_answer_id')
         if position == 'rewrite-first':
@@ -1250,7 +1261,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         assert set(root.get('source_data_identities', {})) == ({'independent'} if mixed else set())
         measurements = [r for r in state.tool_receipts if r.get('request_requirement_id')==root['id']
                         and r['tool_name']!='tool_search']
-        assert [r['tool_name'] for r in measurements] == (['describe_dataset'] if mixed else [])
+        assert [r['tool_name'] for r in measurements] == (['load_data','describe_dataset'] if mixed else [])
         assert not root.get('business_request') or root['business_request']['action']=='start_analysis'
         accepted = {part['ref'] for part in answer['render_trace']
                     if part['kind']=='claim' and part['disposition']=='accepted'}

@@ -80,4 +80,4 @@ def test_actual_nonnumeric_values_still_fail_explicit_numeric_chart_axes(name):
 @pytest.mark.parametrize('name', ['用户平均金额', '用户数', 'customer_count', 'user_id_count'])
 def test_named_measures_are_not_identifiers_just_because_they_mention_users(name):
     from data_agent.tools.chart_contract import infer_chart_value_role
-    assert infer_chart_value_role(pd.Series([10, 20])) == 'measure'
+    assert infer_chart_value_role(pd.Series([10, 20],name=name)) == 'measure'

@@ -284,7 +284,7 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
         assert 'internal_diagnostic_marker' not in body and path.name not in body
     assert '180' in answer['body'] and path.read_bytes()==original
     authorization, = main.authorization_requests
-    assert {row['name'] for row in authorization['proposed_actions'].values()} == {tool,'describe_dataset'}
+    assert {row['name'] for row in authorization['proposed_actions'].values()} == {'start_analysis',tool,'describe_dataset'}
 
 
 def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(engine, monkeypatch):

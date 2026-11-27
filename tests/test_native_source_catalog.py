@@ -154,9 +154,8 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
             events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1]))
                 for b in result.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
             if number==2:
-                from tests.support.session_publication import m04_original_source_choice
                 (tmp_path/'original-m04-source-choice.json').write_text(json.dumps(events,ensure_ascii=False,indent=2),'utf8')
-                events=m04_original_source_choice(http,app.config['agent_manager'],sid,'M04-hyp-v1')
+                assert not [value for kind,value in events if kind=='suspended'],events
             (tmp_path / f'original-m04-turn-{number}.json').write_text(json.dumps(events, ensure_ascii=False, indent=2), 'utf-8')
             state = load_analysis_state(sid)
             tools = [m for m in http.get(f'/api/sessions/{sid}').get_json()['messages'] if m.get('role') == 'tool']

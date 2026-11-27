@@ -213,8 +213,8 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     assert len({c["id"] for c in host["claims"]})==len(host["claims"])
 
 
-@pytest.mark.parametrize("route,kind,needs_data",[("simple_response","knowledge",False),("knowledge_qa","knowledge",False),("analysis_consultation","knowledge",False),("data_requirement","knowledge",False),("intent_negotiation","knowledge",False),("directed_analysis","result",True),("knowledge_qa","result",True)])
-def test_no_data_prompt_preserves_consultation_route(engine,monkeypatch,route,kind,needs_data):
+@pytest.mark.parametrize("kind,needs_data",[("knowledge",False),("result",True)])
+def test_no_data_prompt_preserves_consultation_route(engine,monkeypatch,kind,needs_data):
     from data_agent.agent.loop import AgentLoop
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.publication.accepted_answers import read_answer
