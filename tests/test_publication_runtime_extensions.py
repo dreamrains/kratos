@@ -154,47 +154,6 @@ def test_skills_catalog_scope_requires_exact_metadata_only_boundary(fault):
  with pytest.raises(ValueError):validate_business_scope(scope,required=True,metadata=True)
 
 
-_CONV_EXPORT_OUT=Path('tmp/s3-conversation-export-20261013-r1')
-_CONV_EXPORT_MESSAGES=[{'role':'user','content':'原始问题 ORIGINAL_USER'}, {'role':'assistant','content':'历史原文 ORIGINAL_ASSISTANT。这里只是保存的旧会话文本，不能升级为当前数据事实。'}]
-
-
-def _conv_capture(n,v):
- from data_agent.config import get_config
- cfg=get_config();p=_CONV_EXPORT_OUT/'evidence'/cfg.sessions_resolved.parents[1].name;p.mkdir(parents=True,exist_ok=True)
- with (p/(n+'.json')).open('x',encoding='utf-8') as f:json.dump(v,f,ensure_ascii=False,indent=2)
-
-
-
-
-
-
-def _conv_pdf_fault(monkeypatch,case):
- import sys,types
- if case=='pdf_missing':monkeypatch.setitem(sys.modules,'xhtml2pdf',None);return
- import xhtml2pdf
- def render(*args,**kw):
-  if case=='pdf_failed':kw['dest'].write(b'PARTIAL_NO_PDF');raise OSError('injected PDF failure')
-  return types.SimpleNamespace(err=0)
- monkeypatch.setattr(xhtml2pdf.pisa,'CreatePDF',render)
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 @pytest.mark.parametrize('fault',['source','rebound_receipt'])
 def test_skills_catalog_commit_rechecks_original_binding_after_render(engine,tmp_path,monkeypatch,fault):
     from tests.support.publication_runtime import _NativeProductModel

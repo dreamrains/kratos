@@ -1,17 +1,7 @@
-"""P1-6 子项 4：压缩 ACK 不窃取回复身份（导出双产物恢复）。
+"""压缩 ACK 不窃取持久回复身份，也不进入公开消息。
 
-RED 素材为双批次真实轨迹（Codex r1 M03 52a61396f8e6 / GLM r3 M03）：
-compact_context 之后，合成 ACK 消息（"好的，继续。"，紧跟
-"[Context compressed at turn boundary]" 用户消息）被并入回复组——
-组 id 变成 ACK 的新 uuid（save_session 的 assign_reply_ids 还会把
-recent 消息上的原 id 覆写成 ACK 的 id），组内容多出 ACK 前缀。
-前端在压缩前收到的 turn_end 身份（reply_id=R、内容=无 ACK 的分组）
-与压缩后的服务端分组双双失配，export-reply 以 unbound_reply 失败，
-conversation Markdown 双产物缺失（发布回执独存）。
-
-修复：公开投影剔除该合成 ACK——它是压缩机制的产物，不是助手陈述。
-判定为封闭类：用户消息以压缩标记开头 + 相邻 assistant 内容恰为
-"好的，继续。"。
+历史反例曾在会话导出中暴露；该产品已经退出。当前保留原回复 ID、
+压缩边界合成 ACK 隔离，以及非压缩位置真实 ACK 原文三条独有断言。
 """
 
 import json

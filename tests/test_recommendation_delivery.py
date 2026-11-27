@@ -1,4 +1,4 @@
-"""REC original advice reaches the one AA, workbench, cold read and exports.
+"""REC original advice reaches the one AA, current products and cold read.
 
 Finite authors test the current transport and host ownership. They do not
 establish natural-model recommendation quality or browser acceptance.
