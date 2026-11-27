@@ -1025,6 +1025,17 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
             model.tickets[n] = ticket
             input_sha[n] = ticket['sha256']
         first, owner = verify(http, events(http.post('/api/chat', json=dict(session_id=sid, message=content, uploads=list(model.tickets.values())))), 'initial')
+    from data_agent.agent.publication.answer_source import answer_baselines
+    actual_loop=app.config['agent_manager'].get(sid)
+    with use_agent_context(actual_loop.context):
+        baseline,=answer_baselines(actual_loop,answers=[first])
+    origins=baseline['obligation_origins']
+    assert len(origins)==1 and origins[0]['kind']=='result'
+    assert origins[0]['source']=={'start':0,'end':len(content)}
+    published={row['ref'] for row in first['render_trace'] if row['kind']=='claim' and row['disposition']=='accepted'}
+    expected={claim['id'] for claim in first['source_snapshot']['claims'] if claim['id'] in published
+              and claim['target'].get('business_product',{}).get('kind') in {'series','fit'}}
+    assert len(expected)==2 and set(origins[0]['products'])==expected
     model.original_id = first['answer_id']
     before_calls = deepcopy(model.calls)
     model.phase = 'followup'

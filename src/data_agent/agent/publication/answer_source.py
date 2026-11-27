@@ -875,7 +875,7 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                 else:
                     del row['product_sha256']
                 published.append(row)
-            origins = []
+            origins = {}
             source_requirements = {r['id']:r for r in source['requirements']}
             completed = {row['requirement_id'] for row in answer['requirement_outcomes']
                          if row['status'] == 'answered'}
@@ -895,10 +895,11 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                                'source_request': original.get('source_request', original['text']),
                                'source':deepcopy(check['source']), 'kind':check['kind']}
                         refs = [ref for ref in check['support_refs'] if ref in published_refs[rid]]
-                        if refs:
-                            row['products'] = refs
-                        if row not in origins and trace['disposition'] == 'accepted':
-                            origins.append(row)
+                        if trace['disposition'] == 'accepted':
+                            key = (rid, row['source_turn'], row['source']['start'], row['source']['end'], row['kind'])
+                            origin = origins.setdefault(key, row)
+                            if refs:
+                                origin['products'] = list(dict.fromkeys([*origin.get('products', []), *refs]))
             published_text = [dict({key:deepcopy(value) for key,value in t.items() if key!='rendered_text'},
                                    text=rendered_text(answer,t, spans=_render_spans)) for t in accepted
                               if t['kind'] in {'text','hypothesis'} and rendered_text(answer, t, spans=_render_spans) and t.get('semantic_reviewed') is True]
@@ -908,7 +909,7 @@ def answer_baselines(loop, history=None, *, read=None, answer_id=None, answers=N
                     settlement=settlement)
                 for rid, refs in published_refs.items() if refs}
             result.append(dict(baseline, body=answer['body'], published_products=published,
-                obligation_origins=origins, published_checks=published_checks,
+                obligation_origins=list(origins.values()), published_checks=published_checks,
                 claims=deepcopy(source['claims']),
                 published_text=published_text, hypotheses=deepcopy(source.get('hypotheses', ())),
                 hypothesis_execution_scopes=execution_scopes))
