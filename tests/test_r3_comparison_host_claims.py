@@ -13,6 +13,11 @@ from copy import deepcopy
 import pytest
 
 import json
+_WHOLE_COMPARISON_GOALS={name:[{'kind':'table','scope':{'datasets':[name],'metrics':['amount'],
+    'parameters':{'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02',
+                  'comparison_output':'comparison'}}}] for name in ('src_1','src_2')}
+
+
 def _values(snapshot, dataset):
     return {c["label"]:c["value"] for c in snapshot.as_dict()["claims"] if c["scope"]["dataset"]==dataset}
 
@@ -195,17 +200,16 @@ def test_evidence_records_do_not_hide_distinct_comparison_windows_or_duplicate_r
     assert repeat and len([r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="compare_periods"])==3
     # Advisory evidence never replaces or repeats a closed measurement.
     loop.context.analysis_state.evidence_records.append({"id":"advisory","claim":"amount is 999","confidence":"high"})
-    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements])
-    proposal=json.loads(_v2_draft(host))
-    repeated={c['id'] for c in host.as_dict()['claims'] if any(b['receipt_id']==repeat for b in c['basis_refs'])}
-    # Both candidates belong to the same exact original business.
-    # Select its original producer explicitly, never by equal values.
-    selected={part.get('ref') for section in proposal['sections'] for part in section['parts']}
-    proposal['sections'][0]['parts'].extend({'kind':'claim','ref':c['id']} for c in host.as_dict()['claims']
-        if c['id'] not in selected and any(b['receipt_id']==original_receipt for b in c['basis_refs']))
-    for section in proposal['sections']:
-        section['parts']=[part for part in section['parts'] if part.get('ref') not in repeated]
-    body,error=component_candidate(loop,snapshot=host,sections=proposal['sections']);assert error is None
+    host=component_snapshot(loop)
+    # The actual terminal, rather than a synthetic component, binds the
+    # selected original producer to this one current request's five duties.
+    from tests.support.publication_runtime import native_terminal_draft
+    selected=[('claim',c['id']) for c in host.as_dict()['claims']
+        if any(proof['receipt_id']==original_receipt for proof in c['basis_refs'])
+        and c['target']['business_product']['kind']=='measurement']
+    assert len(selected)==10
+    prepared=native_terminal_draft(loop,product_refs=selected)
+    body,error=_publication_owner.publish(loop,prepared);assert error is None
     assert len([c for c in host.as_dict()["claims"] if c["scope"]["dataset"]=="src_1" and c["target"]["business_product"]["kind"]=="measurement"])==20  # both immutable receipts remain auditable; only declared production renders
     assert sum(row==['amount：前期','10.0（单位未知）'] for table in table_rows(body) for row in table)==1
     assert "amount is 999" not in body
@@ -225,7 +229,7 @@ def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine)
     for i in range(3,7):
         name="src_"+str(i)
         persist_original_data(loop,name,pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*3+["2026-09-02"]*4),"amount":[2*i,3*i,5*i,2*i,3*i,5*i,i]}))
-        _v2_request(loop,"比较 "+name,comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
+        _v2_request(loop,"比较 "+name,deliveries[name] if deliveries is not None else comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
         _v2_execute(loop,"compare_periods",{"name":name,"date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"})
     from tests.support.native_publication_cases import _operation_spec
     arguments = {"code": "df=get_dataset('src_1'); result={'rows':len(df)}", "purpose": "original rows",
@@ -257,13 +261,13 @@ def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine)
 
 
 def test_one_broken_source_only_loses_its_own_rows(engine):
-    loop,cfg=_actual_comparisons(engine)
+    loop,cfg=_actual_comparisons(engine,deliveries=_WHOLE_COMPARISON_GOALS)
     receipt=loop.context.analysis_state.tool_receipts[-1]
     (cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]).write_text("broken",encoding="utf-8")
     projection={}
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
     assert set(c["scope"]["dataset"] for c in host.as_dict()["claims"])=={"src_1"}
-    assert has_number(body,'amount：前期',10)
+    assert has_record(body,{'前期合计':10,'后期合计':11,'差值':1,'前期有效数':3,'后期有效数':4})
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in host.as_dict()['requirements'] if r['text']=='比较 src_2'))['status']=='evidence_insufficient'
     assert [o["status"] for o in loop._accepted_answer["requirement_outcomes"]]==["answered","evidence_insufficient"]
 
@@ -271,7 +275,7 @@ def test_one_broken_source_only_loses_its_own_rows(engine):
 
 def test_forged_difference_or_binding_does_not_publish(engine):
     from data_agent.agent.publication.native import resolve_native_products
-    loop,cfg=_actual_comparisons(engine);receipt=loop.context.analysis_state.tool_receipts[0]
+    loop,cfg=_actual_comparisons(engine,deliveries=_WHOLE_COMPARISON_GOALS);receipt=loop.context.analysis_state.tool_receipts[0]
     path=cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]
     result=json.loads(path.read_text(encoding="utf-8"));result["metrics"]["amount"]["diff"]=99
     _tamper(loop,cfg,receipt["id"],result)
@@ -279,7 +283,7 @@ def test_forged_difference_or_binding_does_not_publish(engine):
     assert changed_result.value.code=='result_contract_mismatch'
     projection={}
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
-    assert has_number(body,'amount：后期',22)
+    assert has_record(body,{'前期合计':20,'后期合计':22,'差值':2})
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in host.as_dict()['requirements'] if r['text']=='比较 src_1'))['status']=='failed'
     wrong=json.loads(_v2_draft(host));wrong["sections"][0]={"requirement_ids":[host.as_dict()["requirements"][0]["id"]],"parts":[{"kind":"claim","ref":host.as_dict()["requirements"][1]["claim_ids"][0]}]}
     body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=_component_json.loads(json.dumps(wrong)).get('sections', []));assert error is None
@@ -303,7 +307,7 @@ def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engi
     import pandas as pd
     from data_agent.agent.publication.native import resolve_native_products
     frames={i:pd.DataFrame({"date":pd.to_datetime(["2026-09-01","2026-09-02"]),"amount":[a,b]}) for i,(a,b) in enumerate(((21,25),(-21,-17)),1)}
-    loop,cfg=_actual_comparisons(engine,frames=frames)
+    loop,cfg=_actual_comparisons(engine,frames=frames,deliveries=_WHOLE_COMPARISON_GOALS)
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements])
     assert _values(host,"src_1")["amount：相对变化"]==19.05
     assert _values(host,"src_2")["amount：相对变化"]==19.05
@@ -314,7 +318,7 @@ def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engi
     assert changed_result.value.code=='result_contract_mismatch'
     projection={}
     changed=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=changed,delivery_projection=projection,sections=_component_json.loads(_v2_draft(changed)).get('sections', []));assert error is None
-    assert has_number(body,'amount：后期',25)
+    assert has_record(body,{'前期合计':21,'后期合计':25,'差值':4})
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in changed.as_dict()['requirements'] if r['text']=='比较 src_2'))['status']=='failed'
 
 
@@ -324,13 +328,19 @@ def test_current_registered_chart_is_linked_only_to_matching_comparison(engine,m
     import pandas as pd
     monkeypatch.setattr(go.Figure,"to_image",lambda *a,**k:(_ for _ in ()).throw(RuntimeError("no static renderer")))
     loop,_=_actual_comparisons(engine)
-    from data_agent.agent.publication.native import resolve_native_products
+    from tests.test_evidence_receipts import _payload
+    from tests.support.publication_runtime import native_tool_receipt
     source=next(r for r in loop.context.analysis_state.tool_receipts if r['method_parameters']['name']=='src_1')
-    proof=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=source['id'])[0]
-        if c['basis_refs'][0]['result_path']==['metrics','amount','exact_aggregates','period_a'])
+    evidence=_payload(tool_calls=['compare_periods'])
+    evidence.update(id='ev_registered_comparison',dataset='src_1',claim='当前两日窗口的描述性比较',
+        result_summary='原前期10，后期11，差值1；不证明因果',sample_size=7,time_scope='2026-09-01~2026-09-02')
+    rid,recorded=native_tool_receipt(loop,'registry','record_evidence_record',{'record_json':evidence})
+    assert rid and recorded['evidence_id']=='ev_registered_comparison'
     _v2_request(loop,"src_1当前探索图",{'kind': 'chart', 'scope': {'datasets': ['src_1']}})
     loop.auxiliary_llm_client.review_titles.add('Current src_1 comparison')
-    _v2_execute(loop,"create_chart",{"title":"Current src_1 comparison","data":"src_1","chart_type":"line","x_col":"period","y_col":"amount","purpose":"evidence","result_ref":source["detail_ref"]["path"],"evidence_ids":proof["id"]})
+    _v2_execute(loop,'create_chart',{'title':'Current src_1 comparison','data':'src_1','chart_type':'line',
+        'x_col':'period','y_col':'amount','purpose':'evidence','result_ref':source['detail_ref']['path'],
+        'evidence_ids':'ev_registered_comparison'})
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);artifact=host.as_dict()["artifacts"][0]
     assert artifact["target"]["dataset"]=="src_1" and artifact["target"]["tool"]=="create_chart"
     body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None and "charts/" in body
@@ -347,7 +357,7 @@ from tests.test_trusted_publication_semantics import engine,execute as _v2_execu
 from tests.test_trusted_publication_runtime import request as _v2_request,draft as _v2_draft
 
 
-def _actual_comparisons(engine,frames=None,*,order=(1,2)):
+def _actual_comparisons(engine,frames=None,*,order=(1,2),deliveries=None):
     import pandas as pd
     loop,cfg=engine
     persist_original_data(loop,"F-SALES",pd.DataFrame({"date":pd.date_range("2026-09-01",periods=12),"amount":[10]*12}))

@@ -76,16 +76,23 @@ def test_combined_period_scope_is_retained_in_the_bounded_fact_budget(engine,mon
                 36 if fault=='wrong_calendar_union' else result['period_a']['rows']+result['period_b']['rows']+1)
             return result
         monkeypatch.setattr(eda,'_period_comparison_result',bad_producer)
-    loop,cfg,rid,result=_v2_full_period(engine,overlap=overlap)
+    loop,cfg,rid,result=_v2_full_period(engine,overlap=overlap,allow_error=bool(fault))
     if fault:
-        snapshot=component_snapshot(loop)
-        if snapshot.as_dict()['claims']:
-            (cfg.sessions_resolved.parent/'unexpected-qualified-combined.original.json').write_text(json.dumps({
-                'fault':fault,'overlap':overlap,'result':result,'receipt':next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid),
-                'snapshot':snapshot.as_dict()},ensure_ascii=False,indent=2),encoding='utf-8')
-        assert snapshot.as_dict()['claims']==[]
-        body,error=component_candidate(loop,snapshot=snapshot,sections=json.loads(_v2_draft(snapshot))['sections']);assert error is None
-        assert loop._accepted_answer['requirement_outcomes'][0]['status']=='failed'
+        assert not rid and result['code']=='receipt_persistence'
+        assert not loop.context.analysis_state.accepted_answers
+        originals=[]
+        for path in (cfg.sessions_resolved/loop.session_id/'tool_outputs').glob('result-*_detail.json'):
+            payload=json.loads(path.read_bytes())
+            if 'combined' in payload:originals.append((path,payload))
+        path,payload=originals[0];assert len(originals)==1
+        assert payload['combined']['day_count' if fault=='wrong_calendar_union' else 'row_count']==(
+            36 if fault=='wrong_calendar_union' else payload['period_a']['rows']+payload['period_b']['rows']+1)
+        assert not loop.context.analysis_state.tool_receipts
+        import hashlib
+        (cfg.sessions_resolved.parent/'comparison-extent-refusal.original.json').write_text(json.dumps({
+            'fault':fault,'overlap':overlap,'notice':result,'original_path':str(path),
+            'original_sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'result':payload},
+            ensure_ascii=False,indent=2),encoding='utf-8')
         return
     snapshot=component_snapshot(loop)
     combined={c["basis_refs"][0]["result_path"][-1]:c["value"] for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["result_path"][0]=="combined"}
@@ -316,7 +323,7 @@ def test_b03_render_includes_omitted_refs_and_requirement_delivery_state(engine)
     pending=host.as_dict()['requirements'][-1]
     assert sum(row['kind']=='gap' and row['ref']==pending['id'] for row in answer['render_trace'])==1
     assert pending['text']=='异常检测' and '未计算' in answer['body'] and answer['requirement_outcomes'][-1]['status']=='not_computed'
-    duty,=pending['obligation_origins']
+    duty,=[origin for origin in pending['obligation_origins'] if 'proposed_delivery' in origin]
     assert projection[duty['proposed_delivery']['id']]['gap']['status']=='not_computed'
     assert len(answer['source_snapshot']['claims'])==6
     raw=json.loads(_v2_draft(host));raw['sections'][0]['parts'].append({'kind':'claim','ref':'tr_extra_99'})
@@ -345,7 +352,7 @@ def test_b03_publication_packet_registers_receipt_artifact(engine):
     assert len([a for a in list_artifacts(loop.session_id) if a["type"]=="accepted_answer"])==1
 
 
-def _v2_full_period(engine,*,overlap=False):
+def _v2_full_period(engine,*,overlap=False,allow_error=False):
     import pandas as pd
     loop,cfg=engine
     rows=[{"day":date(2026,4,7)+timedelta(days=i%15),"revenue":38 if i<46 else 70} for i in range(47)]
@@ -355,7 +362,7 @@ def _v2_full_period(engine,*,overlap=False):
     _v2_request(loop,"比较前后两个周期，保留合并范围",comparison_goal_deliveries('periods',['revenue'],'2026-04-07~2026-04-24' if overlap else '2026-04-07~2026-04-21','2026-04-19~2026-05-06' if overlap else '2026-04-22~2026-05-06'))
     args={"name":"periods","date_col":"day","metrics":"revenue","period_a":"2026-04-07~2026-04-21","period_b":"2026-04-22~2026-05-06"}
     if overlap: args.update(period_a="2026-04-07~2026-04-24",period_b="2026-04-19~2026-05-06")
-    rid,result=_v2_execute(loop,"compare_periods",args)
+    rid,result=_v2_execute(loop,"compare_periods",args,allow_error=allow_error)
     return loop,cfg,rid,result
 
 

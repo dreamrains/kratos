@@ -67,7 +67,9 @@ def test_typed_requirement_binding_never_guesses_from_repeated_numbers(engine,fa
         assert row["claim_ids"]==[]
         from tests.test_native_publication_statistics import _declared_delivery_gap
         assert _declared_delivery_gap(loop)==('failed' if fault in {'wrong_dataset','wrong_window'} else 'not_computed')
-        if fault in {"wrong_dataset","wrong_window"}:assert "product_scope_mismatch" in row["gap"]["reason"]
+        if fault in {'wrong_dataset','wrong_window'}:
+            assert all('product_scope_mismatch' in observed['gap']['reason']
+                for observed in loop._publication_runtime.projection.values())
     else:assert len(row["claim_ids"])==4 and row["gap"] is None
 
 

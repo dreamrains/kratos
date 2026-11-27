@@ -323,7 +323,7 @@ def test_business_rendering_keeps_json_strings_literal_and_structured_data_compl
     assert "| D | 999 | business family |" in body and "0.423456789012345" in body and "未知" in body
     assert "<img" not in body and "\\|&lt;img" in body and '[{"' not in body
     matrix=_business_render_claim("run_python","records",{"rowA":{"a":0,"b":None},"rowB":{"a":1,"b":2}})
-    raw_body=visible_text(claim_text(matrix))
+    raw_body=visible_text(claim_text(matrix,include_context=False))
     original,_=json.JSONDecoder().raw_decode(raw_body.split('Python程序输出：',1)[1])
     assert original=={'comparisons':{'rowA':{'a':0,'b':None},'rowB':{'a':1,'b':2}}}
     matrix['target']['tool']='preview_data'
@@ -417,7 +417,7 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
     {"period_a":["a","b"],"period_b":["c","d"],"extra":"must remain visible"},
     {"sha256":"original-hash","offset":0,"end_offset":40},
     {"period_a":[{"unverified":"label"},"b"],"period_b":["c","d"]}])
-def test_s3_window_display_never_reinterprets_prose_or_drops_other_scope_fields(window):
+def test_s3_window_display_never_reinterprets_prose_or_drops_other_scope_fields(window,tmp_path,monkeypatch):
     from data_agent.agent.publication.renderer import claim_text
     from tests.support.rendered_text import _Visible
     claim = _business_render_claim("compare_periods", "other", 0)
@@ -425,7 +425,31 @@ def test_s3_window_display_never_reinterprets_prose_or_drops_other_scope_fields(
     original = window if isinstance(window, str) else json.dumps(window, ensure_ascii=False)
     claim["scope"]["time_scope"] = original
     original_bytes = json.dumps(claim, ensure_ascii=False, sort_keys=True).encode('utf-8')
-    assert original in visible_text(claim_text(claim))
+    current=visible_text(claim_text(claim))
+    if isinstance(window,dict):assert '实际比较日期范围尚不可核' in current
+    else:assert original in current
+    # These arbitrary legacy scope shapes are not a current comparison
+    # producer's two resolved date windows. Their archived public body must
+    # still survive a real cold read without rendering or interpreting them.
+    from data_agent.config import get_config
+    from data_agent.agent.publication.contracts import AcceptedAnswer,SCHEMA,digest,encode
+    from data_agent.session.public_messages import read_accepted_reply
+    from contextvars import Context
+    import hashlib
+    cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    session='historical_window';body='原范围原文：'+original
+    answer=AcceptedAnswer.create({'schema':SCHEMA,'session_id':session,'body':body,
+        'content_sha256':digest(body),'source_snapshot':{'claims':[claim]},
+        'render_trace':[],'artifact_refs':[],'issues':[],'requirement_outcomes':[]}).as_dict()
+    raw=encode(answer).encode('utf-8');folder=cfg.sessions_resolved/session/'analyses';folder.mkdir(parents=True)
+    path=folder/'original_window.json';path.write_bytes(raw)
+    reference={'path':'analyses/original_window.json','answer_id':answer['answer_id'],
+        'sha256':'sha256:'+hashlib.sha256(raw).hexdigest(),'content_sha256':digest(body)}
+    message={'role':'assistant','content':body,'answer_id':answer['answer_id'],'answer_ref':reference}
+    cold=Context().run(read_accepted_reply,message,session)
+    assert cold['body']==body and original in cold['body']
+    assert cold['source_snapshot']['claims'][0]['scope']['time_scope']==original
+    assert path.read_bytes()==raw
     assert claim["scope"]["time_scope"] == original
     assert json.dumps(claim, ensure_ascii=False, sort_keys=True).encode('utf-8') == original_bytes
 
