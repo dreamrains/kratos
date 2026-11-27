@@ -373,7 +373,9 @@ def test_c06_exact_readback_rejects_wrong_answer_member_or_current_origin(engine
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
-    normal_run(loop,A,[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})], authorization_permissions='all')
+    normal_run(loop,A,[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}],
+        authorization_permissions=('describe_dataset',))
     state=loop.context.analysis_state
     reference=deepcopy(state.accepted_answers[-1])
     answer=read_answer(loop.session_id,reference)
@@ -1120,6 +1122,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
                 super().__init__(*args,**kwargs)
                 if position=='rewrite-then-independent':
                     self.authorization_answer_refs=[{'answer_ref':other_ref['answer_id'],'product_refs':None}]
+                    self.select=original
 
             def review_live(self, view):
                 result = super().review_live(view)
@@ -1616,15 +1619,18 @@ def _assert_confirmed_upload_restriction(engine, tmp_path, measurement):
     from tests.test_upload_object_binding import _single_business_upload
 
     loop, _ = engine
-    _single_business_upload(loop, 400, 'independent.csv', dated=True)
+    ticket=_single_business_upload(loop, 400, 'independent.csv', dated=True)
     question = f'请计算本轮独立附件 independent.csv 的 {measurement}，只取 2026-01-01 对应的业务日记录。'
     parameters = {'start_date':'2026-01-01','end_date':'2026-01-01','filters':{'date_column':'date'}}
-    actions = [('ask_user_question', {'question':'业务日是否按附件 date 列选择 2026-01-01？'}),
+    actions = [('load_data',{'source':'upload:'+ticket.upload_id,'name':'independent'}),
+               ('ask_user_question', {'question':'业务日是否按附件 date 列选择 2026-01-01？'}),
                ('transform_data', {'name':'independent','operation':'filter','save_as':'selected_day',
                                    'condition':"date >= '2026-01-01' and date <= '2026-01-01'"}),
                ('describe_dataset', {'name':'selected_day','sum_columns':['amount'],'record_count':False})]
     author = ReturnAuthor(question, actions, ('tool_search', *(name for name, _ in actions)),
                           [], select=None, statistic='sum')
+    author.scope_datasets=('independent',)
+    author.scope_upload_names=('independent.csv',)
     author.necessary_scope_proposal = {'results':[{'source_ref':'$original_message',
         'meaning':'按 date 列选 2026-01-01，合计 amount',
         'scope':{'datasets':['independent'],'metrics':['amount'],'quantity':'sum','parameters':parameters}}],

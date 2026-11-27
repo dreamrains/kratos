@@ -9,6 +9,23 @@ from copy import deepcopy
 from data_agent.agent.publication.contracts import ContractError, encode, prior_delivery_products
 
 
+def projected_gap(products, existing=None):
+    """Settle only the delivery rows admitted by the caller's actual owner."""
+    products = list(products)
+    gaps = ([existing] if existing else []) + [p['gap'] for p in products if p['gap']]
+    gap = None
+    if gaps:
+        statuses = {g['status'] for g in gaps}
+        status = next(label for label in ('failed', 'needs_confirmation', 'evidence_insufficient', 'not_computed')
+                      if label in statuses)
+        gap = {'status': status, 'reason': '；'.join(dict.fromkeys(g['reason'] for g in gaps))}
+    alternatives = [p['label'] for p in products if p['has_alternatives']]
+    if alternatives:
+        reason = '同一必要范围存在多个有效候选，结果尚未确定：' + '、'.join(alternatives) + '。'
+        gap = {'status': 'evidence_insufficient', 'reason': (gap['reason'] if gap else '') + reason}
+    return gap
+
+
 def _kind(claim):
     target=claim.get("target",{}); tool=target.get("tool"); path=claim["basis_refs"][0]["result_path"]
     if "business_product" in target:

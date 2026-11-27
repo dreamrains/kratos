@@ -71,18 +71,59 @@ def test_s3_original_e05_normal_large(engine,monkeypatch,mode):
  monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000 if mode=='soft' else 120000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000)
  name='experiment';n=3000;text='分析上传数据，将其命名为experiment；按amount降序交付全部3000条amount和label记录，保持完整尾部和原值。'+('并解释排行含义。' if mode=='hard' else '不添加解释。')
  args={'name':name,'sort_by':'amount','ascending':False,'n':n,'columns':'amount,label'};params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':n,'topn_columns':['amount','label'],'topn_output':'records'}
- model=_S3OriginalBudgetModel(text, name, 'top_n', args, [{'kind': 'table', 'scope': {'datasets': [name], 'metrics': ['amount', 'label'], 'parameters': params}}], authorization_permissions='all');model.explain=mode=='hard';manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e05_'+mode
+ model=_S3OriginalBudgetModel(text, name, 'top_n', args, [{'kind': 'table', 'scope': {'datasets': [name], 'metrics': ['amount', 'label'], 'parameters': params}}], preparatory_calls=[('start_analysis',{'datasets':[name]})], product_filters=[{'kind':'claim','tool':'top_n','parameters':params}], authorization_permissions=('load_data','start_analysis','top_n','tool_search'));model.explain=mode=='hard';manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e05_'+mode
  raw=('amount,label\n'+''.join(str(i)+','+'字段'*30+str(i)+'\n' for i in range(n))).encode()
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None
  _s3_budget_output(cfg,'normal_'+mode,{'requests':model.requests,'calls':model.calls,'events':events,'saved':saved,'answer':answer,'ticket':ticket,'raw_sha256':hashlib.sha256(raw).hexdigest(),'session_dir':str(cfg.sessions_resolved/sid),'provider_calls':0,'refresh':refresh},model=model)
  assert answer is not None,events
- assert [name for name in model.calls if name!="tool_search"]==["load_data",'top_n']
+ assert [name for name in model.calls if name!="tool_search"]==["load_data",'start_analysis','top_n']
  assert all(x['budget']['tokens']<=x['budget']['input_allowance'] for x in model.requests)
  final=model.requests[-1]['view'];assert bool(final.get('model_view_issue'))==(mode=='hard'),[(len(x['view'].get('claims',[])),x['budget']['tokens'],x['view'].get('model_view_issue')) for x in model.requests]
  claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim')];rows=next(c['value'] for c in claims if isinstance(c['value'],list));assert len(rows)==n and rows[0]['amount']==2999 and rows[-1]['amount']==0
  assert '| 2999 |' in answer['body'] and '| 0 |' in answer['body']
+ # The full published AA is a separate reader from the 91-page raw result.
+ # Read every view page at its unchanged 2000-character bound, sharing only
+ # this immutable read segment. Keep the whole text once plus page metadata.
+ from data_agent.agent.publication import accepted_answers,answer_source
+ from tests.support.sdk_metrics import measured_native_calls
+ import time
+ reference=msg['answer_ref'];path=cfg.sessions_resolved/sid/reference['path'];physical=path.read_bytes()
+ parse=accepted_answers._parse_accepted_answer;decoded=[]
+ def actual_parse(*args,**kwargs):
+  decoded.append(args[1]['answer_id'])
+  return parse(*args,**kwargs)
+ monkeypatch.setattr(accepted_answers,'_parse_accepted_answer',actual_parse)
+ pages=[];pieces=[];reads={};offset=0;wall=time.perf_counter_ns();cpu=time.process_time_ns()
+ with measured_native_calls('original_e05_full_aa_'+mode):
+  while True:
+   page=answer_source.source_page(manager.get(sid).context,reference['path'],
+    expected_sha256=reference['sha256'],source_answer=reference['answer_id'],scope='turn',
+    offset=offset,max_chars=2000,limit=None,reads=reads)
+   assert page['offset']==offset and page['end_offset']==offset+len(page['content'])
+   assert page['returned_chars']<=2000 and page['sha256']==reference['sha256'].removeprefix('sha256:')
+   pieces.append(page['content']);pages.append({k:v for k,v in page.items() if k!='content'})
+   if page['next_offset'] is None:break
+   assert page['next_offset']==page['end_offset']>offset
+   offset=page['next_offset']
+ wall=time.perf_counter_ns()-wall;cpu=time.process_time_ns()-cpu
+ restored=''.join(pieces);view=json.loads(restored);view_sha=hashlib.sha256(restored.encode()).hexdigest()
+ assert decoded==[reference['answer_id']]
+ assert len(reads['views'])==len(reads['source_texts'])==1
+ assert all(page['view_sha256']==view_sha for page in pages)
+ assert [p['offset'] for p in pages]==list(range(0,len(restored),2000))
+ assert pages[-1]['end_offset']==len(restored) and pages[-1]['next_offset'] is None
+ expected=[{'amount':i,'label':'字段'*30+str(i)} for i in range(2999,-1,-1)]
+ assert rows==expected and view['body']==answer['body']
+ assert next(c['value'] for c in view['claims'] if isinstance(c['value'],list))==expected
+ assert path.read_bytes()==physical
+ _s3_budget_output(cfg,'full_aa_reader_'+mode,{'view_text':restored,'pages':pages,
+  'view_sha256':view_sha,'aa_bytes':len(physical),'body_bytes':len(answer['body'].encode()),
+  'snapshot_bytes':len(encode(answer['source_snapshot']).encode()),
+  'trace_bytes':len(encode(answer['render_trace']).encode()),'wall_ns':wall,'cpu_ns':cpu,
+  'parse_count':len(decoded),'projection_count':len(reads['views']),
+  'serialization_count':len(reads['source_texts']),'provider_calls':0})
  if mode=='soft':assert final['model_view_budget']['expanded_past_soft_target']
  else:assert answer['requirement_outcomes'][0]['status']=='partial' and '预算' in answer['requirement_outcomes'][0]['reason']
 
@@ -220,7 +261,7 @@ def test_s3_original_e05_normal_original_detail_read(http_engine,monkeypatch,fau
  from data_agent.session.history import load_session
  from data_agent.agent.publication.accepted_answers import read_answer
  _,cfg=http_engine;monkeypatch.setattr(cfg,'model_context_tokens',1000000);monkeypatch.setattr(cfg,'model_max_input_tokens',884000);monkeypatch.setattr(cfg,'model_max_output_tokens',16000);monkeypatch.setattr(cfg,'max_tokens',16000)
- text='分析上传数据，将其命名为experiment；只报告按amount降序排行的返回记录条数，n=3000，不展示排行明细，不解释。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':3000,'topn_columns':['amount','label'],'topn_output':'n'};model=_S3OriginalReferenceModel(text, 'experiment', 'top_n', {'name': 'experiment', 'n': 3000, 'sort_by': 'amount', 'ascending': False, 'columns': 'amount,label'}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'metrics': ['amount', 'label'], 'quantity': 'count', 'parameters': params}}], fault=fault, authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e05_reference_'+str(fault);raw=('amount,label\n'+''.join(str(i)+',row-'+str(i)+'\n' for i in range(3000))).encode()
+ text='分析上传数据，将其命名为experiment；只报告按amount降序排行的返回记录条数，n=3000，不展示排行明细，不解释。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':3000,'topn_columns':['amount','label'],'topn_output':'n'};model=_S3OriginalReferenceModel(text, 'experiment', 'top_n', {'name': 'experiment', 'n': 3000, 'sort_by': 'amount', 'ascending': False, 'columns': 'amount,label'}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'metrics': ['amount', 'label'], 'quantity': 'count', 'parameters': params}}], fault=fault, preparatory_calls=[('start_analysis',{'datasets':['experiment']})], product_filters=[{'kind':'claim','tool':'top_n','parameters':params}], authorization_permissions=('load_data','start_analysis','top_n','tool_search'));manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e05_reference_'+str(fault);raw=('amount,label\n'+''.join(str(i)+',row-'+str(i)+'\n' for i in range(3000))).encode()
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None
@@ -277,7 +318,11 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
    seen.append({'raw':raw,'issued_snapshot':loop._publication_runtime[1].as_dict(),'issued_digest':loop._publication_runtime[1].digest});receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='top_n');path=cfg.sessions_resolved/sid/receipt['detail_ref']['path'];seen[0]['path']=str(path);seen[0]['preimage_hex']=path.read_bytes().hex()
    if change=='tamper':path.write_bytes(path.read_bytes()+b'changed')
    else:path.unlink()
-  try:return original(loop,raw)
+  try:
+   result=original(loop,raw)
+   if result[1] is not None:
+    seen[0]['returned_error']=result[1]
+   return result
   except runtime.ContractError as exc:
    seen[0]['failure_code']=exc.code;seen[0]['failure_reason']=str(exc);raise
  monkeypatch.setattr(runtime,'publish',late)
@@ -286,7 +331,7 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);last=saved['messages'][-1];answer=read_answer(sid,last['answer_ref']) if last.get('answer_ref') else None
  _s3_budget_output(cfg,'normal_cache_'+change,{'fault':seen,'calls':model.calls,'requests':model.requests,'events':events,'saved':saved,'refresh':refresh,'answer':answer,'provider_calls':0},model=model)
- assert answer is None and len(seen)==1 and [name for name in model.calls if name!='tool_search']==['load_data','top_n'],events
+ assert answer is None and len(seen)==1 and [name for name in model.calls if name!='tool_search']==['load_data','start_analysis','top_n'],events
  assert [d['status'] for k,d in events if k=='turn_end']==['failed']
  assert not any(m.get('answer_ref') for m in saved['messages'])
  assert not any('| D | 999 |' in str(d.get('text','')) for k,d in events if k=='text_delta')
@@ -334,6 +379,7 @@ def test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_m
  _s3_budget_output(cfg,'normal_tool_budget_'+behavior,{'events':events,'saved':saved,'refresh':refresh,'answer':answer,'receipts':state.tool_receipts,'calls':model.calls,'requests':model.requests,'executed_nonmeta_calls':turn.tool_calls,'max_tool_calls':turn.budget.max_tool_calls,'provider_calls':0},model=model)
  assert model.requests and model.requests[-1]['tools_closed']
  assert model.requests[-1]['offered_tools']==['submit_answer']
+ assert len(model.requests)<=5, 'A closed tool response cannot request repeated main rounds.'
  ends=[v for k,v in events if k=='turn_end'];assert len(ends)==1
  if behavior in {'transport','savefail','tool_again'}:
   assert not answer and ends[0]['status']=='failed'
@@ -360,7 +406,10 @@ def test_s3_original_e10_cross_executor_budget_reason_and_closure(engine,monkeyp
  monkeypatch.setattr(state,'ensure_can_call',block)
  if route=='sync':events=loop._invoke_tool(tc,1,response.request_frame)
  else:events=list(loop._process_tool_calls(response,1))
- closes=cause in {'tool_calls','elapsed_time','fallback_calls'}
+ # Execution-guard refusal also closes this loop's execution phase; the
+ # BudgetExceeded capacity classification itself remains a separate rule.
+ assert BudgetExceeded('guard',code=cause).closes_tools == (cause in {'tool_calls','elapsed_time','fallback_calls'})
+ closes=True
  assert bool(loop._turn_budget_exhaustion)==closes and bool(loop._turn_finalization_mode)==closes
  offered={t['name'] for t in loop._tools_for_current_round()}
  if closes:

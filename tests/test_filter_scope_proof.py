@@ -568,6 +568,11 @@ class _ProductViewEvidence:
                 # loop/state objects are not serialized as invented evidence.
                 inputs = [arg for arg in args if isinstance(arg, (dict, list, str, int, type(None)))]
                 observed_kwargs = dict(kwargs)
+                for key in ('reads', 'answer_reads'):
+                    if observed_kwargs.get(key) is not None:
+                        scope = observed_kwargs[key]
+                        observed_kwargs[key] = {'scope_id': id(scope),
+                            'entries': {name: len(rows) for name, rows in scope.items()}}
                 if observed_kwargs.get('receipt_originals') is not None:
                     observed_kwargs['receipt_originals'] = list(observed_kwargs['receipt_originals'])
                 if (previous := observed_kwargs.get('previous_read')) is not None:

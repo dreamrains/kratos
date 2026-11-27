@@ -265,18 +265,8 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             # retained products by the existing composition owner.
             necessary_ids={d['id'] for d in necessary}
             hard=[projection[did] for did in necessary_ids if did in projection]
-            gaps = [p['gap'] for p in hard if p['gap']]
-            if gaps:
-                if binding.get('gap'):gaps=[binding['gap'],*gaps]
-                statuses={g['status'] for g in gaps}
-                status=next(label for label in ('failed','needs_confirmation','evidence_insufficient','not_computed') if label in statuses)
-                binding['gap'] = {'status':status, 'reason':'；'.join(g['reason'] for g in gaps)}
-            alternatives = [p['label'] for p in hard if p['has_alternatives']]
-            if alternatives:
-                reason = '同一必要范围存在多个有效候选，结果尚未确定：' + '、'.join(alternatives) + '。'
-                if binding.get('gap'):
-                    reason = binding['gap']['reason'] + reason
-                binding['gap'] = {'status': 'evidence_insufficient', 'reason': reason}
+            from .deliveries import projected_gap
+            binding['gap'] = projected_gap(hard, binding.get('gap'))
             # Available products cannot create either a mandatory knowledge
             # paragraph or an unconditional requirement to compute. The
             # original request's one review judges conditional unknowns too.

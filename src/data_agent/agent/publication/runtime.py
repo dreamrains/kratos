@@ -525,13 +525,14 @@ def _publication_service_for(loop, raw):
     _owned_snapshots._verify_publication_state(loop,snapshot.as_dict(),read)
     if (cache is None or cache.snapshot.digest!=snapshot.digest or cache.product_detail_paths!=read.product_detail_paths
             or cache.current_disclosure!=read.review_context.get('current_disclosure') or cache.quantity_refs!=read.quantity_refs
+            or cache.delivery_projection != read.projection
 ):
         # One audit budget belongs to this turn even if a late snapshot changed.
         used=getattr(loop,"_publication_audit_used",False)
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
             current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
             prior_context=read.review_context, execution_texts=read.execution_texts,
-            product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
+            product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs, delivery_projection=read.projection)
         loop._publication_service=cache
     return cache
 
@@ -782,7 +783,8 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
                                  retained_text=retained_text, retained_presentation=retained_presentation,
                                  execution_texts=read.execution_texts,
-                                 product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
+                                 product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs,
+                                 delivery_projection=read.projection)
     composed = service.publish(draft)
     retained = composed.as_dict()
     actual = _published_product_refs(retained) if require_product or retain_from is not None else {}

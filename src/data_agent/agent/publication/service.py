@@ -9,7 +9,7 @@ from data_agent.agent.publication.audit import review_parts, source_gap_products
 from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, encode,
                         strict_loads, text_unit_spans, prior_delivery_records, prior_delivery_products)
-from .deliveries import chart_publication_gap
+from .deliveries import chart_publication_gap, projected_gap
 from .answer_references import selected_inline_claim_refs, slice_host_bindings
 from .renderer import Renderer
 from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context, unmeasured_knowledge_candidate
@@ -46,7 +46,7 @@ def _assembly_origin(node):
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None,
                  prior_context=None, retained_text=(), current_request_id=None, execution_texts=(), product_detail_paths=None,
-                 quantity_refs=None, retained_presentation=()):
+                 quantity_refs=None, retained_presentation=(), delivery_projection=None):
         from .contracts import HostSnapshot
         if not isinstance(snapshot, HostSnapshot):
             raise ContractError('snapshot_origin', '当前发布须消费域构造属主已核的快照。')
@@ -55,6 +55,7 @@ class PublicationService:
         self.execution_texts = deepcopy(execution_texts)
         self.product_detail_paths = deepcopy(product_detail_paths)
         self.quantity_refs = quantity_refs
+        self.delivery_projection = delivery_projection
         self.snapshot = snapshot
         if current_request_id is not None and (not isinstance(current_request_id,str) or not current_request_id):
             raise ContractError('request_origin','规范请求身份须为实际非空字符串。')
@@ -1038,7 +1039,20 @@ class PublicationService:
                              or bool(delivered_purposes[rid]) or own_text or own_context or own_hypothesis
                              or bool(prior_refs[rid]) or rid in semantic_coverage and bool(
                                  carried_for_request.get('request:' + req['source_turn'])))
-                gap = req["gap"]
+                # A proposed duty contributes its existing mechanical gap
+                # only after the same once review accepts that exact duty.
+                # Reuse the read's projection; do not rebuild or persist it.
+                accepted_projections = []
+                for origin in req.get('obligation_origins', ()):
+                    delivery = origin.get('proposed_delivery')
+                    if delivery is None or delivery['kind'] in OPEN_KINDS:
+                        continue
+                    decision = decisions.get('business_obligation:' + delivery['id'], {})
+                    if decision.get('disposition') == 'accept' and not decision.get('issue'):
+                        row = (self.delivery_projection or {}).get(delivery['id'])
+                        if row is not None:
+                            accepted_projections.append(row)
+                gap = projected_gap(accepted_projections, req["gap"])
                 if gap is None and req.get('pending_deliveries'):
                     gap = {'status': 'not_computed', 'reason': '仍有未完成的必要交付。'}
                 if gap is None and reviewed_source_gaps[rid]:

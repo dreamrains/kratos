@@ -903,12 +903,16 @@ def test_one_response_admits_only_its_verified_source_effects(engine,stream,oper
     else:
         actions=[('reload_data' if operation=='reload' else 'load_data',
             {'source':str(directory/f'input{n}.csv'),'name':'orders' if operation=='reload' else f'loaded_{n}'}) for n in (1,2)]
-    model=_NativeProductModel('',None,actions[-1][0],actions[-1][1],[],actions[:-1],expected_result_available=False, authorization_permissions='all')
+    original='按原参数执行两个数据操作，保留原来源及历史。'
+    model=_NativeProductModel('',None,actions[-1][0],actions[-1][1],[],actions[:-1],expected_result_available=False)
+    author=_NativeProductModel('',None,None,None,[],review_original=original,
+        authorization_permissions=(actions[0][0], 'tool_search'))
     if operation!='derive':
         import hashlib
-        model.authorization_files=[{'path':str(directory/f'input{n}.csv'),
+        author.authorization_files=[{'path':str(directory/f'input{n}.csv'),
             'sha256':'sha256:'+hashlib.sha256((directory/f'input{n}.csv').read_bytes()).hexdigest()} for n in (1,2)]
     loop.client=model
+    loop.auxiliary_llm_client=author
     if stream:
         declare_review_original(loop,original='按原参数执行两个数据操作，保留原来源及历史。')
         list(loop.stream_turn('按原参数执行两个数据操作，保留原来源及历史。'))
@@ -921,16 +925,14 @@ def test_one_response_admits_only_its_verified_source_effects(engine,stream,oper
     assert [json.loads(call['function']['arguments']) for call in pair] == [args for _,args in actions]
     assert len({call['id'] for call in pair})==2
     assert {r['tool_call_id'] for r in receipts}=={call['id'] for call in pair}
-    authorization, = model.authorization_requests
+    authorization, = author.authorization_requests
+    assert not model.authorization_requests
     proposed=[row['action']['arguments'] for row in authorization['proposed_actions'].values()
               if row['name']==actions[0][0]]
     assert len(proposed)==2
     for actual,(_,expected) in zip(proposed,actions):
-        parameters=json.loads(actual['params']) if operation=='derive' else {}
         for key,value in expected.items():
-            if key=='aggregations':
-                assert parameters['agg']=={row['column']:row['functions'] for row in value}
-            else:assert (parameters[key] if key=='group_by' else actual[key])==value
+            assert actual[key]==value
     errors=[m.get('tool_issue',{}) for m in loop.messages]
     assert not any(e.get('code')=='stale_request_source' for e in errors)
     workspace=loop.context.workspace

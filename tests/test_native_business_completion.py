@@ -273,7 +273,11 @@ def test_current_original_m04_missing_source_transition_is_independently_refused
     assert (http_engine[1].sessions_resolved/sid/oldref['path']).read_bytes()==oldraw
     assert read_answer(sid,oldref)==answers[0]
     assert state.active_business_requirement_id==old_owner
-    assert next(r for r in state.answer_requirements if r['id']==old_owner)==old_business
+    current_business=deepcopy(next(r for r in state.answer_requirements if r['id']==old_owner))
+    continuation, = current_business.pop('continuation_refs')
+    assert continuation['original_text']==spec['prompts'][1]
+    assert continuation['source_message_ref']!=old_business['source_message_ref']
+    assert current_business==old_business
     assert_valid_roundtrips(rows)
     (tmp_path/'actual-sdk-roundtrips.json').write_text(json.dumps(rows,ensure_ascii=False,default=str),'utf-8')
 

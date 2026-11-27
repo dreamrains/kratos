@@ -2508,6 +2508,7 @@ class AgentLoop:
                 yield {"type": "text_delta", "text": self._accepted_answer["body"], "turn_id": None}
                 return
 
+            closed_tool_response = self._turn_finalization_mode and response.has_tool_calls
             self.messages.append(assistant_msg)
 
             # Tool-round prose is execution context, not a second published answer.
@@ -2527,6 +2528,14 @@ class AgentLoop:
                 if ev["type"] in {"suspended", "error", "finalized"}:
                     suspended = True
             if suspended:
+                return
+
+            if closed_tool_response:
+                # The closed phase already offered only submit_answer. Keep
+                # the actual refusal above, then end this invalid response;
+                # a rejected ordinary tool cannot request unbounded rounds.
+                yield {"type": "error", "code": "terminal_tool_required",
+                       "message": "工具阶段已结束，当前仅接受正式答复。"}
                 return
 
             if self._turn_loaded_data:
