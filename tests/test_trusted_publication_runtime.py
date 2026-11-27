@@ -864,9 +864,9 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
         helper_calls.append((owner_sid, deepcopy(item.get('answer_ref')), item.get('content')))
         return accepted_chart_artifacts(item, owner_sid, **kwargs)
     original_read = accepted_answer_owner.read_answer
-    def observed_read(session_id, reference):
+    def observed_read(session_id, reference, **kwargs):
         reads.append((session_id, deepcopy(reference)))
-        return original_read(session_id, reference)
+        return original_read(session_id, reference, **kwargs)
     with monkeypatch.context() as local:
         local.setattr(accepted_answer_owner, 'read_answer', observed_read)
         local.setattr(projection, 'accepted_chart_artifacts', observed_artifacts)
@@ -962,8 +962,8 @@ def test_saved_selected_chart_projection_cold_consumers_and_replay_do_not_grant_
     foreign_aa.parent.mkdir(parents=True,exist_ok=True);foreign_aa.write_bytes(aa_raw)
     assert 'sha256:'+hashlib.sha256(foreign_aa.read_bytes()).hexdigest()==message['answer_ref']['sha256']
     foreign_refusals=[]
-    def observed_foreign_read(owner_sid, reference):
-        try:return original_read(owner_sid,reference)
+    def observed_foreign_read(owner_sid, reference, **kwargs):
+        try:return original_read(owner_sid,reference,**kwargs)
         except Exception as exc:
             foreign_refusals.append((owner_sid,deepcopy(reference),getattr(exc,'code',None)))
             raise

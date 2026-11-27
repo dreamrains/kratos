@@ -40,7 +40,8 @@ def test_review_has_only_assigned_duties_and_no_coverage_slots(http_engine):
     view, = reviewer.wire
     assert json.loads(sent['messages'][-1]['content']) == view
     assert set(view) == {'protocol', 'parts', 'claims', 'products', 'unselected_evidence',
-                         'current_candidate', 'historical_delivery', 'rendered_candidate', 'response_contract'}
+                         'current_candidate', 'historical_delivery', 'rendered_candidate', 'response_contract',
+                         'current_disclosure','prior_context'}
     assert view['historical_delivery']==[]
     assert view['current_candidate']=={'segments':['part_0'],'products':[]}
     assert view['protocol'] == _owner_data_agent_agent_publication_review_contract.PROTOCOL

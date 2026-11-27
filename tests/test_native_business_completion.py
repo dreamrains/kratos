@@ -265,7 +265,7 @@ def test_current_original_m04_missing_source_transition_is_independently_refused
     # Unchanged v1 and the current v2 original are both audited; typed duties
     # retain their own source positions rather than masquerading as originals.
     refusal=[value for kind,value in events if kind=='tool_issue']
-    assert refusal and refusal[0]['code']=='execution_not_authorized' and refusal[0]['name']=='propose_hypotheses'
+    assert refusal and refusal[0]['code']=='business_source_binding' and refusal[0]['name']=='propose_hypotheses'
     assert not any(r['tool_name'] in {'compare_periods','propose_hypotheses'} and r['arguments'].get('name')=='M04-hyp-v2' for r in state.tool_receipts)
     # No previous business was admitted after the missing native transition.
     # This is first-refusal evidence, not proof of old-business audit coverage.

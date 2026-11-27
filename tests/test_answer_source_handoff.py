@@ -871,8 +871,8 @@ def test_raw_execution_data_survives_real_main_recovery_with_one_review_and_one_
 from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
 import json as _component_json
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
-@pytest.mark.parametrize('original',['  保留开头与结尾  \n','原文后有空格   '])
-def test_exact_accepted_answer_evidence_preserves_whitespace_and_source_binding(engine,original):
+@pytest.mark.parametrize('original',['  保留开头与结尾  \n','原文后有空格   ', '  Ω𝄞原文\r\n第二行   \r\n'*180])
+def test_exact_accepted_answer_evidence_preserves_whitespace_and_source_binding(engine,original,monkeypatch):
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.contracts import encode
     from data_agent.session.history import load_session
@@ -891,6 +891,53 @@ def test_exact_accepted_answer_evidence_preserves_whitespace_and_source_binding(
         assert response.status_code==200 and response.get_json()['body']==original
         assert response.headers['X-Accepted-Answer-SHA256']==reference['sha256']
     assert path.read_bytes()==raw and read_accepted_reply(message,loop.session_id)['body']==original
+    from data_agent.agent.publication import accepted_answers, answer_source, answer_references
+    counts={'parse':0,'catalog':0,'serialize':0}
+    parse=accepted_answers._parse_accepted_answer
+    catalog=answer_references.build_reference_catalog
+    serialize=answer_source.encode
+    def parsed(*args,**kwargs):
+        counts['parse']+=1
+        return parse(*args,**kwargs)
+    def referenced(*args,**kwargs):
+        counts['catalog']+=1
+        return catalog(*args,**kwargs)
+    def serialized(value):
+        if isinstance(value,dict) and value.get('schema')==answer_source.VIEW:
+            counts['serialize']+=1
+        return serialize(value)
+    monkeypatch.setattr(accepted_answers,'_parse_accepted_answer',parsed)
+    monkeypatch.setattr(answer_references,'build_reference_catalog',referenced)
+    monkeypatch.setattr(answer_source,'encode',serialized)
+    segment={};pages=[];offset=0
+    args=dict(path=reference['path'],expected_sha256=reference['sha256'],
+        source_answer=reference['answer_id'],scope='turn',max_chars=2000,limit=None)
+    while True:
+        page=answer_source.source_page(loop.context,**args,offset=offset,reads=segment)
+        assert page['offset']==offset and page['returned_chars']<=2000
+        assert page['end_offset']==offset+len(page['content'])
+        pages.append(page)
+        if page['next_offset'] is None:break
+        assert page['next_offset']>offset
+        offset=page['next_offset']
+    text=''.join(page['content'] for page in pages)
+    assert json.loads(text)==response.get_json() and json.loads(text)['body']==original
+    assert {page['view_sha256'] for page in pages}=={'sha256:'+hashlib.sha256(text.encode('utf-8')).hexdigest()}
+    assert all(page['total_chars']==len(text) and page['total_bytes']==len(text.encode('utf-8')) for page in pages)
+    assert counts=={'parse':1,'catalog':1,'serialize':1}
+    if 'Ω' in original:assert len(pages)>1 and '\r\n' in json.loads(text)['body']
+    # Cached decoding cannot hide changed bytes, even on offset zero or a later
+    # page. A new immutable read segment parses independently after recovery.
+    try:
+        path.write_bytes(raw+b' ')
+        for changed_offset in {0,offset}:
+            with pytest.raises(accepted_answers.ContractError,match='摘要'):
+                answer_source.source_page(loop.context,**args,offset=changed_offset,reads=segment)
+    finally:path.write_bytes(raw)
+    fresh=answer_source.source_page(loop.context,**args,offset=0,reads={})
+    assert fresh==pages[0]
+    assert counts=={'parse':2+len({0,offset}),'catalog':2,'serialize':2}
+    assert path.read_bytes()==raw
 
 
 

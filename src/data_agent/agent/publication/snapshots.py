@@ -985,6 +985,7 @@ class _PublicationRead(NamedTuple):
     execution_texts: list
     product_detail_paths: dict
     quantity_refs: tuple
+    answer_reads: dict
 
 @contextmanager
 def _publication_phase(loop, phase, *, draft_digest='', inclusive=False):
@@ -1074,6 +1075,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                           rewrite_source=None, issued_receipts=None, issued_products=None, excluded_artifacts=(),metadata_selection=None):
     _render_spans = {}
     method_cache = {}
+    answer_reads = {}  # New segment; currentness/permissions are always rebuilt.
     from data_agent.agent.request_context import prior_request_context
     from data_agent.agent.request_requirements import load_confirmed_scope_requirements, request_business_owners, selected_business_owners
     from data_agent.agent.publication.source_scope import project_filter_claim_subject
@@ -1112,7 +1114,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     def read_original(ref):
         if pinned is not None and ref == pinned[0]:
             return pinned[1]
-        return accepted_answers.read_answer(loop.session_id, ref)
+        return accepted_answers.read_answer(loop.session_id, ref, reads=answer_reads)
 
     query = _answer_origins(loop, read_original, confirmations=confirmation_records)
     headers = {header[2]['answer_ref']['answer_id']: header
@@ -1488,7 +1490,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     read_sources, source_claims, source_catalog, read_paths, rewrite_material = source_context(
         loop, complete, canonical_products['claim'], read_relevant, rewrite=rewrite_selection,
         baseline_views=(_baseline_expected_views, _baseline_product_views),metadata_selection=metadata_selection,
-        detail_paths=inherited_detail_paths)
+        detail_paths=inherited_detail_paths, answer_reads=answer_reads)
     if any(row not in read_sources for row in verify_read_sources):
         raise ContractError('stale_answer_baseline', '准确原答的完整读取或原数量已经变化。')
     for row in verify_read_sources:
@@ -1557,7 +1559,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         admissions, formal_product_owners(admissions), selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
-        None if archive_errors else tuple(archive_digests),metadata_selection,history_coverage,execution_texts,detail_paths,quantity_refs)
+        None if archive_errors else tuple(archive_digests),metadata_selection,history_coverage,execution_texts,detail_paths,quantity_refs,answer_reads)
     return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
                        if aid in baselines or aid in candidates]) if with_baselines else snapshot
 

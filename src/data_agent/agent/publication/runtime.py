@@ -221,8 +221,8 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     source_products.update((row['origin']['product_kind'],row['origin']['product_ref'])
                            for row in source_catalog.values() if row['kind']=='execution_text')
     for slot, aid in context['answer_slots'].items():
-        original = accepted_answers.read_answer(loop.session_id, registered[aid])
-        material, catalog = build_view(original, 'turn',method_members=snapshot._method_members)
+        original = accepted_answers.read_answer(loop.session_id, registered[aid], reads=read.answer_reads)
+        material, catalog = build_view(original, 'turn',method_members=snapshot._method_members, reads=read.answer_reads)
         source_products.update((row['kind'],row['ref']) for row in material['products'])
         supplied = [index for index, message in enumerate(provider_messages)
                     if message.get('role') == 'assistant' and message.get('content') == material['body']]

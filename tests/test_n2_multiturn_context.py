@@ -786,9 +786,9 @@ def test_c14_has_exact_old_business_and_answer_beyond_eight_intervening_turns(en
     opened = set()
     real_read = accepted_answer_owner.read_answer
 
-    def observed_read(session_id, ref):
+    def observed_read(session_id, ref, **kwargs):
         opened.add(ref['answer_id'])
-        return real_read(session_id, ref)
+        return real_read(session_id, ref, **kwargs)
 
     monkeypatch.setattr(accepted_answer_owner, 'read_answer', observed_read)
     archive_reads, proposal_boundary = [], []
@@ -946,9 +946,9 @@ def test_reply_candidates_and_workbench_open_only_selected_history(engine, tmp_p
     opened = []
     read = accepted_answer_owner.read_answer
 
-    def observe(sid, ref):
+    def observe(sid, ref, **kwargs):
         opened.append(ref['answer_id'])
-        return read(sid, ref)
+        return read(sid, ref, **kwargs)
 
     monkeypatch.setattr(accepted_answer_owner, 'read_answer', observe)
     offset = len(sdk)

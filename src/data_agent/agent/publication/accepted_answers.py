@@ -140,12 +140,40 @@ def is_answer_original(path):
     except (ValueError,OSError,KeyError,TypeError):return False
 
 
-def read_answer(session_id,reference):
+def _answer_read_scope(session_id):
+    """Pure original decoding belongs to one existing immutable read segment.
+
+    No permission/currentness verdict enters this object. Every call still
+    resolves its actual path and reads the current bytes before any reuse.
+    """
+    from .turns import current_turn_owner
+    try:
+        loop, frame = current_turn_owner()
+    except ContractError:
+        return None
+    read = getattr(loop, '_publication_runtime', None)
+    if (loop.session_id == frame.session_id == session_id and read is not None
+            and read.history.sha256 == frame.history_digest):
+        return read.answer_reads
+    return None
+
+
+def read_answer(session_id,reference, *, reads=None):
     root=(get_config().sessions_resolved/session_id).resolve()
     path=(root/reference["path"]).resolve()
     if not path.is_relative_to(root/"analyses") or path.suffix!=".json":
         raise ContractError("answer_path","接受答案引用越界。")
-    return _parse_accepted_answer(session_id, reference, path.read_bytes())
+    if reads is None:
+        reads = _answer_read_scope(session_id)
+    raw = path.read_bytes()
+    key = (str(root), str(path), session_id, encode(reference))
+    originals = reads.setdefault('originals', {}) if reads is not None else {}
+    prior = originals.get(key)
+    if prior is not None and prior[0] == raw:
+        return prior[1]  # Byte equality after real path/read; never SHA-only.
+    answer = _parse_accepted_answer(session_id, reference, raw)
+    originals[key] = (raw, answer)
+    return answer
 
 
 def _parse_accepted_answer(session_id, reference, raw):

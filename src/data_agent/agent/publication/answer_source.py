@@ -185,8 +185,12 @@ def _method_detail_status(answer, products, rendered, quantities, parts, product
     return next((status for status in ('partial','unknown','complete') if status in statuses),'not_applicable')
 
 
-def build_view(answer, scope, *, spans=None, method_members=None):
+def build_view(answer, scope, *, spans=None, method_members=None, reads=None):
     """Project saved render identities, never match prose to equal numbers."""
+    views = reads.setdefault('views', {}) if reads is not None else {}
+    read_key = (id(answer), scope)
+    if read_key in views and views[read_key][0] is answer:
+        return views[read_key][1:]
     _render_spans = {} if spans is None else spans
     from data_agent.agent.publication.answer_references import build_reference_catalog, terminal_reference_catalog, reference_slots, execution_text_catalog
     if scope not in {'turn', 'session'}:
@@ -307,10 +311,22 @@ def build_view(answer, scope, *, spans=None, method_members=None):
                 spans=_render_spans,method_members=method_members),
             'products': [{k: row[k] for k in ('kind', 'ref')} for row in parts
                          if row['kind'] in {'claim', 'artifact', 'effect'}]}
+    views[read_key] = (answer, view, catalog)
     return view, catalog
 
 
-def source_page(context, path, *, expected_sha256, source_answer, scope, offset, max_chars, limit):
+def _encoded_view(answer, scope, *, reads=None, spans=None, method_members=None):
+    """Serialize the existing public projection once per immutable read segment."""
+    texts = reads.setdefault('source_texts', {}) if reads is not None else {}
+    key = (id(answer), scope)
+    if key not in texts or texts[key][0] is not answer:
+        view, catalog = build_view(answer, scope, reads=reads, spans=spans, method_members=method_members)
+        text = encode(view)
+        texts[key] = (answer, view, catalog, text, digest(text), len(text.encode('utf-8')))
+    return texts[key][1:]
+
+
+def source_page(context, path, *, expected_sha256, source_answer, scope, offset, max_chars, limit, reads=None):
     """Rebuild exact public bytes, also used by historical receipt verification.
 
     Actual dispatch separately qualifies its offered slot through RequestFrame;
@@ -321,9 +337,11 @@ def source_page(context, path, *, expected_sha256, source_answer, scope, offset,
             if r['path'] == path and r['sha256'].removeprefix('sha256:') == expected_sha256.removeprefix('sha256:')]
     if len(refs) != 1 or not source_answer:
         raise ContractError('answer_source_identity', '来源视图须绑定准确登记原答、原SHA及已提供槽。')
-    answer = read_answer(context.session_id, refs[0])
-    view, _ = build_view(answer, scope)
-    text = encode(view)
+    from .accepted_answers import _answer_read_scope
+    if reads is None:
+        reads = _answer_read_scope(context.session_id)
+    answer = read_answer(context.session_id, refs[0], reads=reads)
+    _, _, text, view_sha, byte_count = _encoded_view(answer, scope, reads=reads)
     if type(offset) is not int or not 0 <= offset <= len(text):
         raise ValueError('offset exceeds source view')
     if type(max_chars) is not int or not 1 <= max_chars <= 2000:
@@ -335,10 +353,10 @@ def source_page(context, path, *, expected_sha256, source_answer, scope, offset,
         content = ''.join(content.splitlines(keepends=True)[:limit])
     end = offset + len(content)
     return {'schema_version': PAGE, 'path': path, 'sha256': refs[0]['sha256'].removeprefix('sha256:'),
-            'answer_id': answer['answer_id'], 'scope': scope, 'view_sha256': digest(text),
+            'answer_id': answer['answer_id'], 'scope': scope, 'view_sha256': view_sha,
             'content_sha256': answer['content_sha256'], 'offset': offset, 'end_offset': end,
             'next_offset': end if end < len(text) else None, 'total_chars': len(text),
-            'total_bytes': len(text.encode('utf-8')), 'returned_chars': len(content),
+            'total_bytes': byte_count, 'returned_chars': len(content),
             'content': content, 'limit': limit, 'max_chars': max_chars,
             'text_view': '准确公开来源视图；SHA绑定私有原件，view_sha256另绑定完整视图；offset按Unicode字符计算。'}
 
@@ -502,7 +520,7 @@ def complete_reads(loop, request_id):
 
 
 def source_context(loop, complete, canonical_claims, read, *, rewrite=None, baseline_views=None,
-                   metadata_selection=None,detail_paths=None):
+                   metadata_selection=None,detail_paths=None,answer_reads=None):
     """Use verified presentation operands from exact reads or a C14-selected rewrite.
 
     baseline_views is the current-snapshot owner's product settlement. The
@@ -515,7 +533,6 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
     claims, catalogs, selections, read_paths = {}, {}, [], set()
     sources = [(*source, False) for source in sorted(complete)]
     material = None
-    projections = {}
     method_cache = {}
     if rewrite:
         ref = rewrite['answer_ref']
@@ -531,12 +548,8 @@ def source_context(loop, complete, canonical_claims, read, *, rewrite=None, base
         if answer is None:
             raise ContractError('answer_source_changed', '完整读取所指的原答当前不可核。')
         projected_scope = 'turn' if scope == 'raw' else scope
-        projection_key = (refs[0]['sha256'], projected_scope)
-        if projection_key not in projections:
-            projections[projection_key] = build_view(answer, projected_scope,
-                spans=_render_spans,method_members=method_cache)
-        view, catalog = projections[projection_key]
-        actual_sha = digest(encode(view))
+        view, catalog, _, actual_sha, _ = _encoded_view(answer, projected_scope, reads=answer_reads,
+            spans=_render_spans,method_members=method_cache)
         if not selected_rewrite and scope != 'raw' and actual_sha != view_sha:
             raise ContractError('answer_source_changed', '来源视图与完整读取证明不一致。')
         if not answer_sources_current(loop, answer['source_snapshot']):

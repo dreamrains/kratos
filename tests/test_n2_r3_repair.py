@@ -64,7 +64,8 @@ def chart_actions(purpose):
     return [('tool_search',{'keyword':'create_chart'}),('start_analysis',{'datasets':['orders']}),
         ('compare_periods',{'name':'orders','date_col':'day','metrics':['amount'],
             'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}),
-        ('create_chart',{'data':'orders','chart_type':'bar','x_col':'day','y_col':'amount',
+        ('create_chart',{'data':'orders','chart_type':'bar','x_col':'period' if purpose=='evidence' else 'day','y_col':'amount',
+            **({'result_ref':'$comparison_result:orders'} if purpose=='evidence' else {}),
             'purpose':purpose,'title':'原两日金额','scale_mode':'raw'})]
 
 

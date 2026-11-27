@@ -47,7 +47,12 @@ def test_one_complete_slot_delivers_original_objects_and_useful_analysis(http_en
             grouped = any(name in {'compare_periods','curve_fitting'} for name, _ in actions)
             super().__init__(actions, (lambda row: bool(row.get('members')) or row['kind']=='artifact') if grouped else choose,
                 ([{'purpose':'interpretation', 'text':analyses[scenario]}, *content] if grouped else content), authorization_permissions=authorization_permissions)
+    class ExplanationReview(RemainingReview):
+        def __init__(self,*args,**kwargs):
+            super().__init__(*args,**kwargs)
+            self.review_texts.add(analyses[scenario])
     monkeypatch.setattr(original, 'ReceiptAuthor', Groups)
+    monkeypatch.setattr(original, 'RemainingReview', ExplanationReview)
     _, _, answer, main, review = run_original(http_engine, tmp_path, scenario, authorization_permissions='all')
     assert review.wire[-1]['rendered_candidate']==answer['body']
     assert analyses[scenario] in answer['body']
