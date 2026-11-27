@@ -6,4 +6,4 @@ capability_admin_bp = Blueprint("capability_admin", __name__)
 
 @capability_admin_bp.get("/skills")
 def list_skills():
-    return jsonify(method_catalogue()[0])
+    return jsonify(method_catalogue(include_content=True)[0])

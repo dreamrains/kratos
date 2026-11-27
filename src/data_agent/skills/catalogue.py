@@ -16,7 +16,7 @@ def method_path(reference: str) -> Path:
         raise ValueError("Method material leaves its controlled directory")
     return path
 
-def method_catalogue() -> tuple[list[dict], list[dict]]:
+def method_catalogue(*, include_content: bool = False) -> tuple[list[dict], list[dict]]:
     """Return the complete static directory and the exact bytes behind it."""
     root = MATERIALS_ROOT.resolve()
     rows, originals = [], []
@@ -40,10 +40,13 @@ def method_catalogue() -> tuple[list[dict], list[dict]]:
         if not isinstance(header, dict):
             raise ValueError("Method metadata must be an object")
         sha = "sha256:" + hashlib.sha256(raw).hexdigest()
-        rows.append({"name": str(header.get("name", path.parent.name)),
+        row = {"name": str(header.get("name", path.parent.name)),
                      "description": str(header.get("description", "")),
                      "version": str(header.get("version", "1.0")),
-                     "path": "methods/" + path.relative_to(root).as_posix(), "sha256": sha})
+                     "path": "methods/" + path.relative_to(root).as_posix(), "sha256": sha}
+        if include_content:
+            row['content'] = text
+        rows.append(row)
         originals.append({"path": str(resolved), "sha256": sha})
     if len({row["name"] for row in rows}) != len(rows):
         raise ValueError("Method names must be unique")

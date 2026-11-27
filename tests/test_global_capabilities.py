@@ -80,7 +80,16 @@ def test_static_method_directory_and_exact_read_have_no_management_state(engine)
     assert not {'load_skill','unload_skill','enable_skill','disable_skill','delete_skill','write_file','edit_file'}.intersection(registry.tool_names)
     from data_agent.web.app import create_app
     with create_app().test_client() as client:
-        assert client.get('/api/skills').get_json() == rows
+        public=client.get('/api/skills').get_json()
+        assert [{k:v for k,v in row.items() if k!='content'} for row in public] == rows
+        from data_agent.skills.catalogue import MATERIALS_ROOT
+        for name in ('full_report','ecommerce_promotion'):
+            raw=(MATERIALS_ROOT/name/'SKILL.md').read_bytes()
+            row,=[item for item in public if item['name']==name]
+            assert row['content']==raw.decode('utf-8').replace('\r\n','\n')
+            assert row['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
+        html=client.get('/').get_data(as_text=True)
+        assert 'x-text="skill.content"' in html and '查看方法原文' in html
         assert client.post('/api/skills',json={'name':'new','source':'arbitrary'}).status_code == 405
         assert client.post('/api/skills/full_report/disable').status_code == 404
 

@@ -616,6 +616,10 @@
                                     <h3 class="mgmt-card-title" x-text="skill.name"></h3>
                                 </div>
                                 <p class="mgmt-card-desc" x-text="skill.description || '暂无描述'"></p>
+                                <details class="mt-3">
+                                    <summary class="cursor-pointer text-sm text-brand-700 dark:text-brand-300">查看方法原文</summary>
+                                    <pre class="mt-3 whitespace-pre-wrap break-words text-xs text-stone-700 dark:text-stone-300" x-text="skill.content"></pre>
+                                </details>
                             </div>
                         </article>
                     </template>
