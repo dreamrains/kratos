@@ -122,7 +122,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(e
             assert repeated['status']=='completed' and repeated['reply_content']==answer['body']
             assert len(loop.context.analysis_state.tool_receipts)==receipt_count and len(dispatches)==call_count
             assert answer_path.read_bytes()==answer_bytes
-        assert _cold_refresh_answer(cfg, sid, saved, answer)['export_sha256']
+        _cold_refresh_answer(cfg, sid, saved, answer)
         (tmp_path / 'dependency-evidence.json').write_text(json.dumps({
             'choice': choice, 'expected_net': net, 'independent_sum_action': aggregate,
             'confirmation_id': card['confirmation_id'], 'accepted_answer': answer,

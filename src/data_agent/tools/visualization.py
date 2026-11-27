@@ -85,7 +85,7 @@ def _save_chart(fig: go.Figure, title: str = "chart", metadata: dict | None = No
         output_dir.mkdir(parents=True, exist_ok=True)
         if any(p.exists() for p in (path, meta_path, png_path)):
             raise FileExistsError("Chart destination already exists; no existing output was replaced")
-        write_text_atomic(path, fig.to_html(include_plotlyjs='/static/js/plotly-3.5.0.min.js'))
+        write_text_atomic(path, fig.to_html(include_plotlyjs=True))
         meta = dict(metadata or {})
         meta.update(chart_id=chart_id, filename=path.name, figure=json.loads(fig.to_json()))
         started = time.monotonic()

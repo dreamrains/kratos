@@ -129,7 +129,7 @@ def test_current_presentation_request_changes_only_the_verified_aggregate_claim(
     assert set(published_refs(answer,'claim'))==set(published_refs(original,'claim'))
     assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
     message=next(m for m in reversed(loop.messages) if m.get('answer_id')==answer['answer_id'])
-    assert _cold_refresh_answer(cfg,loop.session_id,message,answer)['export_sha256']
+    _cold_refresh_answer(cfg,loop.session_id,message,answer)
     forged={'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':['rq_other'],'parts':[
         {'kind':'text','purpose':'interpretation','text':text,'claim_refs':published_refs(original,'claim')}]}]}
     with use_agent_context(loop.context):

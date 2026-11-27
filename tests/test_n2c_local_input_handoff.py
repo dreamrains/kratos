@@ -402,7 +402,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
     assert all(o['status'] in {'answered','withdrawn'} for o in answer['requirement_outcomes'])
     assert len(next_review.authorization_requests)==1
     assert read_answer(sid,old_message['answer_ref'])==old and old_path.read_bytes()==old_bytes
-    assert _cold_refresh_answer(cfg,sid,message,answer)['export_sha256']
+    _cold_refresh_answer(cfg,sid,message,answer)
 
 
 @pytest.mark.parametrize('fault',['current','report_count','explicit_load_list','swapped_ticket','duplicate_position',

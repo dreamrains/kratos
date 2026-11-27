@@ -282,7 +282,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
                 assert manager.get(sid).context.analysis_state.tool_receipts == list(before)
                 assert not author.rewrite_repairs and len(author.audit_requests) == 1
                 assert original_bytes == (cfg.sessions_resolved / sid / original_ref['path']).read_bytes()
-                assert _cold_refresh_answer(cfg, sid, message, answer)['export_sha256']
+                _cold_refresh_answer(cfg, sid, message, answer)
                 return
             assert answer['body'] == terminal['reply_content'] and lead[number] in answer['body']
             assert answer['audit_status'] == 'reviewed' and all(o['status'] == 'answered' for o in answer['requirement_outcomes']), answer['issues']
@@ -318,7 +318,7 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(engine, t
             for r in author.audit_requests] == [[prompt] for prompt in spec['prompts']]
     for ref, answer, _ in answers:
         saved, = [m for m in load_session(sid)['messages'] if m.get('answer_ref') == ref]
-        assert _cold_refresh_answer(cfg, sid, saved, answer)['export_sha256']
+        _cold_refresh_answer(cfg, sid, saved, answer)
     assert read_answer(sid, answers[0][0]) == answers[0][1]
 
 

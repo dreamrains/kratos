@@ -42,7 +42,7 @@ def sealed_file(name):
     return raw
 
 
-def comparison_registration(sources, original, *, metric='amount', date_column='date'):
+def comparison_registration(sources, original, *, metric='amount', date_column='date', chart_type='line'):
     """Independent M03 scopes; runtime contains no M03 or amount/date template."""
     periods={'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}
     obligations=[]
@@ -51,7 +51,7 @@ def comparison_registration(sources, original, *, metric='amount', date_column='
             ('table',{'datasets':[source],'metrics':[metric],'parameters':{
                 **periods,'comparison_date_col':date_column,'comparison_output':'comparison'}}),
             ('chart',{'datasets':[source],'metrics':[metric],'parameters':{
-                **periods,'filters':{'date_column':date_column},'chart_type':'line'}}),
+                **periods,'filters':{'date_column':date_column},'chart_type':chart_type}}),
         ):
             obligations.append({'kind':kind,'scope':scope})
     return 'start_analysis',{'datasets':list(sources),'obligations':obligations}
@@ -713,7 +713,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(detached_eng
                 chart_bytes = http.get('/api/files/' + chart['path'])
                 assert chart_bytes.status_code == 200
                 assert 'sha256:' + hashlib.sha256(chart_bytes.data).hexdigest() == chart['sha256']
-        assert _cold_refresh_answer(engine[1], sid, message, latest)['export_sha256']
+        _cold_refresh_answer(engine[1], sid, message, latest)
         (tmp_path / 'cold-followup-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')
 
 

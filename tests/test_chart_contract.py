@@ -49,6 +49,16 @@ def test_valid_chart_writes_metadata_artifact(tmp_path,engine):
     assert metadata["dataset"] == "pay"
     assert metadata["x_col"] == "month"
     assert metadata["y_cols"] == ["revenue"]
+    from html.parser import HTMLParser
+    class ScriptSources(HTMLParser):
+        def __init__(self):super().__init__();self.sources=[]
+        def handle_starttag(self,tag,attrs):
+            if tag=='script' and (source:=dict(attrs).get('src')):self.sources.append(source)
+    # The actual retained HTML must also open after download, without the
+    # running service's /static tree or a network library dependency.
+    html=(cfg.sessions_resolved/loop.session_id/'charts'/metadata['filename']).read_text('utf-8')
+    parsed=ScriptSources();parsed.feed(html)
+    assert parsed.sources==[] and 'Plotly.newPlot' in html and 'plotly.js v' in html
 
 
 def test_multi_metric_chart_warns_on_missing_metric_by_group(tmp_path,engine):

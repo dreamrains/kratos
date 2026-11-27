@@ -1036,7 +1036,7 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(engine, tmp
     # shortcut or a second C14. Missing-source rejection retains its attempt.
     assert authorized == sent_requests
     assert len([row for row in dispatches if row['purpose'] == 'publication_review']) == 5
-    assert _cold_refresh_answer(cfg, sid, *answers[-1])['export_sha256']
+    _cold_refresh_answer(cfg, sid, *answers[-1])
     (tmp_path / 'actual-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')
 
 

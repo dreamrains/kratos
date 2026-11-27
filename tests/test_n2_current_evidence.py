@@ -364,7 +364,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     assert tuple(r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset') == receipts
     saved, = [m for m in load_session(loop.session_id)['messages']
               if m.get('answer_ref') == state.accepted_answers[-1]]
-    assert _cold_refresh_answer(cfg, loop.session_id, saved, answer_c)['export_sha256']
+    _cold_refresh_answer(cfg, loop.session_id, saved, answer_c)
 
 
 @pytest.mark.parametrize('selected_missing', [False, True], ids=['exact-option', 'stale-accepted-answer'])

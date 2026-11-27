@@ -35,7 +35,7 @@ def html_charts(monkeypatch):
 
 class _ChartCoverageReview(RemainingReview):
     def __init__(self, original, missing, *, authorization_permissions='none'):
-        super().__init__(proposals=comparison_registration(M03_SOURCES,original)[1]['obligations'],
+        super().__init__(proposals=comparison_registration(M03_SOURCES,original,chart_type='bar')[1]['obligations'],
                          authorization_permissions=authorization_permissions)
         self.original, self.missing = original, tuple(missing)
 
@@ -79,7 +79,7 @@ class _M03Author(ReceiptAuthor):
         comparisons = [('compare_periods', {
             'name': n, 'date_col': 'date', 'metrics': ['amount'],
             'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for n in sources]
-        start = (comparison_registration(sources, chart_request) if chart_request
+        start = (comparison_registration(sources, chart_request,chart_type='bar') if chart_request
                  else ('start_analysis', {'datasets': sources}))
         super().__init__([start] + comparisons,
                          lambda row: comparison(row) or row['kind']=='artifact' and row.get('target',{}).get('tool')=='create_chart',
