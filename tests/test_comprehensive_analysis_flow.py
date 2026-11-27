@@ -508,8 +508,6 @@ class TestSuspensionFlow:
         """The normal request must produce the actual persisted original card."""
         from data_agent.agent.loop import AgentLoop
         from data_agent.agent.confirmation.models import SuspendedForConfirmation
-        from data_agent.llm.client import Response,ToolCall
-        from tests.support.execution_authorization import FixedAuthorizationClient
         original='帮我分析数据'
         question={'question':'确认分析方向？',
             'options':[{'value':'trend','label':'趋势分析'},{'value':'attribution','label':'归因分析'}],
@@ -522,9 +520,18 @@ class TestSuspensionFlow:
         loop=AgentLoop(client=author,auxiliary_llm_client=author,session_id='web_susp_test')
         result=loop.run_turn_structured(original)
         assert isinstance(result,SuspendedForConfirmation)
-        assert '确认分析方向？' in result.question and [o['label'] for o in result.options]==['趋势分析','归因分析']
+        assert result.question=='确认分析方向？'
+        actual, = json.loads(result.context)
+        assert actual['question']==question['question']
+        assert actual['decision_context']==question['decision_context']
+        assert [(o['value'],o['label']) for o in actual['options']]==[
+            ('trend','趋势分析'),('attribution','归因分析')]
         from data_agent.agent.confirmation.runtime import load_suspension
-        assert load_suspension(loop,result.confirmation_id or result.suspension_id) is not None
+        saved=load_suspension(loop,result.confirmation_id or result.suspension_id)
+        assert saved is not None and saved.question=='确认分析方向？'
+        stored_question, = json.loads(saved.context)
+        assert [(o['value'],o['label']) for o in stored_question['options']]==[
+            ('trend','趋势分析'),('attribution','归因分析')]
         assert len(author.authorization_requests)==1 and not loop.context.analysis_state.accepted_answers
 
 
