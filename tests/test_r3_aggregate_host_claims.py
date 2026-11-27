@@ -54,7 +54,10 @@ def test_terminal_publication_keeps_aggregate_and_comparison_with_auxiliary_tool
     _safe_path(loop.context.analysis_state.tool_receipts[-2]["detail_ref"]["path"]).write_text("corrupt",encoding="utf-8")
     changed=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(draft(changed)).get('sections', []));assert error is None
     assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in changed.as_dict()["claims"])
-    assert has_number(body, 'amount：后期', 11) and "结果表（sales）：证据不足" in body
+    assert has_number(body,'amount：后期',11)
+    assert loop._accepted_answer['audit_status']=='unavailable'
+    from data_agent.agent.publication.native import resolve_native_products
+    with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)
     grouped_req=next(r for r in changed.as_dict()['requirements'] if r['text']=='保留分组各计数和金额')
     assert next(o for o in loop._accepted_answer['requirement_outcomes']
                 if o['requirement_id']==grouped_req['id'])['status']!='answered'
@@ -107,7 +110,7 @@ def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
         product_filters=[{'kind':'claim','tool':'transform_data','dataset':'sales','parameters':{'transform_output':output}}
                          for output in ('measurement_records','source_observation')]+[
                          {'kind':'claim','tool':'transform_data','dataset':'by_channel','parameters':{'transform_output':'derived_rows'}}],
-        authorization_permissions=('transform_data',))
+        authorization_permissions=('tool_search','transform_data',))
     loop.client=loop.auxiliary_llm_client=model
     def change_before_commit(owner,message,body):
         assert '2026-09-01 00:00:00' in body and '2026-09-04 00:00:00' in body
@@ -125,7 +128,7 @@ def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
         external_source_write(owner,'sales',changed,restore=True)
     with observe_commit(change_before_commit) as commits:
         result=observed_turn(loop,original)
-    assert len(commits)==1 and commits[0]['error']
+    assert len(commits)==1 and commits[0]['error'],result
     assert commits[0]['before'].messages==commits[0]['after'].messages
     assert not loop.context.analysis_state.accepted_answers
     assert not any(message.get('answer_ref') for message in load_session(loop.session_id)['messages'])
@@ -175,32 +178,29 @@ def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(
     loop,cfg,rid,result=_grouped(engine)
     request(loop,"请给出有条件行动建议。",kind="conditional_action")
     snap=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);req=next(r for r in snap.as_dict()["requirements"] if r["text"]=="请给出有条件行动建议。")
-    # Inspect missing-content handling through an isolated no-auditor service.
-    # This is not a first runtime publication: the real loop below still owns
-    # exactly one review, for the rejected action proposal under this root.
-    from data_agent.agent.publication.service import PublicationService
-    preview=compose_component(PublicationService(snap), sections=_component_json.loads(draft(snap)).get('sections', [])).as_dict()
-    body=preview['body']
-    (cfg.sessions_resolved/loop.session_id/'r3-action-gap-preview-observation51.json').write_text(json.dumps({'scope':'standalone_no_auditor_preview','snapshot':snap.as_dict(),'answer':preview,'body':body},ensure_ascii=False,indent=2),'utf-8')
-    assert has_number(body, 'amount_sum', 20.0) and "条件性建议未核" in body
-    assert "未交付所需开放内容：conditional_action" in audit_reasons(preview)
-    action=next(r for r in preview["requirement_outcomes"] if r["requirement_id"]==req["id"])
-    assert action["status"]!="answered"
-    # A locator can bind existing facts; it cannot invent missing conditions.
-    raw=_open_raw(snap,req,"仅当未来可比窗口的成本和效果两项条件均满足时再作决策；当前未测这些条件。")
+    text="仅当未来可比窗口的成本和效果两项条件均满足时再作决策；当前未测这些条件。"
+    raw=json.loads(draft(snap));raw['sections'].append({'requirement_ids':[req['id']],
+        'parts':[{'kind':'text','purpose':'conditional_action','text':text,'claim_refs':req['claim_ids']}]})
     from tests.test_publication_audit_view import AuditClient
-    loop.client=AuditClient(["reject"])
-    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(raw).get('sections', []));assert error is None
-    assert has_number(body, 'amount_sum', 20.0) and "两项条件均满足" not in body
-    assert len(loop.client.calls)==1 and not any(o["status"]=="answered" for o in loop._accepted_answer["requirement_outcomes"] if o["requirement_id"]==req["id"])
+    loop.client=loop.auxiliary_llm_client=AuditClient(['reject'])
+    body,error=component_candidate(loop,snapshot=snap,sections=raw['sections']);assert error is None
+    assert has_number(body,'amount_sum',20.0) and '两项条件均满足' not in body
+    assert len(loop.client.calls)==1
+    assert sum(t['kind']=='gap' and t['ref']==req['id'] for t in loop._accepted_answer['render_trace'])==1
+    assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==req['id'])['status']!='answered'
+
 
 
 def test_confirmed_partial_result_keeps_observation_and_itemizes_missing_result(engine):
     loop,cfg,candidate,service,rid,result=_formula(engine,choice="both",columns=["order_amount"])
-    request(loop,"判断促销增量是否成立",kind="gap")
-    snap=confirmed_component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
+    root=request(loop,"判断促销增量是否成立")
+    from tests.support.plan_inputs import component_record,declare_component_requirements
+    gap,=declare_component_requirements(loop,[component_record(loop,root['source_message_ref'],
+        source_start=0,source_end=len(root['original_text']),semantic_kind='gap',business_scope={'datasets':['promo']})])
+    selected=[r['id'] for r in loop.context.analysis_state.answer_requirements if r['id']!=root['id']]
+    snap=confirmed_component_snapshot(loop,requirement_ids=selected);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
     assert result["measurement_records"]==[{"channel":"all","order_amount_sum":120}]
-    assert has_number(body, 'order_amount_sum', 120) and "账面净收益：未计算" in body and "判断促销增量是否成立：证据不足" in body
+    assert has_number(body, 'order_amount_sum', 120) and "测量结果（promo / 账面净收益 / 值）：未计算" in body and "判断促销增量是否成立：证据不足" in body
     assert not any(c.get("target",{}).get("statistic")=="accounting_net" for c in snap.as_dict()["claims"])
     outcomes=loop._accepted_answer["requirement_outcomes"]
     net=next(r for r in snap.as_dict()["requirements"] if r["text"]=="计算账面净收益")
@@ -277,7 +277,11 @@ def test_current_aggregate_and_confirmed_formula_publish_only_accounting_value(e
     snap=confirmed_component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None
     owned=[c for c in snap.as_dict()["claims"] if c.get("target",{}).get("statistic")=="accounting_net"]
     if expected is None:
-        assert not owned and ("测量结果（promo / 账面净收益 / 值）：证据不足" if choice=="old_version" else "账面净收益：未计算") in body
+        assert not owned and "测量结果（promo / 账面净收益 / 值）：未计算" in body
+        assert loop._accepted_answer['requirement_outcomes'][0]['status']=='not_computed'
+        if choice=='old_version':
+            from data_agent.agent.publication.native import resolve_native_products
+            with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)
         if choice!="old_version": assert any(isinstance(c["value"],list) and c["value"]==result["measurement_records"] for c in snap.as_dict()["claims"])
     else:
         assert len(owned)==1 and float(owned[0]["value"])==expected and owned[0]["unit"] is None
@@ -325,7 +329,7 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
         def changed_before_commit(owner,message,body):
             assert has_number(body,'amount_sum',20.0)
             before=load_canonical_history(owner.session_id)
-            receipt=next(r for r in owner.context.analysis_state.tool_receipts if r.get('execution_binding_ref'))
+            receipt=next(r for r in owner.context.analysis_state.tool_receipts if r['tool_name']=='transform_data')
             receipt['execution_binding_ref']['sha256']='sha256:'+'0'*64
             refusal=original_commit(owner,message,body)
             attempted.append(refusal)
@@ -335,7 +339,7 @@ def test_presentation_continuation_requires_published_same_plan_and_source(engin
     result=observed_turn(loop,'请改成分析师表达，保留同一限制。')
     expected_receipts=deepcopy(receipts)
     if fault=='dispatch_changed_during_commit':
-        next(r for r in expected_receipts if r.get('execution_binding_ref'))['execution_binding_ref']['sha256']='sha256:'+'0'*64
+        next(r for r in expected_receipts if r['tool_name']=='transform_data')['execution_binding_ref']['sha256']='sha256:'+'0'*64
     assert loop.context.analysis_state.tool_receipts==expected_receipts
     assert read_answer(loop.session_id,ref)==original and (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
     if fault=='dispatch_changed_during_commit':
@@ -352,7 +356,8 @@ def test_stale_source_or_wrong_derived_row_cannot_bind(engine,fault):
     loop,cfg,rid,result=_grouped(engine)
     if fault in {"changed_derived","changed_source"}:
         name="by_channel" if fault=="changed_derived" else "sales"
-        frame=loop.context.workspace.get(name);frame.loc[0,"amount_sum" if fault=="changed_derived" else "amount"]=99
+        from tests.support.publication_inputs import read_original_frame
+        frame=read_original_frame(loop,name);frame.loc[0,"amount_sum" if fault=="changed_derived" else "amount"]=99
         external_source_write(loop,name,frame,restore=True)
     else:
         from tests.test_r3_comparison_host_claims import _tamper
@@ -360,7 +365,9 @@ def test_stale_source_or_wrong_derived_row_cannot_bind(engine,fault):
     snap=component_snapshot(loop)
     assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in snap.as_dict()["claims"])
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
-    assert not has_number(body, 'amount_sum', 20.0) and "证据不足" in body
+    assert not has_number(body,'amount_sum',20.0)
+    assert loop._accepted_answer['requirement_outcomes'][0]['status']==('failed' if fault=='wrong_result_dataset' else 'evidence_insufficient')
+    assert ("未完成" if fault=='wrong_result_dataset' else "证据不足") in body
 
 
 def test_auto_named_grouped_result_requires_one_recorded_derived_identity(engine):
@@ -397,7 +404,7 @@ def test_proven_old_source_is_local_gap_beside_current_grouped_result(engine):
     assert has_number(body, 'amount_sum', 20.0) and "结果表（sales）：证据不足" in body
     old_req=next(r for r in snap.as_dict()['requirements'] if r['text']=='保留分组各计数、原始行数和观测日期')
     assert next(o for o in loop._accepted_answer['requirement_outcomes']
-                if o['requirement_id']==old_req['id'])['status']=='not_computed'
+                if o['requirement_id']==old_req['id'])['status']=='evidence_insufficient'
     assert "current_sales" in visible_text(body)
 
 

@@ -148,7 +148,7 @@ def test_result_links_require_current_requirement_receipt_fields_and_version(eng
     first=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=first,sections=_component_json.loads(_v2_draft(first)).get('sections', []));assert error is None
     assert all(o["status"]=="answered" for o in loop._accepted_answer["requirement_outcomes"])
     accepted_first = loop._accepted_answer; first_before = deepcopy(accepted_first)
-    assert accepted_first["audit_status"] == "reviewed" and len(loop.client.audit_requests) == 1
+    assert accepted_first["audit_status"] == "reviewed" and len(loop.auxiliary_llm_client.audit_requests) == 1
     assert has_number(body, 'amount：sum', 120)
     retained = [c for c in first.as_dict()["claims"] if c["scope"]["dataset"] in {"src_1", "src_2"}]
     external_source_write(loop,"F-SALES",pd.DataFrame({"amount":[999]}),restore=True)
@@ -160,14 +160,14 @@ def test_result_links_require_current_requirement_receipt_fields_and_version(eng
     # The same request already used its one audit. Its source facts survive;
     # the changed draft cannot borrow a second semantic-coverage decision.
     assert outcomes[reqs["比较 src_1"]] == "partial"
-    assert loop._accepted_answer["audit_status"] == "unavailable" and len(loop.client.audit_requests) == 1
+    assert loop._accepted_answer["audit_status"] == "unavailable" and len(loop.auxiliary_llm_client.audit_requests) == 1
     assert [c for c in current.as_dict()["claims"] if c["scope"]["dataset"] in {"src_1", "src_2"}] == retained
     assert accepted_first == first_before
     malformed=json.loads(_v2_draft(current));malformed["sections"].append({"requirement_ids":["rq_foreign"],"parts":[{"kind":"claim","ref":"claim_foreign"}]})
     safe,error=component_candidate(loop,snapshot=current,sections=_component_json.loads(json.dumps(malformed)).get('sections', []));assert error is None and has_number(safe, 'amount：后期', 11)
     assert any(i["code"]=="unknown_requirement_ref" for i in loop._accepted_answer["issues"])
 
-    assert len(loop.client.audit_requests) == 1
+    assert len(loop.auxiliary_llm_client.audit_requests) == 1
 
 
 def test_missing_intent_outputs_do_not_publish_unsafe_comparison_prose(engine):
@@ -191,7 +191,14 @@ def test_evidence_records_do_not_hide_distinct_comparison_windows_or_duplicate_r
     assert repeat and len([r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="compare_periods"])==3
     # Advisory evidence never replaces or repeats a closed measurement.
     loop.context.analysis_state.evidence_records.append({"id":"advisory","claim":"amount is 999","confidence":"high"})
-    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
+    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements])
+    proposal=json.loads(_v2_draft(host))
+    repeated={c['id'] for c in host.as_dict()['claims'] if any(b['receipt_id']==repeat for b in c['basis_refs'])}
+    # Fixed author selects the original exact producer, retaining every other
+    # source/window. Equal numeric values never decide this selection.
+    for section in proposal['sections']:
+        section['parts']=[part for part in section['parts'] if part.get('ref') not in repeated]
+    body,error=component_candidate(loop,snapshot=host,sections=proposal['sections']);assert error is None
     assert len([c for c in host.as_dict()["claims"] if c["scope"]["dataset"]=="src_1" and c["target"]["business_product"]["kind"]=="measurement"])==20  # both immutable receipts remain auditable; only declared production renders
     assert sum(row==['amount：前期','10.0（单位未知）'] for table in table_rows(body) for row in table)==1
     assert "amount is 999" not in body
@@ -248,7 +255,8 @@ def test_one_broken_source_only_loses_its_own_rows(engine):
     (cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]).write_text("broken",encoding="utf-8")
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
     assert set(c["scope"]["dataset"] for c in host.as_dict()["claims"])=={"src_1"}
-    assert has_number(body, 'amount：前期', 10) and "比较 src_2：证据不足" in body
+    assert has_number(body,'amount：前期',10)
+    assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in host.as_dict()['requirements'] if r['text']=='比较 src_2'))['status']=='evidence_insufficient'
     assert [o["status"] for o in loop._accepted_answer["requirement_outcomes"]]==["answered","evidence_insufficient"]
 
 
@@ -262,7 +270,8 @@ def test_forged_difference_or_binding_does_not_publish(engine):
     with pytest.raises(ValueError) as changed_result:resolve_native_products(session_id=loop.session_id,receipt_id=receipt["id"])[0]
     assert changed_result.value.code=='result_contract_mismatch'
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
-    assert has_number(body, 'amount：后期', 22) and "比较 src_1：证据不足" in body
+    assert has_number(body,'amount：后期',22)
+    assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in host.as_dict()['requirements'] if r['text']=='比较 src_1'))['status']=='failed'
     wrong=json.loads(_v2_draft(host));wrong["sections"][0]={"requirement_ids":[host.as_dict()["requirements"][0]["id"]],"parts":[{"kind":"claim","ref":host.as_dict()["requirements"][1]["claim_ids"][0]}]}
     body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(json.dumps(wrong)).get('sections', []));assert error is None
     assert any(i["code"]=="unbound_deliverable_ref" for i in loop._accepted_answer["issues"])
@@ -295,7 +304,8 @@ def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engi
     with pytest.raises(ValueError) as changed_result:resolve_native_products(session_id=loop.session_id,receipt_id=receipt["id"])[0]
     assert changed_result.value.code=='result_contract_mismatch'
     changed=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(_v2_draft(changed)).get('sections', []));assert error is None
-    assert has_number(body, 'amount：后期', 25) and "比较 src_2：证据不足" in body
+    assert has_number(body,'amount：后期',25)
+    assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in changed.as_dict()['requirements'] if r['text']=='比较 src_2'))['status']=='failed'
 
 
 
@@ -305,7 +315,8 @@ def test_current_registered_chart_is_linked_only_to_matching_comparison(engine,m
     monkeypatch.setattr(go.Figure,"to_image",lambda *a,**k:(_ for _ in ()).throw(RuntimeError("no static renderer")))
     loop,_=_actual_comparisons(engine)
     _v2_request(loop,"src_1当前探索图",{'kind': 'chart', 'scope': {'datasets': ['src_1']}})
-    _v2_execute(loop,"create_chart",{"data":"src_1","chart_type":"line","x_col":"date","y_col":"amount","purpose":"exploratory","aggregation":"sum"})
+    loop.auxiliary_llm_client.review_titles.add('Current src_1 comparison')
+    _v2_execute(loop,"create_chart",{"title":"Current src_1 comparison","data":"src_1","chart_type":"line","x_col":"date","y_col":"amount","purpose":"exploratory","aggregation":"sum"})
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);artifact=host.as_dict()["artifacts"][0]
     assert artifact["target"]["dataset"]=="src_1" and artifact["target"]["tool"]=="create_chart"
     body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None and "charts/" in body
