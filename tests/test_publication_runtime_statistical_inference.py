@@ -11,7 +11,6 @@ from tests.support.publication_runtime import (
     upload_csv,
 )
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
-from tests.test_trusted_publication_semantics import engine
 from tests.test_shared_contract_normal_chains import engine as http_engine
 
 

@@ -22,7 +22,6 @@ from tests.support.session_publication import (
     _s3_assert_exact_evidence,
     _s3_original_authorization,
 )
-from tests.test_trusted_publication_semantics import engine
 from tests.test_shared_contract_normal_chains import engine as http_engine
 
 

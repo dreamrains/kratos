@@ -32,7 +32,9 @@ def _chart_turn(engine, monkeypatch, tmp_path, change):
     setup = "请计算本轮附件 orders.csv 的记录数。"
     count = ("describe_dataset", {"name": "orders", "record_count": True})
     start = ("start_analysis", {"datasets": ["orders"]})
-    author = ReturnAuthor(setup, [start, count], (), [], select=None, statistic="rows")
+    author = ReturnAuthor(setup, [start, count], ("load_data", "start_analysis", "describe_dataset"),
+                          [], select=None, statistic="rows")
+    author.dataset="orders"
     requests = []
     client = fixed_client(author, requests)
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client)
@@ -53,15 +55,20 @@ def _chart_turn(engine, monkeypatch, tmp_path, change):
                            content_type="multipart/form-data")
         assert ticket.status_code == 200
         assert ticket.json["sha256"] == "sha256:" + hashlib.sha256(raw.encode()).hexdigest()
+        author.ticket=ticket.json
         send(http, setup, [ticket.json])
         loop = manager.get(sid)
         state = loop.context.analysis_state
         previous = deepcopy(state.accepted_answers)
         chart = ("create_chart", {"data": "orders", "chart_type": "bar", "x_col": "day",
-                                  "y_col": "amount", "title": "Original amount chart"})
+                                  "y_col": "amount", "title": "Original amount chart",
+                                  "purpose":"evidence", "evidence_ids":"$source_count"})
         model = ReturnAuthor(ORIGINAL, [start, count, chart], ("start_analysis", "describe_dataset", "create_chart"),
                              [], select=None)
         model.product_filters = [{"kind": "claim", "statistic": "rows"}, {"kind": "artifact"}]
+        model.authored_business_batch=set()
+        model.batch_actions=False
+        model.review_titles.add("Original amount chart")
         loop.client = loop.auxiliary_llm_client = fixed_client(model, requests)
         original_commit = runtime._commit
         seen = []
