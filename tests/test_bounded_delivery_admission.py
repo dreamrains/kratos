@@ -46,7 +46,8 @@ class _ChartCoverageReview(RemainingReview):
         if system != INSTRUCTIONS or not self.missing:
             return response
         body = json.loads(response.text)
-        requests = {slot: part for slot, part in self.wire[-1]['parts'].items() if part['kind']=='request'}
+        requests = {slot: part for slot, part in self.wire[-1]['parts'].items()
+                    if part['kind']=='request' and part.get('purpose')!='business_obligation'}
         assert requests and any(self.original in part['text'] for part in requests.values())
         for slot in requests:
             body['decisions'][slot] = {'disposition':'gap',
@@ -222,7 +223,9 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
     missing_original = (M03_SOURCES[1:] if mode=='partial_chart' else M03_SOURCES
                         if mode in {'unproposed','synonym_missing'} else ())
     reviewer = _ChartCoverageReview(request, missing_original, authorization_permissions='all')
-    reviewer.authorization_permissions = 'all'
+    reviewer.authorization_permissions = (('load_data','start_analysis','compare_periods','tool_search')
+        if mode in {'forbidden','forbidden_late'} else
+        ('load_data','start_analysis','compare_periods','create_chart','tool_search'))
     reviewer.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     app, manager = _app(model, reviewer)
     sid = 'm03_per_source_' + tmp_path.name
@@ -241,7 +244,10 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
     charts = [r for r in receipts if r['tool_name'] == 'create_chart']
     assert len(comparisons) == 6
     c14, = reviewer.authorization_requests
-    assert {slot['name'] for slot in c14['proposed_actions'].values()} == {'compare_periods'}
+    proposal,=c14['proposed_actions'].values()
+    assert proposal['name']=='load_data'
+    first=model.tickets[M03_SOURCES[0]]
+    assert proposal['action']['arguments']=={'name':M03_SOURCES[0],'source':'upload:'+first['upload_id'],'fmt':'','context':''}
     pending = answer['source_snapshot']['requirements'][0].get('pending_deliveries', [])
     missing = {name for d in pending if d['kind'] == 'chart' for name in d['datasets']}
     accepted = [a for a in answer['source_snapshot']['artifacts'] if a['id'] in published_refs(answer, 'artifact')]
@@ -299,13 +305,13 @@ def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_sto
                 return Response(tool_calls=[ToolCall('first-split-preview', previews[0].name, previews[0].arguments)])
             compares = [ToolCall('compare-' + args['name'], name, args) for name, args in self.actions]
             self.actions.clear()
-            return Response(tool_calls=[*previews, *compares])
+            return Response(tool_calls=[*previews[1:], *compares])
 
     request = '先分别预览六个来源的前两行，然后再执行下面的比较。\n' + M03_PROMPT
     author = PreviewAfterFeedback(M03_SOURCES, chart_request=M03_PROMPT, render_charts=False, authorization_permissions='all')
     author.batch_actions = False
     review = _ChartCoverageReview(request, M03_SOURCES, authorization_permissions='all')
-    review.authorization_permissions = ('preview_data', 'compare_periods')
+    review.authorization_permissions = ('load_data','start_analysis','preview_data','compare_periods','tool_search')
     app, manager = _app(author, review)
     sid = 'm03_preview_feedback'
     with app.test_client() as http:
@@ -314,13 +320,13 @@ def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_sto
             'session_id': sid, 'message': request, 'uploads': list(author.tickets.values()),
         }))
         loop, _, answer = _answer(http, manager, sid, events)
-    assert any(kind == 'tool_issue' and row['tool_call_id'] == 'first-split-preview'
-               and row['code'] == 'comparison_preview_pending' for kind, row in events)
+    first_preview,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_call_id']=='first-split-preview']
+    assert first_preview['tool_name']=='preview_data' and first_preview['arguments']=={'name':M03_SOURCES[0],'n':2}
     c14, = review.authorization_requests
     actions = c14['proposed_actions']
-    assert len(actions) == 12
-    assert {(proposal['name'], proposal['action']['arguments']['name']) for proposal in actions.values()} == {
-        (action, dataset) for action in ('preview_data', 'compare_periods') for dataset in M03_SOURCES}
+    proposal,=actions.values()
+    assert proposal['name']=='load_data' and proposal['action']['arguments']=={
+        'name':M03_SOURCES[0],'source':'upload:'+author.tickets[M03_SOURCES[0]]['upload_id'],'fmt':'','context':''}
     receipts = loop.context.analysis_state.tool_receipts
     assert [r['arguments']['name'] for r in receipts if r['tool_name'] == 'preview_data'
             and r['arguments']['n'] == 2] == M03_SOURCES
@@ -345,12 +351,15 @@ def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_sto
                 comparison['period_a'], comparison['period_b'] = comparison['period_b'], comparison['period_a']
             self.charts = [('create_chart', {
                 'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'period',
-                'y_col': 'unknown_metric' if fault == 'metric' else 'amount', 'scale_mode': 'raw', 'title': 'wrong proof'})]
+                'y_col': 'unknown_metric' if fault == 'metric' else 'amount', 'scale_mode': 'raw',
+                'title': 'wrong proof','result_ref':'$comparison_result:'+sources[0]})]
 
     author = _WrongMetric(M03_SOURCES, authorization_permissions='all')
-    review = RemainingReview(authorization_permissions='all')
+    review = RemainingReview(proposals=comparison_registration(M03_SOURCES,M03_PROMPT,chart_type='bar')[1]['obligations'],
+                            authorization_permissions='all')
     review.authorization_permissions = 'all'
     review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
+    review.review_titles.add('wrong proof')
     with app.test_client() as http:
         tickets = {name: _upload(http, name) for name in M03_SOURCES}
         author.tickets = dict(tickets)
