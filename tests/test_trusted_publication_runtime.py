@@ -141,7 +141,7 @@ def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine, m
     scope = None if kind == 'knowledge' else {'datasets': ['orders'], 'quantity': 'rows'}
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = AppClient(loop, None if kind == 'knowledge' else 'describe_dataset', {'name': 'orders'}, authorization_permissions='none' if kind == 'knowledge' else 'all')
+    loop.client = loop.auxiliary_llm_client = AppClient(loop, None if kind == 'knowledge' else 'describe_dataset', {'name': 'orders'}, authorization_permissions='none' if kind == 'knowledge' else 'all')
     if streaming:
         declare_review_original(loop, original=content)
         events = list(loop.stream_turn(content))
@@ -216,7 +216,6 @@ def test_group_comparison_preserves_all_groups_including_new_group(engine):
     from data_agent.agent.publication.native import resolve_native_products
     loop,_=engine
     persist_original_data(loop,"orders",pd.DataFrame({"day":pd.to_datetime(["2026-09-01"]*4+["2026-09-07"]*5),"group":["A","B","C","D","A","B","C","D","NEW"],"amount":[1,2,3,999,2,4,6,1998,8]}))
-    from tests.support.publication_inputs import persist_original_data
     assert loop.context.workspace.persist_dataset(loop.session_id,'orders')
     loop.context.workspace.save_meta(loop.session_id)
     rid,result=execute(loop,"compare_periods",{"name":"orders","date_col":"day","metrics":"amount","dimensions":"group","period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"})
@@ -290,7 +289,7 @@ def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_
     record = service.checkpoint(loop.session_id)
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    loop.client = loop.auxiliary_llm_client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
     declare_review_original(loop, original='确认金额口径并计算记录数')
 
     def resume(response=answer, key='business_answer'):
@@ -417,6 +416,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
         def __init__(self):
             super().__init__()
             self.material = []
+            self.rewrite_views = []
 
         def chat(self, messages, system='', tools=None, **kwargs):
             if is_authorization_request(tools):
@@ -427,6 +427,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             from tests.support.rewrite_author import supplied_material, rewrite_response
             slot, = [slot for slot, answer in view['answer_slots'].items() if answer == selected['answer_id']]
+            self.rewrite_views.append(deepcopy(view))
             self.material.append(supplied_material(view, messages, slot))
             return rewrite_response(view, source_answer=slot, audience='plain', scope='turn',
                                     content=[], call_id='exact_reword')
@@ -443,19 +444,31 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
     assert state.tool_receipts == receipts
 
     reference_path = cfg.sessions_resolved / loop.session_id / selected['path']
+    original_bytes = reference_path.read_bytes()
     before = deepcopy(state.accepted_answers)
+    missing_reads = []
     with monkeypatch.context() as fault:
         read_bytes = Path.read_bytes
         def selected_missing(path):
             if path == reference_path:
+                missing_reads.append(path)
                 raise FileNotFoundError(path)
             return read_bytes(path)
         fault.setattr(Path, 'read_bytes', selected_missing)
         declare_review_original(loop,original='请再次改写刚才所指的原记录清单。')
         loop.run_turn_structured('请再次改写刚才所指的原记录清单。')
         assert state.accepted_answers == before and state.tool_receipts == receipts
-        assert model.material == [material]
+        assert missing_reads  # Selected reuse must cross the physical original boundary.
+        # Canonical public prose remains navigation context. It must not turn
+        # into a qualified source projection when the selected original is gone.
+        for view in model.rewrite_views[1:]:
+            slot, = [slot for slot, aid in view['answer_slots'].items() if aid == selected['answer_id']]
+            supplied = view['answer_materials'][slot]
+            assert supplied['context_only'] is True
+            assert not {'claims', 'outcomes'} & supplied.keys()
+            assert not view.get('rewrite_material') and not view.get('read_answer_sources')
         assert read_answer(loop.session_id, other) == other_answer
+    assert reference_path.read_bytes() == original_bytes
     assert read_answer(loop.session_id, selected) == original
 
 
@@ -522,20 +535,27 @@ def test_curve_scale_original_confirmation_survives_compaction(engine):
     import pandas as pd
     loop,cfg=engine
     persist_original_data(loop,"orders",pd.DataFrame({"day":range(1,8),"retention":[.55,.42,.31,.24,.18,.13,.1]}))
-    request(loop,"解释留存序列",{'kind': 'series', 'scope': {'datasets': ['orders'], 'metrics': ['retention']}})
+    root=request(loop,"解释留存序列",{'kind': 'series', 'scope': {'datasets': ['orders'], 'metrics': ['retention']}})
     service,candidate=_current_curve_mapping(loop)
     service.respond(loop.session_id,candidate.confirmation_id,"fraction",service.checkpoint(loop.session_id).version,"scale_answer")
     for i in range(12): loop.messages.extend([{"role":"assistant","content":"已说明方法及其适用限制。"*80},{"role":"user","content":"后续咨询"+str(i),"request_id":"later_"+str(i)}])
     compacted=compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="只保留方法摘要。")),loop.messages,CompactState())
     save_session(compacted,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v2"},merge_protect=False)
     loop.messages[:]=compacted;loop._last_jsonl_idx=len(compacted)
-    rid,_=execute(loop,"curve_fitting",{"name":"orders","x_col":"day","y_col":"retention"})
-    point=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
-    assert point["unit"]=="proportion" and point["value"]==.1
-    archive=cfg.sessions_resolved/loop.session_id/"transcripts"/compacted[0]["canonical_transcript"]["filename"]
-    archive.write_text("tampered",encoding="utf-8")
+    from data_agent.agent.request_context import bind_confirmation_request
+    # Resume the original card's request, as the actual typed control response
+    # does. The later independent consultation is not that card's owner.
+    with bind_confirmation_request(loop.session_id,root['source_message_ref']):
+        rid,_=execute(loop,"curve_fitting",{"name":"orders","x_col":"day","y_col":"retention"})
+        point=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
+        assert point["unit"]=="proportion" and point["value"]==.1
     point=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
     assert point["unit"] is None and point["value"]==.1
+    with bind_confirmation_request(loop.session_id,root['source_message_ref']):
+        archive=cfg.sessions_resolved/loop.session_id/"transcripts"/compacted[0]["canonical_transcript"]["filename"]
+        archive.write_text("tampered",encoding="utf-8")
+        point=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0] if c["basis_refs"][0]["result_path"]==["points",6,"y"])
+        assert point["unit"] is None and point["value"]==.1
 
 
 @pytest.mark.parametrize("fault",[None,"save_failure"])
@@ -554,7 +574,7 @@ def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engi
             if response.has_tool_calls: response.text="Unaccepted intermediate assertion: 999 rows."
             return response
     actual_arguments={"name":"orders","record_count":True,"sum_columns":[]}
-    loop.client=IntermediateClient(loop, 'describe_dataset', actual_arguments, authorization_permissions='all')
+    loop.client=loop.auxiliary_llm_client=IntermediateClient(loop, 'describe_dataset', actual_arguments, authorization_permissions='all')
     if fault:
         import data_agent.session.history as store
         original=store.commit_accepted_answer
@@ -598,7 +618,7 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
     first = 'Compute current row count'
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    loop.client = loop.auxiliary_llm_client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
     declare_review_original(loop, original=first)
     original = loop.run_turn_structured(first).content
     first_ref = load_session(loop.session_id)['messages'][-1]['answer_ref']
@@ -612,7 +632,7 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
             if '</accepted_answer_contract>' in system:
                 self.main_messages = deepcopy(messages)
             return super().chat(messages, system=system, **kwargs)
-    loop.client = Capture(loop, authorization_permissions='none')
+    loop.client = loop.auxiliary_llm_client = Capture(loop, authorization_permissions='none')
     declare_review_original(loop, original=current)
     response = loop.run_turn_structured(current).content
     ref = load_session(loop.session_id)['messages'][-1]['answer_ref']
@@ -637,7 +657,7 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
     first = 'Compute current row count'
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    loop.client = loop.auxiliary_llm_client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
     declare_review_original(loop, original=first)
     loop.run_turn_structured(first)
     state = loop.context.analysis_state
@@ -759,7 +779,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     from data_agent.agent.publication.accepted_answers import hypothesis_fragment_current
     from data_agent.agent.publication.snapshots import snapshot_for_turn
     current=snapshot_for_turn(loop,_save=False).as_dict()
-    candidate=next((p for p in current['hypotheses'] if p['hypothesis_id']==hid),None)
+    candidate=next((p for p in current.get('hypotheses',()) if p['hypothesis_id']==hid),None)
     reusable=hypothesis_fragment_current(trace,part,candidate,
         {c['id']:c for c in answer['source_snapshot']['claims']},{c['id']:c for c in current['claims']},
         execution_scope=candidate_execution_scope(state,part,answer['source_snapshot'].get('hypothesis_execution_contexts',{})))
