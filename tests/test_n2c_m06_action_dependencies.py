@@ -46,12 +46,14 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
         permissions = [json.loads(row['messages'][-1]['content']) for row in dispatches
                        if row['purpose'] == 'execution_authorization']
         permission, = permissions
-        aggregate, = [row['action']['arguments'] for row in permission['proposed_actions'].values()
-                      if row['name'] == 'transform_data']
-        parameters = json.loads(aggregate['params'])
-        assert aggregate['operation'] == 'group_aggregate' and parameters['group_by'] == ['channel']
-        assert parameters['agg'] == {name: ['sum'] for name in
-                                                ['incremental_revenue', 'coupon_cost', 'channel_cost']}
+        first_load, = [row['action']['arguments'] for row in permission['proposed_actions'].values() if row['name']=='load_data']
+        assert first_load=={'source':'upload:'+ticket['upload_id'],'name':'m06_promo','fmt':'','context':''}
+        aggregate, = [json.loads(call['function']['arguments']) for message in loop.messages
+            if message.get('role')=='assistant' for call in message.get('tool_calls',())
+            if call['function']['name']=='transform_data']
+        assert aggregate['operation'] == 'group_aggregate' and aggregate['group_by'] == ['channel']
+        assert aggregate['aggregations'] == [{'column':name,'functions':['sum']} for name in
+                                            ['incremental_revenue','coupon_cost','channel_cost']]
         options = [option for option in card['options'] if option['value'] != 'unconfirmed']
         assert [json.loads(option['value'])['cost_columns'] for option in options] == [
             ['coupon_cost'], ['coupon_cost', 'channel_cost']]

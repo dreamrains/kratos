@@ -19,7 +19,7 @@ class BudgetExceeded(RuntimeError):
 
     @property
     def closes_tools(self) -> bool:
-        return self.code in {"tool_calls", "elapsed_time", "fallback_calls", "repeated_nonblocking_permission"}
+        return self.code in {"tool_calls", "elapsed_time", "fallback_calls", "repeated_nonblocking_permission", "consecutive_tool_errors"}
 
 
 # Meta tools: record intermediate analysis artifacts and interact with user.

@@ -51,7 +51,7 @@ def test_archived_answer_component_excludes_old_products_and_preserves_originals
                 'context_claim_ids':[],'open_purposes':[],
                 'gap':{'status':'evidence_insufficient','reason':'本候选未选择原独立图表，旧交付声明不能自动继承。'},
                 'withdrawn':False}],claims=host['claims'],artifacts=[],
-            data_identities=host['data_identities'],plan_id=host['plan_id'],uses_result_context=True)
+            data_identities=host['data_identities'],uses_result_context=True)
         answer=compose_component(PublicationService(snapshot),sections=[]).as_dict()
     assert not answer['artifact_refs']
     assert span_text(original, stale) not in answer['body']

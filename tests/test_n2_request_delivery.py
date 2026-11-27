@@ -152,7 +152,7 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
     class ChartMain(DirectMain):
         def chat(self,messages,system='',**kwargs):
             response=super().chat(messages,system=system,**kwargs)
-            if fault=='changed_source':
+            if fault=='changed_source' and any(call.name=='create_chart' for call in response.tool_calls):
                 from tests.support.publication_runtime import public_product_slots
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 for call in response.tool_calls:
@@ -264,11 +264,12 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
                         and row['target'].get('statistic') in {'rows','sum'}]
             return response
     main = AnalysisProducts('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']}, authorization_permissions='all')
+    main.authorization_files=[{'path':str(path),'sha256':'sha256:'+__import__('hashlib').sha256(original).hexdigest()}]
     main.actions.insert(0, (tool, {'path':path.name} if tool=='read_file' else {'pattern':'*.json'}))
-    main.actions.insert(0, ('start_analysis', {'datasets':['orders'], 'obligations':[
-        {'dataset':'orders','source_text':'报告记录数和amount合计'}]}))
+    proposals=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}]
+    main.actions.insert(0, ('start_analysis', {'datasets':['orders'], 'obligations':proposals}))
     loop.client = loop.auxiliary_llm_client = main
-    declare_review_original(loop,original='分析orders并报告记录数和amount合计，保留来源。')
+    declare_review_original(loop,original='分析orders并报告记录数和amount合计，保留来源。',proposals=proposals)
     loop.run_turn_structured('分析orders并报告记录数和amount合计，保留来源。')
     state = loop.context.analysis_state
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
@@ -469,6 +470,16 @@ def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, 
     pairs = {('amount', 'sum'), ('cost', 'mean')}
 
     class ExactProducts(ReturnAuthor):
+        def review_live(self,view):
+            response=super().review_live(view)
+            if omit_mean:
+                body=json.loads(response.text)
+                for slot,row in view['parts'].items():
+                    if row['kind']=='request' and row.get('purpose')!='business_obligation':
+                        body['decisions'][slot]={'disposition':'gap','reason':'测量结果（orders / cost / 均值）：未计算'}
+                response.text=json.dumps(body,ensure_ascii=False)
+            return response
+
         def chat(self, messages, system='', tools=None, **kwargs):
             response = super().chat(messages, system=system, tools=tools, **kwargs)
             for call in response.tool_calls:
@@ -481,12 +492,15 @@ def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, 
             return response
 
     author = ExactProducts(original, [
-        ('start_analysis', {'datasets': ['orders']}),
+        ('start_analysis', {'datasets': ['orders'],'obligations':[
+            {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}},
+            {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['cost'],'quantity':'mean'}}]}),
         ('describe_dataset', {'name': 'orders', 'record_count': False,
                               'sum_columns': ['amount'] if omit_mean else ['amount', 'cost']}),
     ], ('start_analysis', 'describe_dataset'), [], select=None)
     if not batched:
         author.authored_business_batch.clear()
+        author.batch_actions=False
     sdk = []
     answer = run(loop, author, sdk, streaming=True)
     c14 = [row for row in sdk if row['purpose'] == 'execution_authorization']

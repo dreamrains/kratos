@@ -103,7 +103,7 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(http_engine, tmp
         assert len(front)==len(model.authorization_requests)==1
         proposed, = model.authorization_requests[0]['proposed_actions'].values()
         assert proposed['name']=='load_data'
-        assert proposed['action']['arguments']=={'source':'upload:'+ticket['upload_id'],'name':'原始金额'}
+        assert proposed['action']['arguments']=={'source':'upload:'+ticket['upload_id'],'name':'原始金额','fmt':'','context':''}
         assert all(not call['stream'] for call in front)
         assert any('distribution_analysis' in call['tools'] for call in main_calls), 'The original raw calculation response must actually be reached'
         assert raw.fault_emitted is (fault!='none'), 'A preliminary permission or discovery failure cannot stand in for the raw SDK fault'

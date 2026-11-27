@@ -65,7 +65,7 @@ def test_business_completion_consumes_actual_owned_current_effect(engine,fault,h
     model,_=run(loop,'同一业务换成新表重新计算。',[
         ('load_data',{'source':str(path),'name':'orders_v2'}),
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_v2'}),
-        ('describe_dataset',{'name':'orders_v2','record_count':False,'sum_columns':['amount']})], authorization_permissions='all')
+        ('describe_dataset',{'name':'orders_v2','record_count':False,'sum_columns':['amount']})], authorized_files=(path,), authorization_permissions='all')
     request=deepcopy(host_reviews[-1]);part=next(p for p in request['parts'] if p.get('text')=='同一业务换成新表重新计算。')
     from data_agent.agent.publication.review_contract import PROTOCOL
     assert model.audit_requests[-1]['protocol'] == PROTOCOL
@@ -144,6 +144,7 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
         ('describe_dataset',dict(args,name='orders_v2'))]
     model=ReturnAuthor(prompt,actions,[name for name,_ in actions],[],
         select='当前业务A查看orders前三行并计算总额。')
+    model.authorization_files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=prompt)
     result=loop.run_turn_structured(prompt)
@@ -281,7 +282,7 @@ def test_explicit_independent_new_business_total30_keeps_old_business_and_answer
     model,result=run(loop,'另建独立业务B：加载新文件并计算新表amount总额；保留业务A与旧答。',[
         ('load_data',{'source':str(path),'name':'independent30'}),
         ('start_analysis',{'datasets':['independent30']}),
-        ('describe_dataset',{'name':'independent30','record_count':False,'sum_columns':['amount']})], authorization_permissions='all')
+        ('describe_dataset',{'name':'independent30','record_count':False,'sum_columns':['amount']})], authorized_files=(path,), authorization_permissions='all')
     assert len(state.accepted_answers)==2,result
     fresh=read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in fresh['requirement_outcomes'])

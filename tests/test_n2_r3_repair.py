@@ -228,7 +228,12 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(htt
                     if p['kind']=='request':raw['decisions'][slot]={'disposition':'gap','reason':'旧六探索图不能完成原六正式图义务。'}
                 return Response(text=json.dumps(raw,ensure_ascii=False))
             return response
-    reviewer=Gap(authorization_permissions='all');app,manager=_app(main,reviewer)
+    reviewer=Gap(authorization_permissions='all')
+    with ZipFile(base/'natural-run.zip') as archive:
+        captured=json.loads(archive.read('tmp/n2-real-1110-r3a/sessions/'+sid+'/conversation.json'))
+    reviewer.review_originals.update(m['content'] for m in captured
+        if m.get('role')=='user' and not m.get('is_confirmation_response'))
+    app,manager=_app(main,reviewer)
     with app.test_client() as http:
         refresh=http.get('/api/sessions/'+sid);assert refresh.status_code==200
         loop=manager.get_or_create(session_id=sid)

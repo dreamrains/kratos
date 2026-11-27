@@ -515,7 +515,7 @@ def _create_execution_authorization_owner():
             owner_row = item['id'] in owners
             group = ('business', item['business_requirement_id']) if owner_row or item['business_requirement_id'] in exact_owners or rid in changes or rid in references else ('request', rid)
             groups.setdefault(group, []).append(rid)
-        exact, explicit, optional, exclude = [], [], [], set()
+        exact, optional, exclude = [], [], set()
         omissions = []
         missing_exact = {by_request[rid]['business_requirement_id'] for rid in by_request
                          if rid not in originals and by_request[rid]['business_requirement_id'] in exact_owners}
@@ -540,14 +540,15 @@ def _create_execution_authorization_owner():
                     if is_referenced:
                         omissions.append({'business_id': key, 'request_ids': request_ids, 'reason': 'canonical_original_unavailable'})
                     continue
-            if kind == 'business' and key in exact_owners:
+            if kind == 'business' and (key in exact_owners or is_referenced):
+                # Literal competitors are decision context, including negative
+                # aliases. Supply their full original and effective revisions
+                # through the existing complete SDK capacity check as well.
                 exact.append(request_ids)
-            elif is_referenced:
-                explicit.extend(request_ids)
             else:
                 optional.append((key, request_ids))
-        # Competing literal matches share the budget before any candidate
-        # gets more text or unrelated history is considered.
+        # Relevant originals and effective changes remain complete; unrelated
+        # history alone shares the incidental allowance.
         rows = []
         for request_ids in exact:
             # Exact proposed identities use the existing complete SDK request
@@ -556,18 +557,11 @@ def _create_execution_authorization_owner():
             group_rows = [verified_row(rid) for rid in request_ids]
             rows.extend(group_rows)
             remaining = max(0, remaining-sum(map(_history_row_size, group_rows)))
-        ranked_rows = _fit_business_rows([verified_row(rid) for rid in explicit], remaining, references, allow_excerpt=True)
-        if explicit and not ranked_rows:
-            for owner in sorted({by_request[rid]['business_requirement_id'] for rid in explicit}):
-                omissions.append({'business_id': owner, 'reason': 'candidate_exceeds_history_capacity',
-                    'request_ids': [rid for rid in explicit if by_request[rid]['business_requirement_id'] == owner]})
-        rows.extend(ranked_rows)
         bindings = {}
         for row in rows:
             answers = bindings.setdefault(row['business_id'], [])
             if 'answer_ref' in row:
                 answers.append(row['answer_ref'])
-        remaining -= sum(map(_history_row_size, ranked_rows))
         for key, request_ids in optional:
             if remaining <= 0:
                 break

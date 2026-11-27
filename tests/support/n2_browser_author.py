@@ -296,17 +296,6 @@ class M06MatrixAuthor:
         ticket, = view['current_uploads']['uploads']
         assert ticket['filename'] == ('M06-promo.csv' if index == 2 else 'M06-promo-v2.csv')
         actions = _accounting_actions('m06_promo', source='upload:'+ticket['upload_id'], reload=index==4)
-        dispatch = model.chat
-        proposed = False
-
-        def chat(messages, system='', tools=None):
-            nonlocal proposed
-            if '</accepted_answer_contract>\n' in system and not proposed:
-                proposed = True
-                model.actions = [transform]
-                return Response(tool_calls=[ToolCall(f'm06_formula_{i}', name, args)
-                                            for i,(name,args) in enumerate(actions)])
-            return dispatch(messages, system=system, tools=tools)
-
-        model.chat = chat
+        model.actions=actions
+        model.coalesce_tools={'ask_user_question','transform_data'}
         return model

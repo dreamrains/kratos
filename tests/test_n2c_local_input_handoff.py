@@ -360,7 +360,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
     from tests.test_shared_contract_normal_chains import _raw,_answer,_cold_refresh_answer
     _,cfg=http_engine
     first=_Main([('start_analysis',{'datasets':['orders']}),
-        ('describe_dataset',{'name':'orders','record_count':True})],[])
+        ('describe_dataset',{'name':'orders','record_count':True})],[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'},{'kind':'effect','action':'load_data'}])
     review=RemainingReview(authorization_permissions='all')
     app,manager=_app(first,review);sid='default_load_source'
     with app.test_client() as http:

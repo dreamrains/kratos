@@ -1226,7 +1226,12 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         c14, = [r for r in requests if r['purpose']=='execution_authorization']
         assert requests[0]['purpose'] == 'main' and requests.index(c14) > 0
         doc = json.loads(c14['messages'][-1]['content'])
-        assert doc['history_candidates_incomplete'] is True
+        # Complete relevant originals use the actual SDK capacity, not the
+        # retired incidental-history excerpt limit. The independent C14 still
+        # denies the intentionally wrong business and retains only this input.
+        assert not doc.get('history_candidates_incomplete',False)
+        assert {original,amendment,other} <= {row['text'] for row in doc['prior_business']}
+        assert not any('text_excerpt' in row for row in doc['prior_business'])
         assert 'prior_reference_incomplete' not in doc
         assert doc['schema'] == 'request_execution_authorization.v5'
         state = loop.context.analysis_state
@@ -1237,7 +1242,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
         response, = raw['tool_calls']
         granted = response['arguments']['business_scope']
         assert granted['businesses'] == []
-        assert granted['datasets'] == (['independent'] if mixed else [])
+        assert {row['source_ref'] for row in granted['sources']} == ({'independent'} if mixed else set())
         assert all(row['path'].startswith('upload:') for row in granted['files'])
         assert len(granted['files']) == int(mixed)
         assert record['business_scope'] == granted
