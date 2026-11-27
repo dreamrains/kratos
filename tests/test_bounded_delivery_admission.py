@@ -1,9 +1,11 @@
-"""Bounded local chart license and the M06 host-rendered single next step.
+"""Bounded chart evidence and one reviewed next step for missing data.
 
 The 8fb5051 originals pinned the two delivery gaps: M03's charts surfaced
 after the comparisons consumed the original single C14, and M06's confirmed
 missing object stopped the turn without any user-visible step. These
 witnesses drive the same round structure through the normal HTTP entry.
+Current M06 authors provide the action in the single review; the host retains
+the actual missing-data gap, without the retired missing_source protocol.
 """
 import io
 import json
@@ -35,7 +37,8 @@ def html_charts(monkeypatch):
 
 class _ChartCoverageReview(RemainingReview):
     def __init__(self, original, missing, *, authorization_permissions='none'):
-        super().__init__(proposals=comparison_registration(M03_SOURCES,original,chart_type='bar')[1]['obligations'],
+        super().__init__(originals=[original],texts=['各来源单位未声明；相邻两日比较不证明因果。'],
+                         proposals=comparison_registration(M03_SOURCES,original,chart_type='bar')[1]['obligations'],
                          authorization_permissions=authorization_permissions)
         self.original, self.missing = original, tuple(missing)
 
@@ -347,12 +350,36 @@ def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_sto
         def __init__(self, sources, *, authorization_permissions='none'):
             super().__init__(sources, authorization_permissions=authorization_permissions)
             if fault == 'window':
+                from copy import deepcopy
                 comparison = self.actions[1][1]
+                control=deepcopy(comparison)
                 comparison['period_a'], comparison['period_b'] = comparison['period_b'], comparison['period_a']
+                self.actions.append(('compare_periods',control))
             self.charts = [('create_chart', {
                 'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'period',
                 'y_col': 'unknown_metric' if fault == 'metric' else 'amount', 'scale_mode': 'raw',
                 'title': 'wrong proof','result_ref':'$comparison_result:'+sources[0]})]
+
+        def chat(self,messages,system='',tools=None,**kwargs):
+            if (fault=='window' and '</accepted_answer_contract>\n' in system and self.charts
+                    and not self.actions and not self.chart_round):
+                import re
+                from tests.support.component_drafts import model_product_slots
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                correct,=[row for row in model_product_slots(view).values() if comparison(row)
+                    and row['target']['dataset']==M03_SOURCES[0]
+                    and row['target']['business_product']['parameters']['period_a']=='2026-09-01~2026-09-01']
+                calls={call['id']:call['function'] for message in messages for call in message.get('tool_calls',[])}
+                wrong=[]
+                for message in messages:
+                    call=calls.get(message.get('tool_call_id'),{})
+                    if call.get('name')!='compare_periods':continue
+                    args=call['arguments'];args=json.loads(args) if isinstance(args,str) else args
+                    if args['name']==M03_SOURCES[0] and args['period_a']=='2026-09-02~2026-09-02':
+                        wrong.append(re.search(r'\[detail: (tool_outputs/[^\] ]+_detail\.json)\]',message['content']).group(1))
+                wrong_path,=wrong
+                self.charts[0][1].update(result_ref=wrong_path,evidence_ids=correct['ref'])
+            return super().chat(messages,system=system,tools=tools,**kwargs)
 
     author = _WrongMetric(M03_SOURCES, authorization_permissions='all')
     review = RemainingReview(proposals=comparison_registration(M03_SOURCES,M03_PROMPT,chart_type='bar')[1]['obligations'],
@@ -378,11 +405,14 @@ def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_sto
         root = _current_root(state, _last_request_id(loop))
         compares = [r for r in state.tool_receipts if r['tool_name'] == 'compare_periods'
                     and r['request_requirement_id'] == root['id']]
-        assert len(compares) == 6
+        assert len(compares) == (7 if fault=='window' else 6)
         # The named-gap delivery keeps the verified comparisons and no chart.
         charts = [r for r in state.tool_receipts if r['tool_name'] == 'create_chart'
                   and r['request_requirement_id'] == root['id']]
         assert charts == []
+        if fault=='window':
+            assert any(name=='tool_issue' and event.get('name')=='create_chart'
+                       and event.get('code')=='chart_evidence_binding_mismatch' for name,event in events)
 
 
 @pytest.mark.parametrize('new_manager', [False, True])
@@ -393,12 +423,12 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
     actions = [missing_orders_action()]
     request = M06_PROMPT
     if equivalent_step:
-        step = actions[0][1]['missing_source']
         alternative = '找不到这张表就只说现在该先做什么'
-        request = request.replace(step['next_step_text'], alternative)
-        step['next_step_text'] = alternative
+        request = request.replace('并只给一个具体下一步动作', alternative)
+    next_step='下一步：请上传 missing_orders 对应的原始文件；收到文件前不执行分析。'
     author = ReceiptAuthor(actions, lambda row: False,
-                           [{'purpose': 'knowledge', 'text': '尚未取得该数据集；原分析未完成。'}], authorization_permissions='all')
+                           [{'purpose': 'knowledge', 'text': '尚未取得该数据集；原分析未完成。'},
+                            {'purpose':'conditional_action','text':next_step}], authorization_permissions='all')
     review = RemainingReview(authorization_permissions='all')
     review.authorization_permissions = 'all'
     review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
@@ -406,10 +436,10 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
         manager._client_factory = lambda **_: author
         manager._auxiliary_client_factory = lambda: review
         review.review_originals.add(request)
-        review.review_texts.update(['尚未取得该数据集；原分析未完成。','会前发一份议程，请每位参与者带来一条观察。'])
+        review.review_texts.update(['尚未取得该数据集；原分析未完成。',next_step,'会前发一份议程，请每位参与者带来一条观察。'])
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': request}))
         assert not author.errors, author.errors
-        _, _, answer = _answer(http, manager, sid, events)
+        _, saved, answer = _answer(http, manager, sid, events)
         loop = manager.get(sid)
         state = loop.context.analysis_state
         root = _current_root(state, _last_request_id(loop))
@@ -431,13 +461,16 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
     else:
         loop.client = consultation
     with app.test_client() as http:
+        prior=http.get('/api/sessions/'+sid).get_json()
+        assert any(row.get('answer_ref')==saved['answer_ref'] and row['content']==answer['body']
+                   for row in prior['messages'])
         review.review_originals.add(question)
         review.review_texts.update(['尚未取得该数据集；原分析未完成。','会前发一份议程，请每位参与者带来一条观察。'])
         events = _events(http.post('/api/chat', json={'session_id': sid, 'message': question}))
         fresh, _, reply = _answer(http, manager, sid, events)
         current = _current_root(fresh.context.analysis_state, _last_request_id(fresh))
         assert not _turn_data_actions(fresh, current)
-        assert '会前发一份议程' in reply['body'] and 'missing_orders' not in reply['body']
+        assert '会前发一份议程' in reply['body'] and 'missing' not in reply['body']
         assert [o['status'] for o in reply['requirement_outcomes']] == ['answered']
 
 
@@ -445,28 +478,51 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
 def test_missing_source_proposal_checks_the_original_object_and_next_step(tmp_path, isolated_storage, mode):
     _, arguments = missing_orders_action()
     request = M06_PROMPT
-    proposal = arguments['missing_source']
-    if mode == 'absence-only':
-        del proposal['next_step_text']
-    elif mode == 'wrong-object':
+    content=[]
+    if mode == 'wrong-object':
         arguments['datasets'] = ['other_orders']
     elif mode == 'unbound-next-step':
-        proposal['next_step_text'] = '另外提供一个下一步'
-    else:
-        request = request.replace(proposal['next_step_text'], '不要提供任何下一步')
-        proposal['next_step_text'] = '提供任何下一步'  # Exact substring, with omitted negation.
-    model = ReceiptAuthor([('start_analysis', arguments)], lambda _: False, authorization_permissions='all')
-    review = RemainingReview(authorization_permissions='all')
+        content=[{'purpose':'conditional_action','text':'另外提供一个下一步'}]
+    elif mode == 'negated-next-step':
+        request = request.replace('并只给一个具体下一步动作','不要提供任何下一步')
+        content=[{'purpose':'conditional_action','text':'提供任何下一步'}]
+    class NegativeReview(RemainingReview):
+        def review_live(self,view):
+            response=super().review_live(view)
+            document=json.loads(response.text)
+            for slot,part in view['parts'].items():
+                if part['kind']=='request' or part['kind']=='text':
+                    document['decisions'][slot]={'disposition':'gap',
+                        'reason':'原问分析未完成；所提内容未提供受本轮允许的具体动作。'}
+            from data_agent.llm.client import Response
+            return Response(text=json.dumps(document,ensure_ascii=False))
+    model = ReceiptAuthor([('start_analysis', arguments)], lambda _: False,content)
+    review = NegativeReview(originals=[request],texts=[part['text'] for part in content],authorization_permissions='none')
     app, manager = _app(model, review)
+    if mode=='wrong-object':
+        import pandas as pd
+        from contextvars import Context
+        from data_agent.agent.context import use_agent_context
+        from tests.support.publication_inputs import persist_original_data
+        private=manager.get_or_create('missing_scope')
+        def seed_private():
+            with use_agent_context(private.context):
+                persist_original_data(private,'other_orders',pd.DataFrame({'private_amount':[997]}))
+        Context().run(seed_private)
     with app.test_client() as http:
-        review.review_originals.add(request)
         events = _events(http.post('/api/chat', json={'session_id': 'missing_scope', 'message': request}))
-        _, _, answer = _answer(http, manager, 'missing_scope', events, audit_status='incomplete')
-    assert not review.authorization_requests
+        (tmp_path/'missing-source-current-originals.json').write_text(json.dumps({
+            'original':request,'mode':mode,'events':events,'authorization':review.authorization_requests,
+            'review':review.wire,'author_errors':model.errors},ensure_ascii=False),encoding='utf-8')
+        _, _, answer = _answer(http, manager, 'missing_scope', events)
+    assert len(review.authorization_requests)==(1 if mode=='wrong-object' else 0)
     assert not manager.get('missing_scope').context.analysis_state.tool_receipts
     body = answer['body']
-    assert '请上传' not in body and 'other_orders' not in body
-    if mode == 'absence-only':
+    assert '请上传' not in body and 'other' not in body and '997' not in body
+    assert not any(t['kind']=='text' and t.get('purpose')=='conditional_action'
+                   and t['disposition']=='accepted' for t in answer['render_trace'])
+    assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
+    if mode != 'wrong-object':
         assert 'missing' in body and '缺少' in body
     else:
         assert not any(req.get('gap_context', {}).get('code') == 'dataset_missing'
