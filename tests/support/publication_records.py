@@ -7,7 +7,7 @@ from data_agent.tools.registry import registry
 from tests.support.publication_runtime import _NativeProductModel
 
 
-def _current_record_author(actions, choose, *, permissions=None, available=True):
+def _current_record_author(actions, choose, *, permissions, available=True, sql_connections=()):
     from tests.test_n2_multiturn_context import fixed_client
     from tests.test_n2_publication_simplification import ReceiptAuthor
     from tests.test_shared_contract_normal_chains import _app
@@ -15,10 +15,8 @@ def _current_record_author(actions, choose, *, permissions=None, available=True)
     author = ReceiptAuthor(actions, choose)
     author.coalesce_tools = {name for name, _ in actions}
     reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=available,
-        authorization_permissions=('tool_search', 'load_data', *author.coalesce_tools)
-        if permissions is None else permissions)
-    reviewer.authorization_sql_connections=tuple(dict.fromkeys(
-        args['connection_string'] for name,args in actions if name=='load_sql'))
+        authorization_permissions=permissions)
+    reviewer.authorization_sql_connections=tuple(sql_connections)
     sdk = []
     app, manager = _app(fixed_client(author, sdk), fixed_client(reviewer, sdk))
     return author, reviewer, app, manager, sdk

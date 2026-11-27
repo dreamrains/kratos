@@ -36,7 +36,7 @@ def authorize_scope(loop,datasets=('bound',)):
         'method_limits':[],
         'answer_refs':[],
         'output_limits':[]}
-    loop.auxiliary_llm_client=FixedAuthorizationClient(permitted='all',business_scope=scope)
+    loop.auxiliary_llm_client=FixedAuthorizationClient(permitted='none',business_scope=scope)
     name='preview_data' if datasets else 'ask_user_question'
     args={'name':datasets[0],'n':1} if datasets else {'question':'确认当前范围。'}
     authorize_once(loop,proposed=[ToolCall('scope-original',name,args)])

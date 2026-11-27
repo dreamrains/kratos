@@ -109,7 +109,8 @@ def test_normal_planning_context_then_native_user_delivery_s3_planning(engine, t
     _, cfg = engine
     content = '加载上传数据并将其命名为experiment；先登记分析需求或展示草案作为规划上下文，再报告当前真实记录数。'
     actions = [(action, _planning_args(action, _planning_payload(action, 'new_' + action))), ('start_analysis', {'datasets': ['experiment']}), ('describe_dataset', {'name': 'experiment', 'record_count': True})]
-    model, reviewer, app, manager, sdk = _current_record_author(actions, _record_row)
+    model, reviewer, app, manager, sdk = _current_record_author(actions, _record_row,
+        permissions=('load_data','start_analysis','describe_dataset','record_data_requirement','record_analysis_spec','tool_search'))
     sid = 'p_' + hashlib.sha256((action + '_' + mode).encode('utf-8')).hexdigest()[:10]
     raw = b'amount\n10\n20\n30\n'
     prompt = content + '\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
@@ -180,7 +181,8 @@ def test_saved_planning_record_has_original_effect_without_business_or_data_fact
     spec=dict(kind='operation',scope=dict(operation=dict(action=action,arguments=arguments)))
     content='只保存这份研究草案，不执行数据分析；草案中9999不是已经测得的记录数。'
     model, reviewer, app, manager, sdk = _current_record_author(
-        [(action, arguments)], lambda row: row['kind'] == 'effect', available=review_kind == 'operation')
+        [(action, arguments)], lambda row: row['kind'] == 'effect', available=review_kind == 'operation',
+        permissions=('record_data_requirement','record_analysis_spec','tool_search'))
     sid='sv_'+str(_planning_actions.index(action))+'_'+review_kind[0]
     with app.test_client() as http:
         reviewer.review_originals.add(content)

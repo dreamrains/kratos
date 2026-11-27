@@ -101,7 +101,8 @@ def test_normal_evidence_annotations_then_native_user_delivery_s3_evidence_recor
     content = '加载上传数据并将其命名为experiment；计算真实记录数，登记研究备注作为分析上下文；登记失败时仍交付真实记录数，不将备注作为数据事实。'
     actions = [('start_analysis', {'datasets': ['experiment']}), ('describe_dataset', {'name': 'experiment', 'record_count': True})]
     actions.extend((('record_evidence_record', {'record_json': _evidence_record_payload(form, new, 'experiment')}) for new in (False, True)))
-    model, reviewer, app, manager, sdk = _current_record_author(actions, _record_row)
+    model, reviewer, app, manager, sdk = _current_record_author(actions, _record_row,
+        permissions=('load_data','start_analysis','describe_dataset','record_evidence_record','tool_search'))
     sid = 'ev_' + form[0] + '_' + str(_evidence_record_modes.index(mode))
     raw = b'amount\n10\n20\n30\n'
     prompt = content + '\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'

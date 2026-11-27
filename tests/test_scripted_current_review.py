@@ -322,7 +322,8 @@ def test_browser_author_uses_actual_uploads_and_keeps_three_format_downloads(eng
     requests=[]
     app,manager=_app(fixed_client(author,requests),fixed_client(author,requests))
     sid='browser_author_formats'
-    expected=pd.DataFrame({'date':['2026-09-01','2026-09-02'],'amount':[10,11]})
+    expected=pd.read_csv(io.BytesIO(sealed_file('M03-source-1.csv')))
+    assert expected['date'].tolist()==['2026-09-01','2026-09-02'] and expected['amount'].tolist()==[10,11]
     with app.test_client() as http:
         tickets=[]
         for i in range(1,7):

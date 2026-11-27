@@ -151,7 +151,8 @@ def assert_typed_source_reads(loop, original, sources, allowed, *, input_allowed
     registry._before_hooks=[*hooks,lambda name,args:invoked.append((name,args.copy()))]
     before=len(loop.context.analysis_state.tool_receipts)
     try:
-        author,result=run(loop,original,actions,authorized_sources=[*allowed,*map(str,files)],authorized_files=files, authorization_permissions='all')
+        author,result=run(loop,original,actions,authorized_sources=[*allowed,*map(str,files)],authorized_files=files,
+            authorization_permissions=('describe_dataset','load_data','tool_search'))
     finally:registry._before_hooks=hooks
     actual={args['name'] for name,args in invoked if name=='describe_dataset'}
     receipts=loop.context.analysis_state.tool_receipts[before:]

@@ -43,7 +43,8 @@ def test_target_persistence_exact_rollback_s3_answer_targets(engine,tmp_path,mon
     model, reviewer, app, manager, sdk = _current_record_author(
         [('start_analysis', {'datasets': ['orders']}),
          ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})],
-        lambda row: row['kind'] == 'claim' and row.get('target', {}).get('statistic') in {'mean', 'sum'})
+        lambda row: row['kind'] == 'claim' and row.get('target', {}).get('statistic') in {'mean', 'sum'},
+        permissions=('load_data','start_analysis','describe_dataset','tool_search'))
     fired, observations = [], []
     active_interrupt = [None]
     existing_originals=[]

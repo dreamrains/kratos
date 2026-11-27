@@ -95,7 +95,7 @@ def publish_original_candidate(loop,frame,*,original,candidates,action,arguments
         assert eid and saved.get('saved'),saved
         annotation=next(r for r in hydrate_refs(state.evidence_records) if r['id']==saved['evidence_id'])
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,
-        review_proposals=[declaration],expected_result_available=False, authorization_permissions='all')
+        review_proposals=[declaration],expected_result_available=False)
     reviewer.review_hypotheses.update(c['statement'] for c in candidates)
     reviewer.hypothesis_relations=reviewed_relations or {c['statement']:'unresolved' for c in candidates}
     loop.auxiliary_llm_client=reviewer

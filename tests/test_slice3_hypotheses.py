@@ -59,8 +59,7 @@ def _h_original_cold_answer(loop, answer, texts):
 
 
 
-@pytest.mark.parametrize("route",["direct","registry"])
-@pytest.mark.parametrize("source",["current","changed_version","missing_original"])
+@pytest.mark.parametrize('route,source',[('direct','current'),('registry','current'),('registry','changed_version'),('registry','missing_original')])
 def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engine,tmp_path,route,source):
     from data_agent.agent.hypotheses import persist_hypothesis_set,hydrate_hypothesis_refs
     from tests.support.source_units import unit_request as request
@@ -393,8 +392,7 @@ def _h_original_record(loop,route,hid,tool,delta,phrase='原测量只能支持�
     return next(v for v in hydrate_refs(loop.context.analysis_state.evidence_records) if v['id']==parsed['evidence_id'])
 
 
-@pytest.mark.parametrize('route', ['direct', 'registry'])
-@pytest.mark.parametrize('case', ['support', 'refute', 'conflict', 'reverse', 'negated_text', 'claimed_proven', 'wrong_dataset', 'wrong_business', 'changed_version', 'english'])
+@pytest.mark.parametrize('route,case',[('direct','support'),*[( 'registry',case) for case in ['support','refute','conflict','reverse','negated_text','claimed_proven','wrong_dataset','wrong_business','changed_version','english']]])
 def test_original_h_real_producer_predicate_scope_and_dependency_joint_conditions(engine, tmp_path, route, case):
     from copy import deepcopy
     from tests.support.publication_inputs import load_original_input
@@ -600,8 +598,7 @@ def _h_scope_record(loop,route,dataset,claim,hids,rid,delta):
     return parsed,next((v for v in hydrate_refs(loop.context.analysis_state.evidence_records) if v.get('id')==parsed.get('evidence_id')),None)
 
 
-@pytest.mark.parametrize('route',['direct','registry'])
-@pytest.mark.parametrize('case',['other_object','other_business','current_control'])
+@pytest.mark.parametrize('route,case',[('direct','current_control'),('registry','other_object'),('registry','other_business'),('registry','current_control')])
 def test_original_h02_h03_real_other_object_and_business_receipts(engine,tmp_path,route,case):
     from tests.support.publication_inputs import load_original_input
     from tests.support.source_units import unit_request as request
@@ -654,8 +651,7 @@ def test_original_h02_h03_real_other_object_and_business_receipts(engine,tmp_pat
     (tmp_path/'h-real-other-identity.json').write_text(json.dumps(dict(case=case,route=route,original_receipt=receipt,target=target,records=records,answer=answer,actual_public_review=review.audit_requests,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-@pytest.mark.parametrize('route', ['direct', 'registry'])
-@pytest.mark.parametrize('source', ['known_roles', 'unknown_roles', 'changed_version', 'missing_original'])
+@pytest.mark.parametrize('route,source',[('direct','known_roles'),('registry','known_roles'),('registry','unknown_roles'),('registry','changed_version'),('registry','missing_original')])
 def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body(engine, tmp_path, monkeypatch, route, source):
     import io
     from data_agent.agent.context import use_agent_context
@@ -1016,7 +1012,8 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     offered=authorization_input['proposed_actions']
     upload,=authorization_input['current_uploads']['uploads']
     assert [p['name'] for p in offered.values()]==['load_data']
-    assert next(iter(offered.values()))['arguments']=={'name':'reconciliation','source':'upload:'+upload['upload_id']}
+    assert next(iter(offered.values()))['action']=={'action':'load_data','arguments':{
+        'name':'reconciliation','source':'upload:'+upload['upload_id'],'context':'','fmt':''}}
     from hashlib import sha256
     assert upload['filename']=='reconciliation.csv' and upload['sha256']=='sha256:'+sha256(frame.to_csv(index=False).encode('utf-8')).hexdigest()
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))

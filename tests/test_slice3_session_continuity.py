@@ -606,7 +606,7 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_eviden
                 slot=next(k for k,v in view['answer_slots'].items() if v==self.original_id)
                 return rewrite_response(view, source_answer=slot, audience='analyst', scope='turn', content=[], call_id='six_source_rewrite_' + str(len(messages)))
             return super().chat(messages,tools=tools,system=system,**kw)
-    model=Model(RunTrace(tmp_path));factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager=factory();app=create_app();app.config['agent_manager']=manager;sid='original_b03_compact';captures=[]
+    model=Model(RunTrace(tmp_path));factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager=factory();app=create_app();app.testing=True;app.config['agent_manager']=manager;sid='original_b03_compact';captures=[]
     def turn(http,text):
         response=http.post('/api/chat',json=dict(session_id=sid,message=text));events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];assert [v['status'] for k,v in events if k=='turn_end']==['completed'],events
         saved=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));answer=read_answer(sid,saved['answer_ref']);assert answer['body']==saved['content']==next(v['reply_content'] for k,v in events if k=='turn_end');captures.append(dict(input=text,events=events,message=saved,answer=answer));return answer,saved
@@ -709,6 +709,9 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
                         out.write(json.dumps(dict(step=self.number,originals=self.originals,
                             request=json.loads(messages[-1]['content']),failure=traceback.format_exc()),ensure_ascii=False)+'\n')
                 raise
+        def chat_once(self,messages,system='',response_format=None,**kw):
+            assert is_publication_review(system) and response_format=={'type':'json_object'}
+            return self.chat(messages,system=system,**kw)
         def stream_chat_structured(self,*args,**kw):
             from data_agent.llm.client import StreamComplete
             yield StreamComplete(self.chat(*args,**kw))
@@ -787,7 +790,7 @@ def test_original_b05_named_portable_f5_is_readonly_and_new_skip_keeps_original(
                 response=http.post(endpoint,json=dict(session_id=sid,**payload));assert response.status_code==409 and response.get_json()['error_type']=='legacy_session_readonly'
     assert not calls and {p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()}==before
     new=tmp_path/'new_protocol';new.mkdir();test_original_s06_normal_unresolved_choice_preserves_independent_original(engine,new,'skipped')
-    current=json.loads((new/'s06-final.json').read_text(encoding='utf-8'));assert current['answer']['requirement_outcomes'][0]['status']=='partial'
+    current=json.loads((new/'s06-resumed.json').read_text(encoding='utf-8'));assert current['answer']['requirement_outcomes'][0]['status']=='partial'
     assert load_session(sid)['messages']==views[0]['messages'] and {p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()}==before
     from data_agent.agent.confirmation.store import ConfirmationStore
     durable=ConfirmationStore(cfg.sessions_resolved,'original_s06_skipped').read_only()
@@ -862,10 +865,13 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
                 request = json.loads(messages[-1]['content'])
                 assert request['current_request']['text'] == self.content
                 self.authorization_requests = getattr(self, 'authorization_requests', []) + [deepcopy(request)]
-                return authorization_response(request, permitted='none' if self.phase == 'followup' else 'all')
+                return authorization_response(request,permitted='none' if self.phase=='followup' else
+                    ('load_data','reload_data','replace_current_analysis_source','describe_dataset','curve_fitting','tool_search'),
+                    answer_refs=[{'answer_ref':self.original_id,'product_refs':None}] if self.phase=='followup' else [])
             if self.phase == 'followup':
                 if is_publication_review(system):
                     self.delegate.expected_root_kind = 'presentation'
+                    self.delegate.review_originals.add(self.content)
                     before = len(self.delegate.audit_requests)
                     response = self.delegate.chat(messages, system=system, **kw)
                     self.audits.extend(self.delegate.audit_requests[before:])
@@ -880,7 +886,10 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
                 terminal = []
                 if self.phase == 'changed':
                     actions = [('replace_current_analysis_source', {'data': replace_name, 'replacement': replace_name})] + copies + actions
-                self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1], expected_result_available=True, terminal_content=terminal, batch_actions=True, reload_targets=[replace_name] if self.phase == 'changed' else [], authorization_permissions='all')
+                self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1],
+                    expected_result_available=True,terminal_content=terminal,batch_actions=True,
+                    product_filters=[dict(kind='claim',tool='curve_fitting',dataset='f2',product_kind=kind) for kind in ('series','fit')],
+                    reload_targets=[replace_name] if self.phase=='changed' else [],authorization_permissions='none')
                 self.delegate.tickets = dict(self.tickets)
                 self.delegate_phase = self.phase
                 self.proposals.append({'phase': self.phase, 'actions': deepcopy(actions), 'original_request': self.content})

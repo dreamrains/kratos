@@ -119,7 +119,8 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine, tmp_path, 
         product = row.get('target', {}).get('business_product', {})
         return row['kind'] == 'claim' and product.get('parameters', {}).get('synthesis_output') == 'aligned_data'
     actions = [('start_analysis', {'datasets': sources}), ('synthesize_time_series', p)]
-    model, auxiliary, app, manager, sdk = _current_record_author(actions, select, available=case != 'nonfinite')
+    model, auxiliary, app, manager, sdk = _current_record_author(actions, select, available=case != 'nonfinite',
+        permissions=('load_data','start_analysis','synthesize_time_series','tool_search'))
     prompt = '加载附件，将其命名为experiment和将其命名为second。\n' + content + '\n分析文件: experiment.csv\n分析文件: second.csv'
     sid = 'time_synthesis_' + case
     uploads = {}

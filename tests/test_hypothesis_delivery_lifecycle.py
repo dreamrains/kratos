@@ -361,7 +361,8 @@ def _three_original_hypothesis_requests(engine):
     from tests.support.review_observation import observed_turn
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine;seed(loop)
-    source=cfg.sessions_resolved/loop.session_id/'data'/'orders.pkl'
+    source,=[p for p in (cfg.sessions_resolved/loop.session_id/'data').iterdir()
+             if p.name in {'orders.parquet','orders.pkl'}]
     source_bytes=source.read_bytes()
     assert loop.context.workspace.get('orders')['amount'].tolist()==[10]*6+[20]*6
     originals=['当前描述假设','需要区分订单量因果影响','保留当前 amount 趋势原测量']

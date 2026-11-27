@@ -129,7 +129,9 @@ def test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_sum
     actions.append(('get_analysis_summary', {}))
     if case == 'repeated':
         actions.append(('get_analysis_summary', {}))
-    model, reviewer, app, manager, sdk = _current_record_author(actions, _record_row)
+    model, reviewer, app, manager, sdk = _current_record_author(actions, _record_row,
+        permissions=('load_data','load_sql','start_analysis','describe_dataset','record_evidence_record','get_analysis_summary','tool_search'),
+        sql_connections=(connection,) if is_sql else ())
     prompt = content if is_sql else content + '\n加载附件，将其命名为experiment。\n分析文件: experiment.csv'
     sid = 'summary_' + case
     raw = b'amount\n10\n20\n30\n'

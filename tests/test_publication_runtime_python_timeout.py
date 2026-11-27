@@ -98,7 +98,8 @@ def test_normal_upload_reject_correct_calculate_save_export_s3_python_timeout(en
     preparatory = [('start_analysis', {'datasets': ['experiment']}), ('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': ['amount']})]
     if case in bad:
         preparatory.append(('run_python', dict(good, timeout=bad[case])))
-    model, reviewer, app, manager, sdk = _current_record_author(preparatory + [('run_python', good)], lambda row: _record_row(row) or row.get('target', {}).get('tool') == 'run_python' or row.get('target', {}).get('statistic') == 'sum')
+    model, reviewer, app, manager, sdk = _current_record_author(preparatory + [('run_python', good)], lambda row: _record_row(row) or row.get('target', {}).get('tool') == 'run_python' or row.get('target', {}).get('statistic') == 'sum',
+        permissions=('load_data','start_analysis','describe_dataset','run_python','tool_search'))
     prompt = '加载附件，将其命名为experiment。分析experiment.csv。\n' + content + '\n分析文件: experiment.csv'
     sid = 'sandbox_timeout_' + case
     raw = b'amount\n10\n20\n30\n'
