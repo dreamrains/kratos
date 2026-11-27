@@ -238,7 +238,8 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
 def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False,
                  review_budget=None, omit_m03_comparisons=False, chart_purpose='evidence', explicit_selection=True, authorization_permissions='none'):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
-    _, cfg = engine
+    fixture_loop, cfg = engine
+    fixture_loop._reset_turn_tracking()
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]
     names = [Path(f).stem for f in matrix['fixtures']]
     if scenario == 'M01':

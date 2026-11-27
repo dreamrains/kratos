@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison_registration, sealed_file
+from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison, comparison_registration, sealed_file
 from tests.test_n2_request_delivery import RemainingReview
 from tests.support.n2_browser_author import missing_orders_action
 from tests.test_shared_contract_normal_chains import _app, _answer, _events
@@ -35,7 +35,8 @@ def html_charts(monkeypatch):
 
 class _ChartCoverageReview(RemainingReview):
     def __init__(self, original, missing, *, authorization_permissions='none'):
-        super().__init__(authorization_permissions=authorization_permissions)
+        super().__init__(proposals=comparison_registration(M03_SOURCES,original)[1]['obligations'],
+                         authorization_permissions=authorization_permissions)
         self.original, self.missing = original, tuple(missing)
 
     def chat(self, messages, system='', **kwargs):
@@ -81,8 +82,7 @@ class _M03Author(ReceiptAuthor):
         start = (comparison_registration(sources, chart_request) if chart_request
                  else ('start_analysis', {'datasets': sources}))
         super().__init__([start] + comparisons,
-                         lambda row: row.get('target', {}).get('tool') in {'compare_periods', 'create_chart'}
-                         and (row.get('kind') != 'claim' or row.get('target', {}).get('statistic') in {'sum', 'rows', 'difference'}),
+                         lambda row: comparison(row) or row['kind']=='artifact' and row.get('target',{}).get('tool')=='create_chart',
                          [{'purpose': 'limitation', 'text': '各来源单位未声明；相邻两日比较不证明因果。'}], authorization_permissions=authorization_permissions)
         # The sealed proposal omitted scale_mode.
         chart = {'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'period',
@@ -138,8 +138,13 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
             loop.client, loop.auxiliary_llm_client = author, review
         review.review_originals.add(M03_PROMPT)
         review.review_texts.update(['各来源单位未声明；相邻两日比较不证明因果。'])
-        events = _events(http.post('/api/chat', json={
-            'session_id': sid, 'message': M03_PROMPT, 'uploads': list(tickets.values())}))
+        from tests.support.review_observation import observe_review
+        with observe_review(review):
+            events = _events(http.post('/api/chat', json={
+                'session_id': sid, 'message': M03_PROMPT, 'uploads': list(tickets.values())}))
+        (tmp_path/'m03-fixed-author-originals.json').write_text(json.dumps({
+            'original':M03_PROMPT,'tickets':tickets,'events':events,'review':review.wire,
+            'review_failures':review.review_failures,'author_errors':author.errors},ensure_ascii=False),encoding='utf-8')
         assert not author.errors, author.errors
         _, _, answer = _answer(http, manager, sid, events)
         state = manager.get(sid).context.analysis_state
