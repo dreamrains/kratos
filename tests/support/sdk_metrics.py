@@ -66,6 +66,7 @@ def measured_native_calls(label):
     from pathlib import Path
     from data_agent.agent.publication import turns
     from data_agent.llm.client import LLMClient,_convert_tools,_tool_payload
+    from inspect import unwrap
     from data_agent.agent.execution_authorization import require_tool_permission
     from data_agent.tools.registry import ToolDefinition,ToolRegistry
     from data_agent.tools import data_understand,eda,data_transform,forecasting,multifile,curve_fitting,factor_analysis,file_ops,statistics
@@ -88,6 +89,7 @@ def measured_native_calls(label):
         'permission.require':require_tool_permission,
         'registry.require_current_call':ToolRegistry._require_current_call,
         'schema.argument_errors':ToolDefinition.argument_errors,
+        'producer.describe':unwrap(data_understand.describe_dataset),
         'producer.quick_profile':data_understand._quick_profile_result,
         'producer.readiness':data_understand._readiness_result,
         'producer.preview':data_understand._preview_result,

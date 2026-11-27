@@ -22,16 +22,18 @@ _sha256 = hashlib.sha256
 _monotonic = time.monotonic
 _format_exception = traceback.format_exception
 _SECRET_ASSIGNMENT = re.compile(
-    r"(?i)(\b(?:api[_-]?key|access[_-]?token|authorization|password|secret)"
+    r"(?i)(\b(?:[a-z0-9]+[_-])*(?:api[_-]?key|token|authorization|password|secret)"
     r"[\"']?\s*[:=]\s*)(?:[\"'][^\"'\r\n]*[\"']|[^\s,;}\r\n]+)"
 )
 _BEARER = re.compile(r"(?i)(\bBearer\s+)[A-Za-z0-9._~+/=-]+")
+_ENVIRONMENT_REPR = re.compile(r"(?m)^([ \t]*self\s*=\s*)(?:environ|_Environ)\([^\r\n]*")
 
 
 def _safe_failure(value: str) -> str:
     # Do not add captured output, locals, environment values or request bodies.
     # Redact the token before the assignment matcher consumes "Bearer" as a
     # value; the reverse order could leave its following token unlabelled.
+    value = _ENVIRONMENT_REPR.sub(r"\1[process environment omitted]", value)
     return _SECRET_ASSIGNMENT.sub(r"\1[REDACTED]", _BEARER.sub(r"\1[REDACTED]", value))
 
 
@@ -108,9 +110,14 @@ class RegressionEvidence:
     def pytest_sessionstart(self, session) -> None:
         self._event("session_start", collect_only=self.collect_only)
 
+    @pytest.hookimpl(tryfirst=True)
     def pytest_collectreport(self, report) -> None:
         if not report.failed:
             return
+        original = report.longreprtext
+        safe = _safe_failure(original)
+        if safe != original:
+            report.longrepr = safe
         self.collection_errors += 1
         path = self._failure(report.longreprtext)
         self._event("collection_report", nodeid=report.nodeid, outcome=report.outcome,
@@ -159,6 +166,18 @@ class RegressionEvidence:
     @pytest.hookimpl(tryfirst=True)
     def pytest_runtest_teardown(self, item, nextitem) -> None:
         self._event("phase_start", nodeid=item.nodeid, when="teardown")
+
+    @pytest.hookimpl(hookwrapper=True, tryfirst=True)
+    def pytest_runtest_makereport(self, item, call):
+        outcome = yield
+        report = outcome.get_result()
+        if report.failed:
+            original = report.longreprtext
+            safe = _safe_failure(original)
+            if safe != original:
+                # Sanitize before terminal/JUnit and the incremental evidence
+                # consume the same failure; never change its observed outcome.
+                report.longrepr = safe
 
     def pytest_runtest_logreport(self, report) -> None:
         row = {"when": report.when, "outcome": report.outcome,

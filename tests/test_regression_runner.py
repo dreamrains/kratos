@@ -479,3 +479,28 @@ def test_runner_rejects_existing_or_external_run_directory_and_external_test_pat
     selected = _run(repo, "quick", str(outside_test), "--run-dir", "tmp/outside-test")
     assert selected.returncode != 0
     assert not (repo / "tmp" / "outside-test" / "result.json").exists()
+
+
+def test_process_environment_is_omitted_before_console_junit_and_failure_evidence(tmp_path):
+    repo = _mini_repo(tmp_path, {"tests/test_environment_failure.py": '''
+        import os
+
+        def test_environment_failure():
+            identity = lambda value: value
+            isolated = os._Environ({"FIXTURE_AUTH_TOKEN": os.environ["FIXTURE_AUTH_TOKEN"]},
+                                   identity, identity, identity, identity)
+            isolated["CONTROLLED_MISSING_ENVIRONMENT_KEY"]
+    '''})
+    secret = "fixturePrivateEnvironmentValue123"
+    result = _run(repo, "full-offline", "--run-dir", "tmp/environment-redaction",
+                  extra_env={"FIXTURE_AUTH_TOKEN": secret})
+    run = repo / "tmp/environment-redaction"
+    events = _events(run)
+    assert result.returncode == 1
+    failed = [e for e in events if e["event"] == "phase_report" and e["outcome"] == "failed"]
+    assert [(e["nodeid"], e["when"]) for e in failed] == [
+        ("tests/test_environment_failure.py::test_environment_failure", "call")]
+    details = _failure_text(run, events)
+    public = result.stdout + details + (run / "junit.xml").read_text(encoding="utf-8")
+    assert "KeyError" in details and "CONTROLLED_MISSING_ENVIRONMENT_KEY" in details
+    assert secret not in public and "self = environ(" not in public

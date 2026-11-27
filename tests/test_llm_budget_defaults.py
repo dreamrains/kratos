@@ -203,11 +203,14 @@ def test_local_default_tokenizer_cache_is_verified_before_loading_without_downlo
     from pathlib import Path
     from data_agent.llm.request_policy import _local_encoder
     key=hashlib.sha1(b"https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken").hexdigest()
-    installed=Path(os.environ["TIKTOKEN_CACHE_DIR"])/key
+    from importlib.util import find_spec
+    installed=Path(find_spec("litellm").origin).parent/"litellm_core_utils/tokenizers"/key
     cache=tmp_path/"data-gym-cache";cache.mkdir();asset=cache/key
-    if valid:shutil.copyfile(installed,asset)
+    if valid:
+        assert hashlib.sha256(installed.read_bytes()).hexdigest()=="446a9538cb6c348e3516120d7c08b09f57c36495e2acfffe59a5bf8b0cfb1a2d"
+        shutil.copyfile(installed,asset)
     else:asset.write_bytes(b"invalid local asset")
-    monkeypatch.delenv("TIKTOKEN_CACHE_DIR");monkeypatch.delenv("DATA_GYM_CACHE_DIR",raising=False)
+    monkeypatch.delenv("TIKTOKEN_CACHE_DIR",raising=False);monkeypatch.delenv("DATA_GYM_CACHE_DIR",raising=False)
     monkeypatch.setattr(tempfile,"gettempdir",lambda:str(tmp_path))
     monkeypatch.setattr(tiktoken.registry,"ENCODINGS",{})
     import tiktoken.load
