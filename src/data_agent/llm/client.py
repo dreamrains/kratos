@@ -188,10 +188,14 @@ class StreamComplete:
 StreamEvent = StreamTextDelta | StreamComplete
 
 
+def _tool_payload(tool_defs: list[dict]) -> list[dict]:
+    """Use the same wire shape for request estimates and actual emission."""
+    return [{"type": "function", "function": tool} for tool in tool_defs]
+
+
 def _convert_tools(tool_defs: list[dict]) -> list[dict]:
     """Validate the actual emitted contracts before any external transport."""
     from jsonschema import Draft7Validator
-    result = []
     names = set()
     for t in tool_defs:
         name = t.get('name')
@@ -199,8 +203,7 @@ def _convert_tools(tool_defs: list[dict]) -> list[dict]:
             raise ValueError('Actual request contains an invalid or duplicate tool name')
         names.add(name)
         Draft7Validator.check_schema(t['parameters'])
-        result.append({"type": "function", "function": t})
-    return result
+    return _tool_payload(tool_defs)
 
 
 def _sanitize(text: str) -> str:
@@ -512,7 +515,6 @@ class LLMClient:
         limits = iter(self.request_policy.output_token_limits)
         for attempt in range(self.request_policy.max_attempts):
             try:
-                self._admit_request(kwargs)
                 response = self._observe_response(_parse_response(self._request(kwargs)))
             except self._RETRYABLE:
                 if attempt + 1 == self.request_policy.max_attempts:
@@ -530,7 +532,6 @@ class LLMClient:
             kwargs["response_format"] = response_format
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
-        self._admit_request(kwargs)
         return self._observe_response(_parse_response(self._request(kwargs)))
 
     def stream_chat_structured(self, messages, tools=None, system=None):
@@ -571,7 +572,6 @@ class LLMClient:
         tc_accum = {}
         guards = {}
         self._received_delta = False
-        self._admit_request(kwargs)
         stream = self._request(kwargs)
         with self._stream_lock:
             self._active_stream = stream

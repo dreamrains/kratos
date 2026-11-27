@@ -43,7 +43,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
 </accepted_answer_contract>
 """
     from data_agent.llm.request_policy import count_request_tokens, resolve_request_budget
-    from data_agent.llm.client import _convert_tools
+    from data_agent.llm.client import _tool_payload
     cfg = get_config()
     model = getattr(loop.client, "model_id", None)
     if not isinstance(model, str): model = cfg.model_id
@@ -61,7 +61,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
         provider_messages = loop._provider_messages() or []
     messages = [{k:v for k,v in m.items() if k not in {"reply_id", "publication_rejected"}} for m in provider_messages]
     offered_tools = loop._tools_for_current_round()
-    tools = _convert_tools(offered_tools) if offered_tools else None
+    tools = _tool_payload(offered_tools) if offered_tools else None
     def measure(value):
         system = base_prompt + "\n\n" + instruction + encode(value)
         return policy.estimate([{"role":"system","content":system}] + messages, tools)["tokens"]

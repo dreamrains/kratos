@@ -55,10 +55,10 @@ class _S3OriginalBudgetModel(_NativeProductModel):
  def observe(self,messages,system,tools):
   from data_agent.llm.request_policy import resolve_request_budget
   from data_agent.config import get_config
-  from data_agent.llm.client import _convert_tools
+  from data_agent.llm.client import _tool_payload
   c=get_config();v=json.loads(system.split('</accepted_answer_contract>\n',1)[1]);pol=resolve_request_budget(c.model_id,c,c.max_tokens)
   names={(t.get('function') or t)['name'] for t in tools or []}
-  self.requests.append({'view':v,'tools_closed':not names or names<={'submit_answer'},'offered_tools':sorted(names),'budget':pol.estimate([{'role':'system','content':system}]+messages,_convert_tools(tools) if tools else None)})
+  self.requests.append({'view':v,'tools_closed':not names or names<={'submit_answer'},'offered_tools':sorted(names),'budget':pol.estimate([{'role':'system','content':system}]+messages,_tool_payload(tools) if tools else None)})
 
 
 @pytest.mark.parametrize('mode',['soft','hard'])

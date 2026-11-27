@@ -1712,7 +1712,7 @@ class AgentLoop:
     def _prepare_provider_request(self):
         """Assemble and budget the same complete request for sync and streaming."""
         from data_agent.llm.request_policy import resolve_request_budget
-        from data_agent.llm.client import _convert_tools
+        from data_agent.llm.client import _tool_payload
 
         def assemble():
             self._repair_broken_tool_sequence()
@@ -1737,7 +1737,7 @@ class AgentLoop:
         policy = resolve_request_budget(model, cfg, output)
         def estimate():
             clean = [{k:v for k,v in m.items() if k not in {"reply_id", "publication_rejected"}} for m in messages]
-            return policy.estimate([{"role":"system","content":system}] + clean, _convert_tools(tools) if tools else None)
+            return policy.estimate([{"role":"system","content":system}] + clean, _tool_payload(tools) if tools else None)
         projected = estimate()
         if (projected["tokens"] > policy.input_allowance
                 or projected.get("soft_tokens") is not None and projected["soft_tokens"] > self.token_threshold

@@ -65,6 +65,7 @@ def measured_native_calls(label):
     import time
     from pathlib import Path
     from data_agent.agent.publication import turns
+    from data_agent.llm.client import LLMClient,_convert_tools,_tool_payload
     from data_agent.agent.execution_authorization import require_tool_permission
     from data_agent.tools.registry import ToolDefinition,ToolRegistry
     from data_agent.tools import data_understand,eda,data_transform,forecasting,multifile,curve_fitting,factor_analysis,file_ops,statistics
@@ -81,6 +82,9 @@ def measured_native_calls(label):
         'frame.validate_admission':turns.RequestFrame.validate_admission,
         'frame.require_offered_tool':turns.RequestFrame.require_offered_tool,
         'native.admit':turns.admit_native_call,
+        'sdk.tool_payload':_tool_payload,
+        'sdk.validate_tools':_convert_tools,
+        'sdk.physical_request_admission':LLMClient._admit_request,
         'permission.require':require_tool_permission,
         'registry.require_current_call':ToolRegistry._require_current_call,
         'schema.argument_errors':ToolDefinition.argument_errors,

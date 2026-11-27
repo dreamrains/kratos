@@ -1454,9 +1454,7 @@ def test_plain_full_profile_delivers_complete_real_products_with_current_selecti
         author.actions = [('describe_dataset', {'name': 'orders'})]
         loop.client = loop.auxiliary_llm_client = author
         declare_review_original(loop, original=original)
-        from tests.support.sdk_metrics import measured_native_calls
-        with measured_native_calls('complete_profile'):
-            loop.run_turn_structured(original)
+        loop.run_turn_structured(original)
         state = loop.context.analysis_state
         actual, = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
         assert actual['execution_deliveries'] == [] and actual['arguments'] == {'name': 'orders'}

@@ -265,20 +265,13 @@ def test_stream_aborts_early_on_repeated_products_key(tmp_path, monkeypatch, tra
 
     ledger = ProviderLedger(tmp_path / 'provider-calls.jsonl', 1, allow_closed_stream_failures=True)
     completion = ledger.wrap(lambda **_: FakeStream())
-    client = LLMClient.__new__(LLMClient)
-    client.timeout = 3
-    client._stream_lock = __import__('threading').Lock()
-    client._cancelled = __import__('threading').Event()
-    client._active_stream = None
-    client._received_delta = False
-    client._silent_truncation = lambda response: False
-    client._request = lambda kwargs: completion(stream=True)
-    client._admit_request = lambda kwargs: None
-    client._observe_response = lambda response: response
-    client.request_policy = __import__('types').SimpleNamespace(max_attempts=1)
+    from data_agent.llm.request_policy import ONE_SHOT
+    client = LLMClient(model_id='private/local-duplicate-key', timeout=3,
+                       max_tokens=4096, transport=completion, request_policy=ONE_SHOT)
+    kwargs = {**client._base_kwargs([{'role':'user','content':'交付本轮产品。'}]), 'stream':True}
     seen = []
     with pytest.raises(DuplicateToolArgumentKey) as raised:
-        for event in client._stream_attempt({}):
+        for event in client._stream_attempt(kwargs):
             seen.append(event)
     assert raised.value.key == 'products' and raised.value.tool_name == 'submit_answer'
     # No complete terminal was ever surfaced from the aborted stream.
