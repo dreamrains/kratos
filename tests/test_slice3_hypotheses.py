@@ -716,7 +716,8 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
             assert identity and loop.context.workspace._receipt_identity_matches('sales',identity)
         healthy = source in {'known_roles', 'unknown_roles'}
         # Record metadata is an annotation original, not candidate authority.
-        metadata_current=role_path.is_file() and json.loads(role_raw)['source_binding']['data_identity']==identity
+        metadata_current=(role_path.is_file() and role['source_binding']['data_identity']==identity
+            and __import__('hashlib').sha256(role_raw).hexdigest()==role['source_binding']['artifact_sha256'])
         assert metadata_current is healthy
         roles={'metadata_current':metadata_current,'actual_source_identity':identity}
         statements = [

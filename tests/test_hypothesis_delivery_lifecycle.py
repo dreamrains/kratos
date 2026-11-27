@@ -489,6 +489,7 @@ def test_named_version_replacement_keeps_original_answers_and_publishes_only_new
             super().__init__([('reload_data',{'source':str(source),'name':'orders'}),
                 ('replace_current_analysis_source',{'data':'orders','replacement':'orders'}),
                 ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],root_kind='result', authorization_permissions='all')
+            self.review_originals.update({'登记这些竞争假设；本轮仅登记候选，不验证成立。','当前描述假设','需要区分订单量因果影响','保留当前 amount 趋势原测量'})
             from data_agent.tools.registry import registry
             for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
             self.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','metric':'amount','statistic':'sum'},

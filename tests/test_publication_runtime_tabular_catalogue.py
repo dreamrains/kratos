@@ -142,6 +142,7 @@ def test_normal_app_list_data_sse_saved_refresh_and_exact_evidence(engine, scope
     origin._reset_turn_tracking()
     names = ['catalog'] if scoped else ['catalog'] + [f'derived_{i:02d}' for i in range(12)]
     content = '列出指定数据集的全部字段和完整变换历史：' + ','.join(names)
+    authorized_names=['catalog',*[f'derived_{i:02d}' for i in range(12)]]
     scope = {'datasets': names}
     specs = [{'kind': 'table', 'scope': dict(scope, parameters={'catalog_scope': 'current_visible', 'catalog_output': key})} for key in ('datasets', 'transform_history')]
     CatalogModel = _NativeProductModel
@@ -153,9 +154,9 @@ def test_normal_app_list_data_sse_saved_refresh_and_exact_evidence(engine, scope
         frame = _list_catalog_fixture(loop)
         persist_original_data(loop, 'secret', pd.DataFrame({'hidden_marker': [999]}))
         from tests.test_native_business_contracts import seed
-        seed(loop,datasets=names)
+        seed(loop,datasets=authorized_names)
     model.product_filters=[{'kind':'claim','tool':'list_data','parameters':{'catalog_output':key}} for key in ('datasets','transform_history')]
-    model.authorization_scope = {'decision': 'allow', 'businesses': [], 'sources': [{'source_ref': _source_name, 'operations': ['reference'], 'fields': None, 'row_scope': None, 'allow_derived': True} for _source_name in names], 'operations': ['reference'], 'parameter_limits': [], 'files': [], 'method_limits': [], 'answer_refs': [], 'output_limits': []}
+    model.authorization_scope = {'decision': 'allow', 'businesses': [], 'sources': [{'source_ref': _source_name, 'operations': ['reference'], 'fields': None, 'row_scope': None, 'allow_derived': True} for _source_name in authorized_names], 'operations': ['reference'], 'parameter_limits': [], 'files': [], 'method_limits': [], 'answer_refs': [], 'output_limits': []}
     app = app_with_manager(manager)
     with app.test_client() as http:
         response = http.post('/api/chat', json={'session_id': sid, 'message': content})

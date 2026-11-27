@@ -197,6 +197,8 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
                 self.authorization_permissions = 'none' if self.phase == 'followup' else 'all'
+                if self.phase=='followup':
+                    self.authorization_answer_refs=[{'answer_ref':self.original_id,'product_refs':None}]
                 return super().chat(messages, system=system, tools=tools, **kw)
             from data_agent.llm.client import ToolCall
             from data_agent.agent.compact import COMPACTION_INSTRUCTIONS
@@ -218,7 +220,13 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
                 self.withdrawal_bound = True
             if self.phase == 'followup':
                 slot = next((slot for slot, answer in view['answer_slots'].items() if answer == self.original_id))
-                return Response(tool_calls=[ToolCall('original_p6_rewrite_' + str(len(messages)), 'submit_answer', dict(source_answer=slot, audience='plain', scope='turn', content=[dict(purpose='interpretation', text='原文件共12条记录，仅表示该文件的行数。')]))])
+                from tests.support.primary_text import exact_ref
+                from tests.support.publication_runtime import expand_answer_references
+                from tests.support.rewrite_author import rewrite_response
+                number=exact_ref(expand_answer_references(view),self.original_count_id,[])
+                return rewrite_response(view,source_answer=slot,audience='plain',scope='turn',
+                    content=[dict(purpose='interpretation',runs=[{'text':'原文件共'},{'ref':number},{'text':'条记录，仅表示该文件的行数。'}])],
+                    call_id='original_p6_rewrite_'+str(len(messages)))
             result = super().chat(messages, system=system, tools=tools, **kw)
             if self.phase == 'initial' and result.tool_calls and (result.tool_calls[0].name == 'submit_answer'):
                 result.tool_calls[0].arguments['products'] = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'claim' and row['target'].get('statistic') == 'rows']
@@ -235,6 +243,9 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
     first_ref = first_msg['answer_ref']
     first_bytes = (root / first_ref['path']).read_bytes()
     model.original_id = first['answer_id']
+    original_count,=[claim for claim in first['source_snapshot']['claims'] if claim['target'].get('dataset')==dataset and claim['target'].get('statistic')=='rows']
+    assert original_count['value']==12
+    model.original_count_id=original_count['id']
     factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     manager = factory()
     app = create_app()
