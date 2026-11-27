@@ -37,9 +37,12 @@ def test_quality_results_carry_observed_dates_not_collection_cutoff(engine):
     assert scope['columns']['date']['max'].startswith('2020-08-31')
     assert scope['collection_cutoff']=='unknown'
     assert results['describe_dataset']['field_statistics'][0]['datetime_range']['span_days']==61
+    expected={'kind':'observed_date_columns','collection_cutoff':'unknown','columns':{
+        'date':{'min':'2020-07-01 00:00:00','max':'2020-08-31 00:00:00','non_null_rows':2,'distinct_values':2}}}
+    assert scope==expected
     payload={'time_scope':'invented collection date'}
     bind_computed_statistics(payload,receipts);_mark_statistical_detail_status(payload)
-    assert payload['observed_date_columns']==[{'receipt_id':receipts[0]['id'],'observation':scope}]
+    assert payload['observed_date_columns']==[{'receipt_id':receipt['id'],'observation':expected} for receipt in receipts]
     assert 'time_scope' not in payload and 'time_scope_source' not in payload
     assert payload['reported_statistical_details']['time_scope']=='invented collection date'
     assert payload['statistical_detail_status']=='missing' and 'time_scope' in payload['statistical_detail_gaps']
@@ -58,7 +61,7 @@ def test_date_like_strings_do_not_invent_a_time_window(engine):
     assert not result.get('observation_window')
 
 
-def test_static_failure_is_receipted_once_and_exported_as_partial(context, monkeypatch):
+def test_static_failure_keeps_one_receipt_and_usable_html(context, monkeypatch):
     from data_agent.tools.visualization import _save_chart
     from data_agent.config import get_config
     attempts = []
@@ -75,7 +78,7 @@ def test_static_failure_is_receipted_once_and_exported_as_partial(context, monke
     assert 'first attempt' in meta['static_image']['message']
     assert len(attempts) == 1 and '静态图不可用' in result.to_cli()
     assert not list(root.glob('*.png'))
-    assert 'RuntimeError' in result.to_cli() and len(attempts)==1
+    assert 'first attempt' not in result.to_cli()
 
 
 
@@ -603,25 +606,45 @@ def test_s4_scalar_grouping_preserves_identity_owners_limits_and_body_positions(
 
 
 @pytest.mark.parametrize('fault',['date','count','extra_column','cutoff'])
-def test_describe_observation_metadata_must_match_its_actual_typed_source(engine,monkeypatch,fault):
+def test_describe_observation_metadata_must_match_its_actual_typed_source(fault):
     from copy import deepcopy
+    from data_agent.tools.data_understand import validate_observed_date_scope
+    schema={'day':pd.Series(pd.to_datetime(['2020-07-01','2020-07-03'])).dtype,'amount':pd.Series([10,20]).dtype}
+    original={'shape':{'rows':2},'field_statistics':[{'name':'day','missing_count':0,'unique_values':2,
+        'datetime_range':{'min':'2020-07-01 00:00:00','max':'2020-07-03 00:00:00'}}],
+        'observation_window':{'kind':'observed_date_columns','collection_cutoff':'unknown','columns':{
+            'day':{'min':'2020-07-01 00:00:00','max':'2020-07-03 00:00:00','non_null_rows':2,'distinct_values':2}}}}
+    validate_observed_date_scope(original,schema)
+    result=deepcopy(original);observed=result['observation_window']
+    if fault=='date':observed['columns']['day']['max']='2020-07-04 00:00:00'
+    elif fault=='count':observed['columns']['day']['distinct_values']=3
+    elif fault=='extra_column':observed['columns']['invented']=deepcopy(observed['columns']['day'])
+    else:observed['collection_cutoff']='2020-07-03'
+    with pytest.raises(ValueError,match='日期观测'):validate_observed_date_scope(result,schema)
+    assert original['observation_window']['columns']['day']['max']=='2020-07-03 00:00:00'
+
+
+def test_describe_bad_observation_producer_reaches_the_normal_receipt_guard(engine,monkeypatch):
+    import json
+    from functools import wraps
+    from data_agent.agent.publication import native
+    from data_agent.tools.registry import registry
     from tests.support.publication_inputs import persist_original_data
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from data_agent.agent.publication import native
     loop,_=engine
     persist_original_data(loop,'dates',pd.DataFrame({'day':pd.to_datetime(['2020-07-01','2020-07-03']),'amount':[10,20]}))
     native_operation_request(loop,'Describe dates without inventing collection completion or window coverage.',['describe_dataset'])
-    rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'dates'})
-    assert rid and result['shape']['rows']==2
-    load=native.load_receipt_result
-    def changed(**kw):
-        context,receipt,result,binding=load(**kw);result=deepcopy(result)
-        observed=result['observation_window']
-        if fault=='date':observed['columns']['day']['max']='2020-07-04 00:00:00'
-        elif fault=='count':observed['columns']['day']['distinct_values']=3
-        elif fault=='extra_column':observed['columns']['invented']=deepcopy(observed['columns']['day'])
-        else:observed['collection_cutoff']='2020-07-03'
-        return context,receipt,result,binding
-    monkeypatch.setattr(native,'load_receipt_result',changed)
-    with pytest.raises(ValueError,match='日期观测'):
-        native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)
+    producer=registry.get('describe_dataset').func;resolve=native.resolve_native_products;failures=[]
+    @wraps(producer)
+    def changed(**kwargs):
+        result=json.loads(producer(**kwargs));result['observation_window']['columns']['day']['max']='2020-07-04 00:00:00'
+        return json.dumps(result)
+    def observe(**kwargs):
+        try:return resolve(**kwargs)
+        except ValueError as error:failures.append(str(error));raise
+    monkeypatch.setattr(registry.get('describe_dataset'),'func',changed)
+    monkeypatch.setattr(native,'resolve_native_products',observe)
+    rid,issue=native_tool_receipt(loop,'registry','describe_dataset',{'name':'dates'})
+    assert not rid and issue['code']=='receipt_persistence'
+    assert failures and all('日期观测' in error for error in failures)
+    assert not loop.context.analysis_state.accepted_answers

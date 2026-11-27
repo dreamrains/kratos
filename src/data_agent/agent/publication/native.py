@@ -253,9 +253,9 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             else:
                 claim['limitations'] = list(result['limitations'])
     elif receipt["tool_name"] == "describe_dataset":
-        from data_agent.tools.data_understand import describe_selection
-        selection = describe_selection(receipt['method_parameters'],
-            context.workspace._native_input_schema(receipt['method_parameters']['name']))
+        from data_agent.tools.data_understand import describe_selection,validate_observed_date_scope
+        schema=context.workspace._native_input_schema(receipt['method_parameters']['name'])
+        selection = describe_selection(receipt['method_parameters'],schema)
         if result.get("dataset") != receipt["method_parameters"]["name"]:
             raise ContractError("native_dataset", "描述结果与执行数据集不一致。")
         rows=result.get("shape",{}).get("rows")
@@ -264,9 +264,9 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             add(["shape","rows"],rows,"记录数","条")
             facts[-1]["target"]["statistic"]="rows"
         observed = result.get('observation_window', {})
-        if observed and (observed.get('kind')!='observed_date_columns'
-                or observed.get('collection_cutoff')!='unknown'):
-            raise ContractError('native_observed_dates','原日期观测不能升级为采集截止证明。')
+        try:validate_observed_date_scope(result,schema)
+        except (ValueError,KeyError,TypeError) as error:
+            raise ContractError('native_observed_dates',str(error)) from error
         for column,window in result.get("observation_window",{}).get("columns",{}).items():
             days=_days(window["min"],window["max"])
             path=["observation_window","columns",column]

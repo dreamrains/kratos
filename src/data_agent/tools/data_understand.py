@@ -50,6 +50,31 @@ def _observed_date_scope(df: pd.DataFrame) -> dict:
             "collection_cutoff": "unknown"} if columns else {}
 
 
+def validate_observed_date_scope(result, schema):
+    """Check returned date metadata against typed columns and measured fields.
+
+    This joins existing metadata; it does not rescan dates or rerun analysis.
+    A focused row-only result need not carry unrequested field statistics.
+    """
+    observed=result.get('observation_window',{})
+    if not observed:return
+    if (observed.get('kind')!='observed_date_columns' or observed.get('collection_cutoff')!='unknown'
+            or not isinstance(observed.get('columns'),dict)):
+        raise ValueError('日期观测不能升级为采集截止证明。')
+    fields={field['name']:field for field in result.get('field_statistics',())}
+    for column,window in observed['columns'].items():
+        if column not in schema or not pd.api.types.is_datetime64_any_dtype(schema[column]):
+            raise ValueError('日期观测列不属于实际typed来源。')
+        field=fields.get(column)
+        if field is not None:
+            dates=field.get('datetime_range',{})
+            expected={'min':dates.get('min'),'max':dates.get('max'),
+                'non_null_rows':result['shape']['rows']-field['missing_count'],
+                'distinct_values':field['unique_values']}
+            if window!=expected or any(type(window.get(key)) is not int for key in ('non_null_rows','distinct_values')):
+                raise ValueError('日期观测与原列实际测量不一致。')
+
+
 def describe_selection(arguments, schema):
     """One producer-owned selection; metadata only, never reads cell values.
 
