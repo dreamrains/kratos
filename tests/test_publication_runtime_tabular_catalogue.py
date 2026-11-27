@@ -339,7 +339,7 @@ def test_normal_app_catalog_metadata_empty_plan_sse_refresh_export(engine):
     content = '列出当前授权可见的数据集和全部变换历史'
     specs = _catalog_metadata_specs()
     EmptyCatalogModel = _NativeProductModel
-    model = EmptyCatalogModel(content, None, 'list_data', {}, specs)
+    model = EmptyCatalogModel(content, None, 'list_data', {}, specs, authorization_permissions=('list_data',))
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     sid = 's3_empty_catalog_metadata'
     loop = manager.get_or_create(sid)

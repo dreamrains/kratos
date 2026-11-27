@@ -153,9 +153,10 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     rid,result=load_original_input(loop,source,'sales');assert rid and result['status']=='loaded',result
     original='比较sales在九月一日与九月三日的revenue，保留完整竞争解释及未决边界；研究备注不能替代真实检验。'
     root=native_operation_request(loop,original,[])
+    from data_agent.agent.request_context import request_source_view
     declaration={'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['revenue']}}
     rid,result=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['sales'],
-        'obligations':[dict(declaration,source_ref=root['source_message_ref'])]});assert rid,result
+        'obligations':[dict(declaration,source_ref=request_source_view(loop)['message_ref'])]});assert rid,result
     candidates=revenue_candidates()
     rid,result=native_tool_receipt(loop,'registry','propose_hypotheses',{'data':'sales','candidates':candidates})
     assert rid and result['status']=='registered',result

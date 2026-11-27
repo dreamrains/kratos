@@ -181,7 +181,7 @@ def _run_filter_actions(loop, prompt, actions, *, authorization_author):
         arguments = deepcopy(arguments)
         for proposal in arguments.get('obligations', ()):
             if proposal.get('source_ref') == '$original_message':
-                proposal['source_ref'] = frame.request_id
+                proposal['source_ref'] = json.loads(frame.view_json)['request_source']['message_ref']
         calls.append(ToolCall('filter_' + uuid4().hex, name, arguments))
     with bind_request_frame(frame):
         response = Response(tool_calls=calls)
@@ -372,8 +372,7 @@ def test_actual_parent_source_transaction_does_not_revoke_child_whole_table_fact
         '同一original业务改用literal-new.csv，保留实际旧子表的原始记录。', [
             ('reload_data', {'source': 'upload:' + ticket.upload_id, 'name': 'original'}),
             ('replace_current_analysis_source', {'data': 'original', 'replacement': 'original'})],
-        authorization_author=FixedAuthorizationClient(permitted=('reload_data','replace_current_analysis_source'),
-            files=[{'path':'upload:'+ticket.upload_id,'sha256':ticket.sha256}]))
+        authorization_author=FixedAuthorizationClient(permitted=('reload_data','replace_current_analysis_source')))
     assert rid and loaded.get('status') == 'loaded', loaded
     assert replaced_id and replaced.get('status') == 'source_replaced', replaced
     assert loop.context.workspace._publication_data_identity('original') != proof['source_data_identity']
@@ -1059,10 +1058,9 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                     foreign_code=denied.code,original_scope=vars(original_scope))
             assert _owner_data_agent_agent_publication_source_archives.revalidate_filter_source_scope(_retained_mean(case['parent'][1])) == native_mean['target']['source_scope']
             rewrite_arguments=deepcopy(response.tool_calls[0].arguments)
-            from data_agent.agent.publication.contracts import PreparedDraft
-            assert isinstance(turns.prepare_terminal_draft(loop,response),PreparedDraft)
-            response=_issue_real_product_view_response(loop,main,reviewer,observations)
-            frame=response.request_frame
+            # The issued current frame already has its positive exact-view
+            # checks above. No retired prepare/read handshake or second main
+            # proposal is needed before this real post-frame mutation.
             before_events = len(observations.events)
             path = {'source_bytes': source, 'producer_bytes': producer, 'baseline_bytes': baseline}.get(fault)
             raw = path.read_bytes() if path else None

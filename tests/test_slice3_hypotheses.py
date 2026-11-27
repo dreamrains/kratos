@@ -65,10 +65,11 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
     from data_agent.agent.hypotheses import persist_hypothesis_set,hydrate_hypothesis_refs
     from tests.support.source_units import unit_request as request
     from tests.support.publication_inputs import load_original_input
-    loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);path.write_text('day,amount\n2026-09-01,10\n2026-09-02,20\n2026-09-03,30\n',encoding='utf-8');loaded,result=load_original_input(loop,path,'sales');assert loaded,result;assert loop.context.workspace.exists('sales')
+    loop,cfg=engine;path=cfg.workspace_resolved/'sales.csv';path.parent.mkdir(parents=True,exist_ok=True);path.write_text('day,amount\n2026-09-01,10\n2026-09-02,20\n2026-09-03,30\n',encoding='utf-8');loaded,result=load_original_input(loop,path,'sales');assert loaded,result;assert loop.context.workspace._publication_data_identity('sales')
     state=loop.context.analysis_state;content='请提出并检验至少两种竞争性假设，分析sales的amount描述性趋势；没有对照时原因保持未决。'
-    request(loop,content,{'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}})
-    _h_bind_original_business(loop,route,['sales'],content,proposals=[
+    declaration={'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}}
+    request(loop,content)
+    _h_bind_original_business(loop,route,['sales'],content,declarations=[declaration],proposals=[
         ('propose_hypotheses',{'data':'sales','candidates':amount_candidates(statement='amount has a directional trend over time in sales.')}),
         ('analyze_time_series',{'name':'sales','date_col':'day','value_col':'amount'})])
     assert_hypothesis_duties(loop,content)
@@ -146,7 +147,7 @@ def test_original_q14_normal_competing_hypotheses_actual_evidence_and_unresolved
     assert len(reviewer.audit_requests)==1 and not model.audit_requests
 
 
-def _h_bind_original_business(loop,route,names,content,*,proposals=()):
+def _h_bind_original_business(loop,route,names,content,*,proposals=(),declarations=()):
     from tests.support.publication_runtime import native_tool_receipt
     from data_agent.agent.request_context import current_request_root
     from data_agent.agent.request_requirements import request_business_owners
@@ -155,10 +156,14 @@ def _h_bind_original_business(loop,route,names,content,*,proposals=()):
     assert original['content']==content
     from tests.support.publication_runtime import kernel_request_frame
     from data_agent.llm.client import ToolCall
-    actions=[('start_analysis',{'datasets':names}),*proposals]
+    from data_agent.agent.request_context import request_source_view
+    start={'datasets':names}
+    if declarations:
+        start['obligations']=[dict(item,source_ref=request_source_view(loop)['message_ref']) for item in declarations]
+    actions=[('start_analysis',start),*proposals]
     calls=[ToolCall('original_h_action_'+str(i),name,args) for i,(name,args) in enumerate(actions)]
     kernel_request_frame(loop,[name for name,_ in actions],proposed=calls)
-    rid,started=native_tool_receipt(loop,route,'start_analysis',{'datasets':names})
+    rid,started=native_tool_receipt(loop,route,'start_analysis',start)
     assert rid and started['status']=='started',started
     if proposals:
         kernel_request_frame(loop,[name for name,_ in proposals],proposed=calls[1:])
@@ -177,7 +182,9 @@ def assert_hypothesis_duties(loop,content):
     owner,=request_business_owners(loop.context.analysis_state,root).values()
     assert owner and owner['original_text']==content
     assert not hasattr(loop.context.analysis_state,'analysis_plan')
-    assert all(d['kind']=='hypothesis' for r in loop.context.analysis_state.answer_requirements if r['id']==owner['id'] for d in r.get('necessary_deliveries',[]))
+    from data_agent.agent.request_requirements import business_delivery_proposals
+    duties=[*owner.get('necessary_deliveries',[]),*business_delivery_proposals(owner)]
+    assert duties and all(d['kind']=='hypothesis' for d in duties)
 
 
 def _h_original_public_relation(request,part):
@@ -401,12 +408,13 @@ def test_original_h_real_producer_predicate_scope_and_dependency_joint_condition
     loaded, result = load_original_input(loop, path, 'sales')
     assert loaded, result
     content = '检验sales的amount是否变化；同时保留竞争原因的未决边界。'
-    request(loop, content, {'kind': 'hypothesis', 'scope': {'datasets': ['sales'], 'metrics': ['amount']}})
+    declaration={'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}}
+    request(loop,content)
     steps = [] if case in ['negated_text', 'claimed_proven'] else [('compare_periods', {'name': 'sales', 'date_col': 'day', 'metrics': 'amount', 'period_a': '2026-09-01~2026-09-02', 'period_b': '2026-09-03~2026-09-04'})] if case == 'refute' else [('analyze_time_series', {'name': 'sales', 'date_col': 'day', 'value_col': 'amount'})]
     if case in ['conflict', 'reverse']:
         steps.append(('compare_periods', {'name': 'sales', 'date_col': 'day', 'metrics': 'amount', 'period_a': '2026-09-01~2026-09-02', 'period_b': '2026-09-03~2026-09-04'}))
     planned_tests = steps or [('analyze_time_series', {'name': 'sales', 'date_col': 'day', 'value_col': 'amount'})]
-    _h_bind_original_business(loop, route, ['sales'], content, proposals=[('propose_hypotheses', {'data': 'sales', 'candidates': amount_candidates()}), *planned_tests])
+    _h_bind_original_business(loop, route, ['sales'], content, declarations=[declaration], proposals=[('propose_hypotheses', {'data': 'sales', 'candidates': amount_candidates()}), *planned_tests])
     assert_hypothesis_duties(loop, content)
     state = loop.context.analysis_state
     hs = register_amount_candidates(loop, route, 'sales')
@@ -484,7 +492,10 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
             'dataset':'sales','method':'native descriptive comparison','tool_calls':['analyze_time_series','compare_periods'],
             'result_summary':'Original native trend and period totals.','limitations':['不能识别渠道成因'],'confidence':'medium'}})]
     model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],
-        expected_root_outcome='legitimate_unknown',terminal_content=[{'purpose':'interpretation','text':'整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'}],batch_actions=True, authorization_permissions='all')
+        expected_root_outcome='legitimate_unknown',terminal_content=[{'purpose':'interpretation','text':'整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'}],
+        product_filters=[dict(kind='claim',tool='analyze_time_series',dataset='sales',statistic='trend'),
+            dict(kind='claim',tool='compare_periods',dataset='sales',parameters={'comparison_output':'comparison'})],
+        batch_actions=True, authorization_permissions='all')
     model.hypothesis_relations={descriptive:'supported',causal:'unresolved'}
     frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]})
     reviewer=_HOriginalPublicReview(content,permitted_unknown=True,texts=['整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'])
@@ -616,8 +627,9 @@ def test_original_h02_h03_real_other_object_and_business_receipts(engine,tmp_pat
     assert record,original
     if case=='other_business':
         content='独立业务B：重新检验sales的amount趋势，不能借业务A的测量完成。'
-        request(loop,content,{'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}})
-        second=_h_bind_original_business(loop,route,['sales'],content)
+        request(loop,content)
+        second=_h_bind_original_business(loop,route,['sales'],content,declarations=[
+            {'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['amount']}}])
         assert second['id']!=owner['id']
         target=register_amount_candidates(loop,route,'sales',statement='amount has a directional trend over time in sales.')
         hid=target['hypotheses'][0]['id']
@@ -663,7 +675,7 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
                            'orders': [i / 10 for i in range(1, 61)], 'segment': ['A', 'B'] * 30}))
     requests = []
     measure = [('start_analysis', {'datasets': ['sales']}), ('describe_dataset', {'name': 'sales', 'record_count': True})]
-    initial = ReturnAuthor(setup, measure, (), [], statistic='rows', select=None)
+    initial = ReturnAuthor(setup, measure, ('load_data','start_analysis','describe_dataset','tool_search'), [], statistic='rows', select=None)
     client = fixed_client(initial, requests)
     app = create_app()
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client)
@@ -897,7 +909,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
                         if row['kind']=='claim' and row.get('target',{}).get('metric')==metric
                         and row['target'].get('statistic')=='sum']
                     ref,=[slot for slot,row in _current_answer_references(view).items()
-                        if row['kind']=='quantity' and row.get('path')==[] and product in model_product_slots(row)]
+                        if row['kind']=='quantity' and row.get('path')==[] and product in row.get('product_slots',[])]
                     assert interpretation.count(literal)==1
                     start=interpretation.index(literal)
                     replacements.append((start,start+len(literal),{'ref':ref}))
@@ -1194,7 +1206,12 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
     assert len(author.authorization_requests)==0 and len(review.front.requests)==1
     assert [name for name in author.calls if name not in {'tool_search','load_data'}]==['start_analysis','propose_hypotheses','compare_periods']
     assert not any(claim.get('derivation',{}).get('operator')=='hypothesis_relation' for claim in answer['source_snapshot']['claims'])
-    cold = _h_original_cold_answer(loop, answer, [statement])
+    cold = _h_original_cold_answer(loop, answer, [statement] if case in {'permitted_unknown','refuted'} else [])
+    # Rejected or unavailable open text stays in its original snapshot, not
+    # in the published body. Every mode must retain the exact cold AA.
+    assert any(row['text']==statement for row in cold['source_snapshot']['hypotheses'])
+    if case in {'proof_unresolved','audit_unavailable'}:
+        assert statement not in cold['body']
     members=[row for row in cold['render_trace'] if row['kind']=='hypothesis' and row['ref']==relation['ref']]
     assert len(members)==1 and cold['answer_id']==answer['answer_id']
     assert members[0]==relation

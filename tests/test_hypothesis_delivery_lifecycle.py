@@ -360,6 +360,8 @@ def _three_original_hypothesis_requests(engine):
         def __init__(self,actions):
             super().__init__(actions, root_kind='result', batch_actions=True, authorization_permissions='all')
             self.coalesce_tools = {'continue_analysis', 'analyze_time_series'}
+            for original in ['登记这些竞争假设；本轮仅登记候选，不验证成立。',*originals]:
+                declare_review_original(self,original=original)
             from data_agent.tools.registry import registry
             for name,arguments in self.actions:assert not registry.get(name).argument_errors(arguments)
             self.hypothesis_relations={'amount changes':'supported','orders cause amount changes':'unresolved'}

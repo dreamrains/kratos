@@ -647,7 +647,8 @@ def require_obligation_checks(request, part, decision, parts, decisions):
     checks = decision['obligation_checks']
     if not checks:
         raise ContractError('audit_obligations', '原请求覆盖缺少原义务核对。')
-    for duty, check in zip(_obligations(request, part), checks):
+    duties = _obligations(request, part)
+    for duty, check in zip(duties, checks):
         start, end = check['source']['start'], check['source']['end']
         if not 0 <= start < end <= len(part['text']):
             raise ContractError('audit_obligation_source', '原义务必须定位非空原文区间。')
@@ -682,21 +683,32 @@ def require_obligation_checks(request, part, decision, parts, decisions):
         hypothesis_results = [parts[ref] for ref in support if ref in parts and parts[ref]['kind']=='hypothesis']
         delivery = duty.get('proposed_delivery')
         formal_hypothesis = delivery is not None and delivery['kind'] == 'hypothesis'
-        if formal_hypothesis:
-            from .deliveries import hypothesis_delivery_members
-            expected = {name: identity for owner in owners
-                for name, identity in owner.get('business_context', {}).get('source_data_identities', {}).items()}
-            members = hypothesis_delivery_members(delivery, hypothesis_results, request['claims'], expected, rows=request['_hypothesis_catalogue'])
-            if not members or any(not set(refs) <= set(support) | inline_products for _, refs in members):
+        from .deliveries import hypothesis_delivery_members
+        expected = {name: identity for owner in owners
+            for name, identity in owner.get('business_context', {}).get('source_data_identities', {}).items()}
+        # The same original range may carry both a typed hypothesis delivery
+        # and the general result duty. Reuse its exact current members rather
+        # than asking that second duty to turn a permitted unknown into proof.
+        declarations = [delivery] if formal_hypothesis else [row['proposed_delivery'] for row in duties
+            if row.get('source') == duty.get('source')
+            and row.get('proposed_delivery', {}).get('kind') == 'hypothesis']
+        formal_measurements = {}
+        for declaration in declarations:
+            members = hypothesis_delivery_members(declaration, hypothesis_results, request['claims'], expected,
+                rows=request['_hypothesis_catalogue'])
+            complete = members and all(set(refs) <= set(support) | inline_products for _, refs in members)
+            if formal_hypothesis and not complete:
                 raise ContractError('audit_obligation_result', '必要假设交付缺少同范围的正式片段及实际保留当前测量。')
-            hypothesis_results = [member for member, _ in members]
-            formal_measurements = {member['part_id']: set(refs) for member, refs in members}
+            if complete:
+                formal_measurements.update((member['part_id'], set(refs)) for member, refs in members)
+        if formal_hypothesis:
+            hypothesis_results = [member for member in hypothesis_results if member['part_id'] in formal_measurements]
         for hypothesis in hypothesis_results:
             relation = decisions[hypothesis['part_id']]
             evidence = set(relation['evidence_refs']) & (formal_measurements[hypothesis['part_id']]
-                if formal_hypothesis else set(hypothesis['claim_refs']))
+                if hypothesis['part_id'] in formal_measurements else set(hypothesis['claim_refs']))
             measurements = [c for c in request['claims'] if c['id'] in evidence]
-            allowed = {'supported', 'refuted', 'contested', 'unresolved'} if formal_hypothesis else {'supported', 'refuted'}
+            allowed = {'supported', 'refuted', 'contested', 'unresolved'} if hypothesis['part_id'] in formal_measurements else {'supported', 'refuted'}
             if (relation.get('relation') not in allowed or not measurements
                     or any(c.get('target',{}).get('completion_gap') or c.get('value') is None for c in measurements)):
                 raise ContractError('audit_obligation_result', '必要关系结果仍未决、无当前测量或引用了未完成方法；辅助事实不能提升其证明等级。')

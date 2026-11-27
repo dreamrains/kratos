@@ -31,7 +31,8 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
     from data_agent.llm.client import Response, ToolCall, StreamTextDelta, StreamComplete
     from data_agent.agent.context import use_agent_context
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures, P4_REQUESTS, P4_CARD_METRICS, ScriptedClient
-    _, cfg = engine
+    fixture_loop, cfg = engine
+    fixture_loop._reset_turn_tracking()
     _, names, frames, code, specs = _f1_card_case(cfg, 'coupon')
     specs = specs[:len(P4_CARD_METRICS)]
     original = P4_REQUESTS['INTENT-04'][0]
@@ -291,12 +292,14 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
     def events(response):
         return [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
 
-    def verify(http, rows, phase):
+    def verify(http, response, phase):
+        rows = events(response)
         ends = [v for k, v in rows if k == 'turn_end']
         saved = load_session(sid)
         owner = next((m for m in reversed(saved['messages']) if m.get('answer_ref')), None)
         answer = read_answer(sid, owner['answer_ref']) if owner else None
-        capture = dict(phase=phase, events=rows, saved=saved, answer=answer, calls=deepcopy(model.calls))
+        capture = dict(phase=phase, http_status=response.status_code,
+            http_body=response.get_data(as_text=True), events=rows, saved=saved, answer=answer, calls=deepcopy(model.calls))
         prior_audits = sum((len(c.get('publication_audits', [])) for c in captures))
         capture['publication_audits'] = deepcopy(model.audits[prior_audits:])
         capture['public_proof_selections'] = deepcopy([r for r in model.proof_selections if r['phase'] == phase])
@@ -305,7 +308,7 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
             capture['public_followup_content'] = deepcopy(model.followup_content_witness)
         captures.append(capture)
         (tmp_path / 'p6-full-progress.json').write_text(json.dumps(dict(family='F1', original_prompt=original, proposals=model.proposals, captures=captures, Provider=0), ensure_ascii=False, indent=2), encoding='utf-8')
-        assert len(ends) == 1 and ends[0]['status'] == 'completed' and answer, rows
+        assert response.status_code == 200 and len(ends) == 1 and ends[0]['status'] == 'completed' and answer, capture
         assert not any((k == 'confirmation_required' for k, v in rows))
         assert answer['body'] == owner['content'] == ends[0]['reply_content'] == ''.join((v['text'] for k, v in rows if k == 'text_delta'))
         assert len(capture['publication_audits']) == 1, 'Original one-review contract, including empty-text rewrites.'
@@ -349,7 +352,7 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
             assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
             model.tickets[n] = ticket
             input_sha[n] = ticket['sha256']
-        first, owner = verify(http, events(http.post('/api/chat', json=dict(session_id=sid, message=content, uploads=list(model.tickets.values())))), 'initial')
+        first, owner = verify(http, http.post('/api/chat', json=dict(session_id=sid, message=content, uploads=list(model.tickets.values()))), 'initial')
     model.original_id = first['answer_id']
     before_calls = deepcopy(model.calls)
     model.phase = 'followup'
@@ -359,7 +362,7 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
     with observe_review(model), app.test_client() as http:
         cold = http.get('/api/sessions/' + sid).get_json()
         assert any((m.get('answer_ref') == owner['answer_ref'] for m in cold['messages']))
-        follow, _ = verify(http, events(http.post('/api/chat', json=dict(session_id=sid, message=model.content))), 'followup')
+        follow, _ = verify(http, http.post('/api/chat', json=dict(session_id=sid, message=model.content)), 'followup')
         assert model.calls == before_calls
     changed = frames[names.index(replace_name)].copy()
     changed.loc[0, 'amount'] += 10.0
@@ -372,7 +375,7 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
         ticket = http.post('/api/upload', data=dict(file=(io.BytesIO(raw), replace_name + '_v2.csv')), content_type='multipart/form-data').get_json()
         assert ticket['sha256'] == 'sha256:' + hashlib.sha256(raw).hexdigest()
         model.tickets = {replace_name: ticket}
-        latest, _ = verify(http, events(http.post('/api/chat', json=dict(session_id=sid, message=model.content, uploads=[ticket]))), 'changed')
+        latest, _ = verify(http, http.post('/api/chat', json=dict(session_id=sid, message=model.content, uploads=[ticket])), 'changed')
     final_state = app.config['agent_manager'].get(sid).context.analysis_state
     results = []
     for phase, answer in [('initial', first), ('changed', latest)]:
