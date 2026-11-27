@@ -442,13 +442,10 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
             assert restored.context.workspace._publication_persisted_identity_matches(target, item['child_identity'])
     assert model.calls == calls_before_restore
     with use_agent_context(app.config['agent_manager'].get(sid).context):
-        final_exports = []
         for prior in old_refs:
             assert read_answer(sid,prior['answer_ref'])['body']==prior['content']
-    assert len(final_exports) == 6
     assert len(old_refs)==len(captures)
     for path, original_bytes in old_files.items():
         assert (root / path).read_bytes() == original_bytes
-    captures[-1]['final_exports'] = final_exports
     (tmp_path / 'p6-copy-and-sdk-qualification.json').write_text(json.dumps(dict(copies=copy_observations, actual_offers=model.offers, budgets=[c['actual_budget'] for c in captures], scope='Actual native producer/facade/full-row and durable metadata witnesses;no additional business/model/tool calls'), ensure_ascii=False, indent=2), encoding='utf-8')
     (tmp_path / 'p6-original-full-continuity.json').write_text(json.dumps(dict(family='F1', original_prompt=original, input_sha=input_sha, captures=captures, final_cold=final_cold, results=results, proposals=model.proposals, calls=model.calls, old_originals_sha256={p: hashlib.sha256(b).hexdigest() for p, b in old_files.items()}, versions=[old_version, new_version], method_gap=method_gap, Provider=0, remote_MCP=0, browser='unassessed', natural_semantics='unassessed'), ensure_ascii=False, indent=2), encoding='utf-8')

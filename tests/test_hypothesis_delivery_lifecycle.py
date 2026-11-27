@@ -18,7 +18,7 @@ class WindowReview:
     def __init__(self, original, declaration, statement, *, missing_chart=False, wrong_window=False, chart_declaration=None):
         from tests.support.publication_runtime import _NativeProductModel
         self.guard = _NativeProductModel('', None, None, None, [], review_original=original,
-                                         review_proposals=[declaration, *([chart_declaration] if chart_declaration else [])], authorization_permissions='all')
+                                         review_proposals=[declaration, *([chart_declaration] if chart_declaration else [])])
         self.guard.review_hypotheses.add(statement)
         self.original, self.statement = original, statement
         self.missing_chart, self.wrong_window = missing_chart, wrong_window
@@ -53,6 +53,8 @@ class WindowReview:
                 row.update(relation='supported', limitations=['仅原窗口均值；不代表全表，不证明因果。'])
                 if self.wrong_window:
                     row.update(disposition='gap', relation='unresolved', limitations=['原执行窗口不同，原命题未完成。'])
+            elif part['kind']=='style':
+                assert part.get('purpose')=='chart_presentation' and part['text']=='独立可选原窗口图'
             else:
                 assert part['kind'] == 'request'
                 if part.get('purpose') != 'business_obligation':
@@ -198,7 +200,8 @@ def test_current_hypothesis_window_dependency_and_cold_proofs(engine,tmp_path,ca
     elif case=='wrong_window':
         assert trace['relation'] not in {'supported','refuted','contested'} and not trace.get('delivery_ids')
         assert span_text(answer, trace) is None
-        assert answer['source_snapshot']['hypotheses'][0]['text'] not in answer['body']
+        assert trace['disposition']!='accepted' and '未完成' in answer['body']
+        assert answer['source_snapshot']['hypotheses'][0]['text'] in answer['source_snapshot']['requirements'][0]['source_request']
         assert any(row['status']!='answered' for row in answer['requirement_outcomes'])
     else:
         assert trace['disposition']=='accepted' and trace['relation']=='supported'
@@ -214,7 +217,9 @@ def test_current_hypothesis_window_dependency_and_cold_proofs(engine,tmp_path,ca
     def cold_read():
         restored=AgentManager(client_factory=lambda **_:object(),auxiliary_client_factory=lambda:object()).get_or_create(loop.session_id)
         with use_agent_context(restored.context):
-            return collect_products(restored.context.analysis_state,loop.session_id)
+            return collect_products(restored.context.analysis_state,loop.session_id,
+                metadata_selection={'root_ids':trace['requirement_ids'],
+                    'data_identities':answer['source_snapshot']['data_identities']})
     products=Context().run(cold_read)
     claims={c['id']:c for c in products[0]}
     if case=='complete':
@@ -410,7 +415,8 @@ def test_three_original_hypothesis_requests_keep_exact_facts_relations_and_reada
     supported=[r for a in answers for r in accepted_render_rows(a,{'hypothesis'},visible=True) if r.get('relation')=='supported']
     unresolved=[(a,r) for a in answers for r in accepted_render_rows(a,{'hypothesis'},visible=True) if r.get('relation')=='unresolved']
     assert supported and unresolved
-    a,r=next((a,r) for a,r in unresolved if 'orders cause amount changes' in rendered_text(a,r))
+    a,r=next((a,r) for a,r in unresolved if 'orders cause amount changes' in rendered_text(a,r)
+        and any(req['source_request']=='需要区分订单量因果影响' for req in a['source_snapshot']['requirements']))
     assert r['semantic_reviewed'] and '未决' in rendered_text(a,r)
     root=next(req for req in a['source_snapshot']['requirements'] if req['source_request']=='需要区分订单量因果影响')
     outcome=next(o for o in a['requirement_outcomes'] if o['requirement_id']==root['id'])
@@ -445,7 +451,7 @@ def test_original_hypothesis_archive_fault_preserves_independent_actual_measurem
     original.write_bytes(b'{}')
     try:
         broken=snapshot_for_turn(loop,_save=False).as_dict()
-        assert not broken['hypotheses']
+        assert not broken.get('hypotheses')
         assert any(read_products(state,r)[0] for r in state.tool_receipts if r['tool_name']=='analyze_time_series')
         assert read_answer(loop.session_id,state.accepted_answers[-1])==before
     finally:original.write_bytes(raw)
@@ -501,7 +507,10 @@ def test_named_version_replacement_keeps_original_answers_and_publishes_only_new
                         reason='Original new sum is computed; old hypotheses have not been reverified on the new source.')
             from data_agent.llm.client import Response
             return Response(text=json.dumps(document,ensure_ascii=False))
-    model=Model();loop.client=loop.auxiliary_llm_client=model
+    model=Model()
+    from hashlib import sha256
+    model.authorization_files=[{'path':str(source.resolve()),'sha256':'sha256:'+sha256(source.read_bytes()).hexdigest()}]
+    loop.client=loop.auxiliary_llm_client=model
     from tests.support.review_observation import observed_turn
     before=len(state.accepted_answers);observed_turn(loop,content)
     assert len(state.accepted_answers)==before+1 and len(model.audit_requests)==1

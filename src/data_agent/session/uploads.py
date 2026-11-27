@@ -245,7 +245,9 @@ def stage_bound_uploads(agent_loop, uploads: list[BoundUpload]) -> str:
     if not uploads:
         return ""
     own = (get_config().sessions_resolved / agent_loop.session_id / "uploads").resolve()
-    inventory = agent_loop.context.workspace._bound_upload_inventory()
+    from data_agent.agent.context import use_agent_context
+    with use_agent_context(agent_loop.context):
+        inventory = agent_loop.context.workspace._bound_upload_inventory()
     existing = set(inventory)
     offered = []
     for upload in uploads:

@@ -1058,9 +1058,11 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                     foreign_code=denied.code,original_scope=vars(original_scope))
             assert _owner_data_agent_agent_publication_source_archives.revalidate_filter_source_scope(_retained_mean(case['parent'][1])) == native_mean['target']['source_scope']
             rewrite_arguments=deepcopy(response.tool_calls[0].arguments)
-            # The issued current frame already has its positive exact-view
-            # checks above. No retired prepare/read handshake or second main
-            # proposal is needed before this real post-frame mutation.
+            # Settle the original rewrite C14 before the late mutation using
+            # its actual owner, without preparing or reissuing a terminal.
+            from data_agent.agent.execution_authorization import authorize_rewrite
+            assert authorize_rewrite(loop,frame,rewrite_arguments)==case['parent'][0]
+            assert len(reviewer.authorization_requests)==1
             before_events = len(observations.events)
             path = {'source_bytes': source, 'producer_bytes': producer, 'baseline_bytes': baseline}.get(fault)
             raw = path.read_bytes() if path else None

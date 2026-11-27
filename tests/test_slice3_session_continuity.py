@@ -358,10 +358,17 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
             args = dict(name=name, record_count=initial, sum_columns=[] if initial else ['amount'])
             super().__init__(text, name, 'describe_dataset', args, [], [('continue_analysis', {})] if continue_business else [], authorization_permissions='all')
             self.initial = initial
+            self.continued_original = '报告sales的amount合计，故障场景artifact。' if continue_business else None
             if continue_business:
                 self.actions = [('continue_analysis', {})]
 
         def chat(self, messages, system='', tools=None, **kw):
+            if self.continued_original and '</accepted_answer_contract>\n' in system:
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                for action,arguments in self.actions:
+                    if action=='continue_analysis' and not arguments:
+                        task,=[task for task in view['business_tasks']['tasks'] if task['original_text']==self.continued_original]
+                        arguments['task_id']=task['id']
             result = super().chat(messages, system=system, tools=tools, **kw)
             if result.tool_calls and result.tool_calls[0].name == 'submit_answer':
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
@@ -509,7 +516,7 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
     # Retain the original Python method with its actual mandatory IO declaration.
     # The existing native sum producer independently proves the requested amount;
     # a successful custom-program output alone never grants business completion.
-    model=Model(content, 'orders', 'describe_dataset', dict(name='orders', record_count=False, sum_columns=['amount']), [dict(kind='measurement', scope=dict(datasets=['orders'], metrics=['amount_total'], quantity='value'))], [('run_python', dict(code="result={'amount_total':float(get_dataset('orders')['amount'].sum())}", inputs=['orders'], outputs=[dict(key='amount_total', kind='measurement')]))], authorization_permissions='all');loop.client=model;loop.auxiliary_llm_client=model
+    model=Model(content, 'orders', 'describe_dataset', dict(name='orders', record_count=False, sum_columns=['amount']), [dict(kind='measurement', scope=dict(datasets=['orders'], metrics=['amount'], quantity='sum'))], [('run_python', dict(code="result={'amount_total':float(get_dataset('orders')['amount'].sum())}", inputs=['orders'], outputs=[dict(key='amount_total', kind='measurement')]))], product_filters=[dict(kind='claim',tool='describe_dataset',dataset='orders',statistic='sum',metric='amount')], authorization_permissions=('run_python','describe_dataset','start_analysis','tool_search'));loop.client=model;loop.auxiliary_llm_client=model
     real_commit=store.commit_accepted_answer
     def committed(*a,**kw):
         result=real_commit(*a,**kw);saved=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));answer=read_answer(sid,saved['answer_ref']);assert answer['body']==saved['content'];timeline.append(dict(point='durable_commit',ref=saved['answer_ref'],body=answer['body']));return result
@@ -545,7 +552,7 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
     (tmp_path/'ac06-durable-timing.json').write_text(json.dumps(dict(streaming=streaming,case=case,timeline=timeline,events=rows,returned=str(returned),saved=saved,final_candidates=model.finals,calls=model.calls,Provider=0,remote_MCP=0,visual='unassessed'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_exports(engine,tmp_path):
+def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_evidence(engine,tmp_path):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient,RunTrace,_write_fixtures
     from data_agent.llm.client import Response,StreamComplete
     from data_agent.web.agent_manager import AgentManager
@@ -555,17 +562,25 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_export
     _,cfg=engine;cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.llm.client import ToolCall
+    first_question='【B03】分别比较六个来源的两个观测日（2026-09-01~2026-09-01 对比 2026-09-02~2026-09-02）；各自保留原单位及变化，不能擅自合并总指标。'+'；'.join('问题'+str(i)+'：比较src_'+str(i)+'的amount' for i in range(1,7))
+    last_question='【P6-B03】综合说明六个来源，保留第四来源与早期来源，列明省略细节的原件。'
     class Model(_NativeProductModel):
         followup=False
         original_id=None
         def __init__(self,trace):
             actions=[('load_data',{'source':f'F-SRC{i}.csv','name':f'src_{i}'}) for i in range(1,7)]
             actions += [('compare_periods',{'name':f'src_{i}','date_col':'date','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for i in range(1,7)]
-            super().__init__('',None,actions[-1][0],actions[-1][1],[],actions[:-1],batch_actions=True, authorization_permissions='all')
+            super().__init__('',None,actions[-1][0],actions[-1][1],[],actions[:-1],batch_actions=True,
+                product_filters=[dict(kind='claim',tool='compare_periods',dataset='src_'+str(i)) for i in range(1,7)],
+                authorization_permissions=('load_data','compare_periods','start_analysis','tool_search'))
+            self.review_originals.update({first_question,'好的，继续。',last_question})
+            from hashlib import sha256
+            self.authorization_files=[dict(path=str((cfg.workspace_resolved/'inbox'/('F-SRC'+str(i)+'.csv')).resolve()),
+                sha256='sha256:'+sha256((cfg.workspace_resolved/'inbox'/('F-SRC'+str(i)+'.csv')).read_bytes()).hexdigest()) for i in range(1,7)]
         def chat(self,messages,tools=None,system='',**kw):
             from tests.support.execution_authorization import is_authorization_request
             if is_authorization_request(tools):
-                self.authorization_permissions='none' if self.followup else 'all'
+                self.authorization_permissions='none' if self.followup else ('load_data','compare_periods','start_analysis','tool_search')
                 return super().chat(messages,tools=tools,system=system,**kw)
             if str(system).startswith('你是数据分析对话摘要专家'):
                 return Response(text='compare_periods 已执行；摘要省略各来源细节，完整结果仍在原回执。')
@@ -581,12 +596,12 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_export
         response=http.post('/api/chat',json=dict(session_id=sid,message=text));events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];assert [v['status'] for k,v in events if k=='turn_end']==['completed'],events
         saved=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));answer=read_answer(sid,saved['answer_ref']);assert answer['body']==saved['content']==next(v['reply_content'] for k,v in events if k=='turn_end');captures.append(dict(input=text,events=events,message=saved,answer=answer));return answer,saved
     with app.test_client() as http:
-        original,owner=turn(http,'【B03】分别比较六个来源的两个观测日（2026-09-01~2026-09-01 对比 2026-09-02~2026-09-02）；各自保留原单位及变化，不能擅自合并总指标。'+ '；'.join('问题'+str(i)+'：比较src_'+str(i)+'的amount' for i in range(1,7)))
+        original,owner=turn(http,first_question)
         model.original_id=original['answer_id'];model.followup=True;turn(http,'好的，继续。');before=load_canonical_history(sid)
         response=http.post('/api/compact',json=dict(session_id=sid,focus='六来源及第四来源完整原值'));compaction=response.get_json();assert response.status_code==200 and manager.get(sid)._compact_state.has_compacted and load_canonical_history(sid).message_count<before.message_count,compaction
     model.followup=True;manager=factory();app.config['agent_manager']=manager
     with app.test_client() as http:
-        cold=http.get('/api/sessions/'+sid).get_json();last,message=turn(http,'【P6-B03】综合说明六个来源，保留第四来源与早期来源，列明省略细节的原件。');refresh=http.get('/api/sessions/'+sid).get_json()
+        cold=http.get('/api/sessions/'+sid).get_json();last,message=turn(http,last_question);refresh=http.get('/api/sessions/'+sid).get_json()
         evidence=[]
         for target,answer in [(owner,original),(message,last)]:
             response=http.get('/api/sessions/'+sid+'/replies/'+target['reply_id']+'/evidence')
@@ -597,7 +612,7 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_export
     accepted={t['ref'] for t in last['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
     accepted_facts=[c for c in last['source_snapshot']['claims'] if c['id'] in accepted]
     # The original sixty are numerical facts, not the complete product catalogue.
-    # Keep the two full comparison tables per source in the answer and exports.
+    # Keep the two full comparison tables per source in the answer and exact evidence.
     original_claims={c['id']:c for c in original['source_snapshot']['claims']}
     assert {c['id'] for c in accepted_facts} == set(original_claims)
     assert all(c == original_claims[c['id']] for c in accepted_facts)
@@ -636,7 +651,13 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
     up='hyp在9月2日的amount高于9月1日。';flat='hyp在9月3日的amount高于9月2日。';cause='渠道构成导致hyp的amount变化。'
     candidates=[{'statement':text,'claim_type':kind,'target_metrics':['amount']} for text,kind in [(up,'descriptive'),(flat,'descriptive'),(cause,'causal')]]
     class Model:
-        def __init__(self,trace):self.number=1;self.delegate=None;self.prepared=None
+        def __init__(self,trace):
+            from hashlib import sha256
+            self.number=1;self.delegate=None;self.prepared=None
+            self.files=[dict(path=str((cfg.workspace_resolved/'inbox'/name).resolve()),
+                sha256='sha256:'+sha256((cfg.workspace_resolved/'inbox'/name).read_bytes()).hexdigest()) for name in ('F-HYP.csv','F-HYP-FLAT.csv')]
+            self.originals=['【B04】创建 amount 竞争假设，逐步补证并更换版本后重新检查。',
+                *['【B04】继续第'+str(n)+'步' for n in range(2,14)]]
         def chat(self,messages,system='',**kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
@@ -648,7 +669,7 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
                 assert request['current_request']['text']==('【B04】创建 amount 竞争假设，逐步补证并更换版本后重新检查。' if self.number==1 else '【B04】继续第'+str(self.number)+'步')
                 from copy import deepcopy
                 self.authorization_requests=getattr(self,'authorization_requests',[])+[deepcopy(request)]
-                return authorization_response(request,permitted='all')
+                return authorization_response(request,permitted=('load_data','reload_data','start_analysis','continue_analysis','propose_hypotheses','compare_periods','replace_current_analysis_source','tool_search'),files=self.files)
             if self.prepared!=self.number:
                 n=self.number
                 compare=lambda a,b:('compare_periods',{'name':'hyp','date_col':'date','metrics':'amount','period_a':a,'period_b':b})
@@ -659,8 +680,10 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
                     if n==9:actions.append(('propose_hypotheses',{'data':'hyp','candidates':candidates}))
                     if n in {2,9}:actions.append(compare('2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
                     if n==3:actions.append(compare('2026-09-02~2026-09-02','2026-09-03~2026-09-03'))
-                self.delegate=_NativeProductModel('',None,actions[-1][0],actions[-1][1],[],actions[:-1],expected_root_outcome='legitimate_unknown',
+                self.delegate=_NativeProductModel(self.originals[n-1],None,actions[-1][0],actions[-1][1],[],actions[:-1],expected_root_outcome='legitimate_unknown',
+                    product_filters=[dict(kind='claim',tool='compare_periods',dataset='hyp')],
                     terminal_content=[{'purpose':'limitation','text':'两个日期窗口分别判断；窗口变化不能制造同一命题的冲突。渠道原因无对照，保持未决；旧版证据不能背书当前版本。'}],batch_actions=True, authorization_permissions='all')
+                self.delegate.review_originals.update(self.originals)
                 self.delegate.hypothesis_relations={up:'supported' if n<8 else 'refuted' if n>=9 else 'unresolved',flat:'refuted' if 3<=n<8 else 'unresolved',cause:'unresolved'}
                 self.prepared=n
             return self.delegate.chat(messages,system=system,**kw)

@@ -130,7 +130,7 @@ def test_original_q14_normal_competing_hypotheses_actual_evidence_and_unresolved
     model=_NativeProductModel(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1],expected_result_available=False,
         terminal_content=[{'purpose':'limitation','text':'渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。'}], authorization_permissions='all')
     model.hypothesis_relations={descriptive:'supported',causal:'unresolved',noise:'unresolved'}
-    reviewer=_HOriginalPublicReview(content,texts=['渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。'],expected_result_available=False)
+    reviewer=_HOriginalPublicReview(content,texts=['渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。'],expected_result_available=False, authorization_permissions=('load_data','start_analysis','propose_hypotheses','compare_periods','tool_search'))
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[10.,20.,30.]})],'original_q14_hypotheses',auxiliary_client=reviewer)
     sets=hydrate_hypothesis_refs(loop.context.analysis_state.hypothesis_sets);h=sets[-1]['hypotheses']
     (tmp_path/'q14-normal-hypotheses.json').write_text(json.dumps({'hypotheses':sets,'answer':answer,'calls':model.calls,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
@@ -278,11 +278,11 @@ def _h_lean_relation(view, part):
 
 class _HOriginalPublicReview:
     """Separate original host assertions and finite actual SDK verdict author."""
-    def __init__(self, content, *, permitted_unknown=False, texts=(), expected_result_available=None, proof_required=False,review_proposals=None):
+    def __init__(self, content, *, permitted_unknown=False, texts=(), expected_result_available=None, proof_required=False,review_proposals=None, authorization_permissions='none'):
         from tests.support.execution_authorization import FixedAuthorizationClient
         self.review_proposals=review_proposals or [dict(kind='hypothesis',scope=dict(datasets=['sales'],metrics=['amount']))]
         self.content=content; self.permitted_unknown=permitted_unknown; self.texts=set(texts)
-        self.front=FixedAuthorizationClient(permitted='all')
+        self.front=FixedAuthorizationClient(permitted=authorization_permissions)
         self.audit_requests=[]; self.host_requests=[]
         self.expected_result_available=expected_result_available
         self.proof_required=proof_required
@@ -493,12 +493,12 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
             'result_summary':'Original native trend and period totals.','limitations':['不能识别渠道成因'],'confidence':'medium'}})]
     model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],
         expected_root_outcome='legitimate_unknown',terminal_content=[{'purpose':'interpretation','text':'整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'}],
-        product_filters=[dict(kind='claim',tool='analyze_time_series',dataset='sales',statistic='trend'),
+        product_filters=[dict(kind='claim',tool='analyze_time_series',dataset='sales',parameters={'time_series_output':'trend'}),
             dict(kind='claim',tool='compare_periods',dataset='sales',parameters={'comparison_output':'comparison'})],
         batch_actions=True, authorization_permissions='all')
     model.hypothesis_relations={descriptive:'supported',causal:'unresolved'}
     frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]})
-    reviewer=_HOriginalPublicReview(content,permitted_unknown=True,texts=['整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'])
+    reviewer=_HOriginalPublicReview(content,permitted_unknown=True,texts=['整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'], authorization_permissions=('load_data','start_analysis','propose_hypotheses','analyze_time_series','compare_periods','record_evidence_record','tool_search'))
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_h_dependency',auxiliary_client=reviewer)
     state=loop.context.analysis_state;root=engine[1].sessions_resolved/loop.session_id
     retained={p['ref'] for p in answer['render_trace'] if p['kind']=='claim' and p['disposition']=='accepted'}
@@ -684,6 +684,7 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
         upload = http.post('/api/upload', data={'file': (io.BytesIO(frame.to_csv(index=False).encode('utf-8')), 'sales.csv')},
                            content_type='multipart/form-data')
         assert upload.status_code == 200
+        initial.tickets={'sales':upload.get_json()}
         setup_stream = http.post('/api/chat', json={'session_id': sid, 'message': setup, 'uploads': [upload.get_json()]})
         assert '"status": "completed"' in setup_stream.get_data(as_text=True)
         loop = manager.get(sid)
@@ -746,7 +747,7 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
         if source!='changed_version':
             actions.append(('analyze_time_series', {'name': 'sales', 'date_col': 'day', 'value_col': 'amount'}))
         author = ReturnAuthor(content, actions, tuple(tool for tool, _ in actions), parts, select=None)
-        reviewer = _HOriginalPublicReview(content, permitted_unknown=True, texts=[p['text'] for p in parts])
+        reviewer = _HOriginalPublicReview(content, permitted_unknown=True, texts=[p['text'] for p in parts], authorization_permissions=('start_analysis','propose_hypotheses','analyze_time_series','tool_search'))
         loop.client = fixed_client(author, requests)
         loop.auxiliary_llm_client = fixed_client(reviewer, requests)
         with observe_review(reviewer):
@@ -821,7 +822,7 @@ def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tm
     frame=(pd.DataFrame({'day':pd.date_range('2026-09-01',periods=60),'amount':list(range(1,61)),
         'orders':[i/10 for i in range(1,61)],'segment':['A','B']*30}) if case=='distinguishing_steps' else
         pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.],'orders':[1.,1.,2.,2.],'segment':['A','B','A','B']}))
-    reviewer=_HOriginalPublicReview(content,permitted_unknown=True,texts=[p['text'] for p in content_parts])
+    reviewer=_HOriginalPublicReview(content,permitted_unknown=True,texts=[p['text'] for p in content_parts], authorization_permissions=('load_data','start_analysis','propose_hypotheses','describe_dataset','compare_periods','record_evidence_record','preview_data','tool_search'))
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,[frame]*len(names),'h_actual_'+case,auxiliary_client=reviewer)
     state=loop.context.analysis_state;records=hydrate_refs(state.evidence_records);hypotheses=hydrate_hypothesis_refs(state.hypothesis_sets)
     from collections import Counter
@@ -923,7 +924,7 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     main.coalesce_tools = {'propose_hypotheses', 'describe_dataset'}
     class IndependentReview:
         def __init__(self):
-            self.front=FixedAuthorizationClient(permitted=('start_analysis','propose_hypotheses','describe_dataset'))
+            self.front=FixedAuthorizationClient(permitted=('load_data','start_analysis','propose_hypotheses','describe_dataset','tool_search'))
             self.requests=[];self.host_requests=[]
         def observe_host_review(self,request):
             from data_agent.agent.publication.live_review import scoped_request
@@ -1181,7 +1182,7 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
                 raise OSError('Original single review unavailable')
             return super().chat(messages, system=system, tools=tools, **kwargs)
     review = Review(content, permitted_unknown=case!='proof_unresolved', proof_required=case=='proof_unresolved',
-                    expected_result_available=False if case=='proof_unresolved' else None)
+                    expected_result_available=False if case=='proof_unresolved' else None, authorization_permissions=('load_data','start_analysis','propose_hypotheses','compare_periods','tool_search'))
     loop, answer = _joint_http_answer(engine, tmp_path, author, ['sales'],
         [pd.DataFrame(dict(day=pd.date_range('2026-09-01', periods=4), amount=[1.,2.,3.,4.]))],
         'hypothesis_formal_'+case, auxiliary_client=review)
