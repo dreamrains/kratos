@@ -4,6 +4,8 @@ Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
 from tests.support.component_drafts import model_product_slots
+from tests.support.execution_authorization import FixedAuthorizationClient
+from hashlib import sha256
 from data_agent.tools.registry import registry
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 import data_agent.agent.publication.source_archives as _owner_data_agent_agent_publication_source_archives
@@ -161,12 +163,11 @@ def test_real_filter_and_describe_preserve_zero_versus_empty_unknown(engine, emp
     assert amount['stats']['sum'] == (None if empty else 0)
 
 
-def _run_filter_actions(loop, prompt, actions):
+def _run_filter_actions(loop, prompt, actions, *, authorization_author):
     """Dispatch the declared dependent actions in one real response frame."""
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.llm.client import Response, ToolCall, bind_request_frame
     from data_agent.session.uploads import current_request_uploads
-    from tests.support.execution_authorization import FixedAuthorizationClient
     from tests.support.publication_runtime import native_operation_request, kernel_request_frame
     from uuid import uuid4
 
@@ -175,7 +176,13 @@ def _run_filter_actions(loop, prompt, actions):
     if uploads := current_request_uploads(loop, root['source_message_ref']):
         loop._publication_request_view['current_uploads'] = uploads
     frame = kernel_request_frame(loop, names)
-    calls = [ToolCall('filter_' + uuid4().hex, name, arguments) for name, arguments in actions]
+    calls = []
+    for name, arguments in actions:
+        arguments = deepcopy(arguments)
+        for proposal in arguments.get('obligations', ()):
+            if proposal.get('source_ref') == '$original_message':
+                proposal['source_ref'] = frame.request_id
+        calls.append(ToolCall('filter_' + uuid4().hex, name, arguments))
     with bind_request_frame(frame):
         response = Response(tool_calls=calls)
     loop.messages.append({'role': 'assistant', 'content': '', 'tool_calls': [
@@ -183,15 +190,12 @@ def _run_filter_actions(loop, prompt, actions):
          'function': {'name': call.name, 'arguments': json.dumps(call.arguments, ensure_ascii=False)}} for call in calls]})
     auxiliary = loop.auxiliary_llm_client
     try:
-        from pathlib import Path
-        from hashlib import sha256
-        files=[{'path':str(Path(args['source']).resolve()),'sha256':'sha256:'+sha256(Path(args['source']).read_bytes()).hexdigest()}
-               for name,args in actions if name in {'load_data','reload_data'} and not args['source'].startswith('upload:')]
-        loop.auxiliary_llm_client = FixedAuthorizationClient(permitted='all',files=files)
+        loop.auxiliary_llm_client = authorization_author
         events = list(loop._process_tool_calls(response, 0))
     finally:
         loop.auxiliary_llm_client = auxiliary
     results = []
+    from data_agent.agent.operation_contracts import operation_requested
     for call in calls:
         matches = [r for r in loop.context.analysis_state.tool_receipts if r['tool_call_id'] == call.id]
         if not matches:
@@ -199,7 +203,7 @@ def _run_filter_actions(loop, prompt, actions):
             pytest.fail(str((call.name, tool_result or events[-2:])))
         receipt, = matches
         _, _, result, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'],
-            operation=call.name != 'describe_dataset')
+            operation=operation_requested(call.name,call.arguments))
         results.append((receipt['id'], result))
     return root, results
 
@@ -221,7 +225,10 @@ def _native_describe(engine, *, condition=CONDITION, operation='filter'):
         actions.append(('transform_data', arguments))
         child = 'native_child'
     actions.append(('describe_dataset', {'name': child, 'record_count': True, 'sum_columns': ['amount']}))
-    _, results = _run_filter_actions(loop, '读取真实原表；执行明确筛选或重命名并计算原amount均值。', actions)
+    author=FixedAuthorizationClient(permitted=('load_data','start_analysis','transform_data','describe_dataset'),
+        files=[{'path':str(file.resolve()),'sha256':'sha256:'+sha256(file.read_bytes()).hexdigest()}])
+    _, results = _run_filter_actions(loop, '读取真实原表；执行明确筛选或重命名并计算原amount均值。', actions,
+        authorization_author=author)
     assert results[0][1]['status'] == 'loaded' and results[1][1]['status'] == 'started'
     if operation != 'unfiltered':
         assert results[2][1]['dataset'] == child
@@ -364,7 +371,9 @@ def test_actual_parent_source_transaction_does_not_revoke_child_whole_table_fact
     _, ((rid, loaded), (replaced_id, replaced)) = _run_filter_actions(loop,
         '同一original业务改用literal-new.csv，保留实际旧子表的原始记录。', [
             ('reload_data', {'source': 'upload:' + ticket.upload_id, 'name': 'original'}),
-            ('replace_current_analysis_source', {'data': 'original', 'replacement': 'original'})])
+            ('replace_current_analysis_source', {'data': 'original', 'replacement': 'original'})],
+        authorization_author=FixedAuthorizationClient(permitted=('reload_data','replace_current_analysis_source'),
+            files=[{'path':'upload:'+ticket.upload_id,'sha256':ticket.sha256}]))
     assert rid and loaded.get('status') == 'loaded', loaded
     assert replaced_id and replaced.get('status') == 'source_replaced', replaced
     assert loop.context.workspace._publication_data_identity('original') != proof['source_data_identity']
@@ -817,7 +826,9 @@ def _real_dual_subject_baselines(engine, observations):
                ('transform_data', {'name': 'original', 'operation': 'filter',
                                     'condition': CONDITION, 'save_as': 'native_child'}),
                ('describe_dataset', {'name': 'native_child', 'record_count': True, 'sum_columns': ['amount']})]
-    root_a, results = _run_filter_actions(loop, _VIEW_CHILD_ORIGINAL, actions)
+    author=FixedAuthorizationClient(permitted=('load_data','start_analysis','transform_data','describe_dataset'),
+        files=[{'path':str(file.resolve()),'sha256':'sha256:'+sha256(file.read_bytes()).hexdigest()}])
+    root_a, results = _run_filter_actions(loop, _VIEW_CHILD_ORIGINAL, actions, authorization_author=author)
     for (tool, arguments), (rid, result) in zip(actions, results):
         observations.save('actual-native-' + tool, receipt_id=rid, arguments=arguments, result=result)
         assert rid and 'error' not in result, result
@@ -1048,7 +1059,8 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                     foreign_code=denied.code,original_scope=vars(original_scope))
             assert _owner_data_agent_agent_publication_source_archives.revalidate_filter_source_scope(_retained_mean(case['parent'][1])) == native_mean['target']['source_scope']
             rewrite_arguments=deepcopy(response.tool_calls[0].arguments)
-            assert turns.prepare_terminal_draft(loop,response) is None
+            from data_agent.agent.publication.contracts import PreparedDraft
+            assert isinstance(turns.prepare_terminal_draft(loop,response),PreparedDraft)
             response=_issue_real_product_view_response(loop,main,reviewer,observations)
             frame=response.request_frame
             before_events = len(observations.events)

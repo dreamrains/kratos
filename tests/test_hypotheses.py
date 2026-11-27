@@ -141,7 +141,6 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     from tests.support.hypothesis_cases import revenue_candidates
     from tests.support.publication_inputs import load_original_input
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt,_NativeProductModel
-    from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
     from data_agent.agent.hypotheses import hydrate_hypothesis_refs
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -154,8 +153,9 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     rid,result=load_original_input(loop,source,'sales');assert rid and result['status']=='loaded',result
     original='比较sales在九月一日与九月三日的revenue，保留完整竞争解释及未决边界；研究备注不能替代真实检验。'
     root=native_operation_request(loop,original,[])
-    declare_goal_deliveries(loop,[(root['id'],'hypothesis',{'datasets':['sales'],'metrics':['revenue']})])
-    rid,result=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['sales']});assert rid,result
+    declaration={'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['revenue']}}
+    rid,result=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['sales'],
+        'obligations':[dict(declaration,source_ref=root['source_message_ref'])]});assert rid,result
     candidates=revenue_candidates()
     rid,result=native_tool_receipt(loop,'registry','propose_hypotheses',{'data':'sales','candidates':candidates})
     assert rid and result['status']=='registered',result
@@ -196,7 +196,6 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     assert all(actual[key]==value for key,value in registered.items())
     assert all(h['status']=='proposed' and not {'supporting_evidence_ids','conflicting_evidence_ids','evidence_relations','related_evidence_ids','distinguishing_test'}.intersection(h)
                for h in actual['hypotheses'])
-    declaration={'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['revenue']}}
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration],
         expected_result_available=False, authorization_permissions='all')
     reviewer.review_hypotheses.update(c['statement'] for c in candidates)

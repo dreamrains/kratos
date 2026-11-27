@@ -92,7 +92,7 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
         evidence_ids=chart_evidence_id)
     actions = [
         ('load_data', dict(source=str(path), name='original')),
-        ('start_analysis', dict(datasets=['original'], obligations=[dict(item, source_text=original)
+        ('start_analysis', dict(datasets=['original'], obligations=[dict(item, source_ref='$original_message')
             for item in [declaration, *([chart_declaration] if chart_declaration else [])]])),
         ('propose_hypotheses', dict(data='original', candidates=[dict(statement=statement,
             claim_type='descriptive', target_metrics=['amount'])])),
@@ -111,7 +111,12 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
         # The same original response/C14 owns the actual chart producer and
         # its canonical request binding, just as for the preceding measurement.
         actions.append(('create_chart', chart_arguments))
-    root, results = _run_filter_actions(loop, original, actions)
+    from tests.support.execution_authorization import FixedAuthorizationClient
+    from hashlib import sha256
+    author=FixedAuthorizationClient(permitted=('load_data','start_analysis','propose_hypotheses',
+        'transform_data','describe_dataset','record_evidence_record','create_chart'),
+        files=[{'path':str(path.resolve()),'sha256':'sha256:'+sha256(path.read_bytes()).hexdigest()}])
+    root, results = _run_filter_actions(loop, original, actions, authorization_author=author)
     state = loop.context.analysis_state
     from data_agent.agent.publication.source_archives import verified_filter_scope
     diagnostic=verified_filter_scope(loop.context,'native_child',[root['id']])

@@ -1150,7 +1150,7 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
     content = ('加载附件将其命名为sales；比较2026-09-01至2026-09-02与2026-09-03至2026-09-04的amount；'+question)
     args = dict(name='sales', date_col='day', metrics='amount', period_a='2026-09-01~2026-09-02', period_b='2026-09-03~2026-09-04')
     declaration = dict(kind='hypothesis', scope=dict(datasets=['sales'], metrics=['amount']))
-    actions = [('start_analysis',dict(datasets=['sales'],obligations=[dict(declaration,source_text=content)])),('propose_hypotheses', dict(data='sales', candidates=[dict(statement=statement,
+    actions = [('start_analysis',dict(datasets=['sales'],obligations=[dict(declaration,source_ref='$original_message')])),('propose_hypotheses', dict(data='sales', candidates=[dict(statement=statement,
         claim_type='descriptive' if case=='refuted' else 'causal', target_metrics=['amount'])]))]
     class Author(_NativeOriginalModel):
         def chat(self, messages, system='', **kwargs):

@@ -353,6 +353,7 @@ def _selected_amendment_native_mean(engine):
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.test_filter_scope_proof import _run_filter_actions
+    from tests.support.execution_authorization import FixedAuthorizationClient
     loop,cfg,frame,proposal,_=_setup(engine)
     active=_suspend(loop,frame,proposal)
     pending_events=confirmation_runtime.confirmation_service(loop)._store(loop.session_id).events_path.read_bytes()
@@ -362,7 +363,8 @@ def _selected_amendment_native_mean(engine):
             ('continue_analysis', {'task_id':_original_business(loop)}),
             ('transform_data', {'name':'orders','operation':'filter',
                 'condition':"day >= '2026-09-07' and day <= '2026-09-12'",'save_as':'orders_selected_window'}),
-            ('describe_dataset', {'name':'orders_selected_window','record_count':True,'sum_columns':['amount']})])
+            ('describe_dataset', {'name':'orders_selected_window','record_count':True,'sum_columns':['amount']})],
+        authorization_author=FixedAuthorizationClient(permitted=('continue_analysis','transform_data','describe_dataset')))
     assert continued['status']=='continued'
     assert root['business_requirement_id'] == selected.resolution_params['necessary_scope_amendment']['business_requirement_id']
     assert produced and result.get('dataset')=='orders_selected_window',result

@@ -101,7 +101,7 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
                 assert all((type(value) is not bool for row in rows for value in row.values())), 'p6_card_proof_typed_value:' + label
                 found[label] = current['id']
             before = [c for c in request['claims'] if c['target'].get('tool') == 'describe_dataset' and c['target'].get('dataset') == names[2] and (c['target'].get('statistic') == 'rows')]
-            assert before and all((c['value'] == 3 and type(c['value']) is not bool and (c['scope']['dataset'] == names[2]) and (c['target']['parameters'] == {'name': names[2], 'record_count': True, 'sum_columns': []}) for c in before)), 'p6_card_proof_before'
+            assert before and all((c['value'] == 3 and type(c['value']) is not bool and (c['scope']['dataset'] == names[2]) and (c['target']['parameters'] == {'name': names[2], 'record_count': True, 'sum_columns': [], 'source_unit_columns': None}) for c in before)), 'p6_card_proof_before'
             return (found, [c['id'] for c in before])
 
         def observe_host_review(self, request):
