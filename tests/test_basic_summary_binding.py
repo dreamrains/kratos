@@ -50,7 +50,7 @@ def test_basic_summary_uses_current_frame_and_keeps_prose_separate(engine):
 @pytest.mark.parametrize("fault",["wrong_model_sum","stale_version","tampered_result"])
 def test_basic_summary_rejects_wrong_sum_stale_version_and_tampered_binding(engine,fault):
     loop,cfg=engine;_small(loop)
-    request(loop,"计算当前观测",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
+    root=request(loop,"计算当前观测",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
     snapshot=component_snapshot(loop)
     if fault=="wrong_model_sum":
@@ -68,7 +68,9 @@ def test_basic_summary_rejects_wrong_sum_stale_version_and_tampered_binding(engi
             receipt=loop.context.analysis_state.tool_receipts[-1]
             (cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]).write_text("tampered",encoding="utf-8")
         current=component_snapshot(loop)
-        assert current.as_dict()["claims"]==[] and current.as_dict()["requirements"][0]["gap"]
+        assert current.as_dict()["claims"]==[]
+        delivery=root['request_obligations'][0]['delivery']
+        assert loop._publication_runtime.projection[delivery['id']]['gap']
 
 
 def test_described_table_renders_only_packet_bound_observations(engine):
@@ -92,12 +94,14 @@ def test_described_table_renders_only_packet_bound_observations(engine):
 
 def test_described_table_rejects_ambiguous_observations(engine):
     loop,_=engine
-    request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
+    root=request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
     execute(loop,"describe_dataset",{"name":"orders"})
     state=loop.context.analysis_state
     state.tool_receipts.append(deepcopy(state.tool_receipts[-1]))
     snapshot=component_snapshot(loop)
-    assert snapshot.as_dict()["claims"]==[] and snapshot.as_dict()["requirements"][0]["gap"]
+    assert snapshot.as_dict()["claims"]==[]
+    delivery=root['request_obligations'][0]['delivery']
+    assert loop._publication_runtime.projection[delivery['id']]['gap']
 
 
 def test_described_only_does_not_reuse_python_summary_when_other_host_claims_exist(engine):

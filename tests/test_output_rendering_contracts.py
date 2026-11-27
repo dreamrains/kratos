@@ -47,7 +47,9 @@ def test_quality_results_carry_observed_dates_not_collection_cutoff(engine):
     assert payload['reported_statistical_details']['time_scope']=='invented collection date'
     assert payload['statistical_detail_status']=='missing' and 'time_scope' in payload['statistical_detail_gaps']
     assert payload['metrics']['detect_data_quality']['total_issues']==0
-    assert payload['sample_size']==2
+    assert 'sample_size' not in payload
+    samples={row['tool']:(row['sample_size'],row['sample_size_source']['field']) for row in payload['method_detail']}
+    assert samples=={'describe_dataset':(2,'shape.rows'),'detect_data_quality':(2,'rows')}
 
 
 def test_date_like_strings_do_not_invent_a_time_window(engine):
@@ -624,7 +626,7 @@ def test_describe_observation_metadata_must_match_its_actual_typed_source(fault)
     assert original['observation_window']['columns']['day']['max']=='2020-07-03 00:00:00'
 
 
-def test_describe_bad_observation_producer_reaches_the_normal_receipt_guard(engine,monkeypatch):
+def test_describe_bad_observation_producer_keeps_original_but_cannot_supply_public_products(engine,monkeypatch,tmp_path):
     import json
     from functools import wraps
     from data_agent.agent.publication import native
@@ -644,7 +646,15 @@ def test_describe_bad_observation_producer_reaches_the_normal_receipt_guard(engi
         except ValueError as error:failures.append(str(error));raise
     monkeypatch.setattr(registry.get('describe_dataset'),'func',changed)
     monkeypatch.setattr(native,'resolve_native_products',observe)
-    rid,issue=native_tool_receipt(loop,'registry','describe_dataset',{'name':'dates'})
-    assert not rid and issue['code']=='receipt_persistence'
+    rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'dates'})
+    # The original result remains a receipt even when its metadata cannot
+    # qualify as a public product. The product reader is the tested boundary.
+    assert rid and result['observation_window']['columns']['day']['max']=='2020-07-04 00:00:00'
+    (tmp_path/'bad-date-producer.original.json').write_text(json.dumps({
+        'expected_source_dates':['2020-07-01','2020-07-03'],'receipt_id':rid,'result':result},ensure_ascii=False),encoding='utf-8')
+    from data_agent.agent.publication.contracts import ContractError
+    with pytest.raises(ContractError,match='日期观测'):
+        products=native.resolve_native_products(session_id=loop.session_id,receipt_id=rid)
+        (tmp_path/'unexpected-qualified-date-products.original.json').write_text(json.dumps(products,ensure_ascii=False),encoding='utf-8')
     assert failures and all('日期观测' in error for error in failures)
     assert not loop.context.analysis_state.accepted_answers
