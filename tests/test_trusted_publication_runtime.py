@@ -540,7 +540,7 @@ def test_curve_scale_original_confirmation_survives_compaction(engine):
     service.respond(loop.session_id,candidate.confirmation_id,"fraction",service.checkpoint(loop.session_id).version,"scale_answer")
     for i in range(12): loop.messages.extend([{"role":"assistant","content":"已说明方法及其适用限制。"*80},{"role":"user","content":"后续咨询"+str(i),"request_id":"later_"+str(i)}])
     compacted=compact_history(loop.session_id,SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="只保留方法摘要。")),loop.messages,CompactState())
-    save_session(compacted,loop.session_id,extra_meta={"publication_schema":"answer_bindings.v2"},merge_protect=False)
+    save_session(compacted,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
     loop.messages[:]=compacted;loop._last_jsonl_idx=len(compacted)
     from data_agent.agent.request_context import bind_confirmation_request
     # Resume the original card's request, as the actual typed control response
