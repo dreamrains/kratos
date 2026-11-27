@@ -297,6 +297,8 @@ def _native_products(context, receipt, result, binding, *, dependencies=None, ef
             fact['target']['output_scope']={'fields':[fact['target']['metric']] if fact['target'].get('metric') else [],
                 'granularity':'aggregate','row_scope':None}
     elif receipt["tool_name"] == "compare_periods":
+        from data_agent.tools.eda import validate_comparison_extent
+        validate_comparison_extent(result)
         scope=encode({p:result[p]["range"] for p in ("period_a","period_b")})
         groups=[]
         if result.get("dimensions"):

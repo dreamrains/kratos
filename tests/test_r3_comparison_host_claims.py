@@ -152,11 +152,15 @@ def test_result_links_require_current_requirement_receipt_fields_and_version(eng
     assert has_number(body, 'amount：sum', 120)
     retained = [c for c in first.as_dict()["claims"] if c["scope"]["dataset"] in {"src_1", "src_2"}]
     external_source_write(loop,"F-SALES",pd.DataFrame({"amount":[999]}),restore=True)
-    current=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=current,sections=_component_json.loads(_v2_draft(current)).get('sections', []));assert error is None
+    projection={}
+    current=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=current,delivery_projection=projection,sections=_component_json.loads(_v2_draft(current)).get('sections', []));assert error is None
     assert not has_number(body, 'amount：sum', 120) and has_number(body, 'amount：后期', 11)
     reqs={r["text"]:r["id"] for r in current.as_dict()["requirements"]}
     outcomes={o["requirement_id"]:o["status"] for o in loop._accepted_answer["requirement_outcomes"]}
-    assert outcomes[reqs["F-SALES 原值合计"]]=="evidence_insufficient"
+    original=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==reqs['F-SALES 原值合计'])
+    duty,=original['request_obligations']
+    assert projection[duty['delivery']['id']]['gap']['status']=='evidence_insufficient'
+    assert outcomes[reqs['F-SALES 原值合计']]=='failed'
     # The same request already used its one audit. Its source facts survive;
     # the changed draft cannot borrow a second semantic-coverage decision.
     assert outcomes[reqs["比较 src_1"]] == "partial"
@@ -184,9 +188,9 @@ def test_missing_intent_outputs_do_not_publish_unsafe_comparison_prose(engine):
 
 def test_evidence_records_do_not_hide_distinct_comparison_windows_or_duplicate_result(engine):
     from data_agent.tools.registry import registry
-    loop,_=_actual_comparisons(engine)
+    loop,_=_actual_comparisons(engine,order=(2,1))
     args={"name":"src_1","date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"}
-    _v2_request(loop,"比较 src_1",comparison_goal_deliveries('src_1',['amount'],args['period_a'],args['period_b']))
+    original_receipt=loop.context.analysis_state.tool_receipts[-1]["id"]
     repeat,result=_v2_execute(loop,"compare_periods",args)
     assert repeat and len([r for r in loop.context.analysis_state.tool_receipts if r["tool_name"]=="compare_periods"])==3
     # Advisory evidence never replaces or repeats a closed measurement.
@@ -194,8 +198,11 @@ def test_evidence_records_do_not_hide_distinct_comparison_windows_or_duplicate_r
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements])
     proposal=json.loads(_v2_draft(host))
     repeated={c['id'] for c in host.as_dict()['claims'] if any(b['receipt_id']==repeat for b in c['basis_refs'])}
-    # Fixed author selects the original exact producer, retaining every other
-    # source/window. Equal numeric values never decide this selection.
+    # Both candidates belong to the same exact original business.
+    # Select its original producer explicitly, never by equal values.
+    selected={part.get('ref') for section in proposal['sections'] for part in section['parts']}
+    proposal['sections'][0]['parts'].extend({'kind':'claim','ref':c['id']} for c in host.as_dict()['claims']
+        if c['id'] not in selected and any(b['receipt_id']==original_receipt for b in c['basis_refs']))
     for section in proposal['sections']:
         section['parts']=[part for part in section['parts'] if part.get('ref') not in repeated]
     body,error=component_candidate(loop,snapshot=host,sections=proposal['sections']);assert error is None
@@ -253,7 +260,8 @@ def test_one_broken_source_only_loses_its_own_rows(engine):
     loop,cfg=_actual_comparisons(engine)
     receipt=loop.context.analysis_state.tool_receipts[-1]
     (cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]).write_text("broken",encoding="utf-8")
-    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
+    projection={}
+    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
     assert set(c["scope"]["dataset"] for c in host.as_dict()["claims"])=={"src_1"}
     assert has_number(body,'amount：前期',10)
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in host.as_dict()['requirements'] if r['text']=='比较 src_2'))['status']=='evidence_insufficient'
@@ -269,11 +277,12 @@ def test_forged_difference_or_binding_does_not_publish(engine):
     _tamper(loop,cfg,receipt["id"],result)
     with pytest.raises(ValueError) as changed_result:resolve_native_products(session_id=loop.session_id,receipt_id=receipt["id"])[0]
     assert changed_result.value.code=='result_contract_mismatch'
-    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
+    projection={}
+    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
     assert has_number(body,'amount：后期',22)
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in host.as_dict()['requirements'] if r['text']=='比较 src_1'))['status']=='failed'
     wrong=json.loads(_v2_draft(host));wrong["sections"][0]={"requirement_ids":[host.as_dict()["requirements"][0]["id"]],"parts":[{"kind":"claim","ref":host.as_dict()["requirements"][1]["claim_ids"][0]}]}
-    body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(json.dumps(wrong)).get('sections', []));assert error is None
+    body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=_component_json.loads(json.dumps(wrong)).get('sections', []));assert error is None
     assert any(i["code"]=="unbound_deliverable_ref" for i in loop._accepted_answer["issues"])
 
 
@@ -303,7 +312,8 @@ def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engi
     result["metrics"]["amount"]["change_pct"]=19.04;_tamper(loop,cfg,receipt["id"],result)
     with pytest.raises(ValueError) as changed_result:resolve_native_products(session_id=loop.session_id,receipt_id=receipt["id"])[0]
     assert changed_result.value.code=='result_contract_mismatch'
-    changed=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(_v2_draft(changed)).get('sections', []));assert error is None
+    projection={}
+    changed=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=changed,delivery_projection=projection,sections=_component_json.loads(_v2_draft(changed)).get('sections', []));assert error is None
     assert has_number(body,'amount：后期',25)
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in changed.as_dict()['requirements'] if r['text']=='比较 src_2'))['status']=='failed'
 
@@ -314,9 +324,13 @@ def test_current_registered_chart_is_linked_only_to_matching_comparison(engine,m
     import pandas as pd
     monkeypatch.setattr(go.Figure,"to_image",lambda *a,**k:(_ for _ in ()).throw(RuntimeError("no static renderer")))
     loop,_=_actual_comparisons(engine)
+    from data_agent.agent.publication.native import resolve_native_products
+    source=next(r for r in loop.context.analysis_state.tool_receipts if r['method_parameters']['name']=='src_1')
+    proof=next(c for c in resolve_native_products(session_id=loop.session_id,receipt_id=source['id'])[0]
+        if c['basis_refs'][0]['result_path']==['metrics','amount','exact_aggregates','period_a'])
     _v2_request(loop,"src_1当前探索图",{'kind': 'chart', 'scope': {'datasets': ['src_1']}})
     loop.auxiliary_llm_client.review_titles.add('Current src_1 comparison')
-    _v2_execute(loop,"create_chart",{"title":"Current src_1 comparison","data":"src_1","chart_type":"line","x_col":"date","y_col":"amount","purpose":"exploratory","aggregation":"sum"})
+    _v2_execute(loop,"create_chart",{"title":"Current src_1 comparison","data":"src_1","chart_type":"line","x_col":"period","y_col":"amount","purpose":"evidence","result_ref":source["detail_ref"]["path"],"evidence_ids":proof["id"]})
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);artifact=host.as_dict()["artifacts"][0]
     assert artifact["target"]["dataset"]=="src_1" and artifact["target"]["tool"]=="create_chart"
     body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None and "charts/" in body
@@ -333,11 +347,11 @@ from tests.test_trusted_publication_semantics import engine,execute as _v2_execu
 from tests.test_trusted_publication_runtime import request as _v2_request,draft as _v2_draft
 
 
-def _actual_comparisons(engine,frames=None):
+def _actual_comparisons(engine,frames=None,*,order=(1,2)):
     import pandas as pd
     loop,cfg=engine
     persist_original_data(loop,"F-SALES",pd.DataFrame({"date":pd.date_range("2026-09-01",periods=12),"amount":[10]*12}))
-    for n in (1,2):
+    for n in order:
         name="src_"+str(n)
         source=frames[n] if frames and n in frames else pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*3+["2026-09-02"]*4),"amount":[2*n,3*n,5*n,2*n,3*n,5*n,n]})
         persist_original_data(loop,name,source)

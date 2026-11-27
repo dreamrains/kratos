@@ -1212,7 +1212,6 @@ class AgentLoop:
                 "result_sha256": "sha256:" + hashlib.sha256(
                     (tool_msg_content or "").encode("utf-8")
                 ).hexdigest(),
-                "result_preview": (tool_msg_content or "")[:2000],
                 "detail_ref": detail_ref,
                 **({'summary_ref': summary_ref} if summary_ref else {}),
             })

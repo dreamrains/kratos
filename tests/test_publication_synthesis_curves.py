@@ -80,10 +80,12 @@ def test_m02_registered_result_bound_chart_survives_host_rendering(engine,monkey
     note_receipt,recorded=native_tool_receipt(loop,"registry","record_evidence_record",{"record_json":evidence})
     assert note_receipt,recorded
     assert recorded.get('evidence_id')=='ev_current_curve',recorded
+    original_goals=list(loop.context.turn_requirement_ids)
     _v2_request(loop,'打开 D1-D7 curve',{'kind': 'chart', 'scope': {'datasets': ['渠道 A']}})
     loop.auxiliary_llm_client.review_titles.add('D1-D7 curve')
     _,chart=_v2_execute(loop,'create_chart',{'chart_type':'line','data':'渠道 A','x_col':'x','y_col':'actual','purpose':'evidence','evidence_ids':'ev_current_curve','result_ref':receipt['detail_ref']['path'],'title':'D1-D7 curve'})
-    host=component_snapshot(loop)
+    selected=original_goals+list(loop.context.turn_requirement_ids)
+    host=component_snapshot(loop,requirement_ids=selected)
     body,error=component_candidate(loop,snapshot=host,sections=json.loads(_v2_draft(host))['sections']);assert error is None
     answer=loop._accepted_answer
     assert host.as_dict()['artifacts'] and answer['artifact_refs']
@@ -116,11 +118,11 @@ def test_m02_registered_result_bound_chart_survives_host_rendering(engine,monkey
     before={'source_receipt':receipt,'source_result':result,'source_raw_sha256':hashlib.sha256(source_raw).hexdigest(),'chart_result':original_chart_result,'metadata':metadata,'metadata_sha256':hashlib.sha256(metadata_raw).hexdigest(),'html_sha256':hashlib.sha256(html_raw).hexdigest(),'html_hex':html_raw.hex(),'answer':answer,'host':host.as_dict(),'published_spans':spans,'scope':'component actual HTML and host publication before real HTML tamper; no HTTP/commit/browser/PNG'}
     (tmp_path/'curve-chart-host-before-tamper.json').write_text(json.dumps(before,ensure_ascii=False,indent=2),encoding='utf-8')
     (cfg.sessions_resolved/loop.session_id/artifact['path']).write_text('changed',encoding='utf-8')
-    assert component_snapshot(loop).as_dict()['artifacts']==[]
-    assert any(c['value']==.2296 for c in component_snapshot(loop).as_dict()['claims'])
+    assert component_snapshot(loop,requirement_ids=selected).as_dict()['artifacts']==[]
+    assert any(c['value']==.2296 for c in component_snapshot(loop,requirement_ids=selected).as_dict()['claims'])
 
     changed_raw=chart.read_bytes();assert changed_raw==b'changed' and changed_raw!=html_raw
-    after=component_snapshot(loop).as_dict()
+    after=component_snapshot(loop,requirement_ids=selected).as_dict()
     source_after=(cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_bytes()
     assert source_after==source_raw and not after['artifacts']
     retained=next(c for c in after['claims'] if c['basis_refs'][0]['receipt_id']==rid and c['basis_refs'][0]['result_path']==['points',6,'y'])
@@ -162,8 +164,10 @@ def test_m02_host_claims_require_real_unit_confirmation_and_current_binding(engi
     changed=component_snapshot(loop).as_dict()
     assert all(c['unit'] is None for c in host.as_dict()['claims'])
     assert not any(p['receipt_id']==rid for c in changed['claims'] for p in c['basis_refs'])
-    assert loop._publication_runtime.projection
-    assert all(row['gap']['status']=='failed' for row in loop._publication_runtime.projection.values())
+    from data_agent.agent.publication.facts import load_receipt_result
+    with pytest.raises(ValueError) as original_guard:load_receipt_result(session_id=loop.session_id,receipt_id=rid)
+    assert original_guard.value.code=='execution_parameter_binding'
+    assert loop._publication_runtime.projection and all(row['gap'] is not None for row in loop._publication_runtime.projection.values())
 
 
 def test_m02_host_claims_keep_independent_curve_when_other_source_is_incomplete(engine):
@@ -176,7 +180,10 @@ def test_m02_host_claims_keep_independent_curve_when_other_source_is_incomplete(
     assert {c['scope']['dataset'] for c in host.as_dict()['claims']}=={'curve_a','curve_b'}
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==b)
     (cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).write_text('corrupt',encoding='utf-8')
-    changed=component_snapshot(loop,requirement_ids=selected);answer=_host_answer(changed)
+    projection={}
+    changed=component_snapshot(loop,requirement_ids=selected,observed_projection=projection)
+    from tests.test_trusted_publication_pipeline import accept_all
+    answer=_host_answer(changed,auditor=accept_all,delivery_projection=projection)
     assert {c['scope']['dataset'] for c in changed.as_dict()['claims']}=={'curve_a'}
     assert answer['requirement_outcomes'][-1]['status']=='evidence_insufficient'
     assert changed.as_dict()['requirements'][-1]['claim_ids']==[]

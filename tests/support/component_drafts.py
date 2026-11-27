@@ -67,7 +67,7 @@ def compose_component(service, *, sections=(), selected=None, issues=()):
         issues=issues,execution_texts=service.execution_texts))
 
 
-def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, requirement_ids=None, _save=True):
+def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, requirement_ids=None, _save=True, observed_projection=None):
     from data_agent.agent.publication.contracts import HostSnapshot
     from data_agent.agent.publication.deliveries import project_deliveries
     from data_agent.agent.publication.requirements import project_requirements
@@ -79,7 +79,9 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
     if requirement_ids is None and current_request_root(state,loop.messages):
         from data_agent.agent.publication.snapshots import snapshot_for_turn
         assert bindings is None and not confirmation_refs and not hypotheses and not verified_limits and data_identities is None
-        return snapshot_for_turn(loop,_save=_save)
+        snapshot=snapshot_for_turn(loop,_save=_save)
+        if observed_projection is not None:observed_projection.update(deepcopy(loop._publication_runtime.projection))
+        return snapshot
     if _save:loop._auto_save()
     history=load_canonical_history(loop.session_id)
     receipt_ids={r['id'] for r in state.tool_receipts}
@@ -105,6 +107,7 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
                 product_gaps=gaps,catalogue_projection=(rows,projection))
     finally:
         loop.context.turn_requirement_ids=prior_selection
+    if observed_projection is not None:observed_projection.update(deepcopy(projection))
     requirements=project_requirements(state,history,bindings)
     for requirement in requirements:
         requirement['verified_limits']=deepcopy((verified_limits or {}).get(requirement['id'],[]))
@@ -131,7 +134,7 @@ def confirmed_component_snapshot(loop, *, requirement_ids=None):
     return component_snapshot(loop,confirmation_refs=refs,requirement_ids=requirement_ids)
 
 
-def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()):
+def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=(), delivery_projection=None):
     from data_agent.agent.publication.runtime import _review_once, _record_candidate
     from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.facts import execution_parameter_texts
@@ -143,7 +146,9 @@ def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()
     current_read=read if read is not None and read.snapshot.digest==snapshot.digest else None
     disclosure=current_read.review_context.get('current_disclosure') if current_read is not None else None
     quantities=current_read.quantity_refs if current_read is not None else None
-    if current_read is not None:
+    if delivery_projection is not None:
+        projection=delivery_projection
+    elif current_read is not None:
         projection=current_read.projection
     else:
         from data_agent.agent.publication.deliveries import project_deliveries

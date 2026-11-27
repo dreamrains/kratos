@@ -17,9 +17,9 @@ def _v2_compare_args():
     return {"name":"orders","date_col":"day","metrics":"amount","period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"}
 
 
-def _host_answer(host,payload=None,*,auditor=None):
+def _host_answer(host,payload=None,*,auditor=None,delivery_projection=None):
     document=payload if payload is not None else json.loads(_v2_draft(host))
-    return compose_component(PublicationService(host,auditor=auditor),sections=document['sections']).as_dict()
+    return compose_component(PublicationService(host,auditor=auditor,delivery_projection=delivery_projection),sections=document['sections']).as_dict()
 
 
 def _claim_override(loop,host,**fields):

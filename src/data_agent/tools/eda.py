@@ -882,6 +882,40 @@ def compare_periods(name: str,date_col: str="",metrics: str | list="",period_a: 
     return json.dumps(result,ensure_ascii=False,indent=2,allow_nan=False)
 
 
+def validate_comparison_extent(result):
+    """Check recorded window/union arithmetic without reopening its source."""
+    from datetime import date
+    from data_agent.agent.publication.contracts import ContractError
+    try:
+        periods=[]
+        for key in ('period_a','period_b'):
+            row=result[key]
+            start,end=(date.fromisoformat(value) for value in row['range'])
+            days=(end-start).days+1
+            if (days<=0 or type(row['day_count']) is not int or row['day_count']!=days
+                    or type(row['rows']) is not int or row['rows']<0):
+                raise ValueError('Invalid recorded period extent')
+            periods.append((start,end,days,row['rows']))
+        a,b=periods
+        overlap=max(0,(min(a[1],b[1])-max(a[0],b[0])).days+1)
+        combined=result['combined']
+        rows=combined['row_count']
+        observation=result['observation']
+        counts=[observation[key] for key in ('source_rows','valid_date_rows','date_excluded_rows',
+            'outside_windows_rows','period_a_rows','period_b_rows')]
+        if (any(type(value) is not int or value<0 for value in counts)
+                or counts[0]!=counts[1]+counts[2] or counts[3]>counts[1]
+                or counts[4:]!=[a[3],b[3]] or rows!=counts[1]-counts[3]):
+            raise ValueError('Invalid recorded union observation')
+        if (type(combined['day_count']) is not int or combined['day_count']!=a[2]+b[2]-overlap
+                or type(rows) is not int or not max(a[3],b[3])<=rows<=a[3]+b[3]
+                or not overlap and rows!=a[3]+b[3]
+                or a[:2]==b[:2] and (a[3]!=b[3] or rows!=a[3])):
+            raise ValueError('Invalid recorded union extent')
+    except (ValueError,TypeError,KeyError,OverflowError) as exc:
+        raise ContractError('result_contract_mismatch','比较结果的实际窗口、记录数或合并范围不一致。') from exc
+
+
 def comparison_chart_columns(parameters):
     metrics=parameters['metrics'];dimensions=parameters['dimensions']
     label='period'

@@ -2,7 +2,7 @@ from tests.support.publication_inputs import persist_original_data
 from tests.support.rendered_text import span_text
 from data_agent.tools.registry import registry
 from tests.support.publication_runtime import declare_review_original
-from tests.support.component_drafts import component_snapshot
+from tests.support.component_drafts import component_snapshot,component_candidate
 import json as _component_json
 from tests.support.component_drafts import compose_component
 from tests.support.review_observation import observe_review
@@ -228,7 +228,7 @@ def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivere
 def _business_render_claim(tool, output, value):
     params = ({"topn_output":output,"topn_columns":["group","amount"],"topn_sort_by":"amount","topn_ascending":False,"topn_n":4}
               if tool == "top_n" else {"comparison_output":output,"comparison_dimensions":["group"],"comparison_formulas":{}})
-    claim={"label":"original label","value":value,"unit":None,"scope":{"dataset":"experiment","population":"当前范围","grain":"原计算粒度","time_scope":json.dumps({"period_a":["2026-09-01","2026-09-02"],"period_b":["2026-09-03","2026-09-06"]})},"limitations":["关联不证明因果"],"target":{"tool":tool,"business_product":{"kind":"table","metrics":["amount"],"parameters":params}},"basis_refs":[{"session_id":"s","receipt_id":"r","tool_name":tool,"result_sha256":"sha256:original","data_identities":{"experiment":{"version_id":"v1"}},"result_path":["records" if tool=="top_n" else "comparisons"]}]}
+    claim={"id":"literal_fixture","label":"original label","value":value,"unit":None,"scope":{"dataset":"experiment","population":"当前范围","grain":"原计算粒度","time_scope":json.dumps({"period_a":["2026-09-01","2026-09-02"],"period_b":["2026-09-03","2026-09-06"]})},"limitations":["关联不证明因果"],"target":{"tool":tool,"business_product":{"kind":"table","metrics":["amount"],"parameters":params}},"basis_refs":[{"session_id":"s","receipt_id":"r","tool_name":tool,"result_sha256":"sha256:original","data_identities":{"experiment":{"version_id":"v1"}},"result_path":["records" if tool=="top_n" else "comparisons"]}]}
     if tool=='top_n':
         claim['target']['ranking_method']={'sort_by':'amount','ascending':False,'requested_n':4,
             'columns':['group','amount'],'source_rows':len(value),'returned_rows':len(value)}
@@ -323,6 +323,10 @@ def test_business_rendering_keeps_json_strings_literal_and_structured_data_compl
     assert "| D | 999 | business family |" in body and "0.423456789012345" in body and "未知" in body
     assert "<img" not in body and "\\|&lt;img" in body and '[{"' not in body
     matrix=_business_render_claim("run_python","records",{"rowA":{"a":0,"b":None},"rowB":{"a":1,"b":2}})
+    raw_body=visible_text(claim_text(matrix))
+    original,_=json.JSONDecoder().raw_decode(raw_body.split('Python程序输出：',1)[1])
+    assert original=={'comparisons':{'rowA':{'a':0,'b':None},'rowB':{'a':1,'b':2}}}
+    matrix['target']['tool']='preview_data'
     matrix_body=claim_text(matrix)
     assert "| 条目 | a | b |" in matrix_body and "| rowA | 0 | 未知 |" in matrix_body and "| rowB | 1 | 2 |" in matrix_body
 
@@ -396,13 +400,12 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
         view = http.get('/api/sessions/' + loop.session_id + '/replies/' + owner['reply_id'] + '/evidence').get_json()
     conclusion, = [c for c in view['claims'] if c['id'] == claim['id']]
     assert view['answer_id'] == answer['answer_id']
-    md = body
     visible = rendered if interface == 'renderer' else body if interface == 'accepted_answer' else view['body']
     out = Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE'])
-    (out / ('new_period_window_' + interface + '.json')).write_text(json.dumps({'interface': interface, 'claim': claim, 'rendered': rendered, 'answer': answer, 'saved': saved, 'refreshed': refreshed, 'view': view, 'export_md': md, 'provider_calls': 0}, ensure_ascii=False, indent=2), encoding='utf-8')
+    (out / ('new_period_window_' + interface + '.json')).write_text(json.dumps({'interface': interface, 'claim': claim, 'rendered': rendered, 'answer': answer, 'saved': saved, 'refreshed': refreshed, 'view': view, 'provider_calls': 0}, ensure_ascii=False, indent=2), encoding='utf-8')
     assert claim == original_claim and claim['value'] == 60 and (snapshot.as_dict() == host)
     assert json.loads(claim['scope']['time_scope']) == windows
-    assert body == owner['content'] and body in md
+    assert body == owner['content']
     assert next((m for m in refreshed['messages'] if m.get('answer_ref') == owner['answer_ref']))['content'] == body
     actual_trace, = [t for t in answer['render_trace'] if t.get('ref') == claim['id'] and t['disposition'] == 'accepted']
     assert span_text(answer, actual_trace) in view['body'] and conclusion['value'] == 60

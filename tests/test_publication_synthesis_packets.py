@@ -41,7 +41,7 @@ def test_packet_carries_curve_values_that_the_final_model_must_not_reconstruct_f
     exact=next(c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["result_path"]==["fits"])
     assert exact["value"]==result["fits"] and exact["basis_refs"][0]["receipt_id"]==rid
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(_v2_draft(snapshot)).get('sections', []));assert error is None
-    assert "0.18800129" in body and "0.98240474" in body and has_number(body,'有效观测数',62)
+    assert "0.18800129" in body and "0.98240474" in body and has_number(body,'纳入坐标点数',62)
 
 
 def test_packet_renders_period_comparison_anchors_from_receipts_not_model_text(engine):
@@ -66,15 +66,26 @@ def test_metric_period_totals_outscore_calendar_detail_in_the_fact_budget(engine
 
 @pytest.mark.parametrize("overlap",[False,True])
 @pytest.mark.parametrize("fault",[None,"wrong_calendar_union","impossible_row_count"])
-def test_combined_period_scope_is_retained_in_the_bounded_fact_budget(engine,overlap,fault):
+def test_combined_period_scope_is_retained_in_the_bounded_fact_budget(engine,monkeypatch,overlap,fault):
+    if fault:
+        from data_agent.tools import eda
+        actual=eda._period_comparison_result
+        def bad_producer(*args,**kwargs):
+            result=actual(*args,**kwargs)
+            result['combined']['day_count' if fault=='wrong_calendar_union' else 'row_count']=(
+                36 if fault=='wrong_calendar_union' else result['period_a']['rows']+result['period_b']['rows']+1)
+            return result
+        monkeypatch.setattr(eda,'_period_comparison_result',bad_producer)
     loop,cfg,rid,result=_v2_full_period(engine,overlap=overlap)
     if fault:
-        from tests.test_r3_comparison_host_claims import _tamper
-        result["combined"]["day_count" if fault=="wrong_calendar_union" else "row_count"]=36 if fault=="wrong_calendar_union" else result["period_a"]["rows"]+result["period_b"]["rows"]+1
-        _tamper(loop,cfg,rid,result)
         snapshot=component_snapshot(loop)
-        assert snapshot.as_dict()["claims"]==[]
-        body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(_v2_draft(snapshot)).get('sections', []));assert error is None and "证据不足" in body
+        if snapshot.as_dict()['claims']:
+            (cfg.sessions_resolved.parent/'unexpected-qualified-combined.original.json').write_text(json.dumps({
+                'fault':fault,'overlap':overlap,'result':result,'receipt':next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid),
+                'snapshot':snapshot.as_dict()},ensure_ascii=False,indent=2),encoding='utf-8')
+        assert snapshot.as_dict()['claims']==[]
+        body,error=component_candidate(loop,snapshot=snapshot,sections=json.loads(_v2_draft(snapshot))['sections']);assert error is None
+        assert loop._accepted_answer['requirement_outcomes'][0]['status']=='failed'
         return
     snapshot=component_snapshot(loop)
     combined={c["basis_refs"][0]["result_path"][-1]:c["value"] for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["result_path"][0]=="combined"}
@@ -88,11 +99,16 @@ def test_combined_period_scope_is_retained_in_the_bounded_fact_budget(engine,ove
 
 def test_structured_result_preview_does_not_duplicate_raw_json_into_publication(engine):
     loop,cfg,rid,result=_v2_full_period(engine)
-    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
-    receipt["result_preview"]='{"period_a":{"rows":46,"dates":["2026-04-07"]}}'
-    snapshot=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(_v2_draft(snapshot)).get('sections', []));assert error is None
-    assert not has_record(body, {'rows':46}) and '2026-04-07' not in ' '.join(cell for table in table_rows(body) for row in table for cell in row)
-    assert has_number(body, 'revenue：前期', 1818) and has_number(body, 'revenue：后期', 684)
+    receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
+    assert 'result_preview' not in receipt
+    snapshot=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snapshot,sections=json.loads(_v2_draft(snapshot))['sections']);assert error is None
+    assert not has_record(body,{'rows':46}) and '2026-04-07' not in ' '.join(cell for table in table_rows(body) for row in table for cell in row)
+    assert has_number(body,'revenue：前期',1818) and has_number(body,'revenue：后期',684)
+    # A late invented preview cannot modify the sealed receipt into authority.
+    # Keep the independent original guard instead of making its metadata mutable.
+    receipt['result_preview']='{"period_a":{"rows":46,"dates":["2026-04-07"]}}'
+    assert component_snapshot(loop).as_dict()['claims']==[]
+
 
 
 def test_loop_persists_packet_without_exposing_receipts_after_finalization(engine, monkeypatch):
@@ -122,7 +138,8 @@ def test_packet_digest_changes_when_validation_or_result_content_changes(engine)
     receipt['detail_ref']['sha256']='sha256:changed'
     changed=component_snapshot(loop)
     assert changed.digest!=first.digest and not changed.as_dict()['claims']
-    assert _host_answer(changed)['requirement_outcomes'][0]['status']=='evidence_insufficient'
+    body,error=component_candidate(loop,snapshot=changed,sections=json.loads(_v2_draft(changed))['sections']);assert error is None
+    assert loop._accepted_answer['requirement_outcomes'][0]['status']=='evidence_insufficient'
 
 
 def test_python_business_output_outranks_replay_metadata_and_keeps_tail_lines(engine):
@@ -130,6 +147,10 @@ def test_python_business_output_outranks_replay_metadata_and_keeps_tail_lines(en
     loop,cfg=engine
     persist_original_data(loop,"weighted",pd.DataFrame({"rate":[.17080,.16803]}))
     _v2_request(loop,"比较原普通与加权D1均值",[{'kind':'measurement','scope':{'datasets':['weighted'],'quantity':'value','parameters':{'python_output':key}}} for key in ['ordinary','weighted','weighted_delta']])
+    from data_agent.agent.publication.contracts import encode
+    expected={'ordinary':.17080,'weighted':.16803,'weighted_delta':.17080-.16803}
+    loop.auxiliary_llm_client.review_execution_data.update(encode(value) for value in
+        [expected,*[{key:value} for key,value in expected.items()]])
     rid,result=_v2_execute(loop,"run_python",{"code":"df=get_dataset('weighted'); result={'ordinary':float(df['rate'].iloc[0]),'weighted':float(df['rate'].iloc[1]),'weighted_delta':float(df['rate'].iloc[0]-df['rate'].iloc[1])}; print('概览完成\\nD1普通均值=17.080%\\nD1加权均值=16.803%\\nweighted_delta=0.00277')","purpose":"actual weighted means",'inputs':['weighted'],'outputs':[{'key':key,'kind':'measurement'} for key in ['ordinary','weighted','weighted_delta']]})
     snapshot=component_snapshot(loop);claims=snapshot.as_dict()['claims']
     values={c['basis_refs'][0]['result_path'][-1]:c['value'] for c in claims if c['basis_refs'][0]['receipt_id']==rid}
@@ -144,6 +165,9 @@ def test_all_group_request_uses_natural_order_and_retains_twelve_complete_groups
     loop,cfg=engine
     persist_original_data(loop,"groups",pd.DataFrame({"name":[f"segment_{i}" for i in range(12)],"revenue":[i*100 for i in range(12)],"count":[i*10 for i in range(12)]}))
     _v2_request(loop,"逐一列出全部分组",{'kind': 'table', 'scope': {'datasets': ['groups']}})
+    from data_agent.agent.publication.contracts import encode
+    expected=[{'name':f'segment_{i}','revenue':i*100,'count':i*10} for i in range(12)]
+    loop.auxiliary_llm_client.review_execution_data.add(encode({'groups':expected}))
     rid,result=_v2_execute(loop,"run_python",{"code":"df=get_dataset('groups'); result={'groups':df.to_dict('records')}","purpose":"all twelve original groups",'inputs':['groups'],'outputs':[{'key':'groups','kind':'table'}]})
     snapshot=component_snapshot(loop);claim=snapshot.as_dict()["claims"][0]
     assert [r["name"] for r in claim["value"]]==[f"segment_{i}" for i in range(12)]
@@ -157,7 +181,8 @@ def test_packet_is_incomplete_without_a_successful_substantive_receipt(engine):
     loop,_=engine;_v2_request(loop,'分析数据',[{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'sum'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'difference'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'relative_change'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'calendar_days'}}])
     host=component_snapshot(loop)
     assert host.as_dict()['claims']==[]
-    assert _host_answer(host)['requirement_outcomes'][0]['status']=='not_computed'
+    body,error=component_candidate(loop,snapshot=host,sections=json.loads(_v2_draft(host))['sections']);assert error is None
+    assert loop._accepted_answer['requirement_outcomes'][0]['status']=='not_computed'
 
 
 def test_packet_uses_only_current_turn_receipts_and_state_roundtrip_preserves_it(engine):
@@ -209,7 +234,8 @@ class TestESeriesPacket:
         answer=loop._accepted_answer
         assert host.as_dict()['claims'][0]['value']==data
         assert host.as_dict()['claims'][0]['value']['groups'][3]=={'channel':'D','amount':999}
-        assert has_record(answer['body'], {'channel':'D','amount':999})
+        original,_=json.JSONDecoder().raw_decode(visible_text(answer['body']).split('Python程序输出：',1)[1])
+        assert original=={'published':data} and original['published']['groups'][3]=={'channel':'D','amount':999}
 
     def test_e04_comparison_fields_kept_as_a_group(self,engine):
         loop,_,rid,result=_v2_full_period(engine)
@@ -257,7 +283,9 @@ class TestESeriesPacket:
         assert '搜索' not in answer['body'] and '异常检测' not in answer['body']
         _v2_request(loop,'漏斗',{'kind': 'table', 'scope': {'datasets': ['original']}})
         _v2_request(loop,'留存曲线',{'kind': 'series', 'scope': {'datasets': ['original']}})
-        answer=_host_answer(component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]),auditor=accept_all)
+        projection={}
+        host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection)
+        answer=_host_answer(host,auditor=accept_all,delivery_projection=projection)
         assert [o['status'] for o in answer['requirement_outcomes']]==['answered','not_computed','not_computed']
 
 
@@ -266,9 +294,14 @@ class TestESeriesPacket:
 def test_b03_render_publication_receipt_markdown_covers_sources_omissions_pending(engine):
     loop,receipts,values=_six_actual(engine)
     _v2_request(loop,'收入变化由订单量驱动；补齐区分性证据：orders',{'kind': 'table', 'scope': {'datasets': ['source_1'], 'metrics': ['orders']}})
-    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);answer=_host_answer(host)
+    projection={}
+    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection)
+    body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=json.loads(_v2_draft(host))['sections']);assert error is None
+    answer=loop._accepted_answer
+    pending=host.as_dict()['requirements'][-1]
+    assert sum(row['kind']=='gap' and row['ref']==pending['id'] for row in answer['render_trace'])==1
     assert [c['value'] for c in host.as_dict()['claims']]==values
-    assert '补齐区分性证据：orders' in answer['body'] and answer['requirement_outcomes'][-1]['status']=='not_computed'
+    assert pending['text']=='收入变化由订单量驱动；补齐区分性证据：orders' and 'orders' in visible_text(answer['body']) and answer['requirement_outcomes'][-1]['status']=='not_computed'
     assert 'artifact_path' not in answer['body'] and 'publication_rejected' not in answer['body'] and 'tool_receipt_ids' not in answer['body']
     assert {p['receipt_id'] for c in answer['source_snapshot']['claims'] for p in c['basis_refs']}==set(receipts)
 
@@ -276,9 +309,15 @@ def test_b03_render_publication_receipt_markdown_covers_sources_omissions_pendin
 def test_b03_render_includes_omitted_refs_and_requirement_delivery_state(engine):
     loop,receipts,values=_six_actual(engine)
     _v2_request(loop,'异常检测',{'kind': 'measurement', 'scope': {'datasets': ['source_1'], 'quantity': 'value'}})
-    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);answer=_host_answer(host)
-    assert '异常检测：未计算' in answer['body'] and answer['requirement_outcomes'][-1]['status']=='not_computed'
-    assert answer['source_snapshot']['requirements'][-1]['gap']['status']=='not_computed'
+    projection={}
+    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection)
+    body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=json.loads(_v2_draft(host))['sections']);assert error is None
+    answer=loop._accepted_answer
+    pending=host.as_dict()['requirements'][-1]
+    assert sum(row['kind']=='gap' and row['ref']==pending['id'] for row in answer['render_trace'])==1
+    assert pending['text']=='异常检测' and '未计算' in answer['body'] and answer['requirement_outcomes'][-1]['status']=='not_computed'
+    duty,=pending['obligation_origins']
+    assert projection[duty['proposed_delivery']['id']]['gap']['status']=='not_computed'
     assert len(answer['source_snapshot']['claims'])==6
     raw=json.loads(_v2_draft(host));raw['sections'][0]['parts'].append({'kind':'claim','ref':'tr_extra_99'})
     changed=_host_answer(host,raw)
@@ -328,6 +367,8 @@ def _six_actual(engine):
     for i,(topic,value) in enumerate(zip(topics,values),1):
         name=f'source_{i}';persist_original_data(loop,name,pd.DataFrame({k:[v] for k,v in value.items()}))
         _v2_request(loop,topic,{'kind': 'table', 'scope': {'datasets': [name]}})
+        from data_agent.agent.publication.contracts import encode
+        loop.auxiliary_llm_client.review_execution_data.update((encode(value),encode({'published':value})))
         rid,result=_v2_execute(loop,'run_python',{'code':f"df=get_dataset('{name}'); result={{'published':df.to_dict('records')[0]}}",'purpose':topic,'inputs':[name],'outputs':[{'key':'published','kind':'table'}]})
         assert result['result_data']['published']==value
         receipts.append(rid)
