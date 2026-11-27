@@ -254,8 +254,8 @@ def test_formal_cards_consume_actual_selection_and_do_not_promote_unselected_rec
             return Response(text=encode({'command':'submit_review','decisions':{
                 slot:{'disposition':'accept' if selected else 'gap','reason':'Actual selected original count present.' if selected else 'Requested count is not in retained composition.'}
                 for slot in q['parts']}}))
-    main=SelectingMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
-    reviewer=Review();loop.client,loop.auxiliary_llm_client=main,reviewer
+    main=SelectingMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']}, authorization_permissions='all')
+    reviewer=Review(authorization_permissions='all');loop.client,loop.auxiliary_llm_client=main,reviewer
     reviewer.review_originals.add('只报告当前orders记录数。')
     declare_review_original(loop,original='只报告当前orders记录数。')
     loop.run_turn_structured('只报告当前orders记录数。')

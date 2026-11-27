@@ -134,7 +134,7 @@ def test_original_r05_explicit_merge_uses_actual_pairs_and_persists_same_answer(
     assert [len(c) for c in counts]==[63,62] and len(counts[0].keys() & counts[1].keys())==62
     assert all(f['user_id'].notna().all() for f in frames)
     assert sum(v*counts[1][k] for k,v in counts[0].items())==15315
-    main=_Main([],[{'kind':'claim','tool':'describe_dataset','dataset':'joined','statistic':'rows'}]);review=RemainingReview(originals=['加载card_orders、user_flow两份附件。明确按user_id做inner合并，保留重复键的全部配对，保存为joined；只报告joined记录数，不将同键关系解释为因果。']);review.authorization_permissions='all'
+    main=_Main([],[{'kind':'claim','tool':'describe_dataset','dataset':'joined','statistic':'rows'}]);review=RemainingReview(originals=['加载card_orders、user_flow两份附件。明确按user_id做inner合并，保留重复键的全部配对，保存为joined；只报告joined记录数，不将同键关系解释为因果。'], authorization_permissions='all');review.authorization_permissions='all'
     origin,cfg=engine;origin._reset_turn_tracking()
     app,manager=_app(main,review);sid='r05_actual_merge'
     with app.test_client() as http:

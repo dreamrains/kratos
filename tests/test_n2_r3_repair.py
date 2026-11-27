@@ -66,7 +66,7 @@ def test_actual_bar_receipt_keeps_grade_in_normal_and_review_unavailable_consume
     loop,cfg=engine;two_days(loop)
     monkeypatch.setattr(Figure,'to_image',lambda *a,**k: (_ for _ in ()).throw(OSError('Optional PNG unavailable')))
     main=ReceiptAuthor(chart_actions(purpose),lambda r: bool(r.get('members')) or r['kind']=='artifact',
-        [{'purpose':'limitation','text':'仅比较当前两个单日观测，单位未知；不作因果或预测验证。'}])
+        [{'purpose':'limitation','text':'仅比较当前两个单日观测，单位未知；不作因果或预测验证。'}], authorization_permissions='all')
     main.batch_actions=True
     class Review(RemainingReview):
         def chat(self,messages,system='',**kw):
@@ -83,7 +83,7 @@ def test_actual_bar_receipt_keeps_grade_in_normal_and_review_unavailable_consume
                     if p['kind']=='request':raw['decisions'][slot]={'disposition':'gap','reason':'原问要求正式图，现有探索图未完成该义务。'}
                 return Response(text=json.dumps(raw,ensure_ascii=False))
             return response
-    review=Review();loop.client,loop.auxiliary_llm_client=main,review
+    review=Review(authorization_permissions='all');loop.client,loop.auxiliary_llm_client=main,review
     review.review_originals.add('分别比较两日原金额并展示正式图，写明边界。')
     review.review_texts.update(['仅比较当前两个单日观测，单位未知；不作因果或预测验证。'])
     declare_review_original(loop,original='分别比较两日原金额并展示正式图，写明边界。')
@@ -131,7 +131,7 @@ def test_real_method_feedback_is_corrected_without_a_host_word_filter_or_new_rev
     persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=12),'amount':y}))
     good='描述性计算与统计推断的前提应分别核对；序列未变化并不排除描述性趋势计算。本次未执行趋势模型，不能宣称已完成趋势推断或外推验证。'
     main=ReceiptAuthor([('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})],
-        lambda r:r.get('target',{}).get('statistic') in {'rows','sum'},[{'purpose':'conditional_action','text':'当前常数序列不适用任何趋势方法。'}])
+        lambda r:r.get('target',{}).get('statistic') in {'rows','sum'},[{'purpose':'conditional_action','text':'当前常数序列不适用任何趋势方法。'}], authorization_permissions='all')
     class Review(RemainingReview):
         def chat(self,messages,system='',**kw):
             response=super().chat(messages,system=system,**kw)
@@ -141,7 +141,7 @@ def test_real_method_feedback_is_corrected_without_a_host_word_filter_or_new_rev
             for slot,p in q['parts'].items():
                 if p['kind']=='text':raw['decisions'][slot]={'disposition':'fix','fixed_text':good,'reason':'一种推断前提不能扩成所有描述方法禁用。'}
             return Response(text=json.dumps(raw,ensure_ascii=False))
-    review=Review();loop.client,loop.auxiliary_llm_client=main,review
+    review=Review(authorization_permissions='all');loop.client,loop.auxiliary_llm_client=main,review
     review.review_originals.add('报告记录数与金额合计，说明可做分析的条件和边界。')
     review.review_texts.update(['当前常数序列不适用任何趋势方法。'])
     declare_review_original(loop,original='报告记录数与金额合计，说明可做分析的条件和边界。')
@@ -159,7 +159,7 @@ def test_commit_rechecks_exact_grade_metadata_after_the_single_review(engine,mon
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     loop,cfg=engine;two_days(loop)
     monkeypatch.setattr(Figure,'to_image',lambda *a,**k: (_ for _ in ()).throw(OSError('Optional PNG unavailable')))
-    main=ReceiptAuthor(chart_actions('evidence'),lambda r:bool(r.get('members')) or r['kind']=='artifact')
+    main=ReceiptAuthor(chart_actions('evidence'),lambda r:bool(r.get('members')) or r['kind']=='artifact', authorization_permissions='all')
     main.batch_actions=True
     class Change(RemainingReview):
         def chat(self,messages,system='',**kw):
@@ -169,7 +169,7 @@ def test_commit_rechecks_exact_grade_metadata_after_the_single_review(engine,mon
                 self.original=metadata.read_bytes();p=json.loads(self.original);p['publication_level']='exploratory'
                 metadata.write_text(json.dumps(p,ensure_ascii=False),encoding='utf8')
             return response
-    review=Change();loop.client,loop.auxiliary_llm_client=main,review
+    review=Change(authorization_permissions='all');loop.client,loop.auxiliary_llm_client=main,review
     review.review_originals.add('比较两日原金额并展示正式图。')
     declare_review_original(loop,original='比较两日原金额并展示正式图。')
     events=list(loop.stream_turn('比较两日原金额并展示正式图。'))
@@ -203,7 +203,7 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(eng
     assert len(original)==2
     monkeypatch.setattr(Figure,'to_image',lambda *a,**k: (_ for _ in ()).throw(OSError('Optional PNG unavailable')))
     main=ReceiptAuthor([('continue_analysis',{})],lambda r:bool(r.get('members')),
-        [{'purpose':'limitation','text':'保留原六源事实，尚缺少可核的正式图表，不能宣称原问完整完成。'}])
+        [{'purpose':'limitation','text':'保留原六源事实，尚缺少可核的正式图表，不能宣称原问完整完成。'}], authorization_permissions='all')
     class Gap(RemainingReview):
         def chat(self,messages,system='',**kw):
             response=super().chat(messages,system=system,**kw)
@@ -214,7 +214,7 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(eng
                     if p['kind']=='request':raw['decisions'][slot]={'disposition':'gap','reason':'旧六探索图不能完成原六正式图义务。'}
                 return Response(text=json.dumps(raw,ensure_ascii=False))
             return response
-    reviewer=Gap();app,manager=_app(main,reviewer)
+    reviewer=Gap(authorization_permissions='all');app,manager=_app(main,reviewer)
     with app.test_client() as http:
         refresh=http.get('/api/sessions/'+sid);assert refresh.status_code==200
         loop=manager.get_or_create(session_id=sid)

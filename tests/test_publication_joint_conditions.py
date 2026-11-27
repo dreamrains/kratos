@@ -78,7 +78,7 @@ class _TextModel(_NativeProductModel):
     def __init__(self,*a,texts,coverage_outcome,**kw):
         # The test author supplies both the original sentences and the request
         # coverage oracle; selected products do not manufacture either one.
-        super().__init__(*a,terminal_content=[dict(purpose=p,text=t) for p,t,d in texts],**kw, authorization_permissions='all')
+        super().__init__(*a,terminal_content=[dict(purpose=p,text=t) for p,t,d in texts],**kw)
         self.expected_original=a[0]
         self.review_originals.add(self.expected_original)
         self.texts=texts;self.coverage_outcome=coverage_outcome;self.audits=[]

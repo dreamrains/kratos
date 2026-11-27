@@ -47,7 +47,7 @@ class _S3OriginalBudgetModel(_NativeProductModel):
   # These fixed authors request original upload statistics/ranking/details;
   # this list comes from that input family, never products or audit outcomes.
   kw.setdefault('authorization_permissions',('load_data','tool_search','start_analysis','describe_dataset','top_n','read_file'))
-  super().__init__(*a,**kw, authorization_permissions='all');self.requests=[]
+  super().__init__(*a,**kw);self.requests=[]
  def chat(self,messages,system='',tools=None,**kw):
   if '<accepted_answer_contract>' in system:self.observe(messages,system,tools)
   return super().chat(messages,system=system,tools=tools,**kw)

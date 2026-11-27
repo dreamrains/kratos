@@ -28,8 +28,8 @@ def test_tool_progress_precedes_real_dispatch_and_each_pair_remains_unique(engin
     from tests.test_native_business_contracts import seed
     loop,_=engine;seed(loop)
     main=ReceiptAuthor([('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True})],
-        lambda row:row.get('target',{}).get('statistic')=='rows')
-    loop.client,loop.auxiliary_llm_client=main,RemainingReview()
+        lambda row:row.get('target',{}).get('statistic')=='rows', authorization_permissions='all')
+    loop.client,loop.auxiliary_llm_client=main,RemainingReview(authorization_permissions='all')
     original=loop._invoke_tool;observed=set();invoked=[]
     def invoke(call,*a,**kw):
         assert call.id in observed
@@ -54,8 +54,8 @@ def test_old_seal_rebuilds_original_proof_without_reexecuting_tool(engine,monkey
     from data_agent.agent.publication import products,native
     loop,_=engine;seed(loop)
     main=ReceiptAuthor([('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True})],
-        lambda row:row.get('target',{}).get('statistic')=='rows')
-    loop.client,loop.auxiliary_llm_client=main,RemainingReview()
+        lambda row:row.get('target',{}).get('statistic')=='rows', authorization_permissions='all')
+    loop.client,loop.auxiliary_llm_client=main,RemainingReview(authorization_permissions='all')
     loop.auxiliary_llm_client.review_originals.add('报告orders记录数。')
     declare_review_original(loop,original='报告orders记录数。')
     loop.run_turn_structured('报告orders记录数。')
@@ -95,8 +95,8 @@ def test_long_reason_is_preserved_in_actual_saved_answer(engine):
                 return Response(text=json.dumps(body,ensure_ascii=False))
             return response
     loop.client=ReceiptAuthor([('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True})],
-        lambda row:row.get('target',{}).get('statistic')=='rows')
-    loop.auxiliary_llm_client=LongReview()
+        lambda row:row.get('target',{}).get('statistic')=='rows', authorization_permissions='all')
+    loop.auxiliary_llm_client=LongReview(authorization_permissions='all')
     loop.auxiliary_llm_client.review_originals.add('报告orders记录数。')
     declare_review_original(loop,original='报告orders记录数。')
     loop.run_turn_structured('报告orders记录数。')

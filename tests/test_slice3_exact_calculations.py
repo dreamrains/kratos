@@ -435,7 +435,7 @@ def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer
     reviewed_goods=[INTRO+'“'+value+'”' if index==2 else value for index,value in enumerate(goods)]
     class Model(_NativeProductModel):
         def __init__(self,*a,**kw):
-            super().__init__(*a,**kw, authorization_permissions='all');self.candidates=0;self.audits=[];self.corrected_terminal=None
+            super().__init__(*a,**kw);self.candidates=0;self.audits=[];self.corrected_terminal=None
         def chat(self,messages,system='',**kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})

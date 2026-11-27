@@ -90,13 +90,13 @@ def test_illegal_B_stays_rejected_while_actual_complete_or_missing_scope_control
     good = '本次只描述当前读取范围。' if required_missing else complete
 
     class Main(ReceiptAuthor):
-        def __init__(self):
+        def __init__(self, *, authorization_permissions='none'):
             super().__init__([('start_analysis', {'datasets': ['orders']}),
                 ('describe_dataset', {'name': 'orders', 'record_count': True})],
                 lambda row: row.get('target', {}).get('statistic') == 'rows', [
                 {'purpose': 'interpretation', 'text': good},
                 {'purpose': 'conditional_action', 'runs': [
-                    {'text': '失败则暂停，核对通过再恢复。'}, {'ref': 'foreign-excluded-proposal'}]}])
+                    {'text': '失败则暂停，核对通过再恢复。'}, {'ref': 'foreign-excluded-proposal'}]}], authorization_permissions=authorization_permissions)
             self.repairs = []
 
         def chat(self, messages, system='', tools=None, **kwargs):
@@ -129,7 +129,7 @@ def test_illegal_B_stays_rejected_while_actual_complete_or_missing_scope_control
                 response = Response(text=json.dumps(document, ensure_ascii=False))
             return response
 
-    main, reviewer = Main(), Review()
+    main, reviewer = Main(authorization_permissions='all'), Review(authorization_permissions='all')
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add(original)
     reviewer.review_texts.update([good])

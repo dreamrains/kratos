@@ -126,7 +126,7 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine, mo
     class Model(_NativeProductModel):
 
         def __init__(self, *args, **kwargs):
-            super().__init__(*args, batch_actions=False, **kwargs, authorization_permissions='all')
+            super().__init__(*args, batch_actions=False, **kwargs)
 
         def chat(self, messages, system='', **kw):
             from tests.support.fixed_compaction import fixed_compaction_response

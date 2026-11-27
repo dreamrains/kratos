@@ -1340,10 +1340,10 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
     if case.startswith('rewrite'):
         from tests.test_n2_current_evidence import DirectMain
 
-        def original_answer(name, title, amount, extra=''):
+        def original_answer(name, title, amount, extra='', *, authorization_permissions='none'):
             ticket=_single_business_upload(loop, amount, name + '.csv')
             model = DirectMain('describe_dataset', {'name':name, 'record_count':False,
-                                                     'sum_columns':['amount']}, dataset=name)
+                                                     'sum_columns':['amount']}, dataset=name, authorization_permissions=authorization_permissions)
             model.actions.insert(0, ('start_analysis', {'datasets':[name]}))
             model.actions.insert(0, ('load_data',{'source':'upload:'+ticket.upload_id,'name':name}))
             loop.client = loop.auxiliary_llm_client = model
@@ -1355,12 +1355,12 @@ def test_original_obligations_survive_authorization_and_terminal_selection(engin
                        for c in answer['source_snapshot']['claims'])
             return ref
 
-        refs['other'] = original_answer('refund_other', '渠道丁退款复核', 70)
+        refs['other'] = original_answer('refund_other', '渠道丁退款复核', 70, authorization_permissions='all')
         if case != 'rewrite-singleton':
-            original_answer('m06_promo', '渠道丙退款方案', 180, '后续把这项业务简称为“小雪豹”。')
+            original_answer('m06_promo', '渠道丙退款方案', 180, '后续把这项业务简称为“小雪豹”。', authorization_permissions='all')
             ticket=_single_business_upload(loop, 300, 'refund_current.csv', dated=True)
             model = DirectMain('describe_dataset', {'name':'refund_current', 'record_count':False,
-                'sum_columns':['amount']}, dataset='refund_current')
+                'sum_columns':['amount']}, dataset='refund_current', authorization_permissions='all')
             model.batch_actions = True
             model.coalesce_tools = {'replace_current_analysis_source', 'describe_dataset'}
             model.actions.insert(0, ('replace_current_analysis_source',

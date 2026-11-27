@@ -435,7 +435,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     class RankingModel(_NativeProductModel):
 
         def __init__(self, *a, **kw):
-            super().__init__(*a, **kw, authorization_permissions='all')
+            super().__init__(*a, **kw)
             if case == 'save':
                 self.actions.append(('top_n', {k: v for k, v in args.items() if k != 'save_as'}))
 

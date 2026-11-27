@@ -906,7 +906,7 @@ def test_current_comparison_evidence_keeps_saved_details_through_cold_http(
     def unavailable_png(*args, **kwargs):
         raise OSError('Optional PNG unavailable; original HTML is required.')
     monkeypatch.setattr(Figure, 'to_image', unavailable_png)
-    loop, saved, answer, main, reviewer = run_original(engine, tmp_path, scenario)
+    loop, saved, answer, main, reviewer = run_original(engine, tmp_path, scenario, authorization_permissions='all')
     count = answer['body'].count('<details><summary>观测与日均详情</summary>')
     assert count == (5 if scenario == 'M01' else 6)
     cfg = engine[1]

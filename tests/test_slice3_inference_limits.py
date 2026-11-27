@@ -185,7 +185,7 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
     class Model(_NativeProductModel):
         tickets={}
         def __init__(self,*a,**kw):
-            super().__init__(*a,**kw, authorization_permissions='all');self.audits=[]
+            super().__init__(*a,**kw);self.audits=[]
         def observe_host_review(self,request):
             super().observe_host_review(request)
             assert {c['scope']['dataset'] for c in request['claims']}==set(names)
@@ -333,7 +333,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
     class Model(_NativeProductModel):
 
         def __init__(self, *a, **kw):
-            super().__init__(*a, **kw, authorization_permissions='all')
+            super().__init__(*a, **kw)
             self.candidates_seen = []
 
         def chat(self, messages, system='', **kw):

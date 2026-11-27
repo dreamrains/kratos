@@ -87,7 +87,7 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_en
     class Model(_NativeProductModel):
 
         def __init__(self, *args, **kwargs):
-            super().__init__(*args, batch_actions=False, **kwargs, authorization_permissions='all')
+            super().__init__(*args, batch_actions=False, **kwargs)
 
         def chat(self, messages, system='', **kw):
             from tests.support.execution_authorization import is_authorization_request

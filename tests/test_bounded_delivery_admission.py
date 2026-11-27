@@ -34,8 +34,8 @@ def html_charts(monkeypatch):
 
 
 class _ChartCoverageReview(RemainingReview):
-    def __init__(self, original, missing):
-        super().__init__()
+    def __init__(self, original, missing, *, authorization_permissions='none'):
+        super().__init__(authorization_permissions=authorization_permissions)
         self.original, self.missing = original, tuple(missing)
 
     def chat(self, messages, system='', **kwargs):
@@ -74,7 +74,7 @@ def _last_request_id(loop):
 class _M03Author(ReceiptAuthor):
     """Sealed round structure: register and compare first, charts after."""
 
-    def __init__(self, sources, *, raw_scale=True, render_charts=True, chart_request=M03_PROMPT):
+    def __init__(self, sources, *, raw_scale=True, render_charts=True, chart_request=M03_PROMPT, authorization_permissions='none'):
         comparisons = [('compare_periods', {
             'name': n, 'date_col': 'date', 'metrics': ['amount'],
             'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for n in sources]
@@ -83,7 +83,7 @@ class _M03Author(ReceiptAuthor):
         super().__init__([start] + comparisons,
                          lambda row: row.get('target', {}).get('tool') in {'compare_periods', 'create_chart'}
                          and (row.get('kind') != 'claim' or row.get('target', {}).get('statistic') in {'sum', 'rows', 'difference'}),
-                         [{'purpose': 'limitation', 'text': '各来源单位未声明；相邻两日比较不证明因果。'}])
+                         [{'purpose': 'limitation', 'text': '各来源单位未声明；相邻两日比较不证明因果。'}], authorization_permissions=authorization_permissions)
         # The sealed proposal omitted scale_mode.
         chart = {'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'period',
                  'y_col': 'amount', 'title': sources[0] + ' 两日金额对比'}
@@ -110,10 +110,10 @@ class _M03Author(ReceiptAuthor):
 
 @pytest.mark.parametrize('chart_mode', ['explicit_raw', 'omitted_scale', 'missing'])
 def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, isolated_storage, html_charts, chart_mode):
-    app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
+    app, manager = _app(ReceiptAuthor([], lambda row: False, authorization_permissions='all'), RemainingReview(authorization_permissions='all'))
     sid = 'm03_bounded_charts_' + tmp_path.name
     author = _M03Author(M03_SOURCES, raw_scale=chart_mode == 'explicit_raw',
-                        render_charts=chart_mode != 'missing')
+                        render_charts=chart_mode != 'missing', authorization_permissions='all')
     if chart_mode == 'omitted_scale':
         # 3623c00 #0001 stitched the two sentences around the disclosure
         # instruction and the upload annotations. The six verified tickets
@@ -124,7 +124,7 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
         assert stitched not in M03_PROMPT
         for obligation in author.actions[0][1]['obligations']:
             obligation['source_ref']='src_noncontinuous_stitched'
-    review = _ChartCoverageReview(M03_PROMPT, M03_SOURCES if chart_mode=='missing' else ())
+    review = _ChartCoverageReview(M03_PROMPT, M03_SOURCES if chart_mode=='missing' else (), authorization_permissions='all')
     review.authorization_permissions = 'all'
     review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     with app.test_client() as http:
@@ -205,7 +205,7 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
     if mode == 'reenabled':
         chart_request = request.replace('先不要画图。更正一下，', '')
     model = _M03Author(M03_SOURCES, raw_scale=False, render_charts=mode != 'synonym_missing',
-                       chart_request=chart_request if mode not in {'forbidden', 'forbidden_late'} else None)
+                       chart_request=chart_request if mode not in {'forbidden', 'forbidden_late'} else None, authorization_permissions='all')
     if mode == 'unproposed':
         # Missing optional registration cannot cancel the original chart duty.
         # Preserve the full request in the independent semantic review; no
@@ -216,7 +216,7 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
         model.charts = model.charts[:1]
     missing_original = (M03_SOURCES[1:] if mode=='partial_chart' else M03_SOURCES
                         if mode in {'unproposed','synonym_missing'} else ())
-    reviewer = _ChartCoverageReview(request, missing_original)
+    reviewer = _ChartCoverageReview(request, missing_original, authorization_permissions='all')
     reviewer.authorization_permissions = 'all'
     reviewer.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     app, manager = _app(model, reviewer)
@@ -297,9 +297,9 @@ def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_sto
             return Response(tool_calls=[*previews, *compares])
 
     request = '先分别预览六个来源的前两行，然后再执行下面的比较。\n' + M03_PROMPT
-    author = PreviewAfterFeedback(M03_SOURCES, chart_request=M03_PROMPT, render_charts=False)
+    author = PreviewAfterFeedback(M03_SOURCES, chart_request=M03_PROMPT, render_charts=False, authorization_permissions='all')
     author.batch_actions = False
-    review = _ChartCoverageReview(request, M03_SOURCES)
+    review = _ChartCoverageReview(request, M03_SOURCES, authorization_permissions='all')
     review.authorization_permissions = ('preview_data', 'compare_periods')
     app, manager = _app(author, review)
     sid = 'm03_preview_feedback'
@@ -329,12 +329,12 @@ def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_sto
 
 @pytest.mark.parametrize('fault', ['metric', 'window'])
 def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_storage, html_charts, fault):
-    app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
+    app, manager = _app(ReceiptAuthor([], lambda row: False, authorization_permissions='all'), RemainingReview(authorization_permissions='all'))
     sid = 'm03_chart_negative_' + tmp_path.name
 
     class _WrongMetric(_M03Author):
-        def __init__(self, sources):
-            super().__init__(sources)
+        def __init__(self, sources, *, authorization_permissions='none'):
+            super().__init__(sources, authorization_permissions=authorization_permissions)
             if fault == 'window':
                 comparison = self.actions[1][1]
                 comparison['period_a'], comparison['period_b'] = comparison['period_b'], comparison['period_a']
@@ -342,8 +342,8 @@ def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_sto
                 'chart_type': 'bar', 'data': sources[0], 'purpose': 'evidence', 'x_col': 'period',
                 'y_col': 'unknown_metric' if fault == 'metric' else 'amount', 'scale_mode': 'raw', 'title': 'wrong proof'})]
 
-    author = _WrongMetric(M03_SOURCES)
-    review = RemainingReview()
+    author = _WrongMetric(M03_SOURCES, authorization_permissions='all')
+    review = RemainingReview(authorization_permissions='all')
     review.authorization_permissions = 'all'
     review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     with app.test_client() as http:
@@ -374,7 +374,7 @@ def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_sto
 @pytest.mark.parametrize('new_manager', [False, True])
 @pytest.mark.parametrize('equivalent_step', [False, True])
 def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isolated_storage, new_manager, equivalent_step):
-    app, manager = _app(ReceiptAuthor([], lambda row: False), RemainingReview())
+    app, manager = _app(ReceiptAuthor([], lambda row: False, authorization_permissions='all'), RemainingReview(authorization_permissions='all'))
     sid = 'm06_missing_next_' + tmp_path.name
     actions = [missing_orders_action()]
     request = M06_PROMPT
@@ -384,8 +384,8 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
         request = request.replace(step['next_step_text'], alternative)
         step['next_step_text'] = alternative
     author = ReceiptAuthor(actions, lambda row: False,
-                           [{'purpose': 'knowledge', 'text': '尚未取得该数据集；原分析未完成。'}])
-    review = RemainingReview()
+                           [{'purpose': 'knowledge', 'text': '尚未取得该数据集；原分析未完成。'}], authorization_permissions='all')
+    review = RemainingReview(authorization_permissions='all')
     review.authorization_permissions = 'all'
     review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     with app.test_client() as http:
@@ -411,7 +411,7 @@ def test_m06_confirmed_missing_object_renders_one_host_next_step(tmp_path, isola
         assert outcomes and outcomes[0] != 'answered', outcomes
     question = '团队复盘会上讨论容易跑题，请只给一个具体下一步动作。'
     consultation = ReceiptAuthor([], lambda _: False, [{'purpose': 'knowledge',
-        'text': '会前发一份议程，请每位参与者带来一条观察。'}])
+        'text': '会前发一份议程，请每位参与者带来一条观察。'}], authorization_permissions='all')
     if new_manager:
         app, manager = _app(consultation, review)
     else:
@@ -441,8 +441,8 @@ def test_missing_source_proposal_checks_the_original_object_and_next_step(tmp_pa
     else:
         request = request.replace(proposal['next_step_text'], '不要提供任何下一步')
         proposal['next_step_text'] = '提供任何下一步'  # Exact substring, with omitted negation.
-    model = ReceiptAuthor([('start_analysis', arguments)], lambda _: False)
-    review = RemainingReview()
+    model = ReceiptAuthor([('start_analysis', arguments)], lambda _: False, authorization_permissions='all')
+    review = RemainingReview(authorization_permissions='all')
     app, manager = _app(model, review)
     with app.test_client() as http:
         review.review_originals.add(request)

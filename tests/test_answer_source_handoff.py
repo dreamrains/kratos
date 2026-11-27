@@ -92,8 +92,8 @@ def test_view_coverage_does_not_grant_partial_or_mixed_source(fault, monkeypatch
 
 
 class InvalidSourceAuthor(_ContextAuthor):
-    def __init__(self, answer, fault):
-        super().__init__(answer,'原答来源读取尚未完成，本轮不新增分析。',continued=False)
+    def __init__(self, answer, fault, *, authorization_permissions='none'):
+        super().__init__(answer,'原答来源读取尚未完成，本轮不新增分析。',continued=False, authorization_permissions=authorization_permissions)
         self.fault = fault
         self.expected_result_available = False  # independent missing-source coverage oracle
         self.expected_root_kind='result'
@@ -122,7 +122,7 @@ def test_normal_entry_source_mismatch_never_reads_or_rebinds_old_answer(engine, 
     loop, cfg = engine
     _, owner, ref, old, raw = completed_original(loop, cfg)
     before = deepcopy(loop.context.analysis_state.tool_receipts)
-    model = InvalidSourceAuthor(old, fault)
+    model = InvalidSourceAuthor(old, fault, authorization_permissions='all')
     loop.client = loop.auxiliary_llm_client = model
     observed_turn(loop, '仅将原答按原口径重新表述，不新增计算。')
     assert loop.context.analysis_state.tool_receipts == before

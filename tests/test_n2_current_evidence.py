@@ -20,8 +20,8 @@ from tests.test_n2_request_delivery import DirectMain as LegacyDirectMain
 
 class DirectMain(LegacyDirectMain):
     """Current public product selection; original numerical duties unchanged."""
-    def __init__(self, tool, arguments, **kw):
-        super().__init__(tool, arguments, **kw)
+    def __init__(self, tool, arguments, *, authorization_permissions='none', **kw):
+        super().__init__(tool, arguments, **kw, authorization_permissions=authorization_permissions)
         self.selection_tool,self.selection_arguments=tool,deepcopy(arguments)
 
     def chat(self,messages,system='',**kw):
@@ -141,8 +141,8 @@ def test_unsealed_preview_reuses_projection_and_commit_checks_actual_frame(engin
     monkeypatch.setattr(runtime, '_commit', before_commit)
     author = ReceiptAuthor([('start_analysis', {'datasets': ['orders']}),
                             ('preview_data', {'name': 'orders', 'n': 2})],
-                           lambda row: row.get('target', {}).get('tool') == 'preview_data')
-    loop.client, loop.auxiliary_llm_client = author, RemainingReview()
+                           lambda row: row.get('target', {}).get('tool') == 'preview_data', authorization_permissions='all')
+    loop.client, loop.auxiliary_llm_client = author, RemainingReview(authorization_permissions='all')
     loop.auxiliary_llm_client.review_originals.add('预览 orders 的前两行。')
     declare_review_original(loop,original='预览 orders 的前两行。')
     loop.run_turn_structured('预览 orders 的前两行。')
@@ -198,7 +198,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     from data_agent.session.history import load_session
     loop, cfg = engine
     seed(loop)
-    first = DirectMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
+    first = DirectMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, authorization_permissions='all')
     loop.client = loop.auxiliary_llm_client = first
     declare_review_original(loop, original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
@@ -249,7 +249,7 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     loop, _ = engine
     seed(loop)
     args = {'name': 'orders', 'record_count': True}
-    first = DirectMain('describe_dataset', args)
+    first = DirectMain('describe_dataset', args, authorization_permissions='all')
     first.expected_root_outcome = 'missing'
     first.expected_result_available = False
     loop.client = loop.auxiliary_llm_client = first
@@ -300,7 +300,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     rows = {'name': 'orders', 'record_count': True, 'sum_columns': []}
     total = {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}
     state = loop.context.analysis_state
-    first = DirectMain('describe_dataset', rows)
+    first = DirectMain('describe_dataset', rows, authorization_permissions='all')
     if partial_first:
         first.expected_root_outcome = 'missing'
         first.expected_result_available = False
@@ -385,7 +385,7 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
         ('订单复盘，请报告 orders 的记录数。', {'name':'orders', 'record_count':True, 'sum_columns':[]}),
         ('订单复盘，请报告 orders 的 amount 合计。', {'name':'orders', 'record_count':False, 'sum_columns':['amount']}),
     ):
-        loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments)
+        loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments, authorization_permissions='all')
         declare_review_original(loop,original=request)
         loop.run_turn_structured(request)
     refs = deepcopy(state.accepted_answers)
@@ -508,8 +508,8 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
     seed(loop)
     first_prompt = '订单复盘，请报告 orders 的 amount 合计。'
     other_prompt = '订单复盘，请报告 orders 的记录数。'
-    first = DirectMain('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})
-    other = DirectMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []})
+    first = DirectMain('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}, authorization_permissions='all')
+    other = DirectMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}, authorization_permissions='all')
     state = loop.context.analysis_state
     original_refs = []
     for prompt, model in ((first_prompt, first), (other_prompt, other)):
@@ -609,7 +609,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     from data_agent.llm.client import Response
     loop, _ = engine
     seed(loop)
-    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
+    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']}, authorization_permissions='all')
     loop.client = loop.auxiliary_llm_client = first
     declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
@@ -696,7 +696,7 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
-    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
+    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']}, authorization_permissions='all')
     loop.client = loop.auxiliary_llm_client = first
     declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')

@@ -258,7 +258,7 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
     prompt = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M01']['prompts'][3]
     if limited:
         prompt = '比较M01-action两个原窗口的amount，只报告差值，不展示其他统计。'
-    main = CurrentWindowAuthor('compare_periods', {'name': 'M01-action', 'date_col': 'date', 'metrics': 'amount' if limited else 'amount,campaign_cost,net_contribution,orders', 'period_a': '2026-09-07~2026-09-13', 'period_b': '2026-09-14~2026-09-20'}, dataset='M01-action')
+    main = CurrentWindowAuthor('compare_periods', {'name': 'M01-action', 'date_col': 'date', 'metrics': 'amount' if limited else 'amount,campaign_cost,net_contribution,orders', 'period_a': '2026-09-07~2026-09-13', 'period_b': '2026-09-14~2026-09-20'}, dataset='M01-action', authorization_permissions='all')
     main.expected_original_request = prompt
     main.original_complete = limited
     loop.client = loop.auxiliary_llm_client = main

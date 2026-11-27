@@ -664,7 +664,7 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_answer(engi
         lambda product: product.get("target", {}).get("tool") == "describe_dataset"
         and product["target"].get("statistic") in {"rows", "mean"}
         and product["target"].get("metric") in {None, "amount"},
-        [{"purpose":"interpretation", "text":note}])
+        [{"purpose":"interpretation", "text":note}], authorization_permissions='all')
 
     def check_public_inputs(request):
         parts = request["parts"]
@@ -688,7 +688,7 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_answer(engi
                     raise
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
-    reviewer = Review(originals=[prompt],texts=[note],proposals=obligations)
+    reviewer = Review(originals=[prompt],texts=[note],proposals=obligations, authorization_permissions='all')
     app, manager = _app(main, reviewer)
     sid = "shared_normal_count"
     with app.test_client() as http:
@@ -1063,8 +1063,8 @@ def test_withdrawal_requires_current_original_scope(engine, prompt, scope, autho
         state = loop.context.analysis_state
         owner_id = state.active_business_requirement_id
         before = deepcopy(next(r for r in state.answer_requirements if r['id'] == owner_id))
-        denied = ReceiptAuthor([('withdraw_current_analysis', {'scope':scope})], lambda row:False)
-        reviewer = RemainingReview(originals=[_COUNT_PROMPT,prompt])
+        denied = ReceiptAuthor([('withdraw_current_analysis', {'scope':scope})], lambda row:False, authorization_permissions='all')
+        reviewer = RemainingReview(originals=[_COUNT_PROMPT,prompt], authorization_permissions='all')
         reviewer.authorization_permissions = () if authorized_scope is None else ('withdraw_current_analysis',)
         if authorized_scope is not None:
             reviewer.authorization_scope={'decision':'allow','businesses':[owner_id],

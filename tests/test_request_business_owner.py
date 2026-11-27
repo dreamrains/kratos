@@ -271,8 +271,8 @@ def test_missing_source_and_unbound_annotation_retain_one_real_gap_without_busin
     loop, _ = engine
     text = '请分析名为 missing_orders 的数据集；如果不存在，请明确说明缺口，并只给一个具体下一步动作，不要列出多个替代路径，不要编造结果或宣称完成。'
     loop.client = ReceiptAuthor([missing_orders_action()], lambda row: False,
-                                [{'purpose': 'knowledge', 'text': '尚未取得数据，原分析未完成。请上传 missing_orders 的原始数据文件。'}])
-    review = RemainingReview()
+                                [{'purpose': 'knowledge', 'text': '尚未取得数据，原分析未完成。请上传 missing_orders 的原始数据文件。'}], authorization_permissions='all')
+    review = RemainingReview(authorization_permissions='all')
     loop.auxiliary_llm_client = review
     review.review_originals.add(text)
     review.review_texts.update(['尚未取得数据，原分析未完成。请上传 missing_orders 的原始数据文件。'])
@@ -532,7 +532,7 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
     from tests.support.publication_runtime import NativeRewriteModel,is_publication_review
     loop,cfg=engine;seed(loop)
     from tests.test_n2_current_evidence import DirectMain,ContinueMain
-    first=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
+    first=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}, authorization_permissions='all')
     first.expected_root_outcome='missing';first.expected_result_available=False
     loop.client=loop.auxiliary_llm_client=first
     declare_review_original(loop,original='请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。')
@@ -598,7 +598,7 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
     from tests.support.publication_inputs import persist_original_data
     persist_original_data(loop,'orders',frame);seed(loop)
     original_text='请报告 orders 的记录数与 amount 合计，并说明仍未核验的口径。'
-    first=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
+    first=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}, authorization_permissions='all')
     first.expected_root_outcome='missing';first.expected_result_available=False
     loop.client=loop.auxiliary_llm_client=first;
     declare_review_original(loop,original=original_text)

@@ -52,7 +52,7 @@ def test_explicit_alias_source_and_input_share_exact_binding_but_own_their_prohi
                                 'corrected_read','corrected_then_denied'])
 def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(engine,fault):
     from data_agent.agent.context import use_agent_context
-    main=_Main([],[]);review=RemainingReview();review.authorization_permissions='all'
+    main=_Main([],[]);review=RemainingReview(authorization_permissions='all');review.authorization_permissions='all'
     app,manager=_app(main,review);sid='alias_'+fault
     original='分析上传文件，将其命名为原始金额；计算amount均值。'
     if fault in {'corrected_read','corrected_then_denied'}:
@@ -94,7 +94,7 @@ def test_explicit_load_consumes_later_attachment_prohibition_before_local_licens
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import AgentLoop
     from tests.support.publication_inputs import read_original_frame
-    main=_Main([],[]);review=RemainingReview();review.authorization_permissions='all'
+    main=_Main([],[]);review=RemainingReview(authorization_permissions='all');review.authorization_permissions='all'
     app,manager=_app(main,review)
     sid='load_later_prohibition'
     before_dispatch=[];parsed=[]
@@ -136,7 +136,7 @@ def test_explicit_load_consumes_later_attachment_prohibition_before_local_licens
 
 def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write_identity(engine):
     main = _Main([], [])
-    reviewer = RemainingReview()
+    reviewer = RemainingReview(authorization_permissions='all')
     reviewer.authorization_permissions = 'all'
     app, manager = _app(main, reviewer)
     sid = 'local_load_handoff'
@@ -233,7 +233,7 @@ def test_this_attachment_alias_keeps_single_ticket_and_original_prohibitions(eng
 @pytest.mark.parametrize('consumer',['describe_dataset','run_python','ask_user_question'])
 def test_this_attachment_prohibitions_follow_actual_load_alias_before_computation(engine,monkeypatch,restriction,consumer):
     from data_agent.tools.registry import registry
-    main=_Main([],[]);review=RemainingReview();app,manager=_app(main,review)
+    main=_Main([],[]);review=RemainingReview(authorization_permissions='all');app,manager=_app(main,review)
     sid='this_attachment_'+str(len(restriction))
     review.authorization_permissions='none' if '读取' in restriction else 'all'
     if '读取' not in restriction:
@@ -279,7 +279,7 @@ def test_attachment_words_inside_a_full_filename_keep_exact_ticket_identity(engi
 
 @pytest.mark.parametrize('filename',['M06-promo.csv','本附件.csv'])
 def test_full_attachment_filename_matches_only_the_actual_uploaded_file_through_http(engine,filename):
-    main=_Main([],[]);review=RemainingReview()
+    main=_Main([],[]);review=RemainingReview(authorization_permissions='all')
     review.authorization_permissions='none' if filename=='本附件.csv' else 'all'
     app,manager=_app(main,review)
     with app.test_client() as http:
@@ -315,7 +315,7 @@ def test_actual_input_handoff_refuses_external_version_before_next_computation(e
     from tests.support.source_units import external_source_write
     from data_agent.agent.loop import AgentLoop
     from data_agent.tools.registry import registry
-    main=_Main([],[]);review=RemainingReview();app,manager=_app(main,review)
+    main=_Main([],[]);review=RemainingReview(authorization_permissions='all');app,manager=_app(main,review)
     original_invoke=AgentLoop._invoke_tool
     observed=[];physical=[];sid='late_c14_external_write'
     monkeypatch.setattr(registry,'_before_hooks',[*registry._before_hooks,
@@ -359,7 +359,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
     _,cfg=engine
     first=_Main([('start_analysis',{'datasets':['orders']}),
         ('describe_dataset',{'name':'orders','record_count':True})],[])
-    review=RemainingReview()
+    review=RemainingReview(authorization_permissions='all')
     app,manager=_app(first,review);sid='default_load_source'
     with app.test_client() as http:
         original=http.post('/api/upload',data={'file':(io.BytesIO(_raw('orders-v1.csv')),'orders-v1.csv')},
@@ -380,7 +380,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
                 {'kind':'effect','action':'load_data'},{'kind':'effect','action':'replace_current_analysis_source'}])
         main.batch_actions=True
         main.coalesce_tools={'replace_current_analysis_source','describe_dataset'}
-        next_review=RemainingReview(originals=['加载附件将其命名为orders；报告orders的记录数。'])
+        next_review=RemainingReview(originals=['加载附件将其命名为orders；报告orders的记录数。'], authorization_permissions='all')
         next_review.authorization_permissions=('load_data','replace_current_analysis_source','describe_dataset','tool_search')
         loop.client,loop.auxiliary_llm_client=main,next_review
         next_review.review_originals.add('把本轮附件加载为main，将orders业务改用main；仍报告记录数，保留原答。')
@@ -409,7 +409,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
                                 'named_only','read_forbidden','cardinal_read_forbidden','conflicting_load_list'])
 def test_original_ordinal_aliases_bind_actual_ticket_order_before_any_alias_write(engine,fault):
     from data_agent.agent.context import use_agent_context
-    main=_Main([],[]);review=RemainingReview()
+    main=_Main([],[]);review=RemainingReview(authorization_permissions='all')
     # An alias-only request grants no file reading. C14 owns this semantic
     # decision; the host still checks actual positions and explicit prohibitions.
     review.authorization_permissions='all' if fault in {'current','report_count','explicit_load_list'} else 'none'
@@ -574,7 +574,7 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
     from tests.support.publication_runtime import published_refs
 
     main = _Main([], [])
-    review = RemainingReview()
+    review = RemainingReview(authorization_permissions='all')
     review.authorization_permissions = 'all'
     app, manager = _app(main, review)
     sid = 'ordinary_21_groups_' + str(grouped)

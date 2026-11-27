@@ -100,7 +100,7 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
                 proof, = [row['ref'] for row in model_product_slots(view).values() if _record_row(row) and row['target']['dataset'] == selected]
                 self.actions[0][1]['evidence_ids'] = proof
             return super().chat(messages, system=system, tools=tools, **kwargs)
-    model = ChartAuthor(actions, lambda row: row['kind'] == 'artifact' or _record_row(row))
+    model = ChartAuthor(actions, lambda row: row['kind'] == 'artifact' or _record_row(row), authorization_permissions='all')
     model.batch_actions = case == 'missing'
     reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=case != 'missing', authorization_permissions=('load_data', 'tool_search', 'start_analysis', 'describe_dataset', 'create_chart'))
     sdk = []

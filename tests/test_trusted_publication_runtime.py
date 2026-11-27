@@ -404,7 +404,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
         ('原记录清单，报告 orders 的记录数。', {'name':'orders','record_count':True,'sum_columns':[]}),
         ('独立金额清单，报告 orders 的 amount 合计。', {'name':'orders','record_count':False,'sum_columns':['amount']}),
     ):
-        loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments)
+        loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments, authorization_permissions='all')
         declare_review_original(loop,original=prompt)
         loop.run_turn_structured(prompt)
     state = loop.context.analysis_state

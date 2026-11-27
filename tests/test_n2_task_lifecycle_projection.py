@@ -64,8 +64,8 @@ def test_completed_run_with_unselected_program_output_does_not_answer_the_origin
             return response
     author=ReceiptAuthor([('start_analysis',{'datasets':['orders']}),
         ('run_python',{'code':"df=get_dataset('orders'); result={'value':len(df)}",
-        'inputs':['orders'],'outputs':[{'key':'value','kind':'measurement'} ]})],lambda row:False)
-    app,manager=_app(author,UnresolvedReview(originals=['请计算当前订单记录数。']));sid='unselected_execution'
+        'inputs':['orders'],'outputs':[{'key':'value','kind':'measurement'} ]})],lambda row:False, authorization_permissions='all')
+    app,manager=_app(author,UnresolvedReview(originals=['请计算当前订单记录数。'], authorization_permissions='all'));sid='unselected_execution'
     with app.test_client() as http:
         ticket=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n20\n'),'orders.csv')},content_type='multipart/form-data').get_json()
         author.tickets={'orders':ticket}

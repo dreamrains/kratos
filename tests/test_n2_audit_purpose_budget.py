@@ -109,9 +109,9 @@ def test_host_numeric_issue_uses_original_B_before_narrow_actual_audit(engine,tm
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     loop,_=engine;seed(loop)
-    main=RepairMain('fixed')
+    main=RepairMain('fixed', authorization_permissions='all')
     main.terminal_content[1]={'purpose':'limitation','text':'未获证明的金额为9999。'}
-    review=RemainingReview()
+    review=RemainingReview(authorization_permissions='all')
     class Capture(RawTransport):
         def __call__(self,**kwargs):
             self.payloads.append(deepcopy({k:v for k,v in kwargs.items() if k not in {'api_key','api_base'}}))

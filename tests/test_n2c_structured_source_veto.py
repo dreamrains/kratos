@@ -54,10 +54,10 @@ class QuestionMain(_Main):
         return response
 
 
-def _run(engine,monkeypatch,form,wire,*,prohibited):
+def _run(engine,monkeypatch,form,wire,*,prohibited, authorization_permissions='none'):
     import data_agent.agent.confirmation.runtime as runtime
     import data_agent.agent.confirmation.declared_measurements as declared_measurements
-    author=QuestionMain(form,wire);review=RemainingReview()
+    author=QuestionMain(form,wire);review=RemainingReview(authorization_permissions=authorization_permissions)
     main_client=LLMClient(model_id='private/source-veto',max_tokens=65536,
         transport=_sdk_transport(author),request_policy=ONE_SHOT)
     auxiliary=LLMClient(model_id='private/source-veto',max_tokens=65536,
@@ -99,7 +99,7 @@ def _run(engine,monkeypatch,form,wire,*,prohibited):
 @pytest.mark.parametrize('form',['mapping','fixed','choices','replaces','amendment'])
 @pytest.mark.parametrize('wire',['object','json'])
 def test_declared_question_forms_cannot_decode_around_the_original_source_veto(engine,monkeypatch,form,wire):
-    events,state,review,constructors,records=_run(engine,monkeypatch,form,wire,prohibited=True)
+    events,state,review,constructors,records=_run(engine,monkeypatch,form,wire,prohibited=True, authorization_permissions='all')
     assert not constructors and not records,events
     assert not review.authorization_requests,events
     assert not any(r['tool_name']!='load_data' for r in state.tool_receipts)
@@ -108,7 +108,7 @@ def test_declared_question_forms_cannot_decode_around_the_original_source_veto(e
 
 @pytest.mark.parametrize('wire',['object','json'])
 def test_unchanged_legal_mapping_reaches_the_original_card_and_one_c14(engine,monkeypatch,wire):
-    events,_,review,constructors,records=_run(engine,monkeypatch,'mapping',wire,prohibited=False)
+    events,_,review,constructors,records=_run(engine,monkeypatch,'mapping',wire,prohibited=False, authorization_permissions='all')
     assert len(review.authorization_requests)==1,events
     assert constructors==['build_measurement_mapping_candidate'],events
     assert len(records)==1 and next(iter(records.values())).source=='host_measurement_mapping.v1'

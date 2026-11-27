@@ -572,7 +572,7 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_eviden
     from data_agent.web.app import create_app
     from data_agent.session.history import load_session,load_canonical_history
     from data_agent.agent.publication.accepted_answers import read_answer
-    _,cfg=engine;cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
+    fixture_loop,cfg=engine;fixture_loop._reset_turn_tracking();cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.llm.client import ToolCall
     first_question='【B03】分别比较六个来源的两个观测日（2026-09-01~2026-09-01 对比 2026-09-02~2026-09-02）；各自保留原单位及变化，不能擅自合并总指标。'+'；'.join('问题'+str(i)+'：比较src_'+str(i)+'的amount' for i in range(1,7))
@@ -854,6 +854,7 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
             self.offers = []
             self.proof_selections = []
             self.proof_challenges = []
+            self.review_originals={content}
 
         def chat(self, messages, system='', **kw):
             from tests.support.fixed_compaction import fixed_compaction_response
@@ -865,8 +866,9 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
                 request = json.loads(messages[-1]['content'])
                 assert request['current_request']['text'] == self.content
                 self.authorization_requests = getattr(self, 'authorization_requests', []) + [deepcopy(request)]
+                self.review_originals.add(self.content)
                 return authorization_response(request,permitted='none' if self.phase=='followup' else
-                    ('load_data','reload_data','replace_current_analysis_source','describe_dataset','curve_fitting','tool_search'),
+                    ('load_data','reload_data','start_analysis','replace_current_analysis_source','describe_dataset','curve_fitting','tool_search'),
                     answer_refs=[{'answer_ref':self.original_id,'product_refs':None}] if self.phase=='followup' else [])
             if self.phase == 'followup':
                 if is_publication_review(system):
@@ -883,13 +885,17 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
             if self.delegate_phase != self.phase:
                 copies = []
                 actions = list(tools)
+                if self.phase=='initial':
+                    actions.insert(0,('start_analysis',{'datasets':names,
+                        'obligations':[dict(source_ref='$original_message',**deepcopy(spec)) for spec in specs]}))
                 terminal = []
                 if self.phase == 'changed':
                     actions = [('replace_current_analysis_source', {'data': replace_name, 'replacement': replace_name})] + copies + actions
-                self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1],
+                self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], specs, actions[:-1],
                     expected_result_available=True,terminal_content=terminal,batch_actions=True,
                     product_filters=[dict(kind='claim',tool='curve_fitting',dataset='f2',product_kind=kind) for kind in ('series','fit')],
                     reload_targets=[replace_name] if self.phase=='changed' else [],authorization_permissions='none')
+                self.delegate.review_originals.update(self.review_originals)
                 self.delegate.tickets = dict(self.tickets)
                 self.delegate_phase = self.phase
                 self.proposals.append({'phase': self.phase, 'actions': deepcopy(actions), 'original_request': self.content})

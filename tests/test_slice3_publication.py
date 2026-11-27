@@ -139,7 +139,7 @@ def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(e
         ('record_evidence_record',note('late_original','describe_dataset'))]
     class Model(_NativeProductModel):
         def __init__(self,*args,**kwargs):
-            super().__init__(*args,**kwargs, authorization_permissions='all');self.primary_views=[]
+            super().__init__(*args,**kwargs);self.primary_views=[]
         def chat(self,messages,system='',**kwargs):
             if '</accepted_answer_contract>\n' in system:
                 self.primary_views.append(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
@@ -631,7 +631,7 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
         original_answer_id = None
 
         def __init__(self, *a, **kw):
-            super().__init__(*a, **kw, authorization_permissions='all')
+            super().__init__(*a, **kw)
             self.policies = []
             self.style_sources = {}
 
@@ -949,7 +949,7 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
         tickets = {}
 
         def __init__(self, *a, **kw):
-            super().__init__(*a, **kw, authorization_permissions='all')
+            super().__init__(*a, **kw)
             self.audits = []
             self.drafts = []
 

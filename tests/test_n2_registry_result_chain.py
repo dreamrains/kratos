@@ -87,8 +87,8 @@ def test_sealed_search_and_named_near_misses_do_not_hide_identity_detail(engine,
             return response
     main=ReceiptAuthor([('tool_search',{'keyword':actual_query}),
         ('tool_search',{'keyword':'compare_periods'})],lambda row:False,
-        [{'purpose':'interpretation','text':'目录详情只用于导航，不构成业务计算结果。'}])
-    loop.client,loop.auxiliary_llm_client=main,MetadataReview()
+        [{'purpose':'interpretation','text':'目录详情只用于导航，不构成业务计算结果。'}], authorization_permissions='all')
+    loop.client,loop.auxiliary_llm_client=main,MetadataReview(authorization_permissions='all')
     loop.auxiliary_llm_client.review_originals.add(prompt)
     loop.auxiliary_llm_client.review_texts.update(['目录详情只用于导航，不构成业务计算结果。'])
     declare_review_original(loop,original=prompt)
@@ -151,9 +151,9 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
         if mode=='native':return bool(row.get('members'))
         return row['kind']=='claim' and row.get('target',{}).get('tool')=='run_python'
     main=Author(actions,selected,[{'purpose':'interpretation','text':'净贡献随金额增加，但窗口成本每单也上升。所示为当前文件的描述性比较，不证明活动效果。'},
-        {'purpose':'conditional_action','text':ACTION}] if legal else [])
+        {'purpose':'conditional_action','text':ACTION}] if legal else [], authorization_permissions='all')
     main.offered=[]
-    reviewer=RemainingReview()
+    reviewer=RemainingReview(authorization_permissions='all')
     from tests.test_llm_app_transport import RawTransport
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT

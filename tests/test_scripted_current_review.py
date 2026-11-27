@@ -322,8 +322,8 @@ def test_browser_author_uses_actual_uploads_and_keeps_three_format_downloads(eng
     requests=[]
     app,manager=_app(fixed_client(author,requests),fixed_client(author,requests))
     sid='browser_author_formats'
-    expected=pd.read_csv(io.BytesIO(sealed_file('M03-source-1.csv')))
-    assert expected['date'].tolist()==['2026-09-01','2026-09-02'] and expected['amount'].tolist()==[10,11]
+    expected=pd.read_csv(io.BytesIO(sealed_file('M03-source-1.csv')),parse_dates=['date'])
+    assert expected['date'].tolist()==[pd.Timestamp('2026-09-01'),pd.Timestamp('2026-09-02')] and expected['amount'].tolist()==[10,11]
     with app.test_client() as http:
         tickets=[]
         for i in range(1,7):
@@ -355,5 +355,6 @@ def test_browser_author_uses_actual_uploads_and_keeps_three_format_downloads(eng
             actual=(pd.read_csv(io.BytesIO(response.data)) if suffix=='csv' else
                     pd.read_excel(io.BytesIO(response.data)) if suffix=='xlsx' else
                     pd.read_json(io.StringIO(response.data.decode('utf-8')),convert_dates=False))
+            actual['date']=pd.to_datetime(actual['date'])
             pd.testing.assert_frame_equal(actual,expected)
     (tmp_path/'browser-author-sdk.json').write_text(json.dumps(requests,ensure_ascii=False),encoding='utf-8')

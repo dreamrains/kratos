@@ -46,7 +46,7 @@ def curve_review(engine, monkeypatch):
     original = '说明D1至D7原值及D30边界，保留合法解释。'
     scoped, settled = live_review.scoped_request, live_review.settle_reviewed_duties
 
-    def run(content, *, changed_range=False):
+    def run(content, *, changed_range=False, authorization_permissions='none'):
         frozen, outcomes, sent = [], [], []
         def observe_scope(request):
             actual = scoped(request)
@@ -74,8 +74,8 @@ def curve_review(engine, monkeypatch):
             ('curve_fitting', {'name': name, 'x_col': 'day', 'y_col': 'retention',
                                'scenario_points': [30], 'value_scale': 'unknown'})],
             lambda row: row.get('target', {}).get('business_product', {}).get('kind') == 'series',
-            [{'purpose': 'limitation', 'text': content}])
-        reviewer = RemainingReview(originals=[scenario['prompts'][0] + '\n' + original],texts=[content])
+            [{'purpose': 'limitation', 'text': content}], authorization_permissions=authorization_permissions)
+        reviewer = RemainingReview(originals=[scenario['prompts'][0] + '\n' + original],texts=[content], authorization_permissions=authorization_permissions)
         reviewer.authorization_permissions = ('tool_search', 'load_data', 'start_analysis', 'curve_fitting')
         app, manager = _app(fixed_client(author, sent), fixed_client(reviewer, sent))
         sid = 'curve_duty_review'

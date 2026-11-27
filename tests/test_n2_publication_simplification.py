@@ -100,11 +100,11 @@ def resolve_comparison_chart_inputs(actions, messages, view):
 
 class ReceiptAuthor(_NativeProductModel):
     """Select only identities in the actual public request, without state access."""
-    def __init__(self, actions, choose, content=()):
+    def __init__(self, actions, choose, content=(), *, authorization_permissions='none'):
         proposals=[proposal for name,args in actions if name in {'start_analysis','continue_analysis'}
             for proposal in args.get('obligations',()) if 'kind' in proposal and 'scope' in proposal]
         super().__init__('',None,None,None,[],actions,terminal_content=list(content),
-                         product_filters=[],batch_actions=True,review_proposals=proposals, authorization_permissions='all')
+                         product_filters=[],batch_actions=True,review_proposals=proposals, authorization_permissions=authorization_permissions)
         if any(name=='create_chart' and args.get('result_ref','').startswith('$comparison_result:') for name,args in actions):
             self.coalesce_tools={'compare_periods'}
         self.choose = choose
@@ -177,9 +177,9 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
         ('describe_dataset', {'name': 'orders', 'record_count': True}),
         ('create_chart', {'data': 'orders', 'chart_type': 'line', 'x_col': 'day', 'y_col': 'amount',
                           'title': 'current chart', 'purpose': 'evidence', 'scale_mode': 'raw'}),
-    ], lambda row: row['kind'] == 'artifact' or row.get('target', {}).get('statistic') == 'rows')
+    ], lambda row: row['kind'] == 'artifact' or row.get('target', {}).get('statistic') == 'rows', authorization_permissions='all')
     main.batch_actions = False
-    reviewer = RemainingReview()
+    reviewer = RemainingReview(authorization_permissions='all')
     reviewer.authorization_permissions = ('load_data', 'tool_search', 'start_analysis', 'describe_dataset', 'create_chart')
     app, manager = _app(main, reviewer)
     sid, prompt = 'p2_original_view_chart', '查看图表'
@@ -236,7 +236,7 @@ def test_original_view_chart_publishes_exact_owned_evidence_link(engine, tmp_pat
 
 
 def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=False, reduced=False,
-                 review_budget=None, omit_m03_comparisons=False, chart_purpose='evidence', explicit_selection=True):
+                 review_budget=None, omit_m03_comparisons=False, chart_purpose='evidence', explicit_selection=True, authorization_permissions='none'):
     from tests.test_shared_contract_normal_chains import _app, _events, _answer, _cold_refresh_answer
     _, cfg = engine
     matrix = json.loads(MATRIX.read_text('utf-8'))['scenario_inputs'][scenario]
@@ -304,7 +304,7 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
             return super().chat(messages, system=system, **kwargs)
     expected_proposals = [dict(kind=proposal['kind'], scope=deepcopy(proposal['scope']))
         for proposal in (curve_registration(names,prompt) if scenario=='M02' else comparison_registration(names,prompt))[1]['obligations']] if scenario in {'M02','M03'} else []
-    main, reviewer = ReceiptAuthor(actions, choose, content), Review(proposals=expected_proposals)
+    main, reviewer = ReceiptAuthor(actions, choose, content, authorization_permissions=authorization_permissions), Review(proposals=expected_proposals, authorization_permissions=authorization_permissions)
     if scenario == 'M03':
         main.coalesce_tools = {'compare_periods'}
         reviewer.review_titles.update(names)
@@ -354,9 +354,9 @@ def run_original(engine, tmp_path, scenario, *, omit_points=False, unavailable=F
                 early = ReceiptAuthor([] if number<2 else [('start_analysis',{'datasets':['M01-sales']}),
                     ('describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']})],
                     lambda row: row.get('target',{}).get('statistic') in {'rows','sum'},
-                    [{'purpose':'knowledge' if number<2 else 'interpretation','text':answers[number]}])
-                early_review = RemainingReview()
-                early_review.authorization_permissions = 'none' if number<2 else 'all'
+                    [{'purpose':'knowledge' if number<2 else 'interpretation','text':answers[number]}], authorization_permissions=authorization_permissions)
+                early_review = RemainingReview(authorization_permissions=authorization_permissions)
+                early_review.authorization_permissions = 'none' if number<2 else authorization_permissions
                 if number == 0:
                     # The app factory resolves the current session lazily.
                     manager._client_factory = lambda **_: early
@@ -544,7 +544,7 @@ def test_original_products_reach_same_formal_object_and_cold_export(detached_eng
     exploratory_m03 = scenario == 'M03-exploratory'
     loop, saved, answer, main, review = run_original(
         engine, tmp_path, 'M03' if omit_m03_comparisons or exploratory_m03 else scenario,
-        omit_m03_comparisons=omit_m03_comparisons, chart_purpose='exploratory' if exploratory_m03 else 'evidence')
+        omit_m03_comparisons=omit_m03_comparisons, chart_purpose='exploratory' if exploratory_m03 else 'evidence', authorization_permissions='all')
     selected = set(published_refs(answer, 'claim'))
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in selected]
     assert all(answer['body'][t['start']:t['end']] == span_text(answer, t) for t in answer['render_trace']
@@ -621,8 +621,8 @@ def test_original_products_reach_same_formal_object_and_cold_export(detached_eng
         prior = deepcopy(state.tool_receipts)
         sid = loop.session_id
         interlude = ReceiptAuthor([], lambda _: False, [{'purpose':'knowledge',
-            'text':'右偏分布的尾部朝向较大的取值。'}])
-        app, warm = _app(interlude, RemainingReview(originals=['什么是右偏分布？'],texts=['右偏分布的尾部朝向较大的取值。']))
+            'text':'右偏分布的尾部朝向较大的取值。'}], authorization_permissions='all')
+        app, warm = _app(interlude, RemainingReview(originals=['什么是右偏分布？'],texts=['右偏分布的尾部朝向较大的取值。'], authorization_permissions='all'))
         # A single complete turn cannot be archived before a newer user turn.
         with app.test_client() as http:
             side = _events(http.post('/api/chat', json={'session_id': sid, 'message': '什么是右偏分布？'}))
@@ -722,7 +722,7 @@ def test_original_six_source_http_reaches_real_review_capacity(engine, tmp_path,
     def png_unavailable(*args, **kwargs):
         raise OSError('Optional PNG unavailable; actual HTML remains required.')
     monkeypatch.setattr(Figure, 'to_image', png_unavailable)
-    loop, _, answer, _, _ = run_original(engine, tmp_path, 'M03', review_budget=1024)
+    loop, _, answer, _, _ = run_original(engine, tmp_path, 'M03', review_budget=1024, authorization_permissions='all')
     assert not answer['artifact_refs'] and len(published_refs(answer, 'claim')) == 6
     originals=answer['source_snapshot']['artifacts']
     assert len(originals)==6 and sum(r['tool_name']=='create_chart' for r in loop.context.analysis_state.tool_receipts)==6
@@ -736,7 +736,7 @@ def test_original_six_source_http_reaches_real_review_capacity(engine, tmp_path,
 
 
 def test_unselected_seven_points_are_host_included_from_the_original_duty(engine, tmp_path):
-    _, _, answer, _, _ = run_original(engine,tmp_path,'M02',omit_points=True)
+    _, _, answer, _, _ = run_original(engine,tmp_path,'M02',omit_points=True, authorization_permissions='all')
     selected = set(published_refs(answer,'claim'))
     points, = [c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path'] == ['points']]
     assert points['id'] in selected
@@ -775,7 +775,7 @@ def test_original_six_required_charts_survive_missing_model_selections_and_one_r
 
     monkeypatch.setattr(ReceiptAuthor, 'chat', submit_without_selection)
     monkeypatch.setattr(Figure, 'to_image', lambda *a, **k: (_ for _ in ()).throw(OSError('Optional PNG')))
-    _, _, answer, main, review = run_original(engine, tmp_path, 'M03', explicit_selection=False)
+    _, _, answer, main, review = run_original(engine, tmp_path, 'M03', explicit_selection=False, authorization_permissions='all')
     assert len(review.wire)==1 and len(repairs)==(1 if selection=='null_then_repair' else 0)
     assert len(answer['artifact_refs'])==6 and len(published_refs(answer, 'claim'))==6
     assert all(outcome['status']=='answered' for outcome in answer['requirement_outcomes'])
@@ -793,7 +793,7 @@ def test_unavailable_single_review_retains_only_chosen_products_with_visible_gap
     from plotly.graph_objects import Figure
     def no_png(*args,**kwargs):raise OSError('Optional PNG only.')
     monkeypatch.setattr(Figure,'to_image',no_png)
-    _,_,answer,main,review = run_original(engine,tmp_path,scenario,unavailable=True)
+    _,_,answer,main,review = run_original(engine,tmp_path,scenario,unavailable=True, authorization_permissions='all')
     assert len(review.wire) == len(review.measurements) == 1
     assert answer['audit_status'] == 'unavailable' and published_refs(answer,'claim')
     assert not [t for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
@@ -846,8 +846,8 @@ def test_b_one_allowance_preserves_selection_good_text_and_exact_contract(engine
     main = Main([('start_analysis', {'datasets':['orders']}), ('describe_dataset', {'name':'orders','record_count':True})],
         lambda row: row.get('target', {}).get('statistic') == 'rows',
         [{'purpose':'interpretation','text':good}, {'purpose':'limitation','runs':{},'foreign':True},
-         {'product':'product_9999999'}])
-    reviewer = RemainingReview()
+         {'product':'product_9999999'}], authorization_permissions='all')
+    reviewer = RemainingReview(authorization_permissions='all')
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add('报告orders记录数并说明解释和限制。')
     reviewer.review_texts.update([good,repaired])
@@ -1004,8 +1004,8 @@ def test_only_difference_and_negated_total_do_not_select_other_eligible_products
     main = ReceiptAuthor([('start_analysis',{'datasets':['M01-action']}),('compare_periods',{
         'name':'M01-action','date_col':'date','metrics':['amount'],
         'period_a':'2026-09-07~2026-09-13','period_b':'2026-09-14~2026-09-20'})],
-        lambda row: row.get('target',{}).get('business_product',{}).get('quantity')=='difference')
-    loop.client,loop.auxiliary_llm_client = main,RemainingReview()
+        lambda row: row.get('target',{}).get('business_product',{}).get('quantity')=='difference', authorization_permissions='all')
+    loop.client,loop.auxiliary_llm_client = main,RemainingReview(authorization_permissions='all')
     loop.auxiliary_llm_client.review_originals.add('比较M01-action两个原窗口的amount，只报告差值，不展示合计或其他统计；不要作因果结论。')
     declare_review_original(loop,original='比较M01-action两个原窗口的amount，只报告差值，不展示合计或其他统计；不要作因果结论。')
     loop.run_turn_structured('比较M01-action两个原窗口的amount，只报告差值，不展示合计或其他统计；不要作因果结论。')
@@ -1059,8 +1059,8 @@ def test_unavailable_review_preserves_explicit_inline_product_without_open_text(
         def chat_once(self,messages,system='',**kwargs):
             self.wire.append(json.loads(messages[-1]['content']))
             raise HardRequestTimeout('Single original review unavailable.')
-    main=Main([('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True})],lambda p:False)
-    review=Review()
+    main=Main([('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True})],lambda p:False, authorization_permissions='all')
+    review=Review(authorization_permissions='all')
     loop.client,loop.auxiliary_llm_client=main,review
     review.review_originals.add('报告orders记录数并解释当前范围。')
     declare_review_original(loop,original='报告orders记录数并解释当前范围。')
@@ -1122,7 +1122,7 @@ def test_commit_invalidation_preserves_actual_optional_selection_without_prior_d
         finally:
             active = False
     monkeypatch.setattr(runtime,'_commit',invalidate_one_actual_chart)
-    _,_,answer,_,review=run_original(engine,tmp_path,'M03',reduced=True)
+    _,_,answer,_,review=run_original(engine,tmp_path,'M03',reduced=True, authorization_permissions='all')
     assert len(review.wire)==1 and len(changed)==1
     (excluded, issued), = narrowed_refs
     assert excluded == {changed[0]} and issued
@@ -1193,9 +1193,9 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
         ('describe_dataset', {'name':'peers','record_count':True}),
         ('create_chart', {'data':'orders','chart_type':'line','x_col':'day','y_col':'amount',
                           'purpose':'evidence','scale_mode':'raw','title':'current orders'})],
-        lambda row: row['kind']=='artifact' or row.get('target',{}).get('statistic')=='rows')
+        lambda row: row['kind']=='artifact' or row.get('target',{}).get('statistic')=='rows', authorization_permissions='all')
     main.batch_actions = False
-    reviewer = Review(originals=[prompt], texts=[text])
+    reviewer = Review(originals=[prompt], texts=[text], authorization_permissions='all')
     reviewer.review_titles.add('current orders')
     loop.client, loop.auxiliary_llm_client = main, reviewer
     declare_review_original(loop, original=prompt)

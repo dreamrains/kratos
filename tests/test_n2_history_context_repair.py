@@ -131,7 +131,7 @@ def _first_six_source_answer(http, manager, author, sid, prompt):
     return loop, reply['answer_ref'], answer
 
 
-def _six_source_author(*, charts, prompt=None):
+def _six_source_author(*, charts, prompt=None, authorization_permissions='none'):
     names = [f'M03-source-{i}' for i in range(1, 7)]
     actions = [comparison_registration(names,prompt)] if charts and prompt else [('start_analysis',{'datasets':names})]
     actions.extend(('compare_periods', {'name': name, 'date_col': 'date', 'metrics': ['amount'],
@@ -139,15 +139,15 @@ def _six_source_author(*, charts, prompt=None):
     if charts:
         actions.extend(('create_chart', {'data': name, 'chart_type': 'line', 'x_col': 'period', 'y_col': 'amount', 'result_ref':'$comparison_result:'+name,
             'purpose': 'evidence', 'scale_mode': 'raw', 'title': name}) for name in names)
-    author = ReceiptAuthor(actions, lambda row: comparison(row) or charts and row['kind'] == 'artifact')
+    author = ReceiptAuthor(actions, lambda row: comparison(row) or charts and row['kind'] == 'artifact', authorization_permissions=authorization_permissions)
     author.coalesce_tools = {'compare_periods'}
     return author
 
 
 class _ContextAuthor(ReceiptAuthor):
-    def __init__(self, answer, text, *, continued):
+    def __init__(self, answer, text, *, continued, authorization_permissions='none'):
         super().__init__([('continue_analysis', {})] if continued else [], lambda row: False,
-                         [{'purpose': 'interpretation', 'text': text}])
+                         [{'purpose': 'interpretation', 'text': text}], authorization_permissions=authorization_permissions)
         self.expected_root_kind = 'explanation'
         self.answer = answer
         self.pages = []
@@ -221,7 +221,7 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
                          '旧交付声明不回答当前基数关系问题，且旧文图表声明没有当前依据。'}
                 for slot,p in q['parts'].items()}
             return Response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
-    first, review = _six_source_author(charts=False), Review()
+    first, review = _six_source_author(charts=False, authorization_permissions='all'), Review(authorization_permissions='all')
     sdk = []
     app, manager = _app(fixed_client(first, sdk), fixed_client(review, sdk))
     sid = 'six_sources_history'
@@ -235,7 +235,7 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
         before = original_path.read_bytes()
         if readback:
             review.authorization_permissions = ('continue_analysis',)
-            loop.client = fixed_client(ReceiptAuthor([('continue_analysis', {})], lambda p: False), sdk)
+            loop.client = fixed_client(ReceiptAuthor([('continue_analysis', {})], lambda p: False, authorization_permissions='all'), sdk)
             review.review_originals.add('好的，继续。')
             review.review_texts.update([prose[history_part]])
             ev = _events(http.post('/api/chat', json={'session_id': sid, 'message': '好的，继续。'}))
@@ -246,7 +246,7 @@ def test_explicit_context_question_reads_exact_original_and_requires_real_analys
             old_delivery, = review.wire[-1]['historical_delivery']
             assert old_delivery['answer_id'] == ref['answer_id'] and len(old_delivery['products']) == 6
         receipts = deepcopy(loop.context.analysis_state.tool_receipts)
-        follow = _ContextAuthor(old, prose[history_part], continued=True)
+        follow = _ContextAuthor(old, prose[history_part], continued=True, authorization_permissions='all')
         review.follow = True
         review.authorization_permissions = ('tool_search', 'read_file', 'continue_analysis')
         loop.client = fixed_client(follow, sdk)
@@ -291,7 +291,7 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
     assert case['product_slot_count'] == 72 and case['model_view_issue']['code'] == 'publication_context_size'
     _, cfg = engine
     original_prompts = json.loads(MATRIX.read_bytes())['scenario_inputs']['M03']['prompts']
-    first, review = _six_source_author(charts=True, prompt=original_prompts[0]), RemainingReview(originals=original_prompts)
+    first, review = _six_source_author(charts=True, prompt=original_prompts[0], authorization_permissions='all'), RemainingReview(originals=original_prompts, authorization_permissions='all')
     sdk = []
     app, manager = _app(fixed_client(first, sdk), fixed_client(review, sdk))
     sid = 'six_sources_actual_third'
@@ -301,7 +301,7 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
         aa = cfg.sessions_resolved / sid / ref['path']
         before = aa.read_bytes()
         review.authorization_permissions = ('continue_analysis',)
-        loop.client = fixed_client(ReceiptAuthor([('continue_analysis', {})], lambda row: False), sdk)
+        loop.client = fixed_client(ReceiptAuthor([('continue_analysis', {})], lambda row: False, authorization_permissions='all'), sdk)
         review.review_originals.add(original_prompts[1])
         ev = _events(http.post('/api/chat', json={'session_id': sid, 'message': original_prompts[1]}))
         _, _, inherited = _answer(http, manager, sid, ev)
@@ -309,7 +309,7 @@ def test_actual_browser_third_turn_frame_keeps_old_evidence_out_of_new_delivery_
 
         receipts = deepcopy(loop.context.analysis_state.tool_receipts)
         reason = '相对增幅相同，绝对增量等于各自基数乘以该增幅，因此基数越高绝对增量越大。'
-        follow = _ContextAuthor(old, reason, continued=False)
+        follow = _ContextAuthor(old, reason, continued=False, authorization_permissions='all')
         loop.client = fixed_client(follow, sdk)
         review.authorization_permissions = ('tool_search', 'read_file')
         review.review_originals.add(question)
