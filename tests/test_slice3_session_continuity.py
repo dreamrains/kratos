@@ -1033,9 +1033,10 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
     assert len(origins)==1 and origins[0]['kind']=='result'
     assert origins[0]['source']=={'start':0,'end':len(content)}
     published={row['ref'] for row in first['render_trace'] if row['kind']=='claim' and row['disposition']=='accepted'}
-    expected={claim['id'] for claim in first['source_snapshot']['claims'] if claim['id'] in published
-              and claim['target'].get('business_product',{}).get('kind') in {'series','fit'}}
-    assert len(expected)==2 and set(origins[0]['products'])==expected
+    expected={claim['label']:claim for claim in first['source_snapshot']['claims'] if claim['id'] in published}
+    assert set(expected)=={'curve_fitting：points','curve_fitting：fits','curve_fitting：effective_n'}
+    assert expected['curve_fitting：effective_n']['value']==7
+    assert set(origins[0]['products'])=={claim['id'] for claim in expected.values()}
     model.original_id = first['answer_id']
     before_calls = deepcopy(model.calls)
     model.phase = 'followup'
