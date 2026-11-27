@@ -81,8 +81,11 @@ def test_m02_registered_result_bound_chart_survives_host_rendering(engine,monkey
     assert note_receipt,recorded
     assert recorded.get('evidence_id')=='ev_current_curve',recorded
     _v2_request(loop,'打开 D1-D7 curve',{'kind': 'chart', 'scope': {'datasets': ['渠道 A']}})
+    loop.auxiliary_llm_client.review_titles.add('D1-D7 curve')
     _,chart=_v2_execute(loop,'create_chart',{'chart_type':'line','data':'渠道 A','x_col':'x','y_col':'actual','purpose':'evidence','evidence_ids':'ev_current_curve','result_ref':receipt['detail_ref']['path'],'title':'D1-D7 curve'})
-    host=component_snapshot(loop);answer=_host_answer(host)
+    host=component_snapshot(loop)
+    body,error=component_candidate(loop,snapshot=host,sections=json.loads(_v2_draft(host))['sections']);assert error is None
+    answer=loop._accepted_answer
     assert host.as_dict()['artifacts'] and answer['artifact_refs']
     artifact=answer['artifact_refs'][0]
     assert artifact['path'] in answer['body'] and 'D1-D7 curve' in answer['body']
@@ -159,7 +162,8 @@ def test_m02_host_claims_require_real_unit_confirmation_and_current_binding(engi
     changed=component_snapshot(loop).as_dict()
     assert all(c['unit'] is None for c in host.as_dict()['claims'])
     assert not any(p['receipt_id']==rid for c in changed['claims'] for p in c['basis_refs'])
-    assert any(r.get('gap') is not None for r in changed['requirements'])
+    assert loop._publication_runtime.projection
+    assert all(row['gap']['status']=='failed' for row in loop._publication_runtime.projection.values())
 
 
 def test_m02_host_claims_keep_independent_curve_when_other_source_is_incomplete(engine):

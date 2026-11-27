@@ -181,8 +181,21 @@ def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivere
     import pytest
     loop,_ = engine
     persist_original_data(loop,"original_cohorts",pd.DataFrame({"cohort_size":[1,3],"D1":[.17634,.16526],"D7":[.05244,.04956]}))
-    for field in ("D1","D7","maximum_difference"):
-        request(loop,"交代"+field+"普通与加权口径差异",{'kind': 'measurement' if field=='maximum_difference' else 'table', 'scope': {'datasets': ['original_cohorts'], 'quantity':'value','parameters':{'python_output':field}}})
+    specs=[{'kind':'measurement' if field=='maximum_difference' else 'table',
+        'scope':{'datasets':['original_cohorts'],'quantity':'value','parameters':{'python_output':field}}}
+        for field in ('D1','D7','maximum_difference')]
+    request(loop,'交代D1与D7普通、人数加权口径和最大差异',specs)
+    # Independent two-cohort arithmetic, declared before the actual program.
+    fixed={}
+    for day,first,second in [('D1',.17634,.16526),('D7',.05244,.04956)]:
+        ordinary=(first+second)/2;weighted=(first+3*second)/4
+        fixed[day]={'ordinary':ordinary,'weighted':weighted,'absolute_difference':abs(ordinary-weighted),
+            'unit':'fraction','ordinary_definition':'equal cohort weights','weighted_definition':'cohort_size weights'}
+    fixed['maximum_difference']=.1708-(.17634+3*.16526)/4
+    from data_agent.agent.publication.contracts import encode
+    loop.auxiliary_llm_client.review_execution_data.update(encode(value) for value in [fixed,
+        *fixed.values(),*[{key:value} for key,value in fixed.items()]])
+    loop.auxiliary_llm_client.expected_result_available=False
     rid,result=execute(loop,"run_python",{"code":
         "df=get_dataset('original_cohorts')\n"
         "result={}\n"
@@ -197,8 +210,12 @@ def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivere
         assert result['result_data'][day]['weighted']==pytest.approx(weighted,abs=1e-14)
         assert result['result_data'][day]['absolute_difference']==pytest.approx(delta,abs=1e-14)
     assert result['result_data']['maximum_difference']==pytest.approx(.00277,abs=1e-14)
-    host=component_snapshot(loop);answer=compose_component(PublicationService(host), sections=_component_json.loads(draft(host)).get('sections', [])).as_dict()
-    assert [o['status'] for o in answer['requirement_outcomes']]==['partial']*3
+    host=component_snapshot(loop)
+    body,error=component_candidate(loop,snapshot=host,sections=json.loads(draft(host))['sections']);assert error is None
+    answer=loop._accepted_answer
+    assert len(answer['requirement_outcomes'])==1 and answer['requirement_outcomes'][0]['status']!='answered'
+    assert len(loop._publication_runtime.projection)==3
+    assert all(row['gap']['status']=='evidence_insufficient' for row in loop._publication_runtime.projection.values())
     claims=host.as_dict()['claims'];bound=[c for c in claims if c['basis_refs'][0]['result_path'] in [['result_data',f] for f in ('D1','D7','maximum_difference')]]
     assert len(bound)==3 and all(c['basis_refs'][0]['receipt_id']==rid for c in bound)
     assert all(c['value']==result['result_data'][c['basis_refs'][0]['result_path'][-1]] for c in bound)
@@ -294,6 +311,8 @@ def test_business_ungrouped_ratio_table_uses_exact_values_and_original_operand_s
 def test_business_rendering_keeps_json_strings_literal_and_structured_data_complete():
     from data_agent.agent.publication.renderer import claim_text
     c=_business_render_claim("top_n","records",'{"group":"D","amount":999}')
+    # One literal value is one returned item, not its character count.
+    c['target']['ranking_method'].update(source_rows=1,returned_rows=1)
     body=claim_text(c)
     # Scope metadata may have its own table; a JSON string remains literal data.
     assert c["value"] in visible_text(body)

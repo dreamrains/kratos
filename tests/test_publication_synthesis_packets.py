@@ -41,7 +41,7 @@ def test_packet_carries_curve_values_that_the_final_model_must_not_reconstruct_f
     exact=next(c for c in snapshot.as_dict()["claims"] if c["basis_refs"][0]["result_path"]==["fits"])
     assert exact["value"]==result["fits"] and exact["basis_refs"][0]["receipt_id"]==rid
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(_v2_draft(snapshot)).get('sections', []));assert error is None
-    assert "0.18800129" in body and "0.98240474" in body and has_number(body, 'effective_n', 62)
+    assert "0.18800129" in body and "0.98240474" in body and has_number(body,'有效观测数',62)
 
 
 def test_packet_renders_period_comparison_anchors_from_receipts_not_model_text(engine):
@@ -204,7 +204,9 @@ class TestESeriesPacket:
     def test_e03_fourth_group_value_enters_facts_with_its_name(self,engine):
         data={'metric':'amount','groups':[{'channel':'A','amount':1},{'channel':'B','amount':2},{'channel':'C','amount':3},{'channel':'D','amount':999}]}
         loop,_=_python_result(engine,data,content='各渠道金额最高的是谁')
-        host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);answer=_host_answer(host)
+        host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements])
+        body,error=component_candidate(loop,snapshot=host,sections=json.loads(_v2_draft(host))['sections']);assert error is None
+        answer=loop._accepted_answer
         assert host.as_dict()['claims'][0]['value']==data
         assert host.as_dict()['claims'][0]['value']['groups'][3]=={'channel':'D','amount':999}
         assert has_record(answer['body'], {'channel':'D','amount':999})

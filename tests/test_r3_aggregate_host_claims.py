@@ -123,7 +123,9 @@ def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
             ['source_observation','observation_window','columns','date','max']]
         executed,=[receipt for receipt in owner.context.analysis_state.tool_receipts if receipt['tool_name']=='transform_data']
         assert executed['method_parameters']['name']=='sales' and executed['method_parameters']['save_as']=='by_channel'
-        assert json.loads(executed['method_parameters']['params'])==parameters
+        assert all(executed['method_parameters'][key]==value for key,value in args.items())
+        output=json.loads((cfg.sessions_resolved/owner.session_id/executed['detail_ref']['path']).read_bytes())
+        assert output['parameters']==parameters
         changed=frame.copy();changed.loc[0,'date']=pd.Timestamp('2026-08-31')
         external_source_write(owner,'sales',changed,restore=True)
     with observe_commit(change_before_commit) as commits:

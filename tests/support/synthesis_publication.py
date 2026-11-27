@@ -59,6 +59,9 @@ def _python_result(engine,data,*,content='解释原计算范围',code=None,datas
     purpose='original business output'
     _v2_request(loop,content,{'kind': 'table', 'scope': {'datasets': [dataset]}})
     original_code=code or (f"df=get_dataset({dataset!r}); result="+expression if nested else f"df=get_dataset({dataset!r}); result=df.to_dict('records')[0]")
+    # Fixed external review inputs are authored from the independent original,
+    # before execution. No expected value is copied from a tool response.
+    loop.auxiliary_llm_client.review_execution_data.update((encode(data),encode({'published':data})))
     # One explicitly typed whole table retains the original values, including
     # strings/unknown cells. It grants execution proof, not method completion.
     _v2_execute(loop,'run_python',{'code':original_code+"\nresult={'published':result}",

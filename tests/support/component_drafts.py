@@ -92,12 +92,9 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
         state.answer_requirements=[r for r in state.answer_requirements if r['id'] in selected]
         assert {r['id'] for r in state.answer_requirements}==selected
         receipt_ids={r['id'] for r in state.tool_receipts if selected.intersection(r.get('requirement_ids',[]))}
-    from dataclasses import replace
-    from data_agent.agent.context import use_agent_context
-    # The caller names exact existing businesses for this read-only component.
-    # Keep its live frame permission and execution scope unchanged.
-    reading=replace(loop.context,turn_requirement_ids=list(requirement_ids)) if requirement_ids is not None else loop.context
-    with use_agent_context(reading):
+    prior_selection=loop.context.turn_requirement_ids
+    if requirement_ids is not None:loop.context.turn_requirement_ids=list(requirement_ids)
+    try:
         claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id,
             receipt_ids=receipt_ids,hypothesis_refs=state.hypothesis_sets)
         rows,projection=project_deliveries(state.answer_requirements,claims,artifacts,
@@ -106,6 +103,8 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
             from data_agent.agent.publication.requirements import bind_requirements
             bindings=bind_requirements(state,claims,artifacts,effects=effects,
                 product_gaps=gaps,catalogue_projection=(rows,projection))
+    finally:
+        loop.context.turn_requirement_ids=prior_selection
     requirements=project_requirements(state,history,bindings)
     for requirement in requirements:
         requirement['verified_limits']=deepcopy((verified_limits or {}).get(requirement['id'],[]))
