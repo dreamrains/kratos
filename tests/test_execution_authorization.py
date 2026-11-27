@@ -1274,7 +1274,7 @@ def test_same_c14_field_rights_follow_real_rename_and_cannot_authorize_a_hidden_
         ('transform_data',{'name':'orders','operation':'rename','rename_mapping':{'amount':'original_amount','secret':'amount'},'save_as':'renamed'}),
         ('describe_dataset',{'name':'renamed','record_count':False,'sum_columns':['amount']}),
         ('describe_dataset',{'name':'renamed','record_count':False,'sum_columns':['original_amount']}),
-    ],authorized_source_limits={'orders':{'fields':['amount']}})
+    ],authorized_source_limits={'orders':{'fields':['amount']}}, authorization_permissions='all')
     receipts=[row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='describe_dataset']
     assert len(author.authorization_requests)==1
     assert len(receipts)==1 and receipts[0]['arguments']['sum_columns']==['original_amount'],result
@@ -1303,7 +1303,7 @@ def test_equivalent_source_proposals_use_one_typed_scope_and_true_ban_has_zero_e
     author,result=run(loop,original,[
         ('describe_dataset',{'name':'A','record_count':True,'sum_columns':[]}),
         ('describe_dataset',{'name':'B','record_count':True,'sum_columns':[]}),
-    ],authorized_sources=selected)
+    ],authorized_sources=selected, authorization_permissions='all')
     receipts=[row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='describe_dataset']
     assert len(author.authorization_requests)==1
     assert [row['arguments']['name'] for row in receipts]==list(selected),result
@@ -1342,7 +1342,7 @@ def test_bounded_python_child_receives_only_frozen_fields_and_rows(engine,monkey
         ('run_python',dict(args,code="result={'value':float(get_dataset('orders')['amount'].sum())}")),
         ('run_python',dict(args,code=bad_code)),
     ],authorized_source_limits={'orders':{'fields':['amount'],'row_scope':{
-        'start_date':'2026-09-01','end_date':'2026-09-02','filters':{'date_column':'date'}}}})
+        'start_date':'2026-09-01','end_date':'2026-09-02','filters':{'date_column':'date'}}}}, authorization_permissions='all')
     receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='run_python']
     assert len(receipts)==1 and len(sent)==2 and len(author.authorization_requests)==1,result
     receipt=receipts[0]
@@ -1371,7 +1371,7 @@ def test_raw_file_reader_cannot_bypass_typed_source_field_or_row_limits(engine,m
         lambda name,args:invoked.append(name)])
     author,result=run(loop,'只在许可列和日期范围处理此文件，不读取原始全文。',
         [('read_file',{'path':str(path)})],authorized_files=[path],
-        authorized_source_limits={str(path):limit})
+        authorized_source_limits={str(path):limit}, authorization_permissions='all')
     assert 'read_file' not in invoked,result
     assert not any(r['tool_name']=='read_file' for r in loop.context.analysis_state.tool_receipts)
     assert len(author.authorization_requests)==1
@@ -1393,7 +1393,7 @@ def test_candidate_registration_does_not_read_values_outside_the_calculation_win
             {'statement':'amount的观测变化可能来自订单构成变化。','claim_type':'descriptive','target_metrics':['amount']},
             {'statement':'amount的变化也可能来自观察范围改变。','claim_type':'descriptive','target_metrics':['amount']}]}),
     ],authorized_source_limits={'orders':{'fields':['amount'],'row_scope':{
-        'start_date':'2026-01-01','end_date':'2026-01-02','filters':{'date_column':'day'}}}})
+        'start_date':'2026-01-01','end_date':'2026-01-02','filters':{'date_column':'day'}}}}, authorization_permissions='all')
     assert not reads,result
     receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='propose_hypotheses']
     assert len(receipts)==1 and len(author.authorization_requests)==1
@@ -1418,14 +1418,14 @@ def test_exact_task_proposal_keeps_the_whole_original_before_unrelated_history(e
     original += '中间条件：只使用原始记录，不把记录数解释为去重人数。'
     original += '保留必要限制。' * 60
     run(loop, original, [('start_analysis', {'datasets': ['orders']}),
-                        ('describe_dataset', {'name': 'orders', 'sum_columns': ['amount'], 'record_count': False})])
+                        ('describe_dataset', {'name': 'orders', 'sum_columns': ['amount'], 'record_count': False})], authorization_permissions='all')
     target = next(row for row in loop.context.analysis_state.answer_requirements
                   if row.get('request_root') and row['original_text'] == original)
     target_answer = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     for index in range(5):
         other = f'另一项业务{index}，报告 orders 的实际记录数。' + '与前项独立，保留本项来源。' * 90
         run(loop, other, [('start_analysis', {'datasets': ['orders']}),
-                          ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []})])
+                          ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []})], authorization_permissions='all')
     current = 'Please continue task ' + target['id'] + '; retain its full original scope.'
     from tests.support.publication_runtime import native_operation_request
     native_operation_request(loop,current,['continue_analysis'])

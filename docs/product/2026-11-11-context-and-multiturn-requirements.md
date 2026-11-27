@@ -1,6 +1,6 @@
 # 上下文工程与多轮会话产品需求
 
-> 2026-11-27范围更新：用户已确认代码阶段检查点4b17993e并授权合入外围删减文档。[删除设计](../superpowers/specs/2026-11-27-peripheral-feature-removal-design.md)维护批准范围；[唯一计划](../superpowers/plans/2026-11-04-requirements-convergence-plan.md)原§7.2.11／16／17维护具体修改、测试迁移和状态。代码删除与测试整改尚未实施、未验，本轮仅文档；原需求／历史证据保留，退出不记通过。
+> 2026-11-27范围更新：用户已确认代码阶段检查点4b17993e并授权合入外围删减文档。[删除设计](../superpowers/specs/2026-11-27-peripheral-feature-removal-design.md)维护批准范围；[唯一计划](../superpowers/plans/2026-11-04-requirements-convergence-plan.md)原§7.2.11／16／17维护具体修改、测试迁移和状态。e1c43566仅合并文档；用户现已恢复同包实施与本地验证，源码／测试已写入具名待验检查点。完整集合和实际用户链尚未验收；当前候选、真实验证范围、失败及未到达只归唯一计划，原需求／历史证据保留，退出不记通过。
 
 日期：2026-11-26（Asia/Shanghai）；版本：1.7。本文定义上下文与多轮行为；当前架构以[核心设计](../superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md)和[完整用户链设计](../superpowers/specs/2026-11-16-full-user-chain-repair-design.md)为准，实施状态与授权只归[唯一计划](../superpowers/plans/2026-11-04-requirements-convergence-plan.md)。本文维护目标合同，实施与验收状态只见唯一计划。
 

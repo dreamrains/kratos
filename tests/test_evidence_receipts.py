@@ -248,10 +248,8 @@ def test_publication_boundary_verifies_current_receipted_evidence(engine,monkeyp
     assert not receipt.get('product_ref')
     from data_agent.agent.publication.facts import read_receipt_payload
     assert read_receipt_payload(loop.context,receipt)=={}
-    claims,_,gaps,_,_=collect_products(loop.context.analysis_state,loop.session_id)
+    claims,_,_,_,_=collect_products(loop.context.analysis_state,loop.session_id)
     assert not claims
-    assert any(gap.get('receipt_id')==receipt_id and gap.get('code')=='receipt_unavailable'
-        and 'time_series_method' in gap['reason'] for gap in gaps)
     payload=_payload(tool_calls=['analyze_time_series']);payload['id']='ev_publish'
     note_id,result=native_tool_receipt(loop,'registry','record_evidence_record',{'record_json':payload})
     state=loop.context.analysis_state

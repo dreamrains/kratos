@@ -1,6 +1,6 @@
 # 核心交付职责收敛与简化设计
 
-> 2026-11-27范围更新：用户已确认代码阶段检查点4b17993e并授权合入外围删减文档。[删除设计](2026-11-27-peripheral-feature-removal-design.md)维护批准范围；[唯一计划](../plans/2026-11-04-requirements-convergence-plan.md)原§7.2.11／16／17维护具体修改、测试迁移和状态。代码删除与测试整改尚未实施、未验，本轮仅文档；原需求／历史证据保留，退出不记通过。
+> 2026-11-27范围更新：用户已确认代码阶段检查点4b17993e并授权合入外围删减文档。[删除设计](2026-11-27-peripheral-feature-removal-design.md)维护批准范围；[唯一计划](../plans/2026-11-04-requirements-convergence-plan.md)原§7.2.11／16／17维护具体修改、测试迁移和状态。e1c43566仅合并文档；用户现已恢复同包实施与本地验证，源码／测试已写入具名待验检查点。完整集合和实际用户链尚未验收；当前候选、真实验证范围、失败及未到达只归唯一计划，原需求／历史证据保留，退出不记通过。
 
 更新：2026-11-26（Asia/Shanghai）。依据[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)和原 [VP](../validation/2026-09-06-analysis-value-preservation-acceptance.md)／[IC](../validation/2026-09-07-intent-clarification-acceptance.md)／[CP](../validation/2026-09-08-answer-content-acceptance.md)。本设计负责诊断、目标架构、模块与测试取舍及完整迁移；[用户链设计](2026-11-16-full-user-chain-repair-design.md)负责正常使用与独立见证；当前候选、反馈、授权及下一出口只归[唯一计划 §7](../plans/2026-11-04-requirements-convergence-plan.md#7-唯一当前状态与下一出口)。
 

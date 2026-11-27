@@ -1,6 +1,6 @@
 # Data Agent 产品需求
 
-> 2026-11-27范围更新：用户已确认代码阶段检查点4b17993e并授权合入外围删减文档。[删除设计](../superpowers/specs/2026-11-27-peripheral-feature-removal-design.md)维护批准范围；[唯一计划](../superpowers/plans/2026-11-04-requirements-convergence-plan.md)原§7.2.11／16／17维护具体修改、测试迁移和状态。代码删除与测试整改尚未实施、未验，本轮仅文档；原需求／历史证据保留，退出不记通过。
+> 2026-11-27范围更新：用户已确认代码阶段检查点4b17993e并授权合入外围删减文档。[删除设计](../superpowers/specs/2026-11-27-peripheral-feature-removal-design.md)维护批准范围；[唯一计划](../superpowers/plans/2026-11-04-requirements-convergence-plan.md)原§7.2.11／16／17维护具体修改、测试迁移和状态。e1c43566仅合并文档；用户现已恢复同包实施与本地验证，源码／测试已写入具名待验检查点。完整集合和实际用户链尚未验收；当前候选、真实验证范围、失败及未到达只归唯一计划，原需求／历史证据保留，退出不记通过。
 
 版本：4.6；更新：2026-11-26。本文定义面向 VP／IC／CP 的目标产品行为，不代表实现或验收已完成。原 180 行为与 77 能力清单作为追溯基线保留；用户明确批准的产品删减逐项记录，其余方法、数值、权限和独有见证保持。可信交付见[发布 PRD](trusted-answer-publication-requirements.md)，会话见[上下文 PRD](2026-11-11-context-and-multiturn-requirements.md)，当前架构及取舍见[核心设计](../superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md)与[完整用户链设计](../superpowers/specs/2026-11-16-full-user-chain-repair-design.md)，实施状态及授权只归[唯一计划](../superpowers/plans/2026-11-04-requirements-convergence-plan.md)。本次替换强制内部计划／任务图和逐动作封闭 C14 清单的目标设计，生产状态只归唯一计划；当前实施与后续本地验证按唯一计划及用户最新授权接续，不做兼容。
 
