@@ -224,10 +224,17 @@ def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp
             name=receipt['method_parameters'].get('name') or receipt['method_parameters']['data']
             number=int(name.rsplit('-',1)[1])
             if receipt['tool_name']=='compare_periods':
+                assert receipt['arguments']=={'name':name,'date_col':'date','metrics':['amount'],
+                    'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}
                 assert result['period_a']['rows']==result['period_b']['rows']==1
                 values=result['metrics']['amount']
                 assert [values[k] for k in ('period_a','period_b','diff','change_pct')]==[10*number,11*number,number,10]
             else:
+                for key,value in {'data':name,'chart_type':'line','x_col':'period','y_col':'amount',
+                                  'purpose':'evidence','scale_mode':'raw','title':name}.items():
+                    assert receipt['arguments'][key]==value
+                producer,=[r for r in current if r['tool_name']=='compare_periods' and r['arguments']['name']==name]
+                assert receipt['arguments']['result_ref']==producer['detail_ref']['path']
                 metadata_path=cfg.sessions_resolved/loop.session_id/result['chart_metadata_ref']
                 metadata=json.loads(metadata_path.read_bytes())
                 assert metadata['purpose']=='evidence' and metadata['data_identity']['dataset']==name
@@ -251,7 +258,12 @@ def test_same_proposal_settles_both_chart_wordings_as_partial_with_six_gaps(tmp_
     # The registration carries all independent per-source result scopes.
     start, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
     duties=start['arguments']['obligations']
-    assert len(duties)==18 and {d['kind'] for d in duties}=={'table','measurement','chart'}
+    assert len(duties)==12 and {d['kind'] for d in duties}=={'table','chart'}
+    tables=[d for d in duties if d['kind']=='table']
+    assert len(tables)==6 and {d['scope']['datasets'][0] for d in tables}==set(SOURCES)
+    assert all(d['scope']['metrics']==['amount'] and d['scope']['parameters']=={
+        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02',
+        'comparison_date_col':'date','comparison_output':'comparison'} for d in tables)
     assert {d['scope']['datasets'][0] for d in duties if d['kind']=='chart'}==set(SOURCES)
     assert len([r for r in loop.context.analysis_state.tool_receipts
                 if r['tool_name'] == 'compare_periods']) == 6
@@ -265,6 +277,14 @@ def test_same_proposal_settles_both_chart_wordings_as_partial_with_six_gaps(tmp_
     assert any('图' in (o.get('reason') or '') for o in failures), failures
     assert {c['target']['dataset'] for c in answer['source_snapshot']['claims']
             if c['id'] in published_refs(answer, 'claim')} == set(SOURCES)
+    from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
+    for source in SOURCES:
+        claim,=[c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim')
+                and c['target']['dataset']==source]
+        metric=complete_comparison_metrics(claim,answer['source_snapshot']['claims'])['amount']
+        number=int(source.rsplit('-',1)[1])
+        assert [metric[key] for key in ('period_a','period_b','diff','change_pct')]==[10*number,11*number,number,10]
+        assert [metric['observation'][key]['source_rows'] for key in ('period_a','period_b')]==[1,1]
 
 
 def test_model_null_retains_original_chart_gap_and_delivers_six_comparisons(tmp_path):

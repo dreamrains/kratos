@@ -140,17 +140,25 @@ def is_answer_original(path):
     except (ValueError,OSError,KeyError,TypeError):return False
 
 
-def _answer_read_scope(session_id):
+def _answer_read_scope(session_id, *, loop=None, frame=None):
     """Pure original decoding belongs to one existing immutable read segment.
 
     No permission/currentness verdict enters this object. Every call still
     resolves its actual path and reads the current bytes before any reuse.
     """
     from .turns import current_turn_owner
-    try:
-        loop, frame = current_turn_owner()
-    except ContractError:
-        return None
+    if loop is None or frame is None:
+        try:
+            loop, frame = current_turn_owner()
+        except ContractError:
+            # Receipt sealing and exact historical verification run outside
+            # the main-response binding, under the existing context read.
+            from data_agent.agent.context import get_current_context
+            context = get_current_context()
+            if context is None or context.session_id != session_id:
+                return None
+            read = getattr(context, 'publication_read', None)
+            return read.answer_reads if read is not None else None
     read = getattr(loop, '_publication_runtime', None)
     if (loop.session_id == frame.session_id == session_id and read is not None
             and read.history.sha256 == frame.history_digest):

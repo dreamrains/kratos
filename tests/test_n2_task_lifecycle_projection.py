@@ -32,7 +32,7 @@ def test_owned_run_termination_survives_cold_read_without_creating_an_answer(eng
     assert json.loads(path.read_text('utf-8'))['status']==terminal
 
 
-def test_native_progress_uses_actual_tool_definition_and_arguments(engine):
+def test_native_progress_uses_actual_definition_and_keeps_parameters_at_the_call_owner(engine):
     from data_agent.llm.client import ToolCall
     from data_agent.tools.registry import registry
     loop,_=engine
@@ -40,8 +40,12 @@ def test_native_progress_uses_actual_tool_definition_and_arguments(engine):
     labels=[]
     for i,name in enumerate(('describe_dataset','compare_periods','run_python')):
         args={'name':'orders','metrics':['amount']} if name!='run_python' else {'inputs':['orders']}
-        event=loop._tool_progress_event(ToolCall('progress_'+str(i),name,args),i)
-        assert event['name']==name and event['arguments']==args
+        call=ToolCall('progress_'+str(i),name,args)
+        original=json.dumps(args,sort_keys=True)
+        event=loop._tool_progress_event(call,i)
+        assert event['name']==name and event['tool_call_id']==call.id and event['round']==i
+        assert set(event)=={'type','tool_call_id','name','round','progress_label'}
+        assert json.dumps(call.arguments,sort_keys=True)==original
         assert event['progress_label']==registry.get(name).description.split('。',1)[0].split('\n',1)[0]
         assert goal not in event['progress_label']
         labels.append(event['progress_label'])

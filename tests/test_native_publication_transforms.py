@@ -967,7 +967,7 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         monkeypatch.setattr(_owner_data_agent_agent_publication_source_archives, 'trust_delivery_gap', trust_actual)
         monkeypatch.setattr(requirements, 'project_current_uses', uses_actual)
         before_receipts = deepcopy(state.tool_receipts)
-        main = _LiteralProductViewMain(table=True)
+        main = _LiteralProductViewMain(baseline_answer_id=original_ref['answer_id'])
         reviewer = _PartialResampleViewReview(original, text)
         _, third, _ = _publish_real_product_view(loop, cfg, main, reviewer, observations)
         observations.save('actual-uncovered-need-final', answer=third, need=need, selected_owner=selected,

@@ -112,7 +112,8 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
             from data_agent.llm.client import Response
             return Response(text=json.dumps(value,ensure_ascii=False))
     reviewer=MissingExplanation(originals=[original],texts=[note],
-        proposals=[dict(kind='interpretation', scope=dict(datasets=names))], authorization_permissions='all')
+        proposals=start[1]['obligations'], authorization_permissions='all')
+    reviewer.review_titles.update(names)
     app,manager=_app(first,reviewer);sid='partial_composition_six'
     with app.test_client() as http:
         tickets={name:http.post('/api/upload',data={'file':(io.BytesIO(sealed_file(name+'.csv')),name+'.csv')},
@@ -136,8 +137,9 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
         before=deepcopy(loop.context.analysis_state.tool_receipts)
         follow=ReceiptAuthor([('continue_analysis',{})],lambda row:False,[{'purpose':'interpretation','text':explanation}], authorization_permissions='all')
         review=RemainingReview(originals=[original,matrix['prompts'][1]],texts=[explanation],
-            proposals=[dict(kind='interpretation', scope=dict(datasets=names))], authorization_permissions='all')
+            proposals=start[1]['obligations'], authorization_permissions='all')
         review.authorization_permissions=('continue_analysis',)
+        review.review_titles.update(names)
         loop.client,loop.auxiliary_llm_client=follow,review
         ev=_events(http.post('/api/chat',json={'session_id':sid,'message':matrix['prompts'][1]}))
         _,current_saved,answer=_answer(http,manager,sid,ev)

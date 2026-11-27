@@ -52,7 +52,7 @@ def verify_result_identity(receipt, reference, digest):
         raise ContractError('result_contract_mismatch','原结果内容地址与实际调用及完整结果不一致。')
 
 
-def verify_result_binding(context, receipt, payload, reference, digest):
+def verify_result_binding(context, receipt, payload, reference, digest, *, answer_reads=None):
     verify_result_identity(receipt, reference, digest)
     identities = receipt.get("data_identities", {})
     for name, identity in identities.items():
@@ -74,7 +74,7 @@ def verify_result_binding(context, receipt, payload, reference, digest):
     file_binding=receipt.get("file_binding")
     if receipt.get("tool_name") in {"read_file","list_files"}:
         from data_agent.tools.file_ops import _verify_file_binding
-        _verify_file_binding(context,receipt,payload)
+        _verify_file_binding(context,receipt,payload,answer_reads=answer_reads)
     elif file_binding is not None:raise ValueError("Only file excerpt/catalogue tools can bind file ranges")
     skills_binding=receipt.get("skills_binding")
     if receipt.get("tool_name")=="list_skills":

@@ -80,7 +80,7 @@ def test_python_output_correction_never_skips_post_execution_source_check(engine
     assert len(probes)>=3
 
 
-def test_same_method_progress_identifies_each_real_source_and_parameter(engine):
+def test_same_method_progress_correlates_source_calls_without_copying_private_parameters(engine):
     from data_agent.llm.client import ToolCall
     loop,_=engine
     events=[]
@@ -89,10 +89,16 @@ def test_same_method_progress_identifies_each_real_source_and_parameter(engine):
         for number in range(1,7):
             source=f'M03-source-{number}'
             args={'name':source,'metrics':['amount']} if method=='compare_periods' else {'data':source,'x_col':'date','y_col':'amount'}
-            event=loop._tool_progress_event(ToolCall('original_'+str(number)+method,method,args),number)
-            assert source in json.dumps(event['arguments']) and 'amount' in json.dumps(event['arguments'])
+            call=ToolCall('original_'+str(number)+method,method,args)
+            original=json.dumps(args,sort_keys=True)
+            event=loop._tool_progress_event(call,number)
+            assert set(event)=={'type','tool_call_id','name','round','progress_label'}
+            assert event['type']=='tool_call' and event['tool_call_id']==call.id
+            assert event['name']==method and event['round']==number
+            assert json.dumps(call.arguments,sort_keys=True)==original
+            assert source in original and 'amount' in original
             assert goal not in event['progress_label']
-            events.append((event['name'],json.dumps(event['arguments'],sort_keys=True)))
+            events.append((event['name'],event['tool_call_id']))
     assert len(set(events))==12
 
 

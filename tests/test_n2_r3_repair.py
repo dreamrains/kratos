@@ -55,6 +55,9 @@ def test_same_grade_owner_controls_catalogue_selection_fallback_and_closed_compl
     normal = formal_product_owners(admissions, selected={('artifact', 'chart'): ['r']})
     fallback = formal_product_owners(admissions)
     settled,pending=mechanical_settlements(req,[],{'chart'},artifacts=[artifact])
+    assert settled==[] and pending, 'A bare closed flag has no confirmed original coverage.'
+    req['obligation_origins']=[{'source':{'start':0,'end':len(req['source_request'])},'closed_source':True}]
+    settled,pending=mechanical_settlements(req,[],{'chart'},artifacts=[artifact])
     assert bool(row['completion_gap']) == (grade!='result_bound')
     assert bool(selected)==bool(normal)==bool(fallback)==bool(settled)==(grade=='result_bound')
     assert bool(pending)==(grade!='result_bound') and artifact==before
@@ -105,6 +108,7 @@ def test_actual_bar_receipt_keeps_grade_in_normal_and_review_unavailable_consume
                 return Response(text=json.dumps(raw,ensure_ascii=False))
             return response
     review=Review(authorization_permissions='all');loop.client,loop.auxiliary_llm_client=main,review
+    review.review_titles.add('原两日金额')
     review.review_originals.add('分别比较两日原金额并展示正式图，写明边界。')
     review.review_texts.update(['仅比较当前两个单日观测，单位未知；不作因果或预测验证。'])
     declare_review_original(loop,original='分别比较两日原金额并展示正式图，写明边界。')
@@ -118,7 +122,9 @@ def test_actual_bar_receipt_keeps_grade_in_normal_and_review_unavailable_consume
     metadata=json.loads((cfg.sessions_resolved/loop.session_id/data['chart_metadata_ref']).read_bytes())
     assert metadata['purpose']==purpose
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
-    assert len(answer['artifact_refs'])==(1 if purpose=='evidence' else 0)
+    assert len(answer['artifact_refs'])==int(purpose=='evidence' and review_available)
+    if purpose=='evidence' and not review_available:
+        assert any(t['kind']=='artifact' and t['disposition']=='unassessed' for t in answer['render_trace'])
     if purpose=='evidence' and review_available:assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
     else:assert any(o['status']!='answered' for o in answer['requirement_outcomes'])
     assert ('不作因果或预测验证' in answer['body']) == review_available
@@ -191,6 +197,7 @@ def test_commit_rechecks_exact_grade_metadata_after_the_single_review(engine,mon
                 metadata.write_text(json.dumps(p,ensure_ascii=False),encoding='utf8')
             return response
     review=Change(authorization_permissions='all');loop.client,loop.auxiliary_llm_client=main,review
+    review.review_titles.add('原两日金额')
     review.review_originals.add('比较两日原金额并展示正式图。')
     declare_review_original(loop,original='比较两日原金额并展示正式图。')
     events=list(loop.stream_turn('比较两日原金额并展示正式图。'))

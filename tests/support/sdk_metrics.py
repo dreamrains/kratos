@@ -72,7 +72,7 @@ def measured_native_calls(label):
     from data_agent.tools import data_understand,eda,data_transform,forecasting,multifile,curve_fitting,factor_analysis,file_ops,statistics
     from data_agent.session.workspace import Workspace
     from data_agent.agent.analysis_state import AnalysisSessionState
-    from data_agent.agent.publication import products,native,renderer,answer_source,answer_references
+    from data_agent.agent.publication import products,native,renderer,answer_source,answer_references,accepted_answers,contracts
     from data_agent.tools import result_reference
     from data_agent.agent.execution_authorization import read_authorization_record,read_authorization_original
     from data_agent.agent.operation_effects import capture_execution_binding,seal_execution_binding
@@ -152,6 +152,14 @@ def measured_native_calls(label):
         'references.catalog':answer_references.build_reference_catalog,
         'references.compile':answer_references.compile_runs,
         'answer.public_view':answer_source.build_view,
+        'answer.read_original':accepted_answers.read_answer,
+        'answer.decode_original':accepted_answers._parse_accepted_answer,
+        'answer.source_page':answer_source.source_page,
+        'answer.encoded_view':answer_source._encoded_view,
+        'file.result':file_ops._file_result,
+        'file.capture':file_ops._capture_file_binding,
+        'file.verify':file_ops._verify_file_binding,
+        'text.encode':contracts.encode,
         'deepcopy.all_entries':copy_original,
         'io.read_bytes':Path.read_bytes,
         'io.read_text':Path.read_text,
@@ -159,6 +167,8 @@ def measured_native_calls(label):
     codes={function.__code__:name for name,function in functions.items()}
     counts={name:{} for name in functions}
     counts['answer.span_digests']={}
+    counts['answer.view_serializations']={}
+    counts['answer.view_digests']={}
     counts['deepcopy.owner_entries']={}
     prior_main,prior_threads=sys.getprofile(),threading.getprofile()
     assert prior_main is None and prior_threads is None,'Cost observation requires an unprofiled process.'
@@ -169,6 +179,10 @@ def measured_native_calls(label):
             if name=='hash.digest' and frame.f_back is not None and frame.f_back.f_code is renderer.rendered_text.__code__:
                 with _lock:
                     entries=counts['answer.span_digests'];entries[thread]=entries.get(thread,0)+1
+            if name in {'text.encode','hash.digest'} and frame.f_back is not None and frame.f_back.f_code is answer_source._encoded_view.__code__:
+                label='answer.view_serializations' if name=='text.encode' else 'answer.view_digests'
+                with _lock:
+                    entries=counts[label];entries[thread]=entries.get(thread,0)+1
             if name=='deepcopy.all_entries' and frame.f_back is not None and frame.f_back.f_globals.get('__name__')!='copy':
                 with _lock:
                     entries=counts['deepcopy.owner_entries'];entries[thread]=entries.get(thread,0)+1

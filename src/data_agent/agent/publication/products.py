@@ -394,7 +394,8 @@ def verify_product_receipts(context, read, *, receipt_ids=None, originals=None, 
         if receipt.get('product_ref') and not verify_product_seal(context, receipt, implementation=implementation) and rid not in read.native_checks:
             raise ContractError('publication_receipt', '原产品封存的核验实现已变化。')
         if rid not in historical and (rid in read.native_checks or receipt_ids is not None):
-            original = originals.get(rid) or load_receipt_result(session_id=context.session_id, receipt_id=rid)
+            original = originals.get(rid) or load_receipt_result(session_id=context.session_id, receipt_id=rid,
+                **({'answer_reads':read.answer_reads} if receipt['tool_name']=='read_file' else {}))
             if rid in read.native_checks:
                 _verify_original_frames(context, receipt, original[3], checked_frames)
                 expected_inputs = read.native_checks[rid].dependencies
@@ -457,7 +458,7 @@ from data_agent.agent.publication.source_archives import _product_trust_gaps
 
 def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
                      receipt_originals=None, _read_attempt=0,
-                     _with_rows=False, previous_checks=None, metadata_selection=None, method_members=None):
+                     _with_rows=False, previous_checks=None, metadata_selection=None, method_members=None,answer_reads=None):
     """Rebuild current products within one complete source read proof."""
     method_members = {} if method_members is None else method_members
     claims, gaps, artifacts, effects, artifact_receipts, artifact_targets = [], [], [], [], [], {}
@@ -479,7 +480,8 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
             action = receipt["tool_name"]
             operation = operation_requested(action, receipt.get("method_parameters", {}))
             original = (receipt_originals[rid] if receipt_originals is not None and rid in receipt_originals else
-                        load_receipt_result(session_id=session_id, receipt_id=rid, operation=operation))
+                        load_receipt_result(session_id=session_id, receipt_id=rid, operation=operation,
+                            **({'answer_reads':answer_reads} if action=='read_file' else {})))
             effect = None
             if operation:
                 effect = _operation_effect(*original)

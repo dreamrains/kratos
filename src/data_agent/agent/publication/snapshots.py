@@ -1101,7 +1101,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                                         archive_digests=archive_digests)
     failure = {}
     lookups = source_lookups(loop, history, last_request, failure=failure, messages=expanded)
-    complete = complete_reads(loop, last_request)
+    complete = complete_reads(loop, last_request,answer_reads=answer_reads)
     read_paths = {(path, sha) for path, sha, _, _ in complete}
     from data_agent.agent.execution_authorization import verified_rewrite_selection
     rewrite_selection = verified_rewrite_selection(loop, root) if root else None
@@ -1210,7 +1210,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         issued_products = product_owner.collect_products(state, loop.session_id, receipt_ids=relevant,
             hypothesis_refs=hypotheses, _with_rows=True,
             previous_checks=previous_read.native_checks if previous_read else None,metadata_selection=metadata_selection,
-            method_members=method_cache)
+            method_members=method_cache,answer_reads=answer_reads)
     all_claims, all_artifacts, all_gaps, _, all_effects, collected_rows, native_checks = issued_products
     if excluded_artifacts:
         all_artifacts = [artifact for artifact in all_artifacts if artifact['id'] not in excluded_artifacts]
@@ -1600,7 +1600,7 @@ def recheck_publication(loop, read, history, *, expanded=None, retain_gaps=False
             if any(any(selected.get(k) != row[k] for k in ('answer_ref', 'scope', 'audience')) for row in chosen):
                 raise ContractError('stale_answer_baseline', '准确原答的改写许可或范围已经变化。')
         if pages:
-            complete = complete_reads(loop, root['source_message_ref'])
+            complete = complete_reads(loop, root['source_message_ref'],answer_reads=read.answer_reads)
             for row in pages:
                 ref = row['answer_ref']
                 key = (ref['path'], ref['sha256'].removeprefix('sha256:'), row['scope'],

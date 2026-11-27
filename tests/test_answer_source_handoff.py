@@ -38,7 +38,7 @@ def test_unprovided_large_batch_survives_then_closed_request_is_recoverable(tmp_
         messages.append({'role': 'tool', 'tool_call_id': call, 'name': 'read_file', 'content': json.dumps(page, ensure_ascii=False)})
     # Only the delivery calculus is isolated here. Real receipt/path/source
     # qualification is exercised through the normal four-turn integration.
-    monkeypatch.setattr(facts, 'load_receipt_result', lambda *, session_id, receipt_id: (None, None, results[receipt_id], None))
+    monkeypatch.setattr(facts, 'load_receipt_result', lambda *, session_id, receipt_id, **kwargs: (None, None, results[receipt_id], None))
     state = SimpleNamespace(answer_requirements=[{'id': 'root', 'source_message_ref': 'request'}], tool_receipts=receipts)
     outgoing = []
     from threading import RLock
@@ -87,7 +87,7 @@ def test_view_coverage_does_not_grant_partial_or_mixed_source(fault, monkeypatch
     state = SimpleNamespace(answer_requirements=[{'id': 'root', 'source_message_ref': 'request'}], tool_receipts=receipts)
     loop = SimpleNamespace(session_id='delivery', context=SimpleNamespace(analysis_state=state),
                            messages=messages, _provider_messages=lambda: [] if fault == 'no_dispatch' else messages)
-    monkeypatch.setattr(facts, 'load_receipt_result', lambda *, session_id, receipt_id: (None, None, results[receipt_id], None))
+    monkeypatch.setattr(facts, 'load_receipt_result', lambda *, session_id, receipt_id, **kwargs: (None, None, results[receipt_id], None))
     assert complete_reads(loop, 'request') == set()
 
 

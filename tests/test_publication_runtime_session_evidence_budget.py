@@ -78,7 +78,7 @@ def test_s3_original_e05_normal_large(engine,monkeypatch,mode):
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None
  _s3_budget_output(cfg,'normal_'+mode,{'requests':model.requests,'calls':model.calls,'events':events,'saved':saved,'answer':answer,'ticket':ticket,'raw_sha256':hashlib.sha256(raw).hexdigest(),'session_dir':str(cfg.sessions_resolved/sid),'provider_calls':0,'refresh':refresh},model=model)
  assert answer is not None,events
- assert [name for name in model.calls if name!="tool_search"]==["load_data","start_analysis",'top_n']
+ assert [name for name in model.calls if name!="tool_search"]==["load_data",'top_n']
  assert all(x['budget']['tokens']<=x['budget']['input_allowance'] for x in model.requests)
  final=model.requests[-1]['view'];assert bool(final.get('model_view_issue'))==(mode=='hard'),[(len(x['view'].get('claims',[])),x['budget']['tokens'],x['view'].get('model_view_issue')) for x in model.requests]
  claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer,'claim')];rows=next(c['value'] for c in claims if isinstance(c['value'],list));assert len(rows)==n and rows[0]['amount']==2999 and rows[-1]['amount']==0
@@ -203,9 +203,9 @@ class _S3OriginalReferenceModel(_S3OriginalBudgetModel):
    page=json.JSONDecoder().raw_decode(next(m['content'] for m in reversed(messages) if m.get('role')=='tool'))[0]
    self.pages.append(page)
    if self.fault:
-    # This execution error ends its owned turn; no accepted replacement is
-    # manufactured. The public failure itself is asserted by the test.
-    raise AssertionError('Failed original-read turn must already have stopped.')
+    # Wrong SHA rejects this exact read. The independently computed count
+    # remains legal; do not invent a transport failure from a recoverable call.
+    assert page['error_type']=='file_changed'
   response=super().chat(messages,system=system,tools=tools,**kw)
   if main and response.tool_calls[0].name=='submit_answer':
    response.tool_calls[0].arguments['products']=[slot for slot,p in model_product_slots(v).items()
@@ -226,13 +226,15 @@ def test_s3_original_e05_normal_original_detail_read(http_engine,monkeypatch,fau
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None
  _s3_budget_output(cfg,'normal_reference_'+str(fault),{'requests':model.requests,'calls':model.calls,'pages':model.pages,'reference':model.reference,'events':events,'saved':saved,'answer':answer,'ticket':ticket,'raw_sha256':hashlib.sha256(raw).hexdigest(),'session_dir':str(cfg.sessions_resolved/sid),'provider_calls':0},model=model)
  if fault:
-  assert answer is None and [d['status'] for e,d in events if e=='turn_end']==['failed'],events
-  assert 'file_changed' in audit_execution_errors(manager.get(sid).messages)
-  assert not any('file_changed' in str(d.get('execution_notice','')) for e,d in events if e=='turn_end')
-  assert [name for name in model.calls if name!="tool_search"]==["load_data","start_analysis",'top_n','read_file','read_file']
-  return
+  loop=manager.get(sid)
+  issues=[value for kind,value in events if kind=='tool_issue']
+  assert any(value['name']=='read_file' and value['code']=='file_changed' for value in issues)
+  reads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='read_file']
+  assert len(reads)==1 and reads[0]['arguments']['offset']==0
+  assert model.pages[-1]['error_type']=='file_changed'
+  assert audit_execution_errors(loop.messages)==''
  assert answer is not None,events
- assert [name for name in model.calls if name!="tool_search"]==["load_data","start_analysis",'top_n','read_file','read_file'] and len(model.pages)==2,events
+ assert [name for name in model.calls if name!="tool_search"]==["load_data",'top_n','read_file','read_file'] and len(model.pages)==2,events
  assert '3000' in answer['body'] and 'row-0' not in answer['body']
  if fault:assert 'file_changed' in encode(model.pages[-1])
  else:assert 'row-0' in model.pages[-1]['content'] and model.pages[-1]['sha256']==model.reference['file_sha256']
@@ -284,7 +286,7 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;resp=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);last=saved['messages'][-1];answer=read_answer(sid,last['answer_ref']) if last.get('answer_ref') else None
  _s3_budget_output(cfg,'normal_cache_'+change,{'fault':seen,'calls':model.calls,'requests':model.requests,'events':events,'saved':saved,'refresh':refresh,'answer':answer,'provider_calls':0},model=model)
- assert answer is None and len(seen)==1 and [name for name in model.calls if name!='tool_search']==['start_analysis','top_n'],events
+ assert answer is None and len(seen)==1 and [name for name in model.calls if name!='tool_search']==['load_data','top_n'],events
  assert [d['status'] for k,d in events if k=='turn_end']==['failed']
  assert not any(m.get('answer_ref') for m in saved['messages'])
  assert not any('| D | 999 |' in str(d.get('text','')) for k,d in events if k=='text_delta')
@@ -325,7 +327,7 @@ def test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_m
  if behavior=='savefail':
   import data_agent.session.history as store
   monkeypatch.setattr(store,'commit_accepted_answer',lambda *a,**kw:(_ for _ in ()).throw(OSError('controlled final save failure')))
- text='分析上传数据，将其命名为experiment；报告原表行数和按amount降序的全部四组记录，保留无法计算的具体缺口。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=FinalizationModel(text, 'experiment', 'top_n', {'name': 'experiment', 'n': 4, 'sort_by': 'amount', 'ascending': False, 'columns': 'group,amount'}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}}, {'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['group', 'amount'], 'parameters': params}}], preparatory_calls=[('describe_dataset', {'name': 'experiment'})], expected_result_available=False, authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;raw=b'group,amount\nA,1\nB,2\nC,3\nD,999\n'
+ text='分析上传数据，将其命名为experiment；报告原表行数和按amount降序的全部四组记录，保留无法计算的具体缺口。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=FinalizationModel(text, 'experiment', 'top_n', {'name': 'experiment', 'n': 4, 'sort_by': 'amount', 'ascending': False, 'columns': 'group,amount'}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}}, {'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['group', 'amount'], 'parameters': params}}], preparatory_calls=[('describe_dataset', {'name': 'experiment','record_count':True,'sum_columns':[]})], expected_result_available=False, authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;raw=b'group,amount\nA,1\nB,2\nC,3\nD,999\n'
  with app.test_client() as h:
   ticket=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data').get_json();model.ticket=ticket;response=h.post('/api/chat',json={'session_id':sid,'message':text,'uploads':[ticket]});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=h.get('/api/sessions/'+sid).get_json()
  saved=load_session(sid);msg=saved['messages'][-1];answer=read_answer(sid,msg['answer_ref']) if msg.get('answer_ref') else None;state=manager.get(sid).context.analysis_state;turn=manager.get(sid).context.turn_state

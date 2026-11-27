@@ -247,7 +247,10 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
     if tool_name=='list_data':names.update(loop.context.workspace.list_datasets())
     catalog = loop.context.workspace._publication_catalog_result() if tool_name == "list_data" else None
     from data_agent.tools.file_ops import _capture_file_binding
-    file_binding=_capture_file_binding(loop.context,tool_name,args) if tool_name in {"read_file","list_files"} else None
+    from data_agent.agent.publication.accepted_answers import _answer_read_scope
+    file_binding=(_capture_file_binding(loop.context,tool_name,args,
+        answer_reads=_answer_read_scope(loop.session_id,loop=loop,frame=frame))
+        if tool_name in {'read_file','list_files'} else None)
     from data_agent.tools.skill_tools import _capture_skills_binding
     skills_binding=_capture_skills_binding(loop.context) if tool_name=="list_skills" else None
     inputs = {name: identity for name in names

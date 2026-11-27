@@ -179,7 +179,7 @@ def completed_original(loop, cfg):
 
 
 @pytest.mark.parametrize('followup', ['same_completed', 'new_missing_result', 'rejected_prose'])
-def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_request(engine, followup, tmp_path):
+def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_request(engine, followup, tmp_path, monkeypatch):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     loop, cfg = engine
@@ -190,7 +190,39 @@ def test_content_only_continue_preserves_exact_old_completion_and_reviews_new_re
     if followup == 'new_missing_result':
         model.withheld_median = deepcopy(next((c for c in old['source_snapshot']['claims'] if c['target'].get('statistic') == '50%' and c['target'].get('metric') == 'amount')))
     loop.client = loop.auxiliary_llm_client = model
-    result = observed_turn(loop, current)
+    # Count actual parser work through the normal batch/capture/receipt path,
+    # independently of the local codec witness. Keep segments alive so Python
+    # object IDs cannot be recycled into a false duplicate observation.
+    from contextvars import ContextVar
+    from data_agent.agent.publication import accepted_answers as answer_owner
+    from data_agent.agent.publication.contracts import encode
+    parse_scope=ContextVar('test_actual_aa_read_segment',default=None)
+    held=[];parse_counts={}
+    actual_read=answer_owner.read_answer;actual_parse=answer_owner._parse_accepted_answer
+    def read_original(sid,ref,**kwargs):
+        reads=kwargs.pop('reads',None)
+        if reads is None:reads=answer_owner._answer_read_scope(sid)
+        if reads is not None and not any(reads is prior for prior in held):held.append(reads)
+        key=(id(reads),sid,encode(ref)) if reads is not None else None
+        token=parse_scope.set(key)
+        try:return actual_read(sid,ref,reads=reads,**kwargs)
+        finally:parse_scope.reset(token)
+    def parse_original(*args,**kwargs):
+        key=parse_scope.get()
+        if key is not None:parse_counts[key]=parse_counts.get(key,0)+1
+        return actual_parse(*args,**kwargs)
+    monkeypatch.setattr(answer_owner,'read_answer',read_original)
+    monkeypatch.setattr(answer_owner,'_parse_accepted_answer',parse_original)
+    from tests.support.sdk_metrics import measured_native_calls
+    with measured_native_calls('complete_aa_read_'+followup):
+        result = observed_turn(loop, current)
+    assert parse_counts and all(count==1 for count in parse_counts.values()),parse_counts
+    (tmp_path/'aa-read-segment-counts.json').write_text(json.dumps({
+        'segments':len(held),'decoded_originals':len(parse_counts),'max_decodes_per_exact_original_segment':max(parse_counts.values()),
+        'read_calls':model.calls.count('read_file'),'body_bytes':len(old['body'].encode('utf-8')),
+        'snapshot_bytes':len(encode(old['source_snapshot']).encode('utf-8')),
+        'trace_bytes':len(encode(old['render_trace']).encode('utf-8')),
+        'note':'Same full original and oracle; raw boundary reads retained; counts are not a latency or natural Provider claim.'},ensure_ascii=False,indent=2),'utf-8')
     state = loop.context.analysis_state
     assert len(model.submissions) == 1 and set(model.submissions[0]) == {'content'}, result
     assert latest_prose(model.submissions[0], model.main_views[-1]) == prose

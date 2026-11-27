@@ -465,7 +465,7 @@ def record_provided(loop, frame, request):
         raise ContractError('source_delivery_checkpoint', '闭合请求的读取证明未能可靠保存。') from exc
 
 
-def complete_reads(loop, request_id):
+def complete_reads(loop, request_id, *, answer_reads=None):
     """Receipt pages intersect actual outgoing or exact closed request pages.
 
     Pending pages belong to the outgoing frame; only that frame's validated
@@ -492,7 +492,7 @@ def complete_reads(loop, request_id):
             candidates = pages.get(receipt['tool_call_id'], ())
             if not candidates or not receipt['method_parameters'].get('expected_sha256'):
                 continue
-            _, _, result, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])
+            _, _, result, _ = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'],answer_reads=answer_reads)
             if encode(result) not in candidates:
                 continue
             if result.get('schema_version') == PAGE:

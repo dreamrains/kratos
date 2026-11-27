@@ -200,14 +200,14 @@ def _file_catalog(pattern):
         "status":"partial" if skipped else "complete"}
 
 
-def _file_result(tool,args):
+def _file_result(tool,args, *, answer_reads=None):
     if tool != 'read_file':
         return _file_catalog(args['pattern'])
     if args.get('view', 'raw') == 'accepted_answer':
         from data_agent.agent.context import get_current_context
         from data_agent.agent.publication.answer_source import source_page
         _safe_path(args['path'])  # same current-session/path boundary as raw
-        return source_page(get_current_context(), **{k: v for k, v in args.items() if k != 'view'})
+        return source_page(get_current_context(), **{k: v for k, v in args.items() if k != 'view'}, reads=answer_reads)
     if args.get('view', 'raw') != 'raw' or args.get('source_answer') or args.get('scope', 'turn') != 'turn':
         raise ValueError('Invalid raw source selection')
     return _read_file_page(_safe_path(args['path']), **{k: v for k, v in args.items()
@@ -220,12 +220,12 @@ def _file_permissions(session_id):
     return {"session_id":session_id,"project_root":str(cfg.project_resolved.resolve()),"sessions_root":str(cfg.sessions_resolved.resolve()),"artifact_dirs":sorted(ARTIFACT_DIRS)}
 
 
-def _capture_file_binding(context,tool,arguments):
+def _capture_file_binding(context,tool,arguments, *, answer_reads=None):
     """Capture the actual file range before dispatch in the existing receipt."""
     from datetime import datetime,timezone
     from data_agent.agent.publication.contracts import digest,encode
     try:
-        args=_file_arguments(tool,arguments);result=_file_result(tool,args);params=_file_parameters(tool,args)
+        args=_file_arguments(tool,arguments);result=_file_result(tool,args,answer_reads=answer_reads);params=_file_parameters(tool,args)
         if tool=="read_file":params["file_sha256"]=result["sha256"]
         return {"schema_version":"file_binding.v1","session_id":context.session_id,"tool":tool,"arguments":args,"parameters":params,
             "permission_scope":_file_permissions(context.session_id),"canonical_path":str(_safe_path(args["path"]).resolve()) if tool=="read_file" else str(get_config().project_resolved.resolve()),
@@ -233,7 +233,7 @@ def _capture_file_binding(context,tool,arguments):
     except (OSError,ValueError,TypeError):return None
 
 
-def _verify_file_binding(context,receipt,result):
+def _verify_file_binding(context,receipt,result, *, answer_reads=None):
     """Recheck the captured scope; never infer a file proof from result shape."""
     from data_agent.agent.publication.source_scope import validate_file_binding
     from data_agent.agent.publication.contracts import digest, encode
@@ -246,7 +246,7 @@ def _verify_file_binding(context,receipt,result):
     if params!=binding["parameters"] or digest(encode(result))!=binding["snapshot_sha256"]:raise ValueError("File result or actual range differs from pre-dispatch snapshot")
     if tool=="read_file":
         path=_safe_path(args["path"])
-        if str(path.resolve())!=binding["canonical_path"] or encode(_file_result(tool,args))!=encode(result):raise ValueError("File source SHA, canonical path or page changed")
+        if str(path.resolve())!=binding["canonical_path"] or encode(_file_result(tool,args,answer_reads=answer_reads))!=encode(result):raise ValueError("File source SHA, canonical path or page changed")
     else:
         if binding["canonical_path"]!=str(get_config().project_resolved.resolve()):raise ValueError("File directory permission changed")
         for entry in result["entries"]:

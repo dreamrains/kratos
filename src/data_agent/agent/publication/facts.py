@@ -181,14 +181,14 @@ def receipt_artifact_path(context,receipt):
     return payload.get('saved') if receipt['tool_name'] in RECORD_OPERATIONS else payload.get('artifact_path')
 
 
-def load_receipt_result(*, session_id, receipt_id, operation=False):
+def load_receipt_result(*, session_id, receipt_id, operation=False, answer_reads=None):
     """Default original fresh reader, including all original current checks."""
     context, receipt, _, raw, _ = _load_receipt_result_originals(
         session_id=session_id, receipt_id=receipt_id, operation=operation)
     detail = receipt['detail_ref']
     import json
     payload = json.loads(raw)
-    binding = verify_result_binding(context, receipt, payload, detail["path"], structured_result_digest(payload))
+    binding = verify_result_binding(context, receipt, payload, detail["path"], structured_result_digest(payload),answer_reads=answer_reads)
     if isinstance(payload,dict) and (payload.get("error_type") or isinstance(payload.get("error"),str) and payload["error"]):
         raise ContractError("failed_result", "失败工具结果不能形成已核事实。")
     return context, receipt, payload, binding
