@@ -5,6 +5,7 @@ from tests.support.component_drafts import component_candidate, component_snapsh
 from tests.support.publication_runtime import is_publication_review
 from tests.support.publication_runtime import published_refs
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 """Publication contract tests: files. Shared fixtures have one owner."""
 from copy import deepcopy
 from data_agent.agent.publication.contracts import encode
@@ -63,15 +64,12 @@ def _quality_frame(case):
 
 
 @pytest.mark.parametrize("case", _QUALITY_CASES)
-def test_quality_diagnostic_exact_scope_unknown_and_unrounded_iqr(engine, case):
+def test_quality_diagnostic_exact_scope_unknown_and_unrounded_iqr(case):
     import pandas as pd
     import numpy as np
-    from data_agent.tools.registry import registry
-    loop,_=engine;frame=_quality_frame(case);persist_original_data(loop,"quality", frame)
-    identity=loop.context.workspace._publication_data_identity("quality")
-    native_operation_request(loop,"诊断quality的缺失、非有限值、常量和IQR异常；保原观测数、精确边界，不更改原表。",["detect_data_quality"])
-    result=native_method_result(loop,"detect_data_quality", {"name":"quality"});data=result.data
-    assert not (data or {}).get("error"),result.summary
+    from data_agent.tools.data_understand import _quality_result
+    frame=_quality_frame(case);before=frame.copy(deep=True)
+    data=_quality_result(frame,"quality")
     assert data["rows"]==len(frame) and data["observation"]["source_rows"]==len(frame)
     diag=data["column_diagnostics"][0];iqr=diag["iqr"]
     expected={"clean":(0,0,5,0),"constant":(0,0,3,None),"all_missing":(2,0,0,None),"empty":(0,0,0,None),"non_finite":(1,2,2,0),"tiny_bounds":(0,0,5,1)}[case]
@@ -90,8 +88,7 @@ def test_quality_diagnostic_exact_scope_unknown_and_unrounded_iqr(engine, case):
             assert bounds["lower"]==pytest.approx(-.00001) and bounds["upper"]==pytest.approx(.00007)
             assert next(i for i in data["issues"] if i["type"]=="outliers")["bounds"]==bounds
     assert any("不表示" in text and "就绪" in text for text in data["limitations"])
-    pd.testing.assert_frame_equal(read_original_frame(loop,"quality"),frame)
-    assert loop.context.workspace._publication_data_identity("quality")==identity
+    pd.testing.assert_frame_equal(frame,before)
 
 
 @pytest.mark.parametrize("fault", ["issues","total","missing","non_finite","duplicates","bounds","effective_n","omit_diagnostic"])
@@ -132,14 +129,13 @@ def test_quality_declared_product_kind_does_not_guess_from_result_shape(engine,k
 
 
 @pytest.mark.parametrize('case', [case for case in _QUALITY_CASES if case != 'constant'])
-def test_normal_app_quality_actual_upload_plan_diagnosis_sse_save_refresh_export(engine, case):
+def test_normal_app_quality_actual_upload_plan_diagnosis_sse_save_refresh_export(http_engine, case):
     import io
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    origin, cfg = engine
-    origin._reset_turn_tracking()
+    _, cfg = http_engine
     frame = _quality_frame(case)
     content = '检测上传数据的基础质量，将其命名为experiment；交付问题清单、逐列有效观测与IQR范围、原范围和问题总数，只作诊断，不宣称数据已就绪或记录必然错误。'
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': {'quality_output': key}}} for key in ['issues', 'column_diagnostics', 'observation']]
@@ -261,21 +257,31 @@ _TYPE_ADVICE_CASES=[
 
 
 @pytest.mark.parametrize("case,values,expected", _TYPE_ADVICE_CASES)
-def test_type_advice_exact_rules_sample_scope_and_no_mutation(engine,case,values,expected):
+def test_type_advice_exact_rules_sample_scope_and_no_mutation(case,values,expected):
     import pandas as pd
-    from data_agent.tools.data_clean import suggest_column_types
-    from data_agent.tools.registry import registry
-    loop,_=engine;frame=pd.DataFrame({"value":values});persist_original_data(loop,"advice", frame)
-    identity=loop.context.workspace._publication_data_identity("advice")
-    native_operation_request(loop,"只给advice的列类型候选及实际采样范围，不转换原数据。",["suggest_column_types"])
-    direct=native_method_call(loop,"suggest_column_types","advice");assert isinstance(direct,str);result=json.loads(direct)
-    assert result==native_method_result(loop,"suggest_column_types", {"name":"advice"}).data
+    from data_agent.tools.data_clean import _type_suggestions_result
+    frame=pd.DataFrame({"value":values});before=frame.copy(deep=True)
+    result=_type_suggestions_result(frame,"advice")
     assert result["dataset"]=="advice" and result["columns_analyzed"]==1
     assert result["observation"]["source_rows"]==len(frame)
     assert result["observation"]["max_unique_values_per_column"]==20
     assert result["observation"]["max_displayed_values_per_column"]==8
     assert [i["suggested_type"] for i in result["suggestions"]]==([expected] if expected else [])
     assert "建议" in "；".join(result["limitations"]) and "样本" in "；".join(result["limitations"])
+    pd.testing.assert_frame_equal(frame,before)
+
+
+def test_type_advice_direct_text_and_registry_result_share_original_schema(engine):
+    import pandas as pd
+    loop,_=engine;frame=pd.DataFrame({"value":[0,1]})
+    persist_original_data(loop,"advice",frame)
+    identity=loop.context.workspace._publication_data_identity("advice")
+    native_operation_request(loop,"给advice的当前类型建议和采样范围，不转换原数据。",["suggest_column_types"])
+    direct=native_method_call(loop,"suggest_column_types","advice")
+    assert isinstance(direct,str)
+    rich=native_method_result(loop,"suggest_column_types",{"name":"advice"})
+    assert json.loads(direct)==rich.data
+    assert [row['suggested_type'] for row in rich.data['suggestions']]==['category_maybe']
     pd.testing.assert_frame_equal(read_original_frame(loop,"advice"),frame)
     assert loop.context.workspace._publication_data_identity("advice")==identity
 
@@ -319,15 +325,14 @@ def test_type_advice_formal_kind_is_table(engine,kind):
 
 
 @pytest.mark.parametrize('case,values', [('category', [0, 1]), ('invalid_date', [20260230, 20261301]), ('valid_date', [20260228, 20260301]), ('empty', []), ('keep', [12.5, 25.2]), ('non_finite', [float('inf'), float('-inf')])])
-def test_normal_app_type_advice_upload_plan_sse_save_refresh_export(engine, case, values):
+def test_normal_app_type_advice_upload_plan_sse_save_refresh_export(http_engine, case, values):
     import io
     import pandas as pd
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    origin, cfg = engine
-    origin._reset_turn_tracking()
+    _, cfg = http_engine
     frame = pd.DataFrame({'value': values})
     content = '分析上传数据的类型建议，将其命名为experiment；交付建议和建议所用样本范围。'
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': {'type_advice_output': key}}} for key in ['suggestions', 'observation']]
@@ -364,19 +369,20 @@ def test_normal_app_type_advice_upload_plan_sse_save_refresh_export(engine, case
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
 
 
-def test_type_advice_bounded_unique_sample_and_visible_values(engine):
+def test_type_advice_bounded_unique_sample_and_visible_values():
     import pandas as pd
-    from data_agent.tools.registry import registry
-    loop,_=engine;frame=pd.DataFrame({"value":[str(i+0.5) for i in range(100)]*3+[None]})
-    persist_original_data(loop,"advice", frame)
-    native_operation_request(loop,"给advice类型候选，核301条观测及前20个不同值、最多展示8值的范围。",["suggest_column_types"])
-    first=native_method_result(loop,"suggest_column_types", {"name":"advice"}).data
-    second=native_method_result(loop,"suggest_column_types", {"name":"advice"}).data
+    from data_agent.tools.data_clean import _type_suggestions_result
+    frame=pd.DataFrame({"value":[str(i+0.5) for i in range(100)]*3+[None]})
+    before=frame.copy(deep=True)
+    first=_type_suggestions_result(frame,"advice")
+    second=_type_suggestions_result(frame,"advice")
     assert first==second
     assert first["observation"]["source_rows"]==301
     assert len(first["suggestions"][0]["sample"])==8
     assert set(first["suggestions"][0]["sample"])<=set(frame.value.dropna())
     assert first["suggestions"][0]["suggested_type"]=="numeric"
+
+    pd.testing.assert_frame_equal(frame,before)
 
 
 def test_type_advice_missing_dataset_is_error_without_data_or_suggestions(engine):

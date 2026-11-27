@@ -118,7 +118,7 @@ def test_omitted_none_profile_keeps_original_fields_statistics_and_arguments(eng
     actual = next(r for r in loop.context.analysis_state.tool_receipts if r['id'] == receipt)
     assert actual['arguments'] == arguments and 'sum_columns' not in actual['arguments']
     if not count:
-        assert not actual.get('exploration_only') and actual.get('request_requirement_id')
+        assert 'exploration_only' not in actual and actual.get('request_requirement_id')
         assert not actual.get('required_delivery_ids') and not actual.get('product_ref')
         assert not actual.get('plan_id') and not actual.get('step_id')
     for result in [result]:

@@ -37,8 +37,7 @@ def _reload_archive(context, history, owner, change, dataset, target):
                 'source_message_ref': request_id}):
         return None
     receipts = [(index, r) for index, r in enumerate(state.tool_receipts)
-                if r.get('request_requirement_id') == root['id'] and root['id'] in r.get('requirement_ids', [])
-                and not r.get('exploration_only')]
+                if r.get('request_requirement_id') == root['id'] and root['id'] in r.get('requirement_ids', [])]
     (reload_index, loaded), = [(i, r) for i, r in receipts if r.get('id') == change['reload_receipt_id']
                                and r.get('tool_name') == 'reload_data']
     (replace_index, replaced), = [(i, r) for i, r in receipts if r.get('tool_name') == replacement
@@ -509,7 +508,6 @@ def _receipt_bound_metadata_current(ctx, dataset, identity, *, metadata_selectio
                    if r.get('business_requirement_id') == owner['id']}
         for receipt in state.tool_receipts:
             if (not receipt.get('execution_binding_ref')
-                    or receipt.get('exploration_only')
                     or not members.intersection(receipt.get('requirement_ids', []))
                     or receipt.get('data_identities', {}).get(dataset) != identity
                     or not business_receipt_current(state, receipt)):

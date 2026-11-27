@@ -918,7 +918,6 @@ def _hypothesis_execution_context(context, hypothesis_set, measured):
             if (receipt is None or basis.get('session_id') != context.session_id
                     or not owned.intersection(receipt.get('requirement_ids', []))
                     or not set(receipt.get('data_identities', {})).issubset(source_names)
-                    or receipt.get('exploration_only')
                     or receipt.get('tool_name') != basis.get('tool_name')
                     or receipt.get('structured_result_sha256') != basis.get('result_sha256')
                     or receipt.get('data_identities') != basis.get('data_identities')):

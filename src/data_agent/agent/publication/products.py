@@ -470,7 +470,6 @@ def collect_products(state, session_id, *, receipt_ids=None, hypothesis_refs=(),
                 (original[1] for original in receipt_originals.values()))
     implementation = None
     for receipt in receipts:
-        if receipt.get('exploration_only'): continue
         # Business selection is execution provenance, not an extra public
         # delivery or completion obligation for the original question.
         if receipt.get('tool_name') in {'start_analysis','continue_analysis'}: continue

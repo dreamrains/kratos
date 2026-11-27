@@ -233,6 +233,8 @@ def test_sealed_r3_relocation_cannot_borrow_old_permission_or_answered_state(htt
         captured=json.loads(archive.read('tmp/n2-real-1110-r3a/sessions/'+sid+'/analysis_state.json'))
     reviewer.review_originals.update(row['original_text'] for row in captured['answer_requirements']
         if row.get('request_root'))
+    reviewer.authorization_answer_refs=[{'answer_ref':ref['answer_id'],'product_refs':None}
+        for ref in captured['accepted_answers']]
     app,manager=_app(main,reviewer)
     with app.test_client() as http:
         refresh=http.get('/api/sessions/'+sid);assert refresh.status_code==200

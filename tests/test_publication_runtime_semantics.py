@@ -33,11 +33,12 @@ class _AccountingModel(_NativeProductModel):
     def __init__(self, dataset, *, net, costs, actions, permitted, mapping_source=None):
         self.net, self.costs, self.mapping_source = net, costs, mapping_source
         super().__init__('', dataset, None, None, [], actions,
+            product_filters=[{'kind':'claim','tool':'transform_data','dataset':dataset,'statistic':'accounting_net'}],
             expected_root_kind='result', authorization_permissions=permitted, terminal_content=[{'purpose':'limitation',
                 'text':'仅按当前已确认原列计算账面差额；单位未知，增量收入列不能证明促销因果。'}])
         self.batch_actions = True
         # A question consumes the actual source after load/start transactions.
-        self.coalesce_tools = {'ask_user_question','transform_data'}
+        self.coalesce_tools = {'ask_user_question'}
 
     def review_live(self,view):
         response=super().review_live(view);doc=json.loads(response.text)

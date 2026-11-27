@@ -27,7 +27,7 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
                    if (item := confirmed_delivery(result)) is not None]
     if not confirmed and (request_id is None or root.get('source_message_ref') == request_id):
         obligations.extend(business_delivery_proposals(root))
-    current = {row['id']: row for row in receipts if not row.get('exploration_only')}
+    current = {row['id']: row for row in receipts}
     if root.get('business_request', {}).get('action') == 'replace_current_analysis_source':
         # A restored version can reproduce an identical result. Prefer the
         # verified receipt of this replacement before deduplicating equal facts.

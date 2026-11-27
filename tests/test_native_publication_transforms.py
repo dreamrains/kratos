@@ -509,7 +509,7 @@ def test_transform_resample_partial_effect_and_fact_keep_original_known_results(
     assert scope.phase=='execution' and scope.allowed_datasets==frozenset({'orders'})
     from data_agent.agent.publication.facts import load_execution_binding
     assert load_execution_binding(loop.context,receipt)['method']=='transform_data'
-    assert not receipt.get('exploration_only') and receipt['request_requirement_id']==root['id']
+    assert 'exploration_only' not in receipt and receipt['request_requirement_id']==root['id']
     assert root['id'] in receipt['requirement_ids'] and state.active_business_requirement_id==root['id']
     assert set(selected_business_owners(state,loop.context.turn_requirement_ids))=={root['id']}
     assert business_receipt_current(state,receipt)
@@ -810,7 +810,7 @@ def test_actual_partial_resample_rewrite_keeps_original_gap_and_uncovered_need(e
         assert receipt_id and result['status'] == 'partial'
         assert scope.phase == 'execution' and scope.allowed_datasets == frozenset({'orders'})
         from data_agent.agent.publication.facts import load_execution_binding
-        assert load_execution_binding(loop.context,receipt)['method']=='transform_data' and not receipt.get('exploration_only')
+        assert load_execution_binding(loop.context,receipt)['method']=='transform_data' and 'exploration_only' not in receipt
         assert receipt['request_requirement_id'] == root['id'] == state.active_business_requirement_id
         assert receipt['operation_binding']['source_data_identities'] == {'orders': loop.context.workspace._publication_data_identity('orders')}
         assert result['resample_audit'] == {'source_rows': 3, 'effective_rows': 2, 'excluded_rows': 1,

@@ -237,7 +237,7 @@ def test_metadata_lookup_cannot_inherit_a_producer_step_or_deliveries(engine):
     assert lookup['requirement_ids'] == [state.answer_requirements[0]['id']]
 
 
-@pytest.mark.parametrize('fault',[None,'cursor','foreign_business','withdrawn','exploration','receipt_owner','dispatch','source','bytes'])
+@pytest.mark.parametrize('fault',[None,'cursor','foreign_business','withdrawn','historical_exploration_label','receipt_owner','dispatch','source','bytes'])
 def test_metadata_reuse_requires_current_business_and_original_receipt_without_read_grant(engine,fault):
     from data_agent.agent.publication.source_archives import _receipt_bound_metadata_current
     loop,_=engine;seed(loop)
@@ -251,13 +251,13 @@ def test_metadata_reuse_requires_current_business_and_original_receipt_without_r
         from data_agent.agent.request_context import current_request_root
         current_request_root(state,loop.messages)['business_requirement_id']='other-business'
     elif fault=='withdrawn':state.answer_requirements[0]['lifecycle_status']='withdrawn'
-    elif fault=='exploration':receipt['exploration_only']=True
+    elif fault=='historical_exploration_label':receipt['exploration_only']=True
     elif fault=='receipt_owner':receipt['requirement_ids']=['other-request']
     elif fault=='dispatch':receipt['execution_binding_ref']['sha256']='sha256:'+'f'*64
     elif fault=='source':identity['fingerprint']='sha256:'+'f'*64
     elif fault=='bytes':receipt['detail_ref']['sha256']='sha256:'+'f'*64
     scope=deepcopy(vars(ctx.workspace_scope))
-    assert _receipt_bound_metadata_current(ctx,'orders',identity,metadata_selection=None) == (fault in {None,'cursor'})
+    assert _receipt_bound_metadata_current(ctx,'orders',identity,metadata_selection=None) == (fault in {None,'cursor','historical_exploration_label'})
     assert vars(ctx.workspace_scope)==scope
 
 

@@ -271,8 +271,6 @@ def _chart_product_proof(state, receipts, ref, producer_ids, dataset, identity, 
     products = {}
     for rid in producer_ids:
         receipt = receipts[rid]
-        if receipt.get('exploration_only'):
-            raise ValueError('Exploration does not prove a chart product')
         if producer_products is not None and rid in producer_products:
             claims = producer_products[rid]
         else:

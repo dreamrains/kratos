@@ -1511,11 +1511,7 @@ def resolve_hypothesis_claims(*,session_id,evidence_records,hypothesis_set_id=No
              and r.get('business_requirement_id') == business_id}
     measured = []
     for receipt in state.tool_receipts:
-        # This is the host-assembled current measurement catalogue, not an
-        # explicit model/user evidence list. Exploration cannot be promoted
-        # into formal candidate evidence when collect_products excludes it.
-        if receipt.get('exploration_only'):
-            continue
+        # Current ownership and verified product proofs define the catalogue.
         if not owned.intersection(receipt.get('requirement_ids', [])):
             continue
         try:

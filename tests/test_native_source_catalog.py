@@ -52,7 +52,7 @@ def test_declared_diag18_six_proposals_cross_actual_current_sdk_and_schema(engin
 
 
 
-def _assert_review_wire_matches_answer(answer, audit, exploration):
+def _assert_review_wire_matches_answer(answer, audit):
     claims={c['id']:c for c in audit['claims']}
     originals={c['id']:c for c in answer['source_snapshot']['claims']}
     paired={}
@@ -81,8 +81,6 @@ def _assert_review_wire_matches_answer(answer, audit, exploration):
     for part in audit['parts'].values():
         if part.get('kind')!='hypothesis':continue
         assert set(part['sources'])<=set(claims)
-        assert all(not exploration.intersection(b['receipt_id'] for b in paired[ref]['basis_refs'])
-            for ref in part['sources'])
 
 def original_m04_model(trace):
     """Declared six-call SDK prefix, then current public decisions; no host-state reads."""
@@ -205,14 +203,14 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
             assert all(statement in answer['body'] for answer in answers)
             assert [[t['relation'] for t in rows if parts[i][t['ref']]['text']==statement]
                     for i,rows in enumerate(relations)]==[[relation] for relation in expected]
-        exploration={r['id'] for r in state.tool_receipts if r.get('exploration_only')}
-        assert len(exploration)==1
+        forbidden={call.id for call in response.tool_calls[:2]}
+        assert not any(r['tool_call_id'] in forbidden for r in state.tool_receipts)
         # The semantic view contains immutable values, not internal proof
         # graphs. Resolve its exact same-turn IDs back to that answer's real
-        # snapshot before checking that exploratory reads supplied no support.
+        # snapshot; refused prefix calls have no receipt or support authority.
         assert len(model.original_audit_requests)==len(answers)==2
         for answer,audit in zip(answers,model.original_audit_requests,strict=True):
-            _assert_review_wire_matches_answer(answer,audit,exploration)
+            _assert_review_wire_matches_answer(answer,audit)
         # An old registration notice is an audited v1 operation, not a current
         # v2 result. Replacing its measured relation must also retire that
         # operation's old source ownership; text-level dedup cannot do this.

@@ -297,5 +297,5 @@ class M06MatrixAuthor:
         assert ticket['filename'] == ('M06-promo.csv' if index == 2 else 'M06-promo-v2.csv')
         actions = _accounting_actions('m06_promo', source='upload:'+ticket['upload_id'], reload=index==4)
         model.actions=actions
-        model.coalesce_tools={'ask_user_question','transform_data'}
+        model.coalesce_tools={'ask_user_question'}
         return model

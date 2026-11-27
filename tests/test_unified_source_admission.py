@@ -389,8 +389,18 @@ def test_m02_preview_does_not_spend_the_only_fit_permission(tmp_path, isolated_s
     author = ReceiptAuthor(actions, curve, [{'purpose': 'limitation',
         'text': '样本内拟合仅是情景，未来真实留存、原始尺度和单位未知。'}], authorization_permissions='all')
     author.batch_actions = mode == 'batch'
-    reviewer = RemainingReview(texts=['样本内拟合仅是情景，未来真实留存、原始尺度和单位未知。'], authorization_permissions='all')
-    reviewer.authorization_permissions = 'all'
+    class PreviewReview(RemainingReview):
+        def chat(self,messages,system='',**kwargs):
+            response=super().chat(messages,system=system,**kwargs)
+            from tests.support.execution_authorization import is_authorization_request
+            if is_authorization_request(kwargs.get('tools')):
+                call,=response.tool_calls
+                call.arguments['business_scope']['parameter_limits']=[{'tool':'preview_data','parameter':'n','maximum':3}]
+                call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
+            return response
+    reviewer = PreviewReview(texts=['样本内拟合仅是情景，未来真实留存、原始尺度和单位未知。'], authorization_permissions='all')
+    reviewer.authorization_permissions=('load_data','start_analysis','curve_fitting') if mode=='wrong-bytes' else ('load_data','start_analysis','preview_data','curve_fitting')
+    reviewer.authorization_source_refs=('M02-retention',)
     app, manager = _app(author, reviewer)
     sid = 'm02_preview'
     with app.test_client() as http:
@@ -406,7 +416,8 @@ def test_m02_preview_does_not_spend_the_only_fit_permission(tmp_path, isolated_s
         _, _, answer = _answer(http, manager, sid, events)
     only_c14, = reviewer.authorization_requests
     slot, = only_c14['proposed_actions'].values()
-    assert slot['name'] == 'curve_fitting'
+    assert slot['name']=='load_data'
+    assert slot['action']['arguments']=={'source':'upload:'+ticket['upload_id'],'name':name,'fmt':'','context':''}
     state = loop.context.analysis_state
     root = _current_root(state, _last_request_id(loop))
     assert len(_turn_receipts(state, root['id'], 'curve_fitting')) == 1
@@ -416,8 +427,10 @@ def test_m02_preview_does_not_spend_the_only_fit_permission(tmp_path, isolated_s
         receipt, = previews
         with use_agent_context(loop.context):
             _, _, result, _ = load_receipt_result(session_id=sid, receipt_id=receipt['id'])
-        assert receipt['exploration_only'] and result['columns'] == ['day', 'retention']
-        assert len(result['data']) == result['observation']['preview_limit'] == 3
+        assert 'exploration_only' not in receipt and result['columns']==['day','retention']
+        assert receipt['execution_authorization_ref']==root['execution_authorization']['request_ref']
+        assert len(result['data'])==result['observation']['requested_rows']==result['observation']['returned_rows']==3
+        assert result['observation']['preview_limit']==50
         assert list(state.tool_receipts).index(receipt) < next(
             i for i, r in enumerate(state.tool_receipts) if r['tool_name'] == 'curve_fitting')
     assert all(value in answer['body'] for value in ('0.42', '0.31', '0.24', '0.18', '0.13', '0.1'))

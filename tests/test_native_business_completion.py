@@ -60,13 +60,16 @@ def test_business_completion_consumes_actual_owned_current_effect(engine,fault,h
     from data_agent.agent.request_requirements import require_business_effects
     from data_agent.agent.publication.contracts import ContractError
     loop,cfg=engine;seed(loop)
-    run(loop,'原业务计算orders总额。',[('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})], authorization_permissions='all')
+    run(loop,'原业务计算orders总额。',[('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum'}], authorization_permissions='all')
     path=cfg.workspace_resolved/'new.csv';path.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'amount':[10,10,10]}).to_csv(path,index=False)
     model,_=run(loop,'同一业务换成新表重新计算。',[
         ('load_data',{'source':str(path),'name':'orders_v2'}),
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_v2'}),
-        ('describe_dataset',{'name':'orders_v2','record_count':False,'sum_columns':['amount']})], authorized_files=(path,), authorization_permissions='all')
+        ('describe_dataset',{'name':'orders_v2','record_count':False,'sum_columns':['amount']})], authorized_files=(path,),
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders_v2','statistic':'sum'},
+                         {'kind':'effect','action':'replace_current_analysis_source'}],authorization_permissions='all')
     request=deepcopy(host_reviews[-1]);part=next(p for p in request['parts'] if p.get('text')=='同一业务换成新表重新计算。')
     # The closed typed source transition requires no open semantic decision.
     assert not model.audit_requests
@@ -125,11 +128,15 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,cfg=engine;seed(loop)
     args={'name':'orders','record_count':False,'sum_columns':['amount']}
-    run(loop,'独立业务B计算orders总额。',[('describe_dataset',args)], authorization_permissions='all')
+    run(loop,'独立业务B计算orders总额。',[('describe_dataset',args)],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum'}], authorization_permissions='all')
     state=loop.context.analysis_state
     other=deepcopy(state.answer_requirements)
     run(loop,'当前业务A查看orders前三行并计算总额。',[
-        ('preview_data',{'name':'orders','n':3}),('describe_dataset',args)], authorization_permissions='all')
+        ('preview_data',{'name':'orders','n':3}),('describe_dataset',args)],
+        product_filters=[{'kind':'claim','tool':'preview_data','dataset':'orders','product_kind':'table'},
+                         {'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum'}],
+        review_originals=('独立业务B计算orders总额。',),authorization_permissions='all')
     owner=state.active_business_requirement_id
     prior_answer=read_answer(loop.session_id,state.accepted_answers[-1])
     path=cfg.workspace_resolved/'new.csv';path.parent.mkdir(parents=True,exist_ok=True)
@@ -147,6 +154,8 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
         select='当前业务A查看orders前三行并计算总额。')
     model.authorization_files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
     model.review_originals.update(['独立业务B计算orders总额。','当前业务A查看orders前三行并计算总额。'])
+    model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders_v2','statistic':'sum'},
+        {'kind':'effect','action':'replace_current_analysis_source'}]
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=prompt)
     result=loop.run_turn_structured(prompt)
@@ -193,7 +202,7 @@ def test_current_original_m04_missing_source_transition_is_independently_refused
                 assert request['current_request']['text'] in spec['prompts']
                 self.authorizations.append(deepcopy(request))
                 return authorization_response(request,permitted=(
-                    'start_analysis','load_data','reload_data','preview_data','propose_hypotheses',
+                    'start_analysis','continue_analysis','load_data','reload_data','preview_data','propose_hypotheses',
                     'compare_periods','replace_current_analysis_source','tool_search'))
             if '</accepted_answer_contract>\n' in system:
                 key=self._s2_key(next(m['content'] for m in reversed(messages) if m['role']=='user'))

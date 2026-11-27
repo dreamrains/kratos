@@ -892,8 +892,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                 reviews=[json.loads(line)['request'] for line in (tmp_path/'runtime.jsonl').read_text('utf-8').splitlines()
                          if json.loads(line)['event']=='scripted_semantic_audit']
                 assert len(reviews)==index
-                exploratory={r['id'] for r in loop.context.analysis_state.tool_receipts if r.get('exploration_only')}
-                _assert_review_wire_matches_answer(answer,reviews[-1],exploratory)
+                _assert_review_wire_matches_answer(answer,reviews[-1])
                 for fault in ('source_versions','range','range_counts','math_member'):
                     damaged=deepcopy(reviews[-1])
                     if fault in {'source_versions','range'}:
@@ -904,7 +903,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                         value=next(c for c in damaged['claims'] if c['label']=='完整时段比较（含真实有效范围）')['value']
                         value['amount'].pop('exact_aggregates')
                     with pytest.raises(AssertionError):
-                        _assert_review_wire_matches_answer(answer,damaged,exploratory)
+                        _assert_review_wire_matches_answer(answer,damaged)
             dataset = f'M04-hyp-v{index}'
             preview, = [r for r in loop.context.analysis_state.tool_receipts
                         if r['tool_name'] == 'preview_data' and r['arguments']=={'name':dataset,'n':3}]
@@ -1674,9 +1673,12 @@ def test_joint_day_measurements_keep_original_scope_and_saved_answer(engine, tmp
         actions.append(('transform_data', {'name': 'orders', 'operation': 'filter', 'condition': "day >= '2026-09-01' and day <= '2026-09-01'", 'save_as': 'day_one'}))
     actions.extend([('describe_dataset', {'name': 'day_one' if filtered else 'orders', 'record_count': True, 'sum_columns': ['amount']})])
     window = {'start_date': '2026-09-01', 'end_date': '2026-09-01', 'filters': {'date_column': 'day'}}
-    actions[0][1]['obligations'] = [{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': quantity, **({'metrics': ['amount']} if quantity == 'sum' else {}), 'parameters': window}} for quantity in ('sum', 'rows')] + [{'kind': 'operation', 'action_index': len(actions) - 1}]
+    actions[0][1]['obligations'] = [{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': quantity, **({'metrics': ['amount']} if quantity == 'sum' else {}), 'parameters': window}} for quantity in ('sum', 'rows')]
     model = PublicModel(actions, batch_actions=True, partial=True, authorization_permissions='all')
     model.content = question
+    notice='会话报告导出不可用；本轮只交付所选日期的金额合计和记录数。'
+    model.terminal_content=[{'purpose':'limitation','text':notice}]
+    model.review_texts.add(notice)
     model.authorization_source_limits = {'orders': {'row_scope': window}}
     model.coalesce_tools = {name for name, _ in actions}
     loop.client = loop.auxiliary_llm_client = model
@@ -1693,7 +1695,9 @@ def test_joint_day_measurements_keep_original_scope_and_saved_answer(engine, tmp
     shown = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     assert {c['value'] for c in shown if c['target'].get('statistic') == 'sum'} == {10}
     assert {c['value'] for c in shown if c['target'].get('statistic') == 'rows'} == {1}
-    assert all((o['status'] == 'answered' for o in answer['requirement_outcomes']))
+    assert all(o['status']=='partial' for o in answer['requirement_outcomes'])
+    assert notice in answer['body']
+    assert not any(r['tool_name']=='export_conversation' for r in state.tool_receipts)
 
     assert not any(r['tool_name']=='export_conversation' for r in loop.context.analysis_state.tool_receipts)
 

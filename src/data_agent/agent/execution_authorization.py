@@ -1442,7 +1442,7 @@ def _create_execution_authorization_owner():
             name = receipt.get('tool_name')
             if (name not in {'load_data', 'reload_data', 'replace_current_analysis_source'}
                     or receipt.get('request_requirement_id') != root['id']
-                    or root['id'] not in receipt.get('requirement_ids', ()) or receipt.get('exploration_only')):
+                    or root['id'] not in receipt.get('requirement_ids', ())):
                 return False
             action = operation_spec(name, receipt['method_parameters'])
             before = receipt.get('operation_binding', {})

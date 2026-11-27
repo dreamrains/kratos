@@ -786,7 +786,7 @@ def qualify_continued_obligations(loop, root, owner, proposals, *, proposed_call
 
 def business_receipt_current(state, receipt, _seen=frozenset(), *, business_id=None, _memo=None):
     """Current business/source membership, separate from product-byte proof."""
-    if receipt.get('exploration_only') or receipt.get('id') in _seen or len(_seen)>=64:return False
+    if receipt.get('id') in _seen or len(_seen)>=64:return False
     seen=_seen | {receipt.get('id')}
     memo={} if _memo is None else _memo
     by_id = {r['id']: r for r in getattr(state, 'business_roots', state.answer_requirements)}

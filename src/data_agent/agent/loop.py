@@ -2233,8 +2233,7 @@ class AgentLoop:
                 return result
             sources = self.context.workspace._publication_source_identities()
             for receipt in state.tool_receipts:
-                if (receipt.get('request_requirement_id') != request_root['id']
-                        or receipt.get('exploration_only')):
+                if receipt.get('request_requirement_id') != request_root['id']:
                     continue
                 identities = receipt.get('data_identities') or {}
                 if any(sources.get(name) != identity for name, identity in identities.items()):

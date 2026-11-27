@@ -48,17 +48,16 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
         permission, = permissions
         first_load, = [row['action']['arguments'] for row in permission['proposed_actions'].values() if row['name']=='load_data']
         assert first_load=={'source':'upload:'+ticket['upload_id'],'name':'m06_promo','fmt':'','context':''}
-        aggregate, = [json.loads(call['function']['arguments']) for message in loop.messages
-            if message.get('role')=='assistant' for call in message.get('tool_calls',())
-            if call['function']['name']=='transform_data']
-        assert aggregate['operation'] == 'group_aggregate' and aggregate['group_by'] == ['channel']
-        assert aggregate['aggregations'] == [{'column':name,'functions':['sum']} for name in
-                                            ['incremental_revenue','coupon_cost','channel_cost']]
+        expected_aggregation={'name':'m06_promo','operation':'group_aggregate','group_by':['channel'],
+            'aggregations':[{'column':name,'functions':['sum']} for name in
+                            ['incremental_revenue','coupon_cost','channel_cost']]}
+        # The future action is fixed author input, not a dispatched C14 plan.
+        assert author.turns[2].actions==[('transform_data',expected_aggregation)]
         options = [option for option in card['options'] if option['value'] != 'unconfirmed']
         assert [json.loads(option['value'])['cost_columns'] for option in options] == [
             ['coupon_cost'], ['coupon_cost', 'channel_cost']]
         (tmp_path / 'precard.json').write_text(json.dumps({'choice':choice, 'source_sha256':ticket['sha256'],
-            'independent_sum_action':aggregate, 'card':card, 'sdk':dispatches}, ensure_ascii=False), encoding='utf-8')
+            'queued_author_input':expected_aggregation, 'card':card, 'sdk':dispatches}, ensure_ascii=False), encoding='utf-8')
         if choice == 'missing':
             assert http.get('/api/sessions/' + sid).get_json()['active_confirmation']['confirmation_id'] == card['confirmation_id']
             assert tuple(loop.context.analysis_state.tool_receipts) == before
@@ -98,6 +97,8 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
         events = _events(resumed)
         end, = [value for kind, value in events if kind == 'turn_end']
         assert end['status'] == 'completed', events
+        aggregate, = [row['arguments'] for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='transform_data']
+        assert aggregate==expected_aggregation
         saved, = [row for row in load_session(sid)['messages'] if row.get('answer_ref')]
         answer = read_answer(sid, saved['answer_ref'])
         assert answer['body'] == end['reply_content']

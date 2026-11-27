@@ -284,7 +284,6 @@ def candidate_evidence_snapshot(state, candidate, *, execution_contexts=None):
     result = [{'receipt_id': r['id'], 'detail_ref': r.get('detail_ref'),
              'result_sha256': r.get('structured_result_sha256'), 'data_identities': r.get('data_identities', {})}
             for r in state.tool_receipts if r.get('tool_name') in tools
-            and not r.get('exploration_only')
             and owners.intersection(r.get('requirement_ids', []))
             and dataset in r.get('data_identities', {})
             and (not source or all(r['data_identities'][dataset].get(k) == source.get(k) for k in ('version_id', 'fingerprint')))]

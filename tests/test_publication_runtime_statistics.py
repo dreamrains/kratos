@@ -7,6 +7,7 @@ import json as _component_json
 from tests.support.component_drafts import component_candidate, component_snapshot, confirmed_component_snapshot, persist_component_answer
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 """Publication contract tests: statistics. Shared fixtures have one owner."""
 from data_agent.agent.publication.contracts import encode
 from tests.test_trusted_publication_semantics import execute
@@ -214,7 +215,7 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
 
 
 @pytest.mark.parametrize("kind,needs_data",[("knowledge",False),("result",True)])
-def test_no_data_prompt_preserves_consultation_route(engine,monkeypatch,kind,needs_data):
+def test_no_data_prompt_preserves_consultation_route(http_engine,monkeypatch,kind,needs_data):
     from data_agent.agent.loop import AgentLoop
     from tests.support.publication_runtime import _NativeProductModel
     from data_agent.agent.publication.accepted_answers import read_answer

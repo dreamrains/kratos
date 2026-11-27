@@ -375,7 +375,7 @@ def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
     assert answer['audit_status']=='reviewed' and not answer['issues'], (result,answer['issues'])
     assert len(reviewer.wire)==1
     from tests.test_native_source_catalog import _assert_review_wire_matches_answer
-    _assert_review_wire_matches_answer(answer, reviewer.wire[0], set())
+    _assert_review_wire_matches_answer(answer, reviewer.wire[0])
     text, = [t for t in answer['render_trace'] if t['kind']=='text' and t['disposition']=='accepted']
     assert {b['kind'] for b in text['host_bindings']} == {'identifier','date','quantity'}
 

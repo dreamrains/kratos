@@ -1293,7 +1293,7 @@ def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, 
 
         with pytest.raises(ContractError) as unresolved:
             require_resolved_reference(loop, other_ref)
-        assert unresolved.value.code == ('execution_rewrite_scope' if mixed else 'execution_reference_unresolved')
+        assert unresolved.value.code == 'execution_reference_unresolved'
         return
     answer = run(loop, ReturnAuthor(question, [('continue_analysis', {}),
         ('describe_dataset', {'name':'refund_current','record_count':True})],
