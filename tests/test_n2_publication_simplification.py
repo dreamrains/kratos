@@ -971,7 +971,7 @@ def _observe_original_m05_terminal(monkeypatch, observe):
         ['load_data'], ['start_analysis', 'describe_dataset'], ['submit_answer']]
 
 
-def test_saved_unconfirmed_description_has_no_candidate_or_default_authority(engine, monkeypatch):
+def test_saved_unconfirmed_description_has_no_candidate_or_default_authority(http_engine, monkeypatch):
     from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.presentation_scope import presentation_products
 
@@ -1254,7 +1254,7 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
     assert (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()==raw
 
 
-def test_original_1109_illegal_repair_stays_rejected_without_mapping_foreign_identity(engine, monkeypatch):
+def test_original_1109_illegal_repair_stays_rejected_without_mapping_foreign_identity(http_engine, monkeypatch):
     from tests.test_s5_typed_terminal import _submission
     from data_agent.agent.publication.contracts import ContractError
     raw=(SEALED/'M01-part-repair-actual.json').read_bytes()

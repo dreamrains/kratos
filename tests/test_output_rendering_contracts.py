@@ -323,7 +323,14 @@ def test_business_rendering_keeps_json_strings_literal_and_structured_data_compl
     assert "| D | 999 | business family |" in body and "0.423456789012345" in body and "未知" in body
     assert "<img" not in body and "\\|&lt;img" in body and '[{"' not in body
     matrix=_business_render_claim("run_python","records",{"rowA":{"a":0,"b":None},"rowB":{"a":1,"b":2}})
-    raw_body=visible_text(claim_text(matrix,include_context=False))
+    # Unreviewed program output has no public execution-data position.
+    assert 'rowA' not in claim_text(matrix,include_context=False)
+    from data_agent.agent.publication.renderer import _presenting
+    from data_agent.agent.publication.contracts import encode
+    owner={'kind':'claim','ref':matrix['id']}
+    reviewed='{"comparisons":{"rowA":{"a":0,"b":null},"rowB":{"a":1,"b":2}}}'
+    with _presenting(owner,labels={encode([owner,['value'],'execution_data']):reviewed}):
+        raw_body=visible_text(claim_text(matrix,include_context=False))
     original,_=json.JSONDecoder().raw_decode(raw_body[raw_body.index('{'):])
     assert original=={'comparisons':{'rowA':{'a':0,'b':None},'rowB':{'a':1,'b':2}}}
     matrix['target']['tool']='preview_data'

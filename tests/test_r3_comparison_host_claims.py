@@ -336,7 +336,9 @@ def test_current_registered_chart_is_linked_only_to_matching_comparison(engine,m
         result_summary='原前期10，后期11，差值1；不证明因果',sample_size=7,time_scope='2026-09-01~2026-09-02')
     rid,recorded=native_tool_receipt(loop,'registry','record_evidence_record',{'record_json':evidence})
     assert rid and recorded['evidence_id']=='ev_registered_comparison'
-    _v2_request(loop,"src_1当前探索图",{'kind': 'chart', 'scope': {'datasets': ['src_1']}})
+    _v2_request(loop,"src_1当前探索图",{'kind': 'chart', 'scope': {'datasets': ['src_1'],
+        'parameters':{'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02',
+                      'filters':{'date_column':'date'}}}})
     loop.auxiliary_llm_client.review_titles.add('Current src_1 comparison')
     _v2_execute(loop,'create_chart',{'title':'Current src_1 comparison','data':'src_1','chart_type':'line',
         'x_col':'period','y_col':'amount','purpose':'evidence','result_ref':source['detail_ref']['path'],

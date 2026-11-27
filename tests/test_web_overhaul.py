@@ -1,5 +1,5 @@
 """Comprehensive tests for Web UI Overhaul (Phase 1-5).
-Covers: bug fixes, CLI feature parity, UI/UX, workbench redesign, visual polish.
+Covers: bug fixes, CLI feature parity, UI/UX, artifact downloads, visual polish.
 """
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 from tests.test_trusted_publication_semantics import engine
@@ -544,12 +544,12 @@ class TestComposerAndKratosIcons:
 
 
 # =====================================================
-# Phase 4: Workbench Redesign
+# Artifact downloads
 # =====================================================
 
 
-class TestWorkbenchRedesign:
-    """4.1-4.3 Workbench simplified to single Outputs panel."""
+class TestArtifactDownloads:
+    """Retained graph and data files are not truncated in the download list."""
 
 
 
@@ -702,15 +702,12 @@ class TestConfirmationRuntimeRestore:
         assert "suspension_id: suspensionId" not in js
 
 
-class TestConfirmationWorkbenchWording:
-    def test_workbench_excludes_confirmation_and_workflow_note_projections(self, html, js):
+class TestPrivateDiagnosticPresentation:
+    def test_workflow_notes_stay_outside_public_markup(self, html, js):
         assert "workflow_notes" in js
-        assert "workbenchConfirmation()" not in html
-        assert "workbenchConfirmation()" not in js
         assert "workflow_notes" not in html
 
-    def test_workbench_excludes_scope_and_relationship_diagnostics(self, html, js):
-        assert "workbenchScope().files" not in html
+    def test_relationship_diagnostics_stay_outside_public_markup(self, html, js):
         assert "multifile-relationships" not in html
         assert "relationship.evidence" not in html
         assert "relationship.uncertainties" not in html

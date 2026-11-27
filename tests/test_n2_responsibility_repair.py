@@ -336,7 +336,9 @@ def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_o
     seed(loop)
     run(loop,'报告orders的amount原合计。',[
         ('start_analysis',{'datasets':['orders']}),
-        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})], authorization_permissions='all')
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders',
+                          'statistic':'sum','metric':'amount'}],authorization_permissions='all')
     previous_ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
     previous=read_answer(loop.session_id,previous_ref)
     previous_raw=(cfg.sessions_resolved/loop.session_id/previous_ref['path']).read_bytes()
