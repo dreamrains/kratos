@@ -87,7 +87,12 @@ def test_combined_period_scope_is_retained_in_the_bounded_fact_budget(engine,mon
         path,payload=originals[0];assert len(originals)==1
         assert payload['combined']['day_count' if fault=='wrong_calendar_union' else 'row_count']==(
             36 if fault=='wrong_calendar_union' else payload['period_a']['rows']+payload['period_b']['rows']+1)
-        assert not loop.context.analysis_state.tool_receipts
+        receipt,=loop.context.analysis_state.tool_receipts
+        assert receipt['tool_name']=='compare_periods' and receipt['detail_ref']['path']=='tool_outputs/'+path.name
+        assert not receipt.get('product_ref')
+        from data_agent.agent.publication.native import resolve_native_products
+        with pytest.raises(ValueError) as refused:resolve_native_products(session_id=loop.session_id,receipt_id=receipt['id'])
+        assert refused.value.code=='result_contract_mismatch'
         import hashlib
         (cfg.sessions_resolved.parent/'comparison-extent-refusal.original.json').write_text(json.dumps({
             'fault':fault,'overlap':overlap,'notice':result,'original_path':str(path),

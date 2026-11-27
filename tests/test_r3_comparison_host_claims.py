@@ -229,7 +229,7 @@ def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine)
     for i in range(3,7):
         name="src_"+str(i)
         persist_original_data(loop,name,pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*3+["2026-09-02"]*4),"amount":[2*i,3*i,5*i,2*i,3*i,5*i,i]}))
-        _v2_request(loop,"比较 "+name,deliveries[name] if deliveries is not None else comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
+        _v2_request(loop,"比较 "+name,comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
         _v2_execute(loop,"compare_periods",{"name":name,"date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"})
     from tests.support.native_publication_cases import _operation_spec
     arguments = {"code": "df=get_dataset('src_1'); result={'rows':len(df)}", "purpose": "original rows",
@@ -327,7 +327,7 @@ def test_current_registered_chart_is_linked_only_to_matching_comparison(engine,m
     import plotly.graph_objects as go
     import pandas as pd
     monkeypatch.setattr(go.Figure,"to_image",lambda *a,**k:(_ for _ in ()).throw(RuntimeError("no static renderer")))
-    loop,_=_actual_comparisons(engine)
+    loop,_=_actual_comparisons(engine,order=(2,1))
     from tests.test_evidence_receipts import _payload
     from tests.support.publication_runtime import native_tool_receipt
     source=next(r for r in loop.context.analysis_state.tool_receipts if r['method_parameters']['name']=='src_1')
@@ -345,7 +345,7 @@ def test_current_registered_chart_is_linked_only_to_matching_comparison(engine,m
     assert artifact["target"]["dataset"]=="src_1" and artifact["target"]["tool"]=="create_chart"
     body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None and "charts/" in body
     assert sum(t["kind"]=="artifact" and t["disposition"]=="accepted" for t in loop._accepted_answer["render_trace"])==1
-    wrong=json.loads(_v2_draft(host));wrong["sections"].append({"requirement_ids":[host.as_dict()["requirements"][1]["id"]],"parts":[{"kind":"artifact","ref":artifact["id"]}]})
+    wrong=json.loads(_v2_draft(host));wrong["sections"].append({"requirement_ids":[next(r['id'] for r in host.as_dict()['requirements'] if r['text']=='比较 src_2')],"parts":[{"kind":"artifact","ref":artifact["id"]}]})
     body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(json.dumps(wrong)).get('sections', []));assert error is None
     assert any(i["code"]=="unbound_deliverable_ref" for i in loop._accepted_answer["issues"])
     external_source_write(loop,"src_1",pd.DataFrame({"date":pd.to_datetime(["2026-09-01","2026-09-02"]),"amount":[999,999]}),restore=True)
@@ -365,7 +365,7 @@ def _actual_comparisons(engine,frames=None,*,order=(1,2),deliveries=None):
         name="src_"+str(n)
         source=frames[n] if frames and n in frames else pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*3+["2026-09-02"]*4),"amount":[2*n,3*n,5*n,2*n,3*n,5*n,n]})
         persist_original_data(loop,name,source)
-        _v2_request(loop,"比较 "+name,comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
+        _v2_request(loop,"比较 "+name,deliveries[name] if deliveries is not None else comparison_goal_deliveries(name,['amount'],'2026-09-01~2026-09-01','2026-09-02~2026-09-02'))
         _,result=_v2_execute(loop,"compare_periods",{"name":name,"date_col":"date","metrics":"amount","period_a":"2026-09-01~2026-09-01","period_b":"2026-09-02~2026-09-02"})
         if not frames or n not in frames: assert result["period_a"]["rows"]==3 and result["period_b"]["rows"]==4
         else: assert result["period_a"]["rows"]+result["period_b"]["rows"]==len(frames[n])

@@ -324,7 +324,7 @@ def test_business_rendering_keeps_json_strings_literal_and_structured_data_compl
     assert "<img" not in body and "\\|&lt;img" in body and '[{"' not in body
     matrix=_business_render_claim("run_python","records",{"rowA":{"a":0,"b":None},"rowB":{"a":1,"b":2}})
     raw_body=visible_text(claim_text(matrix,include_context=False))
-    original,_=json.JSONDecoder().raw_decode(raw_body.split('Python程序输出：',1)[1])
+    original,_=json.JSONDecoder().raw_decode(raw_body[raw_body.index('{'):])
     assert original=={'comparisons':{'rowA':{'a':0,'b':None},'rowB':{'a':1,'b':2}}}
     matrix['target']['tool']='preview_data'
     matrix_body=claim_text(matrix)
