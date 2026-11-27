@@ -725,7 +725,8 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
                 return Response(tool_calls=[ToolCall('one_local_repair','submit_answer',{
                     'repair_of':p['repair_of']['const'],'replacements':[
                         {'part_id':pid,'content':{'purpose':'limitation','text':'原证据未完整读取，本轮不发布原合计的数值说明。'}}
-                        for pid in p['replacements']['items']['properties']['part_id']['enum']]})])
+                        for shape in p['replacements']['items']['oneOf']
+                        for pid in shape['properties']['part_id']['enum']]})])
             response=super().chat(messages,system=system,**kwargs)
             if '</accepted_answer_contract>\n' not in system:
                 return response

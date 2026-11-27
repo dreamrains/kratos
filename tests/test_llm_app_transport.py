@@ -73,6 +73,8 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(http_engine, tmp
     model = _NativeProductModel(content, '原始金额', 'distribution_analysis',
         {'name': '原始金额', 'columns': 'amount'},
         [{'kind': 'measurement', 'scope': {'datasets': ['原始金额'], 'metrics': ['amount'], 'quantity': 'mean'}}],
+        preparatory_calls=[('start_analysis',{'datasets':['原始金额']})],
+        product_filters=[{'kind':'claim','tool':'distribution_analysis','dataset':'原始金额','metric':'amount','quantity':'mean'}],
         authorization_permissions=('load_data','start_analysis','tool_search','distribution_analysis'))
     raw = RawTransport(model, fault)
     main = LLMClient(model_id='private/offline-raw-app', transport=raw, request_policy=ONE_SHOT, max_tokens=4096)
@@ -96,9 +98,12 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(http_engine, tmp
         front=[c for c in raw.calls if c['purpose']=='execution_authorization']
         main_calls=[c for c in raw.calls if c['purpose']=='main']
         reviews=[c for c in raw.calls if c['purpose']=='publication_review']
-        # The real local ticket load precedes C14. An undecodable calculation
-        # proposal never grants a C14 or reaches semantic publication.
-        assert len(front)==(1 if fault=='none' else 0)
+        # The real ticket load owns the first C14. A later malformed calculation
+        # must reach its raw SDK boundary without reaching publication.
+        assert len(front)==len(model.authorization_requests)==1
+        proposed, = model.authorization_requests[0]['proposed_actions'].values()
+        assert proposed['name']=='load_data'
+        assert proposed['action']['arguments']=={'source':'upload:'+ticket['upload_id'],'name':'原始金额'}
         assert all(not call['stream'] for call in front)
         assert any('distribution_analysis' in call['tools'] for call in main_calls), 'The original raw calculation response must actually be reached'
         assert raw.fault_emitted is (fault!='none'), 'A preliminary permission or discovery failure cannot stand in for the raw SDK fault'

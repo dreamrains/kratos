@@ -42,7 +42,8 @@ class RepairMain(DirectMain):
         self.repairs.append({'tools': deepcopy(definitions), 'feedback': json.loads(messages[-1]['content'])})
         assert [tool['name'] for tool in definitions] == ['submit_answer']
         params = repair['parameters']['properties']
-        assert params['replacements']['items']['properties']['part_id']['enum'] == ['content:1']
+        replacement, = params['replacements']['items']['oneOf']
+        assert replacement['properties']['part_id']['enum'] == ['content:1']
         body = {'repair_of': params['repair_of']['const'], 'replacements': [
             {'part_id': 'content:1', 'content': {'purpose': 'limitation', 'text': FIXED}}]}
         if self.outcome == 'bad_again':

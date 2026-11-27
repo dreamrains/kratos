@@ -81,7 +81,9 @@ def test_required_difference_is_included_without_model_selection(engine):
     assert defaults == selected, (defaults, selected, main.offered)
     # The one narrow review sees the original request and its actual product.
     view, = reviewer.wire
-    assert [part['text'] for part in view['parts'].values() if part['kind'] == 'request'] == [PROMPT]
+    assert [part['text'] for part in view['parts'].values() if part['kind'] == 'request' and part.get('purpose')!='business_obligation'] == [PROMPT]
+    declared, = [part for part in view['parts'].values() if part.get('purpose')=='business_obligation']
+    assert declared['text']==PROMPT and declared['products']
     assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']), \
         answer['requirement_outcomes']
 

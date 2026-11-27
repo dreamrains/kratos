@@ -99,9 +99,11 @@ def _run(engine,monkeypatch,form,wire,*,prohibited, authorization_permissions='n
 @pytest.mark.parametrize('form',['mapping','fixed','choices','replaces','amendment'])
 @pytest.mark.parametrize('wire',['object','json'])
 def test_declared_question_forms_cannot_decode_around_the_original_source_veto(http_engine,monkeypatch,form,wire):
-    events,state,review,constructors,records=_run(http_engine,monkeypatch,form,wire,prohibited=True, authorization_permissions='all')
+    events,state,review,constructors,records=_run(http_engine,monkeypatch,form,wire,prohibited=True, authorization_permissions=('load_data',))
     assert not constructors and not records,events
-    assert not review.authorization_requests,events
+    authorization, = review.authorization_requests
+    assert authorization['current_request']['text'].endswith('不要分析本附件。')
+    assert {row['name'] for row in authorization['proposed_actions'].values()}=={'load_data'}
     assert not any(r['tool_name']!='load_data' for r in state.tool_receipts)
     assert any(kind=='tool_issue' and row['code']=='execution_not_authorized' for kind,row in events)
 

@@ -1051,7 +1051,7 @@ def test_c14_packs_original_and_effective_source_change_as_one_business(engine, 
                                        'rewrite-first', 'reserve-upload', 'mixed-with-reserve', 'early-submit',
                                        'rewrite-then-independent'])
 def test_c14_keeps_the_literal_basis_for_a_business_reference(engine, tmp_path, monkeypatch, position):
-    from data_agent.agent.publication.contracts import encode
+    from data_agent.agent.publication.contracts import encode,digest
     from data_agent.agent.request_context import AUXILIARY_HISTORY_BYTES
     from tests.test_upload_object_binding import _single_business_publish, _single_business_upload
 

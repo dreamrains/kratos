@@ -129,31 +129,40 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
           'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}
     observed={}
     if fault=='changed_source':
-        original=visualization._host_comparison_chart_evidence
-        def source_changed_at_producer(dataset,x_col,y_col,data):
-            # Probe at the real producer, where the actual frame is admitted.
-            # The source changes externally; its plotted values stay identical.
-            assert len(original(dataset,x_col,y_col,data))==1
+        original=visualization._chart_evidence
+        def source_changed_at_producer(evidence_ids,dataset,result_binding):
+            # The actual explicit evidence binder is reached with a valid proof.
+            products,unresolved,unbound=original(evidence_ids,dataset,result_binding)
+            assert len(products)==1 and not unresolved and not unbound
             ctx=get_current_context()
             changed=frame.copy();changed['source_revision_marker']='v2'
             from tests.support.source_units import external_source_write
             from tests.support.publication_inputs import read_original_frame
             before=ctx.workspace.get_data_identity('orders')
-            # An external test actor changes the fixture; the executing tool
-            # keeps its original protected scope and cannot broaden it.
             external_source_write(loop,'orders',changed)
             persisted=read_original_frame(loop,'orders')
             pd.testing.assert_frame_equal(persisted,changed)
             assert not ctx.workspace._receipt_identity_matches('orders',before)
-            pd.testing.assert_frame_equal(persisted[[x_col,y_col]],data)
-            proof=original(dataset,x_col,y_col,persisted[[x_col,y_col]])
-            assert proof=={}, 'The chart proof accepted the previous durable source version.'
+            pd.testing.assert_frame_equal(persisted[['day','amount']],frame)
+            proof=original(evidence_ids,dataset,result_binding)
+            assert proof==({},[],evidence_ids), 'The chart proof accepted the previous durable source version.'
             observed['changed_source_declined']=True
             return proof
-        monkeypatch.setattr(visualization,'_host_comparison_chart_evidence',source_changed_at_producer)
-    main=DirectMain('compare_periods',args, authorization_permissions='all')
+        monkeypatch.setattr(visualization,'_chart_evidence',source_changed_at_producer)
+    class ChartMain(DirectMain):
+        def chat(self,messages,system='',**kwargs):
+            response=super().chat(messages,system=system,**kwargs)
+            if fault=='changed_source':
+                from tests.support.publication_runtime import public_product_slots
+                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                for call in response.tool_calls:
+                    if call.name=='create_chart':
+                        slot,=public_product_slots(view,[{'kind':'claim','tool':'compare_periods','metric':'amount','quantity':'difference'}])
+                        call.arguments['evidence_ids']=model_product_slots(view)[slot]['ref']
+            return response
+    main=ChartMain('compare_periods',args, authorization_permissions='all')
     main.batch_actions = True
-    main.coalesce_tools = {'start_analysis', 'compare_periods', 'create_chart'}
+    main.coalesce_tools = {'start_analysis', 'compare_periods'}
     main.actions.insert(0, ('start_analysis', {'datasets':['orders']}))
     if fault=='ambiguous':
         main.actions.append(('compare_periods',dict(args, metrics=['amount','control'])))
@@ -181,7 +190,7 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
     elif fault=='changed_source':
         assert observed.get('changed_source_declined')
         issues=[e['issue'] for e in rejected if e['type']=='tool_issue' and e.get('name')=='create_chart']
-        assert len(issues)==1 and issues[0]['code']=='chart_evidence_required',rejected
+        assert len(issues)==1 and issues[0]['code']=='chart_evidence_binding_mismatch',rejected
         from tests.support.publication_inputs import read_original_frame
         assert read_original_frame(loop,'orders')['source_revision_marker'].tolist()==['v2','v2']
     else:
@@ -402,7 +411,9 @@ def test_original_exact_quantity_uses_one_review_and_only_its_required_product(e
     trace, = [t for t in answer['render_trace'] if t['kind'] == 'request']
     assert trace['semantic_reviewed'] is True
     q, = reviewer.wire
-    assert [p['text'] for p in q['parts'].values() if p['kind'] == 'request'] == [text]
+    assert [p['text'] for p in q['parts'].values() if p['kind'] == 'request' and p.get('purpose')!='business_obligation'] == [text]
+    declared = [p for p in q['parts'].values() if p.get('purpose')=='business_obligation']
+    assert len(declared)==1 and declared[0]['text']==text and declared[0]['products']
     assert len(q['current_candidate']['products']) == 1
     from data_agent.agent.publication.renderer import claim_text
     extras = [c for c in answer['source_snapshot']['claims'] if c['id'] not in refs and type(c['value']) in {int, float}]
@@ -435,7 +446,8 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
     loop.run_turn_structured(original)
     answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     review, = reviewer.audit_requests
-    assert [part['text'] for part in review['parts'].values() if part['kind'] == 'request'] == [original]
+    assert [part['text'] for part in review['parts'].values() if part['kind'] == 'request' and part.get('purpose')!='business_obligation'] == [original]
+    assert len([p for p in review['parts'].values() if p.get('purpose')=='business_obligation'])==2
     assert all(r['status'] != 'answered' for r in answer['requirement_outcomes'])
     selected = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
     assert [(c['target']['statistic'], c['value']) for c in answer['source_snapshot']['claims']

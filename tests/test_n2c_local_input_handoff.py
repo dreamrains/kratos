@@ -9,6 +9,7 @@ from data_agent.agent.publication.contracts import ContractError
 from data_agent.agent.execution_authorization import require_tool_permission
 from tests.test_shared_contract_normal_chains import _Main, _app, _events
 from tests.test_n2_request_delivery import RemainingReview
+from tests.support.publication_inputs import read_original_frame
 from tests.test_trusted_publication_semantics import engine  # noqa: F401
 from tests.test_shared_contract_normal_chains import engine as http_engine
 
@@ -81,7 +82,7 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
         assert len(loads)==1,events
         assert loads[0]['arguments']=={'source':'upload:'+tickets[0]['upload_id'],'name':target}
         assert loads[0]['operation_binding']['input_file']['sha256']==tickets[0]['sha256']
-        with use_agent_context(loop.context):assert loop.context.workspace.get(target)['amount'].tolist()==[10,20]
+        with use_agent_context(loop.context):assert read_original_frame(loop,target)['amount'].tolist()==[10,20]
         assert len(review.authorization_requests)==1
     else:
         assert not loads
@@ -394,8 +395,8 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
     assert receipt['operation_binding']['input_file']['sha256']==uploaded['sha256']
     with use_agent_context(loop.context):
         require_tool_permission(loop,'describe_dataset',{'name':'main','record_count':True})
-        assert loop.context.workspace.get('main')['amount'].tolist()==[10,20]
-        assert loop.context.workspace.get('orders')['amount'].tolist()==[10]*6+[20]*6
+        assert read_original_frame(loop,'main')['amount'].tolist()==[10,20]
+        assert read_original_frame(loop,'orders')['amount'].tolist()==[10]*6+[20]*6
         current=loop.context.workspace._publication_data_identity('main')
         assert receipt['data_identities']['main']==current
     assert any(c['value']==2 and c['target'].get('dataset')=='main' and c['target'].get('statistic')=='rows'
@@ -441,7 +442,7 @@ def test_original_ordinal_aliases_bind_actual_ticket_order_before_any_alias_writ
                 receipt=next(r for r in loads if r['arguments']['name']==alias)
                 assert receipt['arguments']['source']=='upload:'+tickets[index]['upload_id']
                 assert receipt['operation_binding']['input_file']['sha256']==tickets[index]['sha256']
-                assert loop.context.workspace.get(alias)['amount'].tolist()==[10 if index==0 else 20]
+                assert read_original_frame(loop,alias)['amount'].tolist()==[10 if index==0 else 20]
         else:
             assert not loads and not loop.context.workspace.exists('first') and not loop.context.workspace.exists('second')
             issues=[v for k,v in events if k=='tool_issue']

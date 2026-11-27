@@ -855,7 +855,7 @@ def _chart_frame_field_uses(frame,arguments,prepared,actual_x,labels,contract):
         "scatter_mode": {"description": "Scatter trace mode, independent of the title; lines+markers connects observations in their original order. Non-scatter charts accept only the default markers.", "enum": ["markers", "lines+markers"]},
         "chart_text": {"description": "Sparse natural text for the chart's existing labels and notes. Host values, methods, scope and evidence level remain authoritative; no templates or figure paths.", "type": ["object", "null"], "properties": {key: {"type": "string", "minLength": 1, "maxLength": 12000} for key in CHART_TEXT_DEFAULTS}, "additionalProperties": False},
         "purpose": {"description": "默认exploratory仅供探索查看，不能作为正式答案产品或补足正式图义务。正式图显式用evidence/insight，沿原合同绑定当前会话证据及注册数据集", "enum": ["exploratory", "evidence", "insight"]},
-        "evidence_ids": {"description": "本次实际提供的已核 claim ID，或当前会话已有的研究 evidence_id，多个 ID 使用英文逗号分隔。每个 ID 均须经原回执绑定当前数据完整身份；同时使用 result_ref 时，还须绑定同一个生产者回执及结果 SHA。同来源同版本的其他预览或统计不能混用。未提供ID时，仅唯一当前完整比较、两期各一条且与原始图点逐值一致、无额外聚合的raw图可由宿主绑定；其他情况仍需明确ID。普通图表无需另登记研究备注。"},
+        "evidence_ids": {"description": "本次实际提供的已核 claim ID，或当前会话已有的研究 evidence_id，多个 ID 使用英文逗号分隔。每个 ID 均须经原回执绑定当前数据完整身份；同时使用 result_ref 时，还须绑定同一个生产者回执及结果 SHA。同来源同版本的其他预览或统计不能混用。purpose=evidence/insight须显式选择本次提供的准确证据ID；缺ID按原提案修正通道返回，不从图点或标题猜测证据。普通图表无需另登记研究备注。"},
         "result_ref": {"description": "工具返回的 tool_outputs/..._detail.json 引用。须有唯一当前数据来源，直接绘制其chart_data；可附data作同源身份断言，不得与data_json并用。purpose=evidence/insight时所有evidence_ids须绑定本result_ref的同一生产者receipt、结果SHA及当前数据完整身份；仅同源同版不充分。curve_fitting 使用 x_col=x、y_col=actual,power_fit（或工具返回的最佳族）。"},
     },
 )

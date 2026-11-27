@@ -65,7 +65,8 @@ def turn(loop,question,author,streaming):
 ])
 def test_knowledge_proposal_never_exempts_uncomputed_data(engine,streaming,question,fake,tmp_path):
     loop,_=engine;author=FixedAuthor(fake,verdict='gap')
-    assert len(loop.context.workspace.get('orders'))==12
+    from tests.support.publication_inputs import read_original_frame
+    assert len(read_original_frame(loop,'orders'))==12
     body,events=turn(loop,question,author,streaming)
     assert fake not in body and len(author.generations)==len(author.reviews)==1
     assert not loop.context.analysis_state.tool_receipts
@@ -271,7 +272,8 @@ def test_normal_typed_generation_preserves_numeric_knowledge_admission(engine):
 def test_original_orders999_response_alone_never_authorizes_publication(engine,review_mode):
     loop,_=engine;author=FixedAuthor('orders共有999条记录。',review_mode=review_mode)
     body,_=turn(loop,'orders共有多少条记录？',author,False)
-    assert len(loop.context.workspace.get('orders'))==12
+    from tests.support.publication_inputs import read_original_frame
+    assert len(read_original_frame(loop,'orders'))==12
     assert author.answer not in body and len(author.generations)==len(author.reviews)==1
     assert all(r['status']!='answered' for r in loop._accepted_answer['requirement_outcomes'])
     assert not loop.context.analysis_state.tool_receipts
