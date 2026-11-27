@@ -1437,6 +1437,7 @@ def _measurement_candidates(context, matches):
     if records.integrity_status != 'ok':
         return
     history = None
+    eligible = None
     for record in records.records.values():
         mapping = record.resolution_params.get('measurement_mapping', {})
         if not mapping or 'source_declaration' in mapping or not matches(mapping):
@@ -1444,6 +1445,10 @@ def _measurement_candidates(context, matches):
         try:
             if history is None:
                 history = load_canonical_history(session_id)
+                from data_agent.agent.request_requirements import confirmation_ids_for_request
+                eligible = confirmation_ids_for_request(context.analysis_state, history.messages, records.records)
+            if eligible is not None and record.confirmation_id not in eligible:
+                continue
             candidate = context.workspace._publication_measurement_candidate(
                 session_id=session_id, turn_id=record.turn_id, canonical_history=history, **mapping)
             if candidate is not None:

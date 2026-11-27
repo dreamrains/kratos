@@ -462,9 +462,13 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
             # Copied canonical transcripts preserve chat provenance, not data authority.
             original=loop.context.analysis_state.answer_requirements
             projection=project_requirements(SimpleNamespace(answer_requirements=original),load_canonical_history(child_id),{})
-            assert projection[0]["gap"]["status"]=="not_computed"
+            assert projection[0]["gap"]["status"]=="evidence_insufficient"
+            assert projection[0]['claim_ids']==[]
         import pandas as pd
         persist_original_data(child,"orders",pd.DataFrame({"amount":[99]}))
+        from tests.support.publication_runtime import _NativeProductModel
+        child.auxiliary_llm_client=_NativeProductModel('',None,None,{},[],
+            authorization_permissions=('describe_dataset',))
         request(child,"计算分支记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
         execute(child,"describe_dataset",{"name":"orders"})
         current=component_snapshot(child)

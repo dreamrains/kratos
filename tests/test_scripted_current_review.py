@@ -199,11 +199,13 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
                 elif position['path']==['value']:
                     assert json.loads(part['text']) in [{key:value} for key,value in expected_outputs.items()]
             proposals=[p for p in request['parts'].values() if p['purpose']=='business_obligation']
-            assert len(proposals)==(1 if case=='effect_only' else 3 if proposed else 0)
+            assert len(proposals)==(1 if case=='effect_only' else 2 if case.startswith('bound_') else 3 if proposed else 0)
             if proposals and case!='effect_only':
+                expected={('measurement','rows',()),('measurement','sum',('amount',))}
+                if not case.startswith('bound_'):expected.add(('measurement','calendar_days',()))
                 assert {(p['scope']['business_obligation']['kind'],p['scope']['business_obligation']['scope']['quantity'],
                          tuple(p['scope']['business_obligation']['scope'].get('metrics',[]))) for p in proposals}=={
-                    ('measurement','rows',()),('measurement','sum',('amount',)),('measurement','calendar_days',())}
+                    *expected}
             if native:
                 for label,value,unit in [('记录数',12,'条'),('amount：sum',120,None),('观测日期含首尾日数',12,'天')]:
                     rows=[c for c in request['claims'] if c.get('dataset')=='f_sales' and c['label']==label]
@@ -272,7 +274,8 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
         assert not any(i['code']=='audit_obligation_result' for i in answer['issues'])
     if case=='effect_only':
         assert not any(t['kind']=='claim' and t['disposition']=='accepted' for t in answer['render_trace'])
-        assert all(item['key'] in answer['body'] for item in program['arguments']['outputs'])
+        from tests.support.rendered_text import visible_text
+        assert all(item['key'] in visible_text(answer['body']) for item in program['arguments']['outputs'])
     assert raw['replay']['code']==program['arguments']['code']
     assert all(c['target']['completion_gap']['status']=='evidence_insufficient'
         for c in answer['source_snapshot']['claims'] if c['target'].get('tool')=='run_python')

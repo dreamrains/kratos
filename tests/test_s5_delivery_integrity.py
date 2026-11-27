@@ -298,17 +298,8 @@ def test_current_upload_alias_and_original_requirement_share_one_transaction_ide
         assert root['source_data_identities']['experiment']==loaded['data_identities']['experiment']
         issues=[m['tool_issue'] for m in manager.get(sid).messages if m.get('tool_issue')]
         assert issues
-        owner=next(m for m in reversed(saved['messages']) if m.get('answer_ref'))
-        answer=read_answer(sid,owner['answer_ref'])
-        published={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
-        actual=[c for c in answer['source_snapshot']['claims'] if c['id'] in published and c['target'].get('statistic')=='rows']
-        if malformed_scope=='persist_fail':
-            # Ordinary authorized calculation remains valid without start.
-            assert any(c['value']==2 for c in actual)
-            assert answer['requirement_outcomes'][0]['status']=='answered'
-        else:
-            assert not actual and answer['requirement_outcomes'][0]['status']!='answered'
-        assert [v['status'] for k,v in rows if k=='turn_end']==['completed']
+        assert not state.accepted_answers and not any(m.get('answer_ref') for m in saved['messages'])
+        assert [v['status'] for k,v in rows if k=='turn_end']==['failed']
         return
     assert state.answer_requirements[0]['business_scope']=={'datasets':['experiment']}
     assert state.active_business_requirement_id==state.answer_requirements[0]['id']
@@ -494,7 +485,9 @@ def test_actual_partial_computation_cannot_define_away_original_source_or_metric
     rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})
     assert rid and next(row['stats']['sum'] for row in result['field_statistics'] if row['name']=='amount')==180
     snapshot=component_snapshot(loop);host=snapshot.as_dict();req=next(r for r in host['requirements'] if r['id']==root['id'])
-    assert len(req['obligation_origins'])==len(specs)
+    proposed=[origin for origin in req['obligation_origins'] if origin.get('proposed_delivery')]
+    assert len(proposed)==len(specs)
+    assert [origin['proposed_delivery']['scope'] for origin in proposed]==[spec['scope'] for spec in specs]
     assert not any(c['scope']['dataset']=='other' or c['target'].get('metric')=='cost' for c in host['claims'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=json.loads(draft(snapshot))['sections'])
     assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='partial'

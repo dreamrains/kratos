@@ -94,36 +94,12 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
         receipt_ids={r['id'] for r in state.tool_receipts if selected.intersection(r.get('requirement_ids',[]))}
     claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id,
         receipt_ids=receipt_ids,hypothesis_refs=state.hypothesis_sets)
-    _,projection=project_deliveries(state.answer_requirements,claims,artifacts,
+    rows,projection=project_deliveries(state.answer_requirements,claims,artifacts,
         effects=effects,product_gaps=gaps,state=state)
     if bindings is None:
-        bindings={}
-        for record in state.answer_requirements:
-            data={key:list(dict.fromkeys(ref for delivery in record.get('necessary_deliveries',())
-                    for ref in projection.get(delivery['id'],{}).get(key,())))
-                  for key in ('claim_ids','artifact_ids','effect_ids')}
-            data={key:ids for key,ids in data.items() if ids}
-            pending=[]
-            for delivery in record.get('necessary_deliveries',()):
-                result=projection.get(delivery['id'])
-                if result and result['gap']:
-                    scope=delivery['scope']
-                    pending.append({'id':delivery['id'],'kind':delivery['kind'],
-                        'datasets':scope.get('datasets',[]),'metrics':scope.get('metrics',[]),
-                        'quantity':scope.get('quantity'),'status':result['gap']['status'],
-                        'hypothesis_ids':scope.get('hypothesis_ids',[])})
-            if pending:data['pending_deliveries']=pending
-            projected_gaps=[projection[d['id']]['gap'] for d in record.get('necessary_deliveries',())
-                            if d['id'] in projection and projection[d['id']]['gap'] is not None]
-            if projected_gaps and len({gap['status'] for gap in projected_gaps})==1:
-                # Transfer the actual delivery result; this fixture does not
-                # invent a priority between different missing obligations.
-                # Mixed statuses stay explicit in pending_deliveries; callers
-                # owning a root verdict supply bindings themselves.
-                data['gap']={'status':projected_gaps[0]['status'],
-                             'reason':'；'.join(dict.fromkeys(gap['reason'] for gap in projected_gaps))}
-            if record.get('purposes'):data['open_purposes']=list(record['purposes'])
-            bindings[record['id']]=data
+        from data_agent.agent.publication.requirements import bind_requirements
+        bindings=bind_requirements(state,claims,artifacts,effects=effects,
+            product_gaps=gaps,catalogue_projection=(rows,projection))
     requirements=project_requirements(state,history,bindings)
     for requirement in requirements:
         requirement['verified_limits']=deepcopy((verified_limits or {}).get(requirement['id'],[]))
@@ -162,7 +138,13 @@ def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()
     current_read=read if read is not None and read.snapshot.digest==snapshot.digest else None
     disclosure=current_read.review_context.get('current_disclosure') if current_read is not None else None
     quantities=current_read.quantity_refs if current_read is not None else None
-    projection=current_read.projection if current_read is not None else None
+    if current_read is not None:
+        projection=current_read.projection
+    else:
+        from data_agent.agent.publication.deliveries import project_deliveries
+        host=snapshot.as_dict()
+        _,projection=project_deliveries(loop.context.analysis_state.answer_requirements,
+            host['claims'],host['artifacts'],effects=host['effects'],state=loop.context.analysis_state)
     if (service is None or service.snapshot.digest!=snapshot.digest or service.current_disclosure!=disclosure
             or service.quantity_refs!=quantities or service.delivery_projection!=projection):
         service=PublicationService(snapshot,auditor=lambda request:_review_once(loop,request),
