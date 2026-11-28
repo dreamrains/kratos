@@ -270,8 +270,10 @@ def bind_author_draft(draft: AuthorDraft, view: dict) -> dict:
 
     A name is the slot the host already shows the model: a product slot for a
     product marker; a scalar slot of the public reference catalogue, or a
-    declared value, for a value marker. An unknown name stays literal text
-    with a local diagnostic; nothing similar is chosen in its place.
+    declared value, for a value marker. An item that names something not
+    offered carries an ``issue`` and keeps the marker as literal text, so the
+    entry can hold that block back with a diagnostic; nothing similar is
+    chosen in its place.
     """
     references = view.get('answer_references') or {}
     products = view.get('product_slots') or {}
@@ -283,33 +285,40 @@ def bind_author_draft(draft: AuthorDraft, view: dict) -> dict:
                             'reason': '声明id不能覆盖真实产品或标量身份。'})
     content, selected = [], []
     for block in draft.blocks:
+        issue = None
         if block['kind'] == 'product':
             if block['name'] in products:
                 selected.append(block['name'])
                 content.append({'kind': 'product', 'slot': block['name'], 'line': block['line']})
                 continue
-            diagnostics.append({'code': 'product_reference_unknown', 'line': block['line'],
-                                'name': block['name'], 'reason': '引用的产品不存在或不可读。'})
-            content.append({'kind': 'text', 'style': 'paragraph', 'line': block['line'],
-                            'runs': [{'text': '[[product:%s]]' % block['name']}]})
-            continue
-        if block['kind'] != 'text':
+            issue = {'code': 'product_reference_unknown', 'name': block['name'],
+                     'reason': '引用的产品不存在或不可读。'}
+            runs = [{'text': '[[product:%s]]' % block['name']}]
+        elif block['kind'] != 'text':
             content.append({'kind': block['kind'], 'text': block['text'], 'line': block['line']})
             continue
-        runs = []
-        for run in block['runs']:
-            name = run.get('ref')
-            if name is None:
-                runs.append(run)
-            elif name in declared:
-                runs.append({'ref': name, 'declared': True})
-            elif name in references and references[name].get('kind') in SCALAR_KINDS:
-                runs.append({'ref': name})
-            else:
-                diagnostics.append({'code': 'value_reference_unknown', 'line': block['line'], 'name': name,
-                                    'reason': '引用不存在或不可读，不替换成相似对象。'})
-                runs.append({'text': '[[value:%s]]' % name})
-        content.append({'kind': 'text', 'style': block['style'], 'line': block['line'],
-                        'runs': _joined(runs)})
+        else:
+            runs = []
+            for run in block['runs']:
+                name = run.get('ref')
+                if name is None:
+                    runs.append(run)
+                elif name in declared:
+                    runs.append({'ref': name, 'declared': True})
+                elif name in references and references[name].get('kind') in SCALAR_KINDS:
+                    runs.append({'ref': name})
+                elif issue is None:
+                    issue = {'code': 'value_reference_unknown', 'name': name,
+                             'reason': '引用不存在或不可读，不替换成相似对象。'}
+                    runs.append({'text': '[[value:%s]]' % name})
+                else:
+                    runs.append({'text': '[[value:%s]]' % name})
+            runs = _joined(runs)
+        item = {'kind': 'text', 'style': block['style'], 'line': block['line'], 'runs': runs}
+        if issue is not None:
+            diagnostics.append({'code': issue['code'], 'line': block['line'], 'name': issue['name'],
+                                'reason': issue['reason']})
+            item['issue'] = issue
+        content.append(item)
     return {'content': content, 'products': selected, 'calculations': draft.calculations,
             'diagnostics': diagnostics, 'indivisible': draft.indivisible}

@@ -42,7 +42,8 @@ def expression_schema(catalog=None):
             return leaf
         return {'oneOf': [leaf, {'type': 'object', 'additionalProperties': False,
             'required': ['op', 'inputs'], 'properties': {'op': {'enum': list(OPERATIONS)},
-                'inputs': {'type': 'array', 'minItems': 1, 'maxItems': 2, 'items': node(depth + 1)}}}]}
+                'inputs': {'type': 'array', 'minItems': 1, 'maxItems': MAX_FACTORS,
+                           'items': node(depth + 1)}}}]}
     result = node(1)
     result['description'] = ('二元运算的叶必须来自同一完整产品（相同claim_id），且原量、单位和口径相同；'
         '不能混算多个标量产品。已有变化率或成本每单等结果直接ref原工具产品叶；不同原量的比率须先由原工具核定。')
@@ -212,15 +213,18 @@ def _evaluate(expression, catalog, precision, hypothetical_scale):
         if op == 'raw':
             return result
         if op in _VARIADIC:
+            # The approved operand rule of the binary operations: one complete product,
+            # the same original quantity, unit and scope.
+            if any(o['group'] is None or o['group'] != a['group'] or o['dimension'] != a['dimension']
+                   or o['unit'] != a['unit'] for o in operands):
+                _fail('operand', '一层派生须来自同一完整产品的同原量、同单位和同口径。')
             if op == 'sum':
-                # Only quantities of one unit add up; an unknown unit adds only within its own group.
-                if any(o['dimension'] != a['dimension'] or o['unit'] != a['unit']
-                       or o['source_unit'] != a['source_unit'] for o in operands):
-                    _fail('operand', '求和须来自同一单位；不同或未知单位的数量不能相加。')
                 scales = {o['scale'] for o in operands}
                 if len(scales) != 1:
                     result['scale'] = None
             else:
+                if any(o['scale'] == 'percent' for o in operands):
+                    _fail('unit', '乘积不能直接使用已按百分数显示的值。')
                 # A product invents no unit or currency: it is a derived quantity that
                 # no longer shares a unit or an arithmetic group with its factors.
                 result.update(unit='raw', dimension=('derived',), group=None, scale=None,

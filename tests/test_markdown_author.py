@@ -175,14 +175,17 @@ def test_marker_names_are_the_slots_the_host_already_offers():
 
 
 def test_unknown_names_stay_literal_with_a_local_diagnostic_and_nothing_is_guessed():
-    draft = parse_author_markdown('合计 [[value:q000000000]] 与 [[value:t5t5t5t5t5]]。\n\n[[product:product_9]]')
+    draft = parse_author_markdown('合计 [[value:q000000000]] 与 [[value:t5t5t5t5t5]]。' + chr(10) * 2 + '[[product:product_9]]')
     bound = bind_author_draft(draft, _view())
 
     assert [(row['code'], row['name']) for row in bound['diagnostics']] == [
-        ('value_reference_unknown', 'q000000000'), ('value_reference_unknown', 't5t5t5t5t5'),
-        ('product_reference_unknown', 'product_9')]
+        ('value_reference_unknown', 'q000000000'), ('product_reference_unknown', 'product_9')]
+    # each affected item carries its first problem and keeps the marker as text
+    assert bound['content'][0]['issue'] == {'code': 'value_reference_unknown', 'name': 'q000000000',
+                                           'reason': '引用不存在或不可读，不替换成相似对象。'}
     assert bound['content'][0]['runs'] == [{'text': '合计 [[value:q000000000]] 与 [[value:t5t5t5t5t5]]。'}]
-    assert bound['products'] == [] and bound['content'][1]['runs'] == [{'text': '[[product:product_9]]'}]
+    assert bound['products'] == [] and bound['content'][1]['issue']['code'] == 'product_reference_unknown'
+    assert bound['content'][1]['runs'] == [{'text': '[[product:product_9]]'}]
 
 
 def test_a_declared_value_is_marked_for_the_arithmetic_owner_and_cannot_shadow_a_slot():
