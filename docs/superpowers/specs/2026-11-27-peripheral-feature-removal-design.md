@@ -1,5 +1,7 @@
 # 外围功能删除与核心分析保留设计
 
+2026-11-28适用性更新：外围范围不扩大；最终诊断后按C01—C04同步三PRD、核心设计和唯一计划。已退出模块只核剩余消费者，不能再次列为待删生产者。本设计的历史定位不代表当前源码存在性或通过。独立C14、B／默认作者修复、逐成员披露、业务账本、事务回滚和生产重算现已按用户裁决退出目标；涉及共享职责以下按当前表述替代。
+
 日期：2026-11-27（Asia/Shanghai）。2026-11-27，用户已确认4b17993e阶段性结束并授权合并；外围文档04aac2a9已纳入[唯一计划](../plans/2026-11-04-requirements-convergence-plan.md)原§7.2.11／16／17。范围已批准。e1c43566文档合并时，代码删除／共享职责与测试迁移尚未实施，行为未验；该检查点仅含文档。用户随后已明确恢复同包实施及离线／HTTP／浏览器验证；当前实施、候选和未验项只归唯一计划，不沿用本段历史状态作当前结论。
 
 本设计维护已批准的稳定删除边界与保留职责，不维护第二份实施计划、负责人、候选、进度或完成台账。正式安排仍只进入[唯一实施计划](../plans/2026-11-04-requirements-convergence-plan.md)。原[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)已同步本次批准的范围差异；当前任务、候选和状态只归唯一计划。
@@ -10,7 +12,7 @@
 
 隔离分支为 `codex/peripheral-removal-docs-20261127`，文档基线为 `fe0fb5aedf8f38a1fd9450cdc701ff148779a710`。源码定位参考该基线及此前主工作树的只读观察，不携入其未提交源码、测试或计划 WIP。已核主树阶段检查点4b17993e；仅合并04aac2a9文档增量，未带回旧计划。实施时仍按现行候选反查全部消费者。
 
-本次具名裁减优先于之前“保留只读知识／项目规则／会话索引／会话导出／工作台”的目标条款；其他分析方法、数值、权限、审核和历史合同保持。该优先关系现为唯一计划的当前批准范围，不表示代码已退出这些功能。文档完成不等于生产删除或验收通过。
+本次具名裁减优先于之前“保留只读知识／项目规则／会话索引／会话导出／工作台”的目标条款；其他分析方法与数值保持；权限、审核和历史保证按最新C01—C04及A01—A08具名变更。该优先关系现为唯一计划的当前批准范围，不表示代码已退出这些功能。文档完成不等于生产删除或验收通过。
 
 ## 2 删除边界与核心保留合同
 
@@ -24,7 +26,7 @@
 | 右侧工作台 | 侧栏、窄屏抽屉、结果聚合／待验证列表／侧栏建议投影、/trust 和专属持久缓存 | 网页聊天、上传、SSE、确认、停止、当前运行、正文首次有用结果、正文证据、图表、历史／刷新／冷读 |
 | 配套网页 | 知识页、会话搜索和索引页、规则与记忆残留入口、会话及单答导出菜单／按钮／图标、工作台相关页面状态 | 模型设置、静态方法材料页、项目空间最小新建／选择／分组、会话列表、产物弹窗中的保留文件查看与下载 |
 
-项目规则文件不能与宿主权限政策混同；删除规则服务不取消 C14、来源版本、路径、方法适用性、披露和确认守卫。会话搜索索引不能与计算证据混同；删除索引不删除完整结果、方法、回执、来源血缘、精确引用或接受答案。
+项目规则文件不能与宿主权限政策混同；独立C14及其业务范围合同按DEC-A01退出；规则服务删除后仍保真实来源版本、会话／路径、方法实际参数、必要确认与资源守卫，披露语义由主模型和原一次审核判断。会话搜索索引不能与计算证据混同；删除索引不删除完整结果、方法、回执、来源血缘、精确引用或接受答案。
 
 ## 3 成本与产品影响
 
@@ -53,9 +55,9 @@
 
 | 现有属主 | 需要调整的职责 | 保留条件 |
 | --- | --- | --- |
-| `agent/loop.py`、`prompts.py` | 删 _build_retrieval_query、知识服务、project_rules 快照、domain_knowledge／experience_log 及相关缓存；删提交后导出初始化／事件／通知 | current_request_message、当前原问／有效修订、user_requirements、无数据恢复提示、工具面与正常请求出口保留；no_data_recovery 当前借 project_rules 参数传入，须改归现有请求上下文 |
-| `session/history.py` | 删 _try_index_session_evidence 的保存／回退调用、session_knowledge_dir、提交 AA 时的 workbench_answer_scope／workbench_answers 写入及对应回滚字段 | 规范 JSON／JSONL 历史、原始工具对、transcripts／tool_outputs、提交事务／CAS、AcceptedAnswer／引用与回滚保持 |
-| `agent/analysis_state.py` | 删 workbench_answers 的字段、序列化、读取与失效清理 | accepted_answers、evidence_records、tool_receipts、假设／必要义务和来源状态保留；不将旧字段变成新请求运行权威 |
+| `agent/loop.py`、`prompts.py` | 删 _build_retrieval_query、知识服务、project_rules 快照、domain_knowledge／experience_log 及相关缓存；删提交后导出初始化／事件／通知 | 原消息／有效修订、实际来源票据、无数据恢复提示、工具面与正常请求出口保留；user_requirements仅真实表达输入可保，旧业务义务投影退出；no_data_recovery保当前request_context接线，不恢复借project_rules供料的旧参数 |
+| `session/history.py` | 删 _try_index_session_evidence 的保存／回退调用、session_knowledge_dir、提交 AA 时的 workbench_answer_scope／workbench_answers 写入及对应回滚字段 | 规范 JSON／JSONL 历史、原始工具对、transcripts／tool_outputs、必要提交事务／并发、AcceptedAnswer／准确读取及会话分支保持，不做业务状态事务回滚 |
+| `agent/analysis_state.py` | 删 workbench_answers 的字段、序列化、读取与失效清理 | accepted_answers、evidence_records、tool_receipts、假设、真实执行记录和来源状态保留，宿主业务义务账本退出；不将旧字段变成新请求运行权威 |
 | `config.py`、`project_manager.py` | 删 knowledge_dir 自动创建；修正关于长期知识归属的失效说明 | workspace／sessions／projects 命名空间、SQL 配置、模型设置与隔离保留 |
 | `migration.py` | 删除 collect_legacy_project_knowledge_for_review 及专属调用／测试 | 真实数据与会话迁移职责保留；不新增清空历史知识的迁移脚本 |
 | `agent/repl.py`、`tools/registry.py` | 删 /export、相关 help／报告替代提示、知识三工具、导出能力／分组／效果角色及 schema；搜索与默认工具面同步 | list_skills、get_analysis_summary、静态材料、/compact、会话／回退／分析命令和 data export 保留，不按 knowledge／report 字符串整组盲删 |
@@ -65,9 +67,9 @@
 | 现有模块 | 退出的专属职责 | 不得连带删除 |
 | --- | --- | --- |
 | `agent/operation_contracts.py`、`operation_effects.py` | CONVERSATION_OPERATIONS、格式归一化、会话／当前回复来源绑定、deferred 状态、导出文件效果与权限范围 | 数据载入、清洗变换、数据导出、程序、业务和记录操作的真实合同与回执 |
-| `agent/request_requirements.py` 与 Loop 调用点 | 仅服务会话导出的 record_operation_delivery_failure 和原操作失败登记接线 | 原问、必要交付、有效修订、源变／撤回／确认及其他真实失败 |
+| `agent/request_requirements.py` 与 Loop 调用点 | 仅服务会话导出的 record_operation_delivery_failure 和原操作失败登记接线 | 原问与有效修订、真实源变／撤回／确认及其他实际失败；不保宿主义务／必要范围分母 |
 | `publication/facts.py`、`snapshots.py` | deferred_report_titles、导出来源与标题快照／终检供料 | 计算事实、原件、产品、来源及正式提交终检 |
-| `publication/service.py`、`live_review.py`、`runtime.py`、`renderer.py` | report_title 提议／审核／保留、导出标题专属 trace、export_report_deliveries、后置导出事件／效果呈现 | 原一次开放内容审核、图表／表格标题、事实与方法、B／repair／失败保留和正式正文 |
+| `publication/service.py`、`live_review.py`、`runtime.py`、`renderer.py` | report_title 提议／审核／保留、导出标题专属 trace、export_report_deliveries、后置导出事件／效果呈现 | 原一次开放内容审核、图表／表格标题、事实与方法、同次审核部分保留／有限纠正、失败状态和正式正文 |
 | `publication/review_rules.py` 及 `answer_references.py`、`turns.py`、`continuation_view.py`、`answer_source.py` 等 | 文件项目规则生产、规则层解析、rule_context／rules_json 运行供料及仅为该服务存在的比对／缓存；逐消费者删除，不能留空对象壳维持旧服务 | review_method_preconditions 对应的方法条件目录、真实工具参数、当前请求约定、来源／权限／方法适用性和准确原答复用 |
 | `publication/products.py`、`answer_source.py`、`session/public_messages.py` | 删除新导出操作专属成员识别、报告产物适配与已退职责；接回保留的当前正文产品投影 | 精确正式成员、方法详情、已审解释／建议、假设与原证据；历史数据不反授当前执行权 |
 
@@ -79,11 +81,11 @@
 
 ### 5.1 工作台共享职责的迁移
 
-当前 `/api/sessions/<session_id>/trust` 除工作台数据，还返回 `inflight_reply` 和 `inflight_revision`；前端正文据此展示“已核结果，解释待交付”。`history.commit_accepted_answer` 还写工作台缓存。两者必须与删除工作台同包拆开。
+旧工作台设计曾将inflight_reply／inflight_revision挂在/trust，并以“已核结果，解释待交付”提示。该历史定位不能恢复/trust、workbench缓存、全量默认产品展示或第二AA索引；已退模块不重建。
 
-服务正文的当前产品选择归现有 `publication/products.py`，复用已有真实产品、披露投影和 Renderer；迁出 current_results 中本轮正文需要的部分及必要渲染，不搬运历史工作台聚合、verified_total、侧栏待办或第二 AA 索引。现有 `/api/sessions/<session_id>/analysis` 承接同轮的 `inflight_reply`／`inflight_revision`；`/run-state` 保持轻量，运行／产品版本变化才读取产品，不每次轮询重建全部历史。
+正文继续沿现有SSE、/run-state及确有活消费者的/analysis接线展示运行进度、明确标记的草稿和受控产品占位；真正可见产品须是主模型已选择并经宿主实际访问投影的原件。草稿产品有真实工具结果不等于整答已审核；不得使用“正式完成／审核已通过”的旧提示。组件更新按实际运行／产品版本触发，不轮询重建全部历史，不新建持久预览库或另一渲染器。
 
-宿主仍核真实 session、turn、当前 request、已核 receipt、产品 SHA／版本、方法详情和披露范围；错轮、源变、缺原件、冷读无本轮活属主时不冒出当前结果。正式完成仍只来自可靠保存后的同一 AA／reply；先行结果不得标成已完成。断连后观察与 SSE 使用同一实际身份，不新建运行器、持久预览缓存、第二渲染器或模型调用。
+实际session／turn／request、来源版、产品身份／读权和必要方法仍核；披露语义交主模型／原审核，不恢复逐成员证明。错轮／坏原件不冒当前结果。正式完成来自可靠保存后的同一AA／reply；草稿可先见、可纠正／删除，刷新／断连／旧答读分别按真实状态展示。
 
 ### 5.2 前端清理
 
@@ -92,7 +94,7 @@
 | `web/templates/index.html` 的 analysisWorkbench／drawer | 右侧 aside、打开／关闭按钮、遮罩、折叠、侧栏页签、键盘捕获、窗口事件和关联 inert | 聊天主区、真实确认卡、正常滚动及主交互焦点 |
 | 同文件参考资料页面 | 知识库、会话搜索、全局搜索、重新索引、记忆／规则残留入口 | 原静态方法材料内容，不为剩余单栏目新建管理系统；模型设置保留 |
 | 同文件会话菜单／回复气泡／产物弹窗 | 整会话和单答复导出、当前答复导出菜单、图标与格式选择 | 复制正文、会话打开／分组、实际图／数据文件查看下载及产物弹窗 |
-| `web/static/js/app.js` | 删 knowledge／evidence／global search 状态与方法、indexEvidence、loadTrustView／trustView、抽屉和工作台辅助、lastWorkbenchResult、exportSession／exportConversation／exportSingleReply；观察者改读保留的 analysis 结果 | 上传、SSE、停止、确认、模型设置、手动压缩、刷新／冷恢复、正文证据及产物访问 |
+| `web/static/js/app.js` | 删 knowledge／evidence／global search 状态与方法、indexEvidence、loadTrustView／trustView、抽屉和工作台辅助、lastWorkbenchResult、exportSession／exportConversation／exportSingleReply；观察者改读保留的运行／正文草稿／正式AA，/analysis仅在实际活消费者需要时保留，不是工作台 | 上传、SSE、停止、确认、模型设置、手动压缩、刷新／冷恢复、正文证据及产物访问 |
 | `web/static/css/app.css` | 删专属工作台／检索／记忆／导出样式与不可达选择器 | 正文证据 details 当前复用 workbench-conclusion-details，先改为正文证据命名再清理；共享布局／方法页／设置样式保留 |
 | `web/blueprints/chat.py`、`sessions.py`、`app.py`、`capabilities.py`、`artifacts.py` | 删后置导出通知、退休路由／blueprint 注册／能力声明；文件拒绝提示不再指向已删 reply export | 正常终态／错误通知、会话和正式证据读取、受控文件服务及私有原件拒绝；不能因删导出开放 AA／transcripts／tool_outputs |
 
@@ -112,9 +114,9 @@
 
 会话历史、JSONL、压缩 transcripts、完整 tool_outputs、计算结果、回执、源版／血缘、图原件、正式 AA 与原始需求／失败证据保持原字节及摘要。已有真实知识、记忆、规则文件和 SQLite、旧导出文件作为历史资料保留，停止运行读取和自动创建，不自动清空、重写或批量搬迁。仓库分发的旧示例配置与真实历史资料先区分；示例运行配置退出，原版本在 Git 可追溯。
 
-历史查看不恢复退休规则／检索／导出作者；仍有权限的静态产物走原有受控文件读取，私有 AA、transcripts 和完整工具原件不变成任意公开下载。删除工作台缓存只影响活动状态中的退休字段，不改旧 AA 文件。纯历史查看与当前请求复用分责：后者仍核当前来源、许可、实际参数及有效修订，旧规则快照不能对新请求生效。
+历史查看不恢复退休规则／检索／导出作者；仍有权限的静态产物走原有受控文件读取，私有 AA、transcripts 和完整工具原件不变成任意公开下载。删除工作台缓存只影响活动状态中的退休字段，不改旧 AA 文件。纯历史查看与当前请求复用分责：后者仍核当前来源、实际读权／对象版本、参数和有效修订，不再要求C14或逐成员披露证明，旧规则快照不能对新请求生效。
 
-`pyproject.toml` 和 `uv.lock` 删除 xhtml2pdf 专用依赖；mistune 如仅用于独立测试解析，改为开发依赖，否则删除。Flask、Jinja、KaTeX／字体、Plotly、Kaleido、SQLAlchemy、PyYAML 和分析库按真实保留消费者核定，不能因为旧导出或知识曾使用就整包移除。网页入口、CLI 和现有分析方法不改。
+`pyproject.toml` 和 `uv.lock` 删除 xhtml2pdf 专用依赖；冻结Markdown作者解析将复用mistune，独立测试观察也使用它；按目标保运行依赖，接线仍待实施；不再以报告导出退出推定它无用途。Flask、Jinja、KaTeX／字体、Plotly、Kaleido、SQLAlchemy、PyYAML 和分析库按真实保留消费者核定，不能因为旧导出或知识曾使用就整包移除。网页入口、CLI 和现有分析方法不改。
 
 ## 7 原始需求与目标差异追溯
 
@@ -155,8 +157,8 @@
 | 层次 | 必须覆盖 | 范围限制 |
 | --- | --- | --- |
 | 静态退出与收集 | 无活 import／工具注册／SDK schema／提示供料／索引创建／后台路径；退休路由消失，前端没有残留 fetch／按钮／样式依赖 | 普通知识咨询、knowledge 语义标签、通用参考及历史文件中的旧名字不是应一律清零的退休符号 |
-| 离线方法与正常链 | 简单统计、咨询、混合请求、多源、方法全模式、证据／假设／建议；正常／B／repair／失败／取消／保存回滚 | 先具名必要诊断，再完整受影响／相关及全库 full-offline，沿现有 run_regression.py；原未修失败、缺原件、未到达保留 |
-| HTTP 和持久化 | 会话、analysis／run-state、SSE、准确 replies/evidence、压缩、回退／undo、确认恢复、重启及图／数据下载 | 新结果与准确原 AA 一致；错 session／turn／SHA／版本／权限、缺原件仍拒，原件字节不改 |
+| 离线方法与正常链 | 简单统计、咨询、混合请求、多源、方法全模式、证据／假设／建议；正常／同次有限纠正／审核不可用／部分保留／失败／取消／保存故障 | 先具名必要诊断，再完整受影响／相关及全库 full-offline，沿现有 run_regression.py；原未修失败、缺原件、未到达保留 |
+| HTTP 和持久化 | 会话、analysis／run-state、SSE、准确 replies/evidence、压缩、会话分支、确认恢复、重启及图／数据下载 | 新结果与准确原 AA 一致；错 session／turn／SHA／版本／权限、缺原件仍拒，原件字节不改 |
 | 实际浏览器 | 同会话上传→确认→正文先行结果→正式表图／证据→刷新／冷恢复→真实图／数据文件下载打开；1440px 和现有窄屏键盘 | 右侧工作台和配套页／按钮确实消失，主区无 inert／遮罩／焦点残留；HTTP 或字符串测试不能代视觉／picker／下载 |
 | 响应与成本 | 同候选记录首次有用结果、正式完成时间、范围完整性、重复计算、实际调用／token 与可得费用 | 不凭删除文件或历史不同配置宣称提速，不新设未约定硬 SLO；不为补偿退休功能增加模型／审核层 |
 | 真实 Provider | 唯一计划在候选就绪后规定的冻结原题及相邻例 | 本次文档不启动调用，不沿用历史授权、套餐余额或别批候选证据，固定作者只证编排 |
@@ -165,8 +167,8 @@
 
 ## 9 文档同步与唯一计划衔接
 
-外围设计／三PRD／核心、用户链、上下文设计／180、77导航／README／验收规程随04aac2a9增量合入；本轮更新唯一计划和长期规则中的导出适用边界。原始追溯表原行不改，VP-U07／CP-AC37的会话导出介质具名退出；VP-I02数据导出保留。实现／验证状态只维护在唯一计划§7，不能据文档合并声称代码已删除或验收通过。
+外围设计／三PRD／核心、用户链、上下文设计／180、77导航／README／验收规程随04aac2a9增量合入；本轮更新唯一计划和长期规则中的导出适用边界。原始追溯表原文保档、当前适用列具名更新，VP-U07／CP-AC37的会话导出介质具名退出；VP-I02数据导出保留。实现／验证状态只维护在唯一计划§7，不能据文档合并声称代码已删除或验收通过。
 
 唯一计划原§7.2.11写生产文件／全部消费者／网页／规则和导出链退出；16写分页／SDK职责；17写core全部78函数及其他逐文件删除、独有断言迁移和验收；19—21沿用成本／离线／HTTP／浏览器验证。测试整改不得只追加分支、复制完整流程或另开测试计划；独有断言迁到真实现有属主后，重复源函数／专用文件同包立即删除。
 
-当前停点为文档检查点；恢复实施按唯一计划§7.4，不自动测试或调用Provider。实施后同步user_guide／实际运行材料及依赖，保用户数据／历史原件；原实现检查点4b17993e仍待验，不用新文档提交冒代码候选。
+当前停点为文档更新；恢复实施按唯一计划§7.3，不自动测试或调用Provider。实施后同步user_guide／实际运行材料及依赖，保用户数据／历史原件；原实现检查点4b17993e仍待验，不用新文档提交冒代码候选。
