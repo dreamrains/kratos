@@ -188,7 +188,9 @@ def _actual_product(engine,rate,expected_rounded,wrong_display):
     from data_agent.tools.registry import ToolDefinition
     owner=loop.context.analysis_state.answer_requirements[0]
     _,projected=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'])
-    gap=projected[owner['necessary_deliveries'][0]['id']]['gap']
+    from data_agent.agent.request_requirements import business_delivery_proposals
+    delivery,=business_delivery_proposals(owner)
+    gap=projected[delivery['id']]['gap']
     assert gap and gap['status']=='evidence_insufficient'
     snapshot=component_snapshot(loop,bindings={rid:{'claim_ids':host['requirements'][0]['claim_ids'],'gap':gap}})
     host=snapshot.as_dict()

@@ -104,7 +104,8 @@ def test_ac05_artifact_write_failure_does_not_commit_packet(engine,monkeypatch):
     before=load_canonical_history(loop.session_id)
     def fail(*a,**k): raise OSError("disk full")
     monkeypatch.setattr(history,"_write_json_atomic",fail)
-    assert persist_component_answer(loop,{"role":"assistant"},body)
+    with pytest.raises(OSError,match='disk full'):
+        persist_component_answer(loop,{"role":"assistant"},body)
     assert load_canonical_history(loop.session_id)==before and not loop.context.analysis_state.accepted_answers
 
 
@@ -119,7 +120,8 @@ def test_ac05_session_save_failure_rolls_back_public_reply_and_packet(engine,mon
     body,error=component_candidate(loop,snapshot=component_snapshot(loop),sections=_component_json.loads(draft(component_snapshot(loop))).get('sections', []));assert error is None
     before=load_canonical_history(loop.session_id)
     monkeypatch.setattr(history,"save_session",lambda *a,**k:(_ for _ in ()).throw(OSError("save failed")))
-    assert persist_component_answer(loop,{"role":"assistant"},body)
+    with pytest.raises(OSError,match='save failed'):
+        persist_component_answer(loop,{"role":"assistant"},body)
     assert load_canonical_history(loop.session_id)==before and not loop.context.analysis_state.accepted_answers
     assert not [m for m in loop.messages if m.get("answer_ref")]
 
@@ -144,7 +146,7 @@ def test_ac10_fact_groups_remain_whole_and_naturally_ordered(engine):
     current=component_snapshot(loop)
     groups=next(c["value"] for c in current.as_dict()["claims"] if c["target"]["tool"]=="run_python")
     assert groups==[{"name":f"segment_{i}","count":i*10,"revenue":i*100} for i in range(12)]
-    assert current.as_dict()['requirements'][0]['gap']['status']=='evidence_insufficient'
+    assert next(c['target']['completion_gap'] for c in current.as_dict()['claims'] if c['target']['tool']=='run_python')['status']=='evidence_insufficient'
 
 
 def test_ac12_scan_limit_is_disclosed_and_detail_ref_closes_omission(engine):

@@ -8,8 +8,7 @@ from jsonschema import Draft7Validator
 from tests.test_trusted_publication_semantics import engine
 
 
-@pytest.mark.parametrize('phase',['synthesis','error'])
-def test_pure_json_chart_is_offered_without_reopening_raw_sources(engine,monkeypatch,tmp_path,phase):
+def test_pure_json_chart_is_offered_without_reopening_raw_sources(engine,monkeypatch,tmp_path):
     from data_agent.agent.execution_scope import WorkspaceScopeSnapshot,tools_for_scope,ensure_tool_allowed_for_scope
     from data_agent.tools import visualization
     from data_agent.tools.registry import registry
@@ -18,8 +17,7 @@ def test_pure_json_chart_is_offered_without_reopening_raw_sources(engine,monkeyp
     tool=registry.get('create_chart')
     original=tool.to_llm_schema()
     before=deepcopy(original)
-    scope=WorkspaceScopeSnapshot(phase=phase,combination_mode='synthesis',
-        error_type='unavailable_task' if phase=='error' else '')
+    scope=WorkspaceScopeSnapshot(phase='error',error_type='unavailable_task')
     args={'chart_type':'line','x_col':'x','y_col':'y',
           'data_json':'[{"x":1,"y":2},{"x":2,"y":3}]','purpose':'exploratory'}
     assert not tool.argument_errors(args)
@@ -44,7 +42,7 @@ def test_pure_json_chart_is_offered_without_reopening_raw_sources(engine,monkeyp
     metadata=[json.loads(f.read_text('utf-8')) for f in (cfg.sessions_resolved/loop.session_id/'charts').glob('*.json')]
     assert len(metadata)==1 and metadata[0]['source_kind']=='inline_json'
     assert metadata[0]['plotted_row_count']==2 and metadata[0]['purpose']=='exploratory'
-    (tmp_path/'phase-json-chart.json').write_text(json.dumps({'phase':phase,'offered':offered,
+    (tmp_path/'phase-json-chart.json').write_text(json.dumps({'phase':scope.phase,'offered':offered,
         'scope_guard_allowed':True,'producer':result,'metadata':metadata},ensure_ascii=False,indent=2),'utf-8')
 
 

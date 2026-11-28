@@ -1341,6 +1341,11 @@ def create_chart(
         else:
             return f"Error: 不支持的图表类型 '{chart_type}'。支持: line, bar, stacked_bar, scatter, box, histogram, heatmap, pie, funnel"
 
+        # The existing chart contract already chose exact categorical labels.
+        # Preserve that role in Plotly before checking numeric coordinate safety.
+        if chart_type in {'bar','stacked_bar'} and x_col and (metadata or {}).get('semantic_roles',{}).get(x_col)=='category':
+            fig.update_xaxes(type='category')
+
         renderability_error = validate_figure_renderability(fig)
         if renderability_error:
             return _chart_error(

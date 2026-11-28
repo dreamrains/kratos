@@ -224,7 +224,8 @@ class TestBuildDataCharacteristicsCard:
         assert "numeric" in card
         assert "categorical" in card
         assert "date" in card
-        assert "ID" in card
+        assert "2 numeric, 1 categorical, 0 date" in card
+        assert "1 identifier-name candidates (unverified)" in card
 
     def test_contains_time_info_with_date_column(self):
         df = pd.DataFrame({
@@ -287,10 +288,11 @@ class TestClassifyColumnType:
         series = pd.Series([1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
         assert _classify_column_type(series) == "numeric"
 
-    def test_int_column_all_unique_is_id(self):
-        """High-cardinality unique integers are classified as ID."""
+    def test_int_column_all_unique_is_only_an_id_candidate(self):
+        """Unique integers remain numeric; uniqueness supplies only a candidate."""
         series = pd.Series(range(10))
-        assert _classify_column_type(series) == "id"
+        assert _is_id_like(series) is True
+        assert _classify_column_type(series) == "numeric"
 
     def test_float_column_with_repeats_is_numeric(self):
         series = pd.Series([1.1, 1.1, 2.2, 2.2, 3.3, 3.3, 4.4, 4.4, 5.5, 5.5])
@@ -300,11 +302,12 @@ class TestClassifyColumnType:
         series = pd.Series(pd.date_range("2024-01-01", periods=10))
         assert _classify_column_type(series) == "date"
 
-    def test_high_cardinality_unique_id(self):
+    def test_high_cardinality_unique_values_remain_numeric(self):
         # High uniqueness ratio, >= 5 values, >= 5 total
         values = list(range(100))
         series = pd.Series(values)
-        assert _classify_column_type(series) == "id"
+        assert _is_id_like(series) is True
+        assert _classify_column_type(series) == "numeric"
 
     def test_string_column_categorical(self):
         series = pd.Series(["A", "B", "A", "B", "C", "A", "B", "C", "A", "B"])
@@ -318,10 +321,11 @@ class TestClassifyColumnType:
         ])
         assert _classify_column_type(series) == "date"
 
-    def test_numeric_id_like_classified_as_id(self):
+    def test_numeric_id_like_candidate_does_not_reclassify_values(self):
         # All unique integers, >= 5 values
         series = pd.Series([1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008])
-        assert _classify_column_type(series) == "id"
+        assert _is_id_like(series) is True
+        assert _classify_column_type(series) == "numeric"
 
 
 class TestIsIdLike:
@@ -628,7 +632,7 @@ class TestEdgeCases:
         assert col_types["num"] == "numeric"  # has repeats, not ID-like
         assert col_types["cat"] == "categorical"
         assert col_types["dt"] == "date"
-        assert col_types["uid"] == "id"
+        assert col_types["uid"] == "numeric"
 
     def test_cross_dataset_with_nan_overlap(self):
         """NaN values should be dropped before computing overlap."""

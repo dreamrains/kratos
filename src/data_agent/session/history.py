@@ -223,8 +223,8 @@ def push_message(session_id: str, message: dict) -> None:
 
 
 @_history_synchronized
-def ensure_native_session_identity(session_id: str) -> None:
-    """Bind the native protocol before its first durable message append.
+def ensure_native_session_identity(session_id: str, *, project_name: str | None) -> None:
+    """Bind native protocol and initial project before the first durable append.
 
     Only the existing native execution owner calls this. Historical sessions
     are never upgraded, and an incomplete protocol write cannot admit a turn.
@@ -244,7 +244,8 @@ def ensure_native_session_identity(session_id: str) -> None:
         return
     # Explicit incompatible protocols and unmarked historical messages were
     # rejected above. Preserve every existing metadata field of a fresh host.
-    _write_json_atomic(path, {**meta, "publication_schema": SCHEMA})
+    _write_json_atomic(path, {**meta, "publication_schema": SCHEMA,
+        "project_name": meta.get("project_name", project_name)})
 
 
 @_history_synchronized

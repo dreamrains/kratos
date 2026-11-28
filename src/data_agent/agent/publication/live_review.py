@@ -520,7 +520,7 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
             row['obligation_checks'] = [{'source': duty['source'], 'kind': duty.get('kind', 'explanation'),
                 'outcome': 'satisfied' if accepted else 'missing',
                 'support_refs': [ref for ref in supports if ref in duty['products']] if 'products' in duty else supports,
-                'reason': row['reason']} for duty in duties if duty.get('kind') or supports]
+                'reason': row['reason']} for duty in duties if duty.get('kind') or supports or not accepted]
             row['evidence_refs'] = list(dict.fromkeys(row.get('evidence_refs', []) + supports))
             if part.get('request_root'):
                 require_obligation_checks(request, part, row, parts, verdicts)

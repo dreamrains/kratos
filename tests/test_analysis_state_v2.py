@@ -602,7 +602,7 @@ def test_retired_state_is_preserved_as_exact_original_without_reactivating_field
     saved=json.loads(path.read_bytes())
     assert not {'analysis_plan','tasks','future_field'} & saved.keys()
     with use_agent_context(AgentContext(session_id='retired',analysis_state=state)) as context:
-        assert context.workspace_scope.phase=='idle' and not context.workspace.list_datasets()
+        assert context.refresh_workspace_scope().phase=='idle' and not context.workspace.list_datasets()
     before=archive.read_bytes();state.save(touch=False)
     assert list((own/'archives').glob('*.json'))==[archive] and archive.read_bytes()==before
 
@@ -721,4 +721,4 @@ def test_analysis_state_identity_cannot_escape_the_owning_root(tmp_path,monkeypa
     cfg=get_config();monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
     with pytest.raises(ValueError):load_analysis_state(sid)
     with pytest.raises(ValueError):AnalysisSessionState(session_id=sid).save()
-    assert not cfg.sessions_resolved.exists()
+    assert not (tmp_path/'sessions').exists()

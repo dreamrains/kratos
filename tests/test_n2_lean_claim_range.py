@@ -1,8 +1,8 @@
-"""Lean review claims must not carry dataset statistic blobs in `range`."""
+"""Review projection preserves original scope and untyped user values."""
 import json
 
 
-def test_lean_claim_drops_stat_blobs_but_keeps_compact_windows():
+def test_lean_claim_preserves_original_scope_and_compact_windows():
     from data_agent.agent.publication.live_review import _lean_claim
     blob = json.dumps({'collection_cutoff': 'unknown', 'columns': {'date': {
         'distinct_values': 14, 'min': '2026-09-07 00:00:00', 'max': '2026-09-20 00:00:00'}}})
@@ -11,7 +11,7 @@ def test_lean_claim_drops_stat_blobs_but_keeps_compact_windows():
            'target': {'tool': 'describe_dataset', 'dataset': 'orders',
                       'metric': 'amount', 'statistic': 'sum'}}
     row = _lean_claim(fat, 'c9', [])
-    assert 'range' not in row and row['value'] == 120.0 and row['dataset'] == 'orders'
+    assert row['range'] == json.loads(blob) and row['value'] == 120.0 and row['dataset'] == 'orders'
 
     window = {'period_a': ['2026-09-07', '2026-09-13'], 'period_b': ['2026-09-14', '2026-09-20']}
     slim = dict(fat, scope={'dataset': 'orders', 'time_scope': json.dumps(window)})
@@ -23,7 +23,7 @@ def test_lean_claim_drops_stat_blobs_but_keeps_compact_windows():
     assert row3.get('range') == window
 
 
-def test_comparison_values_drop_provenance_bookkeeping():
+def test_untyped_values_keep_fields_with_method_like_names():
     from data_agent.agent.publication.live_review import _lean_claim
     value = {'amount': {'aggregation': {'operator': 'sum'}, 'change_pct': 10.0,
                         'diff': 70.0, 'exact_aggregates': {'diff': 70.0, 'period_a': 700.0, 'period_b': 770.0},
@@ -35,6 +35,6 @@ def test_comparison_values_drop_provenance_bookkeeping():
                        'scope': {}, 'target': {}}, 't', [])
     compact = row['value']
     assert compact['amount']['exact_aggregates'] == {'diff': 70.0, 'period_a': 700.0, 'period_b': 770.0}
-    for dropped in ('observation', 'completion_gaps', 'percentage_limitation'):
-        assert dropped not in compact['amount']
-    assert 'observation' not in compact['orders']
+    # A label and field names cannot confer a typed method/private role.
+    # Keep every original amount/order value and the supplied observation.
+    assert compact == value

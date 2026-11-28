@@ -14,9 +14,12 @@ def test_current_hypothesis_view_excludes_prior_business_ids(engine):
     previous=publish_original_candidate(loop,frame,original='旧业务：检验旧版本解释。',
         candidates=amount_candidates(statement='旧版本解释'),action='analyze_time_series',
         arguments={'name':'sales','date_col':'day','value_col':'amount'})
-    current=publish_original_candidate(loop,frame,original='独立新业务：检验销售额发生变化，不承接旧版本解释。',
+    original_source=loop.context.workspace._publication_data_identity('sales')
+    current=publish_original_candidate(loop,None,original='独立新业务：检验销售额发生变化，不承接旧版本解释。',
         candidates=amount_candidates(statement='销售额发生变化'),action='analyze_time_series',
         arguments={'name':'sales','date_col':'day','value_col':'amount'})
+    assert loop.context.workspace._publication_data_identity('sales')==original_source
+    pd.testing.assert_frame_equal(loop.context.workspace.get('sales'),frame)
     old={h['id'] for h in previous['hypothesis_set']['hypotheses']}
     now={h['id'] for h in current['hypothesis_set']['hypotheses']}
     supplied={h['hypothesis_id'] for h in current['snapshot'].as_dict()['hypotheses']}

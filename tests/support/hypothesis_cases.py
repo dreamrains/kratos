@@ -69,7 +69,8 @@ def publish_original_candidate(loop,frame,*,original,candidates,action,arguments
     from tests.support.component_drafts import component_snapshot,component_candidate,persist_component_answer
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.source_archives import hydrate_refs
-    persist_original_data(loop,'sales',frame)
+    if frame is not None:
+        persist_original_data(loop,'sales',frame)
     root=native_operation_request(loop,original,[])
     metrics=list(dict.fromkeys(m for c in candidates for m in c['target_metrics']))
     declaration={'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':metrics}}

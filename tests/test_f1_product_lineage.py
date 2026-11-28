@@ -12,7 +12,8 @@ import json
 
 import pytest
 
-from tests.test_trusted_publication_semantics import engine
+from data_agent.config import get_config
+from data_agent.tools import discover_tools
 from tests.support.publication_runtime import native_operation_request, native_tool_receipt, _NativeProductModel
 from tests.support.slice3_original_inputs import (
     _f1_card_case, _native_accounting_actions, _native_payment_profile_actions,
@@ -136,7 +137,7 @@ def _call(loop, cfg, name, arguments):
 
 @pytest.mark.parametrize('product', PRODUCTS)
 @pytest.mark.parametrize('cost', ('coupon', 'both', 'missing'))
-def test_original_f1_product_values_parameters_and_actual_native_lineage(engine, tmp_path, product, cost):
+def test_original_f1_product_values_parameters_and_actual_native_lineage(tmp_path, monkeypatch, product, cost):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.publication.native import resolve_native_products
@@ -144,7 +145,10 @@ def test_original_f1_product_values_parameters_and_actual_native_lineage(engine,
     from data_agent.agent.publication.products import read_products
     from data_agent.agent.publication.contracts import encode
 
-    _, cfg = engine
+    cfg=get_config()
+    monkeypatch.setattr(cfg,'sessions_dir',tmp_path/'sessions')
+    monkeypatch.setattr(cfg,'workspace_dir',tmp_path/'workspace')
+    discover_tools()
     _, names, originals, _, _ = _f1_card_case(cfg, cost)
     evidence = []
     for phase in ('initial', 'changed'):

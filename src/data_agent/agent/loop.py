@@ -1443,7 +1443,7 @@ class AgentLoop:
             # Protocol identity precedes the first durable JSONL message. The
             # existing append and full save keep their original persistence.
             if self._last_jsonl_idx == 0:
-                ensure_native_session_identity(self.session_id)
+                ensure_native_session_identity(self.session_id, project_name=self.context.project_name)
             # 增量推送上次保存后新增的消息
             new_msgs = self.messages[self._last_jsonl_idx:]
             if new_msgs:

@@ -21,6 +21,6 @@ def _answer():
 def test_published_product_refs_collects_accepted_rows():
     from data_agent.agent.publication.runtime import _published_product_refs
     published = _published_product_refs(_answer())
-    assert published['claim'] == ['c_need', 'c_opt', 'c_dead']
-    assert published['effect'] == ['e_ok']
-    assert published['artifact'] == []
+    assert published['claim'] == {'c_need', 'c_opt', 'c_dead'}
+    assert published['effect'] == {'e_ok'}
+    assert published['artifact'] == set()

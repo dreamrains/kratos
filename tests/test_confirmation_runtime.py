@@ -1127,6 +1127,7 @@ def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None, da
     from tests.support.source_units import unit_request
     from tests.support.execution_authorization import authorize_existing_request
     from data_agent.tools.registry import registry
+    previous_requests={r.get('source_message_ref') for r in loop.context.analysis_state.answer_requirements}
     loop._auto_save(persist_workspace=False)
     loop._reset_turn_tracking()
     reopened=AgentLoop(client=object(),session_id=loop.session_id)
@@ -1152,7 +1153,10 @@ def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None, da
         author=authorize_existing_request(reopened,permitted=tools,
             proposed=[ToolCall('current_question','ask_user_question',{'question':content})],**options)
         assert len(author.requests)==1
-        assert reopened._publication_turn_id==root['source_message_ref']
+        from data_agent.agent.request_context import current_request_root
+        assert current_request_root(reopened.context.analysis_state,reopened.messages)['id']==root['id']
+        assert root['source_message_ref'] not in previous_requests
+        assert author.requests[0]['current_request']['text']==content
         from data_agent.agent.execution_authorization import require_tool_permission
         require_tool_permission(reopened,'ask_user_question',{'question':content})
         reopened.context.turn_requirement_ids=([root['id']] if delivery else list(requirement_ids))
