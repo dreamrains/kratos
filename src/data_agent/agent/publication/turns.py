@@ -688,8 +688,7 @@ def _prepare_terminal_draft(loop, response):
     frame = response.request_frame
     frame.validate(loop)
     text = getattr(response, 'text', None)
-    if not isinstance(text, str) or not text.strip():
-        raise ContractError('answer_empty', '本轮没有可展示的正文或有效产品；原件已保留。')
+    text = text if isinstance(text, str) else ''
     view = json.loads(frame.view_json)
     draft = parse_author_markdown(text)
     if draft.indivisible:
@@ -697,6 +696,11 @@ def _prepare_terminal_draft(loop, response):
                             '计算声明围栏未闭合，草稿与原件已保留，本轮未完成。')
     bound = bind_author_draft(draft, view)
     raw = {'content': [], 'products': list(bound['products'])}
+    defaults=[slot for slot,row in view.get('product_slots',{}).items() if row.get('included_by_default')]
+    if not raw['products'] and not text.strip() and defaults:
+        # The mandatory products of the original request stay host-offered until
+        # the default-product ledger exits (P4-02); an empty draft selects them.
+        raw['products']=list(defaults)
     local_issues = []
     local_errors, local_diagnostics, sections, presentation = {}, [], [], []
     for item in bound['content']:
