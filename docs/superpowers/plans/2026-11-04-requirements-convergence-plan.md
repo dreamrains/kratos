@@ -1,6 +1,6 @@
 # Data Agent 原始需求收敛与实现简化计划
 
-更新：2026-11-28，Asia/Shanghai。**唯一实施计划。当前阶段：最终诊断综合分析与冻结目标文档同步；代码、测试、配置未按新合同实施。** 本轮只有分析和文档授权，不改代码、不新增模型调用、HTTP服务或浏览器回放；后续实施遵从用户新的明确指令。
+更新：2026-11-28，Asia/Shanghai。**唯一实施计划。当前阶段：按用户2026-11-28实施指令执行P1—P5，处于首包第1切片之后，实际状态见§7.4—§7.5，未签任何整包完成。** 本地离线／HTTP／同会话浏览器验证已授权；真实Provider／judge／远端MCP调用、推送、合并、部署仍须另行具名授权。
 
 依据：[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)、原 VP／IC／CP、[核心设计](../specs/2026-11-18-n2c-core-delivery-improvement-design.md)、[完整用户链](../specs/2026-11-16-full-user-chain-repair-design.md)、[冻结合同](../../audit/2026-11-28-agent-minimal-target-design-cross-review.md)及[最终综合分析](../../audit/2026-11-28-final-diagnostic-and-frozen-contract-review.md)。任务只在本文，审计文档记录原因与证据，不另建执行台账。
 
@@ -24,7 +24,7 @@ C01 采纳乙，配置仅标题／列标签／行标签／说明，保必要回�
 
 状态区分：批准变更、实现缺陷、原计划内未完、存量已存在／待验证、模型不合约／语义、环境／观察器问题。静态存在或原局部通过不签整项；缺原件／失败／阻断／混杂／未到达具名保留。自然语言用途、数字／披露／覆盖及恢复保证的弱化具名记录，不修改测试把退出标通过。
 
-当前不执行源码／测试修改或真实调用。代码工作需按用户后续实施指令，付费模型／judge另按具名候选、原输入、预算和止损；不自动沿用本次126调用余额。保共享工作区17项既有修改、索引与SaaS草稿，不reset／clean或整树覆盖。
+用户已于2026-11-28下达实施指令（P1—P5，目标原VP／IC／CP）；付费模型／judge仍另按具名候选、原输入、预算和止损，不自动沿用本次126调用余额。保共享工作区17项既有修改、索引与SaaS草稿，不reset／clean或整树覆盖。
 
 ## 3. 具体实施与验证迁移任务
 
@@ -344,7 +344,154 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 ### 7.3 当前下一出口
 
-本轮出口是文档一致、原180／77／96和独有见证可追溯、代码／测试／脚本字节及既有工作未改。没有新实现／完整离线／HTTP／浏览器／Provider通过声明。后续实施优先贯通直授＋历史来源＋Markdown／数量门／义务退出与真实计算至一次审核／保存，再同包补所有保留消费者；等待用户明确实施指令，不自动写代码或启动新验证。
+首包（§5.1第1步）尚未闭合。P4-01 Markdown作者入口、P4-04数量门退出、P1-01／P4-02义务账本与必要范围退出均未开始；§7.2.2点名的wrap-up／finalization旧决定权仍在源码；验证消费者残留见§7.4。下一出口＝这四项生产退出落地，并贯通“真实工具→一次审核→可靠保存”的正常、失败、恢复、持久读取、SDK／CLI／Web链，同包迁完其全部消费者。在此之前不出具局部通过以外的声明，也不启动七轮真实协议检验。逐项状态以§7.5为准，§3表“分类与当前状态”列保留批准时的原分类，不改写。
+
+### 7.4 本轮实施实际状态（2026-11-28实施起）
+
+用户已下实施指令。**已完成的是首包第1切片的一部分，不是首包，更不是P1—P5。**
+
+**已落地（生产，均已编译并通过所在定向族）：**
+
+- 独立执行授权退出（P1-09／10）：`execution_authorization.py`（1,601行）与`authorization_contracts.py`（338行）两个生产模块共1,939行删除，另删测试辅助`tests/support/execution_authorization.py`（190行）；源码中`submit_authorization`／`request_execution_authorization`／`authorize_once`／`execution_authorization`／`parameter_limits`／`output_limits`／`execution_boundary`均0命中。
+- 宿主同会话直授（P1-07／08）：`AgentLoop._grant_session_sources()`以会话数据身份＋本请求票据＋本次写入目标绑定执行范围；`session_upload_tickets()`列举本会话全部票据（含未加载）；字面文件名历史回补（N15）退出。
+- A05披露证明退出（P3-06）：`presentation_scope.py` 1,067→428行，`disclosure_exclusions`／`current_disclosure`／`file_delivery_*`及其读者删除。
+- 改写身份改由当前root＋style承载（`answer_source.current_rewrite_selection`），确认记录只服务多候选卡窗口。
+- Registry承接`tool_contract_fingerprints`与`canonical_action_arguments`。
+- **2026-11-28审计补回的三项真实边界**（删C14时未迁、本次核对才发现）：
+  1. `read_file`原始读取：位置不再授读取权。`file_ops.require_readable_source`只认本会话已认领票据（字节须与票据一致）、本会话回执记录的工具原件、`list_skills`回执点名的方法材料；其余（含工作区内未直授文件、他会话产物）`file_not_granted`，`fault_scope=call`、零回执。单一入口在`_read_file_page`，正常派发在准入捕获处即拒，直接调用同边界。
+  2. 文件型SQLite：数据库路径交给`load_data`同一属主`_resolve_source`（他会话产物、系统路径拒；内存库放行）；路径不存在时拒，不再因连接新建空库。
+  3. `admit_native_call`逐次核读入数据集的来源版本与本帧起始一致（装载类工具及本帧自写来源除外）。
+
+**已核证据（本地离线，`run_regression`＋`.venv`）：**
+
+- 直授族`tests/test_host_source_grant.py` **10/10**（`tmp/r/impl-grant-20`）：首轮零授权调用、后续轮加载历史票据、模型别名、按可用性给工具面、跨会话票据拒、坏字节拒、仅变化时重绑、票据原文可读、未直授文件拒读、他会话／缺失数据库拒读。
+- 文件边界补回**之前**：`test_publication_runtime_statistics`76/76、`test_scripted_current_review`42/42、`test_publication_runtime_modes`＋scripted 8F均为基线既有；statistics＋confirmation＋trusted语义合计38F/323P对基线72F（`tmp/r/impl-core-09`，0新增失败、修复34）；业务边界10/10、指纹3/3、套件卫生7/7；整库经harness收集9,602节点0错误。
+- **进行中**：文件边界补回后，涉及`read_file`的23个文件与上述核心族的复跑及与基线逐节点比尚未完成；完成前不沿用上一条的“0新增失败”。`test_native_publication_transforms.py`经本轮多处迁移后尚未整文件复跑。
+
+**具名退出（不记通过）：** C14派发门及窄权限参数（A01，含`wrong_permission`／`tampered_requirement`模式）；纯咨询“宿主拒绝未请求执行”4节点退为一次审核语义（P1-05）；`test_wrong_m05_original_cannot_authorize_a_second_answer`2节点（纯改写无独立许可，正向见证为`test_selected_python_field_rewording_retains_exact_original_receipt`）。
+
+**对上一轮记录的更正：**
+
+- 上轮把测试残留记为“14文件`FixedAuthorizationClient`”，漏记了A05退出造成的披露类残留。实测残留见下表。
+- 上轮未发现`read_file`与SQLite两项边界缺口，已在本次补回。
+- 原17项WIP：`test_confirmation_runtime.py`的5行新增中，`assert author.requests[0]['current_request']['text']==content`所观察的C14请求已不存在，迁为`current['original_text']==content`（同一保证：本次出现的新请求原文即content）；其余4行在位。
+
+**验证消费者残留（2026-11-28实测，src中均已无定义）：**
+
+| 类别 | 文件／处数 | 处置归属 |
+| --- | --- | --- |
+| `FixedAuthorizationClient` | 5文件：`test_n2c_local_input_handoff`、`test_n2_multiturn_context`、`test_n2_responsibility_repair`、`test_necessary_scope_amendment`、`test_review_source_ownership` | 删C14作者块、改用直授与`scope_probe.require_session_scope` |
+| `authorize_existing_request`／`execution_authorization`／`historical_reload_offer` | `test_upload_object_binding`（9／4／2）、`test_publication_runtime_files`（1） | 记录断言改观察真实回执／请求root |
+| `c14`载荷变量、`readback_permissions`、`authorize_proposed_actions` | `test_n2_multiturn_context`（7）、`test_n2_current_evidence`（4）、`test_n2c_m04_split_admission`（2）、`test_p4_declared_measurements`（1） | 观察点改公开审核请求与请求root |
+| `disclosure_exclusions` | 11文件55处：`test_publication_synthesis_curves`12、`test_native_publication_grouped_analysis`10、`test_native_publication_time_series`7、`test_publication_runtime_chart_source`6、`test_publication_runtime_files`6、`test_publication_synthesis_provenance`4、`test_artifact_publication_contracts`2、`test_native_publication_products`2、`test_native_publication_statistics`2、`test_publication_runtime_tabular_exports`2、`test_publication_synthesis_observation_bounds`2 | A05已退；宿主“已提供”路径改为无条件，已发表期望仍由脚本审核决定 |
+| `receipt_output_scope`／`publication_output_scope` | 8文件20处／6文件16处（与上表重叠） | 同上 |
+| `current_disclosure`／`output_limits` | 9文件21处（含`support/component_drafts.py`）／22文件78处（含`support/native_publication_cases.py`） | 同上 |
+| 结构化作者`purpose`／`runs` | 166文件／74文件 | 不在本切片处理，随P4-01 Markdown入口整体迁移 |
+
+### 7.5 P1—P5逐项实施台账（2026-11-28实施起，只记实测）
+
+状态含义：**已实施**＝本轮落地并在所列范围本地核验；**部分**＝该职责只完成具名的一部分；**未开始**＝计划内退出或实现尚未动；**存量·未动**＝改前已有实现，本轮未触碰，仍待按计划核验；**存量已退·待核**＝定义在源码中已0命中，接线与行为未验。“已实施”均指局部范围，不构成整项通过。
+
+| ID | 状态 | 已核证据／缺口 |
+| --- | --- | --- |
+| P1-01 | 未开始 | `necessary_scope`19文件182处、`business_requirement_id`24文件182处、`request_obligations`／`obligation_origins`／`required_delivery_contracts`／`requirement_outcomes`自动answered均在 |
+| P1-02 | 存量·未动 | `admit_native_call`已不要求start／plan；完整正常链待验 |
+| P1-03 | 未开始 | `branch_session`存在；`REQUEST_REWIND_FIELDS`等请求倒回仍在；A→继续→分支→B正链未做 |
+| P1-04 | 存量·未动 | 原话／角色／来源身份与连续原文不误拒待消费者核验 |
+| P1-05 | 存量·未动 | 主循环无意图路由；无文件咨询2节点由基线失败转通过；混合／换题返回完整链未验 |
+| P1-06 | 部分 | C14提示／回显副本随模块删除；稳定前缀、组件用量记录、缓存（N17）未做 |
+| P1-07 | 已实施 | 直授10/10；“上传后无隐式计算”仅静态核（`session/uploads`无解析调用），HTTP上传路由未逐行核 |
+| P1-08 | 部分 | 全票据目录、后续轮可见可加载、跨会话／坏字节拒已证；同名错版不替换、冷恢复后目录、派生稳定目录未验 |
+| P1-09 | 部分 | 两模块及策略形状已退（源码0命中）；§7.2.2所列wrap-up／finalization退出未做；测试残留见§7.4 |
+| P1-10 | 部分 | 改写选择迁root＋style；预算承载（Budget／RunStates）与卡未因删授权丢失待核 |
+| P1-11 | 部分 | 本轮补回read_file、SQLite路径、逐次来源版本三项；错版／非法参数／方法前提／资源既有守卫未逐项复核 |
+| P1-12 | 部分 | `local_analysis_permission`367→130行保单位／来源／公式检查；Workspace／Python边界存量待核 |
+| P1-13 | 存量·未动 | 无当前调用属主即拒已见证；冷恢复不自动执行旧动作未核 |
+| P1-14 | 存量·未动 | — |
+| P1-15 | 存量·未动 | 确认族195P／2F（均基线既有）；M06三卡正链未验 |
+| P1-16 | 存量·未动 | — |
+| P2-01 | 存量·未动 | — |
+| P2-02 | 存量·未动 | — |
+| P2-03 | 部分 | C14业务范围策略形状源码0命中；结果字段／单位／来源存量 |
+| P2-04 | 存量已退·待核 | `formal_plan_required`0命中 |
+| P2-05 | 存量已退·待核 | `workflow_projection`／`commit_plan`／`load_execution_plan`0命中 |
+| P2-06 | 存量·未动 | — |
+| P2-07 | 存量·未动 | — |
+| P2-08 | 存量已退·待核 | `task_complete`／`reconcile`／`_close_ledger`0命中 |
+| P2-09 | 部分 | 跨会话／越界读拒已证（直授族）；读取快照不触发全量保存待核 |
+| P2-10 | 存量·未动 | — |
+| P2-11 | 部分 | 只读与后端保护在工具内；本轮补回数据库路径边界；“无当前上传可发现合法SQL”供料未迁 |
+| P2-12 | 未开始 | 六来源正链未到达 |
+| P2-13 | 存量·迁移中 | 算法不改；`test_native_publication_transforms`迁移后待整文件复跑，3项私有方法字段不发布属P4-01 |
+| P2-14 | 存量·未动 | — |
+| P2-15 | 存量已退·待核 | 旧计划schema／序列化定义0命中；持久读者未核 |
+| P3-01 | 存量·未动 | — |
+| P3-02 | 存量·未动 | — |
+| P3-03 | 存量·未动 | — |
+| P3-04 | 存量·未动 | — |
+| P3-05 | 存量·未动 | — |
+| P3-06 | 已实施 | A05逐成员披露证明退出（生产）；测试残留约25文件见§7.4 |
+| P3-07 | 存量·未动 | — |
+| P3-08 | 存量·未动 | — |
+| P3-09 | 存量·未动 | — |
+| P3-10 | 存量·未动 | — |
+| P3-11 | 存量·未动 | — |
+| P3-12 | 存量·未动 | — |
+| P3-13 | 存量·未动 | — |
+| P3-14 | 存量·未动 | — |
+| P3-15 | 存量·未动 | — |
+| P3-16 | 存量·未动 | — |
+| P3-17 | 未开始 | 假设旧计划／brief／测试权威未清 |
+| P3-18 | 存量·未动 | 无文件咨询局部正证 |
+| P3-19 | 存量·未动 | — |
+| P3-20 | 存量·未动 | — |
+| P3-21 | 存量·未动 | — |
+| P3-22 | 存量·未动 | — |
+| P4-01 | 未开始 | 仍为`submit_answer`结构化JSON（`typed_terminal_required`）；`purpose`／`runs`／`literal_references`／`text_units`／`repair_of`／presentation均在；冻结Markdown合同未实现 |
+| P4-02 | 未开始 | 必要范围分类、默认必答产品、语义覆盖仍在 |
+| P4-03 | 存量·未动 | C01四类显示承载待落实 |
+| P4-04 | 未开始 | `unbound_text_quantity`／`numeric_atoms`门仍在；六种一层派生唯一属主未建 |
+| P4-05 | 存量·未动 | — |
+| P4-06 | 存量·未动 | 一次审核保留；数字／方法／完整性／披露迁核未做 |
+| P4-07 | 未开始 | `repair_of`、数字repair、容量作者仍在 |
+| P4-08 | 存量·未动 | — |
+| P4-09 | 存量·未动 | 草稿可见与执行中输入接线待核 |
+| P4-10 | 存量·未动 | — |
+| P4-11 | 部分 | 改写读取原答材料随`current_rewrite_selection`恢复；必要标量与已保存派生目录未做 |
+| P4-12 | 部分 | 字面文件名预选已退；历史目录／分页／准确ID存量待核 |
+| P4-13 | 存量·未动 | — |
+| P4-14 | 未开始 | 分支／冷恢复按当前真实身份（与P1-03同包） |
+| P4-15 | 存量·未动 | 浏览器作者三格式下载1节点由基线失败转通过；完整消费者未验 |
+| P5-01 | 存量已退·待核 | Task CRUD 0命中 |
+| P5-02 | 存量已退·待核 | MCP 0命中 |
+| P5-03 | 存量·未动 | 静态方法材料（`skills_binding`）保留 |
+| P5-04 | 存量·未动 | — |
+| P5-05 | 存量已退·待核 | `search_knowledge`0命中 |
+| P5-06 | 存量已退·待核 | EvidenceStore 0命中 |
+| P5-07 | 部分 | 通用写／编辑0命中；读取边界本轮补回 |
+| P5-08 | 存量·未动 | `export_output`别名3文件5处待核 |
+| P5-09 | 存量已退·待核 | 重命名／删除／搬迁0命中 |
+| P5-10 | 存量·未动 | — |
+| P5-11 | 未开始 | C04推理强度配置未实现 |
+| P5-12 | 文档 | 三PRD、设计、计划已按冻结合同同步；本节为实施状态回填 |
+| P5-13 | 部分 | 已净减：C14 1,939行、`presentation_scope`−639、`local_analysis_permission`−237；整包净减未完 |
+| P5-14 | 存量·未动 | 算法oracle不改 |
+| P5-15 | 部分 | C14专属测试族已删；真实守卫与直授正反已迁正常入口（直授10/10、业务边界10/10、指纹3/3）；残留见§7.4 |
+| P5-16 | 部分 | 跨会话票据、坏字节、未直授文件、他会话数据库负例已入直授族；其余scoped_workspace族存量 |
+| P5-17 | 存量·已迁 | `test_stage3c0b_plan_contracts`25/25（六图见证改核`obligation_origins`） |
+| P5-18 | 存量·未动 | — |
+| P5-19 | 存量·未动 | — |
+| P5-20 | 存量·未动 | — |
+| P5-21 | 存量·未动 | — |
+| P5-22 | 存量·未动 | — |
+| P5-23 | 存量·未动 | — |
+| P5-24 | 存量·未动 | — |
+| P5-25 | 存量·未动 | — |
+| P5-26 | 未开始 | 随P4-01迁移 |
+| P5-27 | 存量·未动 | — |
+| P5-28 | 存量·未动 | — |
+
+附录C的169项历史失败尚未按本台账逐项复核；其根因多数落在上表“未开始”项（数量门、义务账本、typed作者）与首包消费者残留，待对应生产退出落地后逐项处置。
 
 ## 附录 A 逐文件与原函数验证处置
 
