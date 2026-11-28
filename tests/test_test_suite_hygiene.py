@@ -49,6 +49,7 @@ NON_TEST_SUPPORT_MODULES = {
     "tests/support/scope_probe.py",  # Live dataset-boundary probe; no tests.
     "tests/support/rendered_text.py",  # Visible Markdown/table observer only; no test functions or exclusions.
     "tests/support/fixed_compaction.py",  # Shared fixed summary transport; no test definitions or exclusions.
+    "tests/support/markdown_emitter.py",  # Typed-intent to frozen Markdown emitter; no tests.
 }
 
 
