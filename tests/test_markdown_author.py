@@ -1,7 +1,7 @@
 """Frozen Markdown author entry (C03): the parser reads blocks and never guesses."""
 import pytest
 
-from data_agent.agent.publication.markdown_author import parse_author_markdown
+from data_agent.agent.publication.markdown_author import bind_author_draft, parse_author_markdown
 
 CONTRACT = """```calculations
 [
@@ -153,3 +153,51 @@ def test_headings_breaks_and_unknown_brackets_are_ordinary_text():
     assert styles[0] == ('heading', [{'text': '## 标题 '}, {'ref': 'd1'}])
     assert styles[1][1] == [{'text': '参见 [[not a marker]] 与 [[value:]] 与 {{x}}。'}]
     assert draft.diagnostics == []
+
+
+def _view():
+    return {'answer_references': {'q1a2b3c4d5': {'kind': 'quantity', 'value': 120, 'unit': '元'},
+                                  'q9z8y7x6w5': {'kind': 'quantity', 'value': 12, 'unit': '条'},
+                                  'i0p9o8i7u6': {'kind': 'identifier', 'text': 'orders'},
+                                  't5t5t5t5t5': {'kind': 'execution_text', 'text': '程序'}},
+            'product_slots': {'product_0': {'kind': 'claim', 'ref': 'c1'}, 'product_1': {'kind': 'artifact', 'ref': 'a1'}}}
+
+
+def test_marker_names_are_the_slots_the_host_already_offers():
+    draft = parse_author_markdown('本期 [[value:q1a2b3c4d5]] 元，标识 [[value:i0p9o8i7u6]]。\n\n[[product:product_1]]')
+    bound = bind_author_draft(draft, _view())
+
+    assert bound['diagnostics'] == []
+    assert [item['kind'] for item in bound['content']] == ['text', 'product']
+    assert bound['content'][0]['runs'] == [{'text': '本期 '}, {'ref': 'q1a2b3c4d5'}, {'text': ' 元，标识 '},
+                                           {'ref': 'i0p9o8i7u6'}, {'text': '。'}]
+    assert bound['products'] == ['product_1'] and bound['content'][1]['slot'] == 'product_1'
+
+
+def test_unknown_names_stay_literal_with_a_local_diagnostic_and_nothing_is_guessed():
+    draft = parse_author_markdown('合计 [[value:q000000000]] 与 [[value:t5t5t5t5t5]]。\n\n[[product:product_9]]')
+    bound = bind_author_draft(draft, _view())
+
+    assert [(row['code'], row['name']) for row in bound['diagnostics']] == [
+        ('value_reference_unknown', 'q000000000'), ('value_reference_unknown', 't5t5t5t5t5'),
+        ('product_reference_unknown', 'product_9')]
+    assert bound['content'][0]['runs'] == [{'text': '合计 [[value:q000000000]] 与 [[value:t5t5t5t5t5]]。'}]
+    assert bound['products'] == [] and bound['content'][1]['runs'] == [{'text': '[[product:product_9]]'}]
+
+
+def test_a_declared_value_is_marked_for_the_arithmetic_owner_and_cannot_shadow_a_slot():
+    text = ('```calculations\n[{"id": "d1", "op": "sum", "inputs": ["q1a2b3c4d5", "q9z8y7x6w5"]},\n'
+            ' {"id": "q9z8y7x6w5", "op": "ratio", "inputs": ["q1a2b3c4d5", "q9z8y7x6w5"]}]\n```\n\n'
+            '合计 [[value:d1]]。')
+    bound = bind_author_draft(parse_author_markdown(text), _view())
+
+    assert bound['content'][0]['runs'] == [{'text': '合计 '}, {'ref': 'd1', 'declared': True}, {'text': '。'}]
+    assert [row['code'] for row in bound['diagnostics']] == ['calculation_id_collision']
+    assert bound['diagnostics'][0]['refs'] == ['q9z8y7x6w5']
+
+
+def test_code_and_quote_blocks_are_passed_through_as_literal_text():
+    bound = bind_author_draft(parse_author_markdown('> 引用\n\n```\ncode\n```'), _view())
+
+    assert [(item['kind'], item['text']) for item in bound['content']] == [('quote', '> 引用'), ('fence', 'code')]
+    assert bound['calculations'] is None and bound['indivisible'] is False

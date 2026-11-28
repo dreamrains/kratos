@@ -249,3 +249,67 @@ def parse_author_markdown(text: str) -> AuthorDraft:
                                           'reason': '声明须先于依赖它的引用。', 'refs': forward})
         draft.blocks.append({**block, 'runs': runs})
     return draft
+
+
+SCALAR_KINDS = frozenset({'quantity', 'coordinate', 'date', 'identifier', 'version', 'rule', 'request_literal'})
+
+
+def _joined(runs):
+    """Merge neighbouring literal text so an unresolved marker reads as one span."""
+    merged = []
+    for run in runs:
+        if 'text' in run and merged and 'text' in merged[-1]:
+            merged[-1] = {'text': merged[-1]['text'] + run['text']}
+        else:
+            merged.append(dict(run))
+    return merged
+
+
+def bind_author_draft(draft: AuthorDraft, view: dict) -> dict:
+    """Bind marker names to what this request offers and shape the internal content items.
+
+    A name is the slot the host already shows the model: a product slot for a
+    product marker; a scalar slot of the public reference catalogue, or a
+    declared value, for a value marker. An unknown name stays literal text
+    with a local diagnostic; nothing similar is chosen in its place.
+    """
+    references = view.get('answer_references') or {}
+    products = view.get('product_slots') or {}
+    declared = {row['id'] for row in draft.calculations or ()}
+    diagnostics = list(draft.diagnostics)
+    collisions = sorted(declared & (set(references) | set(products)))
+    if collisions:
+        diagnostics.append({'code': 'calculation_id_collision', 'refs': collisions,
+                            'reason': '声明id不能覆盖真实产品或标量身份。'})
+    content, selected = [], []
+    for block in draft.blocks:
+        if block['kind'] == 'product':
+            if block['name'] in products:
+                selected.append(block['name'])
+                content.append({'kind': 'product', 'slot': block['name'], 'line': block['line']})
+                continue
+            diagnostics.append({'code': 'product_reference_unknown', 'line': block['line'],
+                                'name': block['name'], 'reason': '引用的产品不存在或不可读。'})
+            content.append({'kind': 'text', 'style': 'paragraph', 'line': block['line'],
+                            'runs': [{'text': '[[product:%s]]' % block['name']}]})
+            continue
+        if block['kind'] != 'text':
+            content.append({'kind': block['kind'], 'text': block['text'], 'line': block['line']})
+            continue
+        runs = []
+        for run in block['runs']:
+            name = run.get('ref')
+            if name is None:
+                runs.append(run)
+            elif name in declared:
+                runs.append({'ref': name, 'declared': True})
+            elif name in references and references[name].get('kind') in SCALAR_KINDS:
+                runs.append({'ref': name})
+            else:
+                diagnostics.append({'code': 'value_reference_unknown', 'line': block['line'], 'name': name,
+                                    'reason': '引用不存在或不可读，不替换成相似对象。'})
+                runs.append({'text': '[[value:%s]]' % name})
+        content.append({'kind': 'text', 'style': block['style'], 'line': block['line'],
+                        'runs': _joined(runs)})
+    return {'content': content, 'products': selected, 'calculations': draft.calculations,
+            'diagnostics': diagnostics, 'indivisible': draft.indivisible}
