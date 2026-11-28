@@ -121,7 +121,6 @@ def unreviewed_candidates_public(state,reference,candidate):
     from contextvars import Context
     def read():
         from .context import AgentContext,use_agent_context
-        from .execution_authorization import receipt_output_scope
         from .publication.facts import read_receipt_payload
         from .publication.contracts import encode
         context=AgentContext(session_id=state.session_id,project_name=state.project_name,analysis_state=state)
@@ -144,10 +143,9 @@ def unreviewed_candidates_public(state,reference,candidate):
                                 or encode(payload.get('hypothesis_set'))!=encode(candidate)):continue
                     elif (receipt['method_parameters']['replacement']!=candidate['dataset']
                             or not {row['id'] for row in candidate['hypotheses']} <= set(payload.get('hypothesis_rebindings',{}).values())):continue
-                    scope,_,_=receipt_output_scope(context,receipt,with_grants=False)
                     # This is only a pending data view. The same once publication
                     # review still receives complete candidates and original facts.
-                    return not scope['output_limits']
+                    return True
         except (ValueError,OSError,KeyError,TypeError,AttributeError):pass
         return False
     return Context().run(read)

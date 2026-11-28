@@ -1417,8 +1417,6 @@ def resolve_confirmation(
     expected_version: int | None = None,
     idempotency_key: str = "",
 ) -> _owned_models.SuspendedForConfirmation:
-    from data_agent.agent.execution_authorization import validate_execution_budget
-
     confirmation_id = susp.confirmation_id or susp.suspension_id
     service = confirmation_service(loop)
     record = service.get(loop.session_id, confirmation_id)
@@ -1463,7 +1461,6 @@ def resolve_confirmation(
         restore_execution=cold or getattr(loop,'_publication_turn_id',None)!=prepared['turn_id'] or loop.context.turn_state is None
         if prepared.get('execution') is not None and restore_execution:
             restored_execution=TurnExecutionState.from_checkpoint(prepared['execution'])
-            validate_execution_budget(loop, state=restored_execution)
             loop.context.turn_state=restored_execution
             tracking=prepared.get('tracking',{})
             if set(tracking)-set(loop._continuation_tracking_fields):
@@ -1481,7 +1478,6 @@ def resolve_confirmation(
         loop._publication_turn_id = prepared["turn_id"]
         loop.context.turn_requirement_ids = list(prepared["requirement_ids"])
         loop.context.turn_receipt_ids = list(prepared["receipt_ids"])
-        validate_execution_budget(loop)
     version = int(record.version if expected_version is None else expected_version)
     idempotency_key = str(idempotency_key or "").strip()
     response_text = str(user_response or "").strip()
@@ -1494,18 +1490,10 @@ def resolve_confirmation(
         # CLI resumes after _loop has restored the caller's context. Replay
         # the original owner before checking its exact metadata/permissions.
         with loop._AgentLoop__context_operation("use"):
-            permission_current = True
-            host_binding=record.resolution_params.get('host_binding',{})
-            original_request=record.continuation_context.get('request_id')
-            native_scope=((host_binding.get('status')=='host_bound' or record.source=='host_measurement_mapping.v1')
-                and original_request
-                and any(r.get('request_root') and r.get('execution_authorization')
-                        and r.get('source_message_ref')==original_request
-                        for r in loop.context.analysis_state.answer_requirements))
-            if record.source == 'host_necessary_scope.v1' or native_scope:
-                from data_agent.agent.execution_authorization import restore_request_scope
-                permission_current = restore_request_scope(loop)
-            binding_current = permission_current and confirmation_binding_is_current(
+            # The host grant is bound to live state before the card's bound
+            # objects are rechecked; a card grants no dataset scope of its own.
+            loop._grant_session_sources()
+            binding_current = confirmation_binding_is_current(
                 record, context=loop.context, scope=loop._AgentLoop__context_operation("refresh"),
                 request_id=getattr(loop,"_publication_turn_id",None))
             from data_agent.agent.publication.answer_source import REWRITE_CHOICE, selected_rewrite_is_current

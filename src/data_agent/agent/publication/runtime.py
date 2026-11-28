@@ -9,7 +9,7 @@ import logging
 from time import monotonic
 
 from data_agent.config import get_config
-from data_agent.agent.execution_authorization import require_tool_permission as _require_execution_permission
+
 from data_agent.session.history import load_canonical_history
 from data_agent.session.public_messages import _expanded_public_history
 from data_agent.agent.publication.contracts import ContractError, PreparedDraft, continuation_requirement_identity, encode, digest, SCHEMA, strict_loads, prior_delivery_records
@@ -97,7 +97,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     from data_agent.agent.publication.products import public_product_contracts
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in offered_tools})
     context['reusable_answer_policy'] = ('准确原答正文与引用按本轮必要候选提供。'
-        '改写在同次 submit_answer 提交 source_answer、scope、audience、content，沿原一次C14与审核。'
+        '改写在同次 submit_answer 提交 source_answer、scope、audience、content，沿原一次审核。'
         'answer_materials是历史语境；body_in_history指本次messages（不计单独主system参数）的零基位置，同一原答正文只供一份。'
         '选择后宿主核当前来源、方法和正式成员，未选择的旧值不授当前事实。'
         '确有多个影响结果的候选时用 source_answers 和空content沿原卡确认。'
@@ -546,7 +546,7 @@ def _publication_service_for(loop, raw):
     read = loop._publication_runtime
     _owned_snapshots._verify_publication_state(loop,snapshot.as_dict(),read)
     if (cache is None or cache.snapshot.digest!=snapshot.digest or cache.product_detail_paths!=read.product_detail_paths
-            or cache.current_disclosure!=read.review_context.get('current_disclosure') or cache.quantity_refs!=read.quantity_refs
+            or cache.quantity_refs!=read.quantity_refs
             or cache.delivery_projection != read.projection
 ):
         # One audit budget belongs to this turn even if a late snapshot changed.
@@ -652,12 +652,10 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         retain_from=answer)
 
 
-def _independent_reviewed_text(answer, current, owners, *, state, execution_texts=(), current_disclosure=None,
+def _independent_reviewed_text(answer, current, owners, *, state, execution_texts=(),
                                quantity_refs=None, product_detail_paths=None):
     """Keep exact reviewed spans whose full original support remains available."""
     _render_spans = {}
-    if answer.get('review_context', {}).get('current_disclosure') != current_disclosure:
-        return []
     old = answer['source_snapshot']
     projected = {r['id']:r for r in current['requirements'] if not r['withdrawn']}
     required = ('gap', 'gap_context', 'pending_deliveries', 'claim_ids', 'artifact_ids', 'effect_ids', 'prior_deliveries')
@@ -734,10 +732,9 @@ def _independent_reviewed_text(answer, current, owners, *, state, execution_text
     return retained
 
 
-def _retained_product_presentations(answer,snapshot,owners,current_disclosure,detail_paths):
+def _retained_product_presentations(answer,snapshot,owners,detail_paths):
     """Reuse accepted presentations only at the same original product and scope."""
     _render_spans = {}
-    if answer.get('review_context',{}).get('current_disclosure')!=current_disclosure:return []
     from .renderer import presentation_slots
     host=snapshot.as_dict()
     positions=presentation_slots(host,{str(i):{'kind':kind,'ref':ref} for i,(kind,ref) in enumerate(owners)},
@@ -796,10 +793,10 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
         literal_evidence=prepared.literal_evidence if prepared else None)
     retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners,
         state=loop.context.analysis_state, execution_texts=read.execution_texts,
-        current_disclosure=read.review_context.get('current_disclosure'), quantity_refs=read.quantity_refs,
+        quantity_refs=read.quantity_refs,
         product_detail_paths=read.product_detail_paths) if retain_from else []
     retained_presentation=(_retained_product_presentations(retain_from,snapshot,owners,
-        read.review_context.get('current_disclosure'),read.product_detail_paths) if retain_from else [])
+        read.product_detail_paths) if retain_from else [])
     service = PublicationService(snapshot, model_view_issue=issue,
                                  prior_context=read.review_context,
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
@@ -868,7 +865,7 @@ def retain_verified_results(loop, reason, *, frame=None):
                    for r in snapshot.as_dict()['requirements']
                    if not r['withdrawn']):
             return None
-        issue = {'code': 'tool_contract_changed' if frame is not None else 'execution_authorization_unclosed', 'reason': reason}
+        issue = {'code': 'tool_contract_changed', 'reason': reason}
         retained = _publish_fallback(loop, snapshot, issue, {'schema': SCHEMA, 'sections': []},
                                      require_product=frame is not None)
         message = {'role': 'assistant', 'content': retained['body']}
@@ -1009,4 +1006,4 @@ def resumed_answer(loop,confirmation_id):
     return None
 
 # The post-commit effect uses the original captured permission owner.
-del _require_execution_permission
+

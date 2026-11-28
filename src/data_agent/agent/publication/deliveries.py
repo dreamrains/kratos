@@ -137,7 +137,7 @@ def product_admissions(requirements, available):
             else:
                 direct = required
             for ref in dict.fromkeys([*declared, *prior, *sorted(required - formal)]):
-                if ref not in products or ref in req.get('disclosure_excluded_refs', ()):
+                if ref not in products:
                     continue
                 roles = admissions.setdefault((kind, ref), {}).setdefault(req['id'], set())
                 if ref in declared_set:

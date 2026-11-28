@@ -214,7 +214,7 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
     """Project chart, data-export and research files through their original owner.
 
     Accepted reply members remain exact historical data. Other current outputs
-    use their original receipt/C14; this reader creates no execution permission.
+    use their original receipt; this reader creates no execution permission.
     """
     from copy import deepcopy
     from contextvars import Context
@@ -240,10 +240,8 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
             pass  # Unreadable history supplies no additional published members.
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.context import AgentContext,get_current_context,use_agent_context
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.agent.publication.facts import receipt_artifact_path, read_receipt_payload, read_chart_metadata
     from data_agent.agent.publication.products import collect_products
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     current=context if context is not None else get_current_context()
     def read_original_receipts(state):
         isolated=AgentContext(session_id=session_id,project_name=state.project_name,analysis_state=state)
@@ -258,34 +256,27 @@ def _public_receipt_artifacts(session_id: str, *, manifest=None, context=None) -
                         read_chart_metadata(session_id,original['chart_metadata_ref'],original['chart_metadata_sha256'])
                     else:path=receipt_artifact_path(isolated,receipt)
                     if path not in paths or path in allowed:continue
-                    scope,_,_=receipt_output_scope(isolated,receipt,with_grants=False)
                     if receipt['tool_name'] in RECORD_OPERATIONS:
-                        # A free research original has no closed field/window/
-                        # grain proof. Its saved effect and accepted prose remain
-                        # visible; registration cannot disclose the entire note.
-                        if scope['output_limits']:continue
+                        # A free research original's saved effect and accepted
+                        # prose remain visible; it is not a data product.
                         from data_agent.agent.operation_effects import resolve_operation_effect
                         effect=resolve_operation_effect(session_id=session_id,receipt_id=receipt['id'])
                         if (effect and effect['object']['kind']=='file'
                                 and 'sessions/'+session_id+'/'+effect['object']['name']==path):allowed.add(path)
                         continue
                     if receipt['tool_name']=='create_chart':
-                        # Closed field/grain proof cannot authorize open titles,
-                        # labels or annotations before the existing once review.
-                        # Exact accepted members were collected above; retain
-                        # other graphs privately for that same review to select.
-                        if not scope['output_limits']:allowed.add(path)
+                        # This session's real chart files are deliverable; the once
+                        # review still decides what the formal answer selects.
+                        allowed.add(path)
                         continue
                     for name,identity in receipt.get('data_identities',{}).items():
                         if (not isolated.workspace._restore_persisted_snapshot(name)
                                 or not isolated.workspace._receipt_identity_matches(name,identity)):
                             raise ValueError('Original output source is unavailable')
-                    scope,grants,authorization=receipt_output_scope(isolated,receipt)
                     isolated.turn_requirement_ids=[receipt['request_requirement_id']]
                     claims,artifacts,_,_,effects,rows,_=collect_products(state,session_id,
                         receipt_ids={receipt['id']},_with_rows=True)
-                    excluded=disclosure_exclusions(scope,grants,authorization,rows,claims,artifacts,effects)
-                    if any('sessions/'+session_id+'/'+artifact['path']==path and artifact['id'] not in excluded
+                    if any('sessions/'+session_id+'/'+artifact['path']==path
                            for artifact in artifacts):allowed.add(path)
                 except (ValueError,OSError,KeyError,TypeError,OverflowError):
                     if path is not None:allowed.discard(path)
@@ -433,3 +424,4 @@ def assistant_replies(messages: list[dict], session_id: str = "") -> list[dict]:
         elif role == "tool" and current is not None and not current.get("answer_ref") and isinstance(content, str):
             current["chart_paths"].extend(re.findall(r"Chart saved:\s*(sessions/\S+\.html)", content))
     return [reply for reply in replies if reply["content"].strip() or reply["chart_paths"]]
+

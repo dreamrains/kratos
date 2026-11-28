@@ -21,7 +21,6 @@ def qualify_prior_readback(loop, frame, root, owner, arguments):
     if root.get('source_message_ref')!=frame.request_id:
         raise ContractError('prior_readback_origin','读回不属于本次规范请求。',recoverability='correct_proposal')
     from data_agent.agent.request_context import resolve_request_source
-    from data_agent.agent.execution_authorization import require_resolved_reference
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.renderer import accepted_render_rows
     from data_agent.agent.publication.answer_source import _baseline_product_views
@@ -36,7 +35,6 @@ def qualify_prior_readback(loop, frame, root, owner, arguments):
     if len(offered)!=1:
         raise ContractError('prior_readback_origin', '原答没有唯一登记身份。', recoverability='correct_proposal')
     reference = offered[0]
-    require_resolved_reference(loop, reference, arguments=proposal)
     answer = read_answer(loop.session_id, reference)
     owners = answer['source_snapshot']['requirements']
     if not any(req['id']==owner['id'] or req.get('business_context',{}).get('owner_id')==owner['id'] for req in owners):
@@ -63,26 +61,23 @@ def selected_prior_readback(root):
 
 
 def readback_product_choices(loop, root, baselines, headers, canonical_products, read, *, detail_paths=None):
-    """Offer only current, published members of explicitly permitted old answers.
+    """Offer only current, published members of the explicitly read-back answer.
 
-    The single readback names its default members. Other C14-permitted answers
-    of that same business offer optional products for the existing terminal
-    selection; permission alone never makes them default results.
+    The single readback names its default members. Other offered answers of that
+    same business offer optional products, never default results.
     """
     from .answer_source import _baseline_product_views
-    from data_agent.agent.execution_authorization import publication_output_scope, require_resolved_reference
     selection = selected_prior_readback(root)
     values = {kind: {} for kind in ('claim', 'artifact', 'effect')}
     records, unavailable = [], []
     if not selection:
         return values, records, unavailable
-    authorized = publication_output_scope(loop)
-    grants = authorized[0]['answer_refs'] if authorized else ()
     owner = root.get('business_requirement_id')
-    ordered = sorted(grants, key=lambda row: row['answer_ref'] != selection['answer_ref'])
+    # The explicitly read-back answer comes first; other offered answers of
+    # the same business remain optional products, never default results.
+    ordered = [selection['answer_ref'], *[aid for aid in baselines if aid != selection['answer_ref']]]
     seen = set()
-    for grant in ordered:
-        aid = grant['answer_ref']
+    for aid in ordered:
         baseline, header = baselines.get(aid), headers.get(aid)
         if not baseline or not header:
             unavailable.append({'answer_id': aid, 'reason': 'canonical_answer_unavailable'})
@@ -97,11 +92,8 @@ def readback_product_choices(loop, root, baselines, headers, canonical_products,
         if answer is None:
             unavailable.append({'answer_id': aid, 'reason': 'canonical_answer_unavailable'})
             continue
-        allowed = grant['product_refs']
         members = [row for row in baseline['published_products']
-                   if row.get('product_sha256') and origins.intersection(row.get('requirement_ids', ()))
-                   and (allowed is None or row['ref'] in allowed)]
-        require_resolved_reference(loop, reference, arguments={'product_refs': [row['ref'] for row in members]})
+                   if row.get('product_sha256') and origins.intersection(row.get('requirement_ids', ()))]
         by_origin = {}
         for row in members:
             kind, ref = row['kind'], row['ref']

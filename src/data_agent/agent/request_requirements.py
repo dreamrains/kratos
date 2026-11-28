@@ -1198,13 +1198,13 @@ def _declared_business_obligations(loop, root, arguments, proposed_calls):
                                     fault_scope='call',recoverability='correct_proposal')
             call=proposed_calls[index]
             from data_agent.tools.registry import registry
-            from data_agent.agent.execution_authorization import canonical_action_arguments
+            from data_agent.tools.registry import canonical_action_arguments
             tool=registry.get(call['name'])
             if tool is None or tool.argument_errors(call['arguments']) or call['name'] in {'start_analysis','continue_analysis'}:
                 raise ContractError('business_obligation_action','所指动作没有当前真实操作合同。',fault_scope='call',recoverability='correct_proposal')
             from data_agent.agent.operation_contracts import (operation_sources, operation_spec,
                 INPUT_OPERATIONS, BUSINESS_OPERATIONS, DATASET_OPERATIONS)
-            action=operation_spec(call['name'],canonical_action_arguments(loop,call['name'],call['arguments']))
+            action=operation_spec(call['name'],canonical_action_arguments(loop.context,call['name'],call['arguments']))
             if action is None:
                 raise ContractError('business_obligation_action','所指动作不是可核操作效果。',fault_scope='call',recoverability='correct_proposal')
             sources=list(operation_sources(action['action'],action['arguments']))

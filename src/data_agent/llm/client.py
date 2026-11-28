@@ -29,7 +29,7 @@ _request_purpose = contextvars.ContextVar("llm_request_purpose", default="main")
 
 @contextmanager
 def bind_request_purpose(purpose):
-    if purpose not in {"main", "execution_authorization", "publication_review", "context_compaction", "auxiliary"}:
+    if purpose not in {"main", "publication_review", "context_compaction", "auxiliary"}:
         raise ValueError("Unknown local LLM purpose")
     token = _request_purpose.set(purpose)
     try:
@@ -651,3 +651,4 @@ class LLMClient:
                     yield event.text
         finally:
             close_stream(stream)
+

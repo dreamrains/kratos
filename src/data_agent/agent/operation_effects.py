@@ -18,7 +18,7 @@ def _file_state(path):
     return {"exists":path.is_file(),"sha256":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None}
 
 
-def capture_operation_binding(context,action,arguments, *, frame=None, request_origin=None, source_grants=None):
+def capture_operation_binding(context,action,arguments, *, frame=None, request_origin=None):
     if not _owner_data_agent_agent_operation_contracts.operation_requested(action,arguments):return None
     spec=_owner_data_agent_agent_operation_contracts.operation_spec(action,arguments);args=spec["arguments"]
     before={"session_id":context.session_id,"operation":spec}
@@ -40,7 +40,7 @@ def capture_operation_binding(context,action,arguments, *, frame=None, request_o
                {'length':len(value), 'prefix_sha256':digest(encode(value))})}
     elif action in _owner_data_agent_agent_operation_contracts.PROGRAM_OPERATIONS:
         from data_agent.tools.sandbox import python_input_projections
-        before['input_projections']=python_input_projections(context,args['inputs'],source_grants or {})
+        before['input_projections']=python_input_projections(context,args['inputs'])
         before.update(code_sha256=digest(args['code']),permission_scope='current_session_python',
             source_data_identities={name:context.workspace._publication_data_identity(name) for name in args['inputs']})
     elif action in _owner_data_agent_agent_operation_contracts.BUSINESS_OPERATIONS:
@@ -232,7 +232,6 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
     """Capture actual method, inputs and controlled effects before dispatch."""
     from data_agent.tools.registry import registry
     from data_agent.agent.execution_scope import dataset_arguments_for_tool
-    from data_agent.agent.execution_authorization import permission_identity
     frame=loop._active_request_frame
     if frame is None:
         raise ContractError('execution_dispatch_binding','实际派发缺少当前请求帧。')
@@ -262,10 +261,6 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
         original = {'request_id': frame.request_id, 'content': frame.source_span()['text']}
         capture_options['request_origin'] = {'source_message_ref': original['request_id'],
                                             'source_request_sha256': digest(original['content'])}
-    if capture_operation and tool_name in _owner_data_agent_agent_operation_contracts.PROGRAM_OPERATIONS:
-        from data_agent.agent.execution_authorization import publication_output_scope
-        current=publication_output_scope(loop)
-        capture_options['source_grants']=current[1] if current else {}
     operation=capture_operation_binding(loop.context,tool_name,args,**capture_options) if capture_operation else None
     if operation is not None and tool_name=='withdraw_current_analysis':
         from data_agent.tools.analysis_flow import _withdrawal
@@ -299,10 +294,8 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
                 key:deepcopy(row[key]) for key in BUSINESS_REWIND_FIELDS if key in row}} for row in prior]}
     if offered and (offered.get('method')!=tool_name or definition.effective_arguments(offered.get('method_parameters',{}))!=args):
         raise ContractError('execution_dispatch_binding','实际派发与准入的方法和参数不一致。')
-    permission=permission_identity(loop)
     binding=deepcopy({
         'session_id':loop.session_id,'method':tool_name,'method_parameters':args,
-        **({'execution_authorization_ref':permission['request_ref']} if permission else {}),
         **({'producer_binding':{'session_id':loop.session_id,'tool_name':tool_name,'arguments':args}} if tool_name=='create_chart' else {}),
         **({'operation_binding':operation} if operation is not None else {}),
         **({'catalog_binding':catalog['binding']} if catalog is not None else {}),
@@ -321,6 +314,32 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
     binding['request_requirement_id']=request['id']
     binding['requirement_ids']=list(dict.fromkeys([request['id']]+binding.get('requirement_ids',[])))
     return binding
+
+
+def recorded_source_change_current(context, root, original, receipts):
+    """Completed same-request load, reload and replace effects were real sealed dispatches.
+
+    This proves which request executed which operation; it grants nothing further.
+    """
+    from data_agent.agent.operation_contracts import operation_spec
+    from data_agent.agent.publication.facts import load_execution_binding
+
+    if root.get('original_text') != original:
+        return False
+    operations = []
+    for receipt in receipts:
+        name = receipt.get('tool_name')
+        if (name not in {'load_data', 'reload_data', 'replace_current_analysis_source'}
+                or receipt.get('request_requirement_id') != root['id']
+                or root['id'] not in receipt.get('requirement_ids', ())):
+            return False
+        action = operation_spec(name, receipt['method_parameters'])
+        before = load_execution_binding(context, receipt).get('operation_binding', {})
+        if before.get('session_id') != context.session_id or before.get('operation') != action:
+            return False
+        operations.append({'name': name, 'action': action})
+    return bool(operations)
+
 
 
 def seal_execution_binding(loop,binding):

@@ -67,14 +67,9 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
     state=loop.context.analysis_state
     current=ensure_request_root(loop)
     binding=business_task_binding(loop.context,unfinished=unfinished,data=data)
-    from data_agent.agent.execution_authorization import authorized_business_ids
-    permitted=authorized_business_ids(loop)
-    roots=[r for r in state.answer_requirements if r['id'] in binding['task_ids'] and r['id'] in permitted]
+    roots=[r for r in state.answer_requirements if r['id'] in binding['task_ids']]
     selected_id, confirmed = selected_business_task(current, binding, task_id)
-    from data_agent.agent.execution_authorization import require_historical_business
-    if selected_id is not None:
-        require_historical_business(loop, selected_id, confirmed=confirmed)
-    elif len(roots)==1:
+    if len(roots)==1:
         selected_id=roots[0]['id']
     if not roots:
         raise ContractError('business_task_missing','没有当前可继续或变更的原业务任务。',recoverability='finalize')
@@ -95,7 +90,6 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
         request.business_candidate=candidate
         raise request
     selected=next(r for r in roots if r['id']==selected_id)
-    require_historical_business(loop, selected['id'], confirmed=confirmed)
     return loop,frame,selected
 
 
@@ -213,7 +207,7 @@ def start_analysis(datasets: list[str], obligations: list[dict] | None = None) -
     return _commit_business_change(loop,frame,mutate,action='start_analysis',arguments=arguments)
 
 
-@registry.register(name='continue_analysis',description='可选：继续准确原业务。新工作用typed obligations；只读回已发表成员时，用readback.answer_ref准确AA身份及product_refs成员，可选source_ref定位当前原文。该对象的product_refs保默认必答；同业务其他C14获准AA的正式成员可在原终稿products同次选入累计，不新增握手，不用统计词或latest猜。普通改写在submit_answer同次完成，无须continue。',
+@registry.register(name='continue_analysis',description='可选：继续准确原业务。新工作用typed obligations；只读回已发表成员时，用readback.answer_ref准确AA身份及product_refs成员，可选source_ref定位当前原文。该对象的product_refs保默认必答；同业务其他原答的正式成员可在原终稿products同次选入累计，不新增握手，不用统计词或latest猜。普通改写在submit_answer同次完成，无须continue。',
     declare=lambda context,args:operation_deliveries(context,args,'continue_analysis'),
     schema_overrides={'obligations':_business_obligations_schema(scope_required=True),
                       'readback': {'type':['object','null'],'additionalProperties':False,
@@ -885,3 +879,4 @@ def _analysis_summary(state):
         summary_parts["last_regression"] = state.regression_history[-1]
 
     return summary_parts
+

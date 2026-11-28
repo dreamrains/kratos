@@ -240,6 +240,32 @@ def current_request_uploads(agent_loop, request_id):
     return deepcopy(uploads)
 
 
+def session_upload_tickets(session_id) -> list[dict]:
+    """This session's claimed ticket catalogue, whether loaded or not.
+
+    Each row comes from the ticket's own record. Bytes are not hashed here;
+    loading a ticket still verifies them through the original ticket reader.
+    """
+    own = get_config().sessions_resolved / _validate_session_id(session_id) / "uploads"
+    if own.is_symlink() or not own.is_dir():
+        return []
+    resolved_root = own.resolve()
+    rows = []
+    for directory in sorted(own.iterdir()):
+        if (not _UPLOAD_ID_RE.fullmatch(directory.name) or directory.is_symlink()
+                or not directory.is_dir() or directory.resolve().parent != resolved_root):
+            continue
+        try:
+            record = _read_upload_record(directory, directory.name)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue  # An unreadable record is not a usable ticket; nothing is guessed.
+        if record.get("session_id") != session_id or record.get("status") not in {"claimed", "loaded"}:
+            continue
+        rows.append({"upload_id": record["upload_id"], "filename": record["filename"],
+                     "sha256": record["sha256"], "size": record["size"]})
+    return rows
+
+
 def stage_bound_uploads(agent_loop, uploads: list[BoundUpload]) -> str:
     """Expose verified tickets without parsing or granting content access."""
     if not uploads:
@@ -269,7 +295,7 @@ def stage_bound_uploads(agent_loop, uploads: list[BoundUpload]) -> str:
         'prior_objects': [name for name, eligible in inventory.items() if eligible], 'request_id': None}
     lines = ['<uploaded_data_context>',
         'These are verified attachment tickets. Their contents have not been read or loaded.',
-        'Only an action permitted by the original request and the same C14 scope may read or load a ticket.',
+        'The host grants every ticket of this session directly; loading verifies the original bytes.',
         'The suggested name is available for a new dataset; use the exact business alias when the request specifies one.']
     lines.extend(f"- {u['filename']} (upload_id={u['upload_id']}, source=upload:{u['upload_id']}, "
                  f"suggested_name={u['dataset']}, sha256={u['sha256']})" for u in offered)
@@ -350,7 +376,7 @@ def _object_ticket(context, upload_id):
 def resolve_upload_source_reference(context, upload_id):
     """Resolve one already permitted session ticket, never a filesystem fallback.
 
-    Tool/frame/C14 admission and object-choice consumption remain with their
+    Tool/frame admission and object-choice consumption remain with their
     original owners. This selects the exact claimed file, independently of dataset loading.
     """
     ticket = _object_ticket(context, upload_id)
@@ -439,75 +465,6 @@ def _named_historical_upload(context, original):
     return matches[0] if matches else None
 
 
-def historical_reload_offer(loop, root, scope):
-    """Offer only the old ticket and target named by this terminal-phase request."""
-    from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.answer_source import business_task_binding
-    from data_agent.agent.publication.source_archives import verified_route_archive
-    if (not root or scope is None or scope.phase == 'error'
-            or scope.session_id != loop.session_id or scope.project_name != (loop.context.project_name or '')
-            or current_request_uploads(loop, root['source_message_ref'])):
-        return None
-    context = loop.context
-    try:
-        named = _named_historical_upload(context, root['original_text'])
-        if named is None:
-            return None
-        upload_id, filename = named
-        eligible = [name for name, allowed in context.workspace._bound_upload_inventory().items() if allowed]
-        targets = _object_literal_targets(context, root['original_text'], eligible, [filename])
-        if len(targets) != 1:
-            return None
-        target, = targets
-        if _exact_upload_reference(root['original_text'], target) != 1:
-            return None
-        task_ids = business_task_binding(context, data=target)['task_ids']
-        if len(task_ids) != 1 or root.get('business_requirement_id', task_ids[0]) != task_ids[0]:
-            return None
-        owner, = [r for r in context.analysis_state.answer_requirements if r['id'] == task_ids[0]]
-        live = owner.get('source_data_identities', {}).get(target)
-        if not live or live != context.workspace._publication_data_identity(target):
-            return None
-        ticket = _object_ticket(context, upload_id)
-        if ticket['filename'] != filename:
-            return None
-        expected = {'kind': 'uploaded_file', 'file_sha256': ticket['sha256'],
-                    'source_id': ticket['source_id'], 'session_id': context.session_id}
-        # Claim metadata proves only the ticket. Its exact historical dataset
-        # version must come from the existing physical business reload proof,
-        # not a retired loaded flag or a guessed dataset alias on that ticket.
-        identities = {encode(identity): identity
-            for change in owner.get('business_changes', [])
-            if change.get('operation') == 'replace_source'
-            and change.get('data') == change.get('replacement') == target
-            for identity in (change.get('old_identity'), change.get('new_identity'))
-            if isinstance(identity, dict) and identity != live
-            and identity.get('source_origins') == [expected]}
-        if len(identities) != 1:
-            return None
-        identity, = identities.values()
-        if verified_route_archive(context, target, identity, live) is None:
-            return None
-        return {'source': 'upload:' + upload_id, 'name': target}
-    except (OSError, ValueError, KeyError, TypeError, PermissionError):
-        return None
-
-
-def require_historical_reload_offer(loop, frame, arguments):
-    """Recheck the exact offered ticket and target before the real input transaction."""
-    offered = next(t for t in json.loads(frame.tools_json) if t['name'] == 'reload_data')
-    properties = offered['parameters']['properties']
-    if 'enum' not in properties['source']:
-        return
-    _, root = _object_root(loop.context)
-    selected = historical_reload_offer(loop, root, loop.context.workspace_scope)
-    if (selected is None or any(properties[key].get('enum') != [value] or arguments.get(key) != value
-                                for key, value in selected.items())
-            or any(arguments.get(key, '') != '' for key in ('fmt', 'context'))
-            or _object_single_business_source(loop.context, frame, [selected['name']]) != selected['name']):
-        raise _object_contract('upload_object_selection', '显式旧附件、当前原业务或完整来源链已变化，未回载。')
-
-
 def _object_single_business_source(context, frame, prior, *, own_input=None):
     """D10 uploads-only identity predicate, never a historical product resolver.
 
@@ -566,8 +523,7 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
                 for receipt in actual:
                     dispatch = load_execution_binding(context, receipt)
                     if (req['id'] not in dispatch.get('requirement_ids', [])
-                            or dispatch.get('request_requirement_id') != req['id']
-                            or not dispatch.get('execution_authorization_ref')):
+                            or dispatch.get('request_requirement_id') != req['id']):
                         return None
             if request.get('action') == 'start_analysis':
                 original_names = request.get('arguments', {}).get('datasets')
@@ -737,13 +693,13 @@ def _object_single_business_source(context, frame, prior, *, own_input=None):
             return matches[0]
 
         def accepted_record(source, receipt, action):
-            from data_agent.agent.execution_authorization import verify_recorded_source_change
+            from data_agent.agent.operation_effects import recorded_source_change_current
 
             root = root_for(source)
             original = originals[source]
             if (root.get('original_text') != original or receipt.get('tool_name') != action
-                    or not verify_recorded_source_change(context, root, original, (receipt,))):
-                raise ValueError('upload lineage original request permission changed')
+                    or not recorded_source_change_current(context, root, original, (receipt,))):
+                raise ValueError('upload lineage original request dispatch changed')
             answer = answers[source]
             effects = [e for e in answer['source_snapshot']['effects'] if e.get('receipt_id') == receipt['id']]
             if len(effects) != 1:
@@ -1140,8 +1096,7 @@ def guard_upload_object_replacement(context, *, tool_name, arguments, input_file
     offered = json.loads(frame.view_json).get("current_uploads", {})
     current = [u for u in offered.get("uploads", []) if _object_ticket(context, u["upload_id"])["source_id"] == input_file.get("source_id")]
     if not current:
-        selected = (root.get('execution_authorization', {}).get('business_scope') or {}).get('sources', [])
-        if records or any(grant['source_ref'] in root.get('request_upload_sources', {}) for grant in selected):
+        if records:
             raise _object_contract("upload_object_ticket", "不能用另一票据替代本次要求换版的附件。")
         # A historical file is not a current attachment. Retain only a proven
         # same-source reload or a newly explicit filename-to-object relation.
@@ -1244,14 +1199,12 @@ def guard_upload_object_business_replacement(context, *, data, replacement, owne
     records = _object_records(context)
     actual = _object_actual_input(context, replacement, request_id, root["id"])
     from data_agent.agent.publication.turns import current_turn_owner
-    from data_agent.agent.execution_authorization import require_tool_permission
     loop, frame = current_turn_owner()
     if not records and actual is None:
         return None  # No new uploaded input relationship; preserve ordinary replacement.
     if loop.context is not context or frame.request_id != request_id:
         raise _object_contract("upload_object_origin", "业务换源缺少本次真实调用归属。")
     frame.validate_admission(loop)
-    require_tool_permission(loop, "replace_current_analysis_source", {"data": data, "replacement": replacement})
     if not records:
         ticket, _, _ = actual
         if not _object_explicit_relation(context, frame, root, ticket, data, own_input=actual):
@@ -1276,7 +1229,7 @@ def guard_upload_object_business_replacement(context, *, data, replacement, owne
             if actual is None or actual[0] != payload["uploads"][row["upload_id"]]:
                 raise _object_contract("upload_object_input", "新别名不是原卡所选同一票据的实际输入效果。")
             # Loading a new alias has no old-object effect. The actual replace
-            # now consumes the genuine choice under its own C14 permission.
+            # now consumes the genuine choice under the host grant.
 
 
 def verified_upload_sources(loop, uploads):

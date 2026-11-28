@@ -62,7 +62,6 @@ class PublicationService:
         self.current_request_id = current_request_id
         self.auditor = auditor
         self.prior_context = deepcopy(prior_context or {})
-        self.current_disclosure = self.prior_context.pop('current_disclosure', None)
         self.model_view_issue = model_view_issue
         self._review_used = False
         self._answer_cache = None
@@ -320,7 +319,6 @@ class PublicationService:
                 if req.get('request_root'): row.update(request_root=True, source_turn=req['source_turn'])
                 if req.get('business_context'):row['business_task']=deepcopy(req['business_context'])
                 if req.get('necessary_scope'):row['necessary_scope']=deepcopy(req['necessary_scope'])
-                if req.get('execution_boundary'):row['execution_boundary']=deepcopy(req['execution_boundary'])
                 if req.get('obligation_origins'):
                     row.setdefault('bound_obligations',[]).extend(deepcopy(req['obligation_origins']))
                 context = req.get('context_claim_ids', req['claim_ids']) if not prior_refs[rid] else [
@@ -654,8 +652,6 @@ class PublicationService:
                                               "rendered_candidate":candidate.body,
                                               "nodes":selected}}
                 request['prior_context'] = self.prior_context
-                if self.current_disclosure is not None:
-                    request['current_disclosure'] = deepcopy(self.current_disclosure)
                 request['_result_context'] = numeric_context['_result_context']
                 request['_quantity_refs'] = self.quantity_refs
                 request['_request_id'] = self.current_request_id
@@ -990,13 +986,6 @@ class PublicationService:
         # its draft. A withdrawn-only binding is not revived by this recovery.
         add_remaining(renderer, published, inline_delivered)
         add_prior_links(renderer)
-        for rid,req in active.items():
-            pending=set([*req.get('effect_ids',()),*req.get('product_effect_ids',())]).intersection(req.get('disclosure_excluded_refs',()))
-            if any(ref in effects and effects[ref]['action']=='run_python' for ref in pending):
-                # The original verified effect proves execution. Failure of
-                # the sufficient output bound proves no blanket compute ban.
-                renderer.add('程序已实际执行，完整结果与原回执保留；输出尚缺符合本轮披露范围的证明，未公开。',
-                    part_id='host:execution_disclosure:'+rid,kind='limitation',requirement_ids=[rid])
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.
         retained_body = renderer.body
@@ -1179,8 +1168,6 @@ class PublicationService:
                    "review_context":{"schema":AUDIT_REQUEST_SCHEMA}}
         from data_agent.agent.publication.review_contract import PROTOCOL
         payload['review_context']['wire_protocol'] = PROTOCOL
-        if self.current_disclosure is not None:
-            payload['review_context']['current_disclosure'] = deepcopy(self.current_disclosure)
         if 'submission_trace' in draft: payload['submission_trace'] = draft['submission_trace']
         answer = AcceptedAnswer.create(payload)
         self._answer_cache = (raw_digest,answer)

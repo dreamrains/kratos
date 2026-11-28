@@ -5,7 +5,9 @@ import inspect
 import json
 import re
 import time
+from collections import OrderedDict
 from contextvars import copy_context
+from threading import Lock
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from dataclasses import dataclass, field
 from functools import lru_cache
@@ -564,6 +566,126 @@ def _build_schema(func: Callable) -> dict:
     return schema
 
 
+# === Tool contract identity ===
+
+def _code_identity(value: Any) -> list:
+    """Complete code data, independent of object sharing/reference counts."""
+    from types import CodeType
+    import struct
+    from data_agent.agent.publication.contracts import encode
+    if isinstance(value, CodeType):
+        names = ('co_argcount', 'co_posonlyargcount', 'co_kwonlyargcount',
+            'co_nlocals', 'co_stacksize', 'co_flags', 'co_code', 'co_consts',
+            'co_names', 'co_varnames', 'co_filename', 'co_name', 'co_qualname',
+            'co_firstlineno', 'co_linetable', 'co_exceptiontable',
+            'co_freevars', 'co_cellvars')
+        return ['python_code_contract.v1',
+            {name: _code_identity(getattr(value, name)) for name in names}]
+    if value is None:
+        return ['none']
+    if value is Ellipsis:
+        return ['ellipsis']
+    if type(value) is bool:
+        return ['bool', value]
+    if type(value) is int:
+        return ['int', hex(value)]
+    if type(value) is float:
+        return ['float64', struct.pack('>d', value).hex()]
+    if type(value) is complex:
+        return ['complex128', struct.pack('>dd', value.real, value.imag).hex()]
+    if type(value) is str:
+        return ['str_utf8_surrogatepass', value.encode('utf-8', 'surrogatepass').hex()]
+    if type(value) is bytes:
+        return ['bytes', value.hex()]
+    if type(value) is tuple:
+        return ['tuple', [_code_identity(item) for item in value]]
+    if type(value) is frozenset:
+        return ['frozenset', sorted((_code_identity(item) for item in value), key=encode)]
+    if type(value) is slice:
+        return ['slice', [_code_identity(value.start), _code_identity(value.stop), _code_identity(value.step)]]
+    # A future unsupported constant cannot silently lose identity fields.
+    raise TypeError('Unsupported executable code constant: ' + type(value).__name__)
+
+
+# This private bounded cache holds only fingerprints of exact immutable
+# CodeType objects. Live schemas, owners, capabilities, request state, source
+# versions and budgets are never cached here.
+_code_digests: "OrderedDict[int, tuple[object, str]]" = OrderedDict()
+_code_digest_lock = Lock()
+
+
+def _code_digest(code) -> str | None:
+    from types import CodeType
+    import hashlib
+    from data_agent.agent.publication.contracts import encode
+    if type(code) is not CodeType:
+        return hashlib.sha256(encode(_code_identity(code)).encode('utf-8')).hexdigest()
+    with _code_digest_lock:
+        key = id(code)
+        cached = _code_digests.get(key)
+        if cached is not None and cached[0] is code:
+            _code_digests.move_to_end(key)
+            return cached[1]
+        fingerprint = hashlib.sha256(encode(_code_identity(code)).encode('utf-8')).hexdigest()
+        _code_digests[key] = (code, fingerprint)
+        if len(_code_digests) > 256:
+            _code_digests.popitem(last=False)
+        return fingerprint
+
+
+def _code_owner(callable_value):
+    """Module, qualified name and executable fingerprint of one tool owner."""
+    if callable_value is None:
+        return None
+    value = getattr(callable_value, '__func__', callable_value)
+    code = getattr(value, '__code__', None)
+    if code is None:
+        code = getattr(getattr(type(value), '__call__', None), '__code__', None)
+    implementation = inspect.unwrap(value)
+    implementation_code = getattr(implementation, '__code__', code)
+    if code is not None and implementation_code is not code:
+        from data_agent.agent.publication.contracts import encode
+        identity = [_code_digest(code), _code_digest(implementation_code)]
+        import hashlib
+        fingerprint = hashlib.sha256(encode(identity).encode('utf-8')).hexdigest()
+    else:
+        fingerprint = _code_digest(code) if code is not None else None
+    return {'module': getattr(value, '__module__', type(value).__module__),
+            'qualname': getattr(value, '__qualname__', type(value).__qualname__),
+            'code_sha256': fingerprint}
+
+
+def tool_contract(definition: ToolDefinition) -> dict:
+    """The complete real contract: schema, origin, capability, owners, defaults."""
+    capability = definition.capability
+    contract = {'definition': definition.to_llm_schema(), 'origin': definition.origin,
+            'capability': capability.to_dict() if capability is not None else None,
+            'execution_domain': definition.execution_domain,
+            'owners': {name: _code_owner(getattr(definition, name)) for name in ('func', 'declare', 'input_fields')}}
+    contract['defaults'] = {name: param.default for name, param in inspect.signature(definition.func).parameters.items()
+                            if param.default is not inspect.Parameter.empty}
+    return contract
+
+
+def tool_contract_fingerprints(names) -> dict[str, str]:
+    """Digest of each offered tool's real owner contract at one request frame."""
+    from data_agent.agent.publication.contracts import digest, encode
+    return {name: digest(encode(tool_contract(registry.get(name))))
+            for name in names if registry.get(name) is not None}
+
+
+def canonical_action_arguments(context, name: str, arguments: dict) -> dict:
+    """The producer's own effective action, fixed before admission identity.
+
+    A chart without an explicit source takes the original producer's default
+    selection here, so admission and the receipt name the same source.
+    """
+    if name == 'create_chart':
+        from data_agent.tools.visualization import chart_input_arguments
+        return chart_input_arguments(context, arguments)
+    return arguments
+
+
 class ToolRegistry:
     """工具注册中心，管理所有可用工具。支持按需加载和中间件钩子。"""
 
@@ -807,10 +929,8 @@ class ToolRegistry:
             except (OSError,ValueError,KeyError,TypeError) as exc:
                 if isinstance(exc,ContractError):raise
                 raise ContractError('execution_dispatch_binding','实际派发原件不能读取或核定。') from exc
-        # Only the exact admitted dispatch can consume current file/source
-        # permission, whose identity checks may open its selected originals.
-        from data_agent.agent.execution_authorization import require_tool_permission
-        require_tool_permission(loop, name, params)
+        # Dataset reach is the host grant already bound to this live context;
+        # the admitted scope guard and each producer check their real inputs.
 
     def execute(self, name: str, params: dict[str, Any]) -> ToolResult:
         """执行指定工具，返回 ToolResult。带前置条件检查、超时保护和中间件钩子。"""

@@ -193,14 +193,10 @@ def _private_execution_claims(claims):
 
 
 def public_product_view(context, receipt, claims, gaps, *, method_members=None):
-    """Apply the same original disclosure projection to current result cards."""
-    from data_agent.agent.execution_authorization import receipt_output_scope
-    from .deliveries import catalogue
-    from .presentation_scope import disclosure_exclusions,product_detail_paths
-    scope,grants,authorization=receipt_output_scope(context,receipt)
-    excluded=disclosure_exclusions(scope,grants,authorization,catalogue(claims,state=context.analysis_state),claims,[],[])
-    excluded.update(_private_execution_claims(claims))
-    detail_paths=product_detail_paths((scope,grants,authorization),claims,[],method_members=method_members)
+    """Project current result cards; private originals stay internal."""
+    from .presentation_scope import product_detail_paths
+    excluded=_private_execution_claims(claims)
+    detail_paths=product_detail_paths(claims,[],method_members=method_members)
     if not excluded:
         return claims,gaps,detail_paths
     # The private originals keep all diagnostics. A display cannot reintroduce
@@ -211,8 +207,7 @@ def public_product_view(context, receipt, claims, gaps, *, method_members=None):
 
 def tool_display_projection(context, receipt, public_result):
     """Project actual products; a tool's complete execution context is private."""
-    from data_agent.agent.execution_authorization import receipt_output_scope
-    from .presentation_scope import disclosure_exclusions,product_detail_paths
+    from .presentation_scope import product_detail_paths
     from .renderer import Renderer
     if receipt['tool_name']=='tool_search':
         # Discovery metadata is owned by Registry. Its actual keyword is not
@@ -224,7 +219,6 @@ def tool_display_projection(context, receipt, public_result):
             name=row.get('name') if isinstance(row,dict) else None
             if isinstance(name,str) and registry.get(name) is not None and name not in names:names.append(name)
         return {'summary':f'匹配工具：共{len(names)}项，已全部显示；'+'、'.join(names) if names else '未找到匹配工具；可调整搜索关键词。'}
-    scope,grants,authorization=receipt_output_scope(context,receipt)
     # No output is selected by a program's pre-publication event. Its complete
     # original remains available to the existing author/review consumers.
     if receipt['tool_name']=='run_python':
@@ -234,20 +228,14 @@ def tool_display_projection(context, receipt, public_result):
             and isinstance(public_result.get('summary'),str) and isinstance(public_result.get('data'),dict)):
         from data_agent.tools.file_ops import file_delivery_links
         if structured_result_digest(public_result['data'])==receipt.get('structured_result_sha256'):
-            links=file_delivery_links(context,receipt,public_result['data'],scope,grants,authorization)
+            links=file_delivery_links(context,receipt,public_result['data'])
     method_members={}
     claims,artifacts,gaps,_,effects,rows,_=collect_products(context.analysis_state,context.session_id,
         receipt_ids={receipt['id']},_with_rows=True,method_members=method_members)
-    excluded=disclosure_exclusions(scope,grants,authorization,rows,claims,artifacts,effects)
-    excluded.update(_private_execution_claims(claims))
-    # With disclosure limits, open graph text stays in its original file until
-    # the once chart review accepts it. Mechanically eligible model products
-    # and the existing unrestricted exploratory-artifact role are unchanged.
-    if scope['output_limits']:
-        excluded.update(artifact['id'] for artifact in artifacts if artifact.get('type')=='chart')
+    excluded=_private_execution_claims(claims)
     excluded.update(effect['id'] for effect in effects if effect.get('action')=='propose_hypotheses')
     selected=[claim for claim in claims if claim['id'] not in excluded]
-    renderer=Renderer(product_detail_paths=product_detail_paths((scope,grants,authorization),claims,effects,
+    renderer=Renderer(product_detail_paths=product_detail_paths(claims,effects,
         method_members=method_members),method_members=method_members)
     renderer.bind_products(selected)
     for kind,products in (('claim',selected),('artifact',artifacts),('effect',effects)):
@@ -259,17 +247,14 @@ def tool_display_projection(context, receipt, public_result):
                     renderer.add('操作返回已保存：'+product['action']+'；正式内容以本轮答复为准。',
                         part_id=product['id'],kind='effect',ref=product['id'])
                 else:renderer.add_product(kind,product,context=selected,part_id=product['id'],requirement_ids=())
-    if not scope['output_limits']:
-        for effect in effects:
-            if effect['action']=='propose_hypotheses':
-                # The existing unrestricted pending-data contract remains;
-                # this is registration, never a verified semantic relation.
-                renderer.add('未审核候选（仅登记）：'+encode(effect['details']['candidates']),
-                    part_id=effect['id'],kind='effect',ref=effect['id'])
+    for effect in effects:
+        if effect['action']=='propose_hypotheses':
+            # Registration of candidates, never a verified semantic relation.
+            renderer.add('未审核候选（仅登记）：'+encode(effect['details']['candidates']),
+                part_id=effect['id'],kind='effect',ref=effect['id'])
     # Project actual product values/links rather than echoing the complete
     # native response, replay program or diagnostics. Originals remain full.
-    body=renderer.body or ('工具原件已保存；受限内容未公开。' if scope['output_limits'] else
-                          '工具原件已保存；公开内容以本轮正式答复为准。')
+    body=renderer.body or '工具原件已保存；公开内容以本轮正式答复为准。'
     return {'summary':'\n\n'.join([body,*links])}
 
 
@@ -300,8 +285,6 @@ def current_request_products(context, request):
     host = read.snapshot.as_dict()
     refs = {ref for (kind, ref), owners in read.default_owners.items()
             if kind in ('claim', 'artifact') and request['id'] in owners}
-    refs.difference_update(ref for req in host['requirements'] if req['id'] == request['id']
-                           for ref in req.get('disclosure_excluded_refs', ()))
     claims = [c for c in host['claims'] if c['id'] in refs]
     artifacts = [a for a in host['artifacts'] if a['id'] in refs]
     if not claims and not artifacts:

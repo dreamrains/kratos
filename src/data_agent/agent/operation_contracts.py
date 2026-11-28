@@ -63,6 +63,14 @@ def operation_sources(action,arguments):
         return _transform_sources(arguments)
     return [arguments["name"]] if action in DATASET_OPERATIONS else []
 
+def operation_targets(action,arguments):
+    """Dataset names this operation may create or replace in its session."""
+    if action in INPUT_OPERATIONS:
+        return [arguments['name']]
+    if action in DATASET_OPERATIONS and arguments.get('save_as'):
+        return [arguments['save_as']]
+    return []
+
 
 from copy import deepcopy
 

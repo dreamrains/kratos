@@ -13,8 +13,7 @@ from contextvars import ContextVar
 from data_agent.session.history import load_canonical_history
 
 from data_agent.agent.publication.contracts import ContractError, SCHEMA, encode, strict_loads, prior_delivery_products, digest
-from data_agent.agent.execution_authorization import permission_identity as _permission_identity, inspect_permission as _inspect_permission, require_tool_permission as _require_native_permission
-from data_agent.agent.execution_authorization import tool_contract_fingerprints as _tool_contract_fingerprints
+from data_agent.tools.registry import tool_contract_fingerprints as _tool_contract_fingerprints
 
 _owner = ContextVar("main_response_owner", default=None)
 
@@ -324,7 +323,6 @@ class RequestFrame:
     goals_json: str = "[]"
     products_json: str = "{}"
     bindings_json: str = "[]"
-    permission_json: str = "null"
     tool_contracts_json: str = "{}"
     checked_starts: set = field(default_factory=set, init=False, compare=False, repr=False)
     proposed_actions_original: tuple = field(default=(), init=False, compare=False, repr=False)
@@ -346,12 +344,12 @@ class RequestFrame:
             object.__setattr__(self, 'proposed_actions_original', proposed)
 
     @classmethod
-    def capture(cls, loop, *, tools=None, _permission=_permission_identity,
-                _contracts=_tool_contract_fingerprints):
+    def capture(cls, loop, *, tools=None, _contracts=_tool_contract_fingerprints):
         from data_agent.tools.registry import registry
         history = load_canonical_history(loop.session_id)
         view = getattr(loop, "_publication_request_view", {})
         sources = loop.context.workspace._publication_source_identities()
+        loop._frame_written_sources = set()
         source = _owned_request_context.request_source_view(loop, history)
         if tools is not None and source != getattr(loop, '_publication_request_source', None):
             raise ContractError('request_source_view', '实际请求原文视图与规范历史不一致。')
@@ -364,7 +362,6 @@ class RequestFrame:
                    encode(sources), encode(view), encode(tools or []), encode(loop._current_method_binding()),
                    encode(source), encode(goals), encode(getattr(loop, '_publication_terminal_products', {})),
                    encode(getattr(loop, '_publication_terminal_requirements', [])),
-                   encode(_permission(loop)),
                    tool_contracts_json=encode(_contracts([t['name'] for t in tools or []])))
 
     def source_span(self, source_ref=None):
@@ -486,16 +483,15 @@ class RequestFrame:
         _owned_request_requirements._verify_request_spans(loop.session_id, history, [row])
         return deepcopy(row)
 
-    def require_offered_tool(self, loop, registry, name, *, _inspect=_inspect_permission,
+    def require_offered_tool(self, loop, registry, name, *,
                              _contracts=_tool_contract_fingerprints):
         """Admit against this actual request, without activating any tool group.
 
-        Registry execution retains argument validation, hooks and permissions.
+        Registry execution retains argument validation, hooks and the host grant.
         Equal current and offered contracts make that its one schema authority.
         """
         import json
         self.validate_admission(loop)
-        _inspect(loop, json.loads(self.permission_json), name)
         current = registry.get(name)
         offered = next((t for t in json.loads(self.tools_json) if t["name"] == name), None)
         if offered is None:
@@ -513,21 +509,27 @@ class RequestFrame:
             raise ContractError("request_frame", "响应不属于当前有效请求，不能接受取消、晚到或跨会话结果。")
 
     def validate(self, loop):
+        """Check this response's origin, including its own committed admission.
+
+        A later call in the same response may commit its business binding; that
+        advance belongs to this frame and is not an unannounced third-party
+        change. Anything else still refuses.
+        """
         self._validate_owner(loop)
-        late = getattr(loop, '_late_authorization', None)
-        if late and late[0] is self:
-            self.validate_admission(loop)
-        elif loop.context.analysis_state.requirement_revision != self.requirement_revision:
+        admitted = getattr(loop, '_native_admission_state', None)
+        committed = admitted[1] if admitted and admitted[0] is self else (
+            self.requirement_revision, self.goals_json)
+        if (loop.context.analysis_state.requirement_revision, encode(
+                [r for r in loop.context.analysis_state.answer_requirements
+                 if r.get('lifecycle_status') == 'active'])) != committed[:2]:
             raise ContractError("stale_request_frame", "请求期间需求发生未声明变化。")
         if load_canonical_history(loop.session_id).sha256 != self.history_digest:
             raise ContractError("stale_request_frame", "请求期间原消息或需求发生未声明变化。")
         import json
         current = loop.context.workspace._publication_source_identities()
-        if current != json.loads(self.sources_json):
+        expected_sources = admitted[1][2] if admitted and admitted[0] is self else self.sources_json
+        if encode(current) != expected_sources:
             raise ContractError("stale_request_source", "请求期间来源版本发生变化。")
-        goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
-        if (not late or late[0] is not self) and encode(goals) != self.goals_json:
-            raise ContractError('stale_request_goal', '请求期间原目标或范围发生未声明变化。')
     def validate_admission(self, loop):
         """Recognize only this response's committed domain writes, never rebind it."""
         self._validate_owner(loop)
@@ -627,31 +629,23 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     pre_scope = loop._AgentLoop__context_operation("refresh")
     if pre_scope.phase == 'error':
         raise ContractError(pre_scope.error_type or 'tool_scope', pre_scope.message)
-    from data_agent.agent.execution_authorization import canonical_action_arguments
-    canonical=canonical_action_arguments(loop,call.name,arguments)
+    from data_agent.tools.registry import canonical_action_arguments
+    canonical=canonical_action_arguments(loop.context,call.name,arguments)
     if canonical is not arguments:
         arguments.clear();arguments.update(canonical)
     errors = tool.argument_errors(arguments)
     if errors:
         raise ContractError('invalid_tool_arguments', encode(errors), path=errors[0]['path'],
                             fault_scope='call', recoverability='correct_proposal')
-    permission_error = None
+    # A request that only reads back already delivered members does not also
+    # dispatch a new data computation for the same request.
+    from data_agent.agent.publication.continuation_view import selected_prior_readback
+    root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
+    if (root and root.get('business_request', {}).get('arguments', {}).get('readback') and arguments
+            and dataset_arguments_for_tool(registry, tool.name, arguments) and selected_prior_readback(root)):
+        raise ContractError('prior_measurement_readback_only','本次只读回已交付成员，不再派发数据计算。',
+            fault_scope='call',recoverability='correct_proposal')
     turn_state=getattr(loop.context,'turn_state',None)
-    try:
-        _require_native_permission(loop,tool.name,arguments)
-    except ContractError as exc:
-        if exc.code == 'execution_not_authorized' and turn_state is not None:
-            turn_state.ensure_can_call(tool.name, arguments)
-            if turn_state.consecutive_errors >= turn_state.budget.max_consecutive_errors:
-                raise BudgetExceeded('Consecutive proposal errors reached the original limit.', code='consecutive_tool_errors')
-            repeats = turn_state.repeated_errors.get(turn_state._error_key(tool.name, arguments), 0)
-            if repeats >= turn_state.budget.max_repeated_tool_errors:
-                raise BudgetExceeded('重复提议同一未获许可动作，保留已核结果。',
-                                     code='repeated_nonblocking_permission') from exc
-        if exc.code != 'execution_not_authorized' or tool.name not in {
-                'describe_dataset', 'compare_periods', 'curve_fitting'}:
-            raise
-        permission_error = exc
     if tool.name not in {'start_analysis', 'continue_analysis', 'withdraw_current_analysis', 'replace_current_analysis_source'}:
         suspension = confirmation_runtime.confirmation_checkpoint(loop, scope=pre_scope)
         if suspension is not None:
@@ -661,8 +655,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     if repeated_scope is not None:
         from data_agent.agent.publication.snapshots import snapshot_for_turn
         reject_repeated_calculation(repeated_scope, snapshot_for_turn(loop).as_dict())
-    if permission_error is not None:
-        raise permission_error
     source_version=loop._tool_source_version(tool.name,arguments)
     if turn_state is not None:turn_state.ensure_can_call(tool.name,arguments,source_version=source_version)
     binding=False
@@ -679,9 +671,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         input_retirement=None
         try:
             if tool.name in INPUT_OPERATIONS:
-                if tool.name=='reload_data':
-                    from data_agent.session.uploads import require_historical_reload_offer
-                    require_historical_reload_offer(loop,frame,arguments)
                 if not callable(on_input_preparation):
                     raise ContractError('input_transaction_owner','Input preparation needs this invocation rollback owner.')
                 sources=frame.admitted_sources(loop)
@@ -710,13 +699,24 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
             identities={name:loop.context.workspace._publication_data_identity(name) for name in names}
             if any(not identity for identity in identities.values()):
                 raise ContractError('source_missing','实际来源版本不可核。',fault_scope='call',recoverability='correct_proposal')
+            # This call must read the source version the request started with.
+            # Loading tools define their own source-change semantics, and a
+            # name this same frame rewrote is its own declared change.
+            if tool.name not in INPUT_OPERATIONS | {'replace_current_analysis_source'}:
+                import json as _json
+                started=_json.loads(frame.sources_json) if frame.sources_json else {}
+                rewritten=getattr(loop,'_frame_written_sources',set())
+                if any(name in started and started[name]!=identity and name not in rewritten
+                       for name,identity in identities.items()):
+                    raise ContractError('stale_request_source','请求期间来源版本发生变化。',
+                        fault_scope='call',recoverability='correct_proposal')
             declaration = None
             if tool.name == 'curve_fitting':
                 from data_agent.agent.confirmation.declared_measurements import bind_source_scale
                 declaration = bind_source_scale(loop, effective, identities)
             if (identities or declarations) and (not owners or root.get('business_requirement_id')==root['id']
                                and not root.get('business_request') and not root.get('business_continuation')):
-                # The canonical request and the existing C14 scope own this business.
+                # The canonical request and the host grant own this business.
                 # No synthetic start tool, task or model-produced plan is required.
                 from data_agent.tools.analysis_flow import _bind_business_request
                 actual=root.setdefault('source_data_identities',{})
@@ -771,6 +771,12 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         frame.accept_admission(loop,{**binding,'_business_continuation':continuation})
         loop._prompt_cache_dirty=True
     if binding:loop._AgentLoop__context_operation('refresh')
+    from data_agent.agent.operation_contracts import operation_targets
+    try:targets=operation_targets(tool.name,tool.effective_arguments(arguments))
+    except (TypeError,ValueError):targets=[]
+    loop._grant_session_sources(write_targets=targets)
+    try:loop._frame_written_sources.update(targets)
+    except AttributeError:loop._frame_written_sources=set(targets)
     error=loop._current_execution_scope_guard(tool.name,arguments)
     if error:
         payload=strict_loads(error)
@@ -789,13 +795,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
 
 def _stage_rewrite(loop, frame, arguments, view, products):
     """Qualify the exact source and stage its relationship for terminal admission."""
-    from data_agent.agent.execution_authorization import require_resolved_reference
-    from data_agent.agent.request_requirements import register_rewrite_style
-    from data_agent.agent.publication.answer_source import rewrite_original_targets
-
-    answer_id = view.get('answer_slots', {}).get(arguments['source_answer'])
-    if pinned := products.get('baseline_views', {}).get(answer_id):
-        require_resolved_reference(loop, pinned['answer_ref'], arguments=arguments)
     selection = frame._read_baseline(loop, arguments['source_answer'])
     _, _, baseline = selection
     material = view.get('rewrite_material') or view.get('answer_materials', {}).get(arguments['source_answer'], {})
@@ -807,6 +806,7 @@ def _stage_rewrite(loop, frame, arguments, view, products):
     if not material_matches:
         raise ContractError('answer_source_read_required', '改写正文须依据本次提供的准确原答材料和范围。')
     history = load_canonical_history(loop.session_id)
+    from data_agent.agent.publication.answer_source import rewrite_original_targets
     roots = rewrite_original_targets(loop, history, baseline['source_requirement_ids'])
     state = loop.context.analysis_state
     root = next((r for r in state.answer_requirements if r.get('request_root')
@@ -818,6 +818,7 @@ def _stage_rewrite(loop, frame, arguments, view, products):
         source_data_identities=deepcopy(baseline['data_identities']),
         context_sources=[{'requirement_id':r['id'], **{k:deepcopy(r.get(k,{})) for k in
             ('source_message_ref','business_scope','source_data_identities')}} for r in roots])
+    from data_agent.agent.request_requirements import register_rewrite_style
     style_id = register_rewrite_style(state, history, root, arguments['audience'], arguments['scope'])
     if state.answer_requirements != loop._terminal_origin_state['answer_requirements']:
         state.requirement_revision += 1
@@ -938,9 +939,8 @@ def _terminal_arguments(call):
 
 def _authorize_terminal_source(loop, response):
     from jsonschema import Draft7Validator
-    from data_agent.agent.execution_authorization import authorize_rewrite, require_resolved_reference
 
-    calls = getattr(response, 'tool_calls', [])
+    calls = getattr(response, "tool_calls", [])
     if len(calls) != 1 or calls[0].name != TERMINAL_CHANNEL:
         return False
     call, offered = _terminal_submission(loop, response)
@@ -957,8 +957,8 @@ def _authorize_terminal_source(loop, response):
 
         frame = response.request_frame
         root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
-        if not root or root.get('execution_authorization'):
-            raise ContractError('execution_rewrite_scope', '本次请求还有独立来源或已裁定的执行范围。')
+        if not root:
+            raise ContractError('request_origin', '改写前没有原规范请求。')
         candidate = build_rewrite_choice(loop, frame, arguments,
                                          json.loads(frame.view_json), json.loads(frame.products_json))
         if root['id'] not in loop.context.turn_requirement_ids:
@@ -967,11 +967,8 @@ def _authorize_terminal_source(loop, response):
         if not isinstance(suspended, SuspendedForConfirmation):
             raise ContractError('execution_reference_unresolved', '本次原答候选未形成有效选择卡。')
         return suspended
-    selected = authorize_rewrite(loop, response.request_frame, arguments)
-    if selected is None:
-        raise ContractError('execution_rewrite_scope', '本次原答选择或当前许可不可核。')
-    require_resolved_reference(loop, selected, arguments=arguments)
-    loop._prompt_cache_dirty = True
+    # One exact source answer needs no separate permission: its pinned original
+    # and materials are verified when the rewrite is staged.
     return False
 
 
@@ -1117,9 +1114,9 @@ def _prepare_terminal_draft(loop, response):
             raise ContractError('answer_source_unavailable', '本次准确原答材料不可用，不能凭历史摘要改写。')
         rewrite = {'answer_id': material['answer_id'], 'scope': raw['scope'], 'audience': raw['audience']}
     if not rewrite:
-        from data_agent.agent.execution_authorization import verified_rewrite_selection
+        from data_agent.agent.publication.answer_source import current_rewrite_selection
         root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
-        if root and verified_rewrite_selection(loop, root):
+        if root and current_rewrite_selection(loop, root):
             raise ContractError('stale_answer_baseline', '本轮所选原答的准确材料不可核。')
     if rewrite:
         matches = [slot for slot, aid in view['answer_slots'].items() if aid == rewrite['answer_id']]
@@ -1391,9 +1388,6 @@ from data_agent.agent.publication.contracts import ContractError
 def qualify_read(loop, frame, arguments, *, fresh=False):
     """Explicit source selection before any source operand is offered."""
     from data_agent.tools.registry import registry
-    from data_agent.agent.execution_authorization import require_tool_permission
-    frame.require_offered_tool(loop, registry, 'read_file')
-    require_tool_permission(loop, 'read_file', arguments)
     slots = json.loads(frame.view_json).get('answer_slots', {})
     answer_id = slots.get(arguments.get('source_answer'))
     if answer_id is None:
@@ -1408,3 +1402,5 @@ def qualify_read(loop, frame, arguments, *, fresh=False):
         # admission. Other guard/reader checks repeat identity and permission;
         # no successful proof is cached across calls or requests.
         frame.answer_baseline(loop, arguments['source_answer'], with_products=True,native_read=True)
+
+

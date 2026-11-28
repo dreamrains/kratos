@@ -27,8 +27,84 @@ def _safe_path(p: str) -> Path:
 
 
 
+def _owned_raw_source(context, path, reference):
+    """The owners of one raw read inside this session's host grant."""
+    import re
+    from data_agent.config import get_config
+    receipts = list(getattr(context.analysis_state, 'tool_receipts', None) or [])
+    if reference.replace('\\', '/').startswith('methods/'):
+        # Static material is read by its allowed path once a list_skills receipt named it.
+        for receipt in receipts:
+            files = (receipt.get('skills_binding') or {}).get('files') if receipt.get('tool_name') == 'list_skills' else None
+            if isinstance(files, list) and any(Path(item).resolve() == path for item in files if isinstance(item, str)):
+                return True
+        return False
+    from data_agent.agent.operation_contracts import operation_requested
+    from data_agent.agent.publication.facts import load_receipt_result
+    from data_agent.agent.publication.products import verify_product_seal
+    from data_agent.agent.compact import _content_addressed_path
+    from data_agent.session.uploads import session_upload_tickets
+    from data_agent.tools.data_io import _resolve_source
+    own = (get_config().sessions_resolved / context.session_id / 'tool_outputs').resolve()
+    for receipt in receipts:
+        for key in ('detail_ref', 'product_ref', 'summary_ref'):
+            ref = receipt.get(key) or {}
+            if not isinstance(ref, dict) or not isinstance(ref.get('path'), str) or not ref['path']:
+                continue
+            try:
+                if _safe_path(ref['path']).resolve() != path:
+                    continue
+            except (ValueError, OSError):
+                continue
+            if key == 'summary_ref':
+                prefix = _content_addressed_path(own, receipt.get('tool_call_id') or '', '').name.rsplit('__', 1)[0]
+                if (path.parent != own or not re.fullmatch(re.escape(prefix) + r'__[0-9a-f]{10}\.txt', path.name)
+                        or ref.get('sha256') != receipt.get('result_sha256')):
+                    continue
+            try:
+                load_receipt_result(session_id=context.session_id, receipt_id=receipt['id'],
+                                    operation=operation_requested(receipt['tool_name'], receipt['method_parameters']))
+            except ContractError:
+                continue
+            if key == 'product_ref' and not verify_product_seal(context, receipt):
+                continue
+            raw = path.read_bytes()
+            if 'sha256:' + hashlib.sha256(raw).hexdigest() != ref.get('sha256'):
+                continue
+            if key == 'summary_ref' and _content_addressed_path(path.parent, receipt['tool_call_id'], raw.decode('utf-8')).resolve() != path:
+                continue
+            return True
+    # A claimed ticket stays readable in later requests of this session while
+    # its bytes still match the ticket; an unselected path is never opened.
+    for ticket in session_upload_tickets(context.session_id):
+        try:
+            if _resolve_source('upload:' + ticket['upload_id']).resolve() != path:
+                continue
+        except (ValueError, OSError):
+            continue
+        return 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest() == ticket['sha256']
+    return False
+
+
+def require_readable_source(fp: Path, reference: str) -> None:
+    """A raw read needs an owner in this session's grant, not only a location.
+
+    The file must be a ticket this session claimed, a real tool original that
+    one of its receipts recorded, or static method material a list_skills
+    receipt named. Other workspace files exist but are not readable sources.
+    """
+    from data_agent.agent.context import get_current_context
+    context = get_current_context()
+    if (context is not None and context.session_id
+            and _owned_raw_source(context, fp.resolve(), reference)):
+        return
+    raise ContractError('file_not_granted', '文件不属于本会话已直授的票据、工具原件或方法材料。',
+                        fault_scope='call', recoverability='correct_proposal')
+
+
 def _read_file_page(fp: Path, path: str, *, limit=None, offset=0, max_chars=2000, expected_sha256="") -> dict:
     """One UTF-8 text view and one bounded page, bound to original bytes."""
+    require_readable_source(fp, path)
     from data_agent.agent.publication.accepted_answers import is_answer_original
     if is_answer_original(fp):
         raise ValueError('Private answer originals require view=accepted_answer with the exact source slot and SHA.')
@@ -156,17 +232,6 @@ def _file_catalog(pattern):
         raise ValueError("pattern must be a relative controlled-source glob without traversal")
     cfg=get_config();sid=current_session_id() or "";context=get_current_context()
     references={row['path']:row['sha256'].removeprefix('sha256:') for row in method_catalogue()[0]}
-    if context is not None and context.session_id==sid:
-        from data_agent.agent.request_context import current_request_root
-        from data_agent.session.history import load_canonical_history
-        from data_agent.agent.execution_authorization import read_authorization_record
-        root=current_request_root(context.analysis_state,load_canonical_history(sid).messages)
-        stored=(root or {}).get('execution_authorization')
-        if stored:
-            record=read_authorization_record(sid,root,stored['binding'])
-            if record and record['status']=='decided' and record['business_scope']['decision']=='allow':
-                for row in record['business_scope']['files']:
-                    references[row['path']]=row['sha256'].removeprefix('sha256:')
     if sid:
         own=cfg.sessions_resolved/sid
         for directory in sorted(ARTIFACT_DIRS):
@@ -196,7 +261,7 @@ def _file_catalog(pattern):
         except (OSError,ValueError):skipped+=1
     return {"schema_version":"file_catalog.v1","pattern":pattern,"entries":entries,
         "returned_entries":len(entries),"skipped_entries":skipped,
-        "scope":"当前获准的选定来源、本会话受控产物及静态方法材料；目录不授内容读取或计算权",
+        "scope":"本会话受控产物及静态方法材料；目录不授内容读取或计算权",
         "status":"partial" if skipped else "complete"}
 
 
@@ -254,10 +319,9 @@ def _verify_file_binding(context,receipt,result, *, answer_reads=None):
     return binding
 
 
-def file_delivery_bytes(context,receipt,result,path,scope,grants,authorization):
-    """Deliver one exact selected file, not an unscoped project directory."""
+def file_delivery_bytes(context,receipt,result,path):
+    """Deliver one exact file of this session, not an unscoped project directory."""
     from data_agent.agent.publication.contracts import digest
-    from data_agent.agent.publication.presentation_scope import file_disclosure_sources,file_disclosure_allowed
     from data_agent.agent.publication.accepted_answers import is_answer_original
     from data_agent.session.artifact_paths import is_private_session_original
     path=path.resolve();action=receipt['tool_name']
@@ -271,44 +335,26 @@ def file_delivery_bytes(context,receipt,result,path,scope,grants,authorization):
                 or result['end_offset']!=result['total_chars']):
             raise ValueError('The receipt is not a complete original file read')
         expected=result['sha256']
-        operation='file_read'
     elif action=='list_files':
         entries=[row for row in result['entries'] if row['kind']=='file'
                  and Path(row['canonical_path']).resolve()==path]
         if len(entries)!=1:raise ValueError('The file has no exact catalogue identity')
-        expected=entries[0]['sha256'];operation='file_read'
-        # An enumeration grants metadata only. Explicit full file-read scope
-        # is still required; page-constrained methods cannot become downloads.
-        if any(row['tool']=='read_file' for row in scope['parameter_limits']):
-            raise ValueError('The original scope permits only constrained reads')
+        expected=entries[0]['sha256']
     elif action in {'load_data','reload_data'}:
         from data_agent.tools.data_io import _resolve_source
         before=receipt['operation_binding'];original=before['input_file']
         if (_resolve_source(receipt['method_parameters']['source']).resolve()!=path
                 or original['source_id']!=digest(str(path))):
             raise ValueError('The original input source differs')
-        expected=original['sha256'];operation='data_input'
+        expected=original['sha256']
     else:raise ValueError('The receipt is not an original file source')
-    if operation not in scope['operations'] or any(
-            row['operation']==operation and ('read_file' if operation=='file_read' else action) not in row['methods']
-            for row in scope['method_limits']):
-        raise ValueError('The original scope does not permit this whole file')
-    files=[row for row in scope['files'] if _safe_path(row['path']).resolve()==path]
-    if len(files)!=1 or files[0]['sha256'].removeprefix('sha256:')!=expected.removeprefix('sha256:'):
-        raise ValueError('The file has no exact selected source identity')
-    refs,unknown=file_disclosure_sources(scope,grants,authorization,path,expected)
-    if unknown or not any(row['source_ref'] in refs and operation in row['operations']
-            and row['fields'] is None and row['row_scope'] is None for row in scope['sources']):
-        raise ValueError('The original scope does not permit full source bytes')
-    if not file_disclosure_allowed(scope,grants,authorization,[(path,expected)],granularity='records'):
-        raise ValueError('The original disclosure scope does not permit full source bytes')
     raw=path.read_bytes()
     if hashlib.sha256(raw).hexdigest()!=expected.removeprefix('sha256:'):
         raise ValueError('The selected source bytes have changed')
     return raw
 
 
-def file_delivery_links(context,receipt,result,scope,grants,authorization):
+def file_delivery_links(context,receipt,result):
     """Links locate the existing exact receipt; the route rechecks its owner."""
     from urllib.parse import quote,urlencode
     action=receipt['tool_name'];cfg=get_config()
@@ -328,7 +374,7 @@ def file_delivery_links(context,receipt,result,scope,grants,authorization):
             if path.is_relative_to(cfg.sessions_resolved.resolve()):
                 reference='sessions/'+path.relative_to(cfg.sessions_resolved.resolve()).as_posix()
             else:reference=path.relative_to(cfg.project_resolved.resolve()).as_posix()
-            file_delivery_bytes(context,receipt,result,path,scope,grants,authorization)
+            file_delivery_bytes(context,receipt,result,path)
         except (ValueError,OSError,KeyError,TypeError):continue
         url='/api/files/'+quote(reference,safe='/')+'?'+urlencode({'session_id':context.session_id,'receipt_id':receipt['id']})
         label=path.name.replace('\\','\\\\').replace('[','\\[').replace(']','\\]')
@@ -341,8 +387,9 @@ def file_delivery_links(context,receipt,result,scope,grants,authorization):
     declare=lambda context, arguments:file_deliveries(context,'list_files',arguments),
     capability={"capability_id":"system.list_files","category":"data_read"},
     output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"]},
-    description="按glob筛选当前获准的选定来源、受控会话产物及静态方法材料，返回file_catalog.v1文件目录快照：规范路径、类型、字节数及文件原SHA。真实空目录返回空entries；瞬时消失/不可访问条目明确计数并标部分完成，不将不可见范围称为空。只交付枚举时点的文件元数据，不核验文件内数据结论。",
+    description="按glob筛选本会话受控产物及静态方法材料，返回file_catalog.v1文件目录快照：规范路径、类型、字节数及文件原SHA。真实空目录返回空entries；瞬时消失/不可访问条目明确计数并标部分完成，不将不可见范围称为空。只交付枚举时点的文件元数据，不核验文件内数据结论。",
 )
 def list_files(pattern: str = "**/*") -> str:
     try:return json.dumps(_file_catalog(pattern),ensure_ascii=False)
     except (OSError,ValueError,TypeError) as exc:return f"Error: Unable to enumerate workspace files: {exc}"
+

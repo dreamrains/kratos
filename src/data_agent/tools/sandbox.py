@@ -36,35 +36,18 @@ def _get_dataset(name: str) -> pd.DataFrame | None:
     return workspace.get(name)
 
 
-def python_input_projections(context, inputs, grants):
-    """Freeze the exact host-limited views sent to the existing child process."""
-    from data_agent.agent.publication.source_scope import row_scope_intervals
+def python_input_projections(context, inputs):
+    """Freeze the exact session views sent to the existing child process.
+
+    Every declared input of this session is readable in full; an input the
+    session cannot read is refused before any child process starts.
+    """
     projections={}
     for name in inputs:
-        permitted=grants.get(name,())
-        if not permitted:
-            raise ContractError('execution_not_authorized','Python输入没有本轮逐源许可。')
         frame=context.workspace.get(name)
-        if frame is None:raise ContractError('execution_not_authorized','Python输入源不可用。')
-        fields=list(frame.columns)
-        ranges=[]
-        for grant in permitted:
-            if grant['fields'] is not None:
-                fields=[column for column in fields if column in grant['fields']]
-            scope=grant['row_scope']
-            if scope is None:continue
-            column=scope.get('filters',{}).get('date_column')
-            if column not in frame:
-                raise ContractError('execution_not_authorized','Python行范围缺少准确日期列。')
-            dates=pd.to_datetime(frame[column],errors='coerce').dropna()
-            reference=None if dates.empty else dates.max().normalize()
-            try:
-                periods=row_scope_intervals(scope,reference_date=reference)
-                if not periods:raise ValueError('range')
-                ranges.append({'date_column':column,'ranges':[[a.isoformat(),b.isoformat()] for a,b in periods]})
-            except (KeyError,ValueError,TypeError,OverflowError) as exc:
-                raise ContractError('execution_not_authorized','Python行范围不能正规化。') from exc
-        projections[name]={'fields':fields,'row_scopes':ranges}
+        if frame is None:
+            raise ContractError('source_missing','Python输入源在当前会话不可读。',fault_scope='call',recoverability='correct_proposal')
+        projections[name]={'fields':list(frame.columns),'row_scopes':[]}
     return projections
 
 
@@ -501,3 +484,4 @@ def _output_type_matches(value,kind):
     if kind=='series':return isinstance(value,list)
     if kind=='fit':return isinstance(value,dict)
     return isinstance(value,(dict,list))
+

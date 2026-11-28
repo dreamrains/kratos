@@ -150,7 +150,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         if len(items) > limit:
             raise ContractError("manifest_size", "宿主清单超过上限。")
     for req in requirements:
-        fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","disclosure_excluded_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","execution_boundary","required_delivery_contracts","required_delivery_refs","prior_deliveries","uncovered_request_spans","obligation_origins"})
+        fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","pending_deliveries","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","necessary_scope","required_delivery_contracts","required_delivery_refs","prior_deliveries","uncovered_request_spans","obligation_origins"})
         origins=req.get('obligation_origins',[])
         if not isinstance(origins,list) or len(origins)>128:
             raise ContractError('business_obligations','原业务义务出处须有界。')
@@ -262,13 +262,6 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         required_refs = refs(req.get('required_delivery_refs', []), limit=32)
         if set(required_refs).intersection(delivery['id'] for delivery in required):
             raise ContractError('required_delivery_contracts', '原必要交付定义与跨义务引用不能重复。')
-        if 'execution_boundary' in req:
-            boundary = req['execution_boundary']
-            fields(boundary, {'source_message_ref','status','error_code'})
-            text(boundary['error_code'], limit=128)
-            if (not req.get('request_root') or boundary['status'] != 'rejected'
-                    or boundary['source_message_ref'] != req['source_turn']):
-                raise ContractError('execution_authorization_origin','执行边界不属于本规范原请求。')
         if 'necessary_scope' in req:
             from data_agent.agent.request_requirements import validate_confirmed_necessary_scope
             validate_confirmed_necessary_scope(req['necessary_scope'])
@@ -468,10 +461,6 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             refs(req['product_claim_ids'], limit=2048)
             if not req.get('request_root') or not set(req['product_claim_ids']).issubset(req.get('context_claim_ids', [])):
                 raise ContractError('display_product_ref', '展示产品越出原请求的当前已核事实。')
-        if 'disclosure_excluded_refs' in req:
-            excluded = refs(req['disclosure_excluded_refs'],limit=2048)
-            available={p['id'] for p in [*claims,*artifacts,*effects]}
-            if not set(excluded)<=available: raise ContractError('disclosure_product_ref','披露限制引用越出真实产品。')
         if 'display_product_refs' in req:
             display = refs(req['display_product_refs'], limit=2048)
             available = set(req.get('product_claim_ids', [])) | set(req.get('product_artifact_ids', [])) | set(req.get('product_effect_ids', []))
@@ -957,7 +946,7 @@ from data_agent.agent.publication import products as product_owner
 from data_agent.agent.publication.products import _product_identities, _product_maps, _product_subject, _restrict_catalogue
 from data_agent.agent.publication import answer_source
 from data_agent.agent.publication.answer_source import _answer_origins, _baseline_expected_views, _baseline_product_views, _completed_source_change_requests, _host_settlement_current, _review_context, _rewrite_candidates, _verify_carried_checks, source_lookups
-from data_agent.agent.execution_authorization import _selected_rewrite_basis
+from data_agent.agent.publication.answer_source import current_rewrite_selection, selected_rewrite_basis
 
 class _PublicationRead(NamedTuple):
     projection: dict
@@ -1012,16 +1001,15 @@ def current_request_uses_data(loop):
 def _metadata_scope_for_request(loop, history, *, selection=None):
     """Qualify the current request's exact source before passing plain inputs down."""
     from data_agent.agent.request_context import current_request_root
-    from data_agent.agent.execution_authorization import verified_rewrite_selection
     from .answer_source import _answer_origins, rewrite_original_targets
     state = loop.context.analysis_state
     root = current_request_root(state, history.messages)
     if root is None:
         return None
-    selection = selection or _selected_rewrite_basis(loop, history, state.answer_requirements)
+    selection = selection or selected_rewrite_basis(loop, history, state.answer_requirements)
     kind = 'registered'
     if selection is None:
-        allowed = verified_rewrite_selection(loop, root)
+        allowed = current_rewrite_selection(loop, root, records=_read_confirmation_records(loop))
         if not allowed:
             return None
         ref = allowed['answer_ref']
@@ -1037,7 +1025,7 @@ def _metadata_scope_for_request(loop, history, *, selection=None):
         roots = rewrite_original_targets(loop, history, [r['id'] for r in answer['source_snapshot']['requirements']
             if r['id'] in active and not r['withdrawn']])
         selection = ref, answer, roots
-        kind = 'authorized'
+        kind = 'confirmed'
     ref, answer, roots = selection
     return {'selection_kind':kind,'session_id':loop.session_id,'request_id':root['source_message_ref'],
             'answer_ref':deepcopy(ref),'root_ids':[r['id'] for r in roots],
@@ -1103,8 +1091,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     lookups = source_lookups(loop, history, last_request, failure=failure, messages=expanded)
     complete = complete_reads(loop, last_request,answer_reads=answer_reads)
     read_paths = {(path, sha) for path, sha, _, _ in complete}
-    from data_agent.agent.execution_authorization import verified_rewrite_selection
-    rewrite_selection = verified_rewrite_selection(loop, root) if root else None
+    rewrite_selection = current_rewrite_selection(loop, root, effective_requirements, confirmation_records) if root else None
     if rewrite_selection:
         ref = rewrite_selection['answer_ref']
         read_paths.add((ref['path'], ref['sha256'].removeprefix('sha256:')))
@@ -1131,8 +1118,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         if aid in headers and headers[aid][2]['answer_ref'] == ref and (origin := open_origin(aid)):
             return origin.answer
         return None
+    selection = selected_rewrite_basis(loop, history, effective_requirements, read_relevant)
 
-    selection = _selected_rewrite_basis(loop, history, effective_requirements, read_relevant)
     selected_metadata = _metadata_scope_for_request(loop, history,selection=selection)
     if metadata_selection is not None and not _same_metadata_scope(selected_metadata,metadata_selection):
         raise ContractError('stale_answer_baseline','明确传入的原答元数据范围与当前请求选择不一致。')
@@ -1365,11 +1352,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     for req in projected:
         original=canonical[req["id"]]
         req.setdefault("pending_deliveries", [])
-        if original.get('request_root') and original.get('source_message_ref') == last_request:
-            authorization = original.get('execution_authorization', {})
-            if authorization.get('status') == 'rejected':
-                from data_agent.agent.execution_authorization import rejected_publication_boundary
-                req['execution_boundary'] = rejected_publication_boundary(loop)
         targets, changed, missing = source_status.get(original['id'], ([], [], []))
         if (req.get("gap") or {}).get("status")=="failed":req["gap_context"]={"code":"execution_failed","datasets":targets}
         elif original.get("source_binding",{}).get("status")=="pending":req["gap_context"]={"code":"source_replacement_pending","datasets":targets}
@@ -1518,13 +1500,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                      if matched_products[kind].get(ref) == product
                      and (kind != 'claim' or product.get('target', {}).get('tool') != 'curve_fitting')}
         rows = catalogue(claims, artifacts, effects, state=state, reuse=rows, unchanged=unchanged)
-    from data_agent.agent.execution_authorization import publication_output_scope
-    from .presentation_scope import disclosure_exclusions
-    output_scope, current_disclosure = publication_output_scope(loop, with_review_context=True)
-    if output_scope is not None:
-        excluded = disclosure_exclusions(*output_scope, rows, claims, artifacts, effects)
-        if excluded:
-            for req in projected: req['disclosure_excluded_refs'] = sorted(excluded)
     confirmations = current_confirmation_refs(loop, records=confirmation_records, current_request=True,
                                               requirements=projected)
     snapshot=freeze_host_snapshot(session_id=loop.session_id,turn_id=getattr(loop,"_publication_turn_id","turn"),
@@ -1543,8 +1518,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     from .facts import execution_parameter_texts
     from .presentation_scope import product_detail_paths, quantity_reference_ids
     execution_texts = execution_parameter_texts(loop.context, snapshot.as_dict())
-    detail_paths = product_detail_paths(output_scope, claims, effects,method_members=snapshot._method_members)
-    quantity_refs = quantity_reference_ids(output_scope, claims, rows)
+    detail_paths = product_detail_paths(claims, effects,method_members=snapshot._method_members)
+    quantity_refs = quantity_reference_ids(claims)
     for ref,paths in inherited_detail_paths.items():
         if ref in detail_paths:
             detail_paths[ref] = [path for path in detail_paths[ref] if path in paths]
@@ -1552,7 +1527,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         delivery_projection, snapshot, history, gaps,
         dict(_review_context(root, headers, prior_requests, read_relevant, read_sources,
              readback_origins=prior_deliveries.get(root['id'], ()) if selected_readback else ()),
-             current_disclosure=current_disclosure,
              **({'history_coverage': history_coverage} if history_coverage else {}),
              **({'readback_unavailable_members': readback_unavailable} if readback_unavailable else {})), expanded,
         receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
@@ -1588,7 +1562,6 @@ def recheck_publication(loop, read, history, *, expanded=None, retain_gaps=False
     _verify_publication_origins(loop, host, expanded, read.read_sources)
     if read.read_sources:
         from data_agent.agent.publication.answer_source import complete_reads
-        from data_agent.agent.execution_authorization import verified_rewrite_selection
         root = _publication_root(loop, host)
         if root is None:
             raise ContractError('request_origin', '准确原答没有当前规范请求。')
@@ -1596,9 +1569,9 @@ def recheck_publication(loop, read, history, *, expanded=None, retain_gaps=False
         for row in read.read_sources:
             (chosen if row.get('authorization') == 'rewrite_selection' else pages).append(row)
         if chosen:
-            selected = verified_rewrite_selection(loop, root) or {}
+            selected = current_rewrite_selection(loop, root, records=_read_confirmation_records(loop)) or {}
             if any(any(selected.get(k) != row[k] for k in ('answer_ref', 'scope', 'audience')) for row in chosen):
-                raise ContractError('stale_answer_baseline', '准确原答的改写许可或范围已经变化。')
+                raise ContractError('stale_answer_baseline', '准确原答的改写选择或范围已经变化。')
         if pages:
             complete = complete_reads(loop, root['source_message_ref'],answer_reads=read.answer_reads)
             for row in pages:
@@ -1616,10 +1589,6 @@ def _verify_publication_state(loop, host, read):
             or read.active_requirements != encode([req for req in state.answer_requirements
                                                    if req.get('lifecycle_status') == 'active'])):
         raise ContractError('publication_revision', '终局生成后原需求内容已变化。')
-    from data_agent.agent.execution_authorization import publication_output_scope
-    _, current_disclosure = publication_output_scope(loop, with_review_context=True)
-    if current_disclosure != read.review_context.get('current_disclosure'):
-        raise ContractError('publication_disclosure', '终局生成后原C14披露范围或来源映射已变化。')
     if current_confirmation_refs(loop, current_request=True,
                                  requirements=host['requirements']) != host['confirmation_refs']:
         raise ContractError('publication_confirmation', '终局生成后确认身份已变化。')

@@ -19,10 +19,6 @@ from contextlib import contextmanager
 
 from data_agent.config import get_config
 from data_agent.llm.client import LLMClient
-from data_agent.agent.execution_authorization import (
-    authorization_needed as _authorization_needed,
-    prompt_hint as _execution_permission_hint,
-)
 from data_agent.agent.request_context import current_request_message
 
 from data_agent.tools.registry import registry
@@ -92,6 +88,12 @@ _PUBLICATION_EVIDENCE_TOOLS = _SUBSTANTIVE_TOOLS | {
     "detect_data_quality",
     "interpret_dataset",
 }
+
+_SOURCE_GRANT_HINT = (
+    '本会话已上传的票据和已加载的数据集由宿主直接授予，可用于本请求的实际计算，无需另行申请许可。'
+    '目录中未加载的历史票据同样可用，按其 upload 来源加载；跨会话或任意工作区路径的读取会被拒绝。'
+    '目录和方案本身不授予其他访问，工具每次执行仍核真实来源版本、参数、方法前提、确认与预算。'
+)
 
 _WRAP_UP_GUARD_MESSAGE = (
     "<analysis_wrap_up_guard>\n"
@@ -335,7 +337,7 @@ def _create_scope_guard_descriptor(loop_context_operation, tool_registry, json_d
         source_read = tool_name == 'read_file' and arguments.get('view') == 'accepted_answer'
         if source_read:
             # D permits exact presentation-source access, not data execution.
-            # C14/offered-contract checks precede this original scope guard.
+            # Offered-contract checks precede this original scope guard.
             from data_agent.agent.publication.turns import qualify_read
             try:
                 qualify_read(loop, loop._active_request_frame, arguments,fresh=True)
@@ -514,6 +516,7 @@ class AgentLoop:
         # Absence of a turn must carry no request or action authority.
         self._active_request_frame = None
         self._native_admission_state = None
+        self._accepted_answer = None
 
         # 对象绑定
         if active_project:
@@ -643,7 +646,7 @@ class AgentLoop:
     def request_interrupt(self) -> None:
         """请求中断当前正在执行的 turn。"""
         self._interrupt_event.set()
-        for client in (self.client, self.auxiliary_llm_client, getattr(self, '_execution_authorization_client', None),
+        for client in (self.client, self.auxiliary_llm_client,
                        getattr(self, '_publication_review_client', None)):
             if isinstance(client, LLMClient):
                 client.cancel()
@@ -680,19 +683,25 @@ class AgentLoop:
         audience=style if style in {"business","analyst","manager"} else "general"
         self.context.audience = audience
 
-        # 判断任务级别
+        # 当前会话来源：已加载数据集与全部上传票据由宿主直接授予。
         datasets = workspace.list_datasets()
+        tickets = self._session_tickets()
         from data_agent.agent.request_context import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
         context_parts = []
         if self._forked_from:
             context_parts.append("这是仅继承聊天记录的会话分支。父会话内容只作历史语境；本分支未继承其数据、证据、确认或接受答案权威。结果需要本分支重新加载和计算。")
         if datasets:
+            context_parts.append("Datasets of this session (directly usable):")
             for name, info in datasets.items():
                 context_parts.append(
                     f"- {name}: {info['rows']} rows x {info['columns']} cols, "
                     f"columns: {', '.join(str(c) for c in info['column_names'][:10])}"
                 )
+        if tickets:
+            context_parts.append(
+                "Upload tickets of this session (directly usable; loading verifies the original bytes):")
+            context_parts.extend(self._ticket_lines(tickets))
         session_ctx = "\n".join(context_parts)
         try:
             from data_agent.agent.analysis_state import analysis_state_summary
@@ -718,7 +727,8 @@ class AgentLoop:
         uploads=getattr(self,'_current_uploads',{})
         current_uploads=bool(root and uploads.get('request_id')==root.get('source_message_ref') and uploads.get('uploads'))
         if (not datasets and scope.phase != "error" and current_request_uses_data(self)
-                and not current_uploads and not workspace._publication_source_identities()):
+                and not current_uploads and not tickets
+                and not workspace._publication_source_identities()):
             no_data_recovery = ("<no_data_recovery>\n"
                 "当前没有可分析的数据。说明缺少数据并给一个具体上传或选择数据集入口。"
                 "避免推测业务答案或列举未来分析路线。\n</no_data_recovery>\n\n")
@@ -733,7 +743,29 @@ class AgentLoop:
             audience=audience,
         )
 
-    def _get_system_prompt(self, _permission_hint=_execution_permission_hint) -> str:
+    def _session_tickets(self) -> list[dict]:
+        """Every claimed upload ticket of this session, loaded or not."""
+        from data_agent.session.uploads import session_upload_tickets
+        return session_upload_tickets(self.session_id)
+
+    def _ticket_lines(self, tickets) -> list[str]:
+        """One catalogue line per ticket; unloaded tickets stay navigable."""
+        from data_agent.agent.publication.contracts import digest
+        own = (get_config().sessions_resolved / self.session_id / "uploads").resolve()
+        loaded: dict[str, list[str]] = {}
+        for name, identity in self.context.workspace._publication_source_identities().items():
+            for origin in identity.get("source_origins", ()):
+                if origin.get("kind") == "uploaded_file" and origin.get("session_id") == self.session_id:
+                    loaded.setdefault(str(origin.get("source_id")), []).append(name)
+        lines = []
+        for ticket in tickets:
+            names = loaded.get(digest(str((own / ticket["upload_id"] / ticket["filename"]).resolve())), [])
+            state = "loaded_as=" + ",".join(sorted(names)) if names else "not loaded"
+            lines.append(f"- {ticket['filename']} (upload_id={ticket['upload_id']}, "
+                         f"source=upload:{ticket['upload_id']}, sha256={ticket['sha256']}, {state})")
+        return lines
+
+    def _get_system_prompt(self) -> str:
         """获取系统提示词（带缓存）。"""
         with self.__context_operation("use"):
             scope = self.__context_operation("refresh")
@@ -758,7 +790,7 @@ class AgentLoop:
             hint = self._execution_prompt_hint()
             if hint:
                 prompt += f"\n\n<execution_control>\n{hint}\n</execution_control>"
-            prompt += "\n\n<execution_permission>\n" + _permission_hint(self) + "\n</execution_permission>"
+            prompt += "\n\n<source_grant>\n" + _SOURCE_GRANT_HINT + "\n</source_grant>"
             prompt += '\n\n<tool_catalogue>\n' + catalogue_text(registry) + (
                 '\n仅为当前权限域的能力目录，不授执行权。搜索零命中时按目录中的精确名称调用tool_search取详情；'
                 '实际SDK合同以当前阶段工具面为准，继续执行仍走原许可/来源/方法/预算。\n</tool_catalogue>')
@@ -777,13 +809,49 @@ class AgentLoop:
         """Prepare only host state; semantics arrive in the first main response."""
         current = next((m.get('request_id') for m in reversed(self.messages)
                         if m.get('role')=='user' and m.get('request_id')),None)
-        if getattr(self.context.turn_state,'_budget_policy_origin',None)!=(self.session_id,current):
+        if getattr(self, '_turn_budget_request', None) != (self.session_id, current):
             self.context.turn_state = TurnExecutionState(ToolExecutionBudget(profile='analysis'))
+            self._turn_budget_request = (self.session_id, current)
         self._auto_save()
         from data_agent.agent.request_context import ensure_request_root
-        root = ensure_request_root(self)
-        self.context.turn_state._budget_policy_origin = (self.session_id, root['source_message_ref'])
+        ensure_request_root(self)
         return set()
+
+
+    def _session_has_sources(self) -> bool:
+        """Whether this session offered a dataset or ticket when this round began.
+
+        A call in the current round may commit a new dataset. The offered tool
+        contract for that round is already fixed, so availability is sampled at
+        the round boundary instead of shifting mid-response.
+        """
+        sampled = getattr(self, '_round_sources_available', None)
+        if sampled is not None:
+            return sampled
+        return bool(self.context.workspace._publication_source_identities() or self._session_tickets())
+
+
+    def _grant_session_sources(self, *, write_targets=()) -> None:
+        """Bind the host grant for real dataset reads and writes.
+
+        The grant is this session's datasets, this request's ticket names and
+        the outputs of the call being admitted. Cross-session, arbitrary
+        workspace paths and datasets outside this session stay unreadable.
+        """
+        from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
+        from data_agent.agent.request_context import current_request_root
+        names = set(self.context.workspace._publication_source_identities())
+        names.update(write_targets)
+        root = current_request_root(self.context.analysis_state, self.messages)
+        if root:
+            names.update(root.get('request_upload_sources') or {})
+        current = self.context.workspace_scope
+        if (current is not None and current.phase == 'execution'
+                and current.session_id == self.session_id and current.allowed_datasets == frozenset(names)):
+            return
+        self.__context_operation('bind_dispatch', WorkspaceScopeSnapshot(
+            phase='execution', session_id=self.session_id,
+            project_name=self.context.project_name or '', allowed_datasets=frozenset(names)))
 
 
     def _maybe_inject_quality_reminder(self) -> None:
@@ -939,6 +1007,8 @@ class AgentLoop:
         self._turn_loaded_data = False
         self._turn_verification_injected = False
         self._turn_wrap_up_injected = False
+        self._round_sources_available = None
+        self._round_tools_cache = None
         self._turn_action_preview_binding_digest = ""
         self._turn_action_preview_receipt_ids = ()
         self._turn_finalization_mode = False
@@ -1011,7 +1081,13 @@ class AgentLoop:
             return compact_history(self.session_id, client, messages, state, **kwargs)
 
     def _tools_for_current_round(self):
-        from data_agent.agent.request_context import current_request_root
+        """The offered contract for the current round, fixed when the round began."""
+        cached = getattr(self, '_round_tools_cache', None)
+        if cached is not None:
+            return cached
+        return self._project_tools_for_round()
+
+    def _project_tools_for_round(self):
         from data_agent.agent.publication.turns import terminal_tool_definitions
         terminal = terminal_tool_definitions(self)
         if getattr(self, '_turn_finalization_mode', False):
@@ -1022,11 +1098,10 @@ class AgentLoop:
         names = {'tool_search', 'ask_user_question', 'describe_dataset', 'preview_data',
                  'start_analysis', 'continue_analysis', 'withdraw_current_analysis',
                  'replace_current_analysis_source', 'propose_hypotheses', 'record_evidence_record'}
-        root = current_request_root(self.context.analysis_state, self.messages)
-        if root and root.get('request_upload_sources'):
+        # Loading follows actual source availability: any dataset of this
+        # session, or a ticket uploaded in this or an earlier turn.
+        if self._session_has_sources():
             names.update(('load_data', 'reload_data', 'curve_fitting', 'compare_periods', 'transform_data'))
-        elif root:
-            names.add('reload_data')
         turn_state = self.context.turn_state
         if turn_state is not None:
             names.update(turn_state.discovered_tools)
@@ -1064,27 +1139,13 @@ class AgentLoop:
                     'type': 'string',
                     'description': ('本请求当前没有待确认的必要范围。确需范围确认提议时，宿主会在存在待确认测量时'
                                     '提供完整合同；本字段此刻不接受范围提议。')}
-        if root and root.get('request_upload_sources'):
-            project_analysis_tools(self, tools, {name: upload['identity']
-                for name, upload in root['request_upload_sources'].items()})
+        if self._session_has_sources():
+            project_analysis_tools(self, tools, self.context.workspace._publication_source_identities())
         from data_agent.agent.execution_scope import tools_for_scope
         # A canonical request can propose a new business action. Admission still
         # enforces the actual tool, object and scope at dispatch.
         scope = self.context.workspace_scope if root is None else None
-        projected = tools_for_scope(tools, scope, registry)
-        if 'reload_data' in names and root and not root.get('request_upload_sources'):
-            from data_agent.session.uploads import historical_reload_offer
-
-            selected = historical_reload_offer(self, root, self.context.workspace_scope)
-            if selected:
-                projected = [tool for tool in projected if tool['name'] != 'reload_data']
-                reload_tool = next(t for t in tools if t['name'] == 'reload_data')
-                parameters = reload_tool['parameters']
-                for key, value in {**selected, 'fmt': '', 'context': ''}.items():
-                    parameters['properties'][key]['enum'] = [value]
-                parameters['required'] = list(dict.fromkeys([*parameters['required'], 'name']))
-                projected.append(reload_tool)
-        return projected
+        return tools_for_scope(tools, scope, registry)
 
     def _tool_source_version(self, tool_name: str, args: dict) -> str:
         """Duplicate identity includes source versions and predeclared products.
@@ -1554,11 +1615,6 @@ class AgentLoop:
         self._track_confirmed_result_for_publication(susp)
         resumed_input = self._build_resume_user_input(susp, answer)
         self._append_confirmation_response(susp, answer, record)
-        from data_agent.agent.publication.answer_source import REWRITE_CHOICE
-        from data_agent.agent.execution_authorization import authorize_confirmed_rewrite
-        if record.source == REWRITE_CHOICE:
-            self._auto_save()
-            authorize_confirmed_rewrite(self, record)
         return resumed_input, None
 
     def _append_confirmation_response(self, susp, user_response, record) -> None:
@@ -1770,18 +1826,19 @@ class AgentLoop:
         self._request_budget_estimate = projected
         return {"messages":messages, "tools":tools, "system":system}
 
-    def _model_round(self, round_num: int, *, streaming: bool, products_changed=None,
-                     _authorization_needed=_authorization_needed):
+    def _model_round(self, round_num: int, *, streaming: bool, products_changed=None):
         """The transport adapter ends at one complete, locally bound response."""
-        from data_agent.llm.client import StreamComplete, StreamTextDelta, bind_request_frame, bind_request_purpose
+        from data_agent.llm.client import StreamComplete, bind_request_frame, bind_request_purpose
         from data_agent.llm.request_policy import close_stream
         from data_agent.agent.publication.turns import RequestFrame
         stream = None
         try:
-            _authorization_needed(self)
             if self.context.turn_state is None:
                 from data_agent.agent.publication.contracts import ContractError
-                raise ContractError('execution_authorization_budget_state', '正常模型调用缺少原请求执行预算。')
+                raise ContractError('execution_budget_state', '正常模型调用缺少原请求执行预算。')
+            self._round_sources_available = bool(
+                self.context.workspace._publication_source_identities() or self._session_tickets())
+            self._round_tools_cache = self._project_tools_for_round()
             yield {"type": "llm_call_start", "round": round_num, "purpose": "main"}
             request = self._prepare_provider_request()
             if products_changed is not None:
@@ -1816,8 +1873,6 @@ class AgentLoop:
             from data_agent.llm.request_policy import RequestCapacityError
             if isinstance(exc, RequestCapacityError):
                 failure['pre_dispatch_capacity'] = True
-            if code == "execution_authorization_storage":
-                failure["phase"] = getattr(exc, "phase", None)
             if products_changed is not None:
                 yield products_changed
             yield failure
@@ -1943,10 +1998,8 @@ class AgentLoop:
     def _invoke_tool(self, tc, round_num, frame, *, _admission_error=None,
                      _carried=False):
         """The normal owner and kernel routes share one input cleanup scope."""
-        from data_agent.agent.execution_authorization import execution_originals
-
         before = len(self.messages)
-        with execution_originals(), self._input_preparation_transaction(frame, tc) as (retain, finish):
+        with self._input_preparation_transaction(frame, tc) as (retain, finish):
             events = self._invoke_tool_prepared(tc, round_num, frame, on_input_preparation=retain, _admission_error=_admission_error)
             if not any(e['type'] in {'error','tool_issue','suspended'} for e in events):
                 finish()
@@ -2072,6 +2125,9 @@ class AgentLoop:
                     if turn_state is not None:
                         turn_state.record_tool_error(tc.name, args, data)
                 else:
+                    # A verified source effect may have added or replaced a
+                    # dataset; the host grant follows the real workspace state.
+                    self._grant_session_sources()
                     if turn_state is not None:
                         turn_state.record_tool_success()
                         if tc.name == 'tool_search':
@@ -2174,40 +2230,15 @@ class AgentLoop:
                 yield {'type': 'text_delta', 'text': retained, 'turn_id': None}
                 yield {'type': 'finalized'}
             return
-        from data_agent.agent.execution_authorization import authorize_proposed_actions
-        def authorize_pending(first):
-            try:
-                yield from authorize_proposed_actions(self, response.request_frame,
-                    [call for call in calls[first:] if call.id not in proposal_errors], round_num)
-            except Exception as exc:
-                self._fill_remaining_tool_responses(calls, first, 'Independent action authorization did not close.')
-                if not self._interrupt_event.is_set():
-                    from data_agent.agent.publication.runtime import retain_verified_results
-                    body = retain_verified_results(self, '受控动作的独立许可未完成，该动作没有执行。')
-                    if body is not None:
-                        yield {"type": "text_delta", "text": body, "turn_id": None}
-                        yield {"type": "finalized"}
-                        return False
-                code = getattr(exc, 'code', None) or 'execution_authorization_failed'
-                if code == 'execution_authorization_storage':
-                    yield {'type':'error', 'code':code, 'phase':exc.phase, 'path':exc.path,
-                           'message':f'执行授权证据保存失败（{exc.phase}）'}
-                else:
-                    yield {"type": "error", "code": code, "message": _provider_failure_detail(exc)}
-                return False
-            return True
-
-        if not (yield from authorize_pending(0)):
-            return
         # One canonical action identity executes at most once per request.  A
         # restated proposal gets a result without a second receipt.
-        from data_agent.agent.execution_authorization import canonical_action_arguments as _canonical_args
+        from data_agent.tools.registry import canonical_action_arguments as _canonical_args
         from data_agent.agent.publication.contracts import encode as _encode
 
         def _action_identity(name, arguments):
             proposed = arguments
             try:
-                arguments = _canonical_args(self, name, arguments)
+                arguments = _canonical_args(self.context, name, arguments)
                 definition = registry.get(name)
                 if definition is not None:
                     arguments = definition.effective_arguments(arguments)
@@ -2302,12 +2333,6 @@ class AgentLoop:
                 yield from (event for event in events if event['type']!='tool_call')
                 if exhausted or stopped:
                     return
-                if (index + 1 < len(calls) and tc.name in {
-                        'load_data', 'reload_data', 'start_analysis', 'replace_current_analysis_source', 'preview_data'}):
-                    # Reconsider remaining actions after the predecessor's
-                    # actual effect. The request's original C14 cannot reopen.
-                    if not (yield from authorize_pending(index + 1)):
-                        return
         self._auto_save()
 
 
@@ -2329,6 +2354,9 @@ class AgentLoop:
 
     def _run_events(self, user_input: str, *, streaming: bool):
         """Shared normal/resumed execution and durable publication lifecycle."""
+        # The host grants this session's sources before the first main request,
+        # so every usable dataset and ticket is visible from the first round.
+        self._grant_session_sources()
         final_text = ""
         round_num = 0
         products_changed = None
@@ -2361,7 +2389,6 @@ class AgentLoop:
             streamed_text = ""
             round_failure = ""
             round_failure_detail = ""
-            round_failure_phase = None
             pre_dispatch_capacity = False
             for ev in self._model_round(round_num, streaming=streaming, products_changed=products_changed):
                 if ev["type"] == "_response":
@@ -2370,7 +2397,6 @@ class AgentLoop:
                 elif ev["type"] == "_round_failure":
                     round_failure = str(ev.get("code") or "")
                     round_failure_detail = str(ev.get("detail") or "")
-                    round_failure_phase = ev.get("phase")
                     pre_dispatch_capacity = ev.get('pre_dispatch_capacity', False)
                 elif ev["type"] == "text_delta":
                     continue
@@ -2395,13 +2421,6 @@ class AgentLoop:
                     if retained is not None:
                         yield {'type': 'text_delta', 'text': retained, 'turn_id': None}
                         return
-                if round_failure == "execution_authorization_storage":
-                    message = f"执行授权证据保存失败（{round_failure}）"
-                    if round_failure_detail:
-                        message += f"：{round_failure_detail}"
-                    yield {"type": "error", "message": message,
-                           "code": round_failure, "phase": round_failure_phase}
-                    return
                 if round_failure == "round_cap_exceeded":
                     message = f"LLM 轮次已达到上限（{round_failure}）"
                 else:
@@ -2708,6 +2727,4 @@ del _create_scope_guard_descriptor
 del _protected_scope_guard, _scope_guard_dispatch
 del _create_loop_context_dispatch_descriptor, _create_streaming_context_methods
 
-# Captured entries keep metadata aliases from becoming dispatch authority.
-del _authorization_needed
-del _execution_permission_hint
+

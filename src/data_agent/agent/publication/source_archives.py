@@ -20,7 +20,7 @@ def _read_operation(context, receipt):
 
 def _reload_archive(context, history, owner, change, dataset, target):
     from data_agent.session.uploads import _object_ticket
-    from data_agent.agent.execution_authorization import verify_recorded_source_change
+    from data_agent.agent.operation_effects import recorded_source_change_current
 
     state = context.analysis_state
     request_id = change['source_message_ref']
@@ -42,7 +42,7 @@ def _reload_archive(context, history, owner, change, dataset, target):
                                and r.get('tool_name') == 'reload_data']
     (replace_index, replaced), = [(i, r) for i, r in receipts if r.get('tool_name') == replacement
                                   and r.get('method_parameters') == args]
-    if reload_index >= replace_index or not verify_recorded_source_change(context, root, original, (loaded, replaced)):
+    if reload_index >= replace_index or not recorded_source_change_current(context, root, original, (loaded, replaced)):
         return None
 
     old, new = change['old_identity'], change['new_identity']

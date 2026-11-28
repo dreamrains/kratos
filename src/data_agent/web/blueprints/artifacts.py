@@ -18,11 +18,9 @@ def _receipt_file_bytes(session_id,receipt_id,path):
     from contextvars import Context
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.context import AgentContext,use_agent_context
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.agent.operation_contracts import operation_requested
     from data_agent.agent.publication.facts import load_receipt_result,read_artifact_bytes
     from data_agent.agent.publication.products import collect_products
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.tools.file_ops import file_delivery_bytes
     from data_agent.tools.data_io import resolve_export_destination
     cfg=get_config();root=cfg.sessions_resolved.resolve();own=(root/session_id).resolve()
@@ -46,21 +44,19 @@ def _receipt_file_bytes(session_id,receipt_id,path):
             original=load_receipt_result(session_id=session_id,receipt_id=receipt_id,
                 operation=operation_requested(action,receipt['method_parameters']))
             result=original[2]
-            scope,grants,authorization=receipt_output_scope(context,receipt)
             context.turn_requirement_ids=[receipt['request_requirement_id']]
             if action!='export_data':
                 if action in {'load_data','reload_data'}:
                     from data_agent.agent.operation_effects import _operation_effect
                     if _operation_effect(*original) is None:raise ValueError('No original input effect')
-                return file_delivery_bytes(context,receipt,result,path,scope,grants,authorization)
+                return file_delivery_bytes(context,receipt,result,path)
             if (resolve_export_destination(context,receipt['method_parameters']['path'])!=path
                     or Path(result['destination']).resolve()!=path):
                 raise ValueError('The file is not this receipt working copy')
             claims,artifacts,_,_,effects,rows,_=collect_products(state,session_id,
                 receipt_ids={receipt_id},receipt_originals={receipt_id:original},_with_rows=True)
-            excluded=disclosure_exclusions(scope,grants,authorization,rows,claims,artifacts,effects)
-            if not any(artifact['target']['receipt_id']==receipt_id and artifact['id'] not in excluded
-                       for artifact in artifacts):raise ValueError('The working copy disclosure is not permitted')
+            if not any(artifact['target']['receipt_id']==receipt_id
+                       for artifact in artifacts):raise ValueError('The file is not a product of this receipt')
             raw=path.read_bytes()
             if 'sha256:'+hashlib.sha256(raw).hexdigest()!=result['sha256']:
                 raise ValueError('The original working copy bytes have changed')

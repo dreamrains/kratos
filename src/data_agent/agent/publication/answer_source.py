@@ -151,7 +151,7 @@ def _required_method_paths(product, kind, members, *, method_members):
             indices=sorted({row['path'][0] for row in members if len(row['path'])==2}) if members else range(len(product['value'])) if product['basis_refs'][0]['result_path']==['forecast'] else ()
             paths.extend(['value',index,'date'] for index in indices)
     if paths is None:
-        paths=product_detail_paths(None,[] if effect else [product],[product] if effect else [],
+        paths=product_detail_paths([] if effect else [product],[product] if effect else [],
             method_members=method_members).get(product['id'])
     return None if paths is None else [path for path in paths if path!=['label'] and path[1:2]!=['input_views']]
 
@@ -521,7 +521,7 @@ def complete_reads(loop, request_id, *, answer_reads=None):
 
 def source_context(loop, complete, canonical_claims, read, *, rewrite=None, baseline_views=None,
                    metadata_selection=None,detail_paths=None,answer_reads=None):
-    """Use verified presentation operands from exact reads or a C14-selected rewrite.
+    """Use verified presentation operands from exact reads or a confirmed rewrite.
 
     baseline_views is the current-snapshot owner's product settlement. The
     source side decides which historical members are readable; it never decides
@@ -829,6 +829,87 @@ def rewrite_original_targets(loop, history, ids):
            or r['source_end'] != len(r['original_text']) for r in roots):
         raise ContractError('answer_baseline', '原答案关联的规范原目标不可核。')
     return roots
+
+
+def current_rewrite_selection(loop, root, effective_requirements=None, records=None):
+    """This request's exact rewrite answer, as the host itself recorded it.
+
+    A rewrite admitted together with its content registers the canonical style
+    requirement in the same transaction; that root+style pair is the durable
+    identity. A resolved choice card is only the authoring window before that
+    call: it supplies the exact material the model must quote. Neither grants a
+    separate execution permission.
+    """
+    if not root:
+        return None
+    state = loop.context.analysis_state
+    answer_id = root.get('source_answer_id')
+    if answer_id:
+        requirements = state.answer_requirements if effective_requirements is None else effective_requirements
+        styles = [row for row in requirements if row.get('lifecycle_status') == 'active'
+                  and row.get('presentation_role') == 'style'
+                  and row.get('source_answer_id') == answer_id
+                  and row['source_message_ref'] == root['source_message_ref']
+                  and row.get('context_sources') == root.get('context_sources', ())]
+        refs = [ref for ref in state.accepted_answers if ref['answer_id'] == answer_id]
+        if len(styles) == 1 and len(refs) == 1:
+            return {'answer_ref': deepcopy(refs[0]), 'scope': styles[0].get('presentation_scope', 'session'),
+                    'audience': styles[0].get('presentation_style')}
+    from data_agent.agent.confirmation.models import ConfirmationStatus
+
+    if records is None:
+        from data_agent.config import get_config
+        from data_agent.agent.confirmation.store import ConfirmationStore
+        records = ConfirmationStore(get_config().sessions_resolved, loop.session_id).read_only()
+    if getattr(records, 'integrity_status', 'ok') != 'ok':
+        return None
+    for record in getattr(records, 'records', records or {}).values():
+        binding = record.resolution_params.get('rewrite_choice') if record.source == REWRITE_CHOICE else None
+        if (binding is None or record.session_id != loop.session_id
+                or record.status != ConfirmationStatus.RESOLVED
+                or binding.get('request_id') != root['source_message_ref']
+                or not rewrite_choice_is_current(loop.context, record)):
+            continue
+        refs = [row['answer_ref'] for row in binding['answers'] if row['answer_ref']['answer_id'] == record.response]
+        if len(refs) == 1 and selected_rewrite_is_current(loop, record, record.response):
+            return {'answer_ref': deepcopy(refs[0]), 'scope': binding['scope'], 'audience': binding['audience']}
+    return None
+
+
+def selected_rewrite_basis(loop, history, effective_requirements, read=None):
+    """Only the current canonical root/style can select an exact baseline."""
+    from data_agent.agent.request_context import current_request_root
+
+    state = loop.context.analysis_state
+    root = current_request_root(state, history.messages)
+    if not root or not (answer_id := root.get('source_answer_id')):
+        return None
+    relations = root.get('context_sources', ())
+    styles = [r for r in effective_requirements if r.get('lifecycle_status') == 'active'
+              and r.get('presentation_role') == 'style' and r['source_message_ref'] == root['source_message_ref']]
+    if not styles or any(r.get('source_answer_id') != answer_id or r.get('context_sources') != relations for r in styles):
+        raise ContractError('answer_baseline', '当前改写原答案与规范范围登记不一致。')
+    roots = rewrite_original_targets(loop, history, [rel['requirement_id'] for rel in relations])
+    by_id = {r['id']: r for r in roots}
+    if any(any(by_id[rel['requirement_id']].get(k, {}) != rel[k]
+               for k in ('source_message_ref','business_scope','source_data_identities')) for rel in relations):
+        raise ContractError('answer_baseline', '本次已选原目标来源或范围变化。')
+    refs = [ref for ref in state.accepted_answers if ref['answer_id'] == answer_id]
+    if len(refs) != 1:
+        raise ContractError('answer_baseline', '当前改写没有唯一原接受对象。')
+    ref, = refs
+    if read is None:
+        query = _answer_origins(loop)
+        expanded = _expanded_public_history(history.messages, loop.session_id, strict=True)
+        headers = [h for h in query.headers(expanded, before_request=root['source_message_ref'])
+                   if h[2]['answer_ref'] == ref]
+        answer = query.open(headers[0], strict=True).answer if len(headers) == 1 else None
+    else:
+        answer = read(ref)
+    if (answer is None or root.get('source_data_identities') != answer['source_snapshot']['data_identities']
+            or not by_id.keys() <= {r['id'] for r in answer['source_snapshot']['requirements'] if not r['withdrawn']}):
+        raise ContractError('answer_baseline', '本次所选原接受对象、原目标或来源身份不可核。')
+    return ref, answer, roots
 
 def _answer_origins(loop, read=None, *, confirmations=None):
     return CanonicalAnswerOrigins(loop.context.analysis_state, read or (lambda ref: accepted_answers.read_answer(loop.session_id, ref)),

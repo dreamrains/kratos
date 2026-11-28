@@ -2111,13 +2111,8 @@ function chatApp() {
                 case 'llm_call_start':
                     turn.isResponding = true;
                     turn.isThinking = true;
-                    if (data.purpose === 'execution_authorization') {
-                        this._stopThinkingCycle();
-                        turn.thinkingText = '正在核对本次允许的操作';
-                    } else {
                         this._stopThinkingCycle();
                         turn.thinkingText = data.purpose === 'publication_review' ? '正在复核本轮答复…' : '正在分析本轮问题…';
-                    }
                     if (data.pct !== undefined) {
                         state.tokenPct = data.pct;
                         state.tokenSupported = true;
@@ -2388,3 +2383,4 @@ function chatApp() {
         },
     };
 }
+
