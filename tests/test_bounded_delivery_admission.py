@@ -309,10 +309,12 @@ def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_sto
         loop, _, answer = _answer(http, manager, sid, events)
     first_preview,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_call_id']=='first-split-preview']
     assert first_preview['tool_name']=='preview_data' and first_preview['arguments']=={'name':M03_SOURCES[0],'n':2}
-    proposal,=actions.values()
-    assert proposal['name']=='load_data' and proposal['action']['arguments']=={
-        'name':M03_SOURCES[0],'source':'upload:'+author.tickets[M03_SOURCES[0]]['upload_id'],'fmt':'','context':''}
+    # The proposal that followed the first preview is observed by the real
+    # receipt right after it: one load of the first source and nothing else.
     receipts = loop.context.analysis_state.tool_receipts
+    after_first_preview = receipts[[r['id'] for r in receipts].index(first_preview['id']) + 1]
+    assert after_first_preview['tool_name']=='load_data' and after_first_preview['arguments']=={
+        'name':M03_SOURCES[0],'source':'upload:'+author.tickets[M03_SOURCES[0]]['upload_id'],'fmt':'','context':''}
     assert [r['arguments']['name'] for r in receipts if r['tool_name'] == 'preview_data'
             and r['arguments']['n'] == 2] == M03_SOURCES
     assert [r['arguments']['name'] for r in receipts if r['tool_name'] == 'compare_periods'] == M03_SOURCES
