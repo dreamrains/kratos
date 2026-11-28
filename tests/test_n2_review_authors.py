@@ -196,29 +196,8 @@ def test_live_correction_keeps_exact_proven_ratio_without_reauthoring_it(keep):
         assert status != 'reviewed'
 
 
-@pytest.mark.parametrize('route', ['direct_json', 'sdk_author'])
-def test_permission_author_routes_the_actual_current_review_once(route):
-    from data_agent.agent.publication.live_review import INSTRUCTIONS
-    from data_agent.llm.client import Response
-    client = PermissionClient()
-    request_body = {'schema': AUDIT_REQUEST_SCHEMA, 'parts': []}
-    messages = [{'role': 'user', 'content': encode(request_body)}]
-    calls = []
-    expected = Response(text='{"frozen_transport":"same response"}')
-    def review(actual, system='', tools=None, **kwargs):
-        calls.append((deepcopy(actual), system, tools))
-        return expected
-    client.review = SimpleNamespace(chat=review)
-    if route == 'direct_json':
-        returned = client.chat_once(messages, system=INSTRUCTIONS,
-                                    response_format={'type': 'json_object'})
-    else:
-        returned = client.chat(messages, system=INSTRUCTIONS, tools=None)
-    assert returned is expected and calls == [(messages, INSTRUCTIONS, None)]
-    assert not client.authorizations and not client.main_views and not client.offered_views
-    with pytest.raises(AssertionError):
-        client.chat_once(messages, system=INSTRUCTIONS, response_format={'type': 'text'})
-    assert len(calls) == 1
+# Retired with the independent authorization author (A01): PermissionClient lived in the
+# deleted C14 test module and only routed that author's own review callable.
 
 
 @pytest.mark.parametrize('schema', ['answer_bindings.v2', 'answer_bindings.v3'])
@@ -253,7 +232,7 @@ def test_historical_answer_bytes_remain_readable_without_new_write_permission(tm
 
 
 @pytest.mark.parametrize('fault', ['same_digest_new_object', 'missing_response_frame', 'missing_expected_frame',
-    'foreign_frame', 'main_purpose', 'authorization_purpose', 'changed_request', 'old_echo'])
+    'foreign_frame', 'main_purpose', 'changed_request', 'old_echo'])  # the retired authorization purpose was a second non-review purpose
 def test_current_review_frame_is_host_identity_captured_at_response_creation(fault):
     from tests.support.audit_return import admit_review
     from data_agent.agent.publication.audit import review_frame

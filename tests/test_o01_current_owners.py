@@ -59,11 +59,12 @@ def test_greeting_cannot_swallow_actual_calculation_or_authorize_itself(engine, 
     main = AppClient(loop, 'describe_dataset', {'name': 'orders', 'sum_columns': ['amount']})
     main.native.actions = [('start_analysis', {'datasets': ['orders']}), ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})]
     main.native.batch_actions = True
-    author = PermissionClient(request=question, permitted=('start_analysis', 'describe_dataset'), main=main)
-    install(loop, author, 'direct')
+# The host grants this session's sources; the main author needs no authorization wrapper.
+    loop.client = loop.auxiliary_llm_client = main
     declare_review_original(loop, original=question)
     result = loop.run_turn_structured(question)
-    answer = accepted(loop)
+    from data_agent.agent.publication.accepted_answers import read_answer
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert result.content == answer['body'] and '180' in answer['body']
     values = [c['value'] for c in answer['source_snapshot']['claims'] if c['target'].get('metric') == 'amount' and c['target'].get('statistic') == 'sum']
     assert values == [180]

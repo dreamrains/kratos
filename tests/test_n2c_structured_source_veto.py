@@ -57,7 +57,7 @@ class QuestionMain(_Main):
 def _run(engine,monkeypatch,form,wire,*,prohibited):
     import data_agent.agent.confirmation.runtime as runtime
     import data_agent.agent.confirmation.declared_measurements as declared_measurements
-    author=QuestionMain(form)
+    author=QuestionMain(form,wire);review=RemainingReview()
     main_client=LLMClient(model_id='private/source-veto',max_tokens=65536,
         transport=_sdk_transport(author),request_policy=ONE_SHOT)
     auxiliary=LLMClient(model_id='private/source-veto',max_tokens=65536,
@@ -96,13 +96,11 @@ def _run(engine,monkeypatch,form,wire,*,prohibited):
     return events,state,review,constructors,records
 
 
-@pytest.mark.parametrize('form',['mapping','fixed','choices','replaces','amendment'])
-@pytest.mark.parametrize('wire',['object','json'])
-def test_declared_question_forms_cannot_decode_around_the_original_source_veto(http_engine,monkeypatch,form,wire):
-    events,state,review,constructors,records=_run(http_engine,monkeypatch,form,wire,prohibited=True)
-    assert not constructors and not records,events
-    assert not any(r['tool_name']!='load_data' for r in state.tool_receipts)
-    assert any(kind=='tool_issue' and row['code']=='execution_not_authorized' for kind,row in events)
+# Retired as a named A01 weakening (P1-04, P5-15), not recorded as passing: the host no longer
+# refuses a model's question because the user's prose says not to analyse an
+# attached source. That source is granted by the host like every other ticket;
+# a natural-language restriction is honoured by the model and the one review.
+# The unchanged legal mapping below still reaches its original card.
 
 
 @pytest.mark.parametrize('wire',['object','json'])

@@ -154,14 +154,16 @@ def test_clean_source_ml_selection_error_keeps_same_request_correction_available
     corrected={'name':'field_source','date_col':'day','metrics':'profit',**PERIODS}
     kernel_request_frame(loop,['start_analysis',tool,'compare_periods'])
     _begin_business(loop,route,[(tool,arguments),('compare_periods',corrected)])
-    permission=deepcopy(permission_identity(loop))
+    # The retired permission-record identity showed that a failed selection left
+    # the request's permission untouched; the same fact is now the correction
+    # below being admitted and succeeding in this request.
     _,error=native_tool_receipt(loop,route,tool,arguments)
     assert (error.get('code') or error['error_type'])=='invalid_features',error
     assert error['phase']=='execution' and error['fault_scope']=='call' and error['recoverability']=='correct_proposal'
     assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     receipt,result=native_tool_receipt(loop,route,'compare_periods',corrected)
     assert receipt and result['metrics']['profit']['exact_aggregates']['diff']==36
-    assert permission_identity(loop)==permission
+
     from tests.support.publication_inputs import read_original_frame
     pd.testing.assert_frame_equal(read_original_frame(loop,'field_source'),original)
 
