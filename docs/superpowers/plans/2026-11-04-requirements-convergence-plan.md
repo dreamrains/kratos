@@ -361,13 +361,14 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
   1. `read_file`原始读取：位置不再授读取权。`file_ops.require_readable_source`只认本会话已认领票据（字节须与票据一致）、本会话回执记录的工具原件、`list_skills`回执点名的方法材料；其余（含工作区内未直授文件、他会话产物）`file_not_granted`，`fault_scope=call`、零回执。单一入口在`_read_file_page`，正常派发在准入捕获处即拒，直接调用同边界。
   2. 文件型SQLite：数据库路径交给`load_data`同一属主`_resolve_source`（他会话产物、系统路径拒；内存库放行）；路径不存在时拒，不再因连接新建空库。
   3. `admit_native_call`逐次核读入数据集的来源版本与本帧起始一致（装载类工具及本帧自写来源除外）。
+  4. 同一请求只绑定一个历史业务，改选须经确认卡（整库实测暴露的第三处漏迁）：属主为请求root的`business_requirement_id`（`analysis_flow._business_owner`），显式选择须落在本次候选内，唯一候选只在无选择时作默认；见证`tests/test_request_business_binding.py`2/2。
 
 **已核证据（本地离线，`run_regression`＋`.venv`）：**
 
 - 直授族`tests/test_host_source_grant.py` **10/10**（`tmp/r/impl-grant-20`）：首轮零授权调用、后续轮加载历史票据、模型别名、按可用性给工具面、跨会话票据拒、坏字节拒、仅变化时重绑、票据原文可读、未直授文件拒读、他会话／缺失数据库拒读。
 - 文件边界补回**之前**：`test_publication_runtime_statistics`76/76、`test_scripted_current_review`42/42、`test_publication_runtime_modes`＋scripted 8F均为基线既有；statistics＋confirmation＋trusted语义合计38F/323P对基线72F（`tmp/r/impl-core-09`，0新增失败、修复34）；业务边界10/10、指纹3/3、套件卫生7/7；整库经harness收集9,602节点0错误。
 - 文件边界补回**之后**（`tmp/r/impl-core-10`，9文件480节点）：46F／434P对基线87F，**0新增失败、修复41**——`test_publication_runtime_statistics`76/76、`test_scripted_current_review`42/42、业务边界／指纹／套件卫生全过、trusted语义36F（基线37）、modes 8F与confirmation 2F均为基线既有。直授族10/10（`tmp/r/impl-grant-22`，含票据字节被改时报`upload_object_ticket`）。
-- **“0新增失败”只对上一条所列族成立。** 另测涉及`read_file`的23文件（`tmp/r/impl-readfile-01`，1,602节点）：379F对基线112F，**新增308、修复41**。新增中34个来自新文件边界（全部在`test_publication_runtime_files.py`：11个期待旧`execution_not_authorized`、约14个用“仅凭位置可读”的`read.txt`夹具）；其余是首包第1切片后尚未迁移的测试消费者，按文件：`test_publication_runtime_files`120、`test_request_business_owner`45、`test_n2_multiturn_context`30、`test_native_business_contracts`19、`test_publication_runtime_evidence_records`18、`test_answer_source_handoff`18、`test_publication_runtime_extensions`15、`test_native_publication_transforms`13、`test_publication_runtime_session_evidence_budget`11、`test_artifact_publication_contracts`6、`test_native_source_catalog`3、`test_n2_current_evidence`3、`test_n2_request_delivery`2、`test_web_overhaul`2、`test_completed_business_continuation`／`test_global_capabilities`／`test_s5_native_entry`各1。**整库相对基线的新增失败总数尚未测量**；整库离线运行与逐节点比对是下一项必需证据，其结果替代本段的抽样数。
+- **“0新增失败”只对上一条所列族成立。** 另测涉及`read_file`的23文件（`tmp/r/impl-readfile-01`，1,602节点）：379F对基线112F，**新增308、修复41**。新增中34个来自新文件边界（全部在`test_publication_runtime_files.py`：11个期待旧`execution_not_authorized`、约14个用“仅凭位置可读”的`read.txt`夹具）；其余是首包第1切片后尚未迁移的测试消费者，按文件：`test_publication_runtime_files`120、`test_request_business_owner`45、`test_n2_multiturn_context`30、`test_native_business_contracts`19、`test_publication_runtime_evidence_records`18、`test_answer_source_handoff`18、`test_publication_runtime_extensions`15、`test_native_publication_transforms`13、`test_publication_runtime_session_evidence_budget`11、`test_artifact_publication_contracts`6、`test_native_source_catalog`3、`test_n2_current_evidence`3、`test_n2_request_delivery`2、`test_web_overhaul`2、`test_completed_business_continuation`／`test_global_capabilities`／`test_s5_native_entry`各1。**整库实测**（`tmp/r/impl-full-01`，提交`866e5a34`，1小时57分）：9,604节点，2,074F／7,501P／25S／4E；对基线（9,915节点，1,681F／8,111P／119S／4E）**新增失败875个、分布在79个文件**，修复475，退役节点324，新增节点13。按根因的近似分布（依junit归类，总数略有出入）：C14残留约344（`scope()`253、`authorize_existing_request`52、其他未定义名称39）；A05残留约178（`disclosure_exclusions`导入140、披露期望34、其他4）；期待旧`execution_not_authorized`拒绝码36；**本切片的迁移缺陷**（`require_session_scope`替换后未导入41、构造参数错位12、解包错误10、`permission_identity`6、残留变量与`PermissionClient`各4）；新文件边界34；多候选业务续问卡行为变化约35（27处弹卡、8处未弹）；私有操作数不再由宿主隐藏（待P4-01作者入口，见下）；finalization专用工具面8（随§7.2.2退出）；义务账本期望约20；“原请求：未完成”11与`AnalysisStateRestoreError`2尚未逐个定性，可能是产品回退。逐节点清单：`tmp/impl-20261128-baseline/full-01-new.json`。
 - 尚未复跑：`test_native_publication_transforms.py`（本轮多处迁移后）。
 
 **具名退出（不记通过）：** C14派发门及窄权限参数（A01，含`wrong_permission`／`tampered_requirement`模式）；纯咨询“宿主拒绝未请求执行”4节点退为一次审核语义（P1-05）；`test_wrong_m05_original_cannot_authorize_a_second_answer`2节点（纯改写无独立许可，正向见证为`test_selected_python_field_rewording_retains_exact_original_receipt`）。
@@ -377,6 +378,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 - 上轮把测试残留记为“14文件`FixedAuthorizationClient`”，漏记了A05退出造成的披露类残留。实测残留见下表。
 - 上轮未发现`read_file`与SQLite两项边界缺口，已在本次补回。
 - 原17项WIP：`test_confirmation_runtime.py`的5行新增中，`assert author.requests[0]['current_request']['text']==content`所观察的C14请求已不存在，迁为`current['original_text']==content`（同一保证：本次出现的新请求原文即content）；其余4行在位。
+- 行尾：首包批量迁移脚本把95个文件的行尾整体改写（多为LF→CRLF）并在5个源码文件末尾留下孤立`\r`，此前的两次检查都没发现。已按改前提交`2a9b2bb9`逐行恢复（提交`5f6da1ad`，去行尾内容逐字节一致，审计脚本`eol_audit2.py`归零）。`da293c28`／`6fde0cd6`／`76019357`中这些文件因此显示为整文件改写，阅读时用`--ignore-cr-at-eol`。
 
 **验证消费者残留（静态扫描`tests/`与`scripts/`：使用了已退名称且模块内无定义，或导入的名称在源码中已不存在；共33文件，91处未定义使用、26处已失导入）：**
 
@@ -385,6 +387,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | C14辅助未定义使用（运行即`NameError`，18文件） | `test_publication_runtime_files`、`test_upload_object_binding`（`authorize_existing_request`9）、`test_n2_multiturn_context`（`c14`4、`FixedAuthorizationClient`、`authorize_proposed_actions`）、`test_review_source_ownership`、`test_native_publication_time_series`（`scope`8）、`test_publication_runtime_tabular_exports`（`scope`4）、`test_publication_runtime_chart_source`（`scope`3）、`test_publication_synthesis_curves`（`scope`3）、`test_answer_source_handoff`、`test_artifact_publication_contracts`、`test_atomic_receipt_replacement`、`test_necessary_scope_amendment`、`test_n2c_local_input_handoff`、`test_n2_responsibility_repair`、`test_publication_runtime_evidence_records`、`test_publication_synthesis_observation_bounds`、`test_web_overhaul`（`business_scope`）、`tests/support/native_publication_cases.py`（`scope`3） | 删C14作者块与`scope()`政策对象；访问事实改用直授、`scope_probe.require_session_scope`、真实回执与请求root |
 | A05披露符号（未定义或导入已失，12文件，与上行重叠5文件） | `test_publication_synthesis_curves`（`receipt_output_scope`9）、`test_native_publication_grouped_analysis`（`publication_output_scope`5）、`test_review_source_ownership`、`test_native_publication_time_series`、`test_publication_runtime_chart_source`、`test_publication_runtime_files`、`test_publication_runtime_tabular_exports`、`test_publication_synthesis_provenance`、`test_native_publication_products`、`test_native_publication_statistics`、`test_artifact_publication_contracts`、`test_publication_synthesis_observation_bounds` | A05已退；宿主“已提供”路径改无条件，已发表期望仍由脚本审核决定 |
 | 非C14／A05的已失导入（需逐个判定是基线既有还是迁移所致，12文件） | `_upload`：`test_m02_bounded_semantics`、`test_r4_contract_handoffs`、`test_r4_professional_checks`、`test_r4_ratio_selection`、`test_review_return_contract`（另`M05_PROMPT`）；`isolated_storage`：`test_bounded_delivery_admission`、`test_n2c_m04_split_admission`（另`M04_PROMPT`）、`test_unified_source_admission`；`BudgetAuthor`：`test_rootless_confirmation_budget_compatibility`；`_S3_WRITE_PNG`：`test_artifact_publication_contracts`；`scenario_ledger`：`scripts/testing/p08_scenario_audit.py`、`scripts/testing/run_p08_http_matrix.py` | 先对照基线运行结果：基线已失败者记为既有，基线通过者属本切片须迁 |
+| **本切片造成的迁移缺陷**（约80节点） | `require_session_scope`未导入：`test_coded_mathematical_dimension_proof`、`test_fixed_binary_dimension_proof`等；构造参数错位（`QuestionMain.__init__() missing 'wire'`）：`test_n2c_structured_source_veto`；解包错误：`test_scoped_workspace_dispatch`等 | 逐个修复，属本切片必须闭合项 |
 | 结构化作者`purpose`／`runs` | 166文件／74文件 | 不在本切片处理，随P4-01 Markdown入口整体迁移 |
 
 ### 7.5 P1—P5逐项实施台账（2026-11-28实施起，只记实测）
@@ -394,7 +397,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | ID | 状态 | 已核证据／缺口 |
 | --- | --- | --- |
 | P1-01 | 未开始 | `necessary_scope`19文件182处、`business_requirement_id`24文件182处、`request_obligations`／`obligation_origins`／`required_delivery_contracts`／`requirement_outcomes`自动answered均在 |
-| P1-02 | 存量·未动 | `admit_native_call`已不要求start／plan；完整正常链待验 |
+| P1-02 | 部分 | `admit_native_call`已不要求start／plan；多候选业务导航“未经确认卡不得改绑”规则已迁到请求root（见证2/2）；脚本作者未传`task_id`导致的约35个弹卡／未弹差异待迁；完整正常链待验 |
 | P1-03 | 未开始 | `branch_session`存在；`REQUEST_REWIND_FIELDS`等请求倒回仍在；A→继续→分支→B正链未做 |
 | P1-04 | 存量·未动 | 原话／角色／来源身份与连续原文不误拒待消费者核验 |
 | P1-05 | 存量·未动 | 主循环无意图路由；无文件咨询2节点由基线失败转通过；混合／换题返回完整链未验 |
@@ -475,7 +478,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P5-12 | 文档 | 三PRD、设计、计划已按冻结合同同步；本节为实施状态回填 |
 | P5-13 | 部分 | 已净减：C14 1,939行、`presentation_scope`−639、`local_analysis_permission`−237；整包净减未完 |
 | P5-14 | 存量·未动 | 算法oracle不改 |
-| P5-15 | 部分 | C14专属测试族已删；真实守卫与直授正反已迁正常入口（直授10/10、业务边界10/10、指纹3/3）；残留见§7.4 |
+| P5-15 | 部分 | C14专属测试族已删；真实守卫与直授正反已迁正常入口（直授10/10、业务边界10/10、指纹3/3）；**整库实测相对基线新增失败875个（79文件）**，分类与处置见§7.4 |
 | P5-16 | 部分 | 跨会话票据、坏字节、未直授文件、他会话数据库负例已入直授族；其余scoped_workspace族存量 |
 | P5-17 | 存量·已迁 | `test_stage3c0b_plan_contracts`25/25（六图见证改核`obligation_origins`） |
 | P5-18 | 存量·未动 | — |
