@@ -16,8 +16,12 @@ from data_agent.agent.publication.live_review import analyze_literals, literal_i
 
 
 def supported_open_goals(requirements, goal_ids, purpose, *, pure_consultation=False):
-    """The sole host purpose/context admission rule."""
+    """The sole host purpose/context admission rule for the section's own owners."""
     selected={rid:requirements[rid] for rid in goal_ids if rid in requirements and not requirements[rid]['withdrawn']}
+    if purpose is None:
+        # A block without an author purpose is owned by its section's requirements;
+        # the one review checks relevance, evidence and coverage.
+        return list(selected)
     contextual={'interpretation','limitation'}
     if purpose=='conditional_action' and not any(purpose in r['open_purposes'] for r in selected.values()):
         contextual.add(purpose)
@@ -901,7 +905,12 @@ class PublicationService:
                     for rid in rids:
                         # Gap guidance explains a missing delivery; it does not
                         # supply the missing result or promote its host status.
-                        if not gap_guidance(rid, node['purpose']):
+                        # A purpose-less block covers open content only when the
+                        # host reports no gap for that requirement.
+                        if node.get('purpose') is None:
+                            if publication_gaps[rid] is None:
+                                delivered_purposes[rid].update(active[rid]['open_purposes'])
+                        elif not gap_guidance(rid, node['purpose']):
                             delivered_purposes[rid].add(node["purpose"])
                         if pure_consultation and active[rid]["open_purposes"] == ["knowledge"]:
                             delivered_purposes[rid].add("knowledge")
@@ -1051,8 +1060,10 @@ class PublicationService:
                     and t.get('semantic_reviewed') is True and rid in t['requirement_ids']
                     for t in renderer.trace)
                 own_text = any(t['kind'] == 'text' and t['disposition'] == 'accepted'
-                    and t.get('semantic_reviewed') is True and rid in t['requirement_ids']
-                    and not gap_guidance(rid, t.get('purpose')) for t in renderer.trace)
+                    and (t.get('semantic_reviewed') is True or t.get('purpose') is None)
+                    and rid in t['requirement_ids']
+                    and (t.get('purpose') is None or not gap_guidance(rid, t.get('purpose')))
+                    for t in renderer.trace)
                 fulfilled = (any(claims[cid]["value"] is not None for cid in set(req["claim_ids"]) & own['claim'])
                              or bool(set(req["artifact_ids"]) & own['artifact'])
                              or bool(set(req.get("effect_ids",[])) & own['effect'])

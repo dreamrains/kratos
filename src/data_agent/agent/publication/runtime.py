@@ -334,9 +334,6 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
             'row_slots的行号与原表行号相同、列按columns排列；slot_products按实际引用槽保存各点的product_slots连接，不改变共享列描述。coordinate_from_row=true时coordinate为原产品整行，kind=coordinate的值取该行x，path仍指原列。每个非null槽仍是实际ref，其原值为该claim.value[行号][列key]；null不提供引用。')
     if context.get('answer_execution_text_tables'):
         context['model_view_instruction'] += ('answer_execution_text_tables共享准确执行参数引用描述；每个rows项[实际引用槽,产品ref]使用该表reference及source_product={kind:product_kind,ref:产品ref}。product_rows=true时第二项是claims的零基行号，产品ref取该行id；answer_references中的source_claim_rows同样精确表示source_claim_refs。未删引用、产品或原参数。')
-    if rebind_repair:
-        from .turns import repair_presentation_positions
-        context['presentation_slots'] = repair_presentation_positions(loop, context['presentation_slots'])
     context['presentation_slots']=compact_presentation_slots(context['presentation_slots'])
     context['model_view_instruction'] += ('presentation_slots按owners、positions及groups共享位置。positions每行按position_fields及最后附加字段对象命名；original_text/role分别引用texts/roles数组。'
         'groups每项[前缀,owner索引数组,position索引数组]；按owner次序逐一展开同一组位置，实际slot为ps_加前缀、owner.key和position.key三段直接拼接。每个位置仍有准确owner、path、原文及角色，不计算摘要或创造位置。')
@@ -565,17 +562,6 @@ def _record_candidate(loop, raw, answer):
     if rejected or loop._accepted_answer["issues"]:
         accepted_answers._archive_candidate(loop,raw.snapshot,raw.encoded,loop._accepted_answer["issues"]+rejected)
     return loop._accepted_answer["body"],None
-
-
-def retain_repair_draft(loop, code):
-    """Retain and save the same admitted composition after a local capacity refusal."""
-    from data_agent.agent.publication.turns import terminal_state_transaction
-
-    pending = getattr(loop, '_terminal_repair', None)
-    if pending is None or loop._interrupt_event.is_set():
-        return None
-    with loop._tool_lock, terminal_state_transaction(loop):
-        return _commit_retained_repair(loop, code, pending)
 
 
 def _commit_retained_repair(loop, code, pending):

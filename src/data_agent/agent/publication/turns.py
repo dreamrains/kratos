@@ -61,226 +61,13 @@ def _validate_baseline_metadata_origin(loop, frame, *, native_read):
         _validate_terminal_origin(loop, frame)
 
 
-TERMINAL_CHANNEL = 'submit_answer'
 
-
-def _presentation_schema(content_item):
-    item = {'type':'object','additionalProperties':False,'required':['slot'],
-        'properties':{'slot':{'type':'string','pattern':r'^ps_[0-9a-f]{48}$'}}}
-    item['properties'].update({key:deepcopy(content_item['properties'][key])
-        for key in ('text','runs','literal_references','text_units')})
-    item['oneOf'] = [{'required':['text'],'not':{'required':['runs']}},
-                     {'required':['runs'],'not':{'required':['text']}}]
-    item['dependencies'] = {'literal_references':['text']}
-    return item
-
-
-def _replacement_schema(content_item, parts=None, presentation_item=None):
-    choices = []
-    if presentation_item is not None and parts is not None:
-        for prefix,item in (('content:',content_item),('presentation:',presentation_item)):
-            ids = [part for part in parts if part.startswith(prefix)]
-            if ids:
-                choices.append({'type':'object','additionalProperties':False,'required':['part_id','content'],
-                    'properties':{'part_id':{'enum':ids},'content':item}})
-        return {'type':'array','minItems':1,'maxItems':len(parts),'items':{'oneOf':choices}}
-    return {'type': 'array', 'minItems': 1, 'maxItems': len(parts) if parts is not None else 256,
-        'items': {'type': 'object', 'additionalProperties': False,
-            'required': ['part_id', 'content'], 'properties': {
-                'part_id': {'enum': list(parts)} if parts is not None else {'type':'string'},
-                'content': content_item}}}
-
-
-def terminal_tool_definition(loop=None):
-    """One terminal submits both ordinary answers and exact source rewrites."""
-    string = {'type':'string','minLength':1,'maxLength':12000}
-    content_item = {
-        'type':'object','additionalProperties':False,'required':['purpose','text'],
-        'properties':{'purpose':{'enum':['knowledge','interpretation','limitation','conditional_action']},
-                      'text':string,
-                      'text_units':{'type':'array','minItems':1,'maxItems':32,
-                          'description':'可选原文Unicode区间[start,end)，顺序完整覆盖非空白正文；每单元保完整前提/否定/AND和停止条件，原一次审核独立去留，不自动切句或改写。',
-                          'items':{'type':'object','additionalProperties':False,'required':['start','end'],
-                              'properties':{'start':{'type':'integer','minimum':0},'end':{'type':'integer','minimum':1}}}},
-                      'position':{'enum':['before_products','after_products'],
-                                  'description':'正文在本次已核产品块之前或之后；只控制排版。'}}}
-    from data_agent.agent.publication.answer_references import run_schema
-    content_item['properties']['runs'] = run_schema()
-    # A product node is an explicit selection, not prose-to-fact inference.
-    # Both selection forms feed the same owner/fresh checks and renderer.
-    content_item.pop('required')
-    content_item['properties']['product'] = {
-        'type':'string','pattern':r'^product_[0-9]+$',
-        'description':'显式选择本次product_slots中的一个产品，沿原产品块呈现真实值/图；不填数值或解释文本。'}
-    content_item['oneOf'] = [
-        {'required':['purpose','text'],'not':{'anyOf':[{'required':['product']},{'required':['runs']}]}},
-        {'required':['purpose','runs'],'not':{'anyOf':[{'required':['product']},{'required':['text']}]}},
-        {'required':['product'],'not':{'anyOf':[{'required':[key]}
-            for key in ('purpose','text','runs','position','text_units')]}}]
-    from data_agent.agent.publication.answer_references import quantity_run_schema
-    content_item['properties']['literal_references'] = {
-        'type': 'array', 'maxItems': 256,
-        'description': '保原句时显式声明Unicode数量区间[start,end)和本次value引用；宿主核原字面/数值/单位，不猜语义。仅与text并用。',
-        'items': {'type': 'object', 'additionalProperties': False, 'required': ['start', 'end', 'value'],
-            'properties': {'start': {'type': 'integer', 'minimum': 0},
-                           'end': {'type': 'integer', 'minimum': 1}, 'value': quantity_run_schema()}}}
-    content_item['dependencies'] = {'literal_references': ['text']}
-    properties = {'content': {'type':'array','maxItems':256,'items':content_item}}
-    required=['content']
-    properties.update({
-        'source_answer': {'type':'string','pattern':r'^answer_[0-9]+$'},
-        'source_answers': {'type':'array','minItems':2,'maxItems':8,'uniqueItems':True,
-                           'items':{'type':'string','pattern':r'^answer_[0-9]+$'}},
-        'audience': {'enum':['business','analyst','manager','plain','technical']},
-        'scope': {'enum':['turn','session']}})
-    properties['products'] = {'type':'array','uniqueItems':True,'maxItems':2048,
-        'items':{'type':'string','pattern':r'^product_[0-9]+$'},
-        'description':'选择本次product_slots实际需要的真实产品身份；宿主从回执绑定值、类型、指标、窗口、单位与来源。included_by_default=true的产品已按有效原问及回执纳入，不需再次选择。选择不能缩小原问分母或改变方法、权限。'}
-    presentation_item = _presentation_schema(content_item)
-    properties['presentation'] = {'type':'array','maxItems':256,'items':presentation_item,
-        'description':'可选：同次给presentation_slots中的准确文字位置提供text或runs；不选择产品、不改事实／字段名／数值／单位／方法／状态。与content共用原节点及字数额度。'}
-    repair = getattr(loop, '_terminal_repair', None)
-    if repair is not None:
-        properties = {'repair_of': {'const': repair['token']},
-            'replacements': _replacement_schema(content_item, repair['parts'], presentation_item)}
-        required = ['repair_of', 'replacements']
-    parameters = {'type':'object','additionalProperties':False,'required':required,'properties':properties}
-    if repair is None:
-        parameters['oneOf'] = [
-            {'not': {'anyOf': [{'required':[key]} for key in ('source_answer','source_answers','scope','audience')]}},
-            {'required':['source_answer','scope','audience'],'not':{'required':['source_answers']}},
-            {'required':['source_answers','scope','audience'],'not':{'required':['source_answer']},
-             'properties':{'content':{'maxItems':0},'products':{'maxItems':0},'presentation':{'maxItems':0}}}]
-    return {'name': TERMINAL_CHANNEL,
-            'description':'提交解释、限制和条件建议。宿主按已核义务纳入必答产品，products可附加需要展示的产品。终稿独立提交，开放内容沿原一次审核。',
-            'parameters':parameters}
-
-
-def terminal_tool_definitions(loop=None):
-    return [terminal_tool_definition(loop)]
-
-
-def terminal_recovery_checkpoint(loop):
-    """Restore the same request's consumed allowance from existing session meta.
-
-    Missing/corrupt repair details cannot create a new allowance. The original
-    confirmation continuation also persists these fields in its turn tracking.
-    """
-    from data_agent.session.history import _read_meta_file, _session_dir
-    request_id = _owned_request_context.current_request_message(loop.session_id, loop.messages).get('request_id')
-    saved = _read_meta_file(_session_dir(loop.session_id)).get('terminal_recovery', {})
-    if (request_id and isinstance(saved, dict) and saved.get('request_id') == request_id
-            and saved.get('used')):
-        loop._turn_finalization_recovery_used = True
-    return {'request_id': request_id, 'used': bool(getattr(loop, '_turn_finalization_recovery_used', False))}
-
-
-def terminal_submission_record(response):
-    """Original submissions in the existing journal, outside model context."""
-    calls = []
-    for call in response.tool_calls:
-        raw = getattr(call, 'raw_arguments', None)
-        raw = raw if isinstance(raw, str) else encode(call.arguments)
-        row = {'name': call.name, 'id': call.id}
-        try:
-            raw.encode('utf-8')
-        except UnicodeEncodeError:
-            row.update(raw_encoding='utf8_surrogatepass_hex', raw_arguments=raw.encode('utf-8', errors='surrogatepass').hex())
-        else:
-            row.update(raw_encoding='utf8', raw_arguments=raw)
-        calls.append(row)
-    record={'request_id': response.request_frame.request_id, 'turn_id': response.request_frame.turn_id,'calls':calls}
-    if response.text:
-        try:response.text.encode('utf-8')
-        except UnicodeEncodeError:
-            record.update(text_encoding='utf8_surrogatepass_hex',text=response.text.encode('utf-8',errors='surrogatepass').hex())
-        else:record.update(text_encoding='utf8',text=response.text)
-    return record
-
-
-def record_terminal_failure(loop,response,error):
-    """Keep every actual refused submission, including the final failed B."""
-    from data_agent.agent.publication.accepted_answers import _archive_candidate
-    import logging
-    try:
-        record=terminal_submission_record(response)
-        raw=(record['text'] if not record['calls'] and record.get('text_encoding')=='utf8' else encode(record))
-        snapshot=getattr(getattr(loop,'_publication_runtime',None),'snapshot',None)
-        _archive_candidate(loop,snapshot,raw,[{'code':error.code,'reason':str(error),'path':error.path}])
-    except Exception as secondary:
-        # Fault observation cannot mask the original refusal or add a retry.
-        logging.getLogger(__name__).warning('Terminal rejection archive failed: %s',type(secondary).__name__)
-
-
-def _request_part_repair(loop, frame, raw, channel, original, issues, *, prepared):
-    from .answer_references import expand_reference_tables
-    if not issues or getattr(loop, '_turn_finalization_recovery_used', False):
-        return
-    from .renderer import expand_presentation_slots
-    offered_positions = {row['slot'] for row in expand_presentation_slots(__import__('json').loads(frame.view_json))}
-    repairable = []
-    for issue in issues:
-        field,index = issue['part_id'].split(':')
-        if field == 'presentation':
-            item = raw[field][int(index)]
-            if (not isinstance(item,dict) or not isinstance(item.get('slot'),str)
-                    or item['slot'] not in offered_positions or issue['code']=='presentation_slot_conflict'):
-                continue  # Repair cannot choose another fact position or create a new slot.
-        repairable.append(issue)
-    if not repairable:
-        return
-    turn = getattr(loop.context, 'turn_state', None)
-    limit = getattr(getattr(turn, 'budget', None), 'max_elapsed_seconds', None)
-    if limit is not None and turn.elapsed_seconds >= limit:
-        return  # Existing publisher retains facts with no new author allowance.
-    _validate_terminal_origin(loop, frame)
-    from data_agent.agent.publication.contracts import digest
-    parts = list(dict.fromkeys(issue['part_id'] for issue in repairable))
-    frozen = {key: getattr(frame, key) for key in
-        ('session_id', 'turn_id', 'request_id', 'sources_json', 'goals_json',
-         'bindings_json', 'products_json', 'method_json')}
-    token = digest(encode({'frame': frozen, 'arguments': raw}))
-    loop._terminal_repair = {'token': token, 'parts': parts, 'arguments': deepcopy(raw),
-        'channel': channel, 'frame': frozen, 'prepared': prepared, 'runtime': loop._publication_runtime,
-        'presentation_positions': deepcopy(expand_presentation_slots(__import__('json').loads(frame.view_json))),
-        'raw_arguments': original if isinstance(original, str) else encode(raw),
-        'issues': deepcopy(issues)}
-    if loop._terminal_rewrite_staged:
-        state = loop.context.analysis_state
-        loop._terminal_repair['staged_scope'] = (state.answer_requirements, state.requirement_revision,
-                                                 list(loop.context.turn_requirement_ids))
-    exc = ContractError('terminal_parts_repair', '终稿存在可重提的局部部件。',
-                        fault_scope='call', recoverability='correct_proposal')
-    exc.feedback = {'repair_of': token, 'parts': [
-        {'part_id': part_id, 'submitted_part': deepcopy(raw[part_id.split(':')[0]][int(part_id.split(':')[1])]),
-         'errors': [{key: issue[key] for key in ('code', 'reason', 'path')}
-                    for issue in issues if issue['part_id'] == part_id]} for part_id in parts],
-        'instruction': '只替换具名坏部件；其余正文、产品、原问及顺序由宿主保留。使用本次实际提供的引用。',
-        'available_products': list(__import__('json').loads(frame.view_json).get('product_slots', {})),
-        'available_presentation_slots': [row['slot'] for row in expand_presentation_slots(__import__('json').loads(frame.view_json))],
-        'available_references': list(expand_reference_tables(__import__('json').loads(frame.view_json)))}
-    raise exc
-
-
-def _assemble_part_repair(repair, raw):
-    if raw['repair_of'] != repair['token']:
-        raise ContractError('terminal_repair_identity', '修复不属于原提交。')
-    replacements = raw['replacements']
-    ids = [row['part_id'] for row in replacements]
-    if len(set(ids)) != len(ids) or set(ids) != set(repair['parts']):
-        raise ContractError('terminal_repair_parts', '须且仅须替换全部具名坏部件，不能改变有效部件。')
-    merged = deepcopy(repair['arguments'])
-    for row in replacements:
-        field,index = row['part_id'].split(':')
-        index = int(index)
-        if field == 'presentation' and row['content'].get('slot') != merged[field][index].get('slot'):
-            raise ContractError('terminal_repair_parts', '文字修复不能改到其他事实位置。')
-        merged[field][index] = row['content']
-    return merged, repair['channel']
+    return not response.tool_calls or any(c.name == TERMINAL_CHANNEL for c in response.tool_calls)
 
 
 def is_terminal_response(response):
-    return not response.tool_calls or any(c.name == TERMINAL_CHANNEL for c in response.tool_calls)
+    """A response with no tool call is the author's terminal Markdown."""
+    return not any(getattr(call, "name", "") for call in response.tool_calls or ())
 
 
 def answer_owner(requirements, request_id):
@@ -851,125 +638,26 @@ def terminal_state_transaction(loop):
     state = loop.context.analysis_state
     before={key:deepcopy(getattr(state,key)) for key in
         ('answer_requirements','requirement_revision','updated_at')}
-    context_before = {key: deepcopy(getattr(loop.context, key)) for key in
-                      ('turn_requirement_ids', 'requirement_revision')}
-    last_index = loop._last_jsonl_idx
-    views = {key: getattr(loop, key, None) for key in
-             ('_publication_runtime', '_publication_service', '_accepted_answer')}
-    loop._terminal_rewrite_staged = False
-    loop._terminal_origin_state = before
     try:
         yield
-    except BaseException as exc:
-        for key,value in before.items():setattr(state,key,value)
-        for key, value in context_before.items():
-            setattr(loop.context, key, value)
-        loop._last_jsonl_idx = last_index
-        for key, value in views.items():
-            setattr(loop, key, value)
-        loop._prompt_cache_dirty = True
-        loop._terminal_rewrite_staged = False
-        if isinstance(exc, ContractError) and exc.code == 'terminal_parts_repair':
-            # The once authorization is already committed; the tentative
-            # rewrite is not. Pin the normal view of this restored state,
-            # rather than the pre-authorization or staged request view.
-            from .runtime import publication_prompt
-            publication_prompt(loop, rebind_repair=False)
-            checkpoint = RequestFrame.capture(loop)
-            pending = loop._terminal_repair
-            pending['frame'] = {key: getattr(checkpoint, key) for key in pending['frame']}
-            pending['token'] = digest(encode({'frame': pending['frame'], 'arguments': pending['arguments']}))
-            exc.feedback['repair_of'] = pending['token']
+    except BaseException:
+        for key,value in before.items():setattr(state,key,deepcopy(value))
+        loop.context.requirement_revision=state.requirement_revision
+        state.save(touch=False)
         raise
-    finally:
-        loop._terminal_origin_state = None
-        loop._terminal_rewrite_staged = False
 
 
-def repair_presentation_positions(loop, positions):
-    """Keep this draft's positions through its sole feedback history append."""
-    pending = getattr(loop, '_terminal_repair', None)
-    if pending is None:
-        return positions
-    checkpoint = RequestFrame.capture(loop)
-    changed = [key for key, value in pending['frame'].items() if getattr(checkpoint, key) != value]
-    if changed:
-        raise ContractError('stale_terminal_repair', '修复期间原来源、范围、产品或合同身份发生变化。', path=changed)
-    from data_agent.session.public_messages import _expanded_public_history
-    history = load_canonical_history(loop.session_id)
-    previous = pending['runtime'].history
-    if history.messages != previous.messages:
-        current = _expanded_public_history(history.messages, loop.session_id, strict=True)
-        feedback = current[-1] if current else {}
-        if ((history.messages[:-1] != previous.messages
-                and current[:-1] != _expanded_public_history(previous.messages, loop.session_id, strict=True))
-                or feedback.get('role') != 'system' or feedback.get('context_kind') != 'terminal_feedback'
-                or feedback.get('feedback_request_id') != pending['frame']['request_id']
-                or feedback.get('feedback_turn_id') != pending['frame']['turn_id']
-                or strict_loads(feedback['content']).get('repair', {}).get('repair_of') != pending['token']):
-            raise ContractError('stale_terminal_repair', '修复期间规范历史发生原反馈之外的变化。')
-    def identity(row):
-        return encode({key: value for key, value in row.items() if key != 'slot'})
-    originals = {identity(row): row['slot'] for row in pending.get('presentation_positions', ())}
-    return [{**row, 'slot': originals.get(identity(row), row['slot'])} for row in positions]
-
-
-def _terminal_submission(loop, response):
-    import json
-
-    calls = getattr(response, 'tool_calls', [])
-    if not calls:
-        raise ContractError('typed_terminal_required', '终稿须通过本次提供的 submit_answer 结构化通道提交，不能从散文提取JSON。')
-    if len(calls) != 1 or calls[0].name != TERMINAL_CHANNEL:
-        raise ContractError('typed_terminal_envelope', '终稿提交须独立，不能混入执行工具。')
-    call, = calls
-    offered = next((d for d in json.loads(response.request_frame.tools_json) if d['name'] == call.name), None)
-    if offered is None or encode(offered) != encode(terminal_tool_definition(loop)):
-        raise ContractError('terminal_contract', '终稿通道没有在本次实际请求提供或合同已变化。')
-    return call, offered
-
-
-def _terminal_arguments(call):
-    original = getattr(call, 'raw_arguments', None)
-    raw = strict_loads(original if isinstance(original, str) else encode(call.arguments))
-    if encode(raw) != encode(call.arguments):
-        raise ContractError('typed_terminal_arguments', '解码参数与原始提交不一致。')
-    return raw
-
-
-def _authorize_terminal_source(loop, response):
-    from jsonschema import Draft7Validator
-
-    calls = getattr(response, "tool_calls", [])
-    if len(calls) != 1 or calls[0].name != TERMINAL_CHANNEL:
-        return False
-    call, offered = _terminal_submission(loop, response)
-    arguments = _terminal_arguments(call)
-    if not {'source_answer', 'source_answers'}.intersection(arguments):
-        return False
-    error = next(Draft7Validator(offered['parameters']).iter_errors(arguments), None)
-    if error is not None:
-        raise ContractError('typed_terminal_schema', '请同时提交准确原答、范围、受众和终稿；真实多解时仅提交全部候选。', path=list(error.absolute_path))
-    if 'source_answers' in arguments:
-        import json
-        from data_agent.agent.confirmation.models import SuspendedForConfirmation
-        from data_agent.agent.publication.answer_source import build_rewrite_choice
-
-        frame = response.request_frame
-        root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
-        if not root:
-            raise ContractError('request_origin', '改写前没有原规范请求。')
-        candidate = build_rewrite_choice(loop, frame, arguments,
-                                         json.loads(frame.view_json), json.loads(frame.products_json))
-        if root['id'] not in loop.context.turn_requirement_ids:
-            loop.context.turn_requirement_ids.append(root['id'])
-        suspended = confirmation_runtime.request_confirmation(loop, candidate)
-        if not isinstance(suspended, SuspendedForConfirmation):
-            raise ContractError('execution_reference_unresolved', '本次原答候选未形成有效选择卡。')
-        return suspended
-    # One exact source answer needs no separate permission: its pinned original
-    # and materials are verified when the rewrite is staged.
-    return False
+def prepare_terminal_draft(loop, response):
+    """Read this response's Markdown as the author draft; one review follows."""
+    from data_agent.utils.atomic_files import rollback_atomic_writes
+    with loop._tool_lock:
+        with terminal_state_transaction(loop):
+            prepared = _prepare_terminal_draft(loop, response)
+            if loop._terminal_rewrite_staged:
+                _validate_terminal_origin(loop, response.request_frame)
+                with rollback_atomic_writes():
+                    loop.context.analysis_state.save()
+            return prepared
 
 
 def _validate_terminal_origin(loop, frame):
@@ -987,84 +675,44 @@ def _validate_terminal_origin(loop, frame):
 
 
 def _prepare_terminal_draft(loop, response):
-    """Admit one typed main response; original owners bind verified products.
+    """Admit this response's Markdown draft; original owners bind verified products.
 
-    There is no free-text JSON fallback, tool execution, second ledger, or
-    inference from prose. The host produces only the original renderer's draft.
+    The author writes ordinary Markdown with optional markers and one optional
+    leading calculations fence. This owner reads it into blocks, binds the
+    names to what this request offers and lets the existing publisher compose,
+    review once and save. Nothing is inferred from prose and no JSON shell is
+    required.
     """
-    import json
-    from jsonschema import Draft7Validator
+    from data_agent.agent.publication.markdown_author import bind_author_draft, parse_author_markdown
     from data_agent.agent.publication.snapshots import recheck_publication, snapshot_for_turn
     frame = response.request_frame
     frame.validate(loop)
-    call, offered = _terminal_submission(loop, response)
-    # Preserve the actual transport JSON until strict duplicate/Unicode parsing.
-    original = getattr(call, 'raw_arguments', None)
-    terminal_recovery_checkpoint(loop)
-    repair = getattr(loop, '_terminal_repair', None)
-    channel = call.name
-    repair_failure = None
-    changed_repair_fields=([key for key,value in repair['frame'].items() if getattr(frame,key)!=value]
-        if repair is not None else [])
-    if changed_repair_fields:
-        raise ContractError('stale_terminal_repair', '修复期间原来源、范围、产品或合同身份发生变化。',path=changed_repair_fields)
-    try:
-        raw = _terminal_arguments(call)
-        if repair is not None:
-            bad = next(Draft7Validator(offered['parameters']).iter_errors(raw), None)
-            if bad is not None:
-                raise ContractError('typed_terminal_schema', '修复参数不符合本次合同。', path=list(bad.absolute_path))
-            raw, channel = _assemble_part_repair(repair, raw)
-    except ContractError as exc:
-        if repair is None:
-            raise
-        # The one allowance was already consumed. Invalid replacement never
-        # mutates accepted parts or starts another request; retain the original
-        # draft with its actual local gaps and archive this failed proposal.
-        raw, channel = deepcopy(repair['arguments']), repair['channel']
-        repair_failure = {'code': exc.code, 'reason': str(exc), 'path': exc.path}
-    parameters = terminal_tool_definition()['parameters']
-    errors = list(Draft7Validator(parameters).iter_errors(raw))
-    if repair is None and 'replacements' in raw:
-        # An unsolicited replacement is still illegal. Diagnose its existing
-        # structure in the first feedback, without admitting it or creating an
-        # extra allowance. The actual return contract remains the offered one.
-        schema = {'type':'object','properties':{'replacements':_replacement_schema(
-            parameters['properties']['content']['items'])}}
-        errors.extend(Draft7Validator(schema).iter_errors(raw))
-    local_errors = {}
-    presentation_errors = {}
-    local_diagnostics = []
-    envelope_diagnostics = []
-    for error in errors:
-        path = list(error.absolute_path)
-        paths = [path]
-        if error.validator == 'additionalProperties' and isinstance(error.instance, dict):
-            paths = [path + [key] for key in error.instance if key not in error.schema.get('properties', {})]
-        elif error.validator == 'required' and isinstance(error.instance, dict):
-            paths = [path + [key] for key in error.validator_value if key not in error.instance]
-        if len(path) >= 2 and path[0] in {'content','presentation'} and isinstance(path[1], int):
-            # jsonschema.message embeds repr(instance), including arbitrary
-            # model text and tool tracebacks. Keep originals in submitted_part,
-            # not in the bounded, actionable diagnostic channel.
-            expected = ('，需要'+str(error.validator_value) if error.validator == 'type' else '')
-            target_errors = local_errors if path[0] == 'content' else presentation_errors
-            target_errors.setdefault(path[1], ContractError('typed_terminal_schema',
-                '终稿字段不符合'+str(error.validator)+'结构合同'+expected+'。', path=path))
-            local_diagnostics.extend({'code': 'typed_terminal_schema',
-                'reason': '终稿字段不符合'+str(error.validator)+'结构合同'+expected+'。',
-                'path': actual_path, 'part_id': f'{path[0]}:{path[1]}'} for actual_path in paths)
-        else:
-            envelope_diagnostics.extend({'code':'typed_terminal_schema',
-                'reason':'终稿字段不符合'+str(error.validator)+'结构合同。', 'path':actual_path}
-                for actual_path in paths)
-    if envelope_diagnostics:
-        exc = ContractError('typed_terminal_schema', '终稿参数不符合本次提供的结构合同。',
-                            path=envelope_diagnostics[0]['path'])
-        exc.feedback = {'errors': envelope_diagnostics + local_diagnostics,
-            'return_contract': offered['parameters'],
-            'instruction': '按本次完整合同重交；外壳与局部部件共用原一次额度。'}
-        raise exc
+    text = getattr(response, 'text', None)
+    if not isinstance(text, str) or not text.strip():
+        raise ContractError('answer_empty', '本轮没有可展示的正文或有效产品；原件已保留。')
+    view = json.loads(frame.view_json)
+    draft = parse_author_markdown(text)
+    if draft.indivisible:
+        raise ContractError('answer_declaration_unclosed',
+                            '计算声明围栏未闭合，草稿与原件已保留，本轮未完成。')
+    bound = bind_author_draft(draft, view)
+    raw = {'content': [], 'products': list(bound['products'])}
+    local_issues = []
+    local_errors, local_diagnostics, sections, presentation = {}, [], [], []
+    for item in bound['content']:
+        if item['kind'] == 'product':
+            raw['content'].append({'product': item['slot']})
+        elif item['kind'] == 'text':
+            row = {'runs': item['runs']}
+            if 'issue' in item:
+                row['issue'] = item['issue']
+            raw['content'].append(row)
+        # code and quote blocks are shown exactly as written
+        elif item['kind'] in {'fence', 'code', 'quote'}:
+            raw['content'].append({'text': item['text']})
+    for row in bound['diagnostics']:
+        local_issues.append({'code': row['code'], 'reason': row['reason'],
+                             'part_id': None, 'submitted_part': {k: v for k, v in row.items() if k != 'reason'}})
     view = json.loads(frame.view_json)
     visible = frame.visible_refs()
     selected = set()
@@ -1108,11 +756,6 @@ def _prepare_terminal_draft(loop, response):
             local_diagnostics.append({'code': exc.code, 'reason': str(exc),
                 'path': ['content', index] + exc.path, 'part_id': f'content:{index}'})
     rewrite = view.get('rewrite_material')
-    if raw.get('source_answer'):
-        material = view.get('answer_materials', {}).get(raw['source_answer'])
-        if material is None:
-            raise ContractError('answer_source_unavailable', '本次准确原答材料不可用，不能凭历史摘要改写。')
-        rewrite = {'answer_id': material['answer_id'], 'scope': raw['scope'], 'audience': raw['audience']}
     if not rewrite:
         from data_agent.agent.publication.answer_source import current_rewrite_selection
         root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
@@ -1122,8 +765,6 @@ def _prepare_terminal_draft(loop, response):
         matches = [slot for slot, aid in view['answer_slots'].items() if aid == rewrite['answer_id']]
         if len(matches) != 1:
             raise ContractError('stale_answer_baseline', '本轮改写材料缺少唯一准确原答。')
-        if raw.get('products') or any('product' in item for item in raw['content']):
-            raise ContractError('typed_terminal_schema', '改写沿用已核原产品，请提交正文。')
         answer_slot, = matches
         rewrite_scope = {'source_answer': answer_slot, 'scope': rewrite['scope'], 'audience': rewrite['audience']}
         rewrite_source = _stage_rewrite(loop, frame, rewrite_scope, view, frozen_products)
@@ -1252,8 +893,11 @@ def _prepare_terminal_draft(loop, response):
                 raise local_errors[index]
             if 'product' in item:
                 continue  # Already selected; the original product block owns rendering.
+            if 'issue' in item:
+                raise ContractError(item['issue']['code'], item['issue']['reason'],
+                                    path=['content', index])
             compiled = inline_content.get(index)
-            rendered_text = compiled['text'] if compiled else item['text']
+            rendered_text = compiled['text'] if compiled else (item.get('text') or '')
             if compiled and not set(compiled['claim_refs']).issubset(supported):
                 raise ContractError('unbound_text_claim', '行内引用不属于当前原问的已核证据。')
             refs = list(dict.fromkeys([ref for ref in supported if ('claim', ref) in owners]
@@ -1262,7 +906,7 @@ def _prepare_terminal_draft(loop, response):
                 numeric_context = quantity_binding_context(snapshot, requirements=requirements,
                     execution_texts=execution_texts,
                     quantity_refs=loop._publication_runtime.quantity_refs)
-            numeric_part={'part_id':f'content:{index}', 'kind':'text', 'purpose':item['purpose'],'text':rendered_text,
+            numeric_part={'part_id':f'content:{index}', 'kind':'text', 'purpose':item.get('purpose'),'text':rendered_text,
                  'requirement_ids':ids, 'claim_refs':refs,
                  'host_bindings':compiled['host_bindings'] if compiled else []}
             evidence = analyze_literals(numeric_context, numeric_part)
@@ -1282,7 +926,7 @@ def _prepare_terminal_draft(loop, response):
             continue
         target = preceding if item.get('position') == 'before_products' else following
         target.append({'requirement_ids': ids, 'parts': [{'kind': 'text',
-            'purpose': item['purpose'], 'text': rendered_text, 'claim_refs': refs,
+            'purpose': item.get('purpose'), 'text': rendered_text, 'claim_refs': refs,
             'host_bindings':numeric_part['host_bindings'],
             **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]})
     sections = preceding + sections + following
@@ -1365,17 +1009,14 @@ def _prepare_terminal_draft(loop, response):
     from data_agent.agent.publication.contracts import PreparedDraft
     diagnostics = local_diagnostics + [issue for issue in issues
         if issue['part_id'] not in {row['part_id'] for row in local_diagnostics}]
+    issues.extend(local_issues)
     prepared = PreparedDraft(encode({'schema': SCHEMA, 'sections': sections, 'issues': issues, 'presentation':presentation,
-        'submission_trace': {'raw_arguments': original if isinstance(original,str) else encode(call.arguments),
-                             **({'initial_raw_arguments': repair['raw_arguments'],
-                                 'initial_issues': repair['issues'], 'recovery_failure': repair_failure}
-                                if repair is not None else {}),
+        'submission_trace': {'raw_arguments': text,
                              'execution_progress': response.text}}),
                          fresh_snapshot.digest, snapshot=fresh_snapshot, product_admissions=admissions,
                          product_owners=owners,
                          literal_evidence=encode({'parts':literal_evidence,
                              'quantities_sha256':digest(encode(loop._publication_runtime.quantity_refs))}))
-    _request_part_repair(loop, frame, raw, channel, original, diagnostics, prepared=prepared)
     return prepared
 
 

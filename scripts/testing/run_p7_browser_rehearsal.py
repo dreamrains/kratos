@@ -787,7 +787,15 @@ class ScriptedClient:
         from data_agent.llm.client import Response, ToolCall
         from uuid import uuid4
 
+        from tests.support.markdown_emitter import markdown_from_typed
+
         response_id = uuid4().hex
+        terminal = [(name, args) for name, args in (calls or []) if name == 'submit_answer']
+        if terminal:
+            # The frozen entry is ordinary Markdown; the fixture's typed intent
+            # is rendered by the shared emitter, not sent as a tool call.
+            _, arguments = terminal[0]
+            return Response(text=markdown_from_typed(arguments))
         return Response(
             text=text,
             tool_calls=[ToolCall(f"p7-{response_id}-{index}", name, args) for index, (name, args) in enumerate(calls or [], 1)],

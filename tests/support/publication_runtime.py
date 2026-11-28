@@ -295,8 +295,9 @@ def native_terminal_draft(loop, *, product_refs=(), extra_slots=(), content=()):
     catalogue = model_product_slots(json.loads(frame.view_json))
     slots = [slot for slot, row in catalogue.items() if (row['kind'], row['ref']) in wanted]
     assert {(catalogue[slot]['kind'], catalogue[slot]['ref']) for slot in slots} == wanted
-    response = Response(tool_calls=[ToolCall('native-kernel-terminal', 'submit_answer',
-        {'content': list(content), 'products': slots + list(extra_slots)})])
+    from tests.support.markdown_emitter import markdown_from_typed
+    response = Response(text=markdown_from_typed(
+        {'content': list(content), 'products': slots + list(extra_slots)}))
     response.request_frame = frame
     return prepare_terminal_draft(loop, response)
 
@@ -536,7 +537,8 @@ class _NativeProductModel:
             # Required members come from the host. Optional fixture choices
             # must have an explicit filter; a perfect select-all hides omissions.
             selected=public_product_slots(view,self.product_filters) if self.product_filters is not None else []
-            return Response(tool_calls=[ToolCall('native_terminal','submit_answer',{'content':content,'products':selected})])
+            from tests.support.markdown_emitter import markdown_from_typed
+            return Response(text=markdown_from_typed({'content':content,'products':selected}))
         missing = name if name not in offered else None
         if self.batch_actions and not loading:
             missing=next((n for n,_ in self.actions if n not in offered),missing)

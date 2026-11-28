@@ -95,53 +95,6 @@ _SOURCE_GRANT_HINT = (
     '目录和方案本身不授予其他访问，工具每次执行仍核真实来源版本、参数、方法前提、确认与预算。'
 )
 
-_WRAP_UP_GUARD_MESSAGE = (
-    "<analysis_wrap_up_guard>\n"
-    "The analysis has already run for many rounds. Conclude now with the evidence "
-    "already computed: state the verified findings with their numbers, the boundaries "
-    "and limitations, and the next action. Start new exploratory tool calls only if "
-    "strictly required to close the answer.\n"
-    "</analysis_wrap_up_guard>"
-)
-
-_FINALIZATION_GUARD_MESSAGE = (
-    "<analysis_finalization_mode>\n"
-    "The turn has already completed substantive analysis. Tool use is now closed for "
-    "this turn. Continue reasoning over the verified results already in the conversation, "
-    "then provide the final answer with numbers, boundaries, limitations, and next action. "
-    "Do not emit tool tags, tool_calls, or requests for more tools, and do not claim facts "
-    "that the available evidence does not support.\n"
-    "</analysis_finalization_mode>"
-)
-
-_FINALIZATION_RECOVERY_MESSAGE = (
-    "<analysis_finalization_recovery>\n"
-    "Your previous response attempted tool-invocation markup after tools were intentionally "
-    "closed. That markup was not executed and will not be shown to the user. Do not emit "
-    "tool tags, tool_calls, or requests for more tools. Continue reasoning from the verified "
-    "results already available, then answer directly with numbers, boundaries, limitations, "
-    "and next action.\n"
-    "</analysis_finalization_recovery>"
-)
-
-_PUBLICATION_RECOVERY_MESSAGE = (
-    "<publication_narrative_recovery>\n"
-    "Your previous final answer was rejected by the deterministic publication contract and will not be shown to the user. "
-    "Rewrite the answer once using only the already computed evidence. Preserve supported numeric findings, explicitly state unknowns and limitations, "
-    "and remove the unsupported interpretation described below. Do not call tools.\n"
-    "Rejection: {error}\n"
-    "</publication_narrative_recovery>"
-)
-
-_MISSING_CONFIRMED_RESULT_RECOVERY_MESSAGE = (
-    "<confirmed_result_execution_recovery>\n"
-    "The user confirmed a business scope, but the requested result has no current computation receipt. "
-    "The scope choice alone does not complete the original analysis. Continue the normal task with available tools "
-    "for the original result; do not invent values or treat the confirmation as a measurement. "
-    "If the required input is absent, identify the exact missing input and leave the result uncomputed.\n"
-    "Rejection: {error}\n"
-    "</confirmed_result_execution_recovery>"
-)
 
 # === LoopResult: Agent loop return types ===
 
@@ -1006,16 +959,11 @@ class AgentLoop:
         self._turn_successful_publication_tools = set()
         self._turn_loaded_data = False
         self._turn_verification_injected = False
-        self._turn_wrap_up_injected = False
         self._round_sources_available = None
         self._round_tools_cache = None
         self._turn_action_preview_binding_digest = ""
         self._turn_action_preview_receipt_ids = ()
-        self._turn_finalization_mode = False
         self._turn_budget_exhaustion = None
-        self._turn_finalization_recovery_used = False
-        self._terminal_repair = None
-        self._turn_publication_recovery_used = False
         self._turn_semantic_review_calls = 0
         self._turn_origin_revision_issued = False
         self._turn_presentation_source_packet_id = ""
@@ -1027,6 +975,8 @@ class AgentLoop:
         self._publication_service=None
         self._publication_audit_used=False
         self._publication_review_metrics=None
+        self._terminal_rewrite_staged = False
+        self._terminal_origin_state = None
         self._accepted_answer=None
         self.context.turn_receipt_ids = []
         self.context.turn_requirement_ids = []
@@ -1035,8 +985,8 @@ class AgentLoop:
             session_id=self.session_id, project_name=self.context.project_name or ''))
 
     _continuation_tracking_fields=('_turn_tools_used','_turn_successful_substantive_tools',
-        '_turn_successful_publication_tools','_turn_loaded_data','_turn_finalization_mode',
-        '_turn_budget_exhaustion','_turn_finalization_recovery_used','_terminal_repair','_turn_publication_recovery_used',
+        '_turn_successful_publication_tools','_turn_loaded_data',
+        '_turn_budget_exhaustion',
         '_turn_semantic_review_calls','_publication_audit_used')
 
     def _continuation_tracking(self):
@@ -1060,7 +1010,6 @@ class AgentLoop:
             return False
         if getattr(self, "_turn_budget_exhaustion", None) is None:
             self._turn_budget_exhaustion = {"code": exc.code, "reason": str(exc)}
-            self._turn_finalization_mode = True
             self.messages.append({"role": "system", "content": (
                 ("工具执行预算已耗尽，后续工具全部关闭。" if exc.closes_tools else
                  "本次工具提议被执行守卫拒绝，后续工具关闭，拒绝与缺口必须保留。")
@@ -1088,10 +1037,6 @@ class AgentLoop:
         return self._project_tools_for_round()
 
     def _project_tools_for_round(self):
-        from data_agent.agent.publication.turns import terminal_tool_definitions
-        terminal = terminal_tool_definitions(self)
-        if getattr(self, '_turn_finalization_mode', False):
-            return terminal
         # Native business operations are part of the initial public contract.
         # Discovery extends analytical methods; it does not gate the ability
         # to register evidence or change the current business analysis.
@@ -1112,7 +1057,7 @@ class AgentLoop:
         state = self.context.analysis_state
         if state.accepted_answers or any(r.get('detail_ref') for r in state.tool_receipts):
             names.add('read_file')
-        return self._project_tool_definitions(names) + terminal
+        return self._project_tool_definitions(names)
 
     def _project_tool_definitions(self, names, *, detail_names=()):
         """One Registry/phase view shared by detail discovery and actual SDK."""
@@ -1182,12 +1127,6 @@ class AgentLoop:
                 # a fresh call ID; identical work in the same scope stays shut.
                 identity['business']={'owner_id':current.get('business_requirement_id'),'changes':digest(encode(owner.get('business_changes',[])))}
         return json.dumps(identity,sort_keys=True,separators=(",",":"))
-
-    def _maybe_inject_wrap_up(self,round_num,user_input=""):
-        threshold=get_config().wrap_up_round
-        if not self._turn_wrap_up_injected and threshold and round_num>=threshold:
-            self._turn_wrap_up_injected=True
-            self.messages.append({"role":"system","content":_WRAP_UP_GUARD_MESSAGE})
 
 
 
@@ -1476,8 +1415,6 @@ class AgentLoop:
     def _auto_save(self, *, persist_workspace=True) -> None:
         """自动保存会话状态。增量推送新消息到 JSONL + 全量保存。"""
         with self.__context_operation("use"):
-            from data_agent.agent.publication.turns import terminal_recovery_checkpoint
-            terminal_recovery_checkpoint(self)
             # Persist the datasets readable in this execution scope before
             # publishing the terminal. No broader storage access is granted.
             from data_agent.session.workspace import workspace
@@ -1521,7 +1458,6 @@ class AgentLoop:
     def _build_session_meta(self) -> dict:
         """构建丰富的 session 元数据。"""
         from data_agent.agent.publication.contracts import SCHEMA
-        from data_agent.agent.publication.turns import terminal_recovery_checkpoint
         from data_agent.agent.publication.answer_source import source_delivery_checkpoint
         from data_agent.session.workspace import workspace
 
@@ -1529,7 +1465,6 @@ class AgentLoop:
 
         return {
             "publication_schema":SCHEMA,
-            "terminal_recovery": terminal_recovery_checkpoint(self),
             'source_delivery': source_delivery_checkpoint(self),
             "project_name": self.context.project_name,
             "datasets": {
@@ -2410,17 +2345,6 @@ class AgentLoop:
                 return
 
             if round_failure:
-                if pre_dispatch_capacity and getattr(self, '_terminal_repair', None) is not None:
-                    from data_agent.agent.publication.runtime import retain_repair_draft
-                    from data_agent.agent.publication.contracts import ContractError
-                    try:
-                        retained = retain_repair_draft(self, round_failure)
-                    except ContractError as exc:
-                        yield {'type': 'error', 'code': exc.code, 'message': str(exc)}
-                        return
-                    if retained is not None:
-                        yield {'type': 'text_delta', 'text': retained, 'turn_id': None}
-                        return
                 if round_failure == "round_cap_exceeded":
                     message = f"LLM 轮次已达到上限（{round_failure}）"
                 else:
@@ -2476,31 +2400,8 @@ class AgentLoop:
                     if final_text is None:
                         continue
                 except ContractError as exc:
-                    from data_agent.agent.publication.turns import record_terminal_failure
-                    record_terminal_failure(self,response,exc)
-                    shell_errors = {'typed_terminal_required', 'typed_terminal_envelope', 'invalid_json', 'duplicate_json_key',
-                                    'invalid_unicode', 'typed_terminal_schema', 'terminal_parts_repair',
-                                    'execution_rewrite_scope'}
-                    if (exc.code not in shell_errors or self._turn_finalization_recovery_used):
-                        yield {"type": "error", "message": str(exc), "code": exc.code, "path": exc.path}
-                        return
-                    self._turn_finalization_recovery_used = True
-                    # A premature one-source rewrite may leave executable
-                    # independent obligations. Reuse the original one retry.
-                    self._turn_finalization_mode = exc.code != 'execution_rewrite_scope'
-                    self._prompt_cache_dirty = True
-                    from data_agent.agent.publication.turns import terminal_submission_record
-                    self.messages.append({"role": "system", "context_kind": "terminal_feedback",
-                        "feedback_request_id": getattr(getattr(response, 'request_frame', None), 'request_id', None),
-                        "feedback_turn_id": self._publication_turn_id,
-                        "terminal_submission": terminal_submission_record(response),
-                        "content": json.dumps({
-                        "error_type": exc.code, "code": exc.code, "phase": "terminal",
-                        "path": exc.path, "reason": str(exc), "recoverability": "correct_proposal",
-                        "recovery_remaining": 0,
-                        **({'repair': exc.feedback} if hasattr(exc, 'feedback') else {})}, ensure_ascii=False)})
-                    self._auto_save()
-                    continue
+                    yield {"type": "error", "message": str(exc), "code": exc.code, "path": exc.path}
+                    return
                 from data_agent.agent.publication.runtime import publish
                 try:
                     final_text, _ = publish(self, final_text)
@@ -2526,7 +2427,6 @@ class AgentLoop:
                 yield {"type": "text_delta", "text": self._accepted_answer["body"], "turn_id": None}
                 return
 
-            closed_tool_response = self._turn_finalization_mode and response.has_tool_calls
             self.messages.append(assistant_msg)
 
             # Tool-round prose is execution context, not a second published answer.
@@ -2548,18 +2448,10 @@ class AgentLoop:
             if suspended:
                 return
 
-            if closed_tool_response:
-                # The closed phase already offered only submit_answer. Keep
-                # the actual refusal above, then end this invalid response;
-                # a rejected ordinary tool cannot request unbounded rounds.
-                yield {"type": "error", "code": "terminal_tool_required",
-                       "message": "工具阶段已结束，当前仅接受正式答复。"}
-                return
 
             if self._turn_loaded_data:
                 self._turn_loaded_data = False
                 self._prompt_cache_dirty = True
-            self._maybe_inject_wrap_up(round_num, user_input)
 
             # Check interrupt after tool calls
             if self._interrupt_event.is_set():
@@ -2676,7 +2568,7 @@ class AgentLoop:
                 extra={"extra_data": {"dropped": dropped[:10], "session_id": self.session_id}},
             )
         last = provider_copy[-1] if provider_copy else {}
-        active_feedback = (last if getattr(self, '_turn_finalization_recovery_used', False)
+        active_feedback = (last if False
             and last.get('feedback_request_id') == message_request_id(current)
             and last.get('feedback_turn_id') == self._publication_turn_id else None)
         provider_copy = [m for m in provider_copy
