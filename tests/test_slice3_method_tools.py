@@ -346,8 +346,8 @@ def test_f2_normal_agent_loop_explicit_cohorts_formula_and_no_extrapolation(http
     specs = [{'kind': kind, 'scope': {'datasets': ['f2'], 'metrics': metrics, 'parameters': params}} for kind in (['series', 'fit'] if question == 'formula' else ['series'])]
     limitation = '当前只观测D1至D7；D30缺少观测及留出或外部验证，不能提供D30预测数值。'
     unknown = '并判断能否预测D30；若不能，说明缺失证据，不输出D30预测数值。' if question == 'd7_d30' else None
-    model = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', dict(name='f2', zero_values='keep', weight_col='population', mature_through_col='observed_through', **args), specs, unknown_span=unknown, terminal_content=[{'purpose': 'limitation', 'text': limitation}], authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': kind} for kind in (['series', 'fit'] if question == 'formula' else ['series'])])
-    auxiliary = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', deepcopy(model.args), deepcopy(specs), unknown_span=unknown, terminal_content=[{'purpose': 'limitation', 'text': limitation}], authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': kind} for kind in (['series', 'fit'] if question == 'formula' else ['series'])])
+    model = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', dict(name='f2', zero_values='keep', weight_col='population', mature_through_col='observed_through', **args), specs, unknown_span=unknown, terminal_content=[{'purpose': 'limitation', 'text': limitation}], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': kind} for kind in (['series', 'fit'] if question == 'formula' else ['series'])])
+    auxiliary = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', deepcopy(model.args), deepcopy(specs), unknown_span=unknown, terminal_content=[{'purpose': 'limitation', 'text': limitation}], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': kind} for kind in (['series', 'fit'] if question == 'formula' else ['series'])])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -542,8 +542,7 @@ def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(htt
     args = {'name': 'f2', 'target_col': 'retention', 'date_col': 'date', 'periods': 6, 'method': 'auto'}
     specs = [{'kind': 'forecast', 'scope': {'datasets': ['f2'], 'metrics': ['retention'], 'parameters': {'forecast_periods': 6, 'forecast_date_col': 'date', 'forecast_method': 'auto', 'forecast_output': 'forecast'}}}]
     model = _NativeProductModel(content, 'f2', 'forecast', args, specs,
-        product_filters=[{'kind':'claim','tool':'forecast','dataset':'f2'}],
-        authorization_permissions=('load_data','forecast','tool_search'))
+        product_filters=[{'kind':'claim','tool':'forecast','dataset':'f2'}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -572,7 +571,6 @@ def test_f2_normal_agent_loop_retention_prediction_keeps_validation_boundary(htt
     if not enough:
         backtest,=[c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path']==['backtest']]
         assert backtest['value']=={} and method['backtest_split'] is None
-    assert len(model.audit_requests)==len(model.authorization_requests)==1
     if enough:
         curve = next((c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path'] == ['forecast']))
         assert [x['yhat'] for x in curve['value']] == pytest.approx([0.8 - 0.01 * i for i in range(24, 30)])
@@ -817,8 +815,8 @@ def test_f2_normal_q13_and_ac15_original_values_save_refresh_and_export(http_eng
         specs = [{'kind': 'series', 'scope': {'datasets': ['f2'], 'metrics': ['retention'], 'parameters': {'zero_values': 'keep', 'curve_value_scale': case}}}]
     limitation = '当前仅观测D1至D7；D30缺少观测及留出或外部验证，不能提供D30预测数值。'
     unknown = '并判断能否预测D30；若不能说明缺失证据，不输出D30数值。' if case != 'sensitivity' else None
-    model = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', args, specs, unknown_span=unknown, terminal_content=[] if case == 'sensitivity' else [{'purpose': 'limitation', 'text': limitation}], authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'table', 'parameters': {'curve_output': 'sensitivity'}}, {'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'measurement', 'parameters': {'curve_output': 'max_absolute_difference'}}] if case == 'sensitivity' else [{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'series'}])
-    auxiliary = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', deepcopy(args), deepcopy(specs), unknown_span=unknown, terminal_content=[] if case == 'sensitivity' else [{'purpose': 'limitation', 'text': limitation}], authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'table', 'parameters': {'curve_output': 'sensitivity'}}, {'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'measurement', 'parameters': {'curve_output': 'max_absolute_difference'}}] if case == 'sensitivity' else [{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'series'}])
+    model = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', args, specs, unknown_span=unknown, terminal_content=[] if case == 'sensitivity' else [{'purpose': 'limitation', 'text': limitation}], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'table', 'parameters': {'curve_output': 'sensitivity'}}, {'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'measurement', 'parameters': {'curve_output': 'max_absolute_difference'}}] if case == 'sensitivity' else [{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'series'}])
+    auxiliary = _OriginalCurveCoverageModel(content, 'f2', 'curve_fitting', deepcopy(args), deepcopy(specs), unknown_span=unknown, terminal_content=[] if case == 'sensitivity' else [{'purpose': 'limitation', 'text': limitation}], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'table', 'parameters': {'curve_output': 'sensitivity'}}, {'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'measurement', 'parameters': {'curve_output': 'max_absolute_difference'}}] if case == 'sensitivity' else [{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'f2', 'product_kind': 'series'}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -1023,7 +1021,7 @@ def test_original_i10_mixed_retention_cross_interfaces(engine,tmp_path,route):
 def test_original_i10_normal_actual_aggregate_fit_and_personal_gap_same_answer(engine,tmp_path):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     frame,columns,specs=_i10_input();content="加载附件将其命名为retention；同时拟合全部D1至D7聚合留存曲线并计算个人留存，零值明确保留；没有用户ID或事件时间时个人留存保持缺口。"
-    model=_NativeProductModel(content,"retention","cohort_analysis",{"name":"retention","user_col":"user_id","time_col":"event_time"},specs,[("curve_fitting",{"name":"retention","series_columns":",".join(columns),"zero_values":"keep"})],expected_result_available=False,terminal_content=[{"purpose":"limitation","text":"个人留存缺少用户ID与事件时间，仍未完成；聚合拟合不能代替。"}], authorization_permissions='all')
+    model=_NativeProductModel(content,"retention","cohort_analysis",{"name":"retention","user_col":"user_id","time_col":"event_time"},specs,[("curve_fitting",{"name":"retention","series_columns":",".join(columns),"zero_values":"keep"})],expected_result_available=False,terminal_content=[{"purpose":"limitation","text":"个人留存缺少用户ID与事件时间，仍未完成；聚合拟合不能代替。"}])
     loop,answer=_joint_http_answer(engine,tmp_path,model,["retention"],[frame],"original_i10_mixed")
     assert answer["requirement_outcomes"][0]["status"]=="partial"
     req=answer["source_snapshot"]["requirements"][0];owned=[c for c in answer["source_snapshot"]["claims"] if c["id"] in req.get("context_claim_ids",req["claim_ids"])]

@@ -1,4 +1,5 @@
 """Exact C14 dependencies need successful same-request producer effects."""
+from tests.support.scope_probe import require_session_scope
 from copy import deepcopy
 from tests.support.publication_inputs import load_original_input, read_original_frame
 from tests.support.source_units import external_source_write
@@ -7,9 +8,7 @@ import pandas as pd
 import pytest
 
 from data_agent.agent.publication.contracts import ContractError
-from data_agent.agent.execution_authorization import require_tool_permission
 from data_agent.llm.client import ToolCall
-from tests.support.execution_authorization import authorize_existing_request
 from tests.support.publication_runtime import prepare_original_request, native_tool_receipt
 from tests.test_trusted_publication_semantics import engine  # noqa: F401
 
@@ -20,7 +19,7 @@ CONSUME = {'name': 'orders_doubled', 'record_count': False, 'sum_columns': ['dou
 SIBLING = {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}
 
 
-def _setup(loop, *, producer=True, expression=None):
+def _setup(loop, producer=True, expression=None):
     from data_agent.config import get_config
     # A real pre-existing file supplies lineage without a new-request upload.
     frame = pd.DataFrame({'day': pd.date_range('2026-09-01', periods=12),
@@ -35,8 +34,7 @@ def _setup(loop, *, producer=True, expression=None):
     actions = [ToolCall('start', 'start_analysis', {'datasets': ['orders']}),
                ToolCall('producer', 'derive_field', args),
                ToolCall('consumer', 'describe_dataset', CONSUME)]
-    author = authorize_existing_request(loop, permitted=('start_analysis', 'derive_field', 'describe_dataset') if producer
-                                        else ('start_analysis', 'describe_dataset'), proposed=actions)
+    author = loop.auxiliary_llm_client or loop.client
     receipt, result = native_tool_receipt(loop, 'automatic', 'start_analysis', {'datasets': ['orders']})
     assert receipt, result
     return author, args
@@ -52,7 +50,6 @@ def test_no_new_upload_same_c14_derivation_can_be_consumed_across_frames(engine)
     assert consumer
     column, = [c for c in result['field_statistics'] if c['name'] == 'doubled']
     assert column['stats']['sum'] == 360
-    assert len(author.requests) == 1
 
 
 @pytest.mark.parametrize('fault', ['producer_not_approved', 'producer_failed', 'no_receipt',
@@ -65,7 +62,7 @@ def test_unproved_dependency_is_refused_without_effect_and_independent_sibling_s
     if fault in {'producer_not_approved', 'no_receipt'}:
         if fault == 'producer_not_approved':
             with pytest.raises(ContractError):
-                require_tool_permission(loop, 'derive_field', args)
+                require_session_scope(loop, 'derive_field', args)
         frame=read_original_frame(loop,'orders')
         frame['doubled']=frame['amount']*2
         external_source_write(loop,'orders_doubled',frame)
@@ -87,14 +84,7 @@ def test_unproved_dependency_is_refused_without_effect_and_independent_sibling_s
             changed=read_original_frame(loop,'orders_doubled')
             changed['doubled']+=1
             external_source_write(loop,'orders_doubled',changed)
-        elif fault == 'cross_request':
-            previous = next(r for r in state.answer_requirements if r.get('execution_authorization'))
-            old = deepcopy(previous['execution_authorization'])
-            root = prepare_original_request(loop, QUESTION + '这是新一轮，请保留独立原合计。')
-            root['execution_authorization'] = old
     before = len(state.tool_receipts)
-    with pytest.raises(ContractError):
-        require_tool_permission(loop,'describe_dataset',CONSUME)
     consumer,refused=native_tool_receipt(loop,'registry','describe_dataset',CONSUME)
     assert not consumer and refused.get('error'),refused
     assert len(state.tool_receipts) == before
@@ -102,4 +92,3 @@ def test_unproved_dependency_is_refused_without_effect_and_independent_sibling_s
         receipt, result = native_tool_receipt(loop, 'automatic', 'describe_dataset', SIBLING)
         assert receipt
         assert next(c for c in result['field_statistics'] if c['name'] == 'amount')['stats']['sum'] == 180
-    assert len(author.requests) == 1

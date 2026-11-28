@@ -115,12 +115,9 @@ def _window_subject(engine, tmp_path, *, missing_chart=False, wrong_window=False
         # The same original response/C14 owns the actual chart producer and
         # its canonical request binding, just as for the preceding measurement.
         actions.append(('create_chart', chart_arguments))
-    from tests.support.execution_authorization import FixedAuthorizationClient
     from hashlib import sha256
-    author=FixedAuthorizationClient(permitted=('load_data','start_analysis','propose_hypotheses',
-        'transform_data','describe_dataset','record_evidence_record','create_chart'),
-        files=[{'path':str(path.resolve()),'sha256':'sha256:'+sha256(path.read_bytes()).hexdigest()}])
-    root, results = _run_filter_actions(loop, original, actions, authorization_author=author)
+
+    root, results = _run_filter_actions(loop, original, actions)
     state = loop.context.analysis_state
     from data_agent.agent.publication.source_archives import verified_filter_scope
     diagnostic=verified_filter_scope(loop.context,'native_child',[root['id']])
@@ -258,10 +255,8 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     main=_NativeProductModel(prompt,'original','describe_dataset',
         dict(name='original',record_count=False,sum_columns=['amount']),[declaration],
         preparatory_calls=[('continue_analysis',{})],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'original','quantity':'mean'}], authorization_permissions='all')
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'original','quantity':'mean'}])
     reviewer=WindowReview(inputs['original'],inputs['declaration'],inputs['statement'])
-    reviewer.guard.authorization_permissions=('continue_analysis','describe_dataset','tool_search')
-    reviewer.guard.authorization_source_refs=('original','native_child')
     declare_review_original(reviewer.guard,original=prompt,proposals=[declaration])
     sdk=[]
     loop.client,loop.auxiliary_llm_client=main,fixed_client(reviewer,sdk)
@@ -275,7 +270,7 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     assert any(c['value']==20 and c['target'].get('statistic')=='mean' and c['scope']['dataset']=='original' for c in answer['source_snapshot']['claims'])
     assert read_answer(loop.session_id,original_ref)==old and original_path.read_bytes()==raw
     followup='继续原窗口命题，保留原正式答复，不新增测量。'
-    continued=_NativeProductModel(followup,None,'continue_analysis',{},[],expected_result_available=None, authorization_permissions='all')
+    continued=_NativeProductModel(followup,None,'continue_analysis',{},[],expected_result_available=None)
     declare_review_original(continued,original=inputs['original'],proposals=[inputs['declaration'],declaration])
     loop.client=loop.auxiliary_llm_client=continued
     count=len(state.tool_receipts)
@@ -337,7 +332,7 @@ def test_hypotheses_use_actual_measurements_without_a_plan(core_engine):
         {'statement':statement,'claim_type':'descriptive','target_metrics':['amount']},
         {'statement':'orders 的 amount 在观测窗口内保持不变。','claim_type':'descriptive','target_metrics':['amount']}]}),
         ('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})]
-    author=_NativeProductModel('',None,None,None,[],actions,batch_actions=False, authorization_permissions='all')
+    author=_NativeProductModel('',None,None,None,[],actions,batch_actions=False)
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
@@ -348,7 +343,6 @@ def test_hypotheses_use_actual_measurements_without_a_plan(core_engine):
     assert len(source['hypotheses'])==2
     assert source['hypothesis_execution_contexts']
     assert any(c['target'].get('tool')=='analyze_time_series' for c in source['claims'])
-    assert len(author.authorization_requests)==1
     for context in source['hypothesis_execution_contexts'].values():
         assert context['business_requirement_id']
         assert all(row['execution_binding_ref'] for row in context['executions'])
@@ -368,7 +362,7 @@ def _three_original_hypothesis_requests(engine):
     originals=['当前描述假设','需要区分订单量因果影响','保留当前 amount 趋势原测量']
     class Model(PublicModel):
         def __init__(self,actions):
-            super().__init__(actions, batch_actions=True, authorization_permissions='all')
+            super().__init__(actions, batch_actions=True)
             self.coalesce_tools = {'continue_analysis', 'analyze_time_series'}
             for original in ['登记这些竞争假设；本轮仅登记候选，不验证成立。',*originals]:
                 declare_review_original(self,original=original)
@@ -494,7 +488,7 @@ def test_named_version_replacement_keeps_original_answers_and_publishes_only_new
         def __init__(self):
             super().__init__([('reload_data',{'source':str(source),'name':'orders'}),
                 ('replace_current_analysis_source',{'data':'orders','replacement':'orders'}),
-                ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],authorization_permissions='all')
+                ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
             self.review_originals.update({'登记这些竞争假设；本轮仅登记候选，不验证成立。','当前描述假设','需要区分订单量因果影响','保留当前 amount 趋势原测量'})
             self.review_hypotheses.update({'amount changes','orders cause amount changes'})
             from data_agent.tools.registry import registry
@@ -517,7 +511,6 @@ def test_named_version_replacement_keeps_original_answers_and_publishes_only_new
             return Response(text=json.dumps(document,ensure_ascii=False))
     model=Model()
     from hashlib import sha256
-    model.authorization_files=[{'path':str(source.resolve()),'sha256':'sha256:'+sha256(source.read_bytes()).hexdigest()}]
     loop.client=loop.auxiliary_llm_client=model
     from tests.support.review_observation import observed_turn
     before=len(state.accepted_answers);observed_turn(loop,content)

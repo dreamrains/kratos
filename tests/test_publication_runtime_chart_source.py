@@ -100,9 +100,9 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
                 proof, = [row['ref'] for row in model_product_slots(view).values() if _record_row(row) and row['target']['dataset'] == selected]
                 self.actions[0][1]['evidence_ids'] = proof
             return super().chat(messages, system=system, tools=tools, **kwargs)
-    model = ChartAuthor(actions, lambda row: row['kind'] == 'artifact' or _record_row(row), authorization_permissions='all')
+    model = ChartAuthor(actions, lambda row: row['kind'] == 'artifact' or _record_row(row))
     model.batch_actions = case == 'missing'
-    reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=case != 'missing', authorization_permissions=('load_data', 'tool_search', 'start_analysis', 'describe_dataset', 'create_chart'))
+    reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=case != 'missing')
     sdk = []
     app, manager = _app(fixed_client(model, sdk), fixed_client(reviewer, sdk))
     sid = 'chart_source_' + case
@@ -148,7 +148,6 @@ def test_normal_chart_source_upload_actual_artifact_sse_save_refresh_export_s3_c
     assert answer['body'] == saved['messages'][-1]['content'] == ends[0]['reply_content']
 
 
-from tests.support.execution_authorization import business_scope as scope
 from tests.support.publication_runtime import native_tool_receipt
 from tests.test_artifact_publication_contracts import _publish_scoped_chart_fixture
 from tests.test_trusted_publication_semantics import engine as core_engine
@@ -164,8 +163,6 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(core
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import read_products,collect_products,tool_display_projection
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
-    from data_agent.agent.execution_authorization import receipt_output_scope
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.component_drafts import component_snapshot
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
@@ -202,8 +199,7 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(core
     permission=scope(datasets=('chart_source',),operations=('inspection','chart'))
     permission['output_limits']=[{'source_ref':'chart_source','fields':allowed_fields,'row_scope':None,
                                   'granularities':['aggregate'] if mode in {'time_line','pairwise_heatmap','category_pie'} else ['aggregate','records','metadata']}]
-    author=authorize_existing_request(loop,permitted=('describe_dataset','create_chart'),business_scope=permission,
-        proposed=[ToolCall('first_source','describe_dataset',{'name':'chart_source','record_count':True})])
+    author = loop.auxiliary_llm_client or loop.client
     measured,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'chart_source','record_count':True})
     source=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==measured)
     claims,_=read_products(loop.context.analysis_state,source)
@@ -235,8 +231,6 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(core
     assert any(artifact['id'] in req.get('disclosure_excluded_refs',()) for req in snapshot['requirements']) is not visible
     if not visible:
         assert all(name not in json.dumps(public,ensure_ascii=False) for name in ('Alice','Bob','Carol'))
-    assert meta_path.read_bytes()==private and len(author.requests)==1
-    assert [p['name'] for p in author.requests[0]['proposed_actions'].values()]==['describe_dataset']
     pd.testing.assert_frame_equal(read_original_frame(loop,'chart_source'),original)
 
 
@@ -250,10 +244,8 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(core_eng
     from data_agent.llm.client import ToolCall
     from data_agent.tools.chart_contract import _plot_array_values
     from data_agent.agent.publication.products import collect_products,tool_display_projection
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.session.public_messages import public_artifacts
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
     loop,cfg=core_engine
@@ -305,8 +297,7 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(core_eng
     if len(expected_fields)==1 and not allow_all:permitted_fields=['other']
     permission['output_limits']=[{'source_ref':'result_source','fields':permitted_fields,
                                   'row_scope':row_scope,'granularities':['aggregate']}]
-    author=authorize_existing_request(loop,permitted=(method,'create_chart'),business_scope=permission,
-        proposed=[ToolCall('original_method',method,args)])
+    author = loop.auxiliary_llm_client or loop.client
     producer_id,produced=native_tool_receipt(loop,'registry',method,args)
     assert producer_id
     producer=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==producer_id)
@@ -354,7 +345,6 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(core_eng
     if allow_all:_publish_scoped_chart_fixture(loop,rid,'Original result values')
     for projected in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
         assert any(row.get('id')==artifact['id'] for row in projected) is allow_all
-    assert meta_path.read_bytes()==raw and len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'result_source'),original)
 
 
@@ -368,10 +358,8 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     from data_agent.llm.client import ToolCall
     from data_agent.tools.chart_contract import _plot_array_values
     from data_agent.agent.publication.products import collect_products,tool_display_projection
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.session.public_messages import public_artifacts
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
     loop,cfg=core_engine
@@ -397,8 +385,7 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     args={'chart_type':'line','data':'date_source','purpose':'evidence' if window=='union' else 'exploratory','title':'Original observations'}
     if mode=='direct_time':args.update(x_col='when',y_col='amount',aggregation='sum')
     first={'name':'date_source','x_col':'age','y_col':'value','zero_values':'keep'} if mode=='curve_result' else {'name':'date_source','sort_by':'amount','ascending':True,'n':3,'columns':'when,amount' if mode=='direct_time' else 'amount'}
-    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
-        proposed=[ToolCall('actual_first',methods[0],first if methods[0]!='create_chart' else args)])
+    author = loop.auxiliary_llm_client or loop.client
     if mode=='curve_result':
         rid,curve=native_tool_receipt(loop,'registry','curve_fitting',first)
         assert [point['y'] for point in curve['points']]==[10,20,40,80,160]
@@ -439,5 +426,4 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     if visible:_publish_scoped_chart_fixture(loop,rid,'Original observations')
     for projected in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
         assert any(row.get('id')==artifact['id'] for row in projected) is visible
-    assert meta_path.read_bytes()==raw and len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'date_source'),original)

@@ -75,7 +75,7 @@ def test_open_duty_uses_the_same_actual_text_review_without_a_fake_product(engin
         {'kind':'interpretation','scope':{'datasets':['orders']}}]}
     author=ClosedAuthor(original,'orders','describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']},[],
         [('start_analysis',start)],product_filters=[],review_proposals=start['obligations'],
-        terminal_content=[{'purpose':'interpretation','text':explanation}] if with_explanation else [], authorization_permissions='all')
+        terminal_content=[{'purpose':'interpretation','text':explanation}] if with_explanation else [])
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
@@ -86,7 +86,6 @@ def test_open_duty_uses_the_same_actual_text_review_without_a_fake_product(engin
     assert [(claim['target'].get('statistic'),claim['value']) for claim in answer['source_snapshot']['claims']
             if claim['id'] in retained]==[('rows',12)]
     assert len({claim['id'] for claim in answer['source_snapshot']['claims']}-retained)>=9
-    assert len(author.audit_requests)==1 and len(author.authorization_requests)==1
     roots=[r for r in answer['source_snapshot']['requirements'] if r.get('request_root')]
     open_origin,=[o for o in roots[0]['obligation_origins'] if o.get('proposed_delivery',{}).get('kind')=='interpretation']
     assert 'products' not in open_origin

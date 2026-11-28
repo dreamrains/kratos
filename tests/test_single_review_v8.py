@@ -167,10 +167,6 @@ def test_future_coordinate_label_does_not_claim_an_observation_or_unit():
     assert q['claims'][0]['value'][-1]['x']==7 and len(q['claims'][0]['value'])==7
 
 
-
-
-
-
 def test_rules_never_grant_source_unit_or_invented_reliability():
     # A statistical alpha cannot grant an observed series a factual scale:
     # the host leaves 55% unbound without a verified scale and rejects accept.
@@ -271,8 +267,8 @@ def test_normal_http_consultation_has_no_products_and_uses_once_review(http_engi
             self.actual_system=system
             response=super().chat(messages,system=system,tools=tools,**kw)
             return response
-    main=Main(text,None,None,{},[],expected_root_kind='explanation',expected_result_available=True, authorization_permissions='all')
-    reviewer=_NativeProductModel('',None,None,{},[],expected_root_kind='explanation',expected_result_available=True,authorization_permissions='none',review_original='什么是p值，如何正确解释？')
+    main=Main(text,None,None,{},[],expected_root_kind='explanation',expected_result_available=True)
+    reviewer=_NativeProductModel('',None,None,{},[],expected_root_kind='explanation',expected_result_available=True,review_original='什么是p值，如何正确解释？')
     reviewer.review_texts.update({text,'项目统计约定的显著性水平为0.01。'})
     app,_=_app(main,reviewer)
     with app.test_client() as http:
@@ -282,6 +278,5 @@ def test_normal_http_consultation_has_no_products_and_uses_once_review(http_engi
         answer=read_answer(sid,saved['answer_ref'])
         assert text in answer['body'] and all(o['status']=='answered' for o in answer['requirement_outcomes'])
         assert answer['source_snapshot']['claims']==[] and answer['artifact_refs']==[]
-        assert not reviewer.authorization_requests and len(reviewer.audit_requests)==1
         assert len(requests)==1
     _cold_refresh_answer(cfg,sid,saved,answer)

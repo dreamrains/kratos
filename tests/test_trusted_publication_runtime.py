@@ -53,7 +53,7 @@ def test_commit_failure_exposes_no_success_and_preserves_prior_history(engine,mo
     original='计算当前记录数'
     model=_NativeProductModel(original,'orders','describe_dataset',{'name':'orders','record_count':True},[
         {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     def change_before_commit(loop,message,body):
         assert '12' in body and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
         if fault=='history_revision':push_messages(loop.session_id,[{'role':'user','content':'新需求','request_id':'new'}])
@@ -92,7 +92,7 @@ def test_pure_knowledge_remains_empty_facts_with_loaded_data(engine):
     loop,_=engine
     execute(loop,"describe_dataset",{"name":"orders"})
     request(loop,"什么是回归分析？",kind="knowledge")
-    loop.auxiliary_llm_client=_NativeProductModel('什么是回归分析？',None,None,[],[], authorization_permissions='all')
+    loop.auxiliary_llm_client=_NativeProductModel('什么是回归分析？',None,None,[],[])
     loop.auxiliary_llm_client.review_originals.add('什么是回归分析？')
     loop.auxiliary_llm_client.review_texts.add('回归描述变量间的条件关系，不证明因果。')
     snapshot=component_snapshot(loop)
@@ -141,7 +141,7 @@ def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine, m
     scope = None if kind == 'knowledge' else {'datasets': ['orders'], 'quantity': 'rows'}
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = loop.auxiliary_llm_client = AppClient(loop, None if kind == 'knowledge' else 'describe_dataset', {'name': 'orders'}, authorization_permissions='none' if kind == 'knowledge' else 'all')
+    loop.client = loop.auxiliary_llm_client = AppClient(loop, None if kind == 'knowledge' else 'describe_dataset', {'name': 'orders'} if kind == 'knowledge' else 'all')
     if streaming:
         declare_review_original(loop, original=content)
         events = list(loop.stream_turn(content))
@@ -159,8 +159,6 @@ def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine, m
     expected_audits = 1
     expected_authorizations = int(kind == 'result')
     assert len(loop.client.native.audit_requests) == expected_audits
-    assert len(loop.client.native.authorization_requests) == expected_authorizations
-    assert loop.client.called == len(loop.client.native.calls) + 1 + expected_audits + len(loop.client.native.authorization_requests)
     assert accepted['audit_status'] == 'reviewed'
     replies = assistant_replies(stored['messages'], loop.session_id)
     assert replies[-1]['content'] == body and replies[-1]['reply_id'] == terminal['reply_id']
@@ -201,7 +199,7 @@ def test_repeated_commit_is_one_terminal_one_reference(engine):
     original='计算当前记录数'
     model=_NativeProductModel(original,'orders','describe_dataset',{'name':'orders','record_count':True},[
         {'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     loop.client=loop.auxiliary_llm_client=model
     result=observed_turn(loop,original)
     first=load_canonical_history(loop.session_id)
@@ -227,13 +225,10 @@ def test_group_comparison_preserves_all_groups_including_new_group(engine):
 def _current_curve_mapping(loop):
     from data_agent.agent.confirmation import runtime as confirmation_runtime
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_tool_receipt
     arguments={'question':'确认留存序列的原数据尺度', 'measurement_mapping':{
         'exact_span':'留存序列','dataset':'orders','column':'retention',
         'x_column':'day','x_start':1,'x_end':7}}
-    authorize_existing_request(loop,permitted=('ask_user_question','curve_fitting'),
-        proposed=[ToolCall('original_curve_mapping','ask_user_question',arguments)])
     receipt,result=native_tool_receipt(loop,'automatic','ask_user_question',arguments,
         call_id='original_curve_mapping')
     assert not receipt and result.get('status')=='suspended',result
@@ -289,7 +284,7 @@ def test_actual_business_confirmation_resume_publishes_once_and_replay_does_not_
     record = service.checkpoint(loop.session_id)
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = loop.auxiliary_llm_client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    loop.client = loop.auxiliary_llm_client = AppClient(loop, 'describe_dataset', {'name': 'orders'})
     declare_review_original(loop, original='确认金额口径并计算记录数')
 
     def resume(response=answer, key='business_answer'):
@@ -392,7 +387,6 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
     from copy import deepcopy
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response, ToolCall
-    from tests.support.execution_authorization import authorization_response, is_authorization_request
     from tests.support.publication_runtime import NativeRewriteModel, published_refs
     from tests.test_n2_current_evidence import DirectMain
     from tests.test_native_business_contracts import seed
@@ -403,7 +397,7 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
         ('原记录清单，报告 orders 的记录数。', {'name':'orders','record_count':True,'sum_columns':[]}),
         ('独立金额清单，报告 orders 的 amount 合计。', {'name':'orders','record_count':False,'sum_columns':['amount']}),
     ):
-        loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments, authorization_permissions='all')
+        loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments)
         declare_review_original(loop,original=prompt)
         loop.run_turn_structured(prompt)
     state = loop.context.analysis_state
@@ -419,9 +413,6 @@ def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, m
             self.rewrite_views = []
 
         def chat(self, messages, system='', tools=None, **kwargs):
-            if is_authorization_request(tools):
-                return authorization_response(json.loads(messages[-1]['content']), permitted=(),
-                                              answer_id=selected['answer_id'])
             if '</accepted_answer_contract>\n' not in system:
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
@@ -573,14 +564,11 @@ def test_actual_http_sse_terminal_agrees_with_accepted_body_and_durable_run(engi
     content="Compute current row count"
     class IntermediateClient(AppClient):
         def chat(self,*args,**kwargs):
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kwargs.get('tools')):
-                return super().chat(*args,**kwargs)
             response=super().chat(*args,**kwargs)
             if response.has_tool_calls: response.text="Unaccepted intermediate assertion: 999 rows."
             return response
     actual_arguments={"name":"orders","record_count":True,"sum_columns":[]}
-    loop.client=loop.auxiliary_llm_client=IntermediateClient(loop, 'describe_dataset', actual_arguments, authorization_permissions='all')
+    loop.client=loop.auxiliary_llm_client=IntermediateClient(loop, 'describe_dataset', actual_arguments)
     if fault:
         import data_agent.session.history as store
         original=store.commit_accepted_answer
@@ -624,7 +612,7 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
     first = 'Compute current row count'
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = loop.auxiliary_llm_client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    loop.client = loop.auxiliary_llm_client = AppClient(loop, 'describe_dataset', {'name': 'orders'})
     declare_review_original(loop, original=first)
     original = loop.run_turn_structured(first).content
     first_ref = load_session(loop.session_id)['messages'][-1]['answer_ref']
@@ -638,14 +626,13 @@ def test_pure_consultation_after_accepted_analysis_keeps_old_answer_without_reop
             if '</accepted_answer_contract>' in system:
                 self.main_messages = deepcopy(messages)
             return super().chat(messages, system=system, **kwargs)
-    loop.client = loop.auxiliary_llm_client = Capture(loop, authorization_permissions='none')
+    loop.client = loop.auxiliary_llm_client = Capture(loop)
     declare_review_original(loop, original=current)
     response = loop.run_turn_structured(current).content
     ref = load_session(loop.session_id)['messages'][-1]['answer_ref']
     accepted = read_answer(loop.session_id, ref)
     assert accepted['source_snapshot']['claims'] == [] and len(accepted['requirement_outcomes']) == 1
     assert accepted['requirement_outcomes'][0]['status'] == 'answered'
-    assert len(loop.client.native.authorization_requests) == 0
     assert accepted['audit_status'] == 'reviewed' and loop.client.called == 2
     assert len(loop.client.native.audit_requests) == 1 and loop.client.native.calls == []
     assert [m['content'] for m in loop.client.main_messages if m['role'] == 'user'] == [first, current]
@@ -663,14 +650,14 @@ def test_actual_requirement_withdrawal_publishes_one_terminal_without_reviving_o
     first = 'Compute current row count'
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = loop.auxiliary_llm_client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    loop.client = loop.auxiliary_llm_client = AppClient(loop, 'describe_dataset', {'name': 'orders'})
     declare_review_original(loop, original=first)
     loop.run_turn_structured(first)
     state = loop.context.analysis_state
     rid = state.answer_requirements[0]['id']
     previous = read_answer(loop.session_id, state.accepted_answers[0])
     current = 'Withdraw row count requirement'
-    model = PublicModel([('withdraw_current_analysis', {})], authorization_permissions='all')
+    model = PublicModel([('withdraw_current_analysis', {})])
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop, original=current)
     events = list(loop.stream_turn(current))
@@ -728,7 +715,7 @@ def test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by
     class Model(PublicModel):
         def __init__(self):
             super().__init__([('continue_analysis',{}),
-                ('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})],authorization_permissions='all')
+                ('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})])
             self.review_originals.add('登记这些竞争假设；本轮仅登记候选，不验证成立。')
             self.hypothesis_relations={'amount changes':'supported' if positive else 'unresolved'}
             self.expected_result_available=positive;self.product_filters=[];self.fired=False

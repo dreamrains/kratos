@@ -20,10 +20,10 @@ FIXED = '当前结果只描述观测范围，尚不能推出其他范围的结�
 
 
 class RepairMain(DirectMain):
-    def __init__(self, outcome, *, authorization_permissions='none'):
+    def __init__(self, outcome):
         super().__init__('describe_dataset', {'name': 'orders', 'record_count': True},
             content=[{'purpose': 'interpretation', 'text': GOOD},
-                     {'purpose': 'limitation', 'runs': {'text': 'Traceback secret instance'}}], authorization_permissions=authorization_permissions)
+                     {'purpose': 'limitation', 'runs': {'text': 'Traceback secret instance'}}])
         self.outcome = outcome
         self.repairs = []
 
@@ -58,8 +58,8 @@ def test_local_parts_share_one_feedback_and_preserve_good_content(engine, outcom
     from data_agent.session.history import _read_meta_file, _session_dir
     loop, _ = engine
     seed(loop)
-    main, review = RepairMain(outcome, authorization_permissions='all'), ExplicitUnitReview('报告orders记录数，并说明解释和边界。',
-        decision='accept' if outcome=='fixed' else 'gap', texts=[GOOD,FIXED], authorization_permissions='all')
+    main, review = RepairMain(outcome), ExplicitUnitReview('报告orders记录数，并说明解释和边界。',
+        decision='accept' if outcome=='fixed' else 'gap', texts=[GOOD,FIXED])
     loop.client, loop.auxiliary_llm_client = main, review
     declare_review_original(loop,original='报告orders记录数，并说明解释和边界。')
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
@@ -102,7 +102,7 @@ def test_chart_missing_ticket_continues_independent_calls_but_foreign_stops(engi
         args['evidence_ids'] = 'foreign-product'
     model = _NativeProductModel('', 'orders', 'create_chart',
         {**args, 'purpose': 'exploratory', 'evidence_ids': '', 'title': 'Independent actual chart'}, [],
-        preparatory_calls=[('start_analysis', {'datasets': ['orders']}), ('create_chart', args)], batch_actions=True, authorization_permissions='all')
+        preparatory_calls=[('start_analysis', {'datasets': ['orders']}), ('create_chart', args)], batch_actions=True)
     model.coalesce_tools = {'start_analysis', 'create_chart'}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='为orders交付两个独立图表。')
@@ -122,8 +122,8 @@ def test_chart_missing_ticket_continues_independent_calls_but_foreign_stops(engi
 
 
 class ExplicitUnitReview(RemainingReview):
-    def __init__(self, original, decision='accept', paragraph_action=None, *, texts=(), authorization_permissions='none'):
-        super().__init__(originals=[original], texts=texts, authorization_permissions=authorization_permissions)
+    def __init__(self, original, decision='accept', paragraph_action=None, *, texts=()):
+        super().__init__(originals=[original], texts=texts)
         self.original, self.decision, self.paragraph_action = original, decision, paragraph_action
 
     def chat(self, messages, system='', **kwargs):
@@ -162,8 +162,8 @@ def test_original_request_unit_does_not_reclassify_synonyms_or_day_labels(engine
     loop, _ = engine
     seed(loop)
     original = '说明D30的证据边界，保留未知。'
-    author = DirectMain('describe_dataset', {'name': 'orders'}, content=[{'purpose': 'interpretation', 'text': wording}], authorization_permissions='all')
-    review = ExplicitUnitReview(original,texts=[wording], authorization_permissions='all')
+    author = DirectMain('describe_dataset', {'name': 'orders'}, content=[{'purpose': 'interpretation', 'text': wording}])
+    review = ExplicitUnitReview(original,texts=[wording])
     loop.client, loop.auxiliary_llm_client = author, review
     declare_review_original(loop,original=original)
     loop.run_turn_structured(original)
@@ -179,9 +179,9 @@ def test_request_vote_uses_actual_retained_composition_and_cannot_be_inferred(en
     seed(loop)
     original = '完整说明已经观察到的结果范围。'
     author = DirectMain('describe_dataset', {'name': 'orders'}, content=[
-        {'purpose': 'interpretation', 'text': GOOD}, {'purpose': 'knowledge', 'text': '独立可选补充。'}], authorization_permissions='all')
+        {'purpose': 'interpretation', 'text': GOOD}, {'purpose': 'knowledge', 'text': '独立可选补充。'}])
     review = ExplicitUnitReview(original, decision='missing' if action == 'missing_vote' else 'accept',
-                                paragraph_action=None if action == 'missing_vote' else action,texts=[GOOD,'独立可选补充。'], authorization_permissions='all')
+                                paragraph_action=None if action == 'missing_vote' else action,texts=[GOOD,'独立可选补充。'])
     loop.client, loop.auxiliary_llm_client = author, review
     declare_review_original(loop,original=original)
     loop.run_turn_structured(original)
@@ -268,7 +268,7 @@ def test_consumed_recovery_survives_cold_tracking_reset_without_new_allowance(en
     from data_agent.session.history import _read_meta_file, _session_dir
     loop, _ = engine
     seed(loop)
-    loop.client, loop.auxiliary_llm_client = RepairMain('fixed', authorization_permissions='all'), RemainingReview(authorization_permissions='all')
+    loop.client, loop.auxiliary_llm_client = RepairMain('fixed'), RemainingReview()
     loop.auxiliary_llm_client.review_originals.add('报告orders记录数，并说明解释和边界。')
     loop.auxiliary_llm_client.review_texts.update([GOOD,FIXED])
     declare_review_original(loop,original='报告orders记录数，并说明解释和边界。')
@@ -282,8 +282,8 @@ def test_consumed_recovery_survives_cold_tracking_reset_without_new_allowance(en
 
 
 class ProjectionMain(DirectMain):
-    def __init__(self,*args,only_count=False,authorization_permissions='none', **kwargs):
-        super().__init__(*args,**kwargs, authorization_permissions=authorization_permissions)
+    def __init__(self,*args,only_count=False, **kwargs):
+        super().__init__(*args,**kwargs)
         self.only_count=only_count
         if only_count:
             self.batch_actions=False
@@ -338,7 +338,7 @@ def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_o
         ('start_analysis',{'datasets':['orders']}),
         ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders',
-                          'statistic':'sum','metric':'amount'}],authorization_permissions='all')
+                          'statistic':'sum','metric':'amount'}])
     previous_ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
     previous=read_answer(loop.session_id,previous_ref)
     previous_raw=(cfg.sessions_resolved/loop.session_id/previous_ref['path']).read_bytes()
@@ -350,8 +350,8 @@ def test_response_projection_cannot_shrink_original_and_rejected_display_keeps_o
     original = '只报告orders记录数。'
     # The earlier explicitly requested SUM remains an actual historical
     # product. A retired projection cannot authorize it in this rows request.
-    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}, only_count=True, authorization_permissions='all')
-    review = ProjectionReview(original, authorization_permissions='all')
+    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}, only_count=True)
+    review = ProjectionReview(original)
     loop.client, loop.auxiliary_llm_client = author, review
     declare_review_original(loop,original=original)
     loop.run_turn_structured(original)
@@ -377,7 +377,7 @@ def test_unavailable_review_keeps_verified_facts_but_never_completes_natural_ori
     from tests.support.publication_runtime import published_refs
     loop, _ = engine
     seed(loop)
-    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, authorization_permissions='all')
+    author = ProjectionMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
     class Unavailable:
         calls = 0
         def chat_once(self, *args, **kwargs):
@@ -385,7 +385,6 @@ def test_unavailable_review_keeps_verified_facts_but_never_completes_natural_ori
             raise RuntimeError('Explicit local unavailable semantic review; no Provider')
         def chat(self, *args, **kwargs):
             # Original independent execution authorization remains available.
-            from tests.support.execution_authorization import FixedAuthorizationClient
             return FixedAuthorizationClient(permitted='all').chat(*args, **kwargs)
     reviewer = Unavailable()
     loop.client, loop.auxiliary_llm_client = author, reviewer
@@ -411,7 +410,7 @@ def test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current(engi
     old = deepcopy(loop.context.analysis_state.answer_requirements[-1])
     old_id = old['id']
     assert old.get('request_root') is True
-    author, reviewer = RepairMain('fixed', authorization_permissions='all'), RemainingReview(authorization_permissions='all')
+    author, reviewer = RepairMain('fixed'), RemainingReview()
     loop.client, loop.auxiliary_llm_client = author, reviewer
     from data_agent.agent.request_context import ensure_request_root
     def keep_old_in_resumed_membership(*args, **kwargs):
@@ -482,8 +481,8 @@ def test_root_vote_covers_products_without_optional_positive_scope_rows(engine):
     loop, _ = engine
     seed(loop)
     original = '报告orders记录数和amount合计。'
-    loop.client = ProjectionMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':['amount']}, authorization_permissions='all')
-    loop.auxiliary_llm_client = RootOnly(original, authorization_permissions='all')
+    loop.client = ProjectionMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':['amount']})
+    loop.auxiliary_llm_client = RootOnly(original)
     declare_review_original(loop,original=original)
     loop.run_turn_structured(original)
     answer = loop._accepted_answer
@@ -534,9 +533,9 @@ def test_feedback_aggregates_all_parts_and_never_refreshes_allowance_or_fences(e
             return response
     author = AllParts('describe_dataset', {'name':'orders','record_count':True}, content=[
         {'purpose':'interpretation','text':GOOD},
-        {'purpose':'limitation','runs':{}}, {'purpose':'limitation','unknown_shape':'bad'}], authorization_permissions='all')
+        {'purpose':'limitation','runs':{}}, {'purpose':'limitation','unknown_shape':'bad'}])
     reviewer = ExplicitUnitReview('报告orders记录数，并说明解释和边界。',
-        decision='gap' if fault=='shell_then_parts' else 'accept',texts=[GOOD,FIXED], authorization_permissions='all')
+        decision='gap' if fault=='shell_then_parts' else 'accept',texts=[GOOD,FIXED])
     loop.client, loop.auxiliary_llm_client = author, reviewer
     declare_review_original(loop,original='报告orders记录数，并说明解释和边界。')
     loop.run_turn_structured('报告orders记录数，并说明解释和边界。')

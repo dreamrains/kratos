@@ -42,8 +42,6 @@ def test_round_failure_event_carries_exception_summary():
 def test_turn_error_message_includes_provider_detail():
     loop = AgentLoop(client=None, session_id="failure_surface_message")
     loop.client = _ExplodingClient("AuthenticationError: invalid api key (401)")
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    loop.auxiliary_llm_client = FixedAuthorizationClient(permitted="all")
 
     events = list(loop.stream_turn("分析数据"))
 

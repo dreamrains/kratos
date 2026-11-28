@@ -1,4 +1,5 @@
 """C15 original-code use through real sources, methods and native interfaces.
+from tests.support.scope_probe import require_session_scope
 
 Queue only until the root integrates and freezes; no synthetic model result,
 training receipt, permission decision or original cleaning card is installed.
@@ -56,8 +57,6 @@ def _source(engine, family, frame=None, content=None, *, return_input=False):
     source.parent.mkdir(parents=True,exist_ok=True)
     source.write_bytes(frame.to_csv(index=False).encode('utf-8'))
     native_operation_request(loop,'读取original-coded-input.csv为experiment，保留原编码。',['load_data'])
-    from tests.support.execution_authorization import authorize_existing_request
-    authorize_existing_request(loop,permitted='all',proposed=[ToolCall('authored-input','load_data',{'source':str(source),'name':'experiment'})],files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}])
     receipt,result=native_tool_receipt(loop,'registry','load_data',{'source':str(source),'name':'experiment'})
     assert receipt and result['status']=='loaded',result
     native_operation_request(loop,content or REQUESTS[family],['start_analysis','classification','shap_analysis','what_if_simulation'])
@@ -83,9 +82,8 @@ def _method(family):
 def _field_inputs(loop, family):
     name,args=_method(family);args=dict(args)
     frame=kernel_request_frame(loop,[name]);definition=registry.get(name)
-    from data_agent.agent.execution_authorization import require_tool_permission
     frame.require_offered_tool(loop,registry,name)
-    require_tool_permission(loop,name,args)
+    require_session_scope(loop,name,args)
     assert not definition.argument_errors(args)
     raw=definition.input_fields(loop.context,args)
     proofs=[atom for values in raw['experiment'].values() for atom in values

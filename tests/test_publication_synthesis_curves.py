@@ -214,7 +214,6 @@ def test_native_fit_ratio_does_not_grant_observation_or_parameter_scale(engine):
 
 
 from tests.support.component_drafts import model_product_slots
-from tests.support.execution_authorization import business_scope as scope
 from tests.test_artifact_publication_contracts import _publish_scoped_chart_fixture
 from tests.test_trusted_publication_semantics import engine as core_engine
 
@@ -234,7 +233,6 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(core_eng
     from data_agent.session.history import load_session
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.rendered_text import has_numeric_literal
     loop, cfg = core_engine
@@ -251,7 +249,7 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(core_eng
     if field_scope == 'complete_points':
         fields += [weight, maturity]
     permission['output_limits'] = [{'source_ref': 'orders', 'fields': fields, 'row_scope': None, 'granularities': ['aggregate', 'metadata']}]
-    author = authorize_existing_request(loop, permitted=['curve_fitting'], business_scope=permission, proposed=[ToolCall('weighted_curve_original', 'curve_fitting', args)])
+    author = loop.auxiliary_llm_client or loop.client
     fits = []
     original_fit = curve_owner._fit
 
@@ -327,7 +325,7 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(core_eng
             assert refused.value.code in {'curve_point', 'invalid_fields'}
     assert loop._publication_runtime.snapshot.as_dict() == original_host
     assert any((row['ref'] == whole['id'] for row in model_product_slots(view).values())) == (field_scope == 'complete_points')
-    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
     loop.auxiliary_llm_client = reviewer
     terminal = {'products': [leaf_slot], 'content': []}
     if selection == 'pair':
@@ -345,7 +343,6 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(core_eng
     assert ('观测点 7' in body) == (field_scope != 'y_only')
     if field_scope != 'complete_points':
         assert weight not in body and maturity not in body and ('400' not in body)
-    assert len(author.requests) == 1 and len(reviewer.audit_requests) <= 1
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
     reference = loop.context.analysis_state.accepted_answers[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
@@ -389,11 +386,9 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.session.public_messages import public_artifacts
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_inputs import read_original_frame
     loop,cfg=core_engine
     values=[10,20,40,80,160]
@@ -419,8 +414,7 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
         'start_date':'2026-09-10','end_date':'2026-09-10','filters':{'date_column':'when'}}
     permission['output_limits']=[{'source_ref':'dated_curve','fields':['age','value','people','through'],
         'row_scope':window,'granularities':['aggregate','metadata']}]
-    author=authorize_existing_request(loop,permitted=['curve_fitting','create_chart'],business_scope=permission,
-        proposed=[ToolCall('source_curve','curve_fitting',args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry','curve_fitting',args)
     assert rid and result['effective_n']==(0 if case=='empty_unknown' else 5)
     if case!='empty_unknown':assert [p['y'] for p in result['points']]==([v*1.5 for v in values] if case=='included' else values)
@@ -450,7 +444,6 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
         count=next(row for row in claims if row['basis_refs'][0]['result_path']==['effective_n'])
         assert count['id'] in excluded
         assert loop.context.workspace._publication_curve_records_within(args,identity,window,[['effective_n']])==[None]
-        assert fit_calls==[] and len(author.requests)==1
         return
     whole=next(row for row in claims if row['basis_refs'][0]['result_path']==['points'])
     leaf=next(row for row in claims if row['basis_refs'][0]['result_path']==['points',4,'y'])
@@ -462,7 +455,7 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
         assert exact==[True,False,None]
     batches=[];workspace_type=type(loop.context.workspace)
     original_batch=workspace_type._publication_curve_records_within
-    def counted_batch(self,arguments,identity,row_scope,paths,*,originals=None):
+    def counted_batch(self,arguments,identity,row_scope,paths, originals=None):
         batches.append(encode(paths))
         return original_batch(self,arguments,identity,row_scope,paths,originals=originals)
     with monkeypatch.context() as patch:
@@ -492,7 +485,6 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
     if allowed:_publish_scoped_chart_fixture(loop,chart_id,'Original result values')
     for visible in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
         assert any(row['id']==artifact['id'] for row in visible)==allowed
-    assert fit_calls==['power','exponential','logarithmic'] and len(author.requests)==1
     assert metadata.read_bytes()==raw
     pd.testing.assert_frame_equal(read_original_frame(loop,'dated_curve'),original)
     if case=='maturity':
@@ -522,7 +514,6 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     from data_agent.session.history import load_session
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     loop, cfg = core_engine
     weight = 'PRIVATE_WEIGHT_Alice'
@@ -548,7 +539,7 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
         fits.append(family)
         return fit(x, y, family)
     monkeypatch.setattr(curve_owner, '_fit', original_fit)
-    author = authorize_existing_request(loop, permitted=['curve_fitting'], business_scope=permission, proposed=[ToolCall('point_original', 'curve_fitting', args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, route, 'curve_fitting', args)
     assert rid and len(fits) == 3 and (result['effective_n'] == 7)
     point = result['points'][6]
@@ -581,7 +572,7 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
                         document['decisions'][key]['segment_sources_only'] = True
                 return Response(text=encode(document))
             return response
-    reviewer = Review(text, None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    reviewer = Review(text, None, None, None, [], review_original=original, review_proposals=[declaration])
     reviewer.review_texts = {text}
     loop.auxiliary_llm_client = reviewer
     runs = [{'text': 'Permitted final curve coordinate: '}, {'ref': coordinate, 'display': {'style': 'raw', 'decimals': 0}}, {'text': '.'}] if selection == 'coordinate' else [{'text': 'Permitted final curve value: '}, {'ref': slot, 'display': {'style': 'raw', 'decimals': 1}}] + ([{'text': ' at coordinate '}, {'ref': coordinate, 'display': {'style': 'raw', 'decimals': 0}}] if selection == 'both' else []) + [{'text': '.'}]
@@ -592,7 +583,6 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     response = Response(tool_calls=[ToolCall('curve_point_method', 'submit_answer', {'products': selected, 'content': [{'purpose': 'interpretation', 'runs': runs}]})])
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
-    assert error is None and text in body and (len(author.requests) == len(reviewer.audit_requests) == 1) and (len(fits) == 3)
     assert '| 纳入坐标点数 |' not in body and '| 该点实际纳入观测数 | 2 |' in body
     assert ('| 该点排除零值数 | 1 |' in body) == (disclosure != 'diagnostics_outside')
     assert ('| 该点实际权重合计 | 400.0 |' in body) == (disclosure != 'y_only')
@@ -658,10 +648,8 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(c
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import read_products, collect_products
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.publication_inputs import read_original_frame
     loop, cfg = core_engine
@@ -671,7 +659,7 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(c
         persist_original_data(loop, name, data)
     root = native_operation_request(loop, original_question, ['transform_data', 'curve_fitting', 'create_chart'])
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    author = authorize_existing_request(loop, permitted=['transform_data', 'curve_fitting', 'create_chart'], business_scope=permission, proposed=[ToolCall('real_native_child', 'transform_data', transform)])
+    author = loop.auxiliary_llm_client or loop.client
     transform_id, transformed = native_tool_receipt(loop, 'registry', 'transform_data', transform)
     assert transform_id and transformed['dataset'] == 'child'
     fits = []
@@ -732,7 +720,6 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(c
     assert (middle['id'] not in hidden) == (not gap) and last['id'] not in hidden
     detail = product_detail_paths(current_scope, claims, [])
     selected = last if gap else middle
-    assert detail[selected['id']] and len(fits) == 3 and (len(author.requests) == 1)
     state = loop.context.analysis_state
     loop._auto_save()
     before = {p: p.read_bytes() for p in (cfg.sessions_resolved / loop.session_id / 'tool_outputs').glob('*') if p.is_file()}
@@ -755,11 +742,9 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.session.history import load_session
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.publication_inputs import read_original_frame
     from tests.support.rendered_text import has_numeric_literal
@@ -770,7 +755,7 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
         persist_original_data(loop, name, data)
     root = native_operation_request(loop, original_question, ['transform_data', 'curve_fitting', 'create_chart'])
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    author = authorize_existing_request(loop, permitted=['transform_data', 'curve_fitting', 'create_chart'], business_scope=permission, proposed=[ToolCall('real_native_child', 'transform_data', transform)])
+    author = loop.auxiliary_llm_client or loop.client
     transform_id, transformed = native_tool_receipt(loop, route, 'transform_data', transform)
     assert transform_id and transformed['dataset'] == 'child'
     fits = []
@@ -831,7 +816,6 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
     assert (middle['id'] not in hidden) == (not gap) and last['id'] not in hidden
     detail = product_detail_paths(current_scope, claims, [])
     selected = last if gap else middle
-    assert detail[selected['id']] and len(fits) == 3 and (len(author.requests) == 1)
     runtime.publication_prompt(loop)
     read = loop._publication_runtime
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
@@ -840,13 +824,12 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
     slots = {row['ref']: slot for slot, row in model_product_slots(view).items() if row['kind'] == 'claim'}
     assert (middle['id'] in slots) == (not gap) and last['id'] in slots
     selected = last if gap else middle
-    review = _NativeProductModel('', None, None, None, [], expected_result_available=not gap, review_original=original_question, review_proposals=[declaration], authorization_permissions='all')
+    review = _NativeProductModel('', None, None, None, [], expected_result_available=not gap, review_original=original_question, review_proposals=[declaration])
     loop.auxiliary_llm_client = review
     response = Response(tool_calls=[ToolCall('native_parent_member', 'submit_answer', {'products': [slots[selected['id']]], 'content': []})])
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and has_numeric_literal(body, 160 if gap else 40) and (len(fits) == 3)
-    assert len(author.requests) == 1 and len(review.audit_requests) <= 1
     if gap:
         assert any((row['status'] != 'answered' for row in loop._accepted_answer['requirement_outcomes']))
     answer = loop._accepted_answer

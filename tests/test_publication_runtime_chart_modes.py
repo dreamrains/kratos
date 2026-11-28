@@ -123,7 +123,7 @@ def test_normal_modes_user_chain_s3_chart_modes(detached_engine, monkeypatch, ca
             return r
     if case not in _S3_MODES_REFUSE:
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=case not in _S3_MODES_REFUSE and case != 'heat_finite', authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case not in _S3_MODES_REFUSE else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case not in _S3_MODES_REFUSE else (), batch_actions=False)
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=case not in _S3_MODES_REFUSE and case != 'heat_finite', preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case not in _S3_MODES_REFUSE else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -235,7 +235,7 @@ def test_normal_finite_chart_user_chain_s3_chart_finite(detached_engine, monkeyp
             return r
     if case != 'exact_noagg':
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=not case.endswith('nonfinite'), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case != 'exact_noagg' else (), batch_actions=False, authorization_permissions='all')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=not case.endswith('nonfinite'), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case != 'exact_noagg' else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager

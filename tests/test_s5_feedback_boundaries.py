@@ -41,7 +41,7 @@ def test_consultation_and_mixed_request_keep_their_actual_public_native_authorit
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine
     model=_NativeProductModel('先定义有效记录和度量列；均值是有效观测值之和除以有效数量。',None,None,None,[],
-        authorization_permissions='none')
+        )
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='Explain the method and required columns')
     first=loop.run_turn_structured('Explain the method and required columns')
@@ -51,7 +51,7 @@ def test_consultation_and_mixed_request_keep_their_actual_public_native_authorit
     seed(loop)
     model=_NativeProductModel('',None,'distribution_analysis',{'name':'orders','columns':'amount'},[],
         terminal_content=[{'purpose':'interpretation','text':'当前amount均值保留其有效观测数与方法限制。'}],
-        authorization_permissions=('start_analysis','tool_search','distribution_analysis'))
+        )
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='Explain and calculate the original amount mean')
     second=loop.run_turn_structured('Explain and calculate the original amount mean')

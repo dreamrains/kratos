@@ -97,7 +97,7 @@ def test_normal_series_user_chain_s3_chart_series(detached_engine, monkeypatch, 
             r = super().chat(messages, system=system, **kw)
             return r
     p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if True else (), batch_actions=False, authorization_permissions='all')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if True else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -212,7 +212,7 @@ def test_normal_time_axis_user_chain_s3_line_time(detached_engine, monkeypatch, 
             return r
     if case != 'exact_noagg':
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case != 'exact_noagg' else (), batch_actions=False, authorization_permissions='all')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case != 'exact_noagg' else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager

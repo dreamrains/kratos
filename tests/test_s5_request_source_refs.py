@@ -42,7 +42,6 @@ def test_unedited_diag04_payload_is_not_silently_migrated(engine, index, interfa
     assert loop.context.analysis_state.__dict__ == before
 
 
-
 def test_host_refs_preserve_repeated_original_spans_without_text_or_occurrence(engine):
     from tests.support.publication_runtime import kernel_request_frame
     loop, _ = engine
@@ -73,7 +72,7 @@ def test_reuse_and_typed_presentation_share_current_request_owner(engine, stream
     loop, _ = engine
     seed(loop)
     run(loop,'计算orders的记录数和amount原合计，解释当前范围。',[
-        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})], authorization_permissions='all')
+        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})])
     state=loop.context.analysis_state
     before=deepcopy(state.answer_requirements)
     original=read_answer(loop.session_id,state.accepted_answers[-1])

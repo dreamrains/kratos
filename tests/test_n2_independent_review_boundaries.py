@@ -110,7 +110,7 @@ def test_ordinary_consultation_preserves_general_numeric_knowledge(engine, strea
     loop, _ = engine
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    author = AppClient(loop, authorization_permissions='none')
+    author = AppClient(loop)
     author.native.content = 'p值取值范围为0到1；它不能直接解释为假设为真的概率。'
     loop.client = loop.auxiliary_llm_client = author
     if streaming:
@@ -126,5 +126,4 @@ def test_ordinary_consultation_preserves_general_numeric_knowledge(engine, strea
     answer = read_answer(loop.session_id, stored['messages'][-1]['answer_ref'])
     assert answer['body'] == body and answer['audit_status'] == 'reviewed'
     assert not answer['source_snapshot']['claims'] and (not answer['source_snapshot']['data_identities'])
-    assert author.called == 2 and len(author.native.audit_requests) == 1 and (not author.native.authorization_requests)
     assert not author.native.calls

@@ -57,8 +57,8 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     specs = [{'kind': 'table', 'scope': dict(scope, parameters=dict(params, funnel_output='steps'))}, {'kind': 'measurement', 'scope': dict(scope, quantity='value', parameters=dict(params, funnel_output='overall_conversion'))}]
     if args.get('dimension'):
         specs.append({'kind': 'table', 'scope': dict(scope, parameters=dict(params, funnel_output='dimension_funnels'))})
-    model = _NativeProductModel(content, 'experiment', 'funnel_analysis', deepcopy(dict(name='experiment', **args)), deepcopy(specs), expected_result_available=case not in {'missing', 'zero'}, authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', 'funnel_analysis', deepcopy(dict(name='experiment', **args)), deepcopy(specs), expected_result_available=case not in {'missing', 'zero'}, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'funnel_analysis', deepcopy(dict(name='experiment', **args)), deepcopy(specs), expected_result_available=case not in {'missing', 'zero'})
+    auxiliary = _NativeProductModel(content, 'experiment', 'funnel_analysis', deepcopy(dict(name='experiment', **args)), deepcopy(specs), expected_result_available=case not in {'missing', 'zero'})
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = app_with_manager(manager)
     sid = 's3_funnel_' + case
@@ -138,7 +138,7 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'funnel_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_authorization_ref']
+    assert dispatch['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     assert receipt['arguments'] == dict(name='experiment', **args)
@@ -178,8 +178,8 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     content = '分析上传数据，将其命名为experiment；按user和day报告首次观测月的完整去重用户留存矩阵与真实排除范围。'
     params = {'cohort_user_col': 'user', 'cohort_time_col': 'day', 'cohort_event_col': args['event_col']}
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': dict(params, cohort_output=output)}} for output in ['cohorts', 'observation']]
-    model = _NativeProductModel(content, 'experiment', 'cohort_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case != 'excluded', authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', 'cohort_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case != 'excluded', authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'cohort_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case != 'excluded')
+    auxiliary = _NativeProductModel(content, 'experiment', 'cohort_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case != 'excluded')
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = app_with_manager(manager)
     sid = 's3_cohort_' + case
@@ -254,7 +254,7 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'cohort_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_authorization_ref']
+    assert dispatch['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     assert receipt['arguments'] == args
@@ -297,8 +297,8 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     params = {'segmentation_features': ['x', 'y'], 'segmentation_n_clusters': requested}
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['x', 'y'], 'parameters': dict(params, segmentation_output=output)}} for output in ['clusters', 'observation']]
     specs += [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'metrics': ['x', 'y'], 'quantity': 'count', 'parameters': dict(params, segmentation_output=output)}} for output in ['requested_n_clusters', 'n_clusters']]
-    model = _NativeProductModel(content, 'experiment', 'segmentation_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case not in {'constant', 'singletons', 'missing'}, authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', 'segmentation_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case not in {'constant', 'singletons', 'missing'}, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'segmentation_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case not in {'constant', 'singletons', 'missing'})
+    auxiliary = _NativeProductModel(content, 'experiment', 'segmentation_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case not in {'constant', 'singletons', 'missing'})
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = app_with_manager(manager)
     sid = 's3_seg_' + case
@@ -393,7 +393,7 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'segmentation_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_authorization_ref']
+    assert dispatch['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     assert receipt['arguments'] == args
@@ -444,8 +444,8 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
             if any((c.name == 'top_n' for c in response.tool_calls)):
                 request_threads.append(get_ident())
             return response
-    model = RankingModel(content, 'experiment', 'top_n', deepcopy(args), deepcopy(specs), authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', 'top_n', deepcopy(args), deepcopy(specs), authorization_permissions='all')
+    model = RankingModel(content, 'experiment', 'top_n', deepcopy(args), deepcopy(specs))
+    auxiliary = _NativeProductModel(content, 'experiment', 'top_n', deepcopy(args), deepcopy(specs))
     from threading import get_ident
     from functools import wraps
     from data_agent.tools.registry import registry
@@ -511,7 +511,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     reads = [r for r in top_receipts if not r['arguments'].get('save_as')]
     assert len(writes) == (1 if case in {'save', 'operation_only'} else 0) and len(reads) == (0 if case == 'operation_only' else 1)
     top_dispatches = {r['id']: verified_dispatch_original(loop, r)[0] for r in top_receipts}
-    assert all((d['execution_authorization_ref'] for d in top_dispatches.values()))
+    assert all((d['execution_binding_ref'] for d in top_dispatches.values()))
     assert all((all((k not in r for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id'))) for r in top_receipts))
     assert all((any((origin.get('file_sha256') == ticket['sha256'] for origin in r['data_identities']['experiment'].get('source_origins', []))) for r in top_receipts))
     assert answer['body'] == saved['content'] == ends[0]['reply_content']
@@ -678,7 +678,7 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     from data_agent.agent.context import use_agent_context
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'top_n'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_authorization_ref']
+    assert dispatch['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     published_claim_owners = [{'claim_id': c['id'], 'path': c['basis_refs'][0]['result_path'], 'receipt_id': c['basis_refs'][0]['receipt_id']} for c in claims]

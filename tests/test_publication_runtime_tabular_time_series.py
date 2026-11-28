@@ -31,7 +31,7 @@ def test_normal_app_time_series_original_windows_heuristics_scope_sse_save_refre
         outputs.extend(['autocorrelation', 'seasonality'])
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': dict(params, time_series_output=output)}} for output in outputs]
     content = '分析上传数据，将其命名为experiment；按原逐记录算法交付amount的时间统计、趋势和完整滑窗、自相关候选，公开有效范围与未知值，不作季节性或预测验证。'
-    model = _NativeProductModel(content, 'experiment', 'analyze_time_series', args, specs, expected_result_available=case not in {'zero', 'constant', 'missing', 'short'}, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'analyze_time_series', args, specs, expected_result_available=case not in {'zero', 'constant', 'missing', 'short'})
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = 's3_timeseries_' + case
@@ -74,7 +74,7 @@ def test_normal_app_time_series_original_windows_heuristics_scope_sse_save_refre
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'analyze_time_series'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_authorization_ref']
+    assert dispatch['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
 
@@ -94,7 +94,7 @@ def test_normal_app_forecast_original_points_unknown_bands_scope_sse_save_refres
     outputs = ['forecast', 'observation'] if case in {'short', 'irregular'} else ['forecast', 'backtest', 'interval', 'observation', 'date_range']
     specs = [{'kind': 'forecast' if output == 'forecast' else 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': dict(params, forecast_output=output)}} for output in outputs]
     content = '分析上传数据，将其命名为experiment；按原auto有序留出末值/线性候选交付amount未来点预测、真实有效范围及残差启发带，保留完整时间戳和未知边界，不声称95%预测覆盖。'
-    model = _NativeProductModel(content, 'experiment', 'forecast', args, specs, expected_result_available=case not in {'single', 'missing', 'short', 'irregular'}, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'forecast', args, specs, expected_result_available=case not in {'single', 'missing', 'short', 'irregular'})
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = 's3_forecast46_' + case
@@ -134,7 +134,7 @@ def test_normal_app_forecast_original_points_unknown_bands_scope_sse_save_refres
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'forecast'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_authorization_ref']
+    assert dispatch['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
 
@@ -160,7 +160,7 @@ def test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_e
     params = {'comparison_date_col': 'day', 'comparison_dimensions': ['group'] if case == 'new_group' else [], 'comparison_formulas': args.get('metric_formulas', {}), 'period_a': args['period_a'], 'period_b': args['period_b']}
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': [metric], 'parameters': dict(params, comparison_output=output)}} for output in ['comparison', 'observation']]
     content = '分析上传数据，将其命名为experiment；比较2026-09-01至2026-09-02与2026-09-03至2026-09-04两个含首尾日期窗口的原数值合计、差值、日均或显式窗口比率，交付真实各期各组范围和未知值，不把未观测补零，不声称显著或因果。'
-    model = _NativeProductModel(content, 'experiment', 'compare_periods', args, specs, expected_result_available=case in {'regular', 'ratio'}, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'compare_periods', args, specs, expected_result_available=case in {'regular', 'ratio'})
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = 's3_periods48_' + case
@@ -199,7 +199,7 @@ def test_normal_app_period_comparison_real_sums_unknown_scope_sse_save_refresh_e
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'compare_periods'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_authorization_ref']
+    assert dispatch['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     if case=='operation_only':assert '操作完成' in answer['body']

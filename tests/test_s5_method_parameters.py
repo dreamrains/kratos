@@ -22,7 +22,6 @@ def _prepare(loop):
 def _actual_frame(loop):
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from tests.support.m05_transport import ExplicitAuthorizationTransport
     # Explicit original-input oracles for these method/schema/discovery axes.
     # Pure expression requests used by sibling frame tests grant no tools.
     def permitted(request):
@@ -33,9 +32,7 @@ def _actual_frame(loop):
         if current in {'只改变表达。','按原答案给业务负责人改写'}:
             return ()
         raise AssertionError('Method-frame author needs an explicit original-input permission oracle: '+repr(current))
-    transport=ExplicitAuthorizationTransport(
-        lambda **_: NS(choices=[NS(message=NS(content='',tool_calls=[]),finish_reason='stop')]),
-        permitted=permitted)
+    transport=lambda **_: NS(choices=[NS(message=NS(content='',tool_calls=[]),finish_reason='stop')])
     loop.client=LLMClient(model_id='private/m05-offline',max_tokens=4096,
         transport=transport,request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
@@ -160,7 +157,6 @@ def test_explicit_native_parameters_keep_defaults_and_actual_topn_result(engine)
     response.request_frame=frame
     discovered=_dispatch(loop,response,1)
     assert not any(e['type']=='tool_issue' for e in discovered),discovered
-    grant,=[r['execution_authorization'] for r in loop.context.analysis_state.answer_requirements if r.get('execution_authorization')]
     frame=_actual_frame(loop)
     args={'name':'M01-sales','sort_by':'amount','n':2}
     response=Response(tool_calls=[ToolCall('top2','top_n',args)])
@@ -168,9 +164,6 @@ def test_explicit_native_parameters_keep_defaults_and_actual_topn_result(engine)
     events=_dispatch(loop,response,2)
     assert not any(e['type']=='tool_issue' for e in events),events
     transport = getattr(loop.client.transport, '_sdk_metrics_original', loop.client.transport)
-    assert not transport.authorization_requests
-    assert [r['execution_authorization'] for r in loop.context.analysis_state.answer_requirements if r.get('execution_authorization')]==[grant]
-    assert sum(bool(r.get('execution_authorization')) for r in loop.context.analysis_state.answer_requirements)==1
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='top_n')
     from data_agent.agent.publication.facts import load_receipt_result
     loop._auto_save()

@@ -50,8 +50,8 @@ def test_normal_app_contribution_observed_arithmetic_unknown_mean_scope_sse_save
     if variant == 'zero':
         specs.append({'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'quantity': 'relative_change', 'parameters': dict(params, decomposition_output='total_change_pct')}})
     content = '分析上传数据，将其命名为experiment；按group分解amount的两期变化，保留完整分组、实际条数、未知均值与排除范围，不作因果归因。'
-    model = _NativeProductModel(content, 'experiment', 'contribute_decomposition', args, specs, expected_result_available=variant not in {'missing', 'zero'}, authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', 'contribute_decomposition', deepcopy(args), deepcopy(specs), expected_result_available=variant not in {'missing', 'zero'}, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'contribute_decomposition', args, specs, expected_result_available=variant not in {'missing', 'zero'})
+    auxiliary = _NativeProductModel(content, 'experiment', 'contribute_decomposition', deepcopy(args), deepcopy(specs), expected_result_available=variant not in {'missing', 'zero'})
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = app_with_manager(manager)
     sid = 's3_cb_' + case
@@ -223,8 +223,8 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
         outputs.append('excluded_features')
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': dict(params, factor_output=output)}} for output in outputs]
     content = '分析上传数据，将其命名为experiment；用原按行OLS和HC3交付amount与x、z的调整关联、真实筛样及单位时间范围，未知推断保留，不作因果归因。'
-    model = _NativeProductModel(content, 'experiment', 'attribution_analysis', args, specs, expected_result_available=case not in {'constant', 'collinear', 'short', 'missing', 'excluded'}, authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', 'attribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case not in {'constant', 'collinear', 'short', 'missing', 'excluded'}, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'attribution_analysis', args, specs, expected_result_available=case not in {'constant', 'collinear', 'short', 'missing', 'excluded'})
+    auxiliary = _NativeProductModel(content, 'experiment', 'attribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case not in {'constant', 'collinear', 'short', 'missing', 'excluded'})
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = app_with_manager(manager)
     sid = 's3_factor_' + case
@@ -473,8 +473,8 @@ def test_normal_app_factor_auto_features_preserves_empty_dispatch_and_actual_col
                     _s3_distribution_id_save('factor_auto_proposal_' + str(len(proposals)), dict(proposal=proposals[-1], args=args, specs=specs))
                     assert {k: v for k, v in call.arguments.items() if k != 'necessary_scope'} == args
             return response
-    model = ObservedAutoPrimary(content, 'experiment', 'attribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=True, authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', 'attribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=True, authorization_permissions='all')
+    model = ObservedAutoPrimary(content, 'experiment', 'attribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=True)
+    auxiliary = _NativeProductModel(content, 'experiment', 'attribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=True)
     assert model.actions[-1] == ('attribution_analysis', args) and model.args == args
     producer = registry.get('attribution_analysis').func
     original_execute = registry.execute

@@ -7,7 +7,6 @@ import pandas as pd
 import pytest
 from tests.support.publication_inputs import load_original_input
 from tests.support.publication_runtime import native_operation_request,native_method_call,native_tool_receipt
-from tests.support.execution_authorization import authorize_existing_request
 
 from tests.test_trusted_publication_semantics import engine
 from data_agent.tools.registry import registry
@@ -102,7 +101,6 @@ def test_multifile_requires_every_explicit_metric_and_dataset(engine):
     loop,_=engine
     _load(loop,"r04_only_banner", "游戏Abanner汇总数据.xlsx")
     native_operation_request(loop,'对齐r04_only_banner与missing，每个来源必须先有明确指标；不读取缺少指标的对象或制造新表。',['synthesize_time_series'])
-    authorize_existing_request(loop,proposed=[ToolCall('original_missing_metric','synthesize_time_series',{'datasets':'r04_only_banner,missing','metrics':'r04_only_banner:BN_广告收入'})],permitted=['synthesize_time_series'])
     rid,result=native_tool_receipt(loop,'automatic','synthesize_time_series',{'datasets':'r04_only_banner,missing','metrics':'r04_only_banner:BN_广告收入'})
     assert not rid and result['error_type']=='invalid_parameter' and '每个数据集必须指定一个 metric' in result['error']
     assert not any(r['tool_name']=='synthesize_time_series' for r in loop.context.analysis_state.tool_receipts)
@@ -134,7 +132,6 @@ def test_original_r05_explicit_merge_uses_actual_pairs_and_persists_same_answer(
     assert [len(c) for c in counts]==[63,62] and len(counts[0].keys() & counts[1].keys())==62
     assert all(f['user_id'].notna().all() for f in frames)
     assert sum(v*counts[1][k] for k,v in counts[0].items())==15315
-    main=_Main([],[{'kind':'claim','tool':'describe_dataset','dataset':'joined','statistic':'rows'}]);review=RemainingReview(originals=['加载card_orders、user_flow两份附件。明确按user_id做inner合并，保留重复键的全部配对，保存为joined；只报告joined记录数，不将同键关系解释为因果。'], authorization_permissions='all');review.authorization_permissions='all'
     origin,cfg=engine;origin._reset_turn_tracking()
     app,manager=_app(main,review);sid='r05_actual_merge'
     with app.test_client() as http:
@@ -153,7 +150,6 @@ def test_original_r05_explicit_merge_uses_actual_pairs_and_persists_same_answer(
         loop=manager.get(sid)
         with use_agent_context(loop.context):identity=loop.context.workspace._publication_data_identity('joined')
         assert len(identity['parent_version_ids'])==2
-        assert len(review.authorization_requests)==1
         app.config['agent_manager']=AgentManager(client_factory=lambda **_: (_ for _ in ()).throw(AssertionError('Cold GET must not call a model')))
         cold=http.get('/api/sessions/'+sid).get_json()
         saved=next(m for m in cold['messages'] if m.get('answer_ref')==ref)

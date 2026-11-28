@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.support.scope_probe import require_session_scope
+
 import copy
 import json
 
@@ -299,22 +301,11 @@ def test_loop_profile_and_session_meta_use_scoped_facade(tmp_path, monkeypatch):
     persist_original_data(loop,"secret", pd.DataFrame({"hidden_column": [9876]}))
 
     from tests.support.publication_runtime import kernel_request_frame
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    from data_agent.agent.execution_authorization import authorize_once,require_tool_permission
     from data_agent.llm.client import ToolCall
     with use_agent_context(loop.context):
         kernel_request_frame(loop,['preview_data'],'仅读取 bound 的一行预览。')
-        loop.auxiliary_llm_client=FixedAuthorizationClient(permitted="all",business_scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['bound']],
-        'operations':['inspection'],
-        'parameter_limits':[],
-        'files':[],
-        'method_limits':[],
-        'answer_refs':[],
-        'output_limits':[]})
-        authorize_once(loop,proposed=[ToolCall('preview','preview_data',{'name':'bound','n':1})])
-        require_tool_permission(loop,'preview_data',{'name':'bound','n':1})
+        loop._grant_session_sources()
+        require_session_scope(loop,'preview_data',{'name':'bound','n':1})
         profile = loop._build_system_prompt()
         meta = loop._build_session_meta()
 
@@ -325,9 +316,7 @@ def test_loop_profile_and_session_meta_use_scoped_facade(tmp_path, monkeypatch):
 
 def test_verified_multi_parent_and_transitive_datasets_keep_exact_reader_boundary(tmp_path,monkeypatch):
     from data_agent.agent.publication.contracts import ContractError
-    from data_agent.agent.execution_authorization import authorize_once,require_tool_permission
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import FixedAuthorizationClient
     from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt
     from data_agent.tools.data_io import _record_trust_workflow
     from tests.support.publication_inputs import read_original_frame
@@ -344,36 +333,23 @@ def test_verified_multi_parent_and_transitive_datasets_keep_exact_reader_boundar
         for name in ['left','right']:
             _record_trust_workflow(session_id='s1',state=loop.context.analysis_state,dataset=name,
                 df=store.get(name),applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
-        permission={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':['transformation','inspection'],'fields':None,'row_scope':None,'allow_derived':True} for _source_name in ['left','right']],
-        'operations':['transformation','inspection'],
-        'parameter_limits':[],
-        'files':[],
-        'method_limits':[],
-        'answer_refs':[],
-        'output_limits':[]}
-        author=FixedAuthorizationClient(permitted='all',business_scope=permission)
-        loop.auxiliary_llm_client=author
-        merge={'name':'left','other_name':'right','operation':'merge','merge_on':'key','save_as':'joined'}
-        authorize_once(loop,proposed=[ToolCall('join','transform_data',merge)])
+        loop._grant_session_sources()
         rid,result=native_tool_receipt(loop,'automatic','transform_data',merge)
         assert rid and 'error' not in result,result
         rid,result=native_tool_receipt(loop,'automatic','derive_field',
             {'name':'joined','field_name':'value','expression':'value_x + value_y + 1'})
         assert rid and 'error' not in result,result
-        require_tool_permission(loop,'describe_dataset',{'name':'joined_value'})
+        require_session_scope(loop,'describe_dataset',{'name':'joined_value'})
         assert workspace.get('joined_value')['value'].tolist()==[3]
         assert workspace.get('foreign') is None and workspace.get('secret') is None
         assert workspace.derive_multi(['left','secret'],'forged',pd.DataFrame({'value':[9876]}),expression='unauthorized').startswith('Error:')
         workspace.set_metadata('joined_value','quality',{'checked':True})
         assert workspace.get_metadata('joined_value','quality')=={'checked':True}
-        assert len(author.requests)==1
     external_source_write(loop,'right',pd.DataFrame({'key':[1],'value':[99]}))
     assert read_original_frame(loop,'right')['value'].tolist()==[99]
     assert not loop.context.workspace._receipt_identity_matches('right',right_identity)
     with use_agent_context(loop.context):
-        with pytest.raises(ContractError) as rejected:require_tool_permission(loop,'describe_dataset',{'name':'joined_value'})
+        with pytest.raises(ContractError) as rejected:require_session_scope(loop,'describe_dataset',{'name':'joined_value'})
         assert rejected.value.code in {'execution_not_authorized','stale_request_source'}
 
 

@@ -154,7 +154,6 @@ def test_clean_source_ml_selection_error_keeps_same_request_correction_available
     corrected={'name':'field_source','date_col':'day','metrics':'profit',**PERIODS}
     kernel_request_frame(loop,['start_analysis',tool,'compare_periods'])
     _begin_business(loop,route,[(tool,arguments),('compare_periods',corrected)])
-    from data_agent.agent.execution_authorization import permission_identity
     permission=deepcopy(permission_identity(loop))
     _,error=native_tool_receipt(loop,route,tool,arguments)
     assert (error.get('code') or error['error_type'])=='invalid_features',error

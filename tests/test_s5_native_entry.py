@@ -38,36 +38,12 @@ def test_finite_m05_author_requires_explicit_nonempty_original(original):
     with pytest.raises(ValueError):M05Transport(original_calculation=original)
 
 
-@pytest.mark.parametrize('streaming',[False,True])
-def test_wrong_m05_original_cannot_authorize_a_second_answer(engine,streaming):
-    import pandas as pd
-    from tests.support.m05_transport import M05Transport,_original_prompts
-    from data_agent.llm.client import LLMClient
-    from data_agent.llm.request_policy import ONE_SHOT
-    from data_agent.agent.publication.accepted_answers import read_answer
-    loop,cfg=engine
-    persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12}))
-    loop.context.workspace.save_meta(loop.session_id)
-    # Wrong history selector is the only changed author input. The permission
-    # oracle still sees and authorizes the unchanged actual first question.
-    replay=M05Transport(original_calculation=_original_prompts()[0])
-    loop.client=LLMClient(model_id='private/wrong-original-negative',max_tokens=65536,transport=replay,request_policy=ONE_SHOT)
-    loop.auxiliary_llm_client=loop.client.for_purpose()
-    def run(text):
-        declare_review_original(loop,original=text)
-        return list(loop.stream_turn(text)) if streaming else loop.run_turn_structured(text)
-    run('请先计算当前记录数和amount总额，说明证据限制。')
-    state=loop.context.analysis_state
-    assert len(state.accepted_answers)==1
-    ref=state.accepted_answers[0];old=read_answer(loop.session_id,ref)
-    path=cfg.sessions_resolved/loop.session_id/ref['path'];raw=path.read_bytes()
-    run('请面向业务负责人改写，保留数字和限制。')
-    assert len(state.accepted_answers)==1
-    assert len(replay.authorization_requests)==2 and len(replay.audit_requests)==1
-    assert sum(r['tool_name']=='describe_dataset' for r in state.tool_receipts)==1
-    assert read_answer(loop.session_id,ref)==old and path.read_bytes()==raw
-
-
+# Retired with the independent execution permission (A01, P1-07/09/11). The
+# C14 reference check refused a rewrite whose proposed answer was read under a
+# different history selector. A rewrite now needs no separate permission: the
+# host validates the exact material against the current view (_stage_rewrite),
+# so a wrong selector no longer authorises anything *different*. The positive
+# witness is test_selected_python_field_rewording_retains_exact_original_receipt.
 def test_native_contract_removes_model_registration_and_repeated_parameters(engine):
     from data_agent.tools.registry import registry
     loop, _ = engine
@@ -80,19 +56,12 @@ def test_native_contract_removes_model_registration_and_repeated_parameters(engi
     ensure_request_root(loop)
     before={t['name'] for t in loop._tools_for_current_round()}
     assert 'submit_answer' in before and 'rewrite_answer' not in before
-    from data_agent.agent.execution_authorization import authorize_once
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    front=FixedAuthorizationClient(permitted=('describe_dataset',))
-    previous_auxiliary=loop.auxiliary_llm_client
-    try:
-        loop.auxiliary_llm_client=front
-        from data_agent.llm.client import ToolCall
-        authorize_once(loop,proposed=[ToolCall('actual_proposal','describe_dataset',{'name':'orders','record_count':True})])
-    finally:
-        loop.auxiliary_llm_client=previous_auxiliary
-    assert len(front.requests)==1
-    assert front.requests[0]['current_request']['text']=='请描述当前orders数据。'
-    assert front.requests[0]['binding']['request_id']=='native-contract-view'
+    from data_agent.llm.client import ToolCall
+    loop._grant_session_sources()
+
+
+
+
     tools = {t['name']: t for t in loop._tools_for_current_round()}
     assert 'record_analysis_plan' not in registry.tool_names
     assert {'describe_dataset', 'submit_answer'} <= tools.keys()
@@ -124,7 +93,6 @@ def test_synthetic_retired_registration_crosses_current_sdk_without_regaining_au
         nonlocal main_count
         purpose=_request_purpose.get();requests.append({'purpose':purpose,'request':{k:deepcopy(v) for k,v in kwargs.items() if k not in {'api_key','api_base'}}})
         assert kwargs['num_retries']==0
-        if purpose=='execution_authorization':pytest.fail('Retired unoffered registration cannot create a C14 proposal')
         if purpose=='publication_review':
             view=json.loads(kwargs['messages'][-1]['content'])
             wire={'command':'submit_review','decisions':{slot:{'disposition':'gap','reason':'旧登记未执行统计，原问结果仍缺。'} for slot in view['parts']}}
@@ -153,7 +121,6 @@ def test_synthetic_retired_registration_crosses_current_sdk_without_regaining_au
     raw=next(c['function']['arguments'] for m in loop.messages for c in m.get('tool_calls',[])
              if c['function']['name']=='record_analysis_plan')
     assert json.loads(raw)==submitted
-    assert all(r['purpose']!='execution_authorization' for r in requests)
     assert main_count==2 and sum(r['purpose']=='publication_review' for r in requests)==1
     assert len(state.accepted_answers)==1
     for ref in state.accepted_answers:
@@ -245,8 +212,6 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     else:
         assert all(o['status'] == 'answered' for o in second['requirement_outcomes'])
     assert len(transport.audit_requests) == 2
-    ref, = [r for r in transport.authorization_requests if r.get('proposed_rewrite')]
-    assert ref['proposed_rewrite']['answer_ref']['answer_id'] == first['answer_id']
     materials = transport.rewrite_materials
     assert len(materials) == (2 if fault == 'diag12_upgrade' else 1)
     assert all(m['body'] == first['body'] and m['answer_id'] == first['answer_id'] for m in materials)
@@ -258,8 +223,6 @@ def test_native_two_turns_use_real_producer_and_exact_answer_once(engine, stream
     from data_agent.tools.registry import registry
     assert all(binding['method_parameters']==registry.get('describe_dataset').effective_arguments(receipt['arguments'])
                for receipt,(binding,_) in zip(receipts,originals))
-    assert len(transport.authorization_requests)==2
-    assert sum(r['current_request']['text']==original for r in transport.authorization_requests)==1
 
 
 @pytest.mark.parametrize('fault', ['source', 'cancel', 'owner'])
@@ -273,9 +236,7 @@ def test_frame_change_cannot_create_native_step_or_execute(engine, fault):
     loop.messages = [{'role':'user','content':'计算记录数及amount合计','request_id':'original'}]
     loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
     loop._publication_request_source = request_source_view(loop)
-    from tests.support.execution_authorization import authorize_existing_request
     from data_agent.llm.client import ToolCall
-    authorize_existing_request(loop,permitted=('describe_dataset',),proposed=[ToolCall('original_count','describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})])
     loop._get_system_prompt()
     frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = frame
@@ -340,7 +301,7 @@ def test_original_non_describe_native_choices_reach_real_products(engine,streami
     persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=30),
         'x':range(1,31),'amount':range(1,31)}))
     loop.context.workspace.save_meta(loop.session_id)
-    model=_NativeProductModel('计算当前原方法的完整结果','orders',tool,args,[],product_filters=[{'kind':'claim','tool':tool}], authorization_permissions='all')
+    model=_NativeProductModel('计算当前原方法的完整结果','orders',tool,args,[],product_filters=[{'kind':'claim','tool':tool}])
     loop.client=model;loop.auxiliary_llm_client=model
     text='请列出当前会话可见数据；找不到 missing_orders 时只说明缺口。' if tool=='list_data' else '请实际计算当前orders的'+tool+'完整结果，保留方法边界。'
     declare_review_original(loop,original=text)
@@ -393,7 +354,7 @@ def test_native_empty_catalog_is_bound_metadata_and_does_not_fabricate_data(engi
         assert store.persist_dataset(loop.session_id,name)
     store.save_meta(loop.session_id)
     loop.context.workspace=store
-    model=_NativeProductModel('核当前可见目录',None,'list_data',{},[], authorization_permissions='all')
+    model=_NativeProductModel('核当前可见目录',None,'list_data',{},[])
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='核当前可见数据目录；没有文件时说明缺口。')
     result=list(loop.stream_turn('核当前可见数据目录；没有文件时说明缺口。')) if streaming else loop.run_turn_structured('核当前可见数据目录；没有文件时说明缺口。')
@@ -409,7 +370,7 @@ def test_native_receipt_cannot_rewrite_original_selected_parameters(engine,later
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.publication.contracts import ContractError
     loop,_=engine
-    model=_NativeProductModel('计算amount分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[], authorization_permissions='all')
+    model=_NativeProductModel('计算amount分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[])
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='计算orders中amount的原分布。')
     loop.run_turn_structured('计算orders中amount的原分布。')
@@ -430,7 +391,7 @@ def test_completed_requests_do_not_consume_future_execution_plan_capacity(engine
     loop,_=engine
     originals=[]
     for turn in range(13):
-        model=_NativeProductModel('本次只核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
+        model=_NativeProductModel('本次只核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[],product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
         loop.client=model;loop.auxiliary_llm_client=model
         declare_review_original(loop,original=f'第{turn+1}个独立请求，请核orders当前记录数。')
         result=loop.run_turn_structured(f'第{turn+1}个独立请求，请核orders当前记录数。')
@@ -450,7 +411,7 @@ def test_new_native_call_keeps_prior_failure_without_borrowing_its_step(engine,m
     from data_agent.tools import eda
     loop,_=engine
     state=loop.context.analysis_state
-    model=_NativeProductModel('计算分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[], authorization_permissions='all')
+    model=_NativeProductModel('计算分布','orders','distribution_analysis',{'name':'orders','columns':'amount'},[])
     loop.client=model;loop.auxiliary_llm_client=model
     with monkeypatch.context() as fault:
         fault.setattr(eda,'_distribution_columns',lambda *a,**kw:(_ for _ in ()).throw(ValueError('frozen original execution failure')))
@@ -462,7 +423,7 @@ def test_new_native_call_keeps_prior_failure_without_borrowing_its_step(engine,m
     outputs=get_config().sessions_resolved/loop.session_id/'tool_outputs'
     dispatches={p:p.read_bytes() for p in outputs.glob('dispatch_*_detail.json')}
     assert dispatches and not any(r['tool_name']=='distribution_analysis' for r in state.tool_receipts)
-    model=_NativeProductModel('独立核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[], authorization_permissions='all')
+    model=_NativeProductModel('独立核记录数','orders','describe_dataset',{'name':'orders','record_count':True},[])
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='另一个独立请求：只核orders记录数。')
     result=loop.run_turn_structured('另一个独立请求：只核orders记录数。')
@@ -501,7 +462,6 @@ def test_real_feedback_repair_keeps_original_header_method_and_limit_positions(e
     assert len(feedback)==1 and json.loads(feedback[0]['content'])['code']=='terminal_parts_repair'
     before,after=[view for view in transport.main_views if expand_presentation_slots(view)][-2:]
     assert {row['slot'] for row in transport.original_presentation}<={row['slot'] for row in expand_presentation_slots(after)}
-    assert len(transport.authorization_requests)==len(transport.audit_requests)==1
     assert sum(row['tool_name']=='describe_dataset' for row in state.tool_receipts)==1
     raw=(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()
     view,_=build_view(answer,'turn');assert view['method_detail_status']=='complete'
@@ -531,7 +491,6 @@ def test_real_feedback_repair_cannot_move_position_or_reuse_changed_source_or_ru
     if streaming:list(loop.stream_turn(original))
     else:loop.run_turn_structured(original)
     assert len([m for m in loop.messages if m.get('context_kind')=='terminal_feedback'])==1
-    assert len(transport.authorization_requests)==1 and sum(r['tool_name']=='describe_dataset' for r in loop.context.analysis_state.tool_receipts)==1
     if drift=='move':
         answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
         assert 'Verified metric' not in answer['body'] and '999999' not in answer['body']

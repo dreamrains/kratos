@@ -153,12 +153,9 @@ def test_normal_app_discovery_scope_is_transparent_and_data_answer_remains_real(
     class Observe(_NativeProductModel):
 
         def chat(self, *args, **kwargs):
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kwargs.get('tools')):
-                return super().chat(*args, **kwargs)
             self.schemas_seen.append(kwargs.get('tools'))
             return super().chat(*args, **kwargs)
-    script = Observe(content, 'experiment', 'describe_dataset', {'name': 'experiment'}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}}], [('tool_search', {'keyword': keyword})], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'rows'}], authorization_permissions='all')
+    script = Observe(content, 'experiment', 'describe_dataset', {'name': 'experiment'}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}}], [('tool_search', {'keyword': keyword})], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'rows'}])
     script.schemas_seen = []
     manager = AgentManager(client_factory=lambda **kw: script, auxiliary_client_factory=lambda: script)
     app = create_app()

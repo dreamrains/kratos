@@ -150,12 +150,6 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request, authorization_response
-            if is_authorization_request(kw.get('tools')):
-                request = json.loads(messages[-1]['content'])
-                assert request['current_request']['text'] == self.content
-                self.authorization_requests = getattr(self, 'authorization_requests', []) + [deepcopy(request)]
-                return authorization_response(request, permitted='none' if self.phase == 'followup' else 'all', answer_id=self.original_id if self.phase == 'followup' else None)
             if self.phase == 'followup':
                 if is_publication_review(system):
                     self.delegate.expected_root_kind = 'presentation'
@@ -191,7 +185,7 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
                     current_view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                     source = _NativeProductModel.current_upload_source(current_view, self.tickets[replace_name])
                     actions = [('reload_data', {'source': source, 'name': replace_name}), ('replace_current_analysis_source', {'data': replace_name, 'replacement': replace_name})] + copies + actions
-                self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1], expected_result_available=False, terminal_content=terminal, batch_actions=True, reload_targets=[replace_name] if self.phase == 'changed' else [], authorization_permissions='all')
+                self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], [], actions[:-1], expected_result_available=False, terminal_content=terminal, batch_actions=True, reload_targets=[replace_name] if self.phase == 'changed' else [])
                 self.delegate.review_texts.add(method_text)
                 self.delegate.review_originals.update(self.authored_originals)
                 self.delegate.tickets = {} if self.phase == 'changed' else dict(self.tickets)
@@ -409,7 +403,6 @@ def _f1_native_lifecycle(engine, tmp_path, monkeypatch):
         assert method_text in answer['body']
     assert len(frames[3]) == 5 and all(('control_group' not in frame.columns for frame in frames))
     assert all((3 in [c['value'] for c in answer['source_snapshot']['claims'] if c['target'].get('dataset') == names[2] and c['label'] == '记录数'] for answer in [first, latest]))
-    assert len(model.audits) == len(model.authorization_requests) == 3
     assert not any((r['tool_name'] == 'causal_analysis' for r in final_state.tool_receipts))
     method_gap = dict(remaining='AC17 original per-metric method explanations are incomplete; fixed text is not natural acceptance', signed=False)
     accepted = lambda a: {t['ref'] for t in a['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}

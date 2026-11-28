@@ -24,9 +24,8 @@ def test_review_has_only_assigned_duties_and_no_coverage_slots(http_engine):
 
     prompt = '说明所需字段和限制。'
     content = '比较之前应先核对分组和观察口径。'
-    author = ReceiptAuthor([], lambda row: False, [{'purpose': 'knowledge', 'text': content}], authorization_permissions='all')
-    reviewer = RemainingReview(authorization_permissions='all')
-    reviewer.authorization_permissions = 'none'
+    author = ReceiptAuthor([], lambda row: False, [{'purpose': 'knowledge', 'text': content}])
+    reviewer = RemainingReview()
     requests = []
     app, manager = _app(fixed_client(author, requests), fixed_client(reviewer, requests))
     sid = 'review_duty_only'

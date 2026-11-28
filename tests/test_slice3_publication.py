@@ -106,7 +106,6 @@ def test_original_i02_composite_question_keeps_actual_input_and_complete_total(e
     assert not any(r['tool_name']=='export_conversation' for r in loop.context.analysis_state.tool_receipts)
 
 
-
 def _p4_load(loop,cfg,name='sales',values=(1.,2.,3.,4.)):
     from tests.support.publication_inputs import load_original_input
     frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=len(values)),'amount':values});path=cfg.workspace_resolved/(name+'.csv');path.parent.mkdir(parents=True,exist_ok=True);frame.to_csv(path,index=False);loaded,result=load_original_input(loop,path,name);assert loaded,result
@@ -145,7 +144,7 @@ def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(e
             if '</accepted_answer_contract>\n' in system:
                 self.primary_views.append(json.loads(system.split('</accepted_answer_contract>\n',1)[1]))
             return super().chat(messages,system=system,**kwargs)
-    model=Model(original, 'sales', None, None, [], actions, expected_root_kind='result', authorization_permissions='all')
+    model=Model(original, 'sales', None, None, [], actions, expected_root_kind='result')
     loop.client=loop.auxiliary_llm_client=model
     actual=loop._invoke_tool;seen={}
     def invoke(call,round,frame,**kwargs):
@@ -202,7 +201,6 @@ def test_original_cp01_real_late_result_and_evidence_invalidate_early_snapshot(e
         'timing':timing,'early':seen['early_dict'],'answer':answer,'commit_error':seen.get('commit_error'),
         'scope':'Normal current tool chain; bounded internal candidate/commit stress; no natural Provider conclusion',
         'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
-
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -275,7 +273,7 @@ def test_original_cp02_same_receipt_changed_semantics_cannot_reuse_old_answer(en
     from data_agent.session.history import load_session
     loop,cfg=engine;_p4_load(loop,cfg)
     original='交付sales当前amount合计，完整保留实际限制和验证边界。'
-    model=_NativeProductModel(original,'sales','describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']},[], authorization_permissions='all')
+    model=_NativeProductModel(original,'sales','describe_dataset',{'name':'sales','record_count':False,'sum_columns':['amount']},[])
     loop.client=loop.auxiliary_llm_client=model
     seen=[]
     def mutate(loop):
@@ -335,9 +333,6 @@ def test_original_cp02_same_receipt_changed_semantics_cannot_reuse_old_answer(en
         ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-
-
-
 def test_original_s04_normal_nonblocking_method_question_failed_tool_never_verified(engine,tmp_path):
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.web.app import create_app
@@ -355,12 +350,11 @@ def test_original_s04_normal_nonblocking_method_question_failed_tool_never_verif
     args={'code':"get_dataset('sales');raise ValueError('expected failed actual calculation')",'inputs':['sales'],
         'outputs':[{'key':'never_computed','kind':'measurement'}]}
     model=_NativeProductModel(content,'sales','run_python',args,[],[
-        ('describe_dataset',{'name':'sales','record_count':True,'sum_columns':[]})], authorization_permissions='all')
+        ('describe_dataset',{'name':'sales','record_count':True,'sum_columns':[]})])
     frame=pd.DataFrame({'amount':[1.,2.,3.,4.]})
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_s04_failed',expected_status='failed')
     assert answer is None and not loop.context.analysis_state.accepted_answers
     assert [c for c in model.calls if c!='tool_search']==['start_analysis','describe_dataset','run_python']
-    assert len(model.authorization_requests)==1
     assert not model.terminal_requests and not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='run_python']
     from tests.support.publication_runtime import assert_native_failure
     record=json.loads((tmp_path/'joint-normal-final.json').read_text('utf-8'))
@@ -380,8 +374,6 @@ def test_original_s04_normal_nonblocking_method_question_failed_tool_never_verif
         assert cold.status_code==200 and 'inflight_reply' not in cold.get_json()
     (tmp_path/'s04-failed-original.json').write_text(json.dumps(dict(view=view,calls=model.calls,
         blocked=['terminal after fatal tool failure','md/html: no AcceptedAnswer'],Provider=0),ensure_ascii=False,indent=2),'utf8')
-
-
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -548,16 +540,13 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
     class Model(_NativeProductModel):
         def __init__(self):
             super().__init__(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1],
-                expected_result_available=False,batch_actions=case!='budget_missing', authorization_permissions='all')
+                expected_result_available=False,batch_actions=case!='budget_missing')
             self.drafts=[];self.closed=[]
         def chat(self,messages,system='',tools=None,**kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
-                return super().chat(messages,system=system,tools=tools,**kw)
             if is_publication_review(system):return super().chat(messages,system=system,tools=tools,**kw)
             offered={(tool['function'] if 'function' in tool else tool)['name'] for tool in tools or []}
             # Exhaustion closes execution while the same typed publication
@@ -605,14 +594,6 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
     (tmp_path/'p5-normal.json').write_text(json.dumps(dict(case=case,answer=answer,calls=model.calls,drafts=model.drafts,proof_gaps=proof_gaps,original_answers=originals,tool_calls=loop.context.turn_state.tool_calls,max_tool_calls=loop.context.turn_state.budget.max_tool_calls,Provider=0,visual='unassessed'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-
-
-
-
-
-
-
-
 def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_original_facts(engine, tmp_path):
     from copy import deepcopy
     from tests.test_trusted_publication_runtime import _NativeProductModel
@@ -648,15 +629,6 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
-                if self.current is not None:
-                    from tests.support.execution_authorization import authorization_response
-                    request = json.loads(messages[-1]['content'])
-                    self.authorization_requests.append(deepcopy(request))
-                    return authorization_response(request, permitted=(), answer_id=self.original_answer_id)
-                self.authorization_permissions = 'all'
-                return super().chat(messages, system, tools, **kw)
             if is_publication_review(system):
                 q = json.loads(messages[-1]['content'])
                 decisions = {t: 'accept' for t in script_text.values()}
@@ -676,7 +648,7 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
             self.style_sources[text] = style or expected
             from data_agent.llm.client import ToolCall
             return rewrite_response(view, source_answer=next((k for k, aid in view['answer_slots'].items() if aid == self.original_answer_id)), audience=style or expected, scope=scope or 'turn', content=[{'purpose': 'interpretation', 'text': script_text[expected]}], call_id='style_rewrite_' + str(len(self.policies)))
-    model = Model(content, 'sales', 'describe_dataset', {'name': 'sales'}, [{'kind': 'measurement', 'scope': {'datasets': ['sales'], 'quantity': 'rows'}}], authorization_permissions='all')
+    model = Model(content, 'sales', 'describe_dataset', {'name': 'sales'}, [{'kind': 'measurement', 'scope': {'datasets': ['sales'], 'quantity': 'rows'}}])
     loop, original = _joint_http_answer(engine, tmp_path, model, ['sales'], [pd.DataFrame({'身份': ['经理', '经理', '经理'], 'amount': [10.0, 20.0, 30.0]})], 'original_a08_normal')
     model.original_answer_id = original['answer_id']
     sid = loop.session_id
@@ -730,7 +702,6 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
         frame = RequestFrame.capture(current_loop, tools=[terminal_tool_definition(current_loop)])
         before_state = deepcopy(current_loop.context.analysis_state.__dict__)
         before_history = load_session(sid)
-        before_requests = (len(model.authorization_requests), len(model.audit_requests))
         for invalid_scope in ('project', 'global', '', None, 7):
             invalid = Response(tool_calls=[ToolCall('invalid_scope', 'submit_answer', dict(source_answer='answer_0', audience='plain', scope=invalid_scope, content=[]))])
             invalid.request_frame = frame
@@ -739,7 +710,6 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
             assert rejected.value.code == 'typed_terminal_schema'
             assert current_loop.context.analysis_state.__dict__ == before_state
             assert load_session(sid) == before_history
-            assert (len(model.authorization_requests), len(model.audit_requests)) == before_requests
             assert original_path.read_bytes() == original_bytes
     later = []
     for text, audience in [('后续都用通俗表达。', 'plain'), ('以后改为专业技术表达。', 'technical')]:
@@ -963,7 +933,7 @@ def test_original_ac33_ac35_normal_agentloop_original_chart_table_and_local_gap(
             if response.tool_calls and response.tool_calls[0].name == 'submit_answer':
                 self.drafts.append(response.tool_calls[0].arguments)
             return response
-    model = Model(content, 'sales', 'create_chart', args, specs, preparatory_calls=preparation, product_filters=[{'kind': 'claim', 'tool': 'top_n'}, {'kind': 'artifact', 'tool': 'create_chart'}], terminal_content=[{'purpose': 'interpretation', 'text': before, 'position': 'before_products'}, {'purpose': 'limitation', 'text': after, 'position': 'after_products'}] if case == 'references' else [], authorization_permissions='all')
+    model = Model(content, 'sales', 'create_chart', args, specs, preparatory_calls=preparation, product_filters=[{'kind': 'claim', 'tool': 'top_n'}, {'kind': 'artifact', 'tool': 'create_chart'}], terminal_content=[{'purpose': 'interpretation', 'text': before, 'position': 'before_products'}, {'purpose': 'limitation', 'text': after, 'position': 'after_products'}] if case == 'references' else [])
     loop, answer = _joint_http_answer(engine, tmp_path, model, names, frames, 'original_chart_' + case, expected_status='failed' if case == 'validation' else 'completed')
     if case == 'validation':
         from tests.support.publication_runtime import assert_native_failure
@@ -1022,8 +992,6 @@ def test_original_i02_normal_question_keeps_sum_and_save_fault_identity(http_eng
     model=_NativeProductModel(content,'sales','describe_dataset',
         {'name':'sales','record_count':False,'sum_columns':['amount']},[],preparatory,
         terminal_content=[{'purpose':'limitation','text':limitation}],expected_result_available=False,
-        authorization_permissions=('load_data','tool_search','describe_dataset','run_python') if fault=='python' else
-                                  ('load_data','tool_search','describe_dataset'),
         product_filters=[{'kind':'claim','dataset':'sales','metric':'amount','statistic':'sum'}])
     model.review_texts.add(limitation)
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
@@ -1048,7 +1016,6 @@ def test_original_i02_normal_question_keeps_sum_and_save_fault_identity(http_eng
     assert owner['content']==answer['body']==end['reply_content']
     assert any(c['value']==60 and c['target'].get('statistic')=='sum' for c in answer['source_snapshot']['claims'])
     assert limitation in answer['body'] and answer['requirement_outcomes'][0]['status']=='partial'
-    assert len(model.authorization_requests)==len(model.audit_requests)==1
     path=cfg.sessions_resolved/sid/owner['answer_ref']['path'];raw=path.read_bytes()
     assert any(m.get('answer_ref')==owner['answer_ref'] for m in refreshed['messages'])
     app.config['agent_manager']=AgentManager(client_factory=lambda **kw:object(),auxiliary_client_factory=lambda:object())
@@ -1094,7 +1061,7 @@ def test_original_cp01_normal_eighth_action_late_total_preserves_preview_and_sav
              dict(kind='measurement', scope=dict(datasets=['sales'], metrics=['amount'], quantity='sum')),
              dict(kind='interpretation', scope=dict(datasets=['sales'], metrics=['amount']))]
     author = _NativeProductModel(content, 'sales', *note('晚到原合计','describe_dataset'), specs,
-        actions, terminal_content=[dict(purpose='interpretation', text=text)], authorization_permissions='all')
+        actions, terminal_content=[dict(purpose='interpretation', text=text)])
     # Observe the original eighth action boundary while the actual complete
     # SDK batch keeps the one C14. The observer supplies no tool result/vote.
     original_execute = registry.execute

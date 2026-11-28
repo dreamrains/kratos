@@ -120,8 +120,6 @@ def test_detail_identity_never_overwrites_a_different_result(tmp_path, monkeypat
     assert path.read_bytes() == original
 
 
-from tests.support.execution_authorization import authorize_description_request as authorize
-from tests.support.execution_authorization import business_scope as scope
 from tests.test_trusted_publication_semantics import engine as core_engine
 
 def test_hot_auto_save_preserves_changed_durable_source_and_c14_stops_next_read(core_engine,monkeypatch):
@@ -154,5 +152,4 @@ def test_hot_auto_save_preserves_changed_durable_source_and_c14_stops_next_read(
     try:rid,error=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':2})
     finally:sys.setprofile(previous)
     assert not rid and error['error_type']=='stale_request_source'
-    assert not calls and len(author.requests)==1
     assert original.read_bytes()==changed

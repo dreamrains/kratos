@@ -42,7 +42,7 @@ def test_f1_normal_original_nine_metrics_first_explicit_cost_or_missing_cost_kee
     actions = [('describe_dataset', dict(name=names[1], record_count=True, sum_columns=[]))] + accounting + profile
     text = '成本核查：本次按原请求明确的成本列核账，缺列时收益未知，未知不补零。付费ARPU的分母未核，不代填该指标。连续付费次数变化不证明省钱卡的刺激效果；对照与因果结论仍未完成。'
     model = _NativeOriginalModel(content, '', actions[-1][0], actions[-1][1], [], actions[:-1],
-        expected_result_available=False, terminal_content=[{'purpose': 'limitation', 'text': text}], batch_actions=True, authorization_permissions='all')
+        expected_result_available=False, terminal_content=[{'purpose': 'limitation', 'text': text}], batch_actions=True)
     loop, answer = _joint_http_answer(engine, tmp_path, model, names, frames, 'f1_cost_' + cost)
     tables = {c['target']['dataset']: c['value'] for c in answer['source_snapshot']['claims']
         if c['basis_refs'][0]['tool_name'] == 'preview_data' and c['basis_refs'][0]['result_path'] == ['data']}

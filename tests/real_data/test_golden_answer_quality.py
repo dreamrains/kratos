@@ -75,10 +75,6 @@ def test_soft_dimensions_complete():
         assert all(k in spec for k in ("name", "what", "anchor_1", "anchor_3", "anchor_5"))
 
 
-
-
-
-
 class _FakeState:
     def __init__(self, evidence, verification_reports=None):
         self.evidence_records = evidence
@@ -87,14 +83,6 @@ class _FakeState:
         self.cleaning_logs = []
         self.file_relationships = []
         self.data_understanding_bundles = []
-
-
-
-
-
-
-
-
 
 
 from data_agent.agent import quality_judge as qj
@@ -295,7 +283,6 @@ def test_live_smoke_single_scenario():
     assert isinstance(out["soft"]["absolute"], dict)
 
 
-
 def test_retained_driver_stages_tickets_without_parsing_or_guessing_a_card(tmp_path,monkeypatch):
     from data_agent.config import get_config
     from data_agent.agent.loop import AgentLoop
@@ -455,7 +442,7 @@ def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(eng
     model,result=run(loop,'报告orders的amount原合计。',[
         ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
         product_filters=[{'kind':'claim','tool':'describe_dataset','statistic':'sum','metric':'amount'}] if selected else [],
-        authorization_permissions='all')
+        )
     state=loop.context.analysis_state
     reference=deepcopy(state.accepted_answers[-1])
     answer=read_answer(loop.session_id,reference)
@@ -494,7 +481,6 @@ def test_measurement_reads_normal_saved_aa_and_an_independent_original_value(eng
     unknown=measure_evidence(answer['body'],state,answer_ref=reference)
     assert unknown['status']=='not_evaluated',unknown
     assert path.read_bytes()==original
-    assert len(model.authorization_requests)==len(model.audit_requests)==1
     assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==1
 
 

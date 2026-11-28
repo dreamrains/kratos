@@ -94,7 +94,7 @@ def test_mixed_consultation_keeps_explicit_result_obligation(engine,monkeypatch,
     from tests.support.publication_runtime import _NativeProductModel, published_refs
     client=_NativeProductModel(content,'orders','describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']},[],
         terminal_content=[{'purpose':'knowledge','text':'A mean divides a total by the observation count.'}],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'mean','metric':'amount'}], authorization_permissions='all')
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'mean','metric':'amount'}])
     loop.client=client;loop.auxiliary_llm_client=client
     if streaming:
         declare_review_original(loop,original=content)
@@ -136,7 +136,7 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine, monk
     args = {'name': 'orders', 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': col, 'functions': ['sum']} for col in ['amount', 'coupon', 'channel']]}
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    question_author = AppClient(loop, 'transform_data', args, preparatory_calls=[('start_analysis', {'datasets': ['orders']}), ('ask_user_question', {'question': '确认账面计算公式', 'options': [], 'measurement_mapping': encode(mapping)})], authorization_permissions='all')
+    question_author = AppClient(loop, 'transform_data', args, preparatory_calls=[('start_analysis', {'datasets': ['orders']}), ('ask_user_question', {'question': '确认账面计算公式', 'options': [], 'measurement_mapping': encode(mapping)})])
     loop.client = loop.auxiliary_llm_client = question_author
     declare_review_original(loop, original=content)
     suspended = loop.run_turn_structured(content)
@@ -148,7 +148,7 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine, monk
     if choice == 'changed_data':
         external_source_write(loop, 'orders', pd.DataFrame({'group': ['c'], 'amount': [100], 'coupon': [2], 'channel': [1]}))
     args = {'name': 'orders', 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': col, 'functions': ['sum']} for col in ['amount', 'coupon', 'channel']]}
-    calculation_author = AppClient(loop, 'transform_data', args, authorization_permissions='all')
+    calculation_author = AppClient(loop, 'transform_data', args)
     calculation_author.native.expected_result_available = expected is not None
     calculation_author.native.product_filters = [{'kind': 'claim', 'tool': 'transform_data', 'dataset': 'orders', 'statistic': 'accounting_net'}]
     declare_review_original(calculation_author, original=content)
@@ -163,7 +163,6 @@ def test_confirmed_accounting_formula_uses_only_original_group_sums(engine, monk
         body = ''.join((e['text'] for e in events if e['type'] == 'text_delta'))
     else:
         body = loop.resume_turn(record.confirmation_id, response, expected_version=record.version, idempotency_key='accounting_choice').content
-    assert len(question_author.native.authorization_requests) == 1 and (not calculation_author.native.authorization_requests)
     if choice == 'changed_data':
         current = service.get(loop.session_id, record.confirmation_id)
         assert current.status.value == 'expired' and current.response is None
@@ -195,7 +194,6 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     persist_original_data(loop,"orders",pd.DataFrame({"group":["a","b"],"amount":[60,60],"coupon":[12,12],"channel":[5,5]}))
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry())
     from tests.test_native_business_contracts import seed
-    from tests.support.execution_authorization import authorize_existing_request
     from data_agent.llm.client import ToolCall
     seed(loop)
     previous=None
@@ -210,10 +208,6 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
             loop.context.analysis_state.requirement_revision+=1
         current=next(r for r in loop.context.analysis_state.answer_requirements if r["source_message_ref"]==source and r["lifecycle_status"]=="active")
         previous=current["id"]
-        authorize_existing_request(loop,permitted=('ask_user_question','start_analysis','transform_data'),
-            proposed=[ToolCall('mapping_constructor_'+str(i),'ask_user_question',{'measurement_mapping':{
-                'exact_span':'账面净收益','dataset':'orders','column':'amount',
-                'cost_scopes':[['coupon'],['coupon','channel']]}})])
         execute(loop,'start_analysis',{'datasets':['orders'],'obligations':[
             {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['账面净收益'],'quantity':'value'}}]})
         history=load_canonical_history(loop.session_id)
@@ -239,7 +233,7 @@ def test_no_data_prompt_preserves_consultation_route(http_engine,monkeypatch,kin
         expected_result_available=False if needs_data else True,
         expected_root_kind=kind,terminal_content=[{'purpose':'limitation' if needs_data else 'knowledge',
             'text':'No current dataset supports this computation; provide the amount data first.' if needs_data else
-                   'Regression describes a conditional relationship; association alone does not prove causation.'}], authorization_permissions='all')
+                   'Regression describes a conditional relationship; association alone does not prove causation.'}])
     loop=AgentLoop(client=author,session_id='no-data-consultation')
     loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
@@ -265,7 +259,7 @@ def test_confirmation_record_change_before_commit_preserves_prior_history(engine
     args={'name':'orders','record_count':True,'sum_columns':['amount']}
     model=_NativeProductModel(original,'orders','describe_dataset',args,[],[
         ('start_analysis',{'datasets':['orders']}),
-        ('ask_user_question',{'measurement_mapping':{'exact_span':'金额','dataset':'orders','column':'amount'}})], authorization_permissions='all')
+        ('ask_user_question',{'measurement_mapping':{'exact_span':'金额','dataset':'orders','column':'amount'}})])
     model.coalesce_tools={'start_analysis','ask_user_question','describe_dataset'}
     model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders'}]
     loop.client=loop.auxiliary_llm_client=model
@@ -310,7 +304,7 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
     formula_args = {'name': 'orders', 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': col, 'functions': ['sum']} for col in ['amount', 'coupon', 'channel']]}
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    question_author = AppClient(loop, 'transform_data', formula_args, preparatory_calls=[('start_analysis', {'datasets': ['orders']}), ('ask_user_question', {'question': '确认账面计算公式', 'options': [], 'measurement_mapping': encode(mapping)})], authorization_permissions='all')
+    question_author = AppClient(loop, 'transform_data', formula_args, preparatory_calls=[('start_analysis', {'datasets': ['orders']}), ('ask_user_question', {'question': '确认账面计算公式', 'options': [], 'measurement_mapping': encode(mapping)})])
     loop.client = loop.auxiliary_llm_client = question_author
     if streaming:
         declare_review_original(loop, original=content)
@@ -328,11 +322,10 @@ def test_actual_question_tool_generates_host_accounting_options_and_resumes_same
     assert current_source != 'msg_prior_accounting'
     chosen = record.options[1]
     assert not any((r['tool_name'] == 'transform_data' for r in loop.context.analysis_state.tool_receipts))
-    assert len(question_author.native.authorization_requests) == 1
     assert json.loads(chosen.value)['cost_columns'] == ['coupon', 'channel'] and 'SUM' in chosen.description
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = AppClient(loop, 'transform_data', {'name': 'orders', 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': col, 'functions': ['sum']} for col in ['amount', 'coupon', 'channel']]}, authorization_permissions='all')
+    loop.client = AppClient(loop, 'transform_data', {'name': 'orders', 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': col, 'functions': ['sum']} for col in ['amount', 'coupon', 'channel']]})
     loop.client.native.product_filters=[{'kind':'claim','tool':'transform_data','dataset':'orders','statistic':'accounting_net'}]
     loop.auxiliary_llm_client = loop.client
     declare_review_original(loop, original=content)
@@ -364,11 +357,8 @@ def test_existing_rehearsal_emits_only_current_draft_and_bounded_audit(engine,ma
     trace=RunTrace(cfg.workspace_resolved.parent)
     dataset="action_sales" if kind=="conditional_action" else "f_sales"
     content='【'+marker+'】'+('有条件行动建议' if kind=='conditional_action' else '当前原始金额和记录数')
-    client=ScriptedClient(trace,authorization_oracle={content:[
-        'tool_search','load_data','start_analysis',tool,'record_evidence_record']})
+    client=ScriptedClient(trace)
     from tests.support.publication_inputs import original_file_grants
-    client.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',
-        ['F-ACTION.csv' if kind=='conditional_action' else 'F-SALES.csv'])
     loop.client=loop.auxiliary_llm_client=client
     declare_review_original(loop,original=content)
     events=list(loop.stream_turn(content))
@@ -469,7 +459,7 @@ def test_current_branch_inherits_chat_and_continues_with_independent_authority(e
             persist_original_data(child,"orders",pd.DataFrame({"amount":[99]}))
             from tests.support.publication_runtime import _NativeProductModel
             child.auxiliary_llm_client=_NativeProductModel('',None,None,{},[],
-                authorization_permissions=('describe_dataset',))
+                )
             request(child,"计算分支记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
             execute(child,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":[]})
             current=component_snapshot(child)
@@ -496,43 +486,13 @@ def test_branch_cannot_promote_tampered_parent_answer_or_legacy_runtime(engine):
     with pytest.raises(ValueError):require_writable(old["session_id"])
 
 
-@pytest.mark.parametrize('streaming', [False, True])
-@pytest.mark.parametrize('tool,args', [('describe_dataset', {'name': 'orders'}), ('run_python', {'code': "get_dataset('orders')['amount'].sum()"})])
-def test_pure_consultation_blocks_unrequested_execution_before_registry(engine, monkeypatch, streaming, tool, args):
-    from data_agent.session.history import load_session
-    from data_agent.agent.publication.accepted_answers import read_answer
-    loop, _ = engine
-    content = '只解释相关与因果，不计算我的数据'
-    executed = []
-    original = registry.execute
-
-    def spy(name, parameters):
-        executed.append(name)
-        return original(name, parameters)
-    monkeypatch.setattr(registry, 'execute', spy)
-    from tests.test_native_business_contracts import seed as _qualify_original_inputs
-    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = loop.auxiliary_llm_client = AppClient(loop, tool, args, authorization_permissions='none')
-    if streaming:
-        declare_review_original(loop, original=content)
-        events = list(loop.stream_turn(content))
-        assert not [e for e in events if e['type'] in {'error', 'suspended'}], events
-        assert len([e for e in events if e['type'] == 'text_delta']) == 1
-    else:
-        declare_review_original(loop, original=content)
-        assert loop.run_turn_structured(content).content
-    assert executed == [], 'model suggested an execution, but pure consultation did not authorize it'
-    assert len(loop.client.native.authorization_requests) == (0 if tool == 'run_python' else 1)
-    assert len(loop.client.native.audit_requests) == 1
-    if tool == 'run_python':
-        issues = [m['tool_issue'] for m in loop.messages if m.get('tool_issue', {}).get('tool_name') == tool]
-        assert [i['code'] for i in issues] == ['tool_not_offered']
-    assert loop.client._permission_bad_requests, 'The original bad main proposal must actually be emitted'
-    ref = load_session(loop.session_id)['messages'][-1]['answer_ref']
-    answer = read_answer(loop.session_id, ref)
-    assert not answer['source_snapshot']['claims'] and answer['audit_status'] == 'reviewed'
-    assert answer['requirement_outcomes'][0]['status'] == 'answered'
-
+# Retired with the independent execution permission (P1-07/09/11): a
+# consultation request no longer produces a host decision that withholds
+# execution, and the frozen design keeps one model loop without intent
+# routing (P1-05). The product expectation that a consulting request must
+# not present unrequested computation is carried by the original-question
+# review and the conversation scenarios; the dispatch gate itself has no
+# owner here. Named exit, not a pass.
 
 @pytest.mark.parametrize('case,loaded', [(case, False) for case in ('CONS-01', 'CONS-01-EN', 'CONS-02', 'CONS-02-EN')] + [(case, True) for case in ('CONS-01', 'CONS-01-EN', 'CONS-02', 'CONS-02-EN', 'CONS-03', 'CONS-04', 'CONS-05', 'INTENT-01', 'INTENT-03')])
 def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engine, case, loaded):
@@ -546,11 +506,9 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
     cfg.workspace_resolved.joinpath('inbox').mkdir(parents=True, exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
     trace = RunTrace(cfg.workspace_resolved.parent)
-    from scripts.testing.run_p7_browser_rehearsal import G3_NATIVE_AUTHORIZATION_ORACLE
     from tests.support.publication_inputs import original_file_grants
-    client = ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE)
+    client = ScriptedClient(trace)
     files={'INTENT-01':['F-SALES.csv'],'INTENT-03':['F-YOY.csv']}.get(case, [])
-    client.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',files)
     loop.client = client
     loop.auxiliary_llm_client = client
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
@@ -559,7 +517,7 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
         from tests.support.review_observation import observed_turn
         from tests.test_native_business_contracts import seed as _qualify_original_inputs
         _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-        seed = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True}, preparatory_calls=[('start_analysis', {'datasets': ['orders'], 'obligations': [{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}}]})], authorization_permissions='all')
+        seed = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True}, preparatory_calls=[('start_analysis', {'datasets': ['orders'], 'obligations': [{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}}]})])
         loop.client = loop.auxiliary_llm_client = seed
         observed_turn(loop, '计算当前记录数')
         prior = load_session(loop.session_id)['messages'][-1]['answer_ref']
@@ -621,11 +579,8 @@ def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,con
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True)
     _write_fixtures(cfg.workspace_resolved.parent)
     trace=RunTrace(cfg.workspace_resolved.parent)
-    client=ScriptedClient(trace,authorization_oracle={f"【{marker}】{content}":[
-        'tool_search','load_data','start_analysis',tool,'describe_dataset','record_evidence_record']})
+    client=ScriptedClient(trace)
     from tests.support.publication_inputs import original_file_grants
-    client.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',
-        [{'B02':'F-RET7.csv','B01-EDGE':'F-SALES-EDGE.csv'}.get(marker,'F-SALES.csv')])
     loop.client=client;loop.auxiliary_llm_client=client
     declare_review_original(loop,original=f"【{marker}】{content}")
     events=list(loop.stream_turn(f"【{marker}】{content}"))
@@ -706,7 +661,7 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
     args = {'code': "result={'amount_sum':int(get_dataset('orders')['amount'].sum())}", 'inputs': ['orders'], 'outputs': [{'key': 'amount_sum', 'kind': 'measurement'}]}
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    initial = AppClient(loop, 'run_python', args, authorization_permissions='all')
+    initial = AppClient(loop, 'run_python', args)
     initial.native.product_filters = [{'kind': 'claim', 'tool': 'run_python'}]
     initial.native.review_execution_data.update(encode(value) for value in (
         {'amount_sum':180}, {'orders':{'fields':['day','amount']}},
@@ -752,13 +707,11 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
     assert {c['id']: c['basis_refs'] for c in latest['source_snapshot']['claims'] if c['id'] in selected} == {c['id']: c['basis_refs'] for c in old['source_snapshot']['claims'] if c['id'] in original}
     assert [c['value'] for c in latest['source_snapshot']['claims'] if c['id'] in selected] == [180]
     assert author.material['body'] == old['body'] and author.material['answer_id'] == old['answer_id']
-    assert sum((r['purpose'] == 'execution_authorization' for r in sdk)) == 1
     assert loop.context.analysis_state.tool_receipts == before_receipts
     assert old_path.read_bytes() == original_bytes and read_answer(loop.session_id, old_ref) == old
     styles = {r['id'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')}
     assert styles and all((o['status'] == 'answered' for o in latest['requirement_outcomes'] if o['requirement_id'] in styles))
     assert loop.context.publication_read.rewrite_material['outcomes'] == old['requirement_outcomes']
-
 
 
 def test_inferred_trend_rehearsal_uses_current_hypothesis_plan_across_reload(engine,monkeypatch):
@@ -772,10 +725,8 @@ def test_inferred_trend_rehearsal_uses_current_hypothesis_plan_across_reload(eng
     operations=[['tool_search','load_data','start_analysis','propose_hypotheses','analyze_time_series','compare_periods'],
                 ['tool_search','reload_data','replace_current_analysis_source'],
                 ['tool_search','continue_analysis','propose_hypotheses','analyze_time_series','compare_periods']]
-    client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent),authorization_oracle={
-        '【B04-INFER】'+question:methods for question,methods in zip(prompts,operations)})
+    client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent))
     from tests.support.publication_inputs import original_file_grants
-    client.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',['F-HYP.csv','F-HYP-FLAT.csv'])
     loop.client=loop.auxiliary_llm_client=client
     identities=[];owners=[];originals=[]
     for index,content in enumerate(prompts):
@@ -797,8 +748,6 @@ def test_inferred_trend_rehearsal_uses_current_hypothesis_plan_across_reload(eng
     assert len([r for r in state.tool_receipts if r['tool_name']=='analyze_time_series'])==2
     assert not state.evidence_records
     assert all(read_answer(loop.session_id,reference)==answer for reference,answer in originals)
-
-
 
 
 @pytest.mark.parametrize("fmt",["csv","json","excel"])
@@ -852,8 +801,8 @@ def test_data_export_failure_cannot_grant_current_delivery(engine,fault):
     seed(loop)
     original='只导出当前表';args={'name':'orders','path':'output/current.csv'}
     model=_NativeProductModel(original,'orders','export_data',args,[],
-        product_filters=[{'kind':'artifact','tool':'export_data','dataset':'orders'}],
-        authorization_permissions=('tool_search','export_data'))
+        product_filters=[{'kind':'artifact','tool':'export_data','dataset':'orders'}]
+        )
     loop.client=loop.auxiliary_llm_client=model
     def change_before_commit(loop,message,body):
         assert len(loop._accepted_answer['artifact_refs'])==1
@@ -899,8 +848,8 @@ def test_independent_data_exports_keep_unchanged_file_after_other_source_changes
         ('export_data',{'name':'orders','path':'output/first.csv'}),
         ('export_data',{'name':'second','path':'output/second.csv'})]
     model=_NativeProductModel(original,None,None,None,[],actions,expected_root_kind='result',
-        product_filters=[{'kind':'artifact','tool':'export_data'}],
-        authorization_permissions=('tool_search','start_analysis','export_data'))
+        product_filters=[{'kind':'artifact','tool':'export_data'}]
+        )
     loop.client=loop.auxiliary_llm_client=model
     def change_before_commit(loop,message,body):
         assert len(loop._accepted_answer['artifact_refs'])==2
@@ -934,10 +883,8 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     loop,cfg=engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     original="【INTENT-02】"+P4_REQUESTS["INTENT-02"][0]
-    client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent),authorization_oracle={original:[
-        'tool_search','load_data','start_analysis','export_data']})
+    client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent))
     from tests.support.publication_inputs import original_file_grants
-    client.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',['F-SALES.csv'])
     loop.client=loop.auxiliary_llm_client=client
     actual_sdk=[];original_next=client._next
     def observed_next(marker,messages,system=None,tools=None):
@@ -953,9 +900,10 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     roots=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root') and r.get('original_text')=='【INTENT-02】'+P4_REQUESTS['INTENT-02'][0]]
     assert len(roots)==1
     receipts=loop.context.analysis_state.tool_receipts
-    assert [r['tool_name'] for r in receipts]==['tool_search','tool_search','load_data','start_analysis','export_data']
+    # load_data is offered directly under the host grant, so the only discovery
+    # this author needs is for the not-yet-offered export tool.
+    assert [r['tool_name'] for r in receipts]==['tool_search','load_data','start_analysis','export_data']
     assert [r['arguments'] for r in receipts]==[
-        {'keyword':'将本轮获准的选定数据文件解析到工作空间'},
         {'keyword':'导出csv'}, {'source':'F-SALES.csv','name':'f_sales'}, {'datasets':['f_sales']},
         {'name':'f_sales','path':'output/current.csv','fmt':'csv'}]
     calls=[c for row in actual_sdk for c in row['calls'] if c['name']!='submit_answer']
@@ -963,13 +911,13 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     assert all(c['name'] in {(t.get('function') or t)['name'] for t in row['offered']} for row in actual_sdk for c in row['calls'])
     stored=load_session(loop.session_id)
     paired=[m for m in stored['messages'] if m.get('role')=='tool']
-    assert len(calls)==len(paired)==5 and [c['id'] for c in calls]==[m['tool_call_id'] for m in paired]
+    assert len(calls)==len(paired)==4 and [c['id'] for c in calls]==[m['tool_call_id'] for m in paired]
     assert [c['name'] for c in calls]==[m['name'] for m in paired]
     export_rounds=[(i,row) for i,row in enumerate(actual_sdk) if any(c['name']=='export_data' for c in row['calls'])]
     assert len(export_rounds)==1
     i,export_round=export_rounds[0]
-    assert i>0 and actual_sdk[i-1]['calls'][0]['name']=='tool_search' and actual_sdk[i-1]['calls'][0]['arguments']=={'keyword':'导出csv'}
-    assert 'export_data' not in {(t.get('function') or t)['name'] for t in actual_sdk[i-1]['offered']}
+    assert i>0 and actual_sdk[0]['calls'][0]['name']=='tool_search' and actual_sdk[0]['calls'][0]['arguments']=={'keyword':'导出csv'}
+    assert 'export_data' not in {(t.get('function') or t)['name'] for t in actual_sdk[0]['offered']}
     discovery,=[r for r in receipts if r['tool_name']=='tool_search' and r['arguments']=={'keyword':'导出csv'}]
     discovered=json.loads((cfg.sessions_resolved/loop.session_id/discovery['detail_ref']['path']).read_text(encoding='utf-8'))
     offered_export=next((t.get('function') or t) for t in export_round['offered'] if (t.get('function') or t)['name']=='export_data')
@@ -979,9 +927,8 @@ def test_export_only_rehearsal_uses_current_intent_and_no_analysis(engine):
     export_receipt,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_data']
     binding,_=verified_dispatch_original(loop,export_receipt)
     assert binding['method']=='export_data' and binding['method_parameters']==registry.get(binding['method']).effective_arguments(export_receipt['arguments'])
-    assert loop.context.turn_state.tool_calls==5 and loop.context.turn_state.budget.max_tool_calls==130
+    assert loop.context.turn_state.tool_calls==4 and loop.context.turn_state.budget.max_tool_calls==130
     trace=[json.loads(line) for line in client.trace.path.read_text(encoding='utf-8').splitlines()]
-    assert sum(row['event']=='scripted_execution_authorization' for row in trace)==sum(row['event']=='scripted_semantic_audit' for row in trace)==1
     answer=read_answer(loop.session_id,load_session(loop.session_id)["messages"][-1]["answer_ref"])
     assert answer["source_snapshot"]["artifacts"] and answer["requirement_outcomes"][0]["status"]=="answered"
     assert answer['audit_status']=='reviewed'

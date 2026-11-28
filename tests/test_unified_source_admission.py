@@ -34,8 +34,8 @@ M05_OBLIGATIONS=[{'kind':'measurement','source_ref':{'message_ref':'$original_me
     'scope':row['scope']} for row in SEALED_M05_OBLIGATIONS]
 
 
-def _author(actions, choose=None, content=(), *, authorization_permissions='none'):
-    return ReceiptAuthor(actions, choose or (lambda row: False), content, authorization_permissions=authorization_permissions)
+def _author(actions, choose=None, content=()):
+    return ReceiptAuthor(actions, choose or (lambda row: False), content)
 
 
 def _upload(http, name):
@@ -84,16 +84,14 @@ def test_attachment_can_stay_unused_or_support_independent_calculation(tmp_path,
     actions = [('start_analysis', {'datasets': ['M01-sales'], 'obligations': M05_OBLIGATIONS}),
                ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': ['amount']})] if measure else []
     author = _author(actions,lambda row:row.get('target',{}).get('statistic') in {'rows','sum'},
-        content=[{'purpose': 'knowledge', 'text': concept}], authorization_permissions='all')
-    review = RemainingReview(texts=[concept],proposals=M05_OBLIGATIONS if measure else [], authorization_permissions='all')
-    review.authorization_permissions = 'all' if measure else 'none'
+        content=[{'purpose': 'knowledge', 'text': concept}])
+    review = RemainingReview(texts=[concept],proposals=M05_OBLIGATIONS if measure else [])
     app, manager = _app(author, review)
     with app.test_client() as http:
         ticket = _upload(http, 'M01-sales')
         author.tickets = {'M01-sales': ticket} if measure else {}
         events, loop = _run(http, manager, 'attached_concept', original, author, review, [ticket])
         _, _, answer = _answer(http, manager, 'attached_concept', events)
-    assert len(review.authorization_requests)==int(measure) and len(review.wire) == 1
     assert concept in answer['body'] and [o['status'] for o in answer['requirement_outcomes']] == ['answered']
     receipts = loop.context.analysis_state.tool_receipts
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
@@ -104,7 +102,7 @@ def test_attachment_can_stay_unused_or_support_independent_calculation(tmp_path,
 
 @pytest.mark.parametrize('omission', [None, 'execution', 'answer'])
 def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_path, isolated_storage, omission):
-    app, manager = _app(_author([], authorization_permissions='all'), RemainingReview(authorization_permissions='all'))
+    app, manager = _app(_author([]), RemainingReview())
     sid = 'unified_m05_suffix_' + tmp_path.name
     obligations = M05_OBLIGATIONS[:1] if omission == 'execution' else M05_OBLIGATIONS
     columns = [] if omission == 'execution' else ['amount']
@@ -114,7 +112,7 @@ def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_
     if omission is None:
         selected.add('sum')
     author = _author(actions, lambda row: row.get('target', {}).get('statistic') in selected,
-                     [{'purpose': 'limitation', 'text': '本轮只覆盖当前快照；amount 单位未知。'}], authorization_permissions='all')
+                     [{'purpose': 'limitation', 'text': '本轮只覆盖当前快照；amount 单位未知。'}])
     class OriginalM05Review(RemainingReview):
         def review_live(self,view):
             response=super().review_live(view)
@@ -126,8 +124,7 @@ def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_
                         document['decisions'][slot]={'disposition':'gap','reason':'原问要求的amount合计尚未执行。'}
                 return Response(text=json.dumps(document,ensure_ascii=False))
             return response
-    review = OriginalM05Review(texts=['本轮只覆盖当前快照；amount 单位未知。'],proposals=obligations, authorization_permissions='all')
-    review.authorization_permissions = 'all'
+    review = OriginalM05Review(texts=['本轮只覆盖当前快照；amount 单位未知。'],proposals=obligations)
     with app.test_client() as http:
         ticket = _upload(http, 'M01-sales')
         author.tickets = {'M01-sales': ticket}
@@ -159,13 +156,12 @@ def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
     import pandas as pd
     from tests.support.publication_inputs import persist_original_data
     from data_agent.tools.registry import registry
-    app, manager = _app(_author([], authorization_permissions='all'), RemainingReview(authorization_permissions='all'))
+    app, manager = _app(_author([]), RemainingReview())
     sid = 'unified_out_of_scope_b_' + tmp_path.name
     with app.test_client() as http:
         old = _upload(http, 'M03-source-1')
-        seed_author = _author([], content=[{'purpose': 'knowledge', 'text': '附件已收到并保持备用；本轮不执行分析。'}], authorization_permissions='all')
-        seed_review = RemainingReview(texts=['附件已收到并保持备用；本轮不执行分析。'], authorization_permissions='all')
-        seed_review.authorization_permissions = 'none'
+        seed_author = _author([], content=[{'purpose': 'knowledge', 'text': '附件已收到并保持备用；本轮不执行分析。'}])
+        seed_review = RemainingReview(texts=['附件已收到并保持备用；本轮不执行分析。'])
         seeded=manager.get_or_create(session_id=sid)
         persist_original_data(seeded,'M03-source-1',pd.read_csv(io.BytesIO(sealed_file('M03-source-1.csv'))))
         events, loop = _run(http, manager, sid, '这个文件只是备用，先不分析，直接确认收到。',
@@ -175,19 +171,9 @@ def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
 
         actions = [('start_analysis', {'datasets': ['M01-sales'], 'obligations': M05_OBLIGATIONS}),
                    ('preview_data', {'name': 'M03-source-1', 'n': 5})]
-        author = _author(actions, authorization_permissions='all')
-        review = RemainingReview(authorization_permissions='all')
-        review.authorization_permissions = 'all'
+        author = _author(actions)
+        review = RemainingReview()
         ticket = _upload(http, 'M01-sales')
-        review.authorization_scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':sorted({registry.get(name).execution_domain for name in ('load_data','start_analysis','preview_data')}),'fields':None,'row_scope':None,'allow_derived':True} for _source_name in ['M01-sales']],
-        'operations':sorted({registry.get(name).execution_domain for name in ('load_data','start_analysis','preview_data')}),
-        'parameter_limits':[],
-        'files':[{'path':'upload:'+ticket['upload_id'],'sha256':'sha256:'+ticket['sha256'].removeprefix('sha256:')}],
-        'method_limits':[],
-        'answer_refs':[],
-        'output_limits':[]}
         review.expected_result_available=False
         from tests.support.publication_runtime import review_proposal_shape
         from data_agent.agent.publication.contracts import encode
@@ -204,7 +190,6 @@ def test_same_batch_registration_of_a_does_not_read_out_of_scope_b(tmp_path):
         assert 'business_request' in root
         # B's presence in the workspace does not qualify it for a C14 slot
         # or dispatch in A's bound request.
-        assert len(review.authorization_requests)==1
         assert _turn_receipts(state, root['id'], 'preview_data') == []
         reads_of_b = [r for r in state.tool_receipts if r['request_requirement_id'] == root['id']
                       and 'M03-source-1' in json.dumps(r.get('data_identities', {}))]
@@ -238,21 +223,19 @@ def test_confirmation_batch_does_not_admit_known_wrong_source(tmp_path, isolated
                                             for i, (name, args) in enumerate(batch)])
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
-    app, manager = _app(_author([], authorization_permissions='all'), RemainingReview(authorization_permissions='all'))
+    app, manager = _app(_author([]), RemainingReview())
     sid = 'unified_confirm_batch_' + tmp_path.name
     with app.test_client() as http:
         standby = _upload(http, 'M03-source-1')
-        seed = _author([], content=[{'purpose': 'knowledge', 'text': '附件已收到，保持备用。'}], authorization_permissions='all')
+        seed = _author([], content=[{'purpose': 'knowledge', 'text': '附件已收到，保持备用。'}])
         seed.tickets = {'M03-source-1': standby}
-        events, _ = _run(http, manager, sid, '这个文件只作备用，先不要分析。', seed, RemainingReview(texts=['附件已收到，保持备用。'], authorization_permissions='all'), [standby])
+        events, _ = _run(http, manager, sid, '这个文件只作备用，先不要分析。', seed, RemainingReview(texts=['附件已收到，保持备用。']), [standby])
         _answer(http, manager, sid, events)
         ticket = _upload(http, 'M01-sales')
         author = Author([('start_analysis', {'datasets': ['M01-sales']})],
-                        lambda row: row.get('target', {}).get('tool') == 'compare_periods', authorization_permissions='all')
+                        lambda row: row.get('target', {}).get('tool') == 'compare_periods')
         author.tickets = {'M01-sales': ticket}
-        review = RemainingReview(authorization_permissions='all')
-        review.authorization_permissions = 'all'
-        review.authorization_source_refs=['M01-sales']
+        review = RemainingReview()
         prompt = ('请计算 M01-sales.csv 的记录数。另对比该表 9 月 1 日和 9 月 2 日的 amount；'
                   '活动成本是否计入渠道成本，请向我确认。\n分析文件: M01-sales.csv')
         events, loop = _run(http, manager, sid, prompt, author, review, [ticket])
@@ -260,11 +243,6 @@ def test_confirmation_batch_does_not_admit_known_wrong_source(tmp_path, isolated
     root = _current_root(loop.context.analysis_state, _last_request_id(loop))
     assert set(root['source_data_identities']) == {'M01-sales'}
     assert _turn_receipts(loop.context.analysis_state, root['id'], 'preview_data') == []
-    (tmp_path / 'confirmation-batch-http.json').write_text(json.dumps({
-        'prompt': prompt, 'events': events, 'requests': review.authorization_requests,
-    }, ensure_ascii=False), encoding='utf-8')
-    c14, = review.authorization_requests
-    actions = list(c14['proposed_actions'].values())
     assert any(a['name'] == 'compare_periods' and a['action']['arguments']['name'] == 'M01-sales' for a in actions)
     assert not any(action['name'] == 'preview_data' for action in actions)
     assert _turn_receipts(loop.context.analysis_state, root['id'], 'compare_periods')
@@ -272,16 +250,15 @@ def test_confirmation_batch_does_not_admit_known_wrong_source(tmp_path, isolated
 
 @pytest.mark.parametrize('allow_preview',[False,True])
 def test_failed_optional_registration_cannot_replace_current_preview_permission(tmp_path,allow_preview):
-    app, manager = _app(_author([], authorization_permissions='all'), RemainingReview(authorization_permissions='all'))
+    app, manager = _app(_author([]), RemainingReview())
     sid = 'unified_failed_registration_' + tmp_path.name
     with app.test_client() as http:
         ticket = _upload(http, 'M01-sales')
         first = _author([('start_analysis', {'datasets': ['M01-sales'], 'obligations': M05_OBLIGATIONS}),
                          ('describe_dataset', {'name': 'M01-sales', 'record_count': True, 'sum_columns': ['amount']})],
                         lambda row: row.get('target', {}).get('statistic') in {'rows', 'sum'},
-                        [{'purpose': 'interpretation', 'text': '首答完成。'}], authorization_permissions='all')
-        first_review = RemainingReview(texts=['首答完成。'],proposals=M05_OBLIGATIONS, authorization_permissions='all')
-        first_review.authorization_permissions = 'all'
+                        [{'purpose': 'interpretation', 'text': '首答完成。'}])
+        first_review = RemainingReview(texts=['首答完成。'],proposals=M05_OBLIGATIONS)
         first.tickets = {'M01-sales': ticket}
         events, loop = _run(http, manager, sid, M05_PROMPT, first, first_review, [ticket])
         _,first_saved,first_answer=_answer(http, manager, sid, events)
@@ -295,15 +272,13 @@ def test_failed_optional_registration_cannot_replace_current_preview_permission(
                                                         'scope':{'datasets':['M01-sales'],'metrics':['amount'],'quantity':'sum'}}]}),
                    ('preview_data', {'name': 'M01-sales', 'n': 5})]
         text='义务引文不属于本轮原问。'
-        author = _author(actions, content=[{'purpose': 'limitation','text':text}], authorization_permissions='all')
-        review = RemainingReview(texts=[text], authorization_permissions='all')
+        author = _author(actions, content=[{'purpose': 'limitation','text':text}])
+        review = RemainingReview(texts=[text])
         review.expected_result_available=False
-        review.authorization_permissions = 'all' if allow_preview else ('start_analysis',)
         events, loop = _run(http, manager, sid, '请继续核对 M01-sales 的记录数与 amount 总额。', author, review)
         _, _, _ = _answer(http, manager, sid, events)
         state = loop.context.analysis_state
         root = _current_root(state, _last_request_id(loop))
-        assert len(review.authorization_requests)==1
         previews=_turn_receipts(state, root['id'], 'preview_data')
         assert len(previews)==int(allow_preview)
         assert not _turn_receipts(state,root['id'],'start_analysis')
@@ -345,15 +320,14 @@ SEALED_M04_OBLIGATIONS = [
 ]
 
 
-def _registration_witness(tmp_path, sid_prefix, fixture, prompt, obligations, *, authorization_permissions='none'):
-    app, manager = _app(_author([], authorization_permissions=authorization_permissions), RemainingReview(authorization_permissions=authorization_permissions))
+def _registration_witness(tmp_path, sid_prefix, fixture, prompt, obligations):
+    app, manager = _app(_author([]), RemainingReview())
     sid = sid_prefix + tmp_path.name
     actions = [('start_analysis', {'datasets': [fixture], 'obligations': obligations})]
     author = _author(actions, content=[{'purpose': 'knowledge',
-                                        'text': '本轮已登记业务；正式计算另经独立许可。'}], authorization_permissions=authorization_permissions)
-    review = RemainingReview(texts=['本轮已登记业务；正式计算另经独立许可。'],proposals=obligations, authorization_permissions=authorization_permissions)
+                                        'text': '本轮已登记业务；正式计算另经独立许可。'}])
+    review = RemainingReview(texts=['本轮已登记业务；正式计算另经独立许可。'],proposals=obligations)
     review.expected_result_available=False
-    review.authorization_permissions = authorization_permissions
     with app.test_client() as http:
         ticket = _upload(http, fixture)
         author.tickets = {fixture: ticket}
@@ -368,7 +342,7 @@ def _registration_witness(tmp_path, sid_prefix, fixture, prompt, obligations, *,
 
 def test_sealed_m02_unnamed_operand_clauses_register_the_sole_upload(tmp_path):
     _registration_witness(tmp_path, 'unified_m02_', 'M02-retention', M02_PROMPT,
-        curve_registration(['M02-retention'],M02_PROMPT)[1]['obligations'], authorization_permissions='all')
+        curve_registration(['M02-retention'],M02_PROMPT)[1]['obligations'])
 
 
 @pytest.mark.parametrize('mode', ['split', 'preview-first', 'batch', 'bounded', 'wrong-bytes'])
@@ -387,20 +361,13 @@ def test_m02_preview_does_not_spend_the_only_fit_permission(tmp_path, isolated_s
         actions = [start, ('preview_data', {'name': name + '__raw', 'n': 3}), preview,
                    ('preview_data', {'name': name, 'n': 4}), preview, fit]
     author = ReceiptAuthor(actions, curve, [{'purpose': 'limitation',
-        'text': '样本内拟合仅是情景，未来真实留存、原始尺度和单位未知。'}], authorization_permissions='all')
+        'text': '样本内拟合仅是情景，未来真实留存、原始尺度和单位未知。'}])
     author.batch_actions = mode == 'batch'
     class PreviewReview(RemainingReview):
         def chat(self,messages,system='',**kwargs):
             response=super().chat(messages,system=system,**kwargs)
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kwargs.get('tools')):
-                call,=response.tool_calls
-                call.arguments['business_scope']['parameter_limits']=[{'tool':'preview_data','parameter':'n','maximum':3}]
-                call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
             return response
-    reviewer = PreviewReview(texts=['样本内拟合仅是情景，未来真实留存、原始尺度和单位未知。'], authorization_permissions='all')
-    reviewer.authorization_permissions=('load_data','start_analysis','curve_fitting') if mode=='wrong-bytes' else ('load_data','start_analysis','preview_data','curve_fitting')
-    reviewer.authorization_source_refs=('M02-retention',)
+    reviewer = PreviewReview(texts=['样本内拟合仅是情景，未来真实留存、原始尺度和单位未知。'])
     app, manager = _app(author, reviewer)
     sid = 'm02_preview'
     with app.test_client() as http:
@@ -415,11 +382,8 @@ def test_m02_preview_does_not_spend_the_only_fit_permission(tmp_path, isolated_s
         author.tickets={name:ticket}
         events, loop = _run(http, manager, sid, M02_PROMPT, author, reviewer, [ticket])
         _, _, answer = _answer(http, manager, sid, events)
-    only_c14, = reviewer.authorization_requests
-    slot,=only_c14['proposed_actions'].values()
     assert slot['name']=='load_data'
     assert slot['action']['arguments']=={'source':'upload:'+ticket['upload_id'],'name':name,'fmt':'','context':''}
-    offered_ticket,=[row for row in only_c14['current_uploads']['uploads'] if row['upload_id']==ticket['upload_id']]
     assert offered_ticket['sha256']==ticket['sha256'] and offered_ticket['filename']==name+'.csv'
     state = loop.context.analysis_state
     root = _current_root(state, _last_request_id(loop))
@@ -431,7 +395,6 @@ def test_m02_preview_does_not_spend_the_only_fit_permission(tmp_path, isolated_s
         with use_agent_context(loop.context):
             _, _, result, _ = load_receipt_result(session_id=sid, receipt_id=receipt['id'])
         assert 'exploration_only' not in receipt and result['columns']==['day','retention']
-        assert receipt['execution_authorization_ref']==root['execution_authorization']['request_ref']
         assert len(result['data'])==result['observation']['requested_rows']==result['observation']['returned_rows']==3
         assert result['observation']['preview_limit']==50
         assert list(state.tool_receipts).index(receipt) < next(
@@ -441,4 +404,4 @@ def test_m02_preview_does_not_spend_the_only_fit_permission(tmp_path, isolated_s
 
 def test_sealed_m04_version_clause_fragments_register_v1(tmp_path):
     _registration_witness(tmp_path, 'unified_m04_', 'M04-hyp-v1', M04_PROMPT,
-        hypothesis_registration(['M04-hyp-v1'],M04_PROMPT)[1]['obligations'], authorization_permissions='all')
+        hypothesis_registration(['M04-hyp-v1'],M04_PROMPT)[1]['obligations'])

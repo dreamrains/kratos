@@ -276,7 +276,6 @@ def test_cached_partial_projection_reentry_recovers_only_exact_derived_ids_from_
     rid,result=withdraw_original(loop,_original_business(loop),deepcopy(_AFTER))
     assert rid and result['status']=='withdrawn',result
     from data_agent.agent.request_context import current_request_root
-    assert current_request_root(loop.context.analysis_state,loop.messages)['execution_authorization']['business_scope']['decision']=='allow'
     history=load_canonical_history(loop.session_id)
     projected=effective(loop)
     entry=next(e for r in projected for e in r.get('recorded_scope_amendments',[])
@@ -353,7 +352,6 @@ def _selected_amendment_native_mean(engine):
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.operation_effects import resolve_operation_effect
     from tests.test_filter_scope_proof import _run_filter_actions
-    from tests.support.execution_authorization import FixedAuthorizationClient
     loop,cfg,frame,proposal,_=_setup(engine)
     active=_suspend(loop,frame,proposal)
     pending_events=confirmation_runtime.confirmation_service(loop)._store(loop.session_id).events_path.read_bytes()

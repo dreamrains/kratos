@@ -22,7 +22,7 @@ def test_missing_dataset_claim_rejects_existing_target_and_tampered_inventory(en
         prepare_terminal_draft(loop,_submission(frame,attack))
     from tests.support.publication_runtime import _NativeProductModel
     loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],
-        review_original=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0], authorization_permissions='all')
+        review_original=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0])
     from tests.support.component_drafts import model_product_slots
     selected=[slot for slot,product in model_product_slots(json.loads(frame.view_json)).items()
         if product['kind']=='claim' and product['target'].get('tool')=='describe_dataset'

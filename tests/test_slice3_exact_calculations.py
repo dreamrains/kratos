@@ -173,16 +173,13 @@ def test_original_compact_normal_stdout_tail_and_colliding_summary_precise_origi
         ('derive_field',{'name':'sales','field_name':'weighted_delta','expression':'(ordinary - weighted) / 100000'}),('preview_data',{'name':'sales_weighted_delta','n':1})]
     class Model(_NativeProductModel):
         def __init__(self):
-            super().__init__(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1], authorization_permissions='all')
+            super().__init__(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1])
             self.reads=0;self.pages=[];self.references=[];self.reading_done=False;self.computation_ids=set()
         def chat(self,messages,system='',tools=None,**kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
-                return super().chat(messages,system=system,tools=tools,**kw)
             if is_publication_review(system):return super().chat(messages,system=system,tools=tools,**kw)
             if not self.actions and not self.reading_done:
                 self.references=list(dict.fromkeys(ref for m in messages if m.get('role')=='tool' and m.get('tool_call_id') in self.computation_ids for ref in re.findall(r'Full summary: (tool_outputs/[^\]\s]+)',m.get('content',''))))
@@ -214,7 +211,7 @@ def test_original_cp12_normal_real_large_first_and_last_group_saved_export(engin
     from tests.test_trusted_publication_runtime import _NativeProductModel
     frame=pd.DataFrame({'name':['group_'+str(i) for i in range(150)],'amount':[i+.00277 for i in range(150)],'unit':['元/人']*150,'note':['大组'*2500]+['original']*149})
     content='加载附件将其命名为sales；交付全部150组原金额、单位和首组长字段，保留最后group_149；unobserved_count未计算请明确未知。';specs=[{'kind':'table','scope':{'datasets':['sales']}},{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['unobserved_count'],'quantity':'count'}}]
-    model=_NativeProductModel(content,'sales','top_n',{'name':'sales','sort_by':'amount','n':150,'ascending':True,'columns':'name,amount,unit,note'},[],expected_result_available=False,terminal_content=[{'purpose':'limitation','text':'unobserved_count未计算，保持未知；全部150行原记录按原金额排序交付。'}], authorization_permissions='all');loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_cp12_groups')
+    model=_NativeProductModel(content,'sales','top_n',{'name':'sales','sort_by':'amount','n':150,'ascending':True,'columns':'name,amount,unit,note'},[],expected_result_available=False,terminal_content=[{'purpose':'limitation','text':'unobserved_count未计算，保持未知；全部150行原记录按原金额排序交付。'}]);loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_cp12_groups')
     group_claim=next(c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['tool_name']=='top_n' and c['basis_refs'][0]['result_path']==['records']);rows=group_claim['value'];assert rows==frame.to_dict('records') and rows[-1]['amount']==149.00277 and rows[0]['note']=='大组'*2500
     assert all(literal in visible_text(answer['body']) for literal in ('group_149','149.00277','元/人'))
     assert answer['requirement_outcomes'][0]['status']=='partial' and '未计算' in answer['body']
@@ -298,16 +295,13 @@ def test_original_p4_normal_exact_groups_and_single_review_joint_boundary(engine
     else:actions=[('describe_dataset',{'name':'sales','record_count':False,'sum_columns':['revenue']})]
     class Model(_NativeProductModel):
         def __init__(self):
-            super().__init__(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1], authorization_permissions='all')
+            super().__init__(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1])
             self.drafts=[];self.audits=[]
         def chat(self,messages,system='',**kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):
-                return super().chat(messages,system=system,**kw)
             if is_publication_review(system):
                 q=json.loads(messages[-1]['content']);self.audits.append(q)
                 return _n_audit_response(q,{good:'unassessed' if case=='twelve_groups_protocol' else 'accept',bad:'reject'},coverage_outcome='missing',originals=[content],proposals=self.specs)
@@ -441,9 +435,6 @@ def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):
-                return super().chat(messages,system=system,**kw)
             if is_publication_review(system):
                 q=json.loads(messages[0]['content']);self.audits.append(q)
                 if mode=='unavailable':raise OSError('fixed unavailable audit')
@@ -470,7 +461,7 @@ def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer
                         self.corrected_terminal,raw_arguments='{"content":')])
             return response
     arguments=dict(code=code+"\nresult={'calculation':result}",inputs=['numeric_source'],outputs=[dict(key='calculation',kind='table')])
-    model=Model(content, 'numeric_source', 'run_python', arguments, specs, product_filters=[dict(kind='claim', tool='run_python', dataset='numeric_source', parameters={'python_output': 'calculation'})], preparatory_calls=[('describe_dataset', dict(name='numeric_source'))], terminal_content=[dict(purpose='interpretation', text=t) for t in goods + bads], authorization_permissions='all')
+    model=Model(content, 'numeric_source', 'run_python', arguments, specs, product_filters=[dict(kind='claim', tool='run_python', dataset='numeric_source', parameters={'python_output': 'calculation'})], preparatory_calls=[('describe_dataset', dict(name='numeric_source'))], terminal_content=[dict(purpose='interpretation', text=t) for t in goods + bads])
     loop,answer=_joint_http_answer(engine,tmp_path,model,['numeric_source'],[frame],'original_cp_numeric_'+mode)
     result=next(c['value'] for c in answer['source_snapshot']['claims'] if isinstance(c['value'],dict) and 'd7_product' in c['value'])
     (tmp_path/'cp-numeric-normal.json').write_text(json.dumps(dict(mode=mode,answer=answer,result=result,audits=model.audits,candidates=model.candidates,calls=model.calls,original_note=literal,expected_arithmetic=dict(d7='1142.4',d7_rounded=1142,d30='317.408',d30_rounded=317,ratio_difference='.00277',percentage_points='.277',relative_percent=str((Decimal('.17080')-Decimal('.16803'))/Decimal('.16803')*100)),Provider=0,remote_MCP=0,natural_semantics='unassessed;fixed text and audit,not a real semantic judgment'),ensure_ascii=False,indent=2),encoding='utf-8')

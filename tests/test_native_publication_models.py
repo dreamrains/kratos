@@ -40,13 +40,11 @@ def test_actual_shap_keeps_model_prerequisite_and_current_identity(engine,monkey
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.analysis_state import load_analysis_state
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request,business_scope
     from data_agent.llm.client import ToolCall
     from data_agent.tools.registry import registry
     shap_args={'name':'orders','target_col':'amount'}
     domain=registry.get('shap_analysis').execution_domain
-    scope=business_scope(datasets=('orders',),operations=(domain,))
-    scope['method_limits']=[{'operation':domain,'methods':['shap_analysis']}]
+# The host session grant owns access; only the method width was narrowed here.
     from copy import deepcopy
     monkeypatch.setattr(ml,'_trained_models',{})
     monkeypatch.setattr(ml,'_trained_model_metadata',{})
@@ -67,16 +65,12 @@ def test_actual_shap_keeps_model_prerequisite_and_current_identity(engine,monkey
             cold.messages=deepcopy(original_loop.messages);cold._restore_workspace()
             with use_agent_context(cold.context):
                 native_operation_request(cold,'以当前orders版本核缓存模型，旧训练不能冒用当前来源。',['shap_analysis'])
-                authorize_existing_request(cold,permitted=('shap_analysis',),business_scope=scope,
-                    proposed=[ToolCall('current_shap_probe','shap_analysis',shap_args)])
                 receipt,payload=native_tool_receipt(cold,'registry','shap_analysis',{'name':'orders','target_col':'amount'})
             return cold,receipt,payload
         loop,denied,payload=Context().run(cold_probe)
     else:
         with use_agent_context(loop.context):
             native_operation_request(loop,'以当前orders版本核缓存模型，旧训练不能冒用当前来源。',['shap_analysis'])
-            authorize_existing_request(loop,permitted=('shap_analysis',),business_scope=scope,
-                proposed=[ToolCall('current_shap_probe','shap_analysis',shap_args)])
             denied,payload=native_tool_receipt(loop,'registry','shap_analysis',{'name':'orders','target_col':'amount'})
     assert not denied and 'error' in payload and not payload.get('shap_importance')
     assert payload['error_type']==('stale_model_data_identity' if fault=='stale_model' else 'missing_current_model'),payload
@@ -200,11 +194,10 @@ def test_trained_models_are_owned_by_session_even_for_identical_dataset_names_an
     from data_agent.agent.loop import AgentLoop
     # End the first controlled component turn before selecting another owner.
     loop._reset_turn_tracking()
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    other=AgentLoop(client=object(),session_id='other_model_owner',
-        auxiliary_llm_client=FixedAuthorizationClient(permitted=('shap_analysis','what_if_simulation')))
+    other=AgentLoop(client=object(),session_id='other_model_owner')
     persist_original_data(other,'orders',frame)
     with use_agent_context(other.context):
+        other._grant_session_sources()
         result=json.loads(native_method_call(other, 'shap_analysis', "orders","target"))
         assert "error" in result and "shap_importance" not in result
         result=native_method_call(other, 'what_if_simulation', "orders",mode="predict",target_col="target",feature_changes='{"x":10}')

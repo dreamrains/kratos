@@ -20,7 +20,7 @@ def test_sealed_comparison_keeps_current_original_fences(engine, monkeypatch, fa
     loop, cfg = engine
     seed(loop)
     model = DirectMain('compare_periods', {'name':'orders','date_col':'day','metrics':['amount'],
-        'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'}, authorization_permissions='all')
+        'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='比较orders两个六日窗口的amount。')
     loop.run_turn_structured('比较orders两个六日窗口的amount。')

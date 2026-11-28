@@ -4,7 +4,6 @@ Frozen means20/30 and row identities are independent test data. No matcher
 creates their expected values; no patched guard supplies an expected refusal.
 """
 from tests.support.component_drafts import model_product_slots
-from tests.support.execution_authorization import FixedAuthorizationClient
 from hashlib import sha256
 from data_agent.tools.registry import registry
 from data_agent.agent.confirmation import runtime as confirmation_runtime
@@ -163,7 +162,7 @@ def test_real_filter_and_describe_preserve_zero_versus_empty_unknown(engine, emp
     assert amount['stats']['sum'] == (None if empty else 0)
 
 
-def _run_filter_actions(loop, prompt, actions, *, authorization_author):
+def _run_filter_actions(loop, prompt, actions):
     """Dispatch the declared dependent actions in one real response frame."""
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.llm.client import Response, ToolCall, bind_request_frame
@@ -188,12 +187,7 @@ def _run_filter_actions(loop, prompt, actions, *, authorization_author):
     loop.messages.append({'role': 'assistant', 'content': '', 'tool_calls': [
         {'id': call.id, 'type': 'function',
          'function': {'name': call.name, 'arguments': json.dumps(call.arguments, ensure_ascii=False)}} for call in calls]})
-    auxiliary = loop.auxiliary_llm_client
-    try:
-        loop.auxiliary_llm_client = authorization_author
-        events = list(loop._process_tool_calls(response, 0))
-    finally:
-        loop.auxiliary_llm_client = auxiliary
+    events = list(loop._process_tool_calls(response, 0))
     results = []
     from data_agent.agent.operation_contracts import operation_requested
     for call in calls:
@@ -225,10 +219,7 @@ def _native_describe(engine, *, condition=CONDITION, operation='filter'):
         actions.append(('transform_data', arguments))
         child = 'native_child'
     actions.append(('describe_dataset', {'name': child, 'record_count': True, 'sum_columns': ['amount']}))
-    author=FixedAuthorizationClient(permitted=('load_data','start_analysis','transform_data','describe_dataset'),
-        files=[{'path':str(file.resolve()),'sha256':'sha256:'+sha256(file.read_bytes()).hexdigest()}])
-    _, results = _run_filter_actions(loop, '读取真实原表；执行明确筛选或重命名并计算原amount均值。', actions,
-        authorization_author=author)
+    _, results = _run_filter_actions(loop, '读取真实原表；执行明确筛选或重命名并计算原amount均值。', actions)
     assert results[0][1]['status'] == 'loaded' and results[1][1]['status'] == 'started'
     if operation != 'unfiltered':
         assert results[2][1]['dataset'] == child
@@ -371,8 +362,7 @@ def test_actual_parent_source_transaction_does_not_revoke_child_whole_table_fact
     _, ((rid, loaded), (replaced_id, replaced)) = _run_filter_actions(loop,
         '同一original业务改用literal-new.csv，保留实际旧子表的原始记录。', [
             ('reload_data', {'source': 'upload:' + ticket.upload_id, 'name': 'original'}),
-            ('replace_current_analysis_source', {'data': 'original', 'replacement': 'original'})],
-        authorization_author=FixedAuthorizationClient(permitted=('reload_data','replace_current_analysis_source')))
+            ('replace_current_analysis_source', {'data': 'original', 'replacement': 'original'})])
     assert rid and loaded.get('status') == 'loaded', loaded
     assert replaced_id and replaced.get('status') == 'source_replaced', replaced
     assert loop.context.workspace._publication_data_identity('original') != proof['source_data_identity']
@@ -617,8 +607,6 @@ class _LiteralProductViewMain:
 
     def chat(self, messages, system='', tools=None, **kwargs):
         from data_agent.llm.client import Response, ToolCall
-        from tests.support.execution_authorization import is_authorization_request
-        assert not is_authorization_request(tools), 'The main author cannot authorize itself.'
         assert not is_publication_review(system), 'The main author cannot review itself.'
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
         self.public_views.append(deepcopy(view))
@@ -657,20 +645,13 @@ class _LiteralMeanViewReview:
         self.originals = tuple(originals)
         self.answer_id = answer_id
         self.audit_requests = []
-        self.authorization_requests = []
 
     def chat_once(self, messages, system='', response_format=None, **kwargs):
         assert response_format == {'type': 'json_object'}
         return self.chat(messages, system=system, **kwargs)
     def chat(self, messages, system='', tools=None, **kwargs):
-        from tests.support.execution_authorization import is_authorization_request, authorization_response
         from data_agent.llm.client import Response
         request = decode_review_request(messages)
-        if is_authorization_request(tools):
-            self.authorization_requests.append(deepcopy(request))
-            if proposed := request.get('proposed_rewrite'):
-                assert proposed['answer_ref']['answer_id'] == self.answer_id
-            return authorization_response(request, permitted=(), answer_id=self.answer_id)
         assert is_publication_review(system)
         self.audit_requests.append(deepcopy(request))
         assert not _contains_projection_key(request)
@@ -830,9 +811,7 @@ def _real_dual_subject_baselines(engine, observations):
                ('transform_data', {'name': 'original', 'operation': 'filter',
                                     'condition': CONDITION, 'save_as': 'native_child'}),
                ('describe_dataset', {'name': 'native_child', 'record_count': True, 'sum_columns': ['amount']})]
-    author=FixedAuthorizationClient(permitted=('load_data','start_analysis','transform_data','describe_dataset'),
-        files=[{'path':str(file.resolve()),'sha256':'sha256:'+sha256(file.read_bytes()).hexdigest()}])
-    root_a, results = _run_filter_actions(loop, _VIEW_CHILD_ORIGINAL, actions, authorization_author=author)
+    root_a, results = _run_filter_actions(loop, _VIEW_CHILD_ORIGINAL, actions)
     for (tool, arguments), (rid, result) in zip(actions, results):
         observations.save('actual-native-' + tool, receipt_id=rid, arguments=arguments, result=result)
         assert rid and 'error' not in result, result
@@ -844,10 +823,6 @@ def _real_dual_subject_baselines(engine, observations):
     reviewer_a = _LiteralMeanViewReview('native_child', {}, (_VIEW_CHILD_ORIGINAL,))
     child = _publish_real_product_view(loop, cfg, _LiteralProductViewMain(dataset='native_child', parameters={}), reviewer_a, observations)
     root_b = native_operation_request(loop, _VIEW_PARENT_ORIGINAL, ['continue_analysis', 'ask_user_question'])
-    from tests.support.execution_authorization import authorize_existing_request
-    authorize_existing_request(loop,permitted=('continue_analysis','ask_user_question'),
-        source_refs=('original','native_child'),proposed=[ToolCall('continue_proposal','continue_analysis',{}),
-            ToolCall('scope_card_permission','ask_user_question',{})])
     continued, result = native_tool_receipt(loop, 'automatic', 'continue_analysis', {})
     observations.save('actual-continue-parent-owner', receipt_id=continued, result=result, root=root_b)
     assert continued and result['status'] == 'continued'
@@ -986,7 +961,6 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
     from hashlib import sha256
     from data_agent.agent.publication import runtime, native, turns
     from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.execution_authorization import require_resolved_reference, require_tool_permission
     from data_agent.agent.publication.contracts import ContractError, digest, encode
     from data_agent.session.history import load_canonical_history
     from tests.support.publication_runtime import native_operation_request
@@ -1063,11 +1037,8 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                     foreign_code=denied.code,original_scope=vars(original_scope))
             assert _owner_data_agent_agent_publication_source_archives.revalidate_filter_source_scope(_retained_mean(case['parent'][1])) == native_mean['target']['source_scope']
             rewrite_arguments=deepcopy(response.tool_calls[0].arguments)
-            # Settle the original rewrite C14 before the late mutation using
-            # its actual owner, without preparing or reissuing a terminal.
-            from data_agent.agent.execution_authorization import authorize_rewrite
-            assert authorize_rewrite(loop,frame,rewrite_arguments)==case['parent'][0]
-            assert len(reviewer.authorization_requests)==1
+# The terminal call is the single staging owner for this rewrite; the late
+            # mutation below must be rejected by its actual freshness checks.
             before_events = len(observations.events)
             path = {'source_bytes': source, 'producer_bytes': producer, 'baseline_bytes': baseline}.get(fault)
             raw = path.read_bytes() if path else None
@@ -1095,38 +1066,6 @@ def test_selected_product_view_rejects_real_post_frame_changes_at_their_original
                     turns.prepare_terminal_draft(loop, response)
                 state = loop.context.analysis_state
                 expected_revision = revision_before_admission
-                if path:
-                    # C14 closes its exact request before the business rollback
-                    # boundary. Prove that its original decision alone survives.
-                    before_root, = [r for r in state_before_admission if r['source_message_ref'] == frame.request_id]
-                    after_root, = [r for r in state.answer_requirements if r['id'] == before_root['id']]
-                    record = after_root['execution_authorization']
-                    assert record == before_root['execution_authorization']
-                    assert record['status'] == 'decided' and record['business_scope']['operations']==[]
-                    assert record['binding']['request_id'] == frame.request_id
-                    assert record['binding']['source_sha256'] == digest(text)
-                    requested, = reviewer.authorization_requests
-                    arguments = rewrite_arguments
-                    assert requested['proposed_rewrite'] == {key: value for key, value in (
-                        ('answer_ref', case['parent'][0]), ('audience', arguments['audience']), ('scope', arguments['scope']))}
-                    for key in ('request_ref', 'response_ref'):
-                        reference = record[key]
-                        original = (cfg.sessions_resolved / loop.session_id / reference['path']).read_bytes()
-                        assert 'sha256:' + sha256(original).hexdigest() == reference['sha256']
-                    require_resolved_reference(loop, case['parent'][0], arguments=arguments)
-                    with pytest.raises(ContractError) as wrong_answer:
-                        require_resolved_reference(loop, case['child'][0], arguments=arguments)
-                    assert wrong_answer.value.code == 'execution_reference_unresolved'
-                    # v5 grants this exact AA's formal members; an expression
-                    # scope is not a second permission. Actual member-subset
-                    # refusal remains in the normal history-selection family.
-                    require_resolved_reference(loop,case['parent'][0],arguments=dict(arguments,scope='session'))
-                    with pytest.raises(ContractError) as execution:
-                        require_tool_permission(loop, 'describe_dataset', {'name': 'original', 'record_count': True})
-                    assert execution.value.code == 'execution_not_authorized'
-                    before_root['execution_authorization'] = deepcopy(record)
-                else:
-                    assert len(reviewer.authorization_requests)==1
                 assert state.answer_requirements == state_before_admission
                 assert state.requirement_revision == expected_revision
                 assert state.tool_receipts == receipts_before and state.accepted_answers == answers_before
@@ -1290,7 +1229,7 @@ def test_existing_literal_filter_method_window_is_not_replaced_by_observed_endpo
     rows,=[row for row in claims if row['basis_refs'][0]['result_path']==['shape','rows']]
     total,=[row for row in claims if row['target'].get('statistic')=='sum' and row['target'].get('metric')=='amount']
     assert rows['value']==2 and total['value']==100
-    paths=product_detail_paths(None,[mean],[])
+    paths=product_detail_paths([mean],[])
     render=Renderer(product_detail_paths=paths);render.bind_products([mean])
     render.add_claim(mean,context=[mean],part_id='actual_filter_window',ref=mean['id'])
     assert all(value in render.body for value in ('原筛选方法闭区间','2026-09-07','2026-09-12','2026-09-08','2026-09-10'))
@@ -1309,7 +1248,7 @@ def test_existing_literal_filter_method_window_is_not_replaced_by_observed_endpo
     assert not any(path in withheld.displayed_detail_paths(mean) for path in window)
     assert mean['value']==50 and mean['target']['source_scope']['parameters']==WINDOW
     pair=[rows,total]
-    qualified=product_detail_paths(None,pair,[])
+    qualified=product_detail_paths(pair,[])
     grouped=Renderer(product_detail_paths=qualified);grouped.bind_products(pair)
     for index,claim in enumerate(pair):
         grouped.add_claim(claim,context=pair,part_id='actual_pair_'+str(index),ref=claim['id'])

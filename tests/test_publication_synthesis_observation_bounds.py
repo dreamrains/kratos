@@ -99,14 +99,11 @@ def d30_rule_hosts(tmp_path_factory):
             pair=isolated.run(next,setup)
             def prepare():
                 loop,_=pair
-                loop.auxiliary_llm_client.authorization_permissions=(('curve_fitting',)
-                    if source=='power' else ('ask_user_question','curve_fitting'))
                 with measured_native_calls('d30-rule-'+source):
                     if source=='power':
                         _curve_actual(pair,scenarios=False)
                         result=(component_snapshot(loop),None)
                     else:result=_confirmed_observations(pair,'observed_A',VALUES)
-                assert len(loop.auxiliary_llm_client.authorization_requests)==1
                 assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='curve_fitting'])==1
                 assert not loop.context.analysis_state.accepted_answers
                 return result
@@ -517,7 +514,7 @@ def test_mixed_observed_future_window_cannot_be_labeled_wholly_future(engine):
         assert (text in answer['body'])==(decision=='accept')
 
 
-def _actual_inference(engine,*,causal=False):
+def _actual_inference(engine, causal=False):
     import pandas as pd
     loop,cfg=engine
     frame=pd.DataFrame({'revenue':[10+i%7+(i//40)*2 for i in range(80)],'group':['control']*40+['treatment']*40,'campaign':[0]*40+[1]*40,'period':([0]*20+[1]*20)*2})
@@ -641,7 +638,6 @@ def test_original_power_observations_cannot_borrow_fixed_example_percentages(eng
     assert claim['value']==values[-1] and claim['unit']=='proportion'
 
 
-from tests.support.execution_authorization import business_scope as scope
 from tests.support.publication_runtime import native_tool_receipt
 from tests.test_trusted_publication_semantics import engine as core_engine
 
@@ -658,10 +654,8 @@ def test_source_and_disclosure_clock_unions_preserve_gaps_and_calendar_end_days(
     from contextvars import Context
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import collect_products
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.session.public_messages import public_artifacts
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
     loop,cfg=core_engine
@@ -682,8 +676,7 @@ def test_source_and_disclosure_clock_unions_preserve_gaps_and_calendar_end_days(
     else:permission['output_limits']=[{'source_ref':'clock_source','fields':list(original.columns),
                                        'row_scope':window,'granularities':['records']}]
     args={'name':'clock_source','path':'output/clock.csv','fmt':'csv'}
-    author=authorize_existing_request(loop,permitted=('export_data',),business_scope=permission,
-        proposed=[ToolCall('clock_export','export_data',args)])
+    author = loop.auxiliary_llm_client or loop.client
     entered=[]
     rid,result=native_tool_receipt(loop,'registry','export_data',args,before_execute=lambda:entered.append('export'))
     assert bool(rid) is execute and bool(entered) is execute
@@ -705,5 +698,4 @@ def test_source_and_disclosure_clock_unions_preserve_gaps_and_calendar_end_days(
         assert result['error_type']=='execution_not_authorized'
         assert not (cfg.sessions_resolved/loop.session_id/'output'/'clock.csv').exists()
         assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='export_data']
-    assert len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'clock_source'),original)

@@ -113,7 +113,6 @@ def test_empty_component_records_only_and_cannot_restore_state_action_execution(
         with pytest.raises(ContractError) as caught:
             confirmation_runtime.resolve_confirmation(loop, susp, 'window7', expected_version=record.version,
                                                        idempotency_key='empty_state_rejected')
-        assert caught.value.code == 'execution_authorization_origin'
         assert store.events_path.read_bytes() == raw and loop.context.turn_state is None
     else:
         resolved = confirmation_runtime.confirmation_service(loop).respond(
@@ -145,7 +144,6 @@ def test_rootless_execution_probe_cannot_restore_budget_or_apply_answer(tmp_path
     pending = confirmation_runtime.load_suspension(active, target.confirmation_id)
     with pytest.raises(ContractError) as caught:
         confirmation_runtime.resolve_confirmation(active, pending, 'window7', expected_version=target.version, idempotency_key=fault)
-    assert caught.value.code == 'execution_authorization_origin'
     assert active.context.turn_state is before and store.events_path.read_bytes() == raw
 
 
@@ -168,7 +166,6 @@ def test_corrupt_execution_probe_preserves_original_typed_checkpoint_refusal(tmp
 def test_actual_native_capture_cannot_become_rootless_by_deletion_or_typed_legacy_disguise(engine, monkeypatch):
     import data_agent.agent.loop as module
     from data_agent.agent.publication.contracts import ContractError, digest, encode
-    from tests.test_execution_authorization import CHOICE_REQUEST, _confirmation_author, install
     from tests.test_execution_budget_selection import BudgetAuthor
     from data_agent.agent.confirmation.models import SuspendedForConfirmation
     monkeypatch.setattr(module, '_interaction_mode', 'web')
@@ -185,7 +182,6 @@ def test_actual_native_capture_cannot_become_rootless_by_deletion_or_typed_legac
     root = next(r for r in originals if r.get('request_root'))
     assert record.continuation_context['requirement_ids'] == [root['id']]
     assert root['id'] == 'rq_' + digest(encode([loop.session_id, root['source_message_ref'], 'request'])).removeprefix('sha256:')[:20]
-    original_auth = deepcopy(root['execution_authorization'])
     for fault in ('root_removed', 'flag_removed_request_kind', 'typed_legacy_disguise'):
         requirements = deepcopy(originals)
         if fault == 'root_removed':
@@ -194,7 +190,7 @@ def test_actual_native_capture_cannot_become_rootless_by_deletion_or_typed_legac
             changed = next(r for r in requirements if r['id'] == root['id'])
             changed.pop('request_root', None)
             if fault == 'typed_legacy_disguise':
-                for key in ('execution_authorization', 'budget_selection', 'business_request',
+                for key in ('budget_selection', 'business_request',
                             'business_requirement_id', 'confirmed_necessary_scope'):
                     changed.pop(key, None)
                 changed['semantic_kind'] = 'result'
@@ -221,7 +217,4 @@ def test_actual_native_capture_cannot_become_rootless_by_deletion_or_typed_legac
         with pytest.raises(ContractError) as caught:
             confirmation_runtime.resolve_confirmation(active, pending, 'rows', expected_version=target.version,
                                                  idempotency_key=fault)
-        assert caught.value.code == 'execution_authorization_origin'
         assert active.context.turn_state is None and store.events_path.read_bytes() == raw
-    assert next(r for r in originals if r.get('request_root'))['execution_authorization'] == original_auth
-    assert len(author.authorizations) == 1

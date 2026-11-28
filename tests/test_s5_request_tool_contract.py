@@ -18,7 +18,6 @@ def _original_business(loop):
     from data_agent.tools.registry import registry,EXECUTION_DOMAINS
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt,kernel_request_frame
-    from tests.support.execution_authorization import authorize_existing_request
     original=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0]
     asset=Path('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
     with create_app().test_client() as http:
@@ -41,11 +40,9 @@ def _original_business(loop):
             for domain in sorted({EXECUTION_DOMAINS[n] for n in methods})],
         'answer_refs':[],
         'output_limits':[]}
-    author=authorize_existing_request(loop,permitted='all',
-        proposed=[ToolCall('actual_input','load_data',args)],business_scope=scope)
+    author = loop.auxiliary_llm_client or loop.client
     loaded,result=native_tool_receipt(loop,'registry','load_data',args)
     assert loaded and result['status']=='loaded',result
-    assert len(author.requests)==1
     from tests.support.publication_inputs import read_original_frame
     source=read_original_frame(loop,'M01-sales')
     assert len(source)==12 and source['amount'].sum()==120
@@ -95,7 +92,6 @@ def test_actual_sdk_export_is_valid_schema_before_and_after_registration(engine,
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
     from types import SimpleNamespace as NS
-    from tests.support.m05_transport import ExplicitAuthorizationTransport
     loop, _ = engine
     if registered:
         _original_business(loop)
@@ -112,7 +108,7 @@ def test_actual_sdk_export_is_valid_schema_before_and_after_registration(engine,
             jsonschema.Draft202012Validator.check_schema(tool['function']['parameters'])
         return NS(choices=[NS(message=NS(content='', tool_calls=[]), finish_reason='stop')])
     loop.client = LLMClient(model_id='private/m05-offline', max_tokens=65536,
-                           transport=ExplicitAuthorizationTransport(transport,permitted=('start_analysis','describe_dataset')),
+                           transport=transport,
                            request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     events = list(loop._model_round(1, streaming=False))
@@ -221,7 +217,6 @@ def test_real_compound_query_does_not_offer_unrelated_admin_contracts(engine):
     from data_agent.llm.request_policy import ONE_SHOT
     from types import SimpleNamespace as NS
     from data_agent.tools.registry import registry
-    from tests.support.m05_transport import ExplicitAuthorizationTransport
     from data_agent.tools.data_io import _record_trust_workflow
     loop, _ = engine
     data=pd.read_csv('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
@@ -240,9 +235,7 @@ def test_real_compound_query_does_not_offer_unrelated_admin_contracts(engine):
         # does not sign natural-language authorization semantics.
         return tuple(registry.tool_names)
     loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096,
-        transport=ExplicitAuthorizationTransport(
-            lambda **_: NS(choices=[NS(message=NS(content='',tool_calls=[]),finish_reason='stop')]),
-            permitted=permitted),
+        transport=lambda **_: NS(choices=[NS(message=NS(content='',tool_calls=[]),finish_reason='stop')]),
         request_policy=ONE_SHOT)
     loop.auxiliary_llm_client=loop.client.for_purpose()
     first = next(e['response'].request_frame for e in loop._model_round(1, streaming=False)

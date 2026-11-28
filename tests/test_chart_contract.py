@@ -569,7 +569,7 @@ def test_chart_session_comes_from_each_real_call_context(detached_engine):
     import plotly.graph_objects as go
     import pytest
     loop,cfg=detached_engine
-    other=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart',)),session_id='other_chart_owner')
+    other=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]),session_id='other_chart_owner')
     assert not hasattr(charts,'set_chart_session') and not hasattr(charts,'_current_session_id')
     with use_agent_context(loop.context):
         assert current_session_id()==loop.session_id

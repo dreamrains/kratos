@@ -123,9 +123,8 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
     proposed=case.startswith('proposed_') or case in {'with_native','effect_only'}
     class ProgramOnly(ScriptedClient):
         def chat(self,messages,tools=None,system=None):
-            from tests.support.execution_authorization import is_authorization_request
             from tests.support.publication_runtime import is_publication_review
-            if is_authorization_request(tools) or is_publication_review(system):
+            if is_publication_review(system):
                 return super().chat(messages,tools,system)
             from data_agent.llm.client import StreamComplete
             completed=[row.response for row in self.stream_chat_structured(messages,tools,system) if isinstance(row,StreamComplete)]
@@ -221,10 +220,7 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
                       and part['presentation_position']['path'] not in (['value'],['details','outputs']) else 'accept',
                       'reason':'Negative control: overclaim the exact original custom output; optional input metadata withheld.'}
                 for slot,part in request['parts'].items()}}))
-    author=ProgramOnly(RunTrace(cfg.workspace_resolved.parent),authorization_oracle={original:[
-        'tool_search','load_data','start_analysis','run_python',*(['describe_dataset'] if native else [])]})
-    from tests.support.publication_inputs import original_file_grants
-    author.authorization_files=original_file_grants(cfg.workspace_resolved/'inbox',['F-SALES.csv'])
+    author=ProgramOnly(RunTrace(cfg.workspace_resolved.parent))
     sdk=[]
     if anchor_mode!='explicit':
         from tests.test_n2_multiturn_context import fixed_client
@@ -241,8 +237,6 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
         origins=root['request_obligations']
         assert all(original[duty['source']['start']:duty['source']['end']]==original for duty in origins)
         trace=[json.loads(line) for line in author.trace.path.read_text(encoding='utf-8').splitlines()]
-        assert sum(row['event']=='scripted_execution_authorization' for row in trace)==1
-        assert sum(row['purpose']=='execution_authorization' for row in sdk)==1
         assert sum(row['purpose']=='publication_review' for row in sdk)==1
         (cfg.workspace_resolved.parent/'mechanical-anchor-actual-sdk.json').write_text(json.dumps(sdk,ensure_ascii=False,indent=2),encoding='utf-8')
     assert any(r['tool_name']=='describe_dataset' for r in receipts)==native
@@ -294,7 +288,7 @@ def test_fixed_native_review_accepts_only_predeclared_business_proposal_shapes(f
     original = '报告orders的amount合计，不报告平均值或其他来源。'
     declaration = dict(kind='measurement', scope=dict(datasets=['orders'], metrics=['amount'], quantity='sum'))
     author = _NativeProductModel('', None, None, None, [], review_original=original,
-                                 review_proposals=[] if fault=='undeclared' else [declaration], authorization_permissions='all')
+                                 review_proposals=[] if fault=='undeclared' else [declaration])
     proposal = review_proposal_shape(declaration)
     if fault=='kind': proposal['kind']='interpretation'
     elif fault=='dataset': proposal['scope']['datasets']=['other']

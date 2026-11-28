@@ -122,9 +122,6 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(htt
 
     class Reviewer(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kwargs):
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
-                return super().chat(messages,system=system,tools=tools,**kwargs)
             assert system == INSTRUCTIONS and not tools
             q = json.loads(messages[-1]['content'])
             assert q['protocol'] == PROTOCOL and 'requests' not in q
@@ -159,13 +156,13 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(htt
 
     # A: one review sees the full original and retained composition.
     # The host independently proves each actual product and render span.
-    reviewer = Reviewer('',None,None,{},[],expected_root_kind='result',expected_result_available=True,review_original=original, authorization_permissions='all')
+    reviewer = Reviewer('',None,None,{},[],expected_root_kind='result',expected_result_available=True,review_original=original)
     reviewer.review_texts.update({
         '当前文件为描述统计范围，单位未声明，不证明活动因果效果或未来趋势。',
         '建议先确认amount单位及订单标识，再按相同口径收集后续数据；若口径改变或结果无法复核，停止比较并先排查来源。'})
     main = Main('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':['amount']}, [], expected_result_available=True,
-        batch_actions=True, authorization_permissions='all')
+        batch_actions=True)
     if delivery == 'direct':
         main.actions.append(('preview_data', {'name':'orders','n':12}))
     _,cfg = http_engine
@@ -232,7 +229,6 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(htt
         assert '条件性建议未核' in answer['body'] and '停止比较' not in answer['body']
     else:
         assert '未来趋势' in answer['body'] and '停止比较' in answer['body']
-    assert len(reviewer.audit_requests)==1 and len(reviewer.authorization_requests)==1
     assert 'record_evidence_record' not in main.calls
     loaded, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
     assert main.calls.count('load_data') == 1
@@ -262,7 +258,7 @@ def test_current_m01_windows_and_explicit_difference_share_live_and_saved_select
     prompt = json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M01']['prompts'][3]
     if limited:
         prompt = '比较M01-action两个原窗口的amount，只报告差值，不展示其他统计。'
-    main = CurrentWindowAuthor('compare_periods', {'name': 'M01-action', 'date_col': 'date', 'metrics': 'amount' if limited else 'amount,campaign_cost,net_contribution,orders', 'period_a': '2026-09-07~2026-09-13', 'period_b': '2026-09-14~2026-09-20'}, dataset='M01-action', authorization_permissions='all')
+    main = CurrentWindowAuthor('compare_periods', {'name': 'M01-action', 'date_col': 'date', 'metrics': 'amount' if limited else 'amount,campaign_cost,net_contribution,orders', 'period_a': '2026-09-07~2026-09-13', 'period_b': '2026-09-14~2026-09-20'}, dataset='M01-action')
     main.expected_original_request = prompt
     main.original_complete = limited
     loop.client = loop.auxiliary_llm_client = main

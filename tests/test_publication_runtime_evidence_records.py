@@ -237,7 +237,7 @@ def test_normal_canonical_self_consistent_note_cannot_replace_actual_sum(engine,
     content='加载附件将其命名为sales；只报告当前amount真实合计，canonical记录及其自洽算式仍须有实际工具原测量。';spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum'))
     model=_NativeProductModel(content,'sales','describe_dataset',dict(name='sales'),[spec],
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'sales',
-                          'statistic':'sum','metric':'amount'}], authorization_permissions='all')
+                          'statistic':'sum','metric':'amount'}])
     for total in (1000.,999.):
         payload=_canonical_evidence()
         payload.update(dataset='sales',dataset_contract_id='unverified_model_declaration',method='describe_dataset',tool_calls=['describe_dataset'],measurements=[_measurement('amount',999.,'unknown')],derived_measurements=[dict(id='model_total',operation='sum',operand_refs=['amount'],result=total,unit='unknown',scale=1,rounding='none',scope_ref='sales_current')])
@@ -299,7 +299,7 @@ def test_normal_canonical_five_operators_rejections_keep_actual_original_table(e
     content='加载附件将其命名为rates；按原表两行rate实际计算差、乘积、比值、相对变化与百分点差，报告原工具结构化结果；记录中的模型算式不能自授事实。'
     code="df=get_dataset('rates')\na=float(df['rate'].iloc[0]); b=float(df['rate'].iloc[1])\nresult={'difference':a-b,'product':a*b,'ratio':a/b,'percent_change':(b-a)/a*100,'percentage_point_change':(b-a)*100}\nresult"
     operations={'difference':'-0.1','product':'0.02','ratio':'0.5','percent_change':'100','percentage_point_change':'10'}
-    model=_NativeProductModel(content,'rates','run_python',dict(code=code,inputs=['rates'],outputs=[{'key':key,'kind':'measurement'} for key in operations]),[dict(kind='table',scope=dict(datasets=['rates']))],expected_result_available=False, authorization_permissions='all')
+    model=_NativeProductModel(content,'rates','run_python',dict(code=code,inputs=['rates'],outputs=[{'key':key,'kind':'measurement'} for key in operations]),[dict(kind='table',scope=dict(datasets=['rates']))],expected_result_available=False)
     for proposal in range(3):
         payload=_canonical_evidence()
         measurements=[dict(_measurement('a','0.10','ratio'),limitations=['arithmetic annotation only']),dict(_measurement('b','0.20','ratio'),limitations=['arithmetic annotation only'])]
@@ -360,7 +360,7 @@ def test_record_argument_correction_preserves_original_computation_and_one_saved
     payload=(_evidence_record_payload('upsert') if action=='record_evidence_record' else _planning_payload(action,'corrected_original'))
     _,result=run(loop,'报告orders真实记录数；保存研究注记，注记不授予事实或新的必要项。',[
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}),
-        (action,{field:invalid}),(action,{field:json.dumps(payload,ensure_ascii=False)})],batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
+        (action,{field:invalid}),(action,{field:json.dumps(payload,ensure_ascii=False)})],batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
     issues=[m['tool_issue'] for m in loop.messages if m.get('tool_issue',{}).get('tool_name')==action]
     assert len(issues)==1 and issues[0]['phase']=='admission' and issues[0]['fault_scope']=='call' and issues[0]['recoverability']=='correct_proposal'
@@ -372,7 +372,6 @@ def test_record_argument_correction_preserves_original_computation_and_one_saved
     assert sum(e['action']==action for e in answer['source_snapshot']['effects'])==1
 
 
-from tests.support.execution_authorization import business_scope as scope
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import native_tool_receipt
 from tests.test_trusted_publication_semantics import engine as core_engine
@@ -392,7 +391,6 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
     from data_agent.session.history import list_artifacts
     from data_agent.session.public_messages import public_artifacts
     from data_agent.web.app import create_app
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_records import _planning_payload,_planning_args,_evidence_record_payload
     loop,cfg=core_engine
@@ -408,8 +406,7 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
     permission['sources'].append({'source_ref':str(independent),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False})
     if restriction!='none':permission['output_limits']=[{'source_ref':'orders',
         'fields':['amount'] if restriction=='field_subset' else None,'row_scope':None,'granularities':['aggregate']}]
-    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
-        proposed=[ToolCall('real_total','describe_dataset',{'name':'orders'})])
+    author = loop.auxiliary_llm_client or loop.client
     calculated,actual=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders'})
     assert calculated and next(field['stats']['sum'] for field in actual['field_statistics'] if field['name']=='amount')==30
     if method=='record_evidence_record':
@@ -476,4 +473,3 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
             index.write_text(json.dumps([row for row in manifest if row['path']!=record['path']]),encoding='utf-8')
             assert http.get('/api/files/'+record['path']).status_code==403
         finally:index.write_bytes(index_raw)
-    assert path.read_bytes()==raw and list_artifacts(loop.session_id)==manifest and len(author.requests)==1

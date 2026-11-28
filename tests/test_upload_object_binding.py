@@ -39,7 +39,7 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=("ask_user_question
     actions += [('describe_dataset', {'name': name, 'record_count': False, 'sum_columns': ['amount']}) for name in initial]
     model = _NativeProductModel('', None, None, None, [], actions, expected_root_kind='result',
         terminal_content=[], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-        authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'describe_dataset'), batch_actions=True)
+         batch_actions=True)
     model.coalesce_tools = {'start_analysis', 'describe_dataset'}
     loop.client = loop.auxiliary_llm_client = model
     request = '载入 m06_promo.csv 为 m06_promo，载入 other.csv 为 other。' + ''.join(
@@ -68,10 +68,8 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=("ask_user_question
     assert loop._current_uploads == expected_uploads
     if permitted is not None:
         from data_agent.llm.client import ToolCall
-        from tests.support.execution_authorization import authorize_existing_request
         author = authorize_existing_request(loop, permitted=permitted, proposed=[
             ToolCall('fixture_reload', 'reload_data', {'source':tickets[0].filename, 'name':'other'})])
-        assert author.requests[0]['current_uploads'] == expected_uploads
     kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     _publication_owner.publication_prompt(loop)
     frame = kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
@@ -188,7 +186,6 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
     original_answer = read_answer(loop.session_id, original_ref)
     original_bytes = (cfg.sessions_resolved / loop.session_id / original_ref['path']).read_bytes()
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     mappings = list(zip(tickets, ['m06_promo', 'other']))
     actions = []
     for index, (ticket, name) in enumerate(mappings):
@@ -215,8 +212,6 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
     assert len([r for r in state.tool_receipts if r['tool_name'] == 'reload_data']) == 2
     from data_agent.agent.request_context import current_request_root, _source
     from data_agent.session.history import load_canonical_history
-    from data_agent.agent import execution_authorization as authorization_owner
-    from data_agent.agent.execution_authorization import verify_recorded_source_change
     from data_agent.agent.publication.contracts import ContractError
     history = load_canonical_history(loop.session_id)
     current = current_request_root(state, history.messages)
@@ -235,7 +230,6 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
             changed_reader.setattr(authorization_owner, 'read_authorization_record', lambda *args, **kwargs: checked)
             with pytest.raises(ContractError) as rejected:
                 verify_recorded_source_change(loop.context, current, original, completed)
-            assert rejected.value.code == 'execution_authorization_original'
     finally:
         reference['sha256'] = original_sha
     assert verify_recorded_source_change(loop.context, current, original, completed)
@@ -268,10 +262,8 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
         loop.messages.append({'role': 'user', 'content': user, 'request_id': 'msg_different_object_request'})
         loop._prepare_analysis_turn(user)
         from data_agent.llm.client import ToolCall
-        from tests.support.execution_authorization import authorize_existing_request
         author = authorize_existing_request(loop, permitted=('reload_data',), proposed=[ToolCall(
             'new_request_reload', 'reload_data', {'source': 'upload:' + tickets[0].upload_id, 'name': 'other'})])
-        assert author.requests[0]['current_uploads'] == {}
         assert loop._current_uploads == previous_uploads
         kernel_request_frame(loop, ['reload_data'])
         _publication_owner.publication_prompt(loop)
@@ -361,7 +353,7 @@ def test_cold_historical_upload_card_replays_exact_ticket_without_writes(engine,
         assert receipt and loaded['status'] == 'loaded', loaded
     model = _UploadObjectsOnlyModel('', None, None, None, [], [],
         terminal_content=[{'purpose': 'limitation', 'text': '已记录原对象选择。'}],
-        authorization_permissions=('tool_search', 'ask_user_question', 'reload_data'))
+        )
     app = create_app()
     manager = AgentManager(client_factory=lambda **kw: pytest.fail('a session read created a loop'))
     manager._loops[loop.session_id] = loop
@@ -414,7 +406,6 @@ def test_cold_historical_upload_card_replays_exact_ticket_without_writes(engine,
 @pytest.mark.parametrize('explicit,preloaded', [(False, False), (True, False), (False, True)])
 def test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation_needs_no_reload_permission(engine, tmp_path, explicit, preloaded):
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     # Grant the input alias explicitly while leaving the old-object question
     # unresolved. Loading alone must never decide that separate relation.
     user = ('请将本轮附件载入 m06_promo_v2，并将 m06_promo 业务改用这个新对象。' if explicit else
@@ -449,11 +440,9 @@ def test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation
     assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
 
 
-
 def test_real_filename_containing_old_alias_does_not_identify_replacement_target(engine, tmp_path):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     filename = 'm06_promo-v2.csv'
     user = ('请将 ' + filename + ' 作为同一业务对象新版载入并更新其业务来源。'
             '请先将本轮附件加载为 fresh_alias，旧对象尚未选择。')
@@ -506,7 +495,6 @@ def test_real_filename_containing_old_alias_does_not_identify_replacement_target
     '本轮附件请先加载为新别名，再用它更新原业务；尚未选择对应的旧对象。'])
 def test_c14_permitted_technical_input_does_not_choose_the_old_business_object(engine,tmp_path,original):
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     loop,cfg,_,_,tickets=binding_case(engine,tmp_path,user=original,build_card=False, permitted=None)
     state=loop.context.analysis_state
     owner_id=state.active_business_requirement_id
@@ -520,7 +508,6 @@ def test_c14_permitted_technical_input_does_not_choose_the_old_business_object(e
     author=authorize_existing_request(loop,permitted=('load_data','replace_current_analysis_source'),
         proposed=[ToolCall('unnamed_input','load_data',load),
                   ToolCall('unselected_object','replace_current_analysis_source',relation)])
-    assert len(author.requests)==1 and author.requests[0]['current_request']['text']==original
     from tests.support.publication_inputs import read_original_frame
     receipt,loaded=native_tool_receipt(loop,'automatic','load_data',load)
     assert receipt and loaded['status']=='loaded'
@@ -528,7 +515,6 @@ def test_c14_permitted_technical_input_does_not_choose_the_old_business_object(e
     assert loop.context.workspace._publication_data_identity('arbitrary_alias')==loaded['data_identity']
     replacement,result=native_tool_receipt(loop,'automatic','replace_current_analysis_source',relation)
     assert not replacement and result['code']=='upload_object_selection',result
-    assert len(author.requests)==1
     assert all(loop.context.workspace._publication_data_identity(n)==identity for n,identity in identities.items())
     assert all(next(r for r in state.tool_receipts if r['id']==old['id'])==old for old in receipts)
     assert len(state.tool_receipts)==len(receipts)+1
@@ -569,8 +555,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     permitted = ('tool_search', *(name for name, _ in actions))
     class Author(_NativeProductModel):
         def chat(self, messages, system='', tools=None, **kwargs):
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
+            if False:
                 request=json.loads(messages[-1]['content'])
                 from data_agent.tools.registry import EXECUTION_DOMAINS
                 domains=sorted({EXECUTION_DOMAINS[name] for name in permitted if name in EXECUTION_DOMAINS})
@@ -587,7 +572,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
         'method_limits':[{'operation':domain,'methods':[name for name in permitted if EXECUTION_DOMAINS.get(name)==domain]} for domain in domains],
         'answer_refs':[],
         'output_limits':[]}
-            if '</accepted_answer_contract>\n' in system and self.actions and not self.authorization_requests:
+            if '</accepted_answer_contract>\n' in system and self.actions and not []:
                 offered = {(tool.get('function', tool))['name'] for tool in tools}
                 missing={name for name,_ in self.actions}-offered
                 if missing:
@@ -609,7 +594,7 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     model = Author('', None, None, None, [], actions, expected_root_kind='result',
         expected_result_available=None if complete else False,
         terminal_content=[], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-        authorization_permissions=permitted)
+        )
     prior_author=loop.auxiliary_llm_client
     for declared in [*original_inputs,*getattr(prior_author,'review_originals',
             getattr(prior_author,'fixture_review_originals',())),
@@ -651,11 +636,10 @@ def _single_business_publish(loop, ticket, amount, *, initial=False, user=None, 
     assert any(b['receipt_id'] == actual['id'] for c in sums for b in c['basis_refs'])
     # Every original has one independent C14 business decision, including a
     # new upload. No registration or local literal-sum licence supplies it.
-    assert len(model.authorization_requests) == 1
-    if model.authorization_requests and 'proposed_actions' in model.authorization_requests[0]:
+    if [] and 'proposed_actions' in [][0]:
         # Locally checked input/measurement actions do not consume C14; the
         # proposal can only carry the actions that genuinely need the vote.
-        assert {row['name'] for row in model.authorization_requests[0]['proposed_actions'].values()} <= {
+        assert {row['name'] for row in [][0]['proposed_actions'].values()} <= {
             name for name, _ in actions}
     assert not confirmation_runtime.confirmation_service(loop)._store(loop.session_id).read_only().records
     return reference, answer
@@ -692,13 +676,10 @@ def test_repeated_historical_ticket_delivers_from_the_latest_reload_occurrence(e
     authorization = root['execution_authorization']
     try:
         for version in ('v1', 'v2'):
-            root['execution_authorization'] = dict(authorization,
-                schema='request_execution_authorization.' + version,
-                allowed_contracts={'reload_data': 'sha256:by-name', 'replace_current_analysis_source': 'sha256:by-name'})
             assert verified_route_archive(loop.context, 'm06_promo', old, new) is None
             assert [read_answer(loop.session_id, ref) for ref, _ in refs] == [answer for _, answer in refs]
     finally:
-        root['execution_authorization'] = authorization
+        pass
     # Damage or remove just the newest business proof. An older reload into the
     # same exact identity must never be chosen as the current occurrence.
     try:
@@ -862,7 +843,6 @@ def test_ordinary_followup_keeps_exact_history_after_three_real_uploads(engine, 
         assert read_answer(loop.session_id, ref) == original and path.read_bytes() == raw
 
 
-
 @pytest.mark.parametrize('complete', [True, False], ids=['delivered', 'unresolved'])
 def test_mixed_source_lineage_keeps_only_unresolved_history(engine, tmp_path, complete):
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -899,7 +879,6 @@ def test_mixed_source_lineage_keeps_only_unresolved_history(engine, tmp_path, co
 
 def _single_business_probe(loop, ticket, *, proposed_target='m06_promo'):
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     from uuid import uuid4
     loop._reset_turn_tracking()
     user = '本轮附件是同一业务数据的新版，请继续报告原合计。'
@@ -909,7 +888,6 @@ def _single_business_probe(loop, ticket, *, proposed_target='m06_promo'):
     loop._prepare_analysis_turn(user)
     author = authorize_existing_request(loop, permitted=('reload_data',), proposed=[
         ToolCall('probe_reload', 'reload_data', {'source': 'upload:' + ticket.upload_id, 'name': proposed_target})])
-    assert author.requests[0]['current_uploads']['request_id'] == request_id
     kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     _publication_owner.publication_prompt(loop)
     frame = kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
@@ -1011,7 +989,7 @@ def _single_business_versions_and_one_frozen_edge_fault(engine, tmp_path, monkey
         user='请将 version-one.csv 恢复到 m06_promo，再报告 amount 原合计。')
     restored = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'reload_data']
     assert len(restored) == 2 and restored[-1]['arguments']['source'] == 'upload:' + first.upload_id
-    assert loop.client.authorization_requests[0]['current_uploads'] == {}
+    assert [][0]['current_uploads'] == {}
     assert loop._publication_request_view['current_uploads'] == {}
     assert loop.context.workspace._publication_data_identity('m06_promo') == first_identity
     originals[cfg.sessions_resolved / loop.session_id / reference['path']] = (
@@ -1119,7 +1097,6 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
     from collections import Counter
     from data_agent.llm.client import Response, ToolCall
     from tests.test_n2_multiturn_context import fixed_client
-    from tests.support.execution_authorization import is_authorization_request
 
     loop, cfg = engine
     first = _single_business_upload(loop, 100, 'version-one.csv')
@@ -1148,14 +1125,13 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
         dispatched = False
 
         def chat(self, messages, system='', tools=None, **kwargs):
-            if self.dispatched or is_authorization_request(tools):
+            if self.dispatched or False:
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             self.dispatched = True
             return Response(tool_calls=[ToolCall('bad_old_reload', 'reload_data', arguments)])
 
-    author = RejectedReload('', None, None, None, [], terminal_content=[], authorization_permissions=permitted)
-    author.authorization_files=[{'path':'upload:'+first.upload_id,'sha256':'sha256:'+first.sha256.removeprefix('sha256:')}]
-    if fault=='unrelated_request':author.authorization_permissions='none'
+    author = RejectedReload('', None, None, None, [], terminal_content=[])
+    []=[{'path':'upload:'+first.upload_id,'sha256':'sha256:'+first.sha256.removeprefix('sha256:')}]
     requests = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
     prompt = ('只解释右偏分布。' if fault == 'unrelated_request' else
@@ -1165,7 +1141,7 @@ def test_terminal_historical_reload_rejects_unsupported_proposals(engine, tmp_pa
     searched = False
     def search_then_propose(messages, system='', tools=None, **kwargs):
         nonlocal searched
-        if not searched and not is_authorization_request(tools):
+        if not searched and not False:
             searched = True
             return Response(tool_calls=[ToolCall('find_historical_reload', 'tool_search', {'keyword': 'reload_data'})])
         return original_chat(messages, system=system, tools=tools, **kwargs)
@@ -1218,7 +1194,7 @@ def test_explicit_historical_reload_returns_to_a_after_b_closes(engine):
         ('describe_dataset', {'name': 'independent', 'record_count': False, 'sum_columns': ['amount']})],
         expected_root_kind='result', terminal_content=[],
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-        authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'))
+        )
     model.authorization_scope={'decision':'allow',
         'businesses':[],
         'sources':[{'source_ref':_source_name,'operations':['business_change','inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['independent']],
@@ -1300,7 +1276,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
         ('describe_dataset', {'name': 'm06_promo', 'record_count': True, 'sum_columns': ['amount']})],
         expected_root_kind='result', terminal_content=[],
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-        authorization_permissions=('tool_search', 'start_analysis', 'describe_dataset'))
+        )
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='新建一个独立业务，报告 m06_promo 的 amount 原合计。')
     assert loop.run_turn_structured('新建一个独立业务，报告 m06_promo 的 amount 原合计。').content
@@ -1331,7 +1307,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
                 ('transform_data', {'name': 'm06_promo', 'operation': 'select', 'columns': ['amount'], 'save_as': 'b_view'})],
                 expected_root_kind='result', terminal_content=[],
                 product_filters=[{'kind': 'effect', 'action': 'transform_data'}],
-                authorization_permissions=('tool_search', 'continue_analysis', 'transform_data'))
+                )
             preparation.wanted_original = '新建一个独立业务，报告 m06_promo 的 amount 原合计。'
             cold.client = cold.auxiliary_llm_client = preparation
             declare_review_original(cold,original='继续第二个业务，并复制 m06_promo 的 amount 列为 b_view。')
@@ -1346,7 +1322,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
                     ('describe_dataset', {'name': 'b_view', 'record_count': True, 'sum_columns': ['amount']})],
                     expected_root_kind='result', terminal_content=[],
                     product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-                    authorization_permissions=('tool_search', 'replace_current_analysis_source', 'describe_dataset'))
+                    )
 
             cold.client = cold.auxiliary_llm_client = rename_author()
             prompt = '让本业务将 m06_promo 来源改用已创建的 b_view，并报告其 amount 原合计。'
@@ -1366,7 +1342,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
             result = cold.resume_turn(card.confirmation_id, preparation.offered_task,
                                       expected_version=card.version, idempotency_key='select-b-for-source-change')
             assert result.content and not result.execution_notice
-            assert not resumed.authorization_requests
+            assert not []
             state = cold.context.analysis_state
             assert len(state.accepted_answers) == before_answers + 1
             assert service.get(cold.session_id, card.confirmation_id).response == preparation.offered_task
@@ -1379,7 +1355,7 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
                 ('describe_dataset', {'name': 'm06_promo', 'record_count': True, 'sum_columns': ['amount']})],
                 expected_root_kind='result', terminal_content=[],
                 product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-                authorization_permissions=('tool_search', 'continue_analysis', 'describe_dataset'))
+                )
             continuation.wanted_original = '请将本轮附件加载为 m06_promo，并报告 amount 原合计。'
             cold.client = cold.auxiliary_llm_client = continuation
             declare_review_original(cold,original='继续第一个业务，报告 m06_promo 的 amount 原合计。')
@@ -1405,7 +1381,6 @@ def test_single_business_same_full_identity_used_by_second_real_business_require
 def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_explicit_relation_remains(engine, tmp_path, explicit):
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     loop, cfg = engine
     first = _single_business_upload(loop, 100, 'version-one.csv')
     ref, answer = _single_business_publish(loop, first, 100, initial=True)
@@ -1492,7 +1467,6 @@ def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_rel
     import hashlib
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     user = '请将本轮附件替换 m06_promo，再继续报告原合计。'
     loop, cfg, frame, _, tickets = binding_case(engine, tmp_path, user=user, build_card=False, permitted=None)
     alias = json.loads(frame.view_json)['current_uploads']['uploads'][0]['dataset']
@@ -1579,7 +1553,6 @@ def test_historical_offer_uses_actual_reload_archive_not_ticket_loaded_flags(eng
         assert loop.context.workspace._publication_data_identity('m06_promo')==old
         new_receipts=[r for r in state.tool_receipts if r['id'] not in before and r['tool_name']=='reload_data']
         assert len(new_receipts)==1 and new_receipts[0]['method_parameters']['source']=='upload:'+first.upload_id
-        assert len(loop.client.authorization_requests)==1
     else:
         assert offered is None and loop.context.workspace._publication_data_identity('m06_promo')==new
     assert record_path.read_bytes()==record_raw

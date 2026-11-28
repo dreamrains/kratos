@@ -31,7 +31,7 @@ def source(tmp_path, monkeypatch):
     from data_agent.tools import discover_tools
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
     discover_tools()
-    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('describe_dataset',)),session_id='s1')
+    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]),session_id='s1')
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10]*12,'group_amount':[999]*12}))
     with use_agent_context(loop.context):
         loop.context.workspace.persist_dataset('s1','orders')

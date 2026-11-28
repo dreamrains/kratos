@@ -83,7 +83,7 @@ def test_normal_rejection_reason_reaches_final_answer_s3_chart_axis_selection(de
             return r
     if case.endswith('_control'):
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=case.endswith('_control'), authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case.endswith('_control') else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=case.endswith('_control'), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -204,7 +204,7 @@ def test_normal_user_chain_s3_chart_funnel_line(detached_engine, monkeypatch, ca
             return r
     if case.endswith('_control') or case in _s3_funnel_line_EXTRAS or case == 'funnel_selector' or case.startswith('line_'):
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case.endswith('_control') or case in _s3_funnel_line_EXTRAS or case == 'funnel_selector' or case.startswith('line_') else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') or case in _s3_funnel_line_EXTRAS or case == 'funnel_selector' or case.startswith('line_') else (), batch_actions=False)
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') or case in _s3_funnel_line_EXTRAS or case == 'funnel_selector' or case.startswith('line_') else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -228,7 +228,6 @@ def test_normal_user_chain_s3_chart_funnel_line(detached_engine, monkeypatch, ca
     if case == 'funnel_multi':
         assert not html
         assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code='single_chart_measure_required', arguments=p, original_request=content)
-        assert len(model.audit_requests) == len(model.authorization_requests) == 1
         return
     if case in {'funnel_negative', 'funnel_nonfinite'}:
         assert not html
@@ -349,7 +348,7 @@ def test_normal_user_chain_s3_chart_box_axis(detached_engine, monkeypatch, case)
             return r
     if case.endswith('_control'):
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case.endswith('_control') else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -376,7 +375,6 @@ def test_normal_user_chain_s3_chart_box_axis(detached_engine, monkeypatch, case)
         return
     assert not html
     assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code='missing_explicit_chart_measure', arguments=p, original_request=content)
-    assert len(model.audit_requests) == len(model.authorization_requests) == 1
 
 
 def _s3_box_axis_assert_plot(case,figure):
@@ -451,7 +449,7 @@ def test_normal_user_chain_s3_chart_category_scale(detached_engine, monkeypatch,
             r = super().chat(messages, system=system, **kw)
             return r
     p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if True else (), batch_actions=False, authorization_permissions='all')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if True else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -557,7 +555,7 @@ def test_normal_user_chain_s3_chart_unbound_group(detached_engine, monkeypatch, 
             return r
     if case.endswith('_control'):
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False, authorization_permissions='all')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -660,7 +658,7 @@ def test_normal_user_chain_s3_chart_numeric_axis(detached_engine, monkeypatch, c
             return r
     if case.endswith('_control'):
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case.endswith('_control') else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -711,7 +709,6 @@ def test_normal_user_chain_s3_chart_numeric_axis(detached_engine, monkeypatch, c
         assert ends[0]['status'] == 'completed' and len(html) == 1 and (answer['requirement_outcomes'][0]['status'] == 'answered'), events
         _s3_numeric_axis_assert_plot(case, metadata[0]['figure'])
         if '_missing_' in case:
-            assert len(model.audit_requests) == len(model.authorization_requests) == 1
             loop = manager.get(sid)
             record = confirmation_runtime.confirmation_service(loop).get(sid, active['confirmation_id'])
             assert record.status.value == 'resolved' and record.response == user_response
@@ -814,7 +811,7 @@ def test_normal_user_chain_s3_chart_pie_aggregation(detached_engine, monkeypatch
             return r
     if case.endswith('_control'):
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False, authorization_permissions='all')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -900,7 +897,7 @@ def test_s3_business_tables_normal_agentloop(detached_engine, case, monkeypatch)
         content = '分析上传数据，将其命名为experiment；比较2026-09-01至2026-09-02与2026-09-03至2026-09-06的各渠道amount合计、差值和日均，完整保留各期日期、分组、分母和观测范围，不推断因果。'
         params = {'comparison_date_col': 'day', 'comparison_dimensions': ['group'], 'comparison_formulas': {}, 'period_a': args['period_a'], 'period_b': args['period_b']}
         specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': dict(params, comparison_output=out)}} for out in ['comparison', 'observation']]
-    model = _NativeProductModel(content, 'experiment', tool, args, specs, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', tool, args, specs)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -936,8 +933,6 @@ def test_s3_business_tables_normal_agentloop(detached_engine, case, monkeypatch)
         rows = {r['dimension']: r['amount'] for r in values['comparisons']}
         assert rows['D']['exact_aggregates'] == {'a': 999.0, 'b': 1998.0, 'diff': 999.0}
         assert all(('2026-09-01' in c['scope']['time_scope'] and '2026-09-06' in c['scope']['time_scope'] for c in claims))
-
-
 
 
 def _s3_html_evidence(cfg):
@@ -989,7 +984,7 @@ def test_s3_html_literal_normal_agentloop(detached_engine, case, monkeypatch):
         content = '分析上传数据，将其命名为experiment；比较2026-09-01至2026-09-02与2026-09-03至2026-09-06的各渠道amount合计、差值和日均，完整保留各期日期、分组、分母和观测范围，不推断因果。'
         params = {'comparison_date_col': 'day', 'comparison_dimensions': ['group'], 'comparison_formulas': {}, 'period_a': args['period_a'], 'period_b': args['period_b']}
         specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': dict(params, comparison_output=out)}} for out in ['comparison', 'observation']]
-    model = _NativeProductModel(content, 'experiment', tool, args, specs, authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': tool, 'dataset': 'experiment', 'product_kind': 'table'}])
+    model = _NativeProductModel(content, 'experiment', tool, args, specs, product_filters=[{'kind': 'claim', 'tool': tool, 'dataset': 'experiment', 'product_kind': 'table'}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager

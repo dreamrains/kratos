@@ -122,7 +122,6 @@ def test_structured_result_preview_does_not_duplicate_raw_json_into_publication(
     assert component_snapshot(loop).as_dict()['claims']==[]
 
 
-
 def test_loop_persists_packet_without_exposing_receipts_after_finalization(engine, monkeypatch):
     from tests.test_trusted_publication_runtime import AppClient
     from data_agent.session.history import load_session
@@ -131,7 +130,7 @@ def test_loop_persists_packet_without_exposing_receipts_after_finalization(engin
     content = '计算当前记录数'
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'})
     declare_review_original(loop, original=content)
     body = loop.run_turn_structured(content).content
     message = load_session(loop.session_id)['messages'][-1]

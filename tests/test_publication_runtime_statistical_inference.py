@@ -26,7 +26,7 @@ def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(http
     scope={"datasets":["experiment"],"metrics":["outcome"],"parameters":{"causal_method":"did"}}
     specs=[{"kind":"measurement","scope":dict(scope,quantity="value",parameters={"causal_method":"did","causal_output":"effect"})},
            {"kind":"table","scope":dict(scope,parameters={"causal_method":"did","causal_output":"confidence_interval"})}]
-    script=_NativeProductModel(content,"experiment","causal_analysis",{"name":"experiment","treatment_col":"treat","outcome_col":"outcome","time_col":"period"},specs,expected_result_available=case=='complete', authorization_permissions='all')
+    script=_NativeProductModel(content,"experiment","causal_analysis",{"name":"experiment","treatment_col":"treat","outcome_col":"outcome","time_col":"period"},specs,expected_result_available=case=='complete')
     manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script)
     app = app_with_manager(manager)
     data=_did_frame(missing=(1,1) if case=="missing_cell" else None,singleton=case=="singletons").to_csv(index=False).encode('utf-8')
@@ -50,7 +50,7 @@ def test_normal_app_did_actual_upload_plan_and_persisted_inference_boundary(http
     assert any(m.get('answer_ref')==saved['answer_ref'] for m in refreshed['messages'])
     receipt=next(r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name']=='causal_analysis')
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_authorization_ref']
+    assert dispatch['execution_binding_ref']
     assert all(k not in receipt for k in ('plan_id','plan_sha256','step_id','task_id'))
     assert receipt['required_delivery_ids']==[d['id'] for d in receipt['execution_deliveries']]
 
@@ -78,7 +78,7 @@ def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(
     args = {'name': 'experiment', 'group_col': 'group', 'metric_col': 'amount', 'method': method}
     if case in {'paired', 'one_pair'}:
         args['unit_col'] = 'unit'
-    script = _NativeProductModel(content, 'experiment', 'ab_test', args, specs, expected_result_available=case not in {'one_pair', 'degenerate'}, authorization_permissions='all')
+    script = _NativeProductModel(content, 'experiment', 'ab_test', args, specs, expected_result_available=case not in {'one_pair', 'degenerate'})
     manager = AgentManager(client_factory=lambda **kw: script, auxiliary_client_factory=lambda: script)
     app = app_with_manager(manager)
     data = frame.to_csv(index=False).encode('utf-8')
@@ -118,7 +118,7 @@ def test_normal_app_ab_actual_upload_formal_method_plan_and_persisted_inference(
     assert [name for name in script.calls if name != 'tool_search'] == ['start_analysis', 'ab_test']
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'ab_test'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_authorization_ref']
+    assert dispatch['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
@@ -139,8 +139,8 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     content = '处理上传数据，将其命名为experiment；交付amount均值和完整分布统计，保留未知推断与排除范围。'
     scope = {'datasets': ['experiment'], 'metrics': ['amount']}
     specs = [{'kind': 'measurement', 'scope': dict(scope, quantity='mean')}, {'kind': 'table', 'scope': scope}]
-    model = _NativeProductModel(content, 'experiment', 'distribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case == 'regular', authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'product_kind': 'table'}, {'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'statistic': 'mean', 'metric': 'amount'}])
-    auxiliary = _NativeProductModel(content, 'experiment', 'distribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case == 'regular', authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'product_kind': 'table'}, {'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'statistic': 'mean', 'metric': 'amount'}])
+    model = _NativeProductModel(content, 'experiment', 'distribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case == 'regular', product_filters=[{'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'product_kind': 'table'}, {'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'statistic': 'mean', 'metric': 'amount'}])
+    auxiliary = _NativeProductModel(content, 'experiment', 'distribution_analysis', deepcopy(args), deepcopy(specs), expected_result_available=case == 'regular', product_filters=[{'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'product_kind': 'table'}, {'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': 'experiment', 'statistic': 'mean', 'metric': 'amount'}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = app_with_manager(manager)
     sid = 's3_distribution_' + case
@@ -205,7 +205,7 @@ def test_normal_app_distribution_actual_values_unknown_inference_sse_save_refres
     assert evidence_response.headers['X-Accepted-Answer-SHA256'] == saved['answer_ref']['sha256']
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'distribution_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_authorization_ref']
+    assert dispatch['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     assert 'quantile_interpolation' not in answer['body'] and '"normality_test"' not in answer['body']

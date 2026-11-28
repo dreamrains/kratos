@@ -61,7 +61,7 @@ def test_business_completion_consumes_actual_owned_current_effect(engine,fault,h
     from data_agent.agent.publication.contracts import ContractError
     loop,cfg=engine;seed(loop)
     run(loop,'原业务计算orders总额。',[('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum'}], authorization_permissions='all')
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum'}])
     path=cfg.workspace_resolved/'new.csv';path.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'amount':[10,10,10]}).to_csv(path,index=False)
     model,_=run(loop,'同一业务换成新表重新计算。',[
@@ -69,7 +69,7 @@ def test_business_completion_consumes_actual_owned_current_effect(engine,fault,h
         ('replace_current_analysis_source',{'data':'orders','replacement':'orders_v2'}),
         ('describe_dataset',{'name':'orders_v2','record_count':False,'sum_columns':['amount']})], authorized_files=(path,),
         product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders_v2','statistic':'sum'},
-                         {'kind':'effect','action':'replace_current_analysis_source'}],authorization_permissions='all')
+                         {'kind':'effect','action':'replace_current_analysis_source'}])
     request=deepcopy(host_reviews[-1]);part=next(p for p in request['parts'] if p.get('text')=='同一业务换成新表重新计算。')
     # The closed typed source transition requires no open semantic decision.
     assert not model.audit_requests
@@ -129,14 +129,14 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
     loop,cfg=engine;seed(loop)
     args={'name':'orders','record_count':False,'sum_columns':['amount']}
     run(loop,'独立业务B计算orders总额。',[('describe_dataset',args)],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum'}], authorization_permissions='all')
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum'}])
     state=loop.context.analysis_state
     other=deepcopy(state.answer_requirements)
     run(loop,'当前业务A查看orders前三行并计算总额。',[
         ('preview_data',{'name':'orders','n':3}),('describe_dataset',args)],
         product_filters=[{'kind':'claim','tool':'preview_data','dataset':'orders','product_kind':'table'},
                          {'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum'}],
-        review_originals=('独立业务B计算orders总额。',),authorization_permissions='all')
+        review_originals=('独立业务B计算orders总额。',))
     owner=state.active_business_requirement_id
     prior_answer=read_answer(loop.session_id,state.accepted_answers[-1])
     path=cfg.workspace_resolved/'new.csv';path.parent.mkdir(parents=True,exist_ok=True)
@@ -152,7 +152,6 @@ def test_read_new_source_then_replace_keeps_original_current_business(engine):
         ('describe_dataset',dict(args,name='orders_v2'))]
     model=ReturnAuthor(prompt,actions,[name for name,_ in actions],[],
         select='当前业务A查看orders前三行并计算总额。')
-    model.authorization_files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
     model.review_originals.update(['独立业务B计算orders总额。','当前业务A查看orders前三行并计算总额。'])
     model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders_v2','statistic':'sum'},
         {'kind':'effect','action':'replace_current_analysis_source'}]
@@ -184,7 +183,6 @@ def test_current_original_m04_missing_source_transition_is_independently_refused
     from scripts.testing.run_p08_real_matrix import _write_fixtures
     from tests.test_unknown_first_answer_review import _sdk_transport
     from tests.test_s5_main_turn import _events
-    from tests.support.execution_authorization import is_authorization_request,authorization_response
     from tests.support.sdk_roundtrip import observe_roundtrips,assert_valid_roundtrips
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
@@ -197,13 +195,6 @@ def test_current_original_m04_missing_source_transition_is_independently_refused
         reviews=[]
         omissions=[]
         def chat(self,messages,system='',tools=None,**kwargs):
-            if is_authorization_request(tools):
-                request=json.loads(messages[-1]['content'])
-                assert request['current_request']['text'] in spec['prompts']
-                self.authorizations.append(deepcopy(request))
-                return authorization_response(request,permitted=(
-                    'start_analysis','continue_analysis','load_data','reload_data','preview_data','propose_hypotheses',
-                    'compare_periods','replace_current_analysis_source','tool_search'))
             if '</accepted_answer_contract>\n' in system:
                 key=self._s2_key(next(m['content'] for m in reversed(messages) if m['role']=='user'))
                 response=self._s2_next(key,messages,system,tools)
@@ -289,7 +280,7 @@ def test_explicit_independent_new_business_total30_keeps_old_business_and_answer
     from data_agent.web.agent_manager import AgentManager
     from contextvars import Context
     loop,cfg=engine;seed(loop)
-    run(loop,'独立业务A：计算orders总额。',[('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})], authorization_permissions='all')
+    run(loop,'独立业务A：计算orders总额。',[('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
     state=loop.context.analysis_state
     old_owner=state.active_business_requirement_id
     old_business=deepcopy(next(r for r in state.answer_requirements if r['id']==old_owner))
@@ -301,7 +292,7 @@ def test_explicit_independent_new_business_total30_keeps_old_business_and_answer
         ('load_data',{'source':str(path),'name':'independent30'}),
         ('start_analysis',{'datasets':['independent30']}),
         ('describe_dataset',{'name':'independent30','record_count':False,'sum_columns':['amount']})], authorized_files=(path,),review_originals=('独立业务A：计算orders总额。',),
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'independent30','statistic':'sum'}], authorization_permissions='all')
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'independent30','statistic':'sum'}])
     assert len(state.accepted_answers)==2,result
     fresh=read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in fresh['requirement_outcomes'])

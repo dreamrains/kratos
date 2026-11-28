@@ -214,7 +214,7 @@ class _OfflineNullClient:
 class _OneToolClient:
     def __init__(self,tool_name,args):
         from tests.support.publication_runtime import _NativeProductModel
-        self.native=_NativeProductModel('',None,tool_name,args,[],expected_result_available=False, authorization_permissions='all')
+        self.native=_NativeProductModel('',None,tool_name,args,[],expected_result_available=False)
     def chat(self,messages,tools=None,system=None):
         return self.native.chat(messages,tools=tools,system=system or '')
 
@@ -235,7 +235,7 @@ class _EvidenceThenFinalClient:
         self.native=_NativeProductModel('',None,'record_evidence_record',{'record_json':json.dumps(evidence)},[],
             preparatory_calls=[('run_python',{'inputs':[],'outputs':[{'key':'constant','kind':'measurement'}],
                 'code':"result={'constant':1+1}",'purpose':'compute constant'})],
-            expected_result_available=False,expected_root_kind='result', authorization_permissions='all')
+            expected_result_available=False,expected_root_kind='result')
     def chat_once(self,messages,tools=None,system=None,response_format=None,**kwargs):
         return self.chat(messages,tools=tools,system=system)
     def chat(self,messages,tools=None,system=None):
@@ -252,7 +252,7 @@ def test_legacy_route_proposals_do_not_create_implicit_question_sync(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;state=loop.context.analysis_state
     state.route_proposals=[{'id':'old_route','label':'Revenue trend','direction':'trend'}]
-    model=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'尚未执行当前数据分析，没有已核统计结果，不能给出分析结论。'}], authorization_permissions='all')
+    model=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'尚未执行当前数据分析，没有已核统计结果，不能给出分析结论。'}])
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='please analyze this dataset')
     result=loop.run_turn_structured('please analyze this dataset')
@@ -274,7 +274,7 @@ def _request_window_question(loop):
         'blocking_reason':'比较结果和有效分母随用户选择的窗口改变。',
     }
     author = _NativeProductModel('', None, None, None, [], [('ask_user_question', arguments)],
-                                 authorization_permissions=('ask_user_question',))
+                                 )
     loop.client = loop.auxiliary_llm_client = author
     declare_review_original(loop,original='先确认我想比较最近一周还是最近一个月，再说明这两个窗口的口径。')
     result = loop.run_turn_structured('先确认我想比较最近一周还是最近一个月，再说明这两个窗口的口径。')
@@ -299,11 +299,10 @@ def test_registered_business_question_uses_durable_confirmation_runtime(engine):
 def test_structured_loop_relationship_diagnostic_does_not_suspend(monkeypatch):
 
 
-
     from tests.support.publication_runtime import _NativeProductModel
     class FinalClient(_NativeProductModel):
         def __init__(self):
-            super().__init__('',None,None,None,[],expected_result_available=False,expected_root_kind='result', authorization_permissions='all')
+            super().__init__('',None,None,None,[],expected_result_available=False,expected_root_kind='result')
 
     ctx = AgentContext(session_id="auto_file_relationship_gate", workspace=Workspace())
     state = AnalysisSessionState(session_id="auto_file_relationship_gate", data_state="data_loaded")
@@ -400,7 +399,7 @@ def test_legacy_route_proposals_do_not_create_implicit_question_stream(engine):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;state=loop.context.analysis_state
     state.route_proposals=[{'id':'old_route','label':'Revenue trend','direction':'trend'}]
-    model=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'尚未执行当前数据分析，没有已核统计结果，不能给出分析结论。'}], authorization_permissions='all')
+    model=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'尚未执行当前数据分析，没有已核统计结果，不能给出分析结论。'}])
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='please analyze this dataset')
     result=list(loop.stream_turn('please analyze this dataset'))
@@ -418,7 +417,7 @@ def test_incomplete_hypothesis_audit_fails_once_in_sync_loop(engine,monkeypatch)
     loop,_=engine
     content="检验 H1 并显示当前状态"
     from tests.support.publication_runtime import _NativeProductModel
-    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}], authorization_permissions='all')
+    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
     if False:
         declare_review_original(loop,original=content)
         events=list(loop.stream_turn(content))
@@ -443,7 +442,7 @@ def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatc
     loop,_=engine
     content="检验 H1 并显示当前状态"
     from tests.support.publication_runtime import _NativeProductModel
-    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}], authorization_permissions='all')
+    loop.client=loop.auxiliary_llm_client=_NativeProductModel('',None,None,None,[],expected_result_available=False,expected_root_kind='result',terminal_content=[{'purpose':'limitation','text':'H1没有已登记的完整命题和可核证据，未完成检验，不给支持或反驳结论。'}])
     if True:
         declare_review_original(loop,original=content)
         events=list(loop.stream_turn(content))
@@ -463,7 +462,6 @@ def test_incomplete_hypothesis_audit_fails_once_in_stream_loop(engine,monkeypatc
 
 @pytest.mark.parametrize('bad_proposal',[True,False])
 def test_annotation_never_supplies_formula_or_hidden_verification_in_normal_loop(monkeypatch,bad_proposal):
-
 
 
     workspace_obj = Workspace()
@@ -513,7 +511,6 @@ def test_prepare_turn_keeps_route_proposals_as_context_without_classifying(engin
     from data_agent.agent.request_context import current_request_root
 
 
-
     loop, _ = engine
     state = loop.context.analysis_state
     proposals = [{"id":"route_trend","label":"Revenue trend","direction":"trend"}]
@@ -543,10 +540,6 @@ def test_unverified_historical_evidence_and_report_never_become_current_facts(en
     body,error=_publication_owner.publish(loop,component_draft(snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', [])))
     assert error is None and "未完成" in body and "500%" not in body
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]!="answered"
-
-
-
-
 
 
 # ── P7-L3/B06: the turn budget must stay armed through real loop paths ──
@@ -604,10 +597,7 @@ def test_streaming_loop_enforces_tool_budget_and_stops_execution(tmp_path, monke
     class BurstModel(_NativeProductModel):
         sent=False
         def chat(self,messages,system='',tools=None,**kwargs):
-            from tests.support.execution_authorization import is_authorization_request
             from tests.support.publication_runtime import is_publication_review
-            if is_authorization_request(tools) or is_publication_review(system):
-                return super().chat(messages,system=system,tools=tools,**kwargs)
             offered={(t.get('function') or t)['name'] for t in tools or []}
             if 'accepted_answer_contract' in system and not self.sent:
                 missing=next((name for name in ('load_data','start_analysis','transform_data') if name not in offered),None)
@@ -623,9 +613,8 @@ def test_streaming_loop_enforces_tool_budget_and_stops_execution(tmp_path, monke
             return super().chat(messages,system=system,tools=tools,**kwargs)
     model=BurstModel('', 'budget_sales','transform_data',{'name':'budget_sales','operation':'group_aggregate',
         'group_by':['channel'],'aggregations':[{'column':'amount','functions':['sum']}],'save_as':'budget_1'},[],
-        preparatory_calls=[('load_data',{'source':'F-SALES.csv','name':'budget_sales'})],expected_result_available=False, authorization_permissions='all')
+        preparatory_calls=[('load_data',{'source':'F-SALES.csv','name':'budget_sales'})],expected_result_available=False)
     import hashlib
-    model.authorization_files=[{'path':str(fixture.resolve()),'sha256':'sha256:'+hashlib.sha256(fixture.read_bytes()).hexdigest()}]
     loop=AgentLoop(client=model,session_id='budget_stream')
     from data_agent.agent import loop as loop_module
     from data_agent.agent.execution_control import ToolExecutionBudget
@@ -711,7 +700,7 @@ def test_early_proposal_failures_consume_original_error_allowance_without_execut
     loop,_=engine;seed(loop)
     content='仅报告orders的原记录数；不能执行的部分保留准确缺口。'
     final=_NativeProductModel(content,'orders',None,None,[],expected_result_available=False,
-        expected_root_kind='result',review_original=content, authorization_permissions='all')
+        expected_root_kind='result',review_original=content)
     proposals=[];physical=[]
     class OriginalAuthor:
         def for_purpose(self,**kwargs):return self

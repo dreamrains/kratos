@@ -39,7 +39,7 @@ def test_ac25_current_unit_delivery_and_original_bytes_survive_normal_reuse(engi
     spec=dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',
         parameters=dict(source_unit_columns={'amount':'currency'})))
     original='amount原币种来自currency，交付同币总额。'
-    model=_NativeProductModel(original,'sales','describe_dataset',{'name':'sales'},[spec], authorization_permissions='all')
+    model=_NativeProductModel(original,'sales','describe_dataset',{'name':'sales'},[spec])
     loop.client=loop.auxiliary_llm_client=model
     first=observed_turn(loop,original)
     assert '30.0 CNY' in first.content
@@ -61,7 +61,7 @@ def test_ac25_current_unit_delivery_and_original_bytes_survive_normal_reuse(engi
         'readback':{'answer_ref':reference['answer_id'],'product_refs':sorted(published_refs(old,'claim')),'source_ref':'$original_message'}},[],
         expected_result_available=False if change=='source_changed' else None,
         terminal_content=[{'purpose':'limitation','text':'当前来源原件已变化，旧口径不能当作本轮结果；需重新确认来源。'}]
-            if change=='source_changed' else [], authorization_permissions='all')
+            if change=='source_changed' else [])
     followup.authorization_answer_refs=[{'answer_ref':reference['answer_id'],'product_refs':sorted(published_refs(old,'claim'))}]
     loop.client=loop.auxiliary_llm_client=followup
     result=observed_turn(loop,followup_text)
@@ -95,7 +95,7 @@ def test_ac25_normal_reuse_continues_original_unit_without_recomputation(engine,
     from data_agent.web.agent_manager import AgentManager
     content = '加载附件将其命名为sales；amount原币种来自currency，交付同币总额。'
     spec = dict(kind='measurement', scope=dict(datasets=['sales'], metrics=['amount'], quantity='sum', parameters=dict(source_unit_columns={'amount': 'currency'})))
-    first_model = _NativeProductModel(content, 'sales', 'describe_dataset', dict(name='sales'), [spec], authorization_permissions='all')
+    first_model = _NativeProductModel(content, 'sales', 'describe_dataset', dict(name='sales'), [spec])
     loop, first = _joint_http_answer(engine, tmp_path, first_model, ['sales'], [pd.DataFrame(dict(amount=[10.0, 20.0], currency=['CNY', 'CNY']))], 'unit_plan_normal')
     _assert_current_unit_business_prefix(loop, first, ['sales'])
     _, cfg = engine
@@ -239,7 +239,7 @@ def test_ac25_normal_append_and_multisource_original_unit_continuity(engine, tmp
     frames = [pd.DataFrame(dict(amount=[10.0, 20.0], currency=['CNY', 'CNY']))] + ([] if case == 'append' else [pd.DataFrame(dict(amount=[1.0, 3.0], unit_b=['USD', 'CNY']))])
     specs = [dict(kind='measurement', scope=dict(datasets=[name], metrics=['amount'], quantity='sum', parameters=dict(source_unit_columns={'amount': 'currency' if i == 0 else 'unit_b'}))) for i, name in enumerate(names)]
     content = '加载附件将其命名为sales；沿原范围交付amount统计，币种字段currency，先交付合计。' if case == 'append' else '加载两附件将其命名为sales_a；将其命名为sales_b；分别交付amount同币合计，不合并金额；各单位字段currency和unit_b。'
-    initial = _NativeProductModel(content, names[0], 'describe_dataset', {'name': names[0]}, specs, authorization_permissions='all') if case == 'append' else _Ac25MultiInitial(content, specs)
+    initial = _NativeProductModel(content, names[0], 'describe_dataset', {'name': names[0]}, specs) if case == 'append' else _Ac25MultiInitial(content, specs)
     loop, first = _joint_http_answer(engine, tmp_path, initial, names, frames, 'units_continuity_' + case)
     _, cfg = engine
     root = cfg.sessions_resolved / loop.session_id

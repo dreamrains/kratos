@@ -17,7 +17,7 @@ from tests.test_native_business_contracts import run, seed
 def test_selected_method_does_not_create_user_obligations(engine, tool, args):
     loop, _ = engine
     seed(loop)
-    run(loop, '描述orders的amount观测及其限制。', [(tool, args)], authorization_permissions='all')
+    run(loop, '描述orders的amount观测及其限制。', [(tool, args)])
     state = loop.context.analysis_state
     assert state.accepted_answers
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -65,7 +65,7 @@ def test_display_selection_keeps_auxiliary_profile_available_without_rendering_i
             return result
     loop,_=engine;seed(loop)
     loop.client=loop.auxiliary_llm_client=SelectedCount('', 'orders','describe_dataset',
-        {'name':'orders','record_count':True,'sum_columns':[]},[], authorization_permissions='all')
+        {'name':'orders','record_count':True,'sum_columns':[]},[])
     declare_review_original(loop,original='只报告当前orders记录数。')
     result=loop.run_turn_structured('只报告当前orders记录数。')
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
@@ -104,7 +104,7 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
                 response.tool_calls[0].arguments['products']=chosen
             return response
     loop,_=engine;seed(loop)
-    model=CountOnly('', 'orders',tool,args,[], authorization_permissions='all')
+    model=CountOnly('', 'orders',tool,args,[])
     loop.client=loop.auxiliary_llm_client=model
     content='只报告amount前后两期差值，不展示其他统计。' if parameter=='difference' else '只报告返回的记录数，不展示明细或合计。'
     declare_review_original(loop,original=content)
@@ -154,11 +154,11 @@ def test_independent_request_does_not_reopen_a_prior_incomplete_original(engine)
     loop, _ = engine
     seed(loop)
     run(loop, '计算orders的记录数和amount合计。', [('describe_dataset', {
-        'name': 'orders', 'record_count': True, 'sum_columns': []})], partial=True, authorization_permissions='all')
+        'name': 'orders', 'record_count': True, 'sum_columns': []})], partial=True)
     old = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert any(o['status'] != 'answered' for o in old['requirement_outcomes'])
     run(loop, '另一个独立请求：只报告当前orders记录数。', [('describe_dataset', {
-        'name': 'orders', 'record_count': True, 'sum_columns': []})], authorization_permissions='all')
+        'name': 'orders', 'record_count': True, 'sum_columns': []})])
     current = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert not {r['requirement_id'] for r in old['requirement_outcomes']} & {r['requirement_id'] for r in current['requirement_outcomes']}
     assert all(o['status'] == 'answered' for o in current['requirement_outcomes'])
@@ -182,7 +182,7 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
         monkeypatch.setattr(Figure, 'to_image', png_unavailable)
     loop, _ = engine
     seed(loop)
-    run(loop, '请执行orders的'+tool+'并保留原结果。', [(tool, args)], authorization_permissions='all')
+    run(loop, '请执行orders的'+tool+'并保留原结果。', [(tool, args)])
     state = loop.context.analysis_state
     original = read_answer(loop.session_id, state.accepted_answers[-1])
     receipts = deepcopy(state.tool_receipts)
@@ -218,7 +218,7 @@ def test_derived_output_identity_is_not_an_extra_original_input_obligation(engin
     persist_original_data(loop,'orders', frame); seed(loop)
     run(loop, '按group计算orders的amount原合计。', [('transform_data', {
         'name':'orders', 'operation':'group_aggregate','group_by':['group'],
-        'aggregations':[{'column':'amount','functions':['sum']}]} )], authorization_permissions='all')
+        'aggregations':[{'column':'amount','functions':['sum']}]} )])
     state = loop.context.analysis_state
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     receipt = next(r for r in state.tool_receipts if r['tool_name']=='transform_data')
@@ -297,7 +297,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
     run(loop,'分析账本：报告book记录数和amount合计。',[
         ('load_data',{'source':str(first_file),'name':'book'}),
         ('start_analysis',{'datasets':['book']}),
-        ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})], authorization_permissions='all')
+        ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})])
     state=loop.context.analysis_state;business=state.active_business_requirement_id
     original=read_answer(loop.session_id,state.accepted_answers[-1])
     before=deepcopy(next(r for r in state.answer_requirements if r['id']==business)['source_data_identities'])
@@ -305,7 +305,7 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
     model=PublicModel([
         ('reload_data',{'source':str(new_file),'name':'book'}),
         ('replace_current_analysis_source',{'data':'book','replacement':'book'}),
-        ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})], authorization_permissions='all')
+        ('describe_dataset',{'name':'book','record_count':True,'sum_columns':['amount']})])
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='同一账本业务改用新文件，保留原接受答案。')
     result=list(loop.stream_turn('同一账本业务改用新文件，保留原接受答案。')) if streaming else loop.run_turn_structured('同一账本业务改用新文件，保留原接受答案。')
@@ -354,13 +354,8 @@ def test_same_alias_verified_reload_rebinds_the_original_business(engine, stream
         class LatestBookRewrite(NativeRewriteModel):
             def chat(self,messages,system='',tools=None,**kwargs):
                 import json
-                from tests.support.execution_authorization import is_authorization_request,authorization_response
                 from tests.support.publication_runtime import is_publication_review
                 from data_agent.llm.client import Response,ToolCall
-                if is_authorization_request(tools):
-                    doc=json.loads(messages[-1]['content'])
-                    self.authorization_requests.append(deepcopy(doc))
-                    return authorization_response(doc,permitted=(),answer_id=latest_ref['answer_id'])
                 if not is_publication_review(system):
                     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                     from tests.support.rewrite_author import rewrite_response, supplied_material
@@ -387,14 +382,14 @@ def test_same_alias_without_this_requests_verified_new_load_cannot_change_the_bu
     import pandas as pd
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=engine;seed(loop)
-    run(loop,'计算orders原合计。',[('describe_dataset',{'name':'orders','sum_columns':['amount']})], authorization_permissions='all')
+    run(loop,'计算orders原合计。',[('describe_dataset',{'name':'orders','sum_columns':['amount']})])
     state=loop.context.analysis_state;business=state.active_business_requirement_id
     original=read_answer(loop.session_id,state.accepted_answers[-1])
     before=deepcopy(next(r for r in state.answer_requirements if r['id']==business)['source_data_identities'])
     if changed:
         from tests.support.source_units import external_source_write
         external_source_write(loop,'orders',pd.DataFrame({'amount':[999]}))
-    run(loop,'仅尝试绑定同名当前对象。',[('replace_current_analysis_source',{'data':'orders','replacement':'orders'})], authorization_permissions='all')
+    run(loop,'仅尝试绑定同名当前对象。',[('replace_current_analysis_source',{'data':'orders','replacement':'orders'})])
     owner=next(r for r in state.answer_requirements if r['id']==business)
     assert owner['source_data_identities']==before and not owner.get('business_changes')
     answer=read_answer(loop.session_id,state.accepted_answers[-1])

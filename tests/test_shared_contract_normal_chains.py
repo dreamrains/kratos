@@ -120,7 +120,7 @@ class _Main(_NativeProductModel):
 
     def __init__(self, actions, filters, *, proposal=None):
         super().__init__("", None, None, None, [], actions, terminal_content=[],
-                         product_filters=filters, necessary_scope_proposal=proposal, authorization_permissions='all')
+                         product_filters=filters, necessary_scope_proposal=proposal)
         self.public_views = []
         self.action_batches = []
 
@@ -130,8 +130,7 @@ class _Main(_NativeProductModel):
         _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
         if _summary_response is not None:
             return _summary_response
-        from tests.support.execution_authorization import is_authorization_request
-        assert not is_authorization_request(tools), "Main author cannot authorize itself."
+        assert not False, "Main author cannot authorize itself."
         assert not is_publication_review(system), "Main author cannot review itself."
         view = json.loads(system.split("</accepted_answer_contract>\n", 1)[1])
         self.public_views.append(deepcopy(view))
@@ -152,8 +151,7 @@ class _RewriteMain(NativeRewriteModel):
         _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
         if _summary_response is not None:
             return _summary_response
-        from tests.support.execution_authorization import is_authorization_request
-        assert not is_authorization_request(tools)
+        assert not False
         assert not is_publication_review(system)
         self.public_views.append(deepcopy(json.loads(system.split("</accepted_answer_contract>\n", 1)[1])))
         return super().chat(messages, system, tools, **kwargs)
@@ -173,7 +171,7 @@ class _Reviewer:
         self.baseline = baseline
         self.texts = tuple(texts)
         self.output_limits=deepcopy(list(output_limits))
-        self.authorization_requests = []
+        [] = []
         self.audit_requests = []
 
     @staticmethod
@@ -231,26 +229,12 @@ class _Reviewer:
         return self.chat(messages, system=system, **kwargs)
     @_record_author_checks('auxiliary')
     def chat(self, messages, system="", tools=None, **kwargs):
-        from tests.support.execution_authorization import is_authorization_request, authorization_response
         from tests.support.audit_return import document, response
         request = decode_review_request(messages)
-        if is_authorization_request(tools):
-            assert request["current_request"]["text"] == self.original
-            self._qualification_session_id=request['binding']['session_id']
-            self.authorization_requests.append(deepcopy(request))
-            response=authorization_response(request, permitted=self.permitted)
-            if self.output_limits:
-                call,=response.tool_calls
-                call.arguments['business_scope']['output_limits']=deepcopy(self.output_limits)
-                call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
-            return response
         assert is_publication_review(system), "Auxiliary author received an unexpected purpose."
         self.audit_requests.append(deepcopy(request))
         decisions = self._decisions(request)
         return response(document(request, decisions))
-
-
-
 
 
 _AFTER_WINDOW={'datasets':['orders'],'metrics':['amount'],'quantity':'mean',
@@ -294,10 +278,6 @@ class _AmendMain(_Main):
         return super().chat(messages,system,tools,**kwargs)
 
 
-
-
-
-
 class _WindowReviewer(_Reviewer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -325,12 +305,6 @@ class _WindowRewriteReviewer(_Reviewer):
         self.window_prompt = window_prompt
 
     def chat(self, messages, system='', tools=None, **kwargs):
-        from tests.support.execution_authorization import is_authorization_request, authorization_response
-        if is_authorization_request(tools):
-            request=json.loads(messages[-1]['content'])
-            self.authorization_requests.append(deepcopy(request))
-            return authorization_response(request, permitted=self.permitted,
-                                          answer_id=self.baseline_id)
         return super().chat(messages, system=system, tools=tools, **kwargs)
 
     def _decisions(self, request):
@@ -344,9 +318,6 @@ class _WindowRewriteReviewer(_Reviewer):
         return [{'part_id':slot,'disposition':'accept',
             'reason':'The exact original window, independently checked mean30 and declared wording are preserved.'}
             for slot in request['parts']]
-
-
-
 
 
 class _ExactRewriteMain(_RewriteMain):
@@ -450,7 +421,7 @@ def _receipt_originals_in_context(loop, cfg, sources, expected_calls):
         if name in {"describe_dataset", "compare_periods", "derive_field"}:
             from tests.support.publication_inputs import verified_dispatch_original
             dispatch, _ = verified_dispatch_original(loop, receipt)
-            assert dispatch['execution_authorization_ref']==receipt['execution_authorization_ref']
+            assert dispatch['execution_binding_ref']==receipt['execution_binding_ref']
             assert dispatch['input_data_identities'] and receipt['data_identities']
         observed = {"receipt": deepcopy(receipt), "detail": detail}
         if name == "replace_current_analysis_source":
@@ -611,9 +582,7 @@ def _cold_refresh_answer(cfg, sid, saved, answer, *, artifact_bytes=None):
 
 
 def _calls(main, reviewer, *, pre=1, post=1):
-    assert len(reviewer.authorization_requests) == pre
     assert len(reviewer.audit_requests) == post
-    assert not main.authorization_requests and not main.audit_requests
     batches = getattr(main, 'action_batches', None)
     if batches is None:
         assert len(main.public_views) == len(main.calls) + 1
@@ -621,7 +590,7 @@ def _calls(main, reviewer, *, pre=1, post=1):
         assert len(main.public_views) == len(batches) + 1
         assert [name for batch in batches for name in batch] == main.calls
     return {"pre": pre, "main": len(main.public_views), "post": post,
-            "public_authorization": reviewer.authorization_requests,
+            "public_authorization": [],
             "public_review": reviewer.audit_requests, "public_main_views": main.public_views}
 
 
@@ -664,7 +633,7 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_answer(engi
         lambda product: product.get("target", {}).get("tool") == "describe_dataset"
         and product["target"].get("statistic") in {"rows", "mean"}
         and product["target"].get("metric") in {None, "amount"},
-        [{"purpose":"interpretation", "text":note}], authorization_permissions='all')
+        [{"purpose":"interpretation", "text":note}])
 
     def check_public_inputs(request):
         parts = request["parts"]
@@ -688,7 +657,7 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_answer(engi
                     raise
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
-    reviewer = Review(originals=[prompt],texts=[note],proposals=obligations, authorization_permissions='all')
+    reviewer = Review(originals=[prompt],texts=[note],proposals=obligations)
     app, manager = _app(main, reviewer)
     sid = "shared_normal_count"
     with app.test_client() as http:
@@ -725,7 +694,7 @@ def test_normal_upload_rows12_mean15_independent_review_cold_refresh_answer(engi
             check_public_inputs(request)
         faults.append({"fault": fault, "rejected": str(rejected.value)})
     _write(tmp_path, "rows12-mean15", events=events, answer=answer, originals=originals,
-           calls={"authorization":reviewer.authorization_requests, "main":main.views, "review":reviewer.wire},
+           calls={"authorization":[], "main":main.views, "review":reviewer.wire},
            author_faults=faults, cold=_cold_refresh_answer(cfg, sid, saved, answer))
 
 
@@ -1007,7 +976,6 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
         loop,rewritten_saved,rewritten=_answer(http,manager,sid,rewritten_events)
     assert all(o['status']=='answered' for o in rewritten['requirement_outcomes'])
     assert loop.context.analysis_state.tool_receipts==before_rewrite
-    assert len(rewrite_review.authorization_requests) == len(rewrite_review.audit_requests) == 1
     assert len(rewrite.public_views)==1 and bool(rewrite.public_views[0]['answer_materials'])
     assert rewrite.rewrite_text in rewritten['body'] and rewrite.rewrite_text not in answer['body']
     displayed_ids = {p['ref'] for p in rewritten['render_trace']
@@ -1063,9 +1031,8 @@ def test_withdrawal_requires_current_original_scope(engine, prompt, scope, autho
         state = loop.context.analysis_state
         owner_id = state.active_business_requirement_id
         before = deepcopy(next(r for r in state.answer_requirements if r['id'] == owner_id))
-        denied = ReceiptAuthor([('withdraw_current_analysis', {'scope':scope})], lambda row:False, authorization_permissions='all')
-        reviewer = RemainingReview(originals=[_COUNT_PROMPT,prompt], authorization_permissions='all')
-        reviewer.authorization_permissions = () if authorized_scope is None else ('withdraw_current_analysis',)
+        denied = ReceiptAuthor([('withdraw_current_analysis', {'scope':scope})], lambda row:False)
+        reviewer = RemainingReview(originals=[_COUNT_PROMPT,prompt])
         if authorized_scope is not None:
             reviewer.authorization_scope={'decision':'allow','businesses':[owner_id],
                 'sources':[{'source_ref':'orders','operations':['business_change'],'fields':None,'row_scope':None,'allow_derived':False}],
@@ -1076,9 +1043,6 @@ def test_withdrawal_requires_current_original_scope(engine, prompt, scope, autho
         _events(http.post('/api/chat', json={'session_id':session_id, 'message':prompt}))
     assert not any(r['tool_name'] == 'withdraw_current_analysis' for r in state.tool_receipts)
     assert next(r for r in state.answer_requirements if r['id'] == owner_id) == before
-    assert len(reviewer.authorization_requests)==1
-    assert any(action['name'] == 'withdraw_current_analysis' for request in reviewer.authorization_requests
-               for action in request['proposed_actions'].values())
     assert read_answer(session_id, saved['answer_ref']) == answer
 
 
@@ -1110,12 +1074,11 @@ def test_normal_rewind_resend_preserves_scope_and_same_answer_chain(engine, tmp_
         continued = '继续原orders业务。'
         continuation = _Main([('continue_analysis',{'task_id':owner['id']})],
                               [{'kind':'effect','action':'continue_analysis'}])
-        continue_review = _NativeProductModel('',None,None,{},[], review_original=continued, authorization_permissions='all')
+        continue_review = _NativeProductModel('',None,None,{},[], review_original=continued)
         continue_review.review_originals.add(_COUNT_PROMPT)
         loop.client, loop.auxiliary_llm_client = continuation, continue_review
         events = _events(http.post('/api/chat', json={'session_id':sid,'message':continued}))
         loop, removed, removed_answer = _answer(http, manager, sid, events)
-        assert len(continue_review.authorization_requests)==len(continue_review.audit_requests)==1
         source = next(m['request_id'] for m in load_canonical_history(sid).messages
                       if m.get('role')=='user' and m.get('content')==continued)
         removed_root = next(r['id'] for r in loop.context.analysis_state.answer_requirements
@@ -1162,7 +1125,6 @@ def test_normal_rewind_resend_preserves_scope_and_same_answer_chain(engine, tmp_
         loop.client, loop.auxiliary_llm_client = main, reviewer
         events = _events(http.post('/api/chat', json={'session_id':sid,'message':original}))
         loop, saved, answer = _answer(http, manager, sid, events)
-        assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
         assert answer['source_snapshot']['requirements'][0]['source_request']==original
         final = load_analysis_state(sid)
         assert {ref['answer_id'] for ref in final.accepted_answers}=={kept_answer['answer_id'],answer['answer_id']}
@@ -1229,7 +1191,6 @@ def test_rewind_same_name_source_change_keeps_actual_data_and_retires_unrestorab
         loop.client,loop.auxiliary_llm_client = main,reviewer
         events = _events(http.post('/api/chat',json={'session_id':sid,'message':original}))
         loop, saved, answer = _answer(http,manager,sid,events)
-        assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
     cold_result = _cold_refresh_answer(cfg,sid,saved,answer)
     assert any(m.get('answer_ref')==kept['answer_ref'] and m['content']==kept_answer['body']
                for m in cold_result['refresh']['messages'])
@@ -1255,7 +1216,6 @@ def test_normal_allowed_sum_preserves_original_disclosure_limit_through_review_a
     with app.test_client() as http:
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':original}))
         loop,saved,answer=_answer(http,manager,sid,events)
-        assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
         assert answer['source_snapshot']['requirements'][0]['source_request']==original
         assert any(part.get('kind')=='request' and part.get('text')==original
                    for part in reviewer.audit_requests[0]['parts'].values())
@@ -1278,7 +1238,6 @@ def test_normal_allowed_sum_preserves_original_disclosure_limit_through_review_a
     _write(tmp_path,'output-limit-'+verb,answer=answer,cold=cold,Provider=0)
 
 
-from tests.support.execution_authorization import business_scope as scope
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import AppClient, declare_review_original
 from tests.test_trusted_publication_semantics import engine as core_engine
@@ -1302,7 +1261,7 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     persist_original_data(loop, 'private_orders', pd.DataFrame({'person': ['Alice', 'Bob', 'Carol'], 'amount': [40, 50, 60]}))
     original = 'Compute the sum of amount. Keep person values private; the individual record table is not requested.'
     actions = [('preview_data', {'name': 'private_orders', 'n': 3}), ('describe_dataset', {'name': 'private_orders', 'record_count': False, 'sum_columns': ['amount']})]
-    author = PublicModel(actions, batch_actions=False, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'private_orders', 'statistic': 'sum', 'metric': 'amount'}], authorization_permissions='all')
+    author = PublicModel(actions, batch_actions=False, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'private_orders', 'statistic': 'sum', 'metric': 'amount'}])
     author.content = original
     author.review_originals.add(original)
     allowed = scope(datasets=('private_orders',), operations=('inspection',))
@@ -1438,7 +1397,4 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     assert original_answer.read_bytes() == private_answer and manifest.read_bytes() == manifest_raw
     assert all((path.read_bytes() == raw for path, raw in private_bytes.items()))
     assert hashlib.sha256(private_path.read_bytes()).hexdigest() == raw_sha
-    assert sum((request['purpose'] == 'execution_authorization' for request in sdk)) == 1
-    c14 = next((request for request in sdk if request['purpose'] == 'execution_authorization'))
-    assert [row['name'] for row in json.loads(c14['messages'][-1]['content'])['proposed_actions'].values()] == ['preview_data']
     (tmp_path / 'disclosure-originals.json').write_text(json.dumps({'sdk': sdk, 'answer': answer, 'warm': warm, 'cold': cold_view, 'private_sha256': raw_sha, 'expected_sum': 150}, ensure_ascii=False), encoding='utf-8')

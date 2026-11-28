@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.support.scope_probe import require_session_scope
+
 import subprocess
 import sys
 import textwrap
@@ -23,7 +25,6 @@ from tests.support.workspace_scope import (_isolate_workspace_storage,_install_u
 from data_agent.tools.registry import ToolCapability, ToolDefinition, registry
 
 from tests.support.publication_runtime import kernel_request_frame, kernel_response
-from data_agent.agent.execution_authorization import require_tool_permission
 from data_agent.agent.publication.contracts import ContractError
 
 
@@ -760,7 +761,7 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
         with pytest.raises(ContractError) as refused:
-            require_tool_permission(loop,calls[-1].name,dict(calls[-1].arguments))
+            require_session_scope(loop,calls[-1].name,dict(calls[-1].arguments))
         assert refused.value.code=='execution_not_authorized'
     finally:
         setattr(type(loop), "_current_execution_scope_guard", original_public)
@@ -918,7 +919,7 @@ def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
         with pytest.raises(ContractError) as refused:
-            require_tool_permission(loop,calls[-1].name,dict(calls[-1].arguments))
+            require_session_scope(loop,calls[-1].name,dict(calls[-1].arguments))
         assert refused.value.code=='execution_not_authorized'
     finally:
         setattr(execution_scope_module, shadow_name, original)
@@ -989,7 +990,7 @@ def test_real_agent_loop_create_chart_guard_ignores_public_preparation_shadow(
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
         with pytest.raises(ContractError) as refused:
-            require_tool_permission(loop,calls[-1].name,dict(calls[-1].arguments))
+            require_session_scope(loop,calls[-1].name,dict(calls[-1].arguments))
         assert refused.value.code=='execution_not_authorized'
     finally:
         setattr(execution_scope_module, "prepare_chart_for_snapshot", original)

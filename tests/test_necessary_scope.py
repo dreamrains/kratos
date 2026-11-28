@@ -18,21 +18,8 @@ from data_agent.session.history import load_canonical_history
 
 
 def withdraw_original(loop,business,scope):
-    from tests.support.execution_authorization import authorize_existing_request
     from data_agent.llm.client import ToolCall
     args={'scope':scope}
-    authorize_existing_request(loop,permitted=('withdraw_current_analysis','ask_user_question'),
-        proposed=[ToolCall('withdraw_original','withdraw_current_analysis',args)],
-        business_scope={'decision':'allow',
-        'businesses':[business],
-        'sources':[{'source_ref':_source_name,'operations':['business_change','confirmation'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(scope.get('datasets',[]))],
-        'operations':['business_change','confirmation'],
-        'parameter_limits':[],
-        'files':[],
-        'method_limits':[{'operation':'business_change','methods':['withdraw_current_analysis']},
-                         {'operation':'confirmation','methods':['ask_user_question']}],
-        'answer_refs':[],
-        'output_limits':[]})
     return native_tool_receipt(loop,'registry','withdraw_current_analysis',args)
 
 
@@ -44,10 +31,8 @@ def scope_request(engine, *, results=None, route='direct',content='计算orders�
     path=cfg.workspace_resolved/'inbox'/'scope-original.csv';path.parent.mkdir(parents=True,exist_ok=True)
     path.write_bytes(('day,amount\n'+''.join(f'2026-09-{i:02d},{10 if i<=6 else 20}\n' for i in range(1,13))).encode())
     native_operation_request(loop,'按scope-original.csv更新orders当前来源，保留旧版本。',['reload_data'])
-    from tests.support.execution_authorization import authorize_existing_request
     from data_agent.llm.client import ToolCall
     import hashlib
-    authorize_existing_request(loop,permitted='all',proposed=[ToolCall('source','reload_data',{'source':str(path),'name':'orders'})],files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}])
     loaded,result=native_tool_receipt(loop,'registry','reload_data',{'source':str(path),'name':'orders'})
     assert loaded and result['status']=='loaded',result
     native_operation_request(loop,content,['start_analysis','ask_user_question'])
@@ -85,11 +70,7 @@ def test_current_root_scope_confirmation_does_not_grant_or_require_a_separate_bu
         proposal={'results':[dict(source_ref=source,meaning=content,scope={'datasets':['orders'],'quantity':'rows'})],
                   'explicit_limit_refs':[source]}
         signal.necessary_scope=json.dumps(proposal,ensure_ascii=False)
-        from tests.support.execution_authorization import authorize_existing_request
         from data_agent.llm.client import ToolCall
-        authorize_existing_request(loop,permitted=('ask_user_question','describe_dataset'),source_refs=['orders'],
-            proposed=[ToolCall('root_scope','ask_user_question',{'question':signal.question,
-                'necessary_scope':signal.necessary_scope})])
         with pytest.raises(UserConfirmationRequired) as raised:
             native_tool_receipt(loop,route,'ask_user_question',{'question':signal.question,
                 'necessary_scope':signal.necessary_scope})
@@ -403,10 +384,8 @@ def two_source_scope_request(engine, *, prior_b=False):
         path=cfg.workspace_resolved/'inbox'/(name+'.csv');path.parent.mkdir(parents=True,exist_ok=True)
         path.write_text('amount\n'+''.join(str(v)+'\n' for v in values),encoding='utf-8')
         native_operation_request(loop,'载入原文件为'+name+'。',['load_data'])
-        from tests.support.execution_authorization import authorize_existing_request
         from data_agent.llm.client import ToolCall
         import hashlib
-        authorize_existing_request(loop,permitted='all',proposed=[ToolCall('source','load_data',{'source':str(path),'name':name})],files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}])
         receipt,result=native_tool_receipt(loop,'registry','load_data',{'source':str(path),'name':name})
         assert receipt and result['status']=='loaded',result
     native_operation_request(loop,'本业务先保留B行数。' if prior_b else '本次从A或B的全表记录数中选择一个，不追加其他分析。',
@@ -597,11 +576,8 @@ def test_omitted_dataset_consultation_choice_is_durable_without_data_execution_g
                 ['compare_periods'])
             new_root = current_request_root(cold.context.analysis_state, cold.messages)
             assert new_root['id'] != root['id'] and not new_root.get('business_requirement_id')
-            from tests.support.execution_authorization import authorize_existing_request
             from data_agent.llm.client import ToolCall
-            author=authorize_existing_request(cold,permitted='none',
-                proposed=[ToolCall('consultation_attempt','compare_periods',numeric)])
-            assert len(author.requests)==1
+            author = loop.auxiliary_llm_client or loop.client
             receipt, rejected = native_tool_receipt(cold, 'registry', 'compare_periods', numeric)
             assert not receipt and rejected['error_type'] == 'execution_not_authorized'
             assert cold.context.analysis_state.tool_receipts == original_receipts
@@ -697,7 +673,6 @@ def test_scope_schema_diagnostic_reaches_real_type_paths_and_keeps_root_ambiguit
 
 
 def test_scope_argument_normalization_preserves_the_authors_nonmonetary_question(engine):
-    from data_agent.agent.execution_authorization import canonical_action_arguments
     from data_agent.agent.request_context import current_request_root
     from pandas.api.types import is_numeric_dtype
 

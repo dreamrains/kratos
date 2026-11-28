@@ -53,10 +53,6 @@ def test_nine_component_requirements_are_not_truncated():
     assert all(r["source_turn"]==source_ref(content) for r in projected)
 
 
-
-
-
-
 @pytest.fixture
 def engine(tmp_path,monkeypatch):
     from data_agent.config import get_config
@@ -72,7 +68,7 @@ def engine(tmp_path,monkeypatch):
     # Scope/adversarial tests replace it explicitly; the dispatch helper never
     # derives grants from the actual proposed action.
     loop=AgentLoop(client=object(),session_id="native_contract",
-        auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions='all'))
+        auxiliary_llm_client=_NativeProductModel('',None,None,{},[]))
     from data_agent.session.workspace import Workspace
     store = Workspace()
     store.add("orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[10]*6+[20]*6}))
@@ -199,11 +195,6 @@ def test_missing_historical_origin_limits_only_that_requirement():
     assert rows[1]["claim_ids"]==["current-claim"] and rows[1]["gap"] is None
 
 
-
-
-
-
-
 def test_targets_complete_original_question_without_minting_facts(engine):
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.deliveries import project_deliveries
@@ -228,8 +219,6 @@ def test_targets_complete_original_question_without_minting_facts(engine):
     for c in changed:
         for proof in c["basis_refs"]:proof["data_identities"]["orders"]["version_id"]="another-version"
     assert project_deliveries(state.answer_requirements,changed,state=state)[1][did]['gap']
-
-
 
 
 @pytest.mark.parametrize("fault", ["version", "dataset", "quantity", "window", "tampered", "dispatch_original"])
@@ -276,11 +265,6 @@ def test_explicit_adoption_never_grants_new_source_or_retrospective_execution_pr
     assert state.answer_requirements==before
 
 
-
-
-
-
-
 def test_target_completion_cannot_retarget_an_existing_metric(engine):
     from tests.test_trusted_publication_runtime import request
     from data_agent.agent.publication.products import collect_products
@@ -296,8 +280,6 @@ def test_target_completion_cannot_retarget_an_existing_metric(engine):
     row=next(r for r in catalogue(claims) if r['id']==other['id'])
     assert not matches(business_delivery_proposals(before[0])[0],row,before[0]['source_data_identities'],explicit=True)
     assert state.answer_requirements==before and state.requirement_revision==revision
-
-
 
 
 def test_request_projection_reuses_verified_archive_and_rejects_duplicate_originals(monkeypatch):

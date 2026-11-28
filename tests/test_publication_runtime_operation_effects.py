@@ -67,12 +67,12 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
                     row['reason'] = '本次约束分配未得到可核候选；缺少所请求结果，不证明数学不可行。'
                 response.text = json.dumps(doc, ensure_ascii=False)
             return response
-    model = AllocationReviewModel(content, dataset, tool, args, specs, expected_result_available=case != 'optimize_not_found' if case.startswith('optimize') else None, authorization_permissions='all')
+    model = AllocationReviewModel(content, dataset, tool, args, specs, expected_result_available=case != 'optimize_not_found' if case.startswith('optimize') else None)
     if case.startswith('optimize'):
         model.product_filters = [{'kind': 'claim', 'tool': 'what_if_simulation', 'parameters': {'simulation_mode': 'optimize'}}]
     if case.startswith('optimize'):
         from copy import deepcopy
-        auxiliary = AllocationReviewModel(content, dataset, tool, deepcopy(args), deepcopy(specs), expected_result_available=case != 'optimize_not_found', authorization_permissions='all')
+        auxiliary = AllocationReviewModel(content, dataset, tool, deepcopy(args), deepcopy(specs), expected_result_available=case != 'optimize_not_found')
         manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     else:
         manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
@@ -219,8 +219,6 @@ def test_normal_app_operation_or_allocation_actual_plan_sse_save_refresh_export(
         assert 'sha256:' + hashlib.sha256(answer['body'].encode('utf-8')).hexdigest() == answer['content_sha256'] == saved['answer_sha256']
 
 
-
-
 @pytest.mark.parametrize('strategy', ['keep', 'drop', 'fill_mean', 'fill_mode', 'fill_constant'])
 def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(http_engine, strategy):
     import hashlib
@@ -232,7 +230,7 @@ def test_normal_app_cleaning_actual_new_table_partial_save_refresh_export(http_e
     _, cfg = http_engine
     args = {'name': 'experiment', 'missing_strategy': strategy, 'fill_value': '0'}
     content = '处理上传数据，将其命名为experiment；按指定缺失策略清洗全部列，保留新表和未解决缺失。'
-    model = _NativeProductModel(content, 'experiment', 'clean_data', args, [_operation_spec('clean_data', args, ['experiment'])], expected_result_available=strategy not in {'fill_mean', 'fill_median'}, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'clean_data', args, [_operation_spec('clean_data', args, ['experiment'])], expected_result_available=strategy not in {'fill_mean', 'fill_median'})
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = 's3_cleaning_' + strategy
@@ -286,7 +284,7 @@ def test_normal_app_type_conversion_actual_new_table_partial_save_refresh_export
     _, cfg = http_engine
     args = {'name': 'experiment', 'column': 'value', 'target_type': kind}
     content = '处理上传数据，将其命名为experiment；按指定类型转换，保留新表并报告未转换坏值。'
-    model = _NativeProductModel(content, 'experiment', 'apply_type_conversion', args, [_operation_spec('apply_type_conversion', args, ['experiment'])], expected_result_available=kind == 'category', authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'apply_type_conversion', args, [_operation_spec('apply_type_conversion', args, ['experiment'])], expected_result_available=kind == 'category')
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = 's3_conversion_' + kind
@@ -347,7 +345,7 @@ def test_normal_app_transform_merge_two_uploads_actual_parents_sse_save_export(h
     else:
         args.update(other_name='second', merge_on='key', merge_how='outer')
     content = '加载两份输入，分别将其命名为experiment和将其命名为second；仅按key外连接并保留真实新表。'
-    model = _NativeProductModel(content, 'experiment', 'transform_data', args, [_operation_spec('transform_data', args, ['experiment', 'second'])], authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'transform_data', args, [_operation_spec('transform_data', args, ['experiment', 'second'])])
     model.tickets = {}
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
@@ -390,7 +388,7 @@ def test_normal_app_transform_resample_partial_actual_values_sse_save_refresh_ex
     args = {'name': 'experiment', 'operation': 'resample', 'date_col': 'day', 'freq': 'D', 'resample_agg': {'amount': 'sum'}}
     content = '处理上传数据，将其命名为experiment；按日重采样，保留真实零、未知值、新表与未覆盖的原范围。'
     specs = [_operation_spec('transform_data', args, ['experiment'])] if delivery == 'operation' else [{'kind': 'table', 'scope': {'datasets': ['experiment']}}]
-    model = _NativeProductModel(content, 'experiment', 'transform_data', args, specs, expected_result_available=False, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'transform_data', args, specs, expected_result_available=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = 's3_resample_' + delivery

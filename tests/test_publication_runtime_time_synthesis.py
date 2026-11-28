@@ -14,7 +14,6 @@ import pytest
 from data_agent.session.workspace import Workspace,_read_persisted_snapshot
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import native_operation_request,native_method_result,native_tool_receipt
-from tests.support.execution_authorization import authorize_existing_request
 from data_agent.tools.registry import registry
 
 from tests.support.publication_records import _current_record_author
@@ -76,7 +75,6 @@ def _syn_capture(name,p):
 def test_original_time_synthesis_cross_interface_s3_time_synthesis(engine,case,route):
  loop,cfg=engine;left,right=_syn_frames(case);persist_original_data(loop,'experiment',left);persist_original_data(loop,'second',right);before={n:loop.context.workspace._publication_data_identity(n) for n in ['experiment','second']};p=_syn_args(case);result=None;error=None
  native_operation_request(loop,'按选定experiment和second的原day／amount自然日求和外对齐，保实际时区、有限范围、真实0和未知，保存范围由原参数决定。',['synthesize_time_series'])
- authorize_existing_request(loop,proposed=[ToolCall('original_alignment','synthesize_time_series',p)],permitted=['synthesize_time_series'])
  try:result=native_method_result(loop,'synthesize_time_series',p,route=route)
  except Exception as exc:error={'type':type(exc).__name__,'message':str(exc)}
  data=result.data if result else None;child=_syn_child(loop);_syn_capture(case+'_'+route,dict(case=case,route=route,input=p,left=left.to_dict('records'),right=right.to_dict('records'),data=data,summary=result.summary if result else None,error=error,child=child.to_dict('records') if child is not None else None,before=before,after={n:loop.context.workspace._publication_data_identity(n) for n in before},provider_calls=0))
@@ -250,7 +248,6 @@ def test_synthesis_derived_write_failure_keeps_namespace_and_files_s3_time_synth
  loop,cfg=engine;left,right=_syn_frames('baseline');persist_original_data(loop,'experiment',left);persist_original_data(loop,'second',right);root=cfg.sessions_resolved/loop.session_id
  def snapshot():return _syn_storage(loop,root)
  native_operation_request(loop,'将experiment和second的原day／amount自然日对齐保存aligned；存储失败须原子保两来源及既有备份，不伪造新表。',['synthesize_time_series'])
- authorize_existing_request(loop,proposed=[ToolCall('durable_alignment','synthesize_time_series',_syn_args('baseline'))],permitted=['synthesize_time_series'])
  before=snapshot();fired=[];backup=Workspace.persist_dataset;meta=Workspace.save_meta
  def saved(self,session,name):
   if name=='aligned' and fault in {'before_backup','after_backup'} and not fired:
@@ -289,7 +286,6 @@ def test_multisource_alias_rejected_before_persistence_s3_time_synthesis(engine,
   return {'identities':{n:store.get_data_identity(n) for n in store.list_datasets()}} if route=='workspace' else _syn_storage(loop,root)
  if route!='workspace':
   native_operation_request(loop,'外合并明确选定first和second的day，输出别名须安全且不与既有first大小写冲突。',['transform_data'])
-  authorize_existing_request(loop,proposed=[ToolCall('original_outer_merge','transform_data',{'name':'first','operation':'merge','other_name':'second','merge_on':'day','merge_how':'outer','save_as':alias})],permitted=['transform_data'])
  before=snapshot()
  def refused(self,session,name):called.append(name);raise OSError('probe stops before any unsafe file write')
  monkeypatch.setattr(Workspace,'persist_dataset',refused);result=None;error=None
@@ -313,7 +309,6 @@ def test_existing_synthesis_alias_guard_precedes_reads_and_writes_s3_time_synthe
  with pytest.raises(ContractError) as target:_synthesis_parameters(p)
  assert target.value.code=='invalid_parameter' and str(target.value)=='invalid dataset alias'
  native_operation_request(loop,'仅检查指定多源参数，unsafe save_as必须在读取not_loaded或also_missing前拒绝，不写文件。',['synthesize_time_series'])
- authorize_existing_request(loop,proposed=[ToolCall('unsafe_original_alias','synthesize_time_series',p)],permitted=['synthesize_time_series'])
  monkeypatch.setattr(Workspace,'persist_dataset',lambda *a,**k:called.append(True))
  # A normal proposal failure has its typed argument owner; producer/direct
  # dispatch scope checks have their own paired positive/negative programs.

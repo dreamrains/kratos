@@ -171,7 +171,6 @@ def test_normal_loop_retained_optional_and_required_missing_have_distinct_outcom
         loop.run_turn_structured('请改成业务负责人表达，强调可行动含义，保持数字、范围和证据等级。')
         second=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
         assert len(loop.context.analysis_state.accepted_answers)==2, loop.messages[-1].get('content')
-        assert len(replay.authorization_requests)==len(replay.audit_requests)==len(host_reviews)==2
         proposal, = replay.rewrite_arguments
         assert set(json.loads(proposal))=={'source_answer','audience','scope','content'}
         raw_rewrite=second['submission_trace']['initial_raw_arguments']

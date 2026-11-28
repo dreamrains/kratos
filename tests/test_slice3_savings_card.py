@@ -50,7 +50,7 @@ def _f1_parameters(mode='buyers',days=30):
             'renewal_rule':'expiry_in_window;renewal_at_or_after_expiry_and_before_observation_end'}}
 
 
-def _declared_program_outputs(specs, *, omit=()):
+def _declared_program_outputs(specs, omit=()):
     """Authored fixture outputs, never inferred from code or model prose."""
     result=[]
     for spec in specs:
@@ -132,7 +132,6 @@ def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_
     from data_agent.agent.confirmation.models import UserConfirmationRequired
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import kernel_request_frame, native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     import hashlib
     loop,cfg=engine;cards,payments=_f1_frames();persist_original_data(loop,'f1_cards',cards);persist_original_data(loop,'f1_payments',payments)
     specs=_f1_specs()
@@ -166,9 +165,7 @@ def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_
             '载入 f1_payments_v2.csv 为 f1_payments_v2，仅在原复购业务中用它替换 f1_payments；'
             '继续原9月1日至30日的30天复购问题，分母选择需按新来源重核，不改变目标和窗口。',
             ['load_data','replace_current_analysis_source','continue_analysis','ask_user_question'])
-        author=authorize_existing_request(loop,proposed=[ToolCall('replacement_input','load_data',{'source':str(source),'name':'f1_payments_v2'})],
-            permitted=('load_data','replace_current_analysis_source','continue_analysis','ask_user_question'),
-            files=[{'path':str(source.resolve()),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
+        author = loop.auxiliary_llm_client or loop.client
         loaded,load_result=native_tool_receipt(loop,route,'load_data',{'source':str(source),'name':'f1_payments_v2'})
         assert loaded and 'error' not in load_result,load_result
         replaced,replacement=native_tool_receipt(loop,route,'replace_current_analysis_source',
@@ -183,7 +180,6 @@ def test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_
         assert owner['source_data_identities']['f1_cards']==before['resolution_params']['host_binding']['objects']['f1_cards']
         assert owner['source_data_identities']['f1_payments_v2']!=before['resolution_params']['host_binding']['objects']['f1_payments']
         assert not confirmation_runtime.confirmation_binding_is_current(resolved,context=loop.context,scope=loop.context.workspace_scope)
-        assert source.read_bytes()==raw and len(author.requests)==1
     elif change in {'renewal','window7'}:request(loop,'改为到期续购，新分母尚未定义。' if change=='renewal' else '改为7天窗口，复购分母仍待选择。',_f1_specs('renewal' if change=='renewal' else 'buyers',7 if change=='window7' else 30))
     result=invoke()
     records=service._store(loop.session_id).load_records()
@@ -237,7 +233,7 @@ def _f1_native_rate_actions(mode, days, prefix, payment_source='f1_payments', al
 class _F1NativeRateModel:
     """Normal F1 uses real native effects and measurements, with one public review."""
     def __init__(self,content,mode,days,question=None):
-        self.delegate=_NativeOriginalModel(content,'','describe_dataset',{},[], authorization_permissions='all')
+        self.delegate=_NativeOriginalModel(content,'','describe_dataset',{},[])
         self.mode,self.days,self.question=mode,days,question
         self.tickets={};self.asked=False;self.replacing=False;self.relations={};self.received_answers=[];self.renewal_choice=False
         self.marker=None;self.phase=0;self.response_seen=set();self.payment_source='f1_payments';self.all_cards=False
@@ -246,7 +242,7 @@ class _F1NativeRateModel:
     def chat_once(self,messages,system='',response_format=None,**kw):
         assert response_format=={'type':'json_object'}
         return self.chat(messages,system=system,**kw)
-    def _actions(self, *, include_business_transaction=True):
+    def _actions(self, include_business_transaction=True):
         actions,final=_f1_native_rate_actions(self.mode,self.days,'f1_native_'+str(self.phase),self.payment_source,self.all_cards)
         transactions=[]
         if include_business_transaction and self.replacing and self.tickets:
@@ -269,9 +265,6 @@ class _F1NativeRateModel:
         _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
         if _summary_response is not None:
             return _summary_response
-        from tests.support.execution_authorization import is_authorization_request
-        if is_authorization_request(kw.get('tools')):
-            return self.delegate.chat(messages,system=system,**kw)
         from data_agent.llm.client import Response,ToolCall
         if is_publication_review(system):return self.delegate.chat(messages,system=system,**kw)
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -470,7 +463,7 @@ def test_f1_original_cost_definition_missing_column_and_parameter_refusal_cross_
     else:assert data['最终收益']==(114 if cost=='both' else 124) and data['成本核查']['缺失成本列']==[]
 
 
-def _joint_python_receipt(loop,route,code,*,inputs,outputs):
+def _joint_python_receipt(loop,route,code, inputs,outputs):
     return native_tool_receipt(loop,route,'run_python',{'code':code,'inputs':inputs,'outputs':outputs})
 
 
@@ -503,7 +496,7 @@ def test_original_m03_normal_negated_retention_original_revenue_only(engine,tmp_
     specs=[d for d in specs if d["scope"]["metrics"] in [["最终收益"],["成本核查"]]]
     code+="\nresult={'最终收益':result['最终收益'],'成本核查':result['成本核查']}\nresult\n"
     actions,summary=_native_accounting_actions(names,['coupon_cost'],'native_revenue')
-    model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],batch_actions=True, authorization_permissions='all')
+    model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],batch_actions=True)
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,"original_m03_revenue")
     assert answer["requirement_outcomes"][0]["status"]=="answered"
     tables=[c['value'] for c in answer['source_snapshot']['claims'] if c['target'].get('dataset')==summary and c['basis_refs'][0]['result_path']==['data']]

@@ -101,7 +101,7 @@ def clean_workspace(tmp_project):
     from data_agent.tools import discover_tools
     discover_tools()
     store = Workspace()
-    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ab_test', 'analyze_time_series', 'ask_user_question', 'compare_periods', 'create_chart', 'describe_dataset', 'detect_data_quality', 'export_data', 'get_analysis_summary', 'list_data', 'load_data', 'record_analysis_spec', 'record_data_requirement', 'record_evidence_record', 'start_analysis', 'transform_data')), session_id="test_session")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="test_session")
     loop.context.workspace = store
     with use_agent_context(loop.context):
         yield store, loop
@@ -257,10 +257,9 @@ class TestMultiTurnConversation:
         original='帮我加载这个数据看看'
         model=_NativeProductModel('数据包含50行销售记录，包含金额、渠道等字段。有什么想深入了解的吗？',
             'sales','describe_dataset',{'name':'sales','record_count':True},[],
-            [('load_data',{'source':str(csv_path),'name':'sales'}),('start_analysis',{'datasets':['sales']})], authorization_permissions='all')
+            [('load_data',{'source':str(csv_path),'name':'sales'}),('start_analysis',{'datasets':['sales']})])
         model.coalesce_tools=frozenset({'load_data','start_analysis','describe_dataset'})
         import hashlib
-        model.authorization_files=[{'path':str(csv_path.resolve()),'sha256':'sha256:'+hashlib.sha256(csv_path.read_bytes()).hexdigest()}]
         loop=AgentLoop(client=model,auxiliary_llm_client=model,session_id='original_load_overview')
         declare_review_original(loop,original=original)
         r1=loop.run_turn(original)
@@ -268,9 +267,6 @@ class TestMultiTurnConversation:
         assert any(c['label']=='记录数' and c['value']==50 for c in accepted['source_snapshot']['claims'])
         assert model.request_sources and all(public_request_original({'request_source':v}, messages)[1]==original for v, messages in zip(model.request_sources, model.request_source_messages, strict=True))
         assert sum(name=='load_data' for name in model.calls)==1
-        assert len(model.authorization_requests)==1
-        assert [p['name'] for p in model.authorization_requests[0]['proposed_actions'].values()]==[
-            'load_data','start_analysis','describe_dataset']
 
 
 # ============================================================
@@ -308,10 +304,9 @@ def _original_profile_only_model(csv_path):
 
     model=Model(profile,'sales','describe_dataset',{'name':'sales','record_count':True},[],
         [('load_data',{'source':str(csv_path),'name':'sales'}),('start_analysis',{'datasets':['sales']})],expected_result_available=False,
-        expected_root_kind='result',terminal_content=[{'purpose':'interpretation','text':profile}], authorization_permissions='all')
+        expected_root_kind='result',terminal_content=[{'purpose':'interpretation','text':profile}])
     model.coalesce_tools=frozenset({'load_data','start_analysis','describe_dataset'})
     import hashlib
-    model.authorization_files=[{'path':str(csv_path.resolve()),'sha256':'sha256:'+hashlib.sha256(csv_path.read_bytes()).hexdigest()}]
     return model,profile
 
 
@@ -378,7 +373,6 @@ class TestConversationFlow:
         self._assert_final_guard_history_is_not_user_visible(loop)
         assert len(model.audit_requests)==1 and all(public_request_original({'request_source':v}, messages)[1]==original for v, messages in zip(model.request_sources, model.request_source_messages, strict=True))
         assert any(p.get('text')==profile for p in model.audit_requests[0]['parts'].values())
-        assert len(model.authorization_requests)==1
         assert not any(name in model.calls for name in ['analyze_time_series','compare_periods','create_chart'])
 
     def test_streaming_guard_does_not_emit_profile_only_text(self,tmp_path,clean_workspace):
@@ -402,7 +396,6 @@ class TestConversationFlow:
         assert 'Suggested next analyses' not in streamed_text
         terminal=load_session(loop.session_id)['messages'][-1];accepted=read_answer(loop.session_id,terminal['answer_ref'])
         assert any(c['label']=='记录数' and c['value']==50 for c in accepted['source_snapshot']['claims'])
-        assert len(model.authorization_requests)==len(model.audit_requests)==1
         assert any(p.get('text')==profile for p in model.audit_requests[0]['parts'].values())
         assert accepted['requirement_outcomes'][0]['status']!='answered'
         assert 'Final analysis' not in accepted['body']
@@ -430,7 +423,7 @@ class TestConversationFlow:
 
         fake = FakeStreamingClient()
         from tests.support.publication_runtime import _NativeProductModel
-        auxiliary = _NativeProductModel("Hello, world",None,None,None,[],authorization_permissions="none")
+        auxiliary = _NativeProductModel("Hello, world",None,None,None,[])
         loop = AgentLoop(client=fake, auxiliary_llm_client=auxiliary, session_id="normal_streaming")
 
         declare_review_original(loop,original="hello")
@@ -516,7 +509,7 @@ class TestSuspensionFlow:
                 'affected_operations':['趋势或归因分析'],'business_scope':'当前原请求'}}
         author=_NativeProductModel(original,None,'ask_user_question',
             {'questions':json.dumps([question],ensure_ascii=False)},[],
-            authorization_permissions=('ask_user_question',))
+            )
         loop=AgentLoop(client=author,auxiliary_llm_client=author,session_id='web_susp_test')
         result=loop.run_turn_structured(original)
         assert isinstance(result,SuspendedForConfirmation)
@@ -532,7 +525,6 @@ class TestSuspensionFlow:
         stored_question, = json.loads(saved.context)
         assert [(o['value'],o['label']) for o in stored_question['options']]==[
             ('trend','趋势分析'),('attribution','归因分析')]
-        assert len(author.authorization_requests)==1 and not loop.context.analysis_state.accepted_answers
 
 
 # ============================================================
@@ -723,7 +715,7 @@ class TestSessionPersistence:
         from tests.support.publication_inputs import load_original_input,read_original_frame
         _,cfg=engine
         loop=AgentLoop(client=object(),session_id='restore_strategy_a_original',
-            auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('load_data',)))
+            auxiliary_llm_client=_NativeProductModel('',None,None,{},[]))
         csv_path=tmp_path/'restore_test.csv';_make_df(40).to_csv(csv_path,index=False,encoding='utf-8-sig')
         original_bytes=csv_path.read_bytes()
         from contextvars import Context
@@ -803,7 +795,7 @@ class TestSessionPersistence:
             with pytest.raises(ReadOnlySessionError):mgr.get_or_create(session_id=legacy)
             assert [m['content'] for m in load_session(legacy)['messages']]==[m['content'] for m in msgs]
             assert load_canonical_history(legacy)==prior
-            current='auto_restore_current';model=_NativeProductModel(msgs[1]['content'],None,None,None,[], review_original=msgs[0]['content'], authorization_permissions='all')
+            current='auto_restore_current';model=_NativeProductModel(msgs[1]['content'],None,None,None,[], review_original=msgs[0]['content'])
             original=AgentLoop(client=model,auxiliary_llm_client=model,session_id=current)
             reply=original.run_turn(msgs[0]['content'])
             saved=load_session(current);accepted=read_answer(current,saved['messages'][-1]['answer_ref'])
@@ -1066,7 +1058,6 @@ class TestDataFeaturesAndDomain:
 # ============================================================
 # 十、用户专业度检测
 # ============================================================
-
 
 
 # ============================================================

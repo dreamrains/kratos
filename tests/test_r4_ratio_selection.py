@@ -89,8 +89,8 @@ def test_inline_ratio_normal_http_producer_publication_cold_refresh_answer(http_
     args = arguments('inline')
     main = _NativeProductModel('', 'ratio_sales', 'compare_periods', args, [],
         product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'table',
-                          'parameters':{'comparison_output':'comparison'}}], authorization_permissions='all')
-    reviewer = _NativeProductModel('', 'ratio_sales', 'compare_periods', args, [],review_original='报告本附件9月7至13日与14至20日四项合计，另以campaign_cost合计除以orders合计报告cost_per_order；仅描述，不推断因果。', authorization_permissions='all')
+                          'parameters':{'comparison_output':'comparison'}}])
+    reviewer = _NativeProductModel('', 'ratio_sales', 'compare_periods', args, [],review_original='报告本附件9月7至13日与14至20日四项合计，另以campaign_cost合计除以orders合计报告cost_per_order；仅描述，不推断因果。')
     app, manager = _app(main,reviewer)
     sid = 'r4_inline_ratio'
     with app.test_client() as http:
@@ -114,5 +114,4 @@ def test_inline_ratio_normal_http_producer_publication_cold_refresh_answer(http_
         table = published[0]
         assert set(table['value'])==set(METRICS+['cost_per_order'])
         assert table['value']['cost_per_order']==result['metrics']['cost_per_order']
-        assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
     _cold_refresh_answer(cfg,sid,saved,answer)

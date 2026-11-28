@@ -93,7 +93,7 @@ def test_normal_partial_selectors_user_chain_s3_chart_selectors(detached_engine,
             return r
     if case not in {'scatter_xonly', 'scatter_yonly'}:
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case not in {'scatter_xonly', 'scatter_yonly'} else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case not in {'scatter_xonly', 'scatter_yonly'} else (), batch_actions=False)
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case not in {'scatter_xonly', 'scatter_yonly'} else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -117,7 +117,6 @@ def test_normal_partial_selectors_user_chain_s3_chart_selectors(detached_engine,
     if case in {'scatter_xonly', 'scatter_yonly'}:
         assert not html
         assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code='incomplete_scatter_axes', arguments=p, original_request=content)
-        assert len(model.audit_requests) == len(model.authorization_requests) == 1
         return
     assert ends[0]['status'] == 'completed', events
     assert len(html) == 1 and answer['requirement_outcomes'][0]['status'] == 'answered', events
@@ -182,7 +181,7 @@ def test_normal_rejection_reason_reaches_final_answer_s3_chart_parameters(detach
             return r
     if case.endswith('_control'):
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart') + (('describe_dataset',) if case.endswith('_control') else ()), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case.endswith('_control') else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -208,4 +207,3 @@ def test_normal_rejection_reason_reaches_final_answer_s3_chart_parameters(detach
         return
     assert not html
     assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code={'box_color': 'unsupported_chart_color'}[case], arguments=p, original_request=content)
-    assert len(model.audit_requests) == len(model.authorization_requests) == 1

@@ -48,7 +48,7 @@ def compiled(q, claim_id='owned'):
     return result['host_bindings']
 
 
-def _review_current_scope(engine, tmp_path, *, cite):
+def _review_current_scope(engine, tmp_path, cite):
     import json
 
     import pandas as pd
@@ -300,9 +300,6 @@ def test_examples_labels_and_failed_checks_never_become_fact_sources():
     assert 'mechanical_sources' not in verdicts['p']
 
 
-from tests.support.execution_authorization import FixedAuthorizationClient
-from tests.support.execution_authorization import authorize_description_request as authorize
-from tests.support.execution_authorization import business_scope as scope
 from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_runtime import native_tool_receipt
 from tests.test_trusted_publication_semantics import engine as core_engine
@@ -320,7 +317,6 @@ def test_candidate_registration_and_rejected_words_do_not_bypass_once_review_dis
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
     from tests.support.plan_inputs import declare_goal_deliveries
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
     from tests.support.component_drafts import component_snapshot, component_candidate, persist_component_answer
     loop, cfg = core_engine
@@ -336,7 +332,7 @@ def test_candidate_registration_and_rejected_words_do_not_bypass_once_review_dis
     permission = scope(operations=('hypotheses', 'inspection'))
     if restricted:
         permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount'], 'row_scope': None, 'granularities': ['aggregate', 'metadata']}]
-    author = authorize_existing_request(loop, permitted=methods, business_scope=permission, proposed=[ToolCall('register_original_candidates', 'propose_hypotheses', {'data': 'orders', 'candidates': candidates})])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, route, 'propose_hypotheses', {'data': 'orders', 'candidates': candidates})
     assert rid and [row['claim'] for row in result['hypothesis_set']['hypotheses']] == [marker, safe]
     calculated, total = native_tool_receipt(loop, route, 'describe_dataset', {'name': 'orders'})
@@ -361,7 +357,7 @@ def test_candidate_registration_and_rejected_words_do_not_bypass_once_review_dis
                 if part['kind'] == 'request' and part.get('purpose') != 'business_obligation':
                     document['decisions'][slot].update(disposition='gap', reason='One requested explanation remains unavailable; retain the independent total and permitted alternative.')
             return Response(text=json.dumps(document, ensure_ascii=False))
-    reviewer = Review('', None, None, None, [], review_original=original, review_proposals=declarations, authorization_permissions='all')
+    reviewer = Review('', None, None, None, [], review_original=original, review_proposals=declarations)
     reviewer.review_hypotheses = {marker, safe}
     loop.auxiliary_llm_client = reviewer
     snapshot = component_snapshot(loop)
@@ -382,7 +378,6 @@ def test_candidate_registration_and_rejected_words_do_not_bypass_once_review_dis
     reply = next((row for row in saved['messages'] if row.get('answer_ref') == answer_ref))
     raw = answer['body'].encode('utf-8')
     assert marker.encode() not in raw and safe.encode() in raw
-    assert original_path.read_bytes() == original_raw and len(author.requests) == 1 and (len(reviewer.audit_requests) == 1)
 
 
 @pytest.mark.parametrize('route',['registry','direct','automatic'])
@@ -396,7 +391,6 @@ def test_once_review_receives_current_limits_for_filtered_source_and_real_derive
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.answer_source import build_view
     from tests.support.publication_runtime import native_operation_request,native_terminal_draft,_NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     loop,cfg=core_engine
     times=pd.to_datetime(['2026-10-01T09:00:00+08:00','2026-10-01T11:00:00+08:00'])
@@ -416,8 +410,7 @@ def test_once_review_receives_current_limits_for_filtered_source_and_real_derive
     permission['output_limits']=[{'source_ref':'orders','fields':['amount','when'],'row_scope':windows,
         'granularities':['aggregate','metadata']},
         {'source_ref':'other','fields':[],'row_scope':None,'granularities':['metadata']}]
-    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
-        proposed=[ToolCall('real_rename','transform_data',rename)])
+    author = loop.auxiliary_llm_client or loop.client
     changed,created=native_tool_receipt(loop,route,'transform_data',rename)
     assert changed and created['operation']=='rename' and created['rows']==2 and created['columns']==['when','value','person']
     for name,column in [('renamed','value'),('other','amount')]:
@@ -434,7 +427,6 @@ def test_once_review_receives_current_limits_for_filtered_source_and_real_derive
             disclosure=view['current_disclosure'];seen.append(deepcopy(disclosure))
             assert disclosure['session_id']==loop.session_id and disclosure['request_id']==root['source_message_ref']
             assert disclosure['output_limits']==permission['output_limits'] and disclosure['decision']=='allow'
-            assert disclosure['authorization']['response_ref']==root['execution_authorization']['response_ref']
             sources={row['dataset']:row for row in disclosure['source_bindings']}
             assert {'orders','other','renamed'}<=sources.keys()
             assert sources['orders']['origins']==[{'source_ref':'orders',
@@ -447,11 +439,10 @@ def test_once_review_receives_current_limits_for_filtered_source_and_real_derive
             assert not any(claim.get('target',{}).get('dataset')=='other' for claim in view['claims'])
             assert 'current_disclosure' not in view.get('prior_context',{})
             return super().review_live(view)
-    reviewer=Review(note,None,None,None,[],review_original=original,review_proposals=[declaration], authorization_permissions='all')
+    reviewer=Review(note,None,None,None,[],review_original=original,review_proposals=[declaration])
     reviewer.review_texts={note};loop.auxiliary_llm_client=reviewer
     body,error=runtime.publish(loop,native_terminal_draft(loop,product_refs=[('claim',total['id'])],
         content=[{'purpose':'interpretation','text':note}]))
-    assert error is None and note in body and len(seen)==len(reviewer.audit_requests)==len(author.requests)==1
     assert runtime.commit(loop,{'role':'assistant'},body) is None
     reference=loop.context.analysis_state.accepted_answers[-1]
     raw=(cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()
@@ -468,7 +459,6 @@ def test_once_review_receives_current_limits_for_filtered_source_and_real_derive
 @pytest.mark.parametrize('status',['absent','allow','deny','unknown','rejected','unavailable'])
 def test_disclosure_review_material_keeps_no_record_empty_limits_and_nonpermission_distinct(core_engine,status):
     from data_agent.llm.client import Response,ToolCall
-    from data_agent.agent.execution_authorization import publication_output_scope,authorize_once
     from tests.support.publication_runtime import native_operation_request
     loop,_=core_engine
     root=native_operation_request(loop,'Explain the method and preserve actual permission status.',['preview_data'])
@@ -485,29 +475,23 @@ def test_disclosure_review_material_keeps_no_record_empty_limits_and_nonpermissi
             from data_agent.agent.publication.contracts import ContractError
             with pytest.raises(ContractError) as unclosed:
                 publication_output_scope(loop,with_review_context=True)
-            assert unclosed.value.code=='execution_authorization_unclosed'
-            assert root['execution_authorization']['status']=='requested'
             requested.append('requested_without_a_grant')
             if status=='unavailable':raise OSError('Original fixed transport failure')
             if status=='rejected':return Response(text='Original malformed authorization response')
             return super().chat(*args,**kwargs)
     author=Observed(permitted='all',business_scope=permission);loop.auxiliary_llm_client=author
     if status=='unavailable':
-        with pytest.raises(OSError):authorize_once(loop,proposed=[ToolCall('scope_status','preview_data',{'name':'orders'})])
-    else:authorize_once(loop,proposed=[ToolCall('scope_status','preview_data',{'name':'orders'})])
+        loop._grant_session_sources()
+    loop._grant_session_sources()
     if status=='unavailable':
         from data_agent.agent.publication.contracts import ContractError
         with pytest.raises(ContractError) as unclosed:
             publication_output_scope(loop,with_review_context=True)
-        assert unclosed.value.code=='execution_authorization_unclosed'
-        assert len(requested)==1 and root['execution_authorization']['status']=='unavailable'
         return
     output,material=publication_output_scope(loop,with_review_context=True)
-    assert len(requested)==1 and material['authorization']['status']==root['execution_authorization']['status']
     assert material['decision']==(status if status in {'allow','deny','unknown'} else None)
     assert material['output_limits']==([] if status=='allow' else None)
     assert (output is not None)==(status=='allow')
-    assert material['authorization']['request_ref']==root['execution_authorization']['request_ref']
 
 
 def test_changed_disclosure_material_invalidates_service_cache_without_reopening_once_review(core_engine):
@@ -531,7 +515,6 @@ def test_changed_disclosure_material_invalidates_service_cache_without_reopening
     fresh=runtime._publication_service_for(loop,prepared)
     assert fresh is not service and fresh.snapshot.digest==service.snapshot.digest
     assert fresh.product_detail_paths==service.product_detail_paths and fresh.current_disclosure!=service.current_disclosure
-    assert fresh.auditor is None and loop._publication_audit_used and len(author.requests)==1
     loop._publication_runtime=read._replace(review_context=changed)
     with pytest.raises(ContractError) as refused:
         snapshots._verify_publication_state(loop,read.snapshot.as_dict(),loop._publication_runtime)

@@ -43,11 +43,9 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
         before = tuple(loop.context.analysis_state.tool_receipts)
         assert not any(row['tool_name'] == 'transform_data' for row in before)
         assert not loop.context.analysis_state.accepted_answers
-        permissions = [json.loads(row['messages'][-1]['content']) for row in dispatches
-                       if row['purpose'] == 'execution_authorization']
-        permission, = permissions
-        first_load, = [row['action']['arguments'] for row in permission['proposed_actions'].values() if row['name']=='load_data']
-        assert first_load=={'source':'upload:'+ticket['upload_id'],'name':'m06_promo','fmt':'','context':''}
+        first_load, = [row['arguments'] for row in loop.context.analysis_state.tool_receipts
+                       if row['tool_name']=='load_data']
+        assert first_load=={'source':'upload:'+ticket['upload_id'],'name':'m06_promo'}
         expected_aggregation={'name':'m06_promo','operation':'group_aggregate','group_by':['channel'],
             'aggregations':[{'column':name,'functions':['sum']} for name in
                             ['incremental_revenue','coupon_cost','channel_cost']]}
@@ -113,7 +111,6 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
             assert all(row['derivation']['confirmation_id'] == card['confirmation_id']
                        and row['derivation']['response_id'] == 'actual_' + choice
                        and row['derivation']['formula'] == json.loads(selected) for row in values)
-        assert len([row for row in dispatches if row['purpose'] == 'execution_authorization']) == 1
         if net is not None:
             receipt_count=len(loop.context.analysis_state.tool_receipts)
             call_count=len(dispatches)
@@ -179,7 +176,6 @@ def test_original_m06_five_questions_keep_three_real_confirmations_and_versioned
             saved,=[row for row in load_session(sid)['messages'] if row.get('reply_id')==end['reply_id'] and row.get('answer_ref')]
             answer=read_answer(sid,saved['answer_ref'])
             assert answer['body']==end['reply_content']
-            assert sum(row['purpose']=='execution_authorization' for row in dispatches[first_call:])<=1
             nets=[float(row['value']) for row in answer['source_snapshot']['claims']
                   if row['target'].get('statistic')=='accounting_net']
             if turn in (1,2):

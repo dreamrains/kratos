@@ -125,8 +125,8 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         preparatory_calls=[('start_analysis', {'datasets': ['orders']})],
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'},
                          {'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'sum', 'metric': 'amount'}],
-        expected_result_available=True, authorization_permissions='all')
-    reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True, authorization_permissions='all')
+        expected_result_available=True)
+    reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True)
     app, manager = _app(main, reviewer)
     sid = 'bounded_native_continuation'
     with app.test_client() as http:
@@ -149,7 +149,7 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         follow = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
             expected_result_available=True, preparatory_calls=[('continue_analysis', {'task_id': owner})],
             product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'},
-                             {'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'sum', 'metric': 'amount'}], authorization_permissions='all')
+                             {'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'sum', 'metric': 'amount'}])
         active.client = follow
         review_count = len(reviewer.audit_requests)
         host_review_count = len(host_reviews)
@@ -186,7 +186,6 @@ def test_normal_http_native_short_continuation_preserves_real_products_cold_and_
         assert first_path.read_bytes() == first_bytes
         assert accepted_answer_owner.read_answer(sid, first_ref) == first_answer
         assert follow.calls == ['continue_analysis']
-        assert len(reviewer.authorization_requests) == 2
         assert len(reviewer.audit_requests) == 2
     result = _cold_refresh_answer(cfg, sid, saved, answer)
     first_refreshed = [m for m in result['refresh']['messages'] if m.get('answer_ref') == first_ref]
@@ -206,7 +205,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
         preparatory_calls=[('start_analysis', {'datasets': ['orders']})],
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'},
                          {'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'sum', 'metric': 'amount'}],
-        expected_result_available=True, authorization_permissions='all')
+        expected_result_available=True)
     loop.client = first
     loop.auxiliary_llm_client = first
     declare_review_original(loop,original='报告orders记录数与amount合计，保留单位未知与观察限制。')
@@ -216,7 +215,7 @@ def test_completed_continuation_cannot_answer_new_unobserved_work(engine):
     old = read_answer(loop.session_id, old_ref)
     assert owner and all(row['status']=='answered' for row in old['requirement_outcomes'])
     follow = _NativeProductModel('', None, None, {}, [], expected_result_available=False,
-        preparatory_calls=[('continue_analysis', {'task_id':owner})], authorization_permissions='all')
+        preparatory_calls=[('continue_analysis', {'task_id':owner})])
     loop.client = follow
     loop.auxiliary_llm_client = follow
     declare_review_original(loop,original='好的，继续；还要交付尚未观察的未来月份结果。')
@@ -262,8 +261,8 @@ def test_duplicate_proposals_reuse_existing_results_without_retry_or_budget_rese
         preparatory_calls=[('start_analysis', {'datasets': ['orders']}),
             ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}),
             ('preview_data', {'name': 'orders', 'n': 3}), ('preview_data', {'name': 'orders', 'n': 3}),
-            ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})], authorization_permissions='all')
-    reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True, authorization_permissions='all')
+            ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})])
+    reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result', expected_result_available=True)
     app, manager = _app(main, reviewer)
     sid = 'bounded_refusal_finalization'
     with app.test_client() as http:
@@ -308,7 +307,6 @@ def test_duplicate_proposals_reuse_existing_results_without_retry_or_budget_rese
         assert [r['tool_name'] for r in receipts] == samples[-1]['call_order']
         assert main.stopped_on_refusal and main.calls.count('preview_data') == 2
         assert main.calls.count('describe_dataset') == 2
-        assert len(reviewer.authorization_requests) == len(reviewer.audit_requests) == 1
         saved, answer = _saved(cfg, sid)
         values = [c['value'] for c in answer['source_snapshot']['claims']]
         assert 12 in values and 120 in values

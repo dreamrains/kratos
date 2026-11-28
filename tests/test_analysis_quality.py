@@ -64,7 +64,7 @@ def analysis_env(tmp_path):
     old=config._config
     config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
     try:
-        discover_tools();store=Workspace();loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ab_test', 'analyze_time_series', 'causal_analysis', 'compare_periods', 'load_data', 'record_analysis_spec', 'record_evidence_record', 'run_python', 'transform_data')),session_id='quality_test')
+        discover_tools();store=Workspace();loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]),session_id='quality_test')
         loop.context.workspace=store
         with use_agent_context(loop.context):yield loop,store,tmp_path
     finally:config._config=old
@@ -763,7 +763,7 @@ class TestPromptConfidenceRules:
         from data_agent.agent.publication.accepted_answers import read_answer
         from data_agent.agent.publication.facts import load_receipt_result
         loop,_=engine;seed(loop)
-        model,result=run(loop,'分析收入趋势',[('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})], authorization_permissions='all')
+        model,result=run(loop,'分析收入趋势',[('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})])
         state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
         receipt=next(r for r in state.tool_receipts if r['tool_name']=='analyze_time_series')
         original=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]
@@ -778,7 +778,7 @@ class TestPromptConfidenceRules:
         from data_agent.agent.publication.facts import load_receipt_result
         loop,_=engine;seed(loop)
         model,result=run(loop,'对比购卡前后付费金额变化',[('compare_periods',{'name':'orders','date_col':'day','metrics':'amount',
-            'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})], authorization_permissions='all')
+            'period_a':'2026-09-01~2026-09-06','period_b':'2026-09-07~2026-09-12'})])
         state=loop.context.analysis_state;answer=read_answer(loop.session_id,state.accepted_answers[-1])
         receipt=next(r for r in state.tool_receipts if r['tool_name']=='compare_periods')
         original=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]

@@ -204,7 +204,7 @@ def test_list_data_same_alias_in_other_session_cannot_leak_or_reuse_catalog(engi
     _list_catalog_fixture(loop)
     rid, before = execute(loop, "list_data", {})
     loop._reset_turn_tracking()
-    other = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('list_data',)), session_id="catalog_other_session")
+    other = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="catalog_other_session")
     with use_agent_context(other.context):
         persist_original_data(other,'catalog',pd.DataFrame({'foreign_marker':[123]}))
         _,current=execute(other,'list_data',{})
@@ -240,16 +240,6 @@ def test_catalog_metadata_empty_formal_delivery_uses_session_scope(engine):
     from data_agent.session.history import load_session
     loop,cfg=engine
     request(loop,"列出当前授权可见数据",_catalog_metadata_specs())
-    from tests.support.execution_authorization import authorize_existing_request
-    authorize_existing_request(loop,proposed=[ToolCall('empty_selected_catalogue','list_data',{})],permitted=['list_data'],business_scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':['reference'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in []],
-        'operations':['reference'],
-        'parameter_limits':[],
-        'files':[],
-        'method_limits':[],
-        'answer_refs':[],
-        'output_limits':[]})
     rid,result=execute(loop,"list_data",{})
     assert result["datasets"]=={} and loop.context.workspace._publication_dataset_exists("orders")
     receipt=loop.context.analysis_state.tool_receipts[-1]
@@ -324,7 +314,7 @@ def test_catalog_metadata_commit_rechecks_namespace_after_render(engine):
     import pandas as pd
     loop,_=engine;original='列出当前授权可见目录'
     model=_NativeProductModel(original,None,'list_data',{},[_catalog_metadata_specs()[0]],
-        product_filters=[{'kind':'claim','tool':'list_data','parameters':{'catalog_output':'datasets'}}], authorization_permissions=('list_data',))
+        product_filters=[{'kind':'claim','tool':'list_data','parameters':{'catalog_output':'datasets'}}])
     def change_before_commit(loop,message,body):
         assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
         identity=loop.context.workspace._publication_data_identity('orders')
@@ -353,7 +343,7 @@ def test_normal_app_catalog_metadata_empty_sse_refresh_evidence(engine):
     specs = _catalog_metadata_specs()
     EmptyCatalogModel = _NativeProductModel
     model = EmptyCatalogModel(content, None, 'list_data', {}, specs,
-        product_filters=[{'kind':'claim','tool':'list_data','parameters':{'catalog_output':key}} for key in ('datasets','transform_history')],authorization_permissions=('list_data',))
+        product_filters=[{'kind':'claim','tool':'list_data','parameters':{'catalog_output':key}} for key in ('datasets','transform_history')])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     sid = 's3_empty_catalog_metadata'
     loop = manager.get_or_create(sid)
@@ -445,20 +435,10 @@ def test_catalog_snapshot_sees_a_later_object_in_its_explicit_captured_scope(eng
 def test_catalog_metadata_replays_exact_scope_without_leaking_hidden_parent(engine):
     import pandas as pd
     from data_agent.agent.publication.native import resolve_native_products
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     loop,_=engine
     _list_catalog_fixture(loop)
     native_operation_request(loop,'只列出本轮获准derived_11的目录，不披露未选父源及其他对象。',['list_data'])
-    authorize_existing_request(loop,proposed=[ToolCall('derived_selected_catalogue','list_data',{})],permitted=['list_data'],business_scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':['reference'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['derived_11']],
-        'operations':['reference'],
-        'parameter_limits':[],
-        'files':[],
-        'method_limits':[],
-        'answer_refs':[],
-        'output_limits':[]})
     rid,result=execute(loop,"list_data",{})
     external_source_write(loop,"unrelated_hidden",pd.DataFrame({"secret":[1]}))
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]

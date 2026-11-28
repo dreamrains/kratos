@@ -33,7 +33,7 @@ class StatisticalChoiceAuthor(_NativeProductModel):
                     ('rows','报告experiment全表记录数',{'datasets':['experiment'],'quantity':'rows'}),
                     ('mean','报告experiment的amount平均金额',{'datasets':['experiment'],'metrics':['amount'],'quantity':'mean'}))]},ensure_ascii=False)})],
             product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'experiment','statistic':quantity}],
-            expected_result_available=True,expected_root_kind='result', authorization_permissions='all')
+            expected_result_available=True,expected_root_kind='result')
 
 
 @pytest.mark.parametrize('cold',[False,True])
@@ -70,7 +70,6 @@ def test_same_c14_statistical_choice_keeps_exact_product_and_cold_resume(engine,
         final=events(http.post('/api/chat/resume',json=payload))
         state=manager.get(sid).context.analysis_state
         assert [d['status'] for name,d in final if name=='turn_end']==['completed'],final
-        assert sum(r['purpose']=='execution_authorization' for r in first_sdk+resumed_sdk)==1
         measured,=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
         raw=(cfg.sessions_resolved/sid/measured['detail_ref']['path']).read_bytes()
         result=json.loads(raw);assert result['shape']['rows']==3

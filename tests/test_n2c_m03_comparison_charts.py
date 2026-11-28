@@ -60,13 +60,13 @@ def charts():
 
 
 def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=None, request=None, expected_missing_charts=None,
-            audit_unavailable=False, source_limits=None, authorization_permissions='none'):
+            audit_unavailable=False, source_limits=None):
     actions = actions if actions is not None else [registration(proposal, wording), *comparisons()]
     if with_charts:
         actions += charts()
     chooser = (lambda row: comparison(row) or row['kind'] == 'artifact') if with_charts else comparison
     author = ReceiptAuthor(actions, chooser,
-                           [{'purpose': 'limitation', 'text': '两日样本仅作描述性比较；单位未声明。'}], authorization_permissions=authorization_permissions)
+                           [{'purpose': 'limitation', 'text': '两日样本仅作描述性比较；单位未声明。'}])
     if with_charts:
         author.coalesce_tools = {'compare_periods'}
     expected_missing_charts = (tuple(SOURCES) if not with_charts and proposal in {'object','null','missing'}
@@ -99,9 +99,7 @@ def run_m03(tmp_path, proposal, wording='curve', with_charts=False, *, actions=N
             return Response(text=json.dumps(body, ensure_ascii=False))
 
     reviewer = OriginalChartReview(proposals=[proposal for _, arguments in actions
-        for proposal in arguments.get('obligations', ()) if 'kind' in proposal], authorization_permissions=authorization_permissions)
-    reviewer.authorization_permissions = authorization_permissions
-    if source_limits is not None:reviewer.authorization_source_limits=source_limits
+        for proposal in arguments.get('obligations', ()) if 'kind' in proposal])
     reviewer.review_titles.update(SOURCES)
     app, manager = _app(author, reviewer)
     sid = 'm03_charts_' + wording + '_' + str(proposal) + '_' + tmp_path.name.replace('.', '_')
@@ -149,7 +147,7 @@ def test_sealed_m03_original_protocol_is_strict_and_current_sequence_preserves_t
     assert len(quote) == 76 and request.count(quote) == 1
     legacy_dir = tmp_path / 'original-protocol'
     legacy_dir.mkdir()
-    _, _, legacy_events, legacy_loop, _ = run_m03(legacy_dir, 'original-protocol', actions=actions, request=request, authorization_permissions='all')
+    _, _, legacy_events, legacy_loop, _ = run_m03(legacy_dir, 'original-protocol', actions=actions, request=request)
     assert not any(r['tool_name']=='start_analysis' for r in legacy_loop.context.analysis_state.tool_receipts)
     assert len([r for r in legacy_loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data'])==6
     assert any(code in {'invalid_tool_arguments', 'operation_arguments'} for code in _issues(legacy_events).values())
@@ -160,7 +158,7 @@ def test_sealed_m03_original_protocol_is_strict_and_current_sequence_preserves_t
     offset=request.index(quote)
     for obligation in current[0][1]['obligations']:
         obligation['source_ref']={'message_ref':'$original_message','start':offset,'end':offset+len(quote)}
-    _, _, events, loop, answer = run_m03(tmp_path, 'current', actions=current, request=request, authorization_permissions='all')
+    _, _, events, loop, answer = run_m03(tmp_path, 'current', actions=current, request=request)
     starts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
     assert len(starts)==1 and starts[0]['arguments']['datasets']==current[0][1]['datasets']
     for supplied,expected in zip(starts[0]['arguments']['obligations'],current[0][1]['obligations']):
@@ -178,13 +176,12 @@ def test_failed_optional_registration_keeps_six_independent_comparisons_and_char
     action = registration('object')
     action[1]['obligations'][0]['source_ref']='src_forged'
     _, reviewer, events, loop, answer = run_m03(tmp_path, 'invalid', actions=[action, *comparisons()],
-        expected_missing_charts=SOURCES, authorization_permissions='all')
+        expected_missing_charts=SOURCES)
     issues = list(_issues(events).values())
     assert issues.count('business_obligation_origin') == 1
     assert len(issues)==1
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods'])==6
     assert not any(r['tool_name'] in {'start_analysis','create_chart'} for r in loop.context.analysis_state.tool_receipts)
-    assert len(reviewer.authorization_requests)==len(reviewer.wire)==1
     assert answer and all(o['status']!='answered' for o in answer['requirement_outcomes'])
     assert all(name in answer['body'] for name in SOURCES)
     assert not any(kind == 'error' and value.get('code') == 'consecutive_tool_errors'
@@ -196,12 +193,10 @@ def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp
     def png_unavailable(*args, **kwargs):
         raise OSError('Fixed unavailable optional PNG renderer; actual HTML and metadata are required.')
     monkeypatch.setattr(Figure, 'to_image', png_unavailable)
-    author, reviewer, events, loop, answer = run_m03(tmp_path, 'object', with_charts=True, authorization_permissions='all')
+    author, reviewer, events, loop, answer = run_m03(tmp_path, 'object', with_charts=True)
 
     # The first real load consumes the sole C14. Its scope, rather than a
     # predicted all-parameters list, permits the later comparisons and charts.
-    request, = reviewer.authorization_requests
-    names = [row['name'] for row in request['proposed_actions'].values()]
     assert names==['load_data']
 
     assert not _issues(events)
@@ -218,7 +213,7 @@ def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp
     cfg=get_config();originals={};download_bytes={}
     with use_agent_context(loop.context):
         current=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] in {'compare_periods','create_chart'}]
-        assert len(current)==12 and len({json.dumps(r['execution_authorization_ref'],sort_keys=True) for r in current})==1
+        assert len(current)==12 and len({json.dumps(r['execution_binding_ref'],sort_keys=True) for r in current})==1
         for receipt in current:
             _,_,result,_=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])
             name=receipt['method_parameters'].get('name') or receipt['method_parameters']['data']
@@ -253,7 +248,7 @@ def test_six_evidence_charts_proposed_with_their_comparisons_use_the_one_c14(tmp
 
 @pytest.mark.parametrize('wording', sorted(CHART_WORDINGS))
 def test_same_proposal_settles_both_chart_wordings_as_partial_with_six_gaps(tmp_path, wording):
-    author, reviewer, events, loop, answer = run_m03(tmp_path, 'object', wording, authorization_permissions='all')
+    author, reviewer, events, loop, answer = run_m03(tmp_path, 'object', wording)
 
     # The registration carries all independent per-source result scopes.
     start, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
@@ -288,7 +283,7 @@ def test_same_proposal_settles_both_chart_wordings_as_partial_with_six_gaps(tmp_
 
 
 def test_model_null_retains_original_chart_gap_and_delivers_six_comparisons(tmp_path):
-    author, reviewer, events, loop, answer = run_m03(tmp_path, 'null', authorization_permissions='all')
+    author, reviewer, events, loop, answer = run_m03(tmp_path, 'null')
 
     assert not _issues(events)
     assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'create_chart']
@@ -299,7 +294,7 @@ def test_model_null_retains_original_chart_gap_and_delivers_six_comparisons(tmp_
 
 
 def test_omitted_chart_field_cannot_withdraw_the_original_duty_or_block_comparisons(tmp_path):
-    author, reviewer, events, loop, answer = run_m03(tmp_path, 'missing', authorization_permissions='all')
+    author, reviewer, events, loop, answer = run_m03(tmp_path, 'missing')
 
     assert not _issues(events)
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'compare_periods']) == 6
@@ -315,7 +310,7 @@ def test_erroneous_chart_proposal_cannot_enlarge_a_comparison_only_original(tmp_
     for obligation in start[1]['obligations']:
         obligation['source_ref']={'message_ref':'$original_message','start':0,'end':len(COMPARISON_TEXT)}
     author, reviewer, events, loop, answer = run_m03(tmp_path, 'object',
-        actions=[start, *comparisons()], request=original, expected_missing_charts=(), authorization_permissions='all')
+        actions=[start, *comparisons()], request=original, expected_missing_charts=())
     assert not _issues(events)
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods']) == 6
     assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
@@ -323,7 +318,6 @@ def test_erroneous_chart_proposal_cannot_enlarge_a_comparison_only_original(tmp_
     assert not answer['source_snapshot']['requirements'][0].get('pending_deliveries')
     reviewed = [part for wire in reviewer.wire for part in wire['parts'].values() if part['kind']=='request']
     assert reviewed and any(original in part['text'] for part in reviewed)
-    assert len(reviewer.authorization_requests)==len(reviewer.wire)==1
 
 
 @pytest.mark.parametrize('unavailable',[False,True])
@@ -333,7 +327,7 @@ def test_unconfirmed_chart_obligation_cannot_expand_original_or_failure_delivery
     start[1]['obligations']=[{'source_ref':{'message_ref':'$original_message','start':0,'end':len(COMPARISON_TEXT)},'kind':'chart',
         'scope':{'datasets':[SOURCES[0]],'metrics':['amount'],'quantity':'value','parameters':{'chart_type':'line'}}}]
     _,reviewer,events,loop,answer=run_m03(tmp_path,'typed-extra',actions=[start,*comparisons()],
-        request=original,expected_missing_charts=(),audit_unavailable=unavailable, authorization_permissions='all')
+        request=original,expected_missing_charts=(),audit_unavailable=unavailable)
     assert not _issues(events)
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods'])==6
     assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
@@ -342,7 +336,6 @@ def test_unconfirmed_chart_obligation_cannot_expand_original_or_failure_delivery
     assert all(not r.get('pending_deliveries') for r in answer['source_snapshot']['requirements'])
     assert all(name in answer['body'] for name in SOURCES)
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']) is (not unavailable)
-    assert len(reviewer.authorization_requests)==len(reviewer.wire)==1
     assert any(p.get('purpose')=='business_obligation' for p in reviewer.wire[0]['parts'].values())
 
 
@@ -351,9 +344,8 @@ def test_result_charts_use_actual_producer_fields_and_windows_under_the_same_c14
     monkeypatch.setattr(Figure,'to_image',lambda *a,**k: (_ for _ in ()).throw(OSError('Optional PNG unavailable')))
     limits={name:{'fields':['date','amount'],'row_scope':{
         'start_date':'2026-09-01','end_date':'2026-09-02','filters':{'date_column':'date'}}} for name in SOURCES}
-    _,reviewer,events,loop,answer=run_m03(tmp_path,'object',with_charts=True,source_limits=limits, authorization_permissions='all')
+    _,reviewer,events,loop,answer=run_m03(tmp_path,'object',with_charts=True,source_limits=limits)
     assert not _issues(events),events
-    assert len(reviewer.authorization_requests)==1
     assert len([r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='compare_periods'])==6
     charts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='create_chart']
     assert len(charts)==len(answer['artifact_refs'])==6

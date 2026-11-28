@@ -28,7 +28,7 @@ def declared_input(engine, declaration, *, column='retention', scale='fraction',
     original = '请分析orders；' + declaration + '；报告orders的实际D1至D7原值，保留D30未验证边界。'
     from tests.test_native_business_contracts import run
     arguments = {'name': 'orders', 'x_col': 'day', 'y_col': column, 'zero_values': 'keep', 'value_scale': scale, 'source_declaration': {'source_ref': '$original_message', 'scale': proposal_scale or scale}}
-    model, output = run(loop, original, [('curve_fitting', arguments)], constraint_verdicts={'source_scale_declaration': 'accept' if accepted else 'gap'}, authorization_permissions='all', product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'orders', 'product_kind': 'series'}])
+    model, output = run(loop, original, [('curve_fitting', arguments)], constraint_verdicts={'source_scale_declaration': 'accept' if accepted else 'gap'}, product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'orders', 'product_kind': 'series'}])
     receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting']
     assert len(receipts) == 1, output
     rid = receipts[0]['id']
@@ -211,7 +211,7 @@ def test_same_valued_other_source_cannot_inherit_a_qualified_declaration(engine)
         df=frame,applied=[],needs_confirm=[],quality={},interpretation_data={},detail_path='')
     model = PublicModel([('curve_fitting', {'name': name, 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep',
         **({'source_declaration':{'source_ref':'$original_message','scale':'fraction'}} if name=='orders' else {})})
-                         for name in ['orders', 'other_orders']], authorization_permissions='all')
+                         for name in ['orders', 'other_orders']])
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='请分析orders和other_orders；orders.retention是小数比例；分别保留两源的实际原值与来源。')
     loop.run_turn_structured('请分析orders和other_orders；orders.retention是小数比例；分别保留两源的实际原值与来源。')
@@ -238,15 +238,13 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
         ('ask_user_question', {'question': '请确认原字段尺度', 'measurement_mapping': {
             'exact_span': 'retention是小数比例', 'dataset': 'orders', 'column': 'retention',
             'x_column': 'day', 'x_start': 1, 'x_end': 7}}),
-        ('curve_fitting', {'name': 'orders', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'})], authorization_permissions='all')
+        ('curve_fitting', {'name': 'orders', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'})])
     model.coalesce_tools={'ask_user_question','curve_fitting'}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='请分析orders；retention是小数比例；报告实际D1至D7原值和原限制。')
     loop.run_turn_structured('请分析orders；retention是小数比例；报告实际D1至D7原值和原限制。')
     active = confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
     assert active is not None and active.status.value == 'suspended'
-    assert len(model.authorization_requests)==1
-    assert {p['name'] for p in model.authorization_requests[0]['proposed_actions'].values()}=={'ask_user_question','curve_fitting'}
     # The same-response curve was physically terminated at the question. The
     # resumed author re-proposes that exact already offered action on a fresh
     # frame; the original C14 still supplies the only permission decision.
@@ -257,7 +255,6 @@ def test_existing_reverse_confirmation_is_not_overridden_by_a_declaration(engine
     loop.resume_turn(active.confirmation_id, 'percentage_points', expected_version=active.version,
                      idempotency_key='actual_reverse_choice')
     receipt, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'curve_fitting']
-    assert len(model.authorization_requests)==1
     with pytest.raises(ContractError) as rejected:
         resolve_native_products(session_id=loop.session_id, receipt_id=receipt['id'])
     assert rejected.value.code == 'unit_scope_conflict'
@@ -325,7 +322,6 @@ def test_source_declaration_display_does_not_require_a_second_parameter_declarat
     assert any(claim['value']==.1 and claim['unit'] is None for claim in answer['source_snapshot']['claims'])
 
 
-
 def test_optional_cumulative_curve_member_reuses_its_exact_saved_scale_verdict(engine):
     from contextvars import Context
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -344,7 +340,7 @@ def test_optional_cumulative_curve_member_reuses_its_exact_saved_scale_verdict(e
     question='沿用原曲线业务，补充 orders 的真实记录数。'
     counted=run(loop,ReturnAuthor(question,[('continue_analysis',{}),
         ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],
-        ('continue_analysis','describe_dataset'),[],select=original,statistic='rows'),sdk,streaming=True, authorization_permissions='all')
+        ('continue_analysis','describe_dataset'),[],select=original,statistic='rows'),sdk,streaming=True)
     count_ref=deepcopy(state.accepted_answers[-1])
     count_visible={row['ref'] for row in accepted_render_rows(counted,{'claim'},visible=True)}
     count=next(claim for claim in counted['source_snapshot']['claims']
@@ -368,7 +364,7 @@ def test_optional_cumulative_curve_member_reuses_its_exact_saved_scale_verdict(e
             return response
     before=deepcopy(state.tool_receipts)
     author=Author()
-    answer=run(loop,author,sdk,streaming=True, authorization_permissions='all')
+    answer=run(loop,author,sdk,streaming=True)
     assert [receipt['tool_name'] for receipt in state.tool_receipts[len(before):] if receipt['tool_name']!='tool_search']==['continue_analysis']
     assert sum(receipt['tool_name']=='curve_fitting' for receipt in state.tool_receipts)==1
     assert '10%（原值 0.1）' in answer['body'] and '源单位未独立核定' in answer['body']

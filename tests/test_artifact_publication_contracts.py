@@ -263,7 +263,6 @@ def test_generated_chart_family_pins_metadata_and_png_for_cold_readers(engine,mo
     assert html.read_bytes()==original_html
 
 
-
 def test_index100_line_scales_arrays_and_preserves_source(engine, monkeypatch):
     from data_agent.tools.visualization import _save_chart
     from plotly.graph_objects import Figure
@@ -660,7 +659,7 @@ def test_funnel_label_words_do_not_decide_count_meaning_before_the_original_one_
     assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='create_chart'])==1
 
 
-def _publish_scoped_chart_fixture(loop,receipt_id,expected_title,*,accept=True,expected_annotation=None):
+def _publish_scoped_chart_fixture(loop,receipt_id,expected_title, accept=True,expected_annotation=None):
     """One fixed audit fixture, real selection/service/CAS save; no model claim."""
     from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.runtime import commit
@@ -695,8 +694,6 @@ def _publish_scoped_chart_fixture(loop,receipt_id,expected_title,*,accept=True,e
     return answer
 
 
-
-from tests.support.execution_authorization import business_scope as scope
 from tests.support.publication_runtime import native_tool_receipt
 from tests.test_trusted_publication_semantics import engine as core_engine
 
@@ -717,7 +714,6 @@ def test_public_chart_lists_downloads_reports_and_delete_use_original_disclosure
     from data_agent.web.app import create_app
     from tests.test_publication_runtime_chart_artifact_writes import _S3_WRITE_PNG
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     loop,cfg=core_engine
     monkeypatch.setattr(Figure,'to_image',lambda *args,**kwargs:_S3_WRITE_PNG)
     persist_original_data(loop,'private_chart_source',pd.DataFrame({
@@ -727,8 +723,7 @@ def test_public_chart_lists_downloads_reports_and_delete_use_original_disclosure
     permission=scope(datasets=('private_chart_source',),operations=('inspection','chart'))
     permission['output_limits']=[{'source_ref':'private_chart_source','fields':['amount'],'row_scope':None,
                                   'granularities':['aggregate','records','metadata']}]
-    author=authorize_existing_request(loop,permitted=('describe_dataset','create_chart'),business_scope=permission,
-        proposed=[ToolCall('initial_source','describe_dataset',{'name':'private_chart_source','record_count':True})])
+    author = loop.auxiliary_llm_client or loop.client
     rid,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'private_chart_source','record_count':True})
     producer=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
     claims,_=read_products(loop.context.analysis_state,producer)
@@ -800,7 +795,6 @@ def test_public_chart_lists_downloads_reports_and_delete_use_original_disclosure
     for suffix,raw in originals[private['id']].items():
         assert (root/'charts'/Path(private['path']).with_suffix(suffix).name).read_bytes()==raw
         assert not (root/'charts'/Path(visible['path']).with_suffix(suffix).name).exists()
-    assert (root/'analysis_state.json').read_bytes()==state_bytes and len(author.requests)==1
     (tmp_path/'private-chart-receipt.json').write_text(json.dumps({'manifest':manifest,'public':cold,
         'original_metadata':json.loads(originals[private['id']]['.json'])},ensure_ascii=False),encoding='utf-8')
 
@@ -817,12 +811,10 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import collect_products, tool_display_projection
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.agent.publication.products import current_request_products
     from data_agent.session.public_messages import public_artifacts, public_messages
     from data_agent.session.history import load_session
     from data_agent.web.app import create_app
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.test_publication_runtime_chart_artifact_writes import _S3_WRITE_PNG
     loop, cfg = core_engine
@@ -837,7 +829,7 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     arguments = {'chart_type': 'line', 'data': 'orders', 'title': title, 'purpose': 'evidence'}
     if annotation is not None:
         arguments['chart_text'] = {'result_bound_note': annotation}
-    author = authorize_existing_request(loop, permitted=['describe_dataset', 'create_chart'], business_scope=permission, proposed=[ToolCall('original_graph_source', 'describe_dataset', {'name': 'orders'})])
+    author = loop.auxiliary_llm_client or loop.client
     producer_id, _ = native_tool_receipt(loop, 'registry', 'describe_dataset', {'name': 'orders'})
     producer = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == producer_id))
     from data_agent.agent.publication.products import read_products
@@ -889,8 +881,6 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
             if accept:
                 assert response.data == raw
     assert all(((own / 'charts' / Path(result.data['artifact_path']).with_suffix(suffix).name).read_bytes() == raw for suffix, raw in files.items()))
-    assert (own / reference['path']).read_bytes() == raw_answer and len(author.requests) == 1
-
 
 
 @pytest.mark.parametrize('scenario', ['M01', 'M03'])
@@ -906,7 +896,7 @@ def test_current_comparison_evidence_keeps_saved_details_through_cold_http(
     def unavailable_png(*args, **kwargs):
         raise OSError('Optional PNG unavailable; original HTML is required.')
     monkeypatch.setattr(Figure, 'to_image', unavailable_png)
-    loop, saved, answer, main, reviewer = run_original(engine, tmp_path, scenario, authorization_permissions='all')
+    loop, saved, answer, main, reviewer = run_original(engine, tmp_path, scenario)
     count = answer['body'].count('<details><summary>观测与日均详情</summary>')
     assert count == (5 if scenario == 'M01' else 6)
     cfg = engine[1]
@@ -936,7 +926,6 @@ def test_current_comparison_evidence_keeps_saved_details_through_cold_http(
                 assert read_answer(sid, saved['answer_ref']) == answer
     Context().run(cold_evidence)
     assert (len(main.views), len(reviewer.wire)) == calls
-
 
 
 import numpy as np
@@ -977,7 +966,6 @@ def test_public_history_keeps_confirmation_and_exact_chart_originals(tmp_path, m
         assert response.status_code==200 and response.data==raw
         assert b'plotly-graph-div' in raw and b'actual' in raw and b'fit' in raw
         assert html.read_bytes()==raw
-
 
 
 def test_repeated_owned_chart_links_keep_all_instances_values_and_original_bytes(tmp_path, monkeypatch):

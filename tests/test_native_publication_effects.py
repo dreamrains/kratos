@@ -6,6 +6,7 @@ from tests.support.component_drafts import component_draft, component_snapshot
 from data_agent.agent.publication import runtime as _publication_owner
 import json as _component_json
 from tests.support.component_drafts import compose_component
+from tests.support.scope_probe import require_session_scope
 """Native operation effects, file and skill ownership, and prior answer reuse."""
 
 import json
@@ -24,7 +25,7 @@ from tests.test_trusted_publication_semantics import engine, execute
 def test_operation_effect_closes_original_target_without_data_fact_claim(engine,tool,args):
     loop,_=engine
     from tests.support.publication_runtime import _NativeProductModel
-    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[], authorization_permissions='all')
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     datasets=["orders"] if "name" in args else []
     if datasets:
         _s1_register(loop,"只执行指定操作，不做统计分析",[_operation_spec(tool,args,datasets)])
@@ -75,8 +76,7 @@ def test_operation_effect_rejects_mismatched_parameters_parent_object_and_author
     if fault=="parent":receipt["operation_binding"]["source_data_identities"]["orders"]["version_id"]="foreign_parent"
     if fault=="missing_predispatch":receipt.pop("operation_binding",None)
     if fault=="changed_object":
-        from data_agent.agent.execution_authorization import require_tool_permission
-        require_tool_permission(loop,'preview_data',{'name':'features'})
+        require_session_scope(loop,'preview_data',{'name':'features'})
         external_source_write(loop,"features",pd.DataFrame({"amount":[1]}))
     with pytest.raises(ValueError):resolve_operation_effect(session_id="other" if fault=="foreign_session" else loop.session_id,receipt_id=rid)
 

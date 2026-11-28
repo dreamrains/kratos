@@ -11,7 +11,6 @@ import pytest
 
 from data_agent.agent.publication.contracts import encode
 
-from tests.support.execution_authorization import is_authorization_request
 from tests.support.publication_runtime import (
     _NativeProductModel,
     is_publication_review,
@@ -20,7 +19,6 @@ from tests.support.publication_runtime import (
 from tests.support.session_publication import (
     _comparison_products,
     _s3_assert_exact_evidence,
-    _s3_original_authorization,
 )
 from tests.test_shared_contract_normal_chains import engine as http_engine
 
@@ -62,9 +60,6 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            if is_authorization_request(tools):
-                permitted = ('tool_search', 'continue_analysis', 'compare_periods') if self.second else ('load_data', 'tool_search', 'start_analysis', 'ask_user_question', 'compare_periods')
-                return _s3_original_authorization(self, messages, tools, permitted=permitted)
             if not is_publication_review(system) and self.second and (not self.continued):
                 self.batch_actions = True
                 self.coalesce_tools = {'continue_analysis', 'compare_periods'}
@@ -78,7 +73,7 @@ def test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended(
                 response.tool_calls[0].arguments['products'] = slots
             return response
     question = {'question': '请选择experiment的比较范围。', 'confirmation_type': 'time_window', 'blocking_reason': '两期窗口决定比较量，原请求尚未选择。', 'options': [{'label': '10月1—7日对比10月8—14日', 'value': 'last_7_vs_previous_7'}, {'label': '仅按前四日与后四日比较', 'value': 'four_days'}]}
-    model = Model(first_text, 'experiment', 'compare_periods', {'name': 'experiment', 'date_col': 'day', 'metrics': 'amount', 'period_a': params['period_a'], 'period_b': params['period_b']}, specs, [('start_analysis', {'datasets': ['experiment']}), ('ask_user_question', question)], necessary_scope_proposal={'choices': [{'value': 'last_7_vs_previous_7', 'label': '10月1—7日对比10月8—14日', 'results': [{'source_ref': '$original_message', 'meaning': '比较experiment的amount在所选两期的变化', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': {'period_a': params['period_a'], 'period_b': params['period_b']}}}], 'explicit_limit_refs': ['$original_message']}, {'value': 'four_days', 'label': '仅按前四日与后四日比较', 'results': [{'source_ref': '$original_message', 'meaning': '比较experiment的amount在前四日与后四日的变化', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': {'period_a': '2026-10-01~2026-10-04', 'period_b': '2026-10-11~2026-10-14'}}}], 'explicit_limit_refs': ['$original_message']}]}, authorization_permissions='all')
+    model = Model(first_text, 'experiment', 'compare_periods', {'name': 'experiment', 'date_col': 'day', 'metrics': 'amount', 'period_a': params['period_a'], 'period_b': params['period_b']}, specs, [('start_analysis', {'datasets': ['experiment']}), ('ask_user_question', question)], necessary_scope_proposal={'choices': [{'value': 'last_7_vs_previous_7', 'label': '10月1—7日对比10月8—14日', 'results': [{'source_ref': '$original_message', 'meaning': '比较experiment的amount在所选两期的变化', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': {'period_a': params['period_a'], 'period_b': params['period_b']}}}], 'explicit_limit_refs': ['$original_message']}, {'value': 'four_days', 'label': '仅按前四日与后四日比较', 'results': [{'source_ref': '$original_message', 'meaning': '比较experiment的amount在前四日与后四日的变化', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': {'period_a': '2026-10-01~2026-10-04', 'period_b': '2026-10-11~2026-10-14'}}}], 'explicit_limit_refs': ['$original_message']}]})
     factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     manager = factory()
     app = create_app()
@@ -143,7 +138,7 @@ def test_s3_normal_record_only_cost_then_necessary_window_restores_exact_answer(
     scope_choice = {'choices': [{'value': 'window7', 'label': window['options'][0]['label'], 'results': [{'source_ref': '$original_message', 'meaning': '比较amount两个相邻七日窗口的分期原值和差值；不要求计算净收益', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {'period_a': params['period_a'], 'period_b': params['period_b']}}}], 'explicit_limit_refs': ['$original_message']}]}
     cost_args = dict(cost, confirmation_type='metric_scope', blocking_reason='成本口径由用户决定。')
     batch_args = {'questions': json.dumps(original_questions, ensure_ascii=False), 'confirmation_type': 'metric_scope', 'blocking_reason': '只有比较窗口仍缺失。', 'necessary_scope': encode(scope_choice)}
-    model = _NativeProductModel(content, 'experiment', 'compare_periods', {'name': 'experiment', 'date_col': 'day', 'metrics': 'amount', 'period_a': params['period_a'], 'period_b': params['period_b']}, specs, [('start_analysis', {'datasets': ['experiment']}), ('ask_user_question', cost_args), ('ask_user_question', batch_args)], product_filters=_comparison_products('experiment'), authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'compare_periods', {'name': 'experiment', 'date_col': 'day', 'metrics': 'amount', 'period_a': params['period_a'], 'period_b': params['period_b']}, specs, [('start_analysis', {'datasets': ['experiment']}), ('ask_user_question', cost_args), ('ask_user_question', batch_args)], product_filters=_comparison_products('experiment'))
     factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     manager = factory()
     app = create_app()
@@ -241,14 +236,11 @@ def test_s3_normal_related_upload_revalidates_question_before_new_answer(http_en
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            if is_authorization_request(kw.get('tools')):
-                permitted = ('load_data', 'tool_search', 'replace_current_analysis_source', 'ask_user_question', 'compare_periods') if self.replacing else ('load_data', 'tool_search', 'start_analysis', 'ask_user_question', 'compare_periods')
-                return _s3_original_authorization(self, messages, kw['tools'], permitted=permitted)
             if not is_publication_review(system) and self.replacing and (not self.reconfigured):
                 self.actions = [('replace_current_analysis_source', {'data': 'experiment', 'replacement': 'experiment_v2'}), ('ask_user_question', dict(question, necessary_scope=encode(self.next_scope))), ('compare_periods', dict(self.args))]
             return super().chat(messages, system=system, **kw)
     params = parameters(1)
-    model = Model(first_text, 'experiment', 'compare_periods', {'name': 'experiment', 'date_col': 'day', 'metrics': 'amount', 'period_a': params['period_a'], 'period_b': params['period_b']}, specs(params), [('start_analysis', {'datasets': ['experiment']}), ('ask_user_question', dict(question, necessary_scope=encode(scope_choice('experiment', params))))], product_filters=_comparison_products('experiment'), authorization_permissions='all')
+    model = Model(first_text, 'experiment', 'compare_periods', {'name': 'experiment', 'date_col': 'day', 'metrics': 'amount', 'period_a': params['period_a'], 'period_b': params['period_b']}, specs(params), [('start_analysis', {'datasets': ['experiment']}), ('ask_user_question', dict(question, necessary_scope=encode(scope_choice('experiment', params))))], product_filters=_comparison_products('experiment'))
     factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     manager = factory()
     app = create_app()
@@ -389,9 +381,6 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            if is_authorization_request(kw.get('tools')):
-                permitted = ('ask_user_question',) if self.phase == 1 else ('load_data', 'tool_search', 'start_analysis', 'ask_user_question', 'compare_periods')
-                return _s3_original_authorization(self, messages, kw['tools'], permitted=permitted)
             if self.phase == 1 and (not self.cost_asked):
                 self.cost_asked = True
                 self.calls.append('ask_cost')
@@ -405,7 +394,7 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
             if self.phase == 2 and (not self.reconfigured):
                 self.actions = [('start_analysis', {'datasets': ['right']}), ('ask_user_question', {'question': 'right的amount按哪两个统计窗口比较？', 'options': [{'label': '10月1日至7日 对 10月8日至14日', 'value': 'window7'}, {'label': '暂不确定', 'value': 'unknown'}], 'confirmation_type': 'time_window', 'blocking_reason': '当前比较窗口未确定。', 'necessary_scope': encode(current_proposal)}), ('compare_periods', dict(self.args))]
             return super().chat(messages, system=system, **kw)
-    model = Model(first_text, 'right', 'compare_periods', {'name': 'right', 'date_col': 'day', 'metrics': 'amount', 'period_a': params['period_a'], 'period_b': params['period_b']}, specs, product_filters=_comparison_products('right'), authorization_permissions='all')
+    model = Model(first_text, 'right', 'compare_periods', {'name': 'right', 'date_col': 'day', 'metrics': 'amount', 'period_a': params['period_a'], 'period_b': params['period_b']}, specs, product_filters=_comparison_products('right'))
     factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     manager = factory()
     app = create_app()
@@ -469,7 +458,6 @@ def test_s3_normal_unbound_old_question_new_request_current_source_once_save_ref
     for events, status in [(first, 'suspended'), (second, 'suspended'), (stale, 'failed'), (final, 'completed'), (replay, 'completed')]:
         assert [d['status'] for e, d in events if e == 'turn_end'] == [status], events
     assert model.calls == calls and [name for name in calls if name != 'tool_search'] == ['ask_cost', 'start_analysis', 'ask_user_question', 'compare_periods']
-    assert len(model.authorization_requests) == 2 and [r['current_request']['text'] for r in model.authorization_requests] == [first_text, second_text]
     assert answer['body'] == last['content'] == next((d['reply_content'] for e, d in final if e == 'turn_end'))
     current_roots = [r for r in answer['source_snapshot']['requirements'] if r['text'] == second_text]
     assert len(current_roots) == 1

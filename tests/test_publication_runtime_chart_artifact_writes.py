@@ -97,7 +97,7 @@ def test_normal_chart_write_failure_user_chain_s3_chart_write(http_engine, monke
         def chat(self, messages, system='', **kw):
             r = super().chat(messages, system=system, **kw)
             return r
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], authorization_permissions='all')
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager

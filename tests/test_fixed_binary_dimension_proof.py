@@ -1,4 +1,5 @@
 """C13 fixed-code math proof through real source, guard and original producer.
+from tests.support.scope_probe import require_session_scope
 
 Proposed test bytes only until root integrates and freezes the exact candidate.
 No success receipt, confirmation or method result is mocked.
@@ -39,8 +40,6 @@ def _source(engine, frame=None):
     source.parent.mkdir(parents=True, exist_ok=True)
     source.write_bytes(frame.to_csv(index=False).encode('utf-8'))
     native_operation_request(loop, '读取原binary-original.csv为experiment，保留原数据。', ['load_data'])
-    from tests.support.execution_authorization import authorize_existing_request
-    authorize_existing_request(loop,permitted='all',proposed=[ToolCall('authored-input','load_data',{'source':str(source),'name':'experiment'})],files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}])
     receipt, loaded = native_tool_receipt(loop, 'registry', 'load_data',
                                          {'source': str(source), 'name': 'experiment'})
     assert receipt and loaded['status'] == 'loaded', loaded
@@ -56,9 +55,8 @@ def _begin(loop, content=CONTENT):
 def _field_inputs(loop, arguments=ARGS):
     frame = kernel_request_frame(loop, ['causal_analysis'])
     definition = registry.get('causal_analysis')
-    from data_agent.agent.execution_authorization import require_tool_permission
     frame.require_offered_tool(loop,registry,definition.name)
-    require_tool_permission(loop,definition.name,dict(arguments))
+    require_session_scope(loop,definition.name,dict(arguments))
     assert not definition.argument_errors(arguments)
     raw = definition.input_fields(loop.context, dict(arguments))
     assert any(type(atom) is FixedBinaryDimensionUse

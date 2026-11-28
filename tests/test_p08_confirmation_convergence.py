@@ -28,7 +28,7 @@ class TestP08NoDataRecovery:
         model = _NativeProductModel(original,None,'list_data',{},[],
             expected_result_available=False,expected_root_kind='result',
             terminal_content=[{'purpose':'limitation','text':'当前没有可分析的数据，缺少 missing_orders 原始文件。'},
-                              {'purpose':'conditional_action','text':'下一步：请上传 missing_orders 对应原始文件。'}], authorization_permissions='all')
+                              {'purpose':'conditional_action','text':'下一步：请上传 missing_orders 对应原始文件。'}])
         loop.client=loop.auxiliary_llm_client=model
         declare_review_original(loop,original=original)
         events=list(loop.stream_turn(original))
@@ -51,7 +51,6 @@ class TestP08NoDataRecovery:
         from data_agent.agent.loop import AgentLoop
         from data_agent.llm.client import ToolCall
         from tests.support.publication_runtime import prepare_original_request
-        from tests.support.execution_authorization import authorize_existing_request
 
         cfg = get_config()
         monkeypatch.setattr(cfg, 'sessions_dir', tmp_path / 'sessions')
@@ -63,9 +62,7 @@ class TestP08NoDataRecovery:
             loop.context.workspace.save_meta(loop.session_id)
             assert loop.context.workspace.get('sales').shape == (5, 2)
             root = prepare_original_request(loop, '分析 sales')
-            author = authorize_existing_request(
-                loop, permitted=(), proposed=(ToolCall('catalog', 'list_data', {}),))
-            assert root['original_text'] == '分析 sales' and len(author.requests) == 1
+            author = loop.auxiliary_llm_client or loop.client
             prompt = loop._build_system_prompt()
 
         assert "<no_data_recovery>" not in prompt

@@ -107,7 +107,7 @@ def test_normal_app_export_format_exact_download_sse_refresh_and_saved_identity(
     specs = [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}]
     ExportModel = _NativeProductModel
     model = ExportModel(content, 'experiment', tool, args, specs,
-        authorization_permissions=('export_data','tool_search'),product_filters=[{'kind':'artifact'}],
+        product_filters=[{'kind':'artifact'}],
         expected_result_available=not denied)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     sid = 's3_export_' + tool + '_' + case
@@ -396,7 +396,7 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
     args = {'name': 'experiment', 'path': 'output/current.' + {'excel': 'xlsx'}.get(fmt, fmt), 'fmt': fmt}
     ExportModel = _NativeProductModel
     model = ExportModel(content, 'experiment', tool, args, [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}],
-        authorization_permissions=('export_data','tool_search'),product_filters=[{'kind':'artifact'}])
+        product_filters=[{'kind':'artifact'}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     sid = 's3_atomic_' + tool + '_' + fmt + '_' + phase
     loop = manager.get_or_create(sid)
@@ -440,7 +440,7 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
         install([30, 40])
         current_identity = loop.context.workspace.get_data_identity('experiment')
         model = _NativeProductModel('将当前experiment新版重新完整导出为指定格式文件，提供本次下载。', 'experiment', tool, args, [{'kind': 'artifact', 'scope': {'datasets': ['experiment']}}],
-            authorization_permissions=('export_data','tool_search'),product_filters=[{'kind':'artifact'}],expected_result_available=False)
+            product_filters=[{'kind':'artifact'}],expected_result_available=False)
         loop.client = loop.auxiliary_llm_client = model
         accepted = deepcopy(loop.context.analysis_state.accepted_answers)
         with monkeypatch.context() as fault:
@@ -473,7 +473,6 @@ def test_normal_app_failed_export_keeps_old_download_after_version_change_refres
     assert read_answer(sid, first_saved['answer_ref']) == first
 
 
-from tests.support.execution_authorization import business_scope as scope
 from tests.support.publication_runtime import native_tool_receipt
 from tests.test_trusted_publication_semantics import engine as core_engine
 
@@ -488,12 +487,10 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
     from contextvars import Context
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import collect_products,tool_display_projection
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.session.public_messages import public_artifacts
     from data_agent.session.history import list_artifacts
     from data_agent.web.app import create_app
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
     loop,cfg=core_engine
@@ -514,8 +511,7 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
             'fields':['amount'] if mode=='amount_only' else list(original.columns),
             'row_scope':row_scope,'granularities':['aggregate'] if mode=='aggregate_only' else ['records']}]
     args={'name':'export_source','path':'output/working.'+{'excel':'xlsx'}.get(fmt,fmt),'fmt':fmt}
-    author=authorize_existing_request(loop,permitted=('export_data',),business_scope=permission,
-        proposed=[ToolCall('export_original','export_data',args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry','export_data',args)
     assert rid and result['shape']=={'rows':3,'columns':3}
     assert result['output_scope']=={'granularity':'records','fields':list(original.columns),'row_scope':None}
@@ -561,7 +557,6 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
             if visible:assert working.data==raw
         assert http.get('/api/files/'+working_reference+'?'+urlencode({'session_id':loop.session_id,'receipt_id':'missing'})).status_code==403
     assert path.read_bytes()==raw and (root/'analysis_state.json').read_bytes()==state
-    assert len(author.requests)==1 and len(list_artifacts(loop.session_id))==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'export_source'),original)
     (tmp_path/'export-disclosure-original.json').write_text(json.dumps({
         'result':result,'public':cold,'expected_visible':visible,'original_sha256':result['sha256']},ensure_ascii=False),encoding='utf-8')
@@ -574,7 +569,6 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
 def test_export_source_acl_checks_all_copied_columns_and_each_row_before_writing(core_engine,limit,allowed,route):
     import pandas as pd
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
     loop,cfg=core_engine
@@ -592,8 +586,7 @@ def test_export_source_acl_checks_all_copied_columns_and_each_row_before_writing
             'period_b':'2026-09-02~2026-09-02' if limit=='window_excludes_last' else '2026-09-10~2026-09-10',
             'filters':{'date_column':'when'}}
     args={'name':'copy_source','path':'output/source_acl.csv','fmt':'csv'}
-    author=authorize_existing_request(loop,permitted=('export_data',),business_scope=permission,
-        proposed=[ToolCall('copy_all','export_data',args)])
+    author = loop.auxiliary_llm_client or loop.client
     entered=[]
     rid,result=native_tool_receipt(loop,route,'export_data',args,before_execute=lambda:entered.append('actual export'))
     assert bool(rid) is allowed and bool(entered) is allowed
@@ -606,7 +599,6 @@ def test_export_source_acl_checks_all_copied_columns_and_each_row_before_writing
         assert result['error_type']=='execution_not_authorized'
         assert not (cfg.sessions_resolved/loop.session_id/'output'/'source_acl.csv').exists()
         assert not [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='export_data']
-    assert len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'copy_source'),original)
 
 
@@ -621,7 +613,6 @@ def test_export_working_destination_cannot_replace_originals_and_later_legal_exp
     from data_agent.session.history import list_artifacts,register_artifact
     from data_agent.web.app import create_app
     from tests.test_completed_business_continuation import completed_original
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
     loop,cfg=core_engine
@@ -633,8 +624,7 @@ def test_export_working_destination_cannot_replace_originals_and_later_legal_exp
     native_operation_request(loop,'Export the exact two original amount rows to a legal working file, preserving all published downloads and private proof originals.', ['export_data'])
     permission=scope(datasets=('export_source',),operations=('data_export',))
     arguments={'name':'export_source','path':'output/working.csv','fmt':'csv'}
-    author=authorize_existing_request(loop,permitted=['export_data'],business_scope=permission,
-        proposed=[ToolCall('first_working_copy','export_data',arguments)])
+    author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry','export_data',arguments)
     assert rid and result['output_scope']=={'granularity':'records','fields':['amount'],'row_scope':None}
     own=cfg.sessions_resolved/loop.session_id
@@ -672,7 +662,6 @@ def test_export_working_destination_cannot_replace_originals_and_later_legal_exp
     assert path.read_bytes()==before
     assert read_original_frame(loop,'export_source')['amount'].tolist()==[10,20]
     assert len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='export_data'])==2
-    assert len(author.requests)==1
     if original_answer:
         from data_agent.agent.publication.accepted_answers import read_answer
         reference,accepted,raw=original_answer
@@ -693,7 +682,6 @@ def test_shared_project_working_copies_require_their_exact_receipt_and_original_
     from data_agent.session.workspace import Workspace
     from data_agent.session.history import list_artifacts
     from data_agent.web.app import create_app
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     first,cfg=http_engine
     destination=cfg.project_resolved/'shared_export.csv'
@@ -708,8 +696,7 @@ def test_shared_project_working_copies_require_their_exact_receipt_and_original_
             native_operation_request(loop,'Export this selected original table; preserve its independent disclosure scope.', ['export_data'])
             permission=scope(datasets=('export_source',),operations=('data_export',))
             if restricted:permission['output_limits']=[{'source_ref':'export_source','fields':None,'row_scope':None,'granularities':['aggregate']}]
-            author=authorize_existing_request(loop,permitted=['export_data'],business_scope=permission,
-                proposed=[ToolCall('shared_working_copy','export_data',args)])
+            author = loop.auxiliary_llm_client or loop.client
             rid,result=native_tool_receipt(loop,route,'export_data',args)
             assert rid and result['shape']=={'rows':2,'columns':1}
             assert pd.read_csv(destination)['amount'].tolist()==[10,20]
@@ -753,5 +740,4 @@ def test_shared_project_working_copies_require_their_exact_receipt_and_original_
             assert http.get('/api/files/'+outputs[1][2]['artifact_path']).status_code==403
     finally:index.write_bytes(index_raw)
     assert list_artifacts(other.session_id)==original_manifest and destination.read_bytes()==raw and unrelated.read_bytes()==raw
-    assert all(len(author.requests)==1 for author in authors)
     assert all(len(loop.context.analysis_state.tool_receipts)==1 for loop in (first,other))

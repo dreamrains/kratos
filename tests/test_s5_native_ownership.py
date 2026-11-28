@@ -60,7 +60,6 @@ def test_native_terminal_has_one_host_owner_with_multiple_real_children_and_rewr
     assert {p['text'] for p in FIRST_CONTENT} <= {span_text(first, p) for p in first['render_trace'] if p.get('kind')=='text' and p['disposition']=='accepted'}
     run('面向业务负责人表达，保持数字、范围与重要限制。')
     assert len(state.accepted_answers)==2
-    assert len(transport.authorization_requests)==len(transport.audit_requests)==len(host_reviews)==2
     second = read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in second['requirement_outcomes'])
     baseline, = {r['answer_baseline']['answer_id']: r['answer_baseline']
@@ -137,7 +136,6 @@ def test_synthetic_legacy_target_fields_are_refused_per_part_after_real_sdk_prod
     assert state.accepted_answers, loop.messages[-1].get('content')
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert submitted['content']==untouched
-    assert len(state.accepted_answers)==len(replay.authorization_requests)==len(replay.audit_requests)==1
     assert len(repair_requests)==1
     assert [p['submitted_part'] for p in repair_requests[0]['repair']['parts']]==submitted['content']
     assert len(answer['issues'])==3

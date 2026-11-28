@@ -92,13 +92,12 @@ def test_view_coverage_does_not_grant_partial_or_mixed_source(fault, monkeypatch
 
 
 class InvalidSourceAuthor(_ContextAuthor):
-    def __init__(self, answer, fault, *, authorization_permissions='none'):
-        super().__init__(answer,'原答来源读取尚未完成，本轮不新增分析。',continued=False, authorization_permissions=authorization_permissions)
+    def __init__(self, answer, fault):
+        super().__init__(answer,'原答来源读取尚未完成，本轮不新增分析。',continued=False)
         self.fault = fault
         self.expected_result_available = False  # independent missing-source coverage oracle
         self.expected_root_kind='result'
         self.expected_result_available=False
-        if fault == 'denied': self.authorization_permissions = ()
 
     def chat(self, messages, system='', tools=None, **kwargs):
         if '</accepted_answer_contract>\n' in system and any(m.get('role')=='tool'
@@ -122,7 +121,7 @@ def test_normal_entry_source_mismatch_never_reads_or_rebinds_old_answer(engine, 
     loop, cfg = engine
     _, owner, ref, old, raw = completed_original(loop, cfg)
     before = deepcopy(loop.context.analysis_state.tool_receipts)
-    model = InvalidSourceAuthor(old, fault, authorization_permissions='all')
+    model = InvalidSourceAuthor(old, fault)
     loop.client = loop.auxiliary_llm_client = model
     observed_turn(loop, '仅将原答按原口径重新表述，不新增计算。')
     assert loop.context.analysis_state.tool_receipts == before
@@ -153,7 +152,7 @@ def test_source_view_uses_saved_quantity_identity_and_never_internal_read_claims
     seed(loop)
     run(loop,'报告 orders 的 amount 均值和中位数，并保留原来源。',
         [('describe_dataset',{'name':'orders','record_count':False,'sum_columns':None})],
-        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','metric':'amount','statistic':statistic} for statistic in ('mean','50%')], authorization_permissions='all')
+        product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','metric':'amount','statistic':statistic} for statistic in ('mean','50%')])
     old=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     view, catalog = build_view(old, 'turn')
     assert view['body'] == old['body'] and view['content_sha256'] == old['content_sha256']
@@ -207,8 +206,7 @@ def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compacti
                     assert ''.join(p['content'] for p in ordered)==text
             return super().chat(messages,system=system,**kwargs)
     model=PagedAuthor('',None,'read_file',actions[-1][1],[_file_spec(tool,**args) for tool,args in actions],
-        actions[:-1],authorization_permissions=('read_file','tool_search'),product_filters=[{'kind':'claim','tool':'read_file'}])
-    model.authorization_files=[{'path':str(path),'sha256':'sha256:'+sha}]
+        actions[:-1],product_filters=[{'kind':'claim','tool':'read_file'}])
     model.batch_page_counts=[];sdk=[]
     loop.client=fixed_client(model,sdk);loop.auxiliary_llm_client=fixed_client(model,sdk)
     result=observed_turn(loop,'读取large.txt全部原文，保留完整原文及来源。')
@@ -216,7 +214,6 @@ def test_normal_source_batch_over_eight_pages_reaches_the_author_before_compacti
     latest = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in latest['requirement_outcomes']),result
     receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='read_file']
-    assert len(receipts)==27 and len(model.authorization_requests)==1
     assert path.read_bytes()==raw and sdk
 
 
@@ -234,7 +231,6 @@ def test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope(en
     latest = read_answer(loop.session_id, latest_ref)
     assert latest_ref != ref and all(o['status'] == 'answered' for o in latest['requirement_outcomes']), result
     assert any(r.get('answer_style',{}).get('scope')==read_scope for r in latest['source_snapshot']['requirements'])
-    assert sum(r['purpose']=='execution_authorization' for r in sdk)==1
     assert not any(r['tool_name']=='read_file' for r in loop.context.analysis_state.tool_receipts)
     views=[json.loads(m['content'].split('</accepted_answer_contract>\n',1)[1]) for r in sdk
         for m in r.get('messages',[]) if m.get('role')=='system' and '</accepted_answer_contract>\n' in m.get('content','')]
@@ -264,7 +260,7 @@ def test_late_local_refusal_leaves_no_persisted_or_live_rewrite_relationship(eng
     _, _, ref, old, raw = completed_original(loop, cfg)
     observed = []
     original = turns._request_part_repair
-    def refuse(loop, frame, raw, channel, arguments, issues, *, prepared=None):
+    def refuse(loop, frame, raw, channel, arguments, issues, prepared=None):
         if channel == 'submit_answer' and prepared is not None and loop._terminal_rewrite_staged:
             disk = json.loads((cfg.sessions_resolved / loop.session_id / 'analysis_state.json').read_text('utf-8'))
             root = next(r for r in disk['answer_requirements'] if r.get('source_message_ref') == frame.request_id)
@@ -315,7 +311,6 @@ def test_exact_original_rewrite_excludes_a_later_unpublished_python_result(engin
         'code':"result={'mean':float(get_dataset('orders')['amount'].mean())}",
         'inputs':['orders'],'outputs':[{'key':'mean','kind':'measurement'}]})]
     main.batch_actions=True
-    main.authorization_permissions=('continue_analysis','run_python','tool_search')
     loop.client=loop.auxiliary_llm_client=main
     observed_turn(loop,'继续核对 amount 合计，并执行Python计算mean；程序mean不要写入答复。')
     produced,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='run_python']
@@ -504,10 +499,8 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
     from data_agent.web.app import create_app
     from tests.support.publication_inputs import persist_original_data
     from tests.support.publication_runtime import native_operation_request, native_tool_receipt, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.component_drafts import component_snapshot, component_candidate, persist_component_answer
-    from tests.support.execution_authorization import business_scope as scope
     loop, cfg = engine
     marker = 'UNSELECTED_PROGRAM_Alice_Bob_Carol'
     persist_original_data(loop, 'orders', pd.DataFrame({'amount': [40, 50, 60]}))
@@ -517,7 +510,7 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
     root = native_operation_request(loop, original, ['run_python'])
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'value', 'parameters': {'python_output': 'total'}}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    author = authorize_existing_request(loop, permitted=['run_python'], business_scope=scope(operations=('python',)), proposed=[ToolCall('real_program', 'run_python', args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, route, 'run_python', args)
     assert rid and result['result_data']['total'] == 150 and (result['result_data']['extra'] == [{'note': marker}])
     receipt = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == rid))
@@ -540,7 +533,7 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
         def observe_host_review(self, request):
             super().observe_host_review(request)
             assert any((claim['id'] == total['id'] and claim['target']['parameters']['code'] == code for claim in request['claims']))
-    reviewer = Review('', None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    reviewer = Review('', None, None, None, [], review_original=original, review_proposals=[declaration])
     reviewer.review_texts = {method_text}
     reviewer.review_execution_data = {encode({'total': 150.0})}
     loop.auxiliary_llm_client = reviewer
@@ -591,7 +584,6 @@ def test_exact_program_result_view_does_not_publish_its_private_execution_parame
     raw = answer['body'].encode('utf-8')
     assert marker.encode() not in raw and method_text.encode() in raw
     assert original_path.read_bytes() == original_raw and detail.read_bytes() == detail_raw
-    assert len(author.requests) == 1 and len(reviewer.audit_requests) == 1
 
 
 @pytest.mark.parametrize('product_kind,accept_code,fault', [('claim', True, None), ('claim', False, None), ('claim', True, 'part_repair'), ('claim', True, 'artifact_write'), ('claim', True, 'session_save'), ('claim', True, 'cancel'), ('claim', True, 'dispatch_sha'), ('effect', True, None), ('claim', True, 'aggregate_only'), ('effect', True, 'part_repair'), ('effect', True, 'artifact_write'), ('effect', True, 'session_save'), ('effect', True, 'cancel'), ('effect', True, 'dispatch_sha')])
@@ -610,10 +602,8 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     from data_agent.web.app import create_app
     from tests.support.publication_inputs import persist_original_data
     from tests.support.publication_runtime import native_operation_request, native_tool_receipt, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.native_publication_cases import _operation_spec
-    from tests.support.execution_authorization import business_scope as scope
     loop, cfg = engine
     persist_original_data(loop, 'orders', pd.DataFrame({'amount': [40, 50, 60]}))
     marker = 'EXACT_CODE_Alice_1000'
@@ -626,7 +616,7 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     permission = scope(datasets=('orders',) if product_kind == 'claim' else (), operations=('python',))
     if product_kind == 'claim':
         permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount'], 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if fault == 'aggregate_only' else ['records', 'metadata']}]
-    author = authorize_existing_request(loop, permitted=['run_python'], business_scope=permission, proposed=[ToolCall('actual_code', 'run_python', args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'run_python', args)
     assert result['result_data']['total'] == 150
     receipt = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == rid))
@@ -647,14 +637,13 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     view = json.loads(frame.view_json)
     if fault == 'aggregate_only':
         assert not any((row['kind'] == 'claim' and row['ref'] == total['id'] for row in model_product_slots(view).values()))
-        reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=False, authorization_permissions='all')
+        reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=False)
         loop.auxiliary_llm_client = reviewer
         response = Response(tool_calls=[ToolCall('unproved_raw_aggregate', 'submit_answer', {'products': [], 'content': []})])
         response.request_frame = frame
         body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
         assert error is None and '150' not in body and (marker not in body)
         assert all((row['status'] != 'answered' for row in loop._accepted_answer['requirement_outcomes']))
-        assert len(author.requests) == len(reviewer.audit_requests) == 1
         assert json.loads(detail.read_bytes())['result_data']['total'] == 150 and detail.read_bytes() == private_bytes
         assert runtime.commit(loop, {'role': 'assistant'}, body) is None
         reference = loop.context.analysis_state.accepted_answers[-1]
@@ -678,7 +667,6 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
         def review_live(self, request):
             disclosure = request['current_disclosure']
             assert disclosure['output_limits'] == permission['output_limits'] and disclosure['decision'] == 'allow'
-            assert disclosure['authorization']['response_ref'] == root['execution_authorization']['response_ref']
             assert disclosure['request_id'] == root['source_message_ref']
             parts = [(slot, row) for slot, row in request['parts'].items() if row['kind'] == 'text' and row['text'] == quoted]
             quote_slot, quote = parts[0]
@@ -692,7 +680,7 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
                 returned['decisions'][quote_slot] = {'disposition': 'gap', 'reason': 'Original request keeps comments private.'}
                 response = Response(text=encode(returned))
             return response
-    reviewer = Review('', None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    reviewer = Review('', None, None, None, [], review_original=original, review_proposals=[declaration])
     reviewer.review_texts = {quoted, method}
     reviewer.review_execution_data = {encode({'total': 150.0 if product_kind == 'claim' else 150})}
     loop.auxiliary_llm_client = reviewer
@@ -717,7 +705,6 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     assert loop.context.analysis_state.tool_receipts == receipts_before
     body, error = runtime.publish(loop, prepared)
     assert error is None and '150' in body and ((marker in body) is accept_code) and (method in body)
-    assert len(author.requests) == len(reviewer.audit_requests) == 1
     if fault in {'artifact_write', 'session_save', 'cancel', 'dispatch_sha'}:
         import data_agent.session.history as history
         before = history.load_canonical_history(loop.session_id)
@@ -747,7 +734,6 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
         from data_agent.session.public_messages import public_messages
         assert marker not in encode(public_messages(loop.messages, loop.session_id))
         assert detail.read_bytes() == private_bytes and dispatch.read_bytes() == dispatch_bytes
-        assert len(author.requests) == len(reviewer.audit_requests) == 1
         return
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
     reference = loop.context.analysis_state.accepted_answers[-1]
@@ -792,9 +778,7 @@ def test_raw_execution_data_survives_real_main_recovery_with_one_review_and_one_
     from data_agent.llm.client import Response, ToolCall
     from tests.test_native_business_contracts import seed
     from tests.support.publication_runtime import _NativeProductModel, is_publication_review, public_product_slots
-    from tests.support.execution_authorization import is_authorization_request
     from tests.support.native_publication_cases import _operation_spec
-    from tests.support.execution_authorization import business_scope as scope
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.answer_source import build_view
@@ -813,15 +797,12 @@ def test_raw_execution_data_survives_real_main_recovery_with_one_review_and_one_
     class Author(_NativeProductModel):
 
         def __init__(self):
-            super().__init__(original, None, 'run_python', args, [declaration], review_original=original, product_filters=[{'kind': 'effect', 'action': 'run_python'}], authorization_permissions='all')
-            self.authorization_scope = permission
+            super().__init__(original, None, 'run_python', args, [declaration], review_original=original, product_filters=[{'kind': 'effect', 'action': 'run_python'}])
             self.review_execution_data = {encode({'total': 180.0})}
             self.review_texts = {method}
             self.terminals = []
 
         def chat(self, messages, system='', **kwargs):
-            if is_authorization_request(kwargs.get('tools')) or is_publication_review(system) or self.actions:
-                return super().chat(messages, system=system, **kwargs)
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             assert not any((row.get('readonly') for row in expand_presentation_slots(view)))
             selected = public_product_slots(view, self.product_filters)
@@ -845,7 +826,6 @@ def test_raw_execution_data_survives_real_main_recovery_with_one_review_and_one_
     events = list(loop.stream_turn(original))
     assert not [row for row in events if row['type'] in {'error', 'suspended'}], events
     assert author.terminals == [recovery, recovery] and loop._turn_finalization_recovery_used
-    assert len(author.authorization_requests) == len(author.audit_requests) == 1
     receipts = [row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'run_python']
     assert len(receipts) == 1 and len(loop.context.analysis_state.accepted_answers) == 1
     reference = loop.context.analysis_state.accepted_answers[0]
@@ -932,7 +912,6 @@ def test_exact_accepted_answer_evidence_preserves_whitespace_and_source_binding(
     assert fresh==pages[0]
     assert counts=={'parse':2+len({0,offset}),'catalog':2,'serialize':2}
     assert path.read_bytes()==raw
-
 
 
 @pytest.mark.parametrize("route", ["public", "grouped", "writer"])

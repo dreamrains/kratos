@@ -197,7 +197,6 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(h
     tools = [t for c in replay.calls if c['role']=='main' for t in c['tools']]
     assert tools == ['start_analysis'] + ['describe_dataset'] * (2 if proposal_fault else 1) + [
         'submit_answer', 'submit_answer']
-    assert replay.authorization_requests[0]['proposed_rewrite']['answer_ref'] == original_ref
     assert len([c for c in replay.calls if c['role'] == 'audit']) == 2
     assert [[p['text'] for p in r['parts'] if p['kind'] == 'request']
             for r in host_reviews] == [[prompts[0]], [prompts[1]]]
@@ -306,7 +305,6 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(http_engi
             answers.append((message['answer_ref'], answer, selected))
     assert len({answer['body'] for _, answer, _ in answers}) == 6
     assert not capacity_refusal, 'The designated capacity-refusal rewrite was not reached.'
-    assert len(author.authorization_requests) == 5 and len(author.audit_requests) == 6
     assert len(author.rewrite_arguments) == 5
     assert all(set(json.loads(arguments)) == {'source_answer', 'scope', 'audience'}
                for arguments in author.rewrite_arguments)
@@ -321,7 +319,6 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(http_engi
         saved, = [m for m in load_session(sid)['messages'] if m.get('answer_ref') == ref]
         _cold_refresh_answer(cfg, sid, saved, answer)
     assert read_answer(sid, answers[0][0]) == answers[0][1]
-
 
 
 @pytest.mark.parametrize('fault', ['session', 'cancel', 'source', 'extra_source', 'revision', 'owner'])
@@ -391,8 +388,6 @@ def test_original_m05_does_not_bind_arbitrary_attachment_when_orders_are_ambiguo
     assert any(e.get('issue', {}).get('code') == 'execution_not_authorized' for e in events)
     assert not any(r['tool_name'] in {'start_analysis', 'describe_dataset'}
                    for r in loop.context.analysis_state.tool_receipts)
-
-
 
 
 @pytest.mark.parametrize('streaming', [False, True])

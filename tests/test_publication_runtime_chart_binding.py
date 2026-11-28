@@ -133,9 +133,6 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine, mo
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):
-                return super().chat(messages, system=system, **kw)
             if case.startswith('result_') and self.actions and (self.actions[0][0] == 'create_chart') and (not self.args.get('result_ref')):
                 last = next((m['content'] for m in reversed(messages) if m.get('role') == 'tool' and m.get('name') == 'curve_fitting'))
                 match = re.search('\\[detail: (tool_outputs/[^\\] ]+_detail\\.json)\\]', last)
@@ -149,11 +146,11 @@ def test_normal_actual_chart_source_binding_s3_chart_binding(detached_engine, mo
                     self.args.update(purpose='evidence', evidence_ids=candidates[0]['ref'])
             response = super().chat(messages, system=system, **kw)
             return response
-    model = Model(content, 'experiment', 'create_chart', args, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], prep, expected_result_available=case not in {'result_mismatch', 'inline_only'}, authorization_permissions='all')
+    model = Model(content, 'experiment', 'create_chart', args, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], prep, expected_result_available=case not in {'result_mismatch', 'inline_only'})
     if case.startswith('result_'):
         from data_agent.agent.context import get_current_context
         import data_agent.tools.result_reference as references
-        auxiliary = Model(content, 'experiment', 'create_chart', deepcopy(args), [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], deepcopy(prep), expected_result_available=case not in {'result_mismatch', 'inline_only'}, authorization_permissions='all')
+        auxiliary = Model(content, 'experiment', 'create_chart', deepcopy(args), [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], deepcopy(prep), expected_result_available=case not in {'result_mismatch', 'inline_only'})
         result_reads = []
         producer_calls = []
         original_chart_reader = references.load_chart_result_reference

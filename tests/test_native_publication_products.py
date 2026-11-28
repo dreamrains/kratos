@@ -158,7 +158,7 @@ def test_remaining_actual_families_publish_original_results_and_current_sources(
     from tests.support.publication_runtime import _NativeProductModel
     # This is a fact/source mechanism oracle, not a natural semantic test.
     # Provide its original one-review dependency explicitly for this case.
-    loop.auxiliary_llm_client=_NativeProductModel('fixed fact verification',None,None,{},[], authorization_permissions='all')
+    loop.auxiliary_llm_client=_NativeProductModel('fixed fact verification',None,None,{},[])
     frame=pd.DataFrame({"day":list(pd.date_range("2026-09-01",periods=40))*2,"x":list(range(1,41))*2,
         "amount":[2*x+1+(i//40)*5 for i,x in enumerate(list(range(1,41))*2)],"group":["A"]*40+["B"]*40,
         "user":["u"+str(i%10) for i in range(80)],"class":[i%2 for i in range(80)],
@@ -269,7 +269,7 @@ def _oversized_program_output_case(engine,tmp_path):
     return loop,original,root,rid,result,host,claim,effect
 
 
-def _oversized_program_review(request,original,*,professional=False):
+def _oversized_program_review(request,original, professional=False):
     # Only public review fields and independently frozen original values.
     from tests.support.audit_return import document
     from data_agent.agent.publication.contracts import digest
@@ -496,7 +496,7 @@ def test_s1_actual_prebound_business_product_reaches_visible_answer(engine,produ
     from tests.test_trusted_publication_runtime import draft
     loop,_=engine
     from tests.support.publication_runtime import _NativeProductModel
-    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[], authorization_permissions='all')
+    loop.auxiliary_llm_client=_NativeProductModel('explicit fact mechanism review',None,None,{},[])
     persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=30),"amount":range(1,31)}))
     scope={"datasets":["orders"],"metrics":["amount"]}
     scope.update({"quantity":"mean"} if product=="mean" else {"parameters":{"forecast_periods":3}})
@@ -531,7 +531,7 @@ def test_actual_calculation_does_not_close_the_original_open_explanation(engine)
     declare_goal_deliveries(loop,[(loop.context.turn_requirement_ids[0],explanation['kind'],explanation['scope'])])
     reviewer=_NativeProductModel('',None,None,None,[explanation],review_original=original,expected_result_available=False,
         review_proposals=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},
-            {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}}], authorization_permissions='all')
+            {'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}}])
     loop.auxiliary_llm_client=reviewer
     _,count=execute(loop,'describe_dataset',{'name':'orders'})
     assert count['shape']['rows']==12
@@ -556,10 +556,7 @@ def test_s1_gap_distinguishes_wrong_product_contract_and_absent_prebinding(engin
     _s1_register(loop,"交付未来三期amount",[spec])
     if fault=="post_dispatch":
         args={"name":"orders","date_col":"day","target_col":"amount","periods":3}
-        from tests.support.execution_authorization import authorize_existing_request
         from data_agent.llm.client import ToolCall
-        authorize_existing_request(loop,permitted=('describe_dataset','forecast'),source_refs=['orders'],
-            proposed=[ToolCall('original_forecast_scope','forecast',args)])
         _, observed=execute(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})
         assert observed['shape']['rows']==30
         before=deepcopy(loop.context.analysis_state.tool_receipts)
@@ -684,7 +681,6 @@ def test_explanation_context_keeps_nonowned_source_claims_and_all_limits(engine)
 
 
 from tests.support.component_drafts import model_product_slots
-from tests.support.execution_authorization import business_scope as scope
 from tests.support.publication_runtime import AppClient, declare_review_original
 from tests.support.publication_runtime import native_tool_receipt
 from tests.support.rendered_text import table_rows,visible_text
@@ -701,7 +697,6 @@ def test_actual_ratio_method_metadata_survives_derive_and_cold_correction(core_e
     from data_agent.llm.client import ToolCall
     from data_agent.session.history import load_session
     from tests.support.publication_inputs import persist_original_data
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
     loop,cfg=core_engine
     persist_original_data(loop,'ratio_source',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),
@@ -709,7 +704,7 @@ def test_actual_ratio_method_metadata_survives_derive_and_cold_correction(core_e
     output='ratio_filtered' if filtered else 'ratio_source_per_order'
     args={'name':'ratio_source','field_name':'per_order','expression':'cost / orders'}
     native_operation_request(loop,('派生每单成本，筛选cost大于等于20，再按两期分子合计除以分母合计比较。' if filtered else '派生每单成本，并按两期分子合计除以分母合计比较。'),['derive_field','compare_periods'])
-    initial=authorize_existing_request(loop,permitted='all',proposed=[ToolCall('derive_ratio','derive_field',args)])
+    initial = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'automatic','derive_field',args)
     assert rid and result['dataset']=='ratio_source_per_order'
     if filtered:
@@ -737,15 +732,11 @@ def test_actual_ratio_method_metadata_survives_derive_and_cold_correction(core_e
             restored._restore_workspace()
             with use_agent_context(restored.context):
                 native_operation_request(restored,'比较当前每单成本的两期窗口，保留原比率公式。',['compare_periods'])
-                author=authorize_existing_request(restored,permitted='all',proposed=[ToolCall('read_ratio','compare_periods',{
-                    'name':output,'metrics':'per_order','date_col':'day',
-                    'period_a':'2026-09-01~2026-09-02','period_b':'2026-09-03~2026-09-04'})])
+                author = loop.auxiliary_llm_client or loop.client
                 compare(restored)
-                assert len(author.requests)==1
         Context().run(reload)
     else:
         compare(loop)
-    assert len(initial.requests)==1
 
 
 @pytest.mark.parametrize('date_fields', [[], ['day'], ['day', 'PRIVATE_DATE_Alice']])
@@ -763,7 +754,6 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(core_en
     from data_agent.session.history import load_session
     from data_agent.session.public_messages import public_messages
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.rendered_text import has_numeric_literal
     loop, cfg = core_engine
@@ -776,7 +766,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(core_en
     permission = scope()
     permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount', *date_fields], 'row_scope': None, 'granularities': ['aggregate']}]
     args = {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}
-    author = authorize_existing_request(loop, permitted=['describe_dataset'], business_scope=permission, proposed=[ToolCall('describe_original', 'describe_dataset', args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'describe_dataset', args)
     assert rid and result['field_statistics'][0]['stats']['sum'] == 30
     assert result['observation_window']['columns']['day']['distinct_values'] == 2
@@ -793,7 +783,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(core_en
     renderer.add_product('claim', poisoned, context=[poisoned], part_id='isolated_scope', requirement_ids=[root['id']])
     isolated = renderer.body
     assert all((value not in isolated for value in ('PRIVATE_SCOPE_Alice', 'PRIVATE_GRAIN_Alice', 'PRIVATE_PARAMETER_Alice', 'PRIVATE_OTHER_Alice')))
-    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
     loop.auxiliary_llm_client = reviewer
     response = Response(tool_calls=[ToolCall('publish_total', 'submit_answer', {'products': [selected], 'content': []})])
     response.request_frame = offered
@@ -803,7 +793,6 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(core_en
         assert (stamp in body) == (column in date_fields)
     assert ('PRIVATE_DATE_Alice' in visible_text(body)) == ('PRIVATE_DATE_Alice' in date_fields)
     assert ('未获本轮披露资格' in body) == (len(date_fields) < 2)
-    assert len(author.requests) == 1 and len(reviewer.audit_requests) <= 1
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
     reference = loop.context.analysis_state.accepted_answers[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
@@ -852,8 +841,6 @@ def test_describe_actual_method_members_follow_the_shared_scalar_body_component(
     from data_agent.agent.publication.products import read_products
     from data_agent.agent.publication.renderer import Renderer
     from data_agent.agent.publication.presentation_scope import product_detail_paths
-    from data_agent.agent.execution_authorization import receipt_output_scope
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.rendered_text import has_numeric_literal
     loop,_=core_engine
@@ -864,8 +851,7 @@ def test_describe_actual_method_members_follow_the_shared_scalar_body_component(
     permission=scope();permission['output_limits']=[{'source_ref':'orders','fields':['amount',*date_fields],
         'row_scope':None,'granularities':['aggregate','metadata']}]
     arguments={'name':'orders','record_count':True,'sum_columns':['amount']}
-    author=authorize_existing_request(loop,permitted=['describe_dataset'],business_scope=permission,
-        proposed=[ToolCall('two_real_scalars','describe_dataset',arguments)])
+    author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry','describe_dataset',arguments)
     assert rid and result['shape']['rows']==2 and result['field_statistics'][0]['stats']['sum']==30
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
@@ -881,7 +867,6 @@ def test_describe_actual_method_members_follow_the_shared_scalar_body_component(
     expected=[['target','observed_date_columns','columns',name] for name in date_fields]
     for product in products:assert sorted(renderer.displayed_detail_paths(product))==sorted(expected)
     for name,stamp in [('day','2020-07-01'),('PRIVATE_DATE_Alice','2030-01-01')]:assert (stamp in body)==(name in date_fields)
-    assert len(author.requests)==1
 
 
 @pytest.mark.parametrize('consumer',['forecast','synthesize_time_series','run_python','create_chart'])
@@ -895,10 +880,8 @@ def test_native_derived_publication_readers_keep_parent_instants_and_future_coor
     from data_agent.agent.publication import runtime
     from data_agent.agent.publication.products import read_products,collect_products
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.agent.publication.turns import RequestFrame
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.native_publication_cases import _operation_spec
     loop,_=core_engine
@@ -928,8 +911,7 @@ def test_native_derived_publication_readers_keep_parent_instants_and_future_coor
     window=({'period_a':'2026-09-01T09:00:00~2026-09-14T09:00:00','period_b':'2026-09-16T09:00:00~2026-10-03T23:59:59','filters':{'date_column':'when'}} if gap else
         {'start_date':'2026-09-01T09:00:00','end_date':'2026-10-03T23:59:59','filters':{'date_column':'when'}})
     permission['output_limits']=[{'source_ref':'parent','fields':None,'row_scope':window,'granularities':['records','aggregate','metadata']}]
-    author=authorize_existing_request(loop,permitted=['transform_data',consumer],business_scope=permission,
-        proposed=[ToolCall('actual_filter','transform_data',first)])
+    author = loop.auxiliary_llm_client or loop.client
     first_id,filtered=native_tool_receipt(loop,'registry','transform_data',first);assert first_id and filtered['rows']==30
     if operation!='filter':assert native_tool_receipt(loop,'registry','transform_data',second)[0]
     if consumer=='synthesize_time_series' and operation=='rename':assert native_tool_receipt(loop,'registry','transform_data',other)[0]
@@ -946,7 +928,6 @@ def test_native_derived_publication_readers_keep_parent_instants_and_future_coor
         def unavailable(self,**kwargs):raise RuntimeError('Fixed renderer unavailable; interactive original arrays retained.')
         monkeypatch.setattr(Figure,'to_image',unavailable)
     rid,result=native_tool_receipt(loop,'registry',consumer,args,result_kind='tool' if consumer=='create_chart' else 'data')
-    assert rid and len(author.requests)==1
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     current=receipt_output_scope(loop.context,receipt)
     if consumer=='create_chart':

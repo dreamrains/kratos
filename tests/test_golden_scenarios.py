@@ -368,7 +368,7 @@ class CurrentGoldenClient:
         self.native = _NativeProductModel(case.user_input,None,tool,args,[],actions[:-1],
              expected_root_kind='result' if case.datasets else 'explanation',
             terminal_content=[{'purpose':'interpretation' if case.datasets else 'knowledge','text':text}],
-            authorization_permissions='all' if case.datasets else ('record_data_requirement','tool_search'))
+            )
 
     def chat_once(self,messages,system='',response_format=None,**kwargs):
         assert response_format == {'type':'json_object'}

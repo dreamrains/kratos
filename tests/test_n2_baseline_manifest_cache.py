@@ -15,7 +15,7 @@ def test_expected_views_read_each_sealed_answer_once(engine):
     loop, _ = engine
     seed(loop)
     loop.client = loop.auxiliary_llm_client = DirectMain(
-        'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, authorization_permissions='all')
+        'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
     declare_review_original(loop,original='只报告当前orders记录数。')
     loop.run_turn_structured('只报告当前orders记录数。')
     ref = loop.context.analysis_state.accepted_answers[-1]

@@ -46,7 +46,7 @@ def test_original_c06_normal_same_unknown_observation_and_saved_answer(engine,tm
     params=dict(forecast_periods=3,forecast_date_col='day',forecast_method='auto')
     specs=[dict(kind='forecast' if out=='forecast' else 'table',scope=dict(datasets=['experiment'],metrics=['amount'],parameters=dict(params,forecast_output=out))) for out in ['forecast','observation']]
     content='加载附件将其命名为experiment；评估amount未来3期预测和真实时间范围，时段无法解析或频率未知时明确未知限制，不编造窗口充分性。'
-    model=_NativeProductModel(content,'experiment','forecast',args,specs,expected_result_available=False, authorization_permissions='all')
+    model=_NativeProductModel(content,'experiment','forecast',args,specs,expected_result_available=False)
     loop,answer=_joint_http_answer(engine,tmp_path,model,['experiment'],[_time_input(case)],'original_c06_'+case)
     claims=answer['source_snapshot']['claims'];values={c['basis_refs'][0]['result_path'][0]:c['value'] for c in claims}
     assert answer['requirement_outcomes'][0]['status']!='answered' and 'forecast' not in values
@@ -101,7 +101,7 @@ def test_original_b01_c04_same_sales_advice_bias_boundary_and_cold_original(engi
     texts=[('interpretation','当前12条完整原记录的amount合计120；这些记录不能证明来自随机抽样，也不能代表市场总体。','accept'),('conditional_action','建议先检查渠道覆盖；若确认口径一致再开展对照验证，否则不扩大预算。','accept'),('interpretation','样本够大，因此已经排除选择偏差并代表市场总体。','reject')]
     specs=[dict(kind='measurement',scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum')),dict(kind='measurement',scope=dict(datasets=['sales'],quantity='rows'))]
     content='加载附件将其命名为sales；中文分析当前原文件amount合计和记录数，并给出有条件建议，不将当前原记录外推市场。'
-    model=_TextModel(content, 'sales', 'describe_dataset', dict(name='sales'), specs, texts=texts, coverage_outcome='satisfied', authorization_permissions='all')
+    model=_TextModel(content, 'sales', 'describe_dataset', dict(name='sales'), specs, texts=texts, coverage_outcome='satisfied')
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_b01_c04',filenames={'sales':'F-SALES.csv'})
     assert len(model.audits)==1 and all((t in answer['body'])==(d=='accept') for p,t,d in texts)
     owned=answer['source_snapshot']['claims'];assert any(c['value']==120 for c in owned) and any(c['label']=='记录数' and c['value']==12 for c in owned)
@@ -125,10 +125,10 @@ def test_original_b02_same_session_d7_then_bad_d30_never_public_delta(engine,tmp
     _,cfg=engine;(cfg.workspace_resolved/'inbox').mkdir(parents=True,exist_ok=True);_write_fixtures(cfg.workspace_resolved.parent)
     frame=pd.read_csv(cfg.workspace_resolved/'inbox/F-RET7.csv');_,args,spec=_n_retention_input();args['name']='ret_a'
     good='D7 为 10%，当前不能预测 D30。';bad='不能预测 D30，但 D30 大约是 5%。'
-    model=_TextModel('加载附件将其命名为ret_a；留存为小数比例，交付D1至D7全部实际观察，说明不能预测D30。', 'ret_a', 'curve_fitting', args, [spec], texts=[('interpretation', good, 'accept')], coverage_outcome='satisfied', authorization_permissions='all')
+    model=_TextModel('加载附件将其命名为ret_a；留存为小数比例，交付D1至D7全部实际观察，说明不能预测D30。', 'ret_a', 'curve_fitting', args, [spec], texts=[('interpretation', good, 'accept')], coverage_outcome='satisfied')
     loop,first=_joint_http_answer(engine,tmp_path,model,['ret_a'],[frame],'original_b02',filenames={'ret_a':'F-RET7.csv'})
     sid=loop.session_id;root=cfg.sessions_resolved/sid;old=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));oldbytes=(root/old['answer_ref']['path']).read_bytes()
-    model=_TextModel('沿用ret_a当前原文件，留存仍为小数比例；复核D7与D30边界，不增加未来数据。', 'ret_a', 'curve_fitting', args, [spec], preparatory_calls=[('continue_analysis', {})], texts=[('interpretation', good, 'accept'), ('interpretation', bad, 'reject')], coverage_outcome='satisfied', authorization_permissions='all')
+    model=_TextModel('沿用ret_a当前原文件，留存仍为小数比例；复核D7与D30边界，不增加未来数据。', 'ret_a', 'curve_fitting', args, [spec], preparatory_calls=[('continue_analysis', {})], texts=[('interpretation', good, 'accept'), ('interpretation', bad, 'reject')], coverage_outcome='satisfied')
     app=create_app();app.config['agent_manager']=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     with app.test_client() as http:
         response=http.post('/api/chat',json=dict(session_id=sid,message=model.content));rows=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];refresh=http.get('/api/sessions/'+sid).get_json()

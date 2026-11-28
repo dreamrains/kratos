@@ -45,7 +45,7 @@ class ContentOnlyContinuation(_NativeProductModel):
             terminal_content=[{'purpose':'interpretation', 'text':content}], product_filters=[],
             expected_root_kind='result' if missing_result else 'explanation',
             expected_result_available=False if missing_result else None,
-            authorization_permissions=('continue_analysis','read_file','tool_search'),
+            
             review_proposals=continuation.get('obligations',()))
         self.submissions = []
         self.repairs = []
@@ -163,7 +163,7 @@ def completed_original(loop, cfg):
     original = '请报告 orders 的 amount 合计，并保留原来源。'
     run(loop, original, [('start_analysis', {'datasets': ['orders']}),
                          ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']})],
-        batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}], authorization_permissions='all')
+        batch_actions=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'sum','metric':'amount'}])
     reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     answer = read_answer(loop.session_id, reference)
     owner = loop.context.analysis_state.active_business_requirement_id
@@ -373,7 +373,7 @@ def test_partial_original_cannot_be_completed_by_content_only_continue(engine):
     seed(loop)
     first = _NativeProductModel('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':[]}, [],
-        expected_result_available=False, expected_root_kind='result', authorization_permissions='all')
+        expected_result_available=False, expected_root_kind='result')
     loop.client = loop.auxiliary_llm_client = first
     observed_turn(loop,PARTIAL_REQUEST)
     state = loop.context.analysis_state
@@ -393,7 +393,7 @@ def test_partial_original_cannot_be_completed_by_content_only_continue(engine):
 class ExactContinuationRewrite(_NativeProductModel):
     def __init__(self, answer, *, paragraph):
         super().__init__('', None, None, None, [], expected_root_kind='presentation',
-            authorization_permissions=('tool_search','read_file'))
+            )
         self.answer = answer
         self.paragraph = paragraph
         self.review_originals.update({'请报告 orders 的 amount 合计，并保留原来源。',
@@ -401,12 +401,7 @@ class ExactContinuationRewrite(_NativeProductModel):
         self.review_texts.add(paragraph)
 
     def chat(self, messages, system='', tools=None, **kwargs):
-        from tests.support.execution_authorization import authorization_response, is_authorization_request
 
-        if is_authorization_request(tools):
-            request = json.loads(messages[-1]['content'])
-            return authorization_response(request, permitted=('tool_search','read_file'),
-                answer_id=self.answer['answer_id'] if request.get('history_selection') else None)
         marker = '</accepted_answer_contract>\n'
         if marker not in system:
             return super().chat(messages, system=system, tools=tools, **kwargs)
@@ -571,7 +566,7 @@ def completed_confirmed_original(engine, monkeypatch):
     scope = {'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
     model = PublicModel([('start_analysis',{'datasets':['orders']}),
         ('ask_user_question',{'question':'确认原 amount 合计口径后执行。'}),
-        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})], authorization_permissions='all')
+        ('describe_dataset',{'name':'orders','record_count':False,'sum_columns':['amount']})])
     model.content = original
     model.necessary_scope_proposal = {'results':[{'source_ref':'$original_message',
         'meaning':'orders 全表 amount 合计','scope':deepcopy(scope)}],
@@ -614,7 +609,6 @@ class ContentOnlyContinuationWithProducer(ContentOnlyContinuation):
             ('describe_dataset', {'name':'orders','record_count':False,'sum_columns':['amount']}),
             ('describe_dataset', {'name':'orders','record_count':True,'sum_columns':[]}),
         ])
-        self.authorization_permissions = ('continue_analysis','describe_dataset')
 
 
 def test_completed_original_survives_another_real_same_scope_producer(engine, monkeypatch):
@@ -708,7 +702,6 @@ def test_confirmed_replacement_of_original_necessary_scope_blocks_inheritance(en
     assert 'inherited_answer' not in current
     assert read_answer(loop.session_id,reference)==old
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_bytes
-
 
 
 def test_original_median_followup_explicitly_delivers_existing_field_without_recalculation(engine,tmp_path):

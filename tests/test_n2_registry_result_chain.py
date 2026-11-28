@@ -88,8 +88,8 @@ def test_sealed_search_and_named_near_misses_do_not_hide_identity_detail(engine,
             return response
     main=ReceiptAuthor([('tool_search',{'keyword':actual_query}),
         ('tool_search',{'keyword':'compare_periods'})],lambda row:False,
-        [{'purpose':'interpretation','text':'目录详情只用于导航，不构成业务计算结果。'}], authorization_permissions='all')
-    loop.client,loop.auxiliary_llm_client=main,MetadataReview(authorization_permissions='all')
+        [{'purpose':'interpretation','text':'目录详情只用于导航，不构成业务计算结果。'}])
+    loop.client,loop.auxiliary_llm_client=main,MetadataReview()
     loop.auxiliary_llm_client.review_originals.add(prompt)
     loop.auxiliary_llm_client.review_texts.update(['目录详情只用于导航，不构成业务计算结果。'])
     declare_review_original(loop,original=prompt)
@@ -152,9 +152,9 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
         if mode=='native':return bool(row.get('members'))
         return row['kind']=='claim' and row.get('target',{}).get('tool')=='run_python'
     main=Author(actions,selected,[{'purpose':'interpretation','text':'净贡献随金额增加，但窗口成本每单也上升。所示为当前文件的描述性比较，不证明活动效果。'},
-        {'purpose':'conditional_action','text':ACTION}] if legal else [], authorization_permissions='all')
+        {'purpose':'conditional_action','text':ACTION}] if legal else [])
     main.offered=[]
-    reviewer=RemainingReview(authorization_permissions='all')
+    reviewer=RemainingReview()
     if mode=='python':
         table=[dict(window='A: 2026-09-07~2026-09-13', days=7, amount_sum=700,
                     campaign_cost_sum=140, net_contribution_sum=560, orders_sum=70, cost_per_order=2.0),
@@ -190,9 +190,7 @@ def test_r4_window_contract_through_http_execution_publication_and_cold_consumer
         events=_events(http.post('/api/chat',json={'session_id':sid,'message':prompt,'uploads':[ticket]}))
         assert not main.errors,main.errors
         assert main.permitted_catalogue_seen
-        permission, = reviewer.authorization_requests
         method = 'compare_periods' if mode=='native' else 'run_python'
-        action, = permission['proposed_actions'].values()
         assert action['name'] == 'load_data'
         loop=manager.get(sid)
         loaded, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']

@@ -54,10 +54,10 @@ class QuestionMain(_Main):
         return response
 
 
-def _run(engine,monkeypatch,form,wire,*,prohibited, authorization_permissions='none'):
+def _run(engine,monkeypatch,form,wire,*,prohibited):
     import data_agent.agent.confirmation.runtime as runtime
     import data_agent.agent.confirmation.declared_measurements as declared_measurements
-    author=QuestionMain(form,wire);review=RemainingReview(authorization_permissions=authorization_permissions)
+    author=QuestionMain(form)
     main_client=LLMClient(model_id='private/source-veto',max_tokens=65536,
         transport=_sdk_transport(author),request_policy=ONE_SHOT)
     auxiliary=LLMClient(model_id='private/source-veto',max_tokens=65536,
@@ -99,18 +99,14 @@ def _run(engine,monkeypatch,form,wire,*,prohibited, authorization_permissions='n
 @pytest.mark.parametrize('form',['mapping','fixed','choices','replaces','amendment'])
 @pytest.mark.parametrize('wire',['object','json'])
 def test_declared_question_forms_cannot_decode_around_the_original_source_veto(http_engine,monkeypatch,form,wire):
-    events,state,review,constructors,records=_run(http_engine,monkeypatch,form,wire,prohibited=True, authorization_permissions=('load_data',))
+    events,state,review,constructors,records=_run(http_engine,monkeypatch,form,wire,prohibited=True)
     assert not constructors and not records,events
-    authorization, = review.authorization_requests
-    assert authorization['current_request']['text'].endswith('不要分析本附件。')
-    assert {row['name'] for row in authorization['proposed_actions'].values()}=={'load_data'}
     assert not any(r['tool_name']!='load_data' for r in state.tool_receipts)
     assert any(kind=='tool_issue' and row['code']=='execution_not_authorized' for kind,row in events)
 
 
 @pytest.mark.parametrize('wire',['object','json'])
 def test_unchanged_legal_mapping_reaches_the_original_card_and_one_c14(http_engine,monkeypatch,wire):
-    events,_,review,constructors,records=_run(http_engine,monkeypatch,'mapping',wire,prohibited=False, authorization_permissions='all')
-    assert len(review.authorization_requests)==1,events
+    events,_,review,constructors,records=_run(http_engine,monkeypatch,'mapping',wire,prohibited=False)
     assert constructors==['build_measurement_mapping_candidate'],events
     assert len(records)==1 and next(iter(records.values())).source=='host_measurement_mapping.v1'

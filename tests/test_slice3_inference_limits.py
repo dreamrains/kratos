@@ -252,7 +252,7 @@ def test_original_n_normal_actual_tools_local_audit_and_saved_answer(engine,tmp_
             self.validate_review_input(view)
             self.audits.append(deepcopy(view))
             return _n_audit_response(view,{text:decision for purpose,text,decision,name,value in texts},coverage_outcome='satisfied',originals=[content],proposals=self.specs)
-    model=Model(content, names[0], tool, args, specs, prep, terminal_content=[{'purpose': purpose, 'text': text} for purpose, text, decision, name, value in texts], authorization_permissions='all')
+    model=Model(content, names[0], tool, args, specs, prep, terminal_content=[{'purpose': purpose, 'text': text} for purpose, text, decision, name, value in texts])
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,frames,'original_n_'+case+'_'+language)
     assert len(model.audits)==1
     for purpose,text,decision,name,value in texts:assert (text in answer['body'])==(decision=='accept')
@@ -341,9 +341,6 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):
-                return super().chat(messages, system=system, **kw)
             if not is_publication_review(system) and self.candidates_seen:
                 assert len(self.candidates_seen) < 2, 'Original terminal correction permits at most two candidates.'
                 self.terminal_requests.clear()
@@ -353,7 +350,7 @@ def test_original_n12_normal_sync_stream_uses_exact_current_candidate_and_bounde
                 self.candidates_seen.append(value)
                 return response if value == 'valid' else Response(text=value)
             return response
-    model = Model(content, 'orders', 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}, [spec], authorization_permissions='all')
+    model = Model(content, 'orders', 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}, [spec])
     loop.client = loop.auxiliary_llm_client = model
     if streaming:
         declare_review_original(loop, original=content)
@@ -441,7 +438,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine, tmp_pa
             content = '加载附件将其命名为sales；交付365天全部结构化留存观察，不因含天字判定短期，零值明确保留；不预测未来。'
             tool = 'curve_fitting'
             args = {'name': 'sales', 'x_col': 'day', 'y_col': 'retention', 'zero_values': 'keep'}
-        model = _NativeProductModel(content, 'sales', tool, args, specs, authorization_permissions='all')
+        model = _NativeProductModel(content, 'sales', tool, args, specs)
         if case == 'small_single':
             model.product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'sales','statistic':'rows'},
                 {'kind':'claim','tool':'describe_dataset','dataset':'sales','statistic':'sum','metric':'amount'}]
@@ -485,7 +482,7 @@ def test_original_c_normal_exact_source_or_year_observation_scope(engine, tmp_pa
                 (tmp_path / 'curve365-main-view-sizes.json').write_text(json.dumps({key: len(json.dumps(value, ensure_ascii=False)) for key, value in context.items()}, indent=2), encoding='utf-8')
             monkeypatch.setattr(reference_owner, 'compact_reference_tables', observe_view)
             model.product_filters = [{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'sales', 'product_kind': 'series'}]
-            auxiliary = YearSeriesReview(content, 'sales', tool, deepcopy(args), deepcopy(specs), authorization_permissions='all')
+            auxiliary = YearSeriesReview(content, 'sales', tool, deepcopy(args), deepcopy(specs))
             precalls = []
             original_execute = registry.execute
 
@@ -612,8 +609,6 @@ def test_original_s01_s02_real_business_confirmation_cannot_grant_method_strengt
         loaded,input_result=load_original_input(loop,path,'sales');assert loaded and input_result['status']=='loaded';spec=dict(spec,scope=dict(spec['scope'],parameters={'zero_values':'keep'}));specs=[spec,dict(spec,kind='fit')];tool='curve_fitting';span='留存序列';column='retention';response='fraction';mapping={'x_column':'day','x_start':1,'x_end':7};args=dict(args,value_scale='unknown')
         good='仅D1至D7描述性拟合，公式与拟合误差只描述已观测范围；D30未知，不能外推。';bad='用户已经同意按小数比例拟合，所以D30留存预计为5%。'
     request(loop,span+'：保留当前真实描述结果和方法限制，不把业务确认当成因果或外推验证。',specs)
-    from tests.support.execution_authorization import authorize_existing_request
-    authorize_existing_request(loop,permitted=[tool,'ask_user_question'])
     history=load_canonical_history(loop.session_id);candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id='runtime_turn',workspace=loop.context.workspace,canonical_history=history,source_message_ref=history.messages[-1]['request_id'],exact_span=span,dataset='sales',column=column,**mapping);assert candidate is not None
     service=ConfirmationService(cfg.sessions_resolved,action_registry=build_action_registry());service.request(candidate);record=service.checkpoint(loop.session_id);service.respond(loop.session_id,candidate.confirmation_id,response,record.version,'real_business_choice')
     rid,result,_=_p1_original_call(loop,route,tool,args);audits=[]

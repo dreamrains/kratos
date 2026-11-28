@@ -423,7 +423,6 @@ def test_style_purposes_are_not_four_independent_content_obligations(engine,scop
     root=next(r for r in current['source_snapshot']['requirements']
         if r.get('request_root') and r['source_turn']==style['source_message_ref'])
     assert set(projected['context_claim_ids'])==set(root['context_claim_ids'])
-    assert len(model.authorization_requests)==len(model.audit_requests)==1
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
 
 

@@ -123,9 +123,6 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kwargs.get('tools'), **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kwargs.get('tools')):
-                return super().chat(messages, system=system, **kwargs)
             after_card = []
             if not is_publication_review(system):
                 if self.actions and self.actions[0][0] == 'load_data':
@@ -152,10 +149,8 @@ def test_s3_p3_no_record_and_reused_questions_close_original_tool_calls(engine, 
                     call.arguments['products'] = [slot for slot, item in model_product_slots(view).items() if item['kind'] == 'claim' and item['label'] == 'amount：差值']
             return response
     args = {'name': 'orders', 'date_col': 'day', 'metrics': 'amount', 'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'}
-    model = Model(content, 'orders', 'compare_periods', args, [{'kind': 'measurement', 'scope': dict(scope, parameters={'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'})}], preparatory_calls=[('load_data', {'source': str(source), 'name': 'orders'}), ('start_analysis', {'datasets': ['orders']}), ('ask_user_question', method), ('ask_user_question', malformed), ('ask_user_question', question), ('ask_user_question', question)], batch_actions=True, authorization_permissions='all')
+    model = Model(content, 'orders', 'compare_periods', args, [{'kind': 'measurement', 'scope': dict(scope, parameters={'period_a': '2026-09-01~2026-09-06', 'period_b': '2026-09-07~2026-09-12'})}], preparatory_calls=[('load_data', {'source': str(source), 'name': 'orders'}), ('start_analysis', {'datasets': ['orders']}), ('ask_user_question', method), ('ask_user_question', malformed), ('ask_user_question', question), ('ask_user_question', question)], batch_actions=True)
     import hashlib
-    model.authorization_permissions = ('load_data', 'start_analysis', 'ask_user_question', 'compare_periods', 'tool_search')
-    model.authorization_files = [{'path': str(source), 'sha256': 'sha256:' + hashlib.sha256(raw).hexdigest()}]
     loop.client = model
     loop.auxiliary_llm_client = model
     if streaming:

@@ -43,7 +43,7 @@ def test_exact_snapshot_restores_without_source_replay_or_execution_permission(e
     persist_original_data(loop,'saved',pd.DataFrame({'amount':[7,13,22]}))
     identity=deepcopy(loop.context.workspace._publication_data_identity('saved'))
     restored=AgentLoop(client=object(),session_id=loop.session_id,
-        auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('describe_dataset',)))
+        auxiliary_llm_client=_NativeProductModel('',None,None,{},[]))
     with use_agent_context(restored.context):scope=restored.context.refresh_workspace_scope()
     entered=[]
     def forbidden(*args,**kwargs):entered.append(args);raise AssertionError('Restore must not parse an input file')
@@ -100,7 +100,7 @@ def test_cli_cold_history_displays_same_saved_answer_and_rejects_altered_identit
     question = '报告 orders 的真实记录数。'
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    author = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}, authorization_permissions='all')
+    author = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []})
     loop.client = loop.auxiliary_llm_client = author
     declare_review_original(loop, original=question)
     loop.run_turn_structured(question)
@@ -145,7 +145,7 @@ def test_cli_rewind_and_undo_share_business_state_and_allow_a_new_original(engin
     text = '独立计算orders的amount合计。'
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    author = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}, authorization_permissions='all')
+    author = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})
     loop.client = loop.auxiliary_llm_client = author
     declare_review_original(loop, original=text)
     commands = ['/rewind', '2', 'y', ''] + (['/rewind undo'] if undo else []) + [text, 'exit']
@@ -202,7 +202,6 @@ def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(eng
     actual=load_canonical_history(loop.session_id).messages
     assert actual==rounds[0] and loop.messages==actual
     assert len(conversation_rounds(actual))==1
-
 
 
 def test_cli_cold_resume_can_undo_the_exact_full_snapshot_without_replaying_tools(engine,monkeypatch):

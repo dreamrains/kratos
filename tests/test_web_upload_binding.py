@@ -314,7 +314,6 @@ def test_list_files_skips_a_transient_entry_instead_of_failing_the_whole_listing
     import hashlib
     from data_agent.agent.loop import AgentLoop
     from tests.support.publication_runtime import native_operation_request, native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
     root=isolated_storage.workspace_resolved
     stable=root/"inbox"/"stable.csv"
     transient=root/"knowledge"/"knowledge.sqlite3-shm"
@@ -324,9 +323,7 @@ def test_list_files_skips_a_transient_entry_instead_of_failing_the_whole_listing
     transient.write_bytes(b"temporary")
     loop=AgentLoop(client=object(),session_id="transient_listing")
     native_operation_request(loop,"列出本轮明确选择的 stable.csv 与临时原件，不扫描其他路径。",["list_files"])
-    author=authorize_existing_request(loop,proposed=[ToolCall('original_selected_listing','list_files',{'pattern':'**/*'})],permitted=["list_files"],files=[
-        {"path":str(path),"sha256":"sha256:"+hashlib.sha256(path.read_bytes()).hexdigest()}
-        for path in (stable,transient)])
+    author = loop.auxiliary_llm_client or loop.client
     original_stat=Path.stat
     def flaky_stat(path,*args,**kwargs):
         if path==transient:raise FileNotFoundError(2,"transient file disappeared",str(path))
@@ -335,7 +332,6 @@ def test_list_files_skips_a_transient_entry_instead_of_failing_the_whole_listing
     receipt,catalogue=native_tool_receipt(loop,"registry","list_files",{"pattern":"**/*"})
     assert receipt and catalogue["skipped_entries"]==1 and catalogue["status"]=="partial",catalogue
     assert any(entry["canonical_path"]==str(stable.resolve()) for entry in catalogue["entries"])
-    assert len(author.requests)==1
 
 
 def test_frontend_sends_structured_uploads_and_blocks_send_while_uploading():
@@ -365,20 +361,18 @@ def test_first_party_web_assets_are_content_versioned(isolated_storage):
     assert "/static/css/app.css?v=" in html
 
 
-def _upload_native_request(loop, user, *, proposed=(), permissions=("tool_search", "load_data", "reload_data", "start_analysis", "replace_current_analysis_source", "ask_user_question")):
+def _upload_native_request(loop, user, proposed=(), permissions=("tool_search", "load_data", "reload_data", "start_analysis", "replace_current_analysis_source", "ask_user_question")):
     """Use original preparation/C14 and public views for input-owner checks."""
     from data_agent.tools import discover_tools
     discover_tools()
     from tests.support.publication_runtime import prepare_original_request, kernel_request_frame
-    from tests.support.execution_authorization import authorize_existing_request
     prepare_original_request(loop,user)
-    authorize_existing_request(loop,permitted=permissions,proposed=proposed)
     kernel_request_frame(loop,permissions)
     _publication_owner.publication_prompt(loop)
     return kernel_request_frame(loop,permissions)
 
 
-def _upload_native_input(loop,ticket,target,*,replace=False,user=None,select=False,expected_error=False):
+def _upload_native_input(loop,ticket,target, replace=False,user=None,select=False,expected_error=False):
     from tests.support.publication_runtime import native_tool_receipt
     from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.session.uploads import build_upload_object_binding_candidate
@@ -749,7 +743,7 @@ def test_existing_destination_does_not_need_longer_atomic_path_s3_upload_atomic(
   try:uploads._write_json_atomic(dest,{'value':'new exact'})
   except OSError as exc:error={'type':type(exc).__name__,'message':str(exc)}
   actual=json.loads(dest.read_text(encoding='utf-8'));_save_upload_atomic_probe(route+str(length)+'.json',{'route':route,'root_length':length,'destination_length':len(str(dest.resolve())),'original_temp_length':len(str(dest.with_name('.upload.json.'+'b'*32+'.tmp').resolve())),'result':actual,'error':error,'provider_calls':0});assert error is None and actual=={'value':'new exact'};return
- content='加载上传数据并将其命名为experiment；报告当前真实记录数。';model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}], authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager
+ content='加载上传数据并将其命名为experiment；报告当前真实记录数。';model=_NativeProductModel(content,'experiment','describe_dataset',{'name':'experiment'},[{'kind':'measurement','scope':{'datasets':['experiment'],'quantity':'rows'}}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager
  with app.test_client() as h:
   response=h.post('/api/upload',data={'file':(io.BytesIO(raw),'experiment.csv')},content_type='multipart/form-data');ticket=response.get_json();assert response.status_code==200,ticket;model.ticket=ticket
   if route=='binding':

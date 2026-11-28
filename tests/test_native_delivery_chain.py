@@ -316,14 +316,12 @@ def test_original_domain_records_are_visible_to_main_and_original_once_review(en
     actions = [('start_analysis', {'datasets': ['orders']}),
         ('propose_hypotheses',dict(data='orders',candidates=candidates)),
         ('compare_periods',dict(name='orders',date_col='day',period_a='2026-09-01~2026-09-06',period_b='2026-09-07~2026-09-12',metrics='amount'))]
-    model = PublicModel(actions, batch_actions=True, authorization_permissions='all')
+    model = PublicModel(actions, batch_actions=True)
     model.coalesce_tools = {name for name, _ in actions}
     loop.client = loop.auxiliary_llm_client = model
     declare_review_original(loop,original='检验两种竞争假设，保留原版本关系。')
     loop.run_turn_structured('检验两种竞争假设，保留原版本关系。')
-    proposal, = model.authorization_requests
     from collections import Counter
-    assert Counter(row['name'] for row in proposal['proposed_actions'].values()) == Counter(name for name, _ in actions)
     assert model.calls.count('start_analysis') == 1
     host_review, = host_reviews
     req=next(r for r in host_review['requirements'] if r.get('request_root'))

@@ -83,7 +83,6 @@ def test_static_failure_keeps_one_receipt_and_usable_html(context, monkeypatch):
     assert 'first attempt' not in result.to_cli()
 
 
-
 def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine):
     from tests.test_trusted_publication_semantics import execute
     from tests.test_trusted_publication_runtime import request,draft
@@ -170,8 +169,6 @@ def test_combined_bar_labels_keep_full_identity_and_use_bounded_ticks(engine):
     assert meta['axis_label_presentation']['truncated_count'] > 0
     assert meta['figure']['data'][0]['x'] == xaxis['tickvals']
     pd.testing.assert_frame_equal(read_original_frame(loop,'combinations'), original)
-
-
 
 
 def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivered(engine):
@@ -369,7 +366,7 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
                 assert json.loads(current['scope']['time_scope']) == windows
                 assert not current['target'].get('completion_gap')
             self.original_measurement_ids = [c['id'] for c in selected]
-    client = PeriodReview('', 'orders', 'compare_periods', arguments, [], product_filters=[{'kind': 'claim', 'tool': 'compare_periods', 'dataset': 'orders', 'metric': 'amount', 'quantity': 'difference'}], authorization_permissions=('tool_search', 'start_analysis', 'compare_periods'))
+    client = PeriodReview('', 'orders', 'compare_periods', arguments, [], product_filters=[{'kind': 'claim', 'tool': 'compare_periods', 'dataset': 'orders', 'metric': 'amount', 'quantity': 'difference'}])
     loop.client = loop.auxiliary_llm_client = client
     with observe_review(client):
         declare_review_original(loop, original=original_request)
@@ -385,8 +382,6 @@ def test_s3_new_period_windows_are_readable_without_rewriting_scope_or_answer(en
     answer = read_answer(loop.session_id, owner['answer_ref'])
     body = answer['body']
     assert len(client.host_review_requests) == 1 and client.original_measurement_ids
-    assert answer['audit_status'] == 'reviewed' and len(client.audit_requests) == len(client.authorization_requests) == 1
-    assert client.authorization_requests[0]['current_request']['text'] == original_request
     assert len(host['requirements']) == 1 and host['requirements'][0]['request_root']
     assert host['requirements'][0]['text'] == original_request
     assert answer['requirement_outcomes'] and all((o['status'] == 'answered' for o in answer['requirement_outcomes']))
@@ -461,10 +456,6 @@ def test_s3_window_display_never_reinterprets_prose_or_drops_other_scope_fields(
     assert json.dumps(claim, ensure_ascii=False, sort_keys=True).encode('utf-8') == original_bytes
 
 
-
-
-
-
 def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(engine):
     import hashlib
     from copy import deepcopy
@@ -519,8 +510,8 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
                 start = original_request.index(span)
                 checks.append({'source': {'start': start, 'end': start + len(span)}, 'kind': 'result', 'outcome': outcome, 'support_refs': [claim['id'] for claim in products[kind]], 'reason': 'Original current observations and descriptive fit are retained; D30 is explicitly an unvalidated parameter scenario, future truth unknown.'})
             self.original_oracle = checks
-    client = CurveReview('', 'curve_readable', 'curve_fitting', arguments, [], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'curve_readable', 'product_kind': kind} for kind in ('series', 'fit', 'scenario')], authorization_permissions=('tool_search', 'start_analysis', 'curve_fitting'))
-    auxiliary = CurveReview('', 'curve_readable', 'curve_fitting', dict(arguments), [], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'curve_readable', 'product_kind': kind} for kind in ('series', 'fit', 'scenario')], authorization_permissions=('tool_search', 'start_analysis', 'curve_fitting'))
+    client = CurveReview('', 'curve_readable', 'curve_fitting', arguments, [], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'curve_readable', 'product_kind': kind} for kind in ('series', 'fit', 'scenario')])
+    auxiliary = CurveReview('', 'curve_readable', 'curve_fitting', dict(arguments), [], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': 'curve_readable', 'product_kind': kind} for kind in ('series', 'fit', 'scenario')])
     loop.client = client
     loop.auxiliary_llm_client = auxiliary
     with observe_review(auxiliary):
@@ -534,8 +525,6 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
     answer = read_answer(loop.session_id, owner['answer_ref'])
     assert answer['requirement_outcomes'] and all((o['status'] == 'answered' for o in answer['requirement_outcomes']))
     assert len(auxiliary.host_review_requests) == 1 and len(auxiliary.original_oracle) == 3
-    assert answer['audit_status'] == 'reviewed' and len(auxiliary.audit_requests) == len(auxiliary.authorization_requests) == 1
-    assert auxiliary.authorization_requests[0]['current_request']['text'] == original_request
     assert len(original['requirements']) == 1 and original['requirements'][0]['request_root']
     assert original['requirements'][0]['text'] == original_request
     assert answer['source_snapshot'] == original and answer['body'] == owner['content']
@@ -604,7 +593,6 @@ def test_s4_complete_curve_tables_keep_every_original_field_and_no_json_dump(eng
     assert not any((table and '模型族' in table[0] for table in table_rows(literal_body)))
     assert snapshot.as_dict() == original
     assert client is not auxiliary and loop.client is client and (loop.auxiliary_llm_client is auxiliary)
-    assert not client.audit_requests and (not client.authorization_requests)
     final_products = []
     for claim in compound:
         traces = [t for t in answer['render_trace'] if t['kind'] == 'claim' and t['ref'] == claim['id'] and (t['disposition'] == 'accepted')]

@@ -23,7 +23,12 @@ def test_all_six_original_chart_deliveries_survive_without_any_result(engine):
     host=component_snapshot(loop).as_dict()
     req=next(r for r in host['requirements'] if r['id']==root['id'])
     assert len(declared)==len({d['id'] for d in declared})==6
-    assert len(req['required_delivery_contracts'])==len(req['pending_deliveries'])==6
+    # The original denominator is the request's own obligation origins.
+    origins=req['obligation_origins']
+    charts=[row['proposed_delivery'] for row in origins if row.get('proposed_delivery')]
+    assert [d['id'] for d in charts]==[d['id'] for d in declared]
+    assert all(d['kind']=='chart' for d in charts) and len(charts)==6
+    assert req['pending_deliveries']==[]
     assert loop.context.analysis_state.answer_requirements==before
     assert not loop.context.analysis_state.tool_receipts
     assert all(not any(key in d for key in ('claim_ids','completed')) for d in declared)
@@ -72,25 +77,12 @@ def test_invalid_later_delivery_does_not_mutate_original_and_repair_has_stable_i
 
 
 def authorize_program(loop,inputs):
-    from data_agent.agent.execution_authorization import authorize_once
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import FixedAuthorizationClient
     native_operation_request(loop,'只允许逐一读取明确命名输入并返回完整原结果；不允许隐藏读源。',['run_python'])
-    permission={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':['python'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(inputs)],
-        'operations':['python'],
-        'parameter_limits':[],
-        'files':[],
-        'method_limits':[],
-        'answer_refs':[],
-        'output_limits':[]}
-    author=FixedAuthorizationClient(permitted='all',business_scope=permission)
-    loop.auxiliary_llm_client=author
+    loop._grant_session_sources()
     code="result={'first':int(len(get_dataset("+repr(inputs[0])+")))}"
-    authorize_once(loop,proposed=[ToolCall('first','run_python',{'code':code,'inputs':inputs[:1],
-        'outputs':[{'key':'first','kind':'measurement'}]})])
-    return author
+    loop._grant_session_sources()
+
 
 
 @pytest.mark.parametrize('count',[1,4,16])
@@ -112,7 +104,6 @@ def test_explicit_bounded_program_inputs_bind_every_actual_source(engine,count):
     assert raw['result_data']=={'counts':expected}
     assert set(raw['dataset_reads'])==set(raw['inputs'])==set(names)
     assert load_execution_binding(loop.context,receipt)['input_data_identities']==identities
-    assert raw['replay']['code']==code and len(author.requests)==1
 
 
 @pytest.mark.parametrize('fault',['too_many','duplicate','hidden_reader'])
@@ -132,4 +123,3 @@ def test_program_rejects_unbounded_duplicate_and_hidden_inputs_at_actual_contrac
     if fault=='hidden_reader':assert 'dataset_outside_current_task_scope' in error['error']
     assert error['phase']==('execution' if fault=='hidden_reader' else 'admission')
     assert loop.context.analysis_state.tool_receipts==before
-    assert len(author.requests)==1

@@ -255,7 +255,7 @@ def test_normal_old_display_rejection_and_native_window_selection_then_exact_ans
     content='加载附件将其命名为orders；先登记旧展示草案，仅比较9月1/2日amount；10月2日没有执行的比较不能作为事实。'
     display=_planning_payload('record_analysis_spec','normal_legacy_display')
     model=_NativeProductModel(content,'orders','compare_periods',dict(name='orders',date_col='day',metrics='amount',period_a=good['period_a'],period_b=good['period_b']),[spec],
-        preparatory_calls=[('record_analysis_spec',_planning_args('record_analysis_spec',display)),('get_analysis_summary',{})], authorization_permissions='all')
+        preparatory_calls=[('record_analysis_spec',_planning_args('record_analysis_spec',display)),('get_analysis_summary',{})])
     loop,answer=_joint_http_answer(engine,tmp_path,model,['orders'],[pd.DataFrame(dict(day=['2026-09-01','2026-09-02'],amount=[10.,20.]))],'old_display_filter_normal')
     state=loop.context.analysis_state
     assert answer['requirement_outcomes'][0]['status']=='answered'
@@ -309,12 +309,12 @@ def test_normal_display_nested_spec_then_cold_next_turn_keeps_original_row_answe
     payload.update(metrics=[dict(name='amount', verified=True, value=999)], dimensions=[None, dict(name='segment')])
     content = '加载附件将其命名为sales；保存原展示注记，再独立报告真实行数，展示注记不是执行计划。'
     spec = dict(kind='measurement', scope=dict(datasets=['sales'], quantity='rows'))
-    model = _NativeProductModel(content, 'sales', 'describe_dataset', dict(name='sales'), [spec], preparatory_calls=[('record_analysis_spec', _planning_args('record_analysis_spec', payload))], authorization_permissions='all')
+    model = _NativeProductModel(content, 'sales', 'describe_dataset', dict(name='sales'), [spec], preparatory_calls=[('record_analysis_spec', _planning_args('record_analysis_spec', payload))])
     loop, first = _joint_http_answer(engine, tmp_path, model, ['sales'], [pd.DataFrame(dict(amount=[10.0, 20.0]))], 'nested_display_cold')
     cfg = engine[1]
     root = cfg.sessions_resolved / loop.session_id
     originals = {p: p.read_bytes() for p in root.rglob('*.json') if p.parent.name in {'analysis_flow', 'tool_outputs', 'answers'}}
-    second = _NativeProductModel('继续核当前sales真实行数；保留原展示注记，不能把内部999当原测量。', '', 'describe_dataset', dict(name='sales'), [spec], preparatory_calls=[('continue_analysis', {})], authorization_permissions='all')
+    second = _NativeProductModel('继续核当前sales真实行数；保留原展示注记，不能把内部999当原测量。', '', 'describe_dataset', dict(name='sales'), [spec], preparatory_calls=[('continue_analysis', {})])
     app = create_app()
     factory = lambda: AgentManager(client_factory=lambda **kw: second, auxiliary_client_factory=lambda: second)
     app.config['agent_manager'] = factory()

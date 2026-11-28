@@ -39,7 +39,7 @@ def test_normal_app_diagnostic_actual_columns_method_boundary_sse_save_refresh_e
     status_key = 'readiness' if tool == 'quick_profile' else 'overall'
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': dict(params, diagnostic_output=key)}} for key in ['column_diagnostics', status_key]]
     content = '请载入上传数据为experiment，交付列级基础诊断和检查状态；无关列问题不能阻断独立分析，诊断不代表任何方法前提已验证。'
-    model = _NativeProductModel(content, 'experiment', tool, args, specs, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', tool, args, specs)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = 's3_diagnostic49_' + tool + '_' + case
@@ -187,7 +187,7 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
                     row['reason'] = '本次前100行预览未计算；数据载入不代替所请求的预览结果。'
                 response.text = json.dumps(doc, ensure_ascii=False)
             return response
-    model = PreviewReviewModel(content, 'experiment', 'preview_data', args, specs, expected_result_available=case != 'rejected', authorization_permissions='all')
+    model = PreviewReviewModel(content, 'experiment', 'preview_data', args, specs, expected_result_available=case != 'rejected')
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = 's3_preview_' + case

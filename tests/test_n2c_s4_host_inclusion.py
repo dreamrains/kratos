@@ -32,7 +32,7 @@ def seed_m01(loop):
     return data
 
 
-def run_difference(loop, *, authorization_permissions='none'):
+def run_difference(loop):
     start = ('start_analysis', {
         'datasets': ['M01-action'],
         'obligations': [{'kind': 'measurement', 'scope': {'datasets': ['M01-action'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {**WINDOWS, 'comparison_date_col': 'date'}}}]})
@@ -42,12 +42,11 @@ def run_difference(loop, *, authorization_permissions='none'):
         'period_a': WINDOWS['period_a'], 'period_b': WINDOWS['period_b']})
     main = DirectMain(compare[0], compare[1],
                       content=[{'purpose': 'limitation', 'text': '两窗口比较为描述性观察，不证明因果。'}],
-                      dataset='M01-action', authorization_permissions=authorization_permissions)
+                      dataset='M01-action')
     main.actions.insert(0, start)
     main.batch_actions = True
     main.coalesce_tools = {'start_analysis', 'compare_periods'}
-    reviewer = RemainingReview(authorization_permissions=authorization_permissions)
-    reviewer.authorization_permissions = authorization_permissions
+    reviewer = RemainingReview()
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add(PROMPT)
     reviewer.review_texts.update(['两窗口比较为描述性观察，不证明因果。'])
@@ -60,7 +59,7 @@ def run_difference(loop, *, authorization_permissions='none'):
 def test_required_difference_is_included_without_model_selection(engine):
     loop, _ = engine
     seed_m01(loop)
-    main, reviewer, answer = run_difference(loop, authorization_permissions='all')
+    main, reviewer, answer = run_difference(loop)
 
     claims = answer['source_snapshot']['claims']
     selected = set(published_refs(answer, 'claim'))
@@ -100,11 +99,11 @@ def test_required_difference_is_included_without_model_selection(engine):
     ('只报告差值。不要输出差额及其他统计。',False)])
 def test_sole_difference_defaults_follow_the_effective_affirmative_directive(engine,directive,required):
     loop,_=engine;seed_m01(loop)
-    main=DirectMain('compare_periods',{'name':'M01-action','date_col':'date','metrics':['amount'],**WINDOWS},dataset='M01-action', authorization_permissions='all')
+    main=DirectMain('compare_periods',{'name':'M01-action','date_col':'date','metrics':['amount'],**WINDOWS},dataset='M01-action')
     quote='比较M01-action两个原窗口的amount'
     main.actions.insert(0,('start_analysis',{'datasets':['M01-action'],
         'obligations':[{'kind':'measurement','scope':{'datasets':['M01-action'],'metrics':['amount'],'quantity':'difference','parameters':{**WINDOWS,'comparison_date_col':'date'}}}] if required else []}))
-    loop.client,loop.auxiliary_llm_client=main,RemainingReview(authorization_permissions='all')
+    loop.client,loop.auxiliary_llm_client=main,RemainingReview()
     loop.auxiliary_llm_client.review_originals.add(quote+'，'+directive)
     declare_review_original(loop,original=quote+'，'+directive,proposals=main.actions[0][1]['obligations'])
     loop.run_turn_structured(quote+'，'+directive)

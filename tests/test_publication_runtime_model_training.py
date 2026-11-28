@@ -48,10 +48,10 @@ def test_normal_app_ml_actual_upload_formal_plan_model_metrics_and_persisted_exp
     train_args = {'name': 'experiment', 'target_col': 'target', 'features': 'x,z', 'method': method}
     if is_shap:
         specs.extend(({'kind': 'table', 'scope': dict(scope, parameters={'model_kind': kind, 'shap_output': output})} for output in (['overall', 'per_class'] if classification else ['overall'])))
-        script = _NativeProductModel(content, 'experiment', 'shap_analysis', {'name': 'experiment', 'target_col': 'target', 'model_kind': kind}, specs, [(trainer, train_args)], expected_result_available=case != 'shap_single_output', authorization_permissions='all')
+        script = _NativeProductModel(content, 'experiment', 'shap_analysis', {'name': 'experiment', 'target_col': 'target', 'model_kind': kind}, specs, [(trainer, train_args)], expected_result_available=case != 'shap_single_output')
     else:
-        script = _NativeProductModel(content, 'experiment', trainer, train_args, specs, expected_result_available=case != 'shap_single_output', authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', script.tool, deepcopy(script.args), deepcopy(specs), deepcopy(script.preparatory_calls), expected_result_available=case != 'shap_single_output', authorization_permissions='all')
+        script = _NativeProductModel(content, 'experiment', trainer, train_args, specs, expected_result_available=case != 'shap_single_output')
+    auxiliary = _NativeProductModel(content, 'experiment', script.tool, deepcopy(script.args), deepcopy(specs), deepcopy(script.preparatory_calls), expected_result_available=case != 'shap_single_output')
     split_calls = []
     prediction_calls = []
     explanation_calls = []
@@ -377,8 +377,8 @@ def test_normal_app_ml_omitted_features_cv3_real_folds_plan_and_saved_products(e
     train_args = dict(name='experiment', target_col='target', method=method, cv_folds=3)
     method_parameter = 'classification_method' if classification else 'regression_method'
     specs = [dict(kind='fit', scope=dict(datasets=['experiment'], metrics=['target'], parameters={method_parameter: method, 'cv_folds': 3, 'model_output': output})) for output in ['metrics', 'cv']]
-    script = _NativeProductModel(content, 'experiment', trainer, deepcopy(train_args), deepcopy(specs), authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', trainer, deepcopy(train_args), deepcopy(specs), authorization_permissions='all')
+    script = _NativeProductModel(content, 'experiment', trainer, deepcopy(train_args), deepcopy(specs))
+    auxiliary = _NativeProductModel(content, 'experiment', trainer, deepcopy(train_args), deepcopy(specs))
     estimator_class = ensemble.RandomForestClassifier if classification else ensemble.GradientBoostingRegressor
     original_trainer = registry.get(trainer).func
     original_origin = ml._classification_training_origin

@@ -136,7 +136,6 @@ def test_load_and_cold_restore_do_not_run_full_profile_but_requested_quality_sti
     from data_agent import config
     from data_agent.tools import data_io, data_understand
     from tests.support.publication_runtime import native_operation_request, native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
     from data_agent.tools.registry import registry
 
     monkeypatch.setattr(config, '_config', AgentConfig(
@@ -169,21 +168,12 @@ def test_load_and_cold_restore_do_not_run_full_profile_but_requested_quality_sti
         pd.testing.assert_frame_equal(Context().run(cold_read), read_original_frame(loop, 'orders'))
     assert recorded==['orders', 'orders__raw'] and source.read_bytes()==original
     native_operation_request(loop, '检查orders的实际数据质量；本轮只核原表，不改数据。', ['detect_data_quality'])
-    author = authorize_existing_request(loop,proposed=[ToolCall('original_quality','detect_data_quality',{'name':'orders'})], permitted=('detect_data_quality',), business_scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':[registry.get('detect_data_quality').execution_domain],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
-        'operations':[registry.get('detect_data_quality').execution_domain],
-        'parameter_limits':[],
-        'files':[],
-        'method_limits':[],
-        'answer_refs':[],
-        'output_limits':[]})
+    author = loop.auxiliary_llm_client or loop.client
     receipt, quality = native_tool_receipt(loop, 'registry', 'detect_data_quality', {'name':'orders'})
     assert receipt, quality
     diagnostic, = [row for row in quality['column_diagnostics'] if row['column']=='gmv']
     assert diagnostic['source_rows']==8 and diagnostic['missing_count']==0
     assert read_original_frame(loop, 'orders')['gmv'].tolist()==[100,120,90,150,160,170,130,180]
-    assert len(author.requests)==1 and source.read_bytes()==original
 
 
 def test_second_dataset_becomes_active_without_deleting_first_dataset(tmp_path):

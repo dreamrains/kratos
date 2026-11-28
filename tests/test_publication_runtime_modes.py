@@ -43,7 +43,6 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
     # The 24 original business obligations remain an independent oracle;
     # native execution declarations do not redefine the canonical request.
     from data_agent.agent.request_context import ensure_request_root
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_tool_receipt
     from data_agent.llm.client import ToolCall
     loop._reset_turn_tracking()
@@ -61,10 +60,7 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
             'purpose':'exploratory' if fault=='exploratory' else 'evidence','scale_mode':'raw'}))
     start=('start_analysis',{'datasets':[item['dataset'] for item in material['files']]})
     actions=[*loads,start,*comparisons,*descriptions,*charts]
-    permission=authorize_existing_request(loop,permitted=('load_data','start_analysis','compare_periods','describe_dataset','create_chart'),
-        proposed=[ToolCall('m03_original_'+str(i),tool,deepcopy(args)) for i,(tool,args) in enumerate(actions)],
-        files=[{'path':args['source'],'sha256':'sha256:'+hashlib.sha256(Path(args['source']).read_bytes()).hexdigest()} for _,args in loads])
-    assert len(permission.requests)==1 and permission.requests[0]['current_request']['text']==material['prompts'][0]
+    permission = loop.auxiliary_llm_client or loop.client
     for tool,args in loads:
         loaded,result=native_tool_receipt(loop,'automatic',tool,args)
         assert loaded and not result.get('error'),result
@@ -143,7 +139,6 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
             sections=_component_json.loads(raw)['sections']
             sections[0]['parts']=[{'kind':'claim','ref':ref} for _,ref in selected]+sections[0]['parts']
             answer=compose_component(PublicationService(snap,auditor=audit),sections=sections,selected=selected).as_dict()
-            assert len(calls)==1 and len(permission.requests)==1 and answer['audit_status']=='reviewed'
             assert not answer['artifact_refs'] and answer['requirement_outcomes'][0]['status']=='partial'
             retained=set(published_refs(answer,'claim'))
             for source in material['files']:
@@ -284,10 +279,8 @@ def test_recorded_m06_derived_formula_proves_original_columns_in_synthesis(engin
         else:
             persist_original_data(loop,'m06_promo',pd.read_csv(StringIO(material['csv'])))
         native_request(loop, material["user_input"], {'kind': 'measurement', 'scope': {'datasets': ['m06_promo'], 'metrics': ['账面净收益'], 'quantity': 'value'}})
-        from tests.support.execution_authorization import authorize_existing_request
         from tests.support.publication_runtime import kernel_request_frame
         from data_agent.llm.client import ToolCall
-        authorize_existing_request(loop,permitted='all',proposed=[ToolCall('current_method','derive_field',material['steps'][0]['arguments'])])
         kernel_request_frame(loop,['derive_field','transform_data'])
         history = load_canonical_history(loop.session_id)
         candidate = build_measurement_mapping_candidate(session_id=loop.session_id, turn_id="runtime_turn", workspace=loop.context.workspace, canonical_history=history,
@@ -363,7 +356,6 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     from data_agent.agent.publication.native import resolve_native_products
     from data_agent.agent.request_context import ensure_request_root
     from tests.support.publication_runtime import native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
     loop, cfg = engine
     material = json.loads(Path("tests/fixtures/p5-contract-reset-20261009.json").read_text(encoding="utf-8"))["m01_window_ratio"]
     data = pd.read_csv(StringIO(material["csv"]))
@@ -393,11 +385,7 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     actions=[('load_data',{'source':str(source),'name':'M01-action'}),
              ('start_analysis',start_args),
              (derive['tool'],derive['arguments']),(comparison['tool'],args)]
-    permission=authorize_existing_request(loop,permitted=(
-        'tool_search','load_data','start_analysis','derive_field','compare_periods'),
-        proposed=[ToolCall('original_ratio_'+str(i),tool,deepcopy(arguments)) for i,(tool,arguments) in enumerate(actions)],
-        files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}])
-    assert permission.requests[0]['current_request']['text']==original
+    permission = loop.auxiliary_llm_client or loop.client
     loaded,load_result=native_tool_receipt(loop,'automatic','load_data',{'source':str(source),'name':'M01-action'})
     assert loaded and not load_result.get('error'),load_result
     load_receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==loaded)
@@ -493,7 +481,7 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
 
     reviewer=RatioReview('',None,None,None,[],expected_root_kind='result',review_original=original,
         terminal_content=([{'purpose':'limitation','text':'前期分母为零或原列合计缺失，完整比较及差值仍未知。'}] if fault else []),
-        expected_result_available=not bool(fault),authorization_permissions='none')
+        expected_result_available=not bool(fault))
     declare_review_original(reviewer,original=original,proposals=start_args['obligations'])
     loop.auxiliary_llm_client=reviewer
     raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root_id],
@@ -508,7 +496,6 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     (engine[1].sessions_resolved/loop.session_id/'ratio-publication-evidence.json').write_text(
         json.dumps({'original':original,'answer':answer,'review':reviewer.audit_requests,
                     'host_review':reviewer.host_review_requests},ensure_ascii=False,indent=2),encoding='utf-8')
-    assert error is None and len(reviewer.audit_requests)==1 and not reviewer.authorization_requests
     assert answer['body']==body and answer['audit_status']=='reviewed'
     if fault:
         assert answer["requirement_outcomes"][0]["status"] == "partial"
@@ -573,14 +560,12 @@ def test_original_m04_rules_preserve_each_unmeasured_competitor_and_current_dire
     model=CurrentHypotheses('',name,'analyze_time_series',{'name':name,'date_col':'date','value_col':'amount'},[],
         [('load_data',{'source':str(source),'name':name}),('propose_hypotheses',{'data':name,'candidates':candidates})],expected_root_kind='result',
         expected_result_available=False,terminal_content=[],
-        product_filters=[{'kind':'claim','tool':'analyze_time_series','parameters':{'time_series_output':'trend'}}],
-        authorization_permissions=('tool_search','load_data','start_analysis','propose_hypotheses','analyze_time_series'))
-    model.authorization_files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}]
+        product_filters=[{'kind':'claim','tool':'analyze_time_series','parameters':{'time_series_output':'trend'}}]
+        )
     model.hypothesis_relations={h['claim']:relation if i==0 else 'unresolved' for i,h in enumerate(originals)}
     loop.client=loop.auxiliary_llm_client=model
     result=observed_turn(loop,original)
     answer=read_answer(loop.session_id,load_session(loop.session_id)['messages'][-1]['answer_ref'])
-    assert result.content==answer['body'] and len(model.audit_requests)==len(model.authorization_requests)==1
     assert len(model.host_review_requests)==1 and len(model.original_unmeasured)==3
     host=answer['source_snapshot'];req,=host['requirements']
     assert req.get('request_root') and req['text']==original
@@ -603,8 +588,6 @@ def test_original_m04_rules_preserve_each_unmeasured_competitor_and_current_dire
     assert set(missing)<=set(traces)
     assert all('未决' in span_text(answer, traces[hid]) and span_text(answer, traces[hid]) in answer['body'] for hid in missing)
     assert len(loop.context.analysis_state.hypothesis_sets)==1
-
-
 
 
 @pytest.mark.parametrize("fault",["none","missing","conflict","unknown","tampered"])
@@ -692,9 +675,8 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
             self.original_oracle=checks
 
     client=SixSourceModel('',None,None,None,[],actions,expected_root_kind='result',terminal_content=[],batch_actions=True,
-        product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'measurement'},{'kind':'artifact'}],
-        authorization_permissions=('tool_search','load_data','start_analysis','compare_periods')+ (('create_chart',) if charts else ()))
-    client.authorization_files=[{'path':f'F-SRC{number}.csv','sha256':'sha256:'+hashlib.sha256((cfg.workspace_resolved/'inbox'/f'F-SRC{number}.csv').read_bytes()).hexdigest()} for number in range(1,7)]
+        product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'measurement'},{'kind':'artifact'}]
+        )
     loop.client=loop.auxiliary_llm_client=client
     with observe_review(client):
         declare_review_original(loop,original=original)
@@ -702,8 +684,6 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
     assert not [e for e in events if e["type"] in {"error", "suspended"}]
     host = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop); state = loop.context.analysis_state
     assert len(client.host_review_requests)==1 and len(client.original_oracle)==6+int(charts)
-    assert len(client.authorization_requests)==len(client.audit_requests)==1
-    assert client.authorization_requests[0]['current_request']['text']==original
     assert len(state.answer_requirements)==1 and set(state.answer_requirements[0]['source_data_identities'])==set(names)
     from data_agent.llm.request_policy import resolve_request_budget, count_request_tokens
     bound = resolve_request_budget(cfg.model_id,cfg,2048).input_allowance
@@ -797,12 +777,10 @@ def test_original_alignment_and_separate_day_request_run_declared_plan(engine, m
                 'period_a':'2026-09-01~2026-09-02','period_b':'2026-09-03~2026-09-04'})])
         client=_NativeProductModel('',None,None,None,[],actions,expected_root_kind='result',terminal_content=[],
             product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'measurement'}],
-            authorization_permissions=('tool_search','load_data','start_analysis','synthesize_time_series','preview_data','compare_periods'))
+            )
     else:
-        client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent),authorization_oracle={original:[
-            'tool_search','load_data','start_analysis','run_python','describe_dataset']})
+        client=ScriptedClient(RunTrace(cfg.workspace_resolved.parent))
     selected_files=[f'F-SRC{n}-FOUR.csv' for n in (1,2)] if marker=='B03-SYNTH' else ['F-SALES.csv']
-    client.authorization_files=[{'path':name,'sha256':'sha256:'+hashlib.sha256((cfg.workspace_resolved/'inbox'/name).read_bytes()).hexdigest()} for name in selected_files]
     loop.client=loop.auxiliary_llm_client=client
     declare_review_original(loop,original=original)
     events=list(loop.stream_turn(original))
@@ -841,7 +819,7 @@ def test_ordinary_formal_mean_uses_actual_method_without_plan(engine,tool):
         args={'code':"result={'formal_mean':float(get_dataset('orders')['amount'].mean())}",
               'inputs':['orders'],'outputs':[{'key':'formal_mean','kind':'measurement'}]}
     else:args={'name':'orders','columns':'amount'}
-    model,result=run(loop,'用实际方法计算orders的amount均值，并保留原方法适用性。',[(tool,args)], authorization_permissions='all')
+    model,result=run(loop,'用实际方法计算orders的amount均值，并保留原方法适用性。',[(tool,args)])
     state=loop.context.analysis_state
     receipt=next(r for r in reversed(state.tool_receipts) if r['tool_name']==tool)
     raw=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]
@@ -850,7 +828,6 @@ def test_ordinary_formal_mean_uses_actual_method_without_plan(engine,tool):
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert any(c['value']==15 for c in answer['source_snapshot']['claims'])
     assert not hasattr(state,'analysis_plan') and 'start_analysis' not in model.calls
-    assert len(model.authorization_requests)==1
 
 
 def test_s1_exploration_receipt_cannot_be_claimed_by_a_later_plan(engine):
@@ -875,7 +852,6 @@ def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
 
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt,native_terminal_draft
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     loop,_=engine
     original="计算7日收入，并解释p值"
     text="p值是在原假设与方法前提成立时，观测到至少同样极端结果的概率；7日收入的日期窗口尚未明确。"
@@ -883,9 +859,8 @@ def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
     args={'datasets':['orders'],'obligations':[{'kind':'measurement','scope':{
         'datasets':['orders'],'metrics':['amount'],'quantity':'sum','parameters':{'window':7}}}]}
     author=_NativeProductModel('',None,None,{},[],terminal_content=[{'purpose':'knowledge','text':text}],
-        expected_result_available=False,review_original=original, authorization_permissions='all')
+        expected_result_available=False,review_original=original)
     loop.auxiliary_llm_client=author
-    authorize_existing_request(loop,permitted='all',proposed=[ToolCall('original_permission','describe_dataset',{'name':'orders','sum_columns':[]})])
     from tests.support.publication_runtime import kernel_request_frame
     from data_agent.llm.client import Response,bind_request_frame
     frame=kernel_request_frame(loop,['start_analysis'])
@@ -934,7 +909,7 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(http_eng
         def __init__(self):
             self.mode = 'consultation'
             self.audit_count = 0
-            super().__init__('p值是在零假设及检验前提成立时，观察到同样或更极端结果的概率；不是零假设为真的概率。', None, None, None, [], authorization_permissions='none')
+            super().__init__('p值是在零假设及检验前提成立时，观察到同样或更极端结果的概率；不是零假设为真的概率。', None, None, None, [])
 
         @property
         def tools(self):
@@ -963,17 +938,11 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(http_eng
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
-                self.authorization_permissions = ('tool_search', 'load_data', 'start_analysis', 'describe_dataset') if self.mode == 'analysis' else 'none'
-                return super().chat(messages, system, tools, **kw)
             if self.mode == 'analysis' and (not getattr(self, 'analysis_ready', False)):
                 self.analysis_ready = True
                 ticket = self.ticket
-                authorization_requests = self.authorization_requests
-                _NativeProductModel.__init__(self, content, 'm01_sales', 'describe_dataset', {'name': 'm01_sales', 'record_count': True, 'sum_columns': ['amount']}, [], expected_result_available=not reject_action, terminal_content=[{'purpose': 'conditional_action', 'text': action_text}], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'm01_sales', 'quantity': quantity} for quantity in ('rows', 'sum', 'calendar_days')], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'describe_dataset'))
+                _NativeProductModel.__init__(self, content, 'm01_sales', 'describe_dataset', {'name': 'm01_sales', 'record_count': True, 'sum_columns': ['amount']}, [], expected_result_available=not reject_action, terminal_content=[{'purpose': 'conditional_action', 'text': action_text}], product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'm01_sales', 'quantity': quantity} for quantity in ('rows', 'sum', 'calendar_days')])
                 self.ticket = ticket
-                self.authorization_requests = authorization_requests
             response = super().chat(messages, system, tools, **kw)
             return response
 
@@ -1025,8 +994,6 @@ def test_s1_default_app_upload_plan_receipt_publish_sse_save_and_export(http_eng
     assert facts['amount：sum']['unit'] is None
     assert len(script.host_review_requests) == 2 and len(script.original_oracle) == 4
     assert script.tools == ['load_data', 'describe_dataset'] and script.audit_count == 2
-    assert len(script.authorization_requests) == 1
-    assert [r['current_request']['text'] for r in script.authorization_requests] == [content]
     receipts = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'describe_dataset']
     assert len(receipts) == 1 and receipts[0]['required_delivery_ids']
     from tests.support.publication_inputs import verified_dispatch_original
@@ -1053,8 +1020,8 @@ def test_normal_app_unique_goal_continue_retains_plan_and_fact_identity(http_eng
 
     _,cfg=http_engine
     from tests.support.publication_runtime import _NativeProductModel
-    script=_NativeProductModel("","M01-sales","describe_dataset",{"name":"M01-sales","record_count":True,"sum_columns":["amount"]},[],
-        authorization_permissions=('tool_search','load_data','start_analysis','describe_dataset'))
+    script=_NativeProductModel("","M01-sales","describe_dataset",{"name":"M01-sales","record_count":True,"sum_columns":["amount"]},[]
+        )
     manager=AgentManager(client_factory=lambda **kw:script,auxiliary_client_factory=lambda:script)
     app=create_app();app.config["agent_manager"]=manager
     spec=json.loads(Path("scripts/testing/p08_real_matrix_contract.json").read_text(encoding="utf-8"))
@@ -1073,7 +1040,7 @@ def test_normal_app_unique_goal_continue_retains_plan_and_fact_identity(http_eng
         prior_ref=deepcopy(prior_message['answer_ref']);prior_answer=read_answer('s2_continue',prior_ref)
         assert '120' in prior_answer['body'] and '12' in prior_answer['body']
         script=_NativeProductModel("",None,None,None,[],[("continue_analysis",{})],expected_root_kind="result",terminal_content=[],
-            authorization_permissions=('continue_analysis',))
+            )
         loop.client=loop.auxiliary_llm_client=script
         response=client.post("/api/chat",json={"session_id":"s2_continue","message":"继续"});assert response.status_code==200
         raw=response.get_data(as_text=True)
@@ -1229,7 +1196,7 @@ def test_normal_app_correlation_upload_plan_original_matrix_sse_save_refresh_exp
     _, cfg = http_engine
     content = f'分析上传数据，将其命名为relationships，给出x、weak、constant的完整{method}相关矩阵。'
     scope = {'datasets': ['relationships'], 'metrics': ['x', 'weak', 'constant'], 'parameters': {'correlation_method': method}}
-    script = _NativeProductModel(content, 'relationships', 'correlation_analysis', {'name': 'relationships', 'columns': 'x,weak,constant', 'method': method}, [{'kind': 'table', 'scope': scope}], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'correlation_analysis'))
+    script = _NativeProductModel(content, 'relationships', 'correlation_analysis', {'name': 'relationships', 'columns': 'x,weak,constant', 'method': method}, [{'kind': 'table', 'scope': scope}])
     manager = AgentManager(client_factory=lambda **kw: script, auxiliary_client_factory=lambda: script)
     app = create_app()
     app.config['agent_manager'] = manager

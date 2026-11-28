@@ -22,9 +22,7 @@ class RawTransport:
         messages = list(kwargs['messages'])
         system = messages.pop(0)['content'] if messages and messages[0]['role'] == 'system' else ''
         response = self.model.chat(messages, system=system, tools=kwargs.get('tools'))
-        from tests.support.execution_authorization import is_authorization_request
-        purpose=('execution_authorization' if is_authorization_request(kwargs.get('tools')) else
-                 'publication_review' if is_publication_review(system) else 'main')
+        purpose=('publication_review' if is_publication_review(system) else 'main')
         self.calls.append({'purpose':purpose,'stream': bool(kwargs.get('stream')), 'num_retries': kwargs['num_retries'],
                            'tools': [c.name for c in response.tool_calls]})
         raw_calls = [NS(id=c.id, function=NS(name=c.name, arguments=json.dumps(c.arguments, ensure_ascii=False))) for c in response.tool_calls]
@@ -75,7 +73,7 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(http_engine, tmp
         [{'kind': 'measurement', 'scope': {'datasets': ['原始金额'], 'metrics': ['amount'], 'quantity': 'mean'}}],
         preparatory_calls=[('start_analysis',{'datasets':['原始金额']})],
         product_filters=[{'kind':'claim','tool':'distribution_analysis','dataset':'原始金额','metric':'amount','quantity':'mean'}],
-        authorization_permissions=('load_data','start_analysis','tool_search','distribution_analysis'))
+        )
     raw = RawTransport(model, fault)
     main = LLMClient(model_id='private/offline-raw-app', transport=raw, request_policy=ONE_SHOT, max_tokens=4096)
     app = create_app()
@@ -95,19 +93,13 @@ def test_main_raw_transport_normal_app_receipts_and_fail_closed(http_engine, tmp
         assert len(ends) == 1 and ends[0]['status'] == durable['status']
         assert ends[0]['turn_id'] == durable['turn_id']
         assert any(c['stream'] for c in raw.calls)
-        front=[c for c in raw.calls if c['purpose']=='execution_authorization']
         main_calls=[c for c in raw.calls if c['purpose']=='main']
         reviews=[c for c in raw.calls if c['purpose']=='publication_review']
-        # The real ticket load owns the first C14. A later malformed calculation
+        # A malformed calculation
         # must reach its raw SDK boundary without reaching publication.
-        assert len(front)==len(model.authorization_requests)==1
-        proposed, = model.authorization_requests[0]['proposed_actions'].values()
-        assert proposed['name']=='load_data'
-        assert proposed['action']['arguments']=={'source':'upload:'+ticket['upload_id'],'name':'原始金额','fmt':'','context':''}
-        assert all(not call['stream'] for call in front)
         assert any('distribution_analysis' in call['tools'] for call in main_calls), 'The original raw calculation response must actually be reached'
         assert raw.fault_emitted is (fault!='none'), 'A preliminary permission or discovery failure cannot stand in for the raw SDK fault'
-        assert len(raw.calls)==len(front)+len(main_calls)+len(reviews)
+        assert len(raw.calls)==len(main_calls)+len(reviews)
         if fault!='none':
             assert main_calls and all(c['stream'] for c in main_calls)
             assert reviews==[]

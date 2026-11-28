@@ -72,23 +72,18 @@ REWRITE = '大白话说：回归能描述条件关系，但不能因此断定因
 @pytest.mark.parametrize('retain', [True, False])
 def test_productless_real_rewrite_binds_only_its_retained_body_and_original_owners(engine, scope, retain):
     from tests.support.publication_runtime import _NativeProductModel
-    from tests.support.execution_authorization import is_authorization_request
     from data_agent.llm.client import Response, ToolCall
     from data_agent.agent.publication.accepted_answers import read_answer
 
     class Model(_NativeProductModel):
         def __init__(self):
             super().__init__(ORIGINAL, None, None, None, [], expected_root_kind='explanation',
-                             authorization_permissions=('read_file','tool_search'))
+                             )
 
             self.review_texts.add(REWRITE)
 
 
         def chat(self, messages, system='', tools=None, **kwargs):
-            if is_authorization_request(tools):
-                from tests.support.execution_authorization import authorization_response
-                request=json.loads(messages[-1]['content']);self.authorization_requests.append(deepcopy(request))
-                return authorization_response(request,permitted=(),answer_id=self.source_answer_id)
             if is_publication_review(system):
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])

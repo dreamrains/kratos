@@ -198,7 +198,7 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     assert all(h['status']=='proposed' and not {'supporting_evidence_ids','conflicting_evidence_ids','evidence_relations','related_evidence_ids','distinguishing_test'}.intersection(h)
                for h in actual['hypotheses'])
     reviewer=_NativeProductModel('',None,None,None,[],review_original=original,review_proposals=[declaration],
-        expected_result_available=False, authorization_permissions='all')
+        expected_result_available=False)
     reviewer.review_hypotheses.update(c['statement'] for c in candidates)
     reviewer.hypothesis_relations={c['statement']:'unresolved' for c in candidates}
     loop.auxiliary_llm_client=reviewer

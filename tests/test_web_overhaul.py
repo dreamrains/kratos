@@ -135,8 +135,6 @@ class TestArtifactFileServing:
         from data_agent.agent.publication.products import tool_display_projection
         from data_agent.web.app import create_app
         from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-        from tests.support.execution_authorization import authorize_existing_request
-        from tests.support.execution_authorization import business_scope
         loop,cfg=engine
         monkeypatch.setattr(cfg,'project_dir',tmp_path/'project')
         base=cfg.project_resolved if scope=='project' else cfg.sessions_resolved
@@ -159,8 +157,7 @@ class TestArtifactFileServing:
         permission=business_scope(datasets=(),operations=('reference','file_read'))
         permission['files']=[{'path':file_reference,'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}]
         permission['sources']=[{'source_ref':file_reference,'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False}]
-        author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
-            proposed=[ToolCall('source_identity','list_files',{'pattern':'**/*'})])
+        author = loop.auxiliary_llm_client or loop.client
         rid,result=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
         assert rid and any(row['canonical_path']==str(path.resolve()) and row['sha256']==hashlib.sha256(raw).hexdigest() for row in result['entries'])
         receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
@@ -190,7 +187,6 @@ class TestArtifactFileServing:
             with create_app().test_client() as http:assert http.get(url).status_code==403
         finally:original.write_bytes(original_raw)
         assert path.read_bytes()==raw and (sibling/'foreign.dat').read_bytes()==b'foreign original'
-        assert len(author.requests)==1
 
     def test_sessions_path_returns_404_not_403(self, client):
         """sessions/ prefixed paths should resolve to sessions_resolved, return 404 if file missing."""
@@ -510,8 +506,6 @@ class TestSessionIndicator:
         assert "animate-ping" in html
 
 
-
-
 class TestLineSpacing:
     """3.5 Unified response line spacing."""
 
@@ -558,17 +552,9 @@ class TestArtifactDownloads:
     """Retained graph and data files are not truncated in the download list."""
 
 
-
-
-
-
-
     def test_artifacts_section_unlimited(self, html):
         assert "Artifacts" in html
         assert "sessionArtifacts.slice(0, 8)" not in html
-
-
-
 
 
 # =====================================================

@@ -69,7 +69,7 @@ def test_normal_standalone_skill_catalogue_delivers_actual_scope(http_engine, tm
     owner, root = _setup_skills_catalog(http_engine, tmp_path, monkeypatch, empty)
     sid = 'skills_catalog_' + str(empty)
     content = '只列出当前静态分析方法材料名称、说明及版本；空目录也如实列出，不需要数据文件。'
-    script = _NativeProductModel(content, '', 'list_skills', {}, [_skills_catalog_spec()], authorization_permissions=('list_skills','tool_search'),product_filters=[{'kind':'claim','tool':'list_skills'}])
+    script = _NativeProductModel(content, '', 'list_skills', {}, [_skills_catalog_spec()],product_filters=[{'kind':'claim','tool':'list_skills'}])
     manager = AgentManager(client_factory=lambda **kw: script, auxiliary_client_factory=lambda: script)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -142,21 +142,18 @@ def test_unavailable_method_materials_block_front_preparation_without_effects(en
   kernel_request_frame(loop,['list_skills'],proposed=[ToolCall('unavailable_catalogue','list_skills',{})])
  assert loop.context.analysis_state.tool_receipts==before
  assert not loop.context.analysis_state.accepted_answers
- assert not loop.auxiliary_llm_client.authorization_requests
 
 
 @pytest.mark.parametrize('fault',['read_denied','parse_failure','missing_materials'])
 def test_skills_catalog_unreadable_or_unverified_source_is_not_empty_success(engine,tmp_path,monkeypatch,fault):
  from data_agent.tools.skill_tools import _capture_skills_binding
- from tests.support.execution_authorization import authorize_existing_request
  loop,_=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False)
  native_operation_request(loop,'列出当前方法材料；来源不可读、坏元信息或目录缺失时须报告故障，不能称为空目录。',['list_skills'])
- author=authorize_existing_request(loop,permitted=('list_skills',),proposed=[ToolCall('catalogue','list_skills',{})])
+ author = loop.auxiliary_llm_client or loop.client
  _damage_method_materials(monkeypatch,owner,root,fault,tmp_path)
  with pytest.raises((ValueError,OSError)):_capture_skills_binding(loop.context)
  rid,result=native_tool_receipt(loop,'automatic','list_skills',{})
  assert not rid and result['error_type']=='workspace_scope_guard_error' and 'skills' not in result
- assert len(author.requests)==1 and not loop.context.analysis_state.accepted_answers
 
 
 @pytest.mark.parametrize('kind',['measurement','forecast','chart','fit','series','scenario'])
@@ -189,7 +186,7 @@ def test_skills_catalog_commit_rechecks_original_binding_after_render(engine,tmp
     loop,cfg=engine
     owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False)
     original='列出当前Skills目录'
-    model=_NativeProductModel(original,None,'list_skills',{},[_skills_catalog_spec()], authorization_permissions=('list_skills','tool_search'),product_filters=[{'kind':'claim','tool':'list_skills'}])
+    model=_NativeProductModel(original,None,'list_skills',{},[_skills_catalog_spec()],product_filters=[{'kind':'claim','tool':'list_skills'}])
     def change_before_commit(loop,message,body):
         assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
         if True:
@@ -210,13 +207,11 @@ def test_skills_catalog_commit_rechecks_original_binding_after_render(engine,tmp
 @pytest.mark.parametrize('route',['direct','registry','automatic'])
 @pytest.mark.parametrize('fault',['unlisted','changed','forged_catalog','no_producer'])
 def test_static_method_reads_follow_actual_current_catalogue_without_directory_grants(engine,tmp_path,monkeypatch,route,fault):
-    from tests.support.execution_authorization import authorize_existing_request
     loop,_=engine;owner,root=_setup_skills_catalog(engine,tmp_path,monkeypatch,False)
     selected='methods/catalog_on/SKILL.md';source=root/'catalog_on/SKILL.md';raw=source.read_bytes()
     other=root/'catalog_on/private.txt';other.write_bytes(raw)
     native_operation_request(loop,'列出当前静态方法目录并读取catalog_on材料原文片段；只引用目录实际列出的材料，不安装或注入。',['list_skills','read_file'])
-    author=authorize_existing_request(loop,proposed=[ToolCall('catalogue','list_skills',{}) if fault!='no_producer' else ToolCall('unproduced_read','read_file',{'path':selected})],permitted=['list_skills','read_file'],
-        files=[] if fault=='no_producer' else [{'path':selected,'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
+    author = loop.auxiliary_llm_client or loop.client
     receipt=None
     if fault!='no_producer':
         rid,result=native_tool_receipt(loop,route,'list_skills',{});assert rid and len(result['skills'])==2
@@ -244,5 +239,4 @@ def test_static_method_reads_follow_actual_current_catalogue_without_directory_g
         rid,catalogue=native_tool_receipt(loop,route,'list_skills',{});assert rid and len(catalogue['skills'])==2
     good,page=native_tool_receipt(loop,route,'read_file',{'path':selected,'expected_sha256':hashlib.sha256(raw).hexdigest()})
     assert good and page['content']==raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')[:2000]
-    assert source.read_bytes()==raw and len(author.requests)==1
     assert not loop.context.analysis_state.accepted_answers

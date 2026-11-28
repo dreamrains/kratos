@@ -90,16 +90,10 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_en
             super().__init__(*args, batch_actions=False, **kwargs)
 
         def chat(self, messages, system='', **kw):
-            from tests.support.execution_authorization import is_authorization_request
-            if not is_authorization_request(kw.get('tools')) and '</accepted_answer_contract>\n' in system and self.actions and (self.actions[0][0] == 'create_chart'):
-                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                candidates = [p for p in model_product_slots(view).values() if p['kind'] == 'claim' and p.get('target', {}).get('tool') == 'describe_dataset' and (p['target'].get('dataset') == 'experiment')]
-                if candidates:
-                    self.args.update(purpose='evidence', evidence_ids=candidates[0]['ref'])
             r = super().chat(messages, system=system, **kw)
             return r
     first_arguments = _chart_error_args('scatter_incomplete', 'experiment') if case == 'scatter_independent' else p
-    model = Model(content, 'experiment', 'create_chart', first_arguments, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=False, authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart'))
+    model = Model(content, 'experiment', 'create_chart', first_arguments, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -122,13 +116,12 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_en
     assert not html
     code = {'scatter_incomplete': 'incomplete_scatter_axes', 'scatter_independent': 'incomplete_scatter_axes', 'heat_aggregation': 'unsupported_heatmap_parameters', 'histogram_multi': 'single_chart_measure_required'}[case]
     assert_native_call_refusal(manager.get(sid), events, 'create_chart', answer, code=code, arguments=first_arguments, original_request=content)
-    assert len(model.audit_requests) == len(model.authorization_requests) == 1
     if case != 'scatter_independent':
         return
     failed_loop = manager.get(sid)
     failed_state = failed_loop.context.analysis_state.to_dict()
     sid = sid + '_new'
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], [('describe_dataset', {'name': 'experiment'})], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'create_chart', 'describe_dataset'), product_filters=[{'kind': 'artifact', 'tool': 'create_chart', 'dataset': 'experiment'}])
+    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], [('describe_dataset', {'name': 'experiment'})], product_filters=[{'kind': 'artifact', 'tool': 'create_chart', 'dataset': 'experiment'}])
     with app.test_client() as http:
         ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
         model.ticket = ticket
@@ -155,5 +148,4 @@ def test_s3_chart_error_normal_rejection_reason_reaches_final_answer(detached_en
         data = base64.b64decode(value['bdata'])
         return list(struct.unpack('<' + c * (len(data) // struct.calcsize(c)), data))
     assert values(trace['x']) == [100, 200, 300] and values(trace['y']) == [10, 20, 30]
-    assert len(model.audit_requests) == len(model.authorization_requests) == 1
     _save_chart_error_probe('normal_independent_success.json', {'events': later, 'saved': saved, 'answer': answer, 'metadata': metadata, 'failed_state_unchanged': True, 'Provider': 0})

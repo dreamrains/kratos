@@ -102,7 +102,7 @@ def _chart_turn(engine, monkeypatch, tmp_path, change):
 
         monkeypatch.setattr(runtime, "_commit", observe_commit)
         send(http, ORIGINAL)
-        assert seen, (model.calls, model.authorization_requests)
+        assert seen, (model.calls, [])
         reference, expected, actual, calls, touched = seen[0]
         saved = load_session(sid)["messages"][-1]
         answer = accepted_answer_owner.read_answer(sid, saved["answer_ref"])

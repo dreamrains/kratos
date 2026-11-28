@@ -12,7 +12,6 @@ import pytest
 from data_agent.agent.confirmation.models import UserConfirmationRequired
 from data_agent.tools.registry import registry
 
-from tests.support.execution_authorization import authorization_response, is_authorization_request
 from tests.support.publication_runtime import _NativeProductModel, read_sse_events as _askq_events, native_tool_receipt,native_operation_request
 from tests.test_trusted_publication_semantics import engine
 from tests.test_shared_contract_normal_chains import engine as http_engine
@@ -96,7 +95,7 @@ def test_normal_loop_question_suspend_resume_and_original_fact_s3_ask_question(e
         args = dict(args, necessary_scope=json.dumps(proposal, ensure_ascii=False))
     corrected = dict(corrected, necessary_scope=json.dumps(proposal, ensure_ascii=False))
     preparatory = [('start_analysis', {'datasets': ['experiment']}), ('ask_user_question', args)] + ([('ask_user_question', corrected)] if case == 'bad_late' else [])
-    model = _NativeProductModel(content, 'experiment', 'describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}}], preparatory_calls=preparatory, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []}, [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}}], preparatory_calls=preparatory)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -157,7 +156,7 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
     def model_for(content):
         return _NativeProductModel(content,None,None,None,[],
             terminal_content=[{'purpose':'limitation','text':'当前不支持会话文档导出；该请求未完成，没有生成文件。'}],
-            review_original=content,expected_result_available=False,authorization_permissions='none')
+            review_original=content,expected_result_available=False)
 
     class Gate:
 
@@ -165,13 +164,8 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
             self.delegate = model_for(content)
             self.blocked = False
             self.classifications = 0
-            self.authorization_requests = []
 
         def chat(self, messages, system='', **kw):
-            if is_authorization_request(kw.get('tools')):
-                request = json.loads(messages[-1]['content'])
-                self.authorization_requests.append(deepcopy(request))
-                return authorization_response(request, permitted=())
             if system == '你是一个JSON输出器，只返回JSON，不要其他内容。':
                 self.classifications += 1
             elif not self.blocked:
@@ -204,7 +198,6 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
         first = workers.submit(send, dict(session_id=sid, message=content))
         try:
             assert entered.wait(15), 'original AgentLoop did not reach public model boundary'
-            assert model.authorization_requests == []
             assert any(m.get('role')=='user' and m.get('content')==content
                        for m in load_session(sid)['messages'])
             before = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob('*') if p.is_file()}
@@ -215,7 +208,6 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
             after = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob('*') if p.is_file()}
             assert status == 409 and json.loads(rejected)['session_id'] == sid
             assert before == after and calls == model.delegate.calls and (classifications == model.classifications)
-            assert model.authorization_requests == [], 'Rejected overlap must not enter independent authorization either'
             assert manager.runs.snapshot(sid)['status'] == 'running'
         finally:
             release.set()
@@ -235,7 +227,6 @@ def test_shared_web_actual_overlap_rejects_before_intake_then_admits_after_termi
     after_ends = [v for k, v in after_events if k == 'turn_end']
     assert status == 200 and len(after_ends) == 1 and (after_ends[0]['status'] == 'completed') and (after_ends[0]['turn_id'] != ends[0]['turn_id'])
     assert [name for name in model.delegate.calls if name != 'tool_search'] == [] and all((p.read_bytes() == v for p, v in originals.items()))
-    assert model.authorization_requests == []
     app.config['agent_manager'] = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     with app.test_client() as http:
         cold = http.get('/api/sessions/' + sid).get_json()

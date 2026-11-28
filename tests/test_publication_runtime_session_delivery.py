@@ -18,7 +18,6 @@ import pytest
 
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
 
-from tests.support.execution_authorization import is_authorization_request
 from tests.support.publication_runtime import (
     NativeRewriteModel,
     _NativeProductModel,
@@ -27,7 +26,6 @@ from tests.support.publication_runtime import (
 from tests.support.rendered_text import has_numeric_literal
 from tests.support.session_publication import (
     _s3_assert_exact_evidence,
-    _s3_original_authorization,
 )
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
 from tests.test_trusted_publication_semantics import engine
@@ -51,9 +49,6 @@ class _S3OriginalScopeFollowup(NativeRewriteModel):
   _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
   if _summary_response is not None:
       return _summary_response
-  if is_authorization_request(kw.get('tools')):
-      # The original followup explicitly asks for exact re-delivery, no compute.
-      return _s3_original_authorization(self,messages,kw['tools'],permitted=())
   if is_publication_review(system):return super().chat(messages,system,**kw)
   from data_agent.llm.client import Response,ToolCall
   view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
@@ -84,7 +79,7 @@ def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_exp
             text = '分析上传数据，将其命名为' + name + '；按amount降序交付全部四组记录，保留原值。'
             args = {'name': name, 'sort_by': 'amount', 'ascending': False, 'n': 4, 'columns': 'group,amount'}
             params = {'topn_sort_by': 'amount', 'topn_ascending': False, 'topn_n': 4, 'topn_columns': ['group', 'amount'], 'topn_output': 'records'}
-            model = _NativeProductModel(text, name, 'top_n', args, [{'kind': 'table', 'scope': {'datasets': [name], 'metrics': ['group', 'amount'], 'parameters': params}}], authorization_permissions='all')
+            model = _NativeProductModel(text, name, 'top_n', args, [{'kind': 'table', 'scope': {'datasets': [name], 'metrics': ['group', 'amount'], 'parameters': params}}])
             raw = ('group,amount\nA,1\nB,2\nC,3\nD,' + str(999 * i) + '\n').encode()
             ticket = h.post('/api/upload', data={'file': (io.BytesIO(raw), name + '.csv')}, content_type='multipart/form-data').get_json()
             model.ticket = ticket
@@ -189,7 +184,7 @@ def test_s3_normal_workbench_eight_facts_and_pending_gap_keep_one_accepted_answe
                 response.tool_calls[0].arguments['products']=selected
             return response
     model=Model(content,'experiment','describe_dataset',{'name':'experiment'},specs,expected_result_available=False,
-        terminal_content=[{'purpose':'limitation','text':'促销增量缺少对照，不能由这些原观测证明，仍未完成。'}],authorization_permissions=('load_data', 'tool_search', 'start_analysis', 'describe_dataset'))
+        terminal_content=[{'purpose':'limitation','text':'促销增量缺少对照，不能由这些原观测证明，仍未完成。'}])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config["agent_manager"]=manager
     sid="workbench_eight";raw=b"amount\n10\n20\n30\n"
     with app.test_client() as http:
@@ -243,7 +238,7 @@ def test_s3_normal_cli_original_values_in_owned_context_plan_save_refresh_export
     chosen = ['amount', 'orders'] if multi else ['amount']
     specs = [{'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'metrics': [column], 'quantity': 'sum'}} for column in chosen]
     question = {'question': '需要哪几个字段的合计？', 'options': [{'label': '销售金额', 'value': 'amount'}, {'label': '订单数', 'value': 'orders'}], 'multi_select': multi, 'confirmation_type': 'metric_scope', 'blocking_reason': '所选字段决定本次合计的对象。'}
-    model = _NativeProductModel(content, 'experiment', 'describe_dataset', {'name': 'experiment'}, specs, [('load_data', {'source': 'experiment.csv', 'name': 'experiment'}), ('start_analysis', {'datasets': ['experiment']}), ('ask_user_question', question), ('quick_profile', {'name': 'experiment'})], necessary_scope_proposal={'multi_select': multi, 'choices': [{'value': 'amount', 'label': '销售金额', 'results': [{'source_ref': '$original_message', 'meaning': 'amount列的实际合计', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'quantity': 'sum'}}], 'explicit_limit_refs': []}, {'value': 'orders', 'label': '订单数', 'results': [{'source_ref': '$original_message', 'meaning': 'orders列的实际合计', 'scope': {'datasets': ['experiment'], 'metrics': ['orders'], 'quantity': 'sum'}}], 'explicit_limit_refs': []}]}, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'sum', 'metric': column} for column in chosen], authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'describe_dataset', {'name': 'experiment'}, specs, [('load_data', {'source': 'experiment.csv', 'name': 'experiment'}), ('start_analysis', {'datasets': ['experiment']}), ('ask_user_question', question), ('quick_profile', {'name': 'experiment'})], necessary_scope_proposal={'multi_select': multi, 'choices': [{'value': 'amount', 'label': '销售金额', 'results': [{'source_ref': '$original_message', 'meaning': 'amount列的实际合计', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'quantity': 'sum'}}], 'explicit_limit_refs': []}, {'value': 'orders', 'label': '订单数', 'results': [{'source_ref': '$original_message', 'meaning': 'orders列的实际合计', 'scope': {'datasets': ['experiment'], 'metrics': ['orders'], 'quantity': 'sum'}}], 'explicit_limit_refs': []}]}, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'sum', 'metric': column} for column in chosen])
     sid = 'normal_cli_' + str(multi) + '_' + ambient
     loop = AgentLoop(client=model, auxiliary_llm_client=model, session_id=sid)
     other = AgentLoop(client=None, session_id='unrelated_ambient') if ambient == 'other_session' else None

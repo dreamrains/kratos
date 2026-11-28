@@ -39,7 +39,7 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(http_e
     if injected:
         actions.append(('ask_user_question', {'questions': json.dumps([child], ensure_ascii=False), 'confirmation_type': 'metric_scope'}))
     proposal = {'results': [{'source_ref': '$original_message', 'meaning': '仅计算experiment全表记录数，不筛选时间，不计算窗口指标', 'scope': scope}], 'explicit_limit_refs': ['$original_message']}
-    model = _NativeProductModel(content, 'experiment', 'describe_dataset', {'name': 'experiment', 'sum_columns': []}, specs, actions, batch_actions=True, necessary_scope_proposal=proposal if injected else None, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'rows'}], authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'describe_dataset', {'name': 'experiment', 'sum_columns': []}, specs, actions, batch_actions=True, necessary_scope_proposal=proposal if injected else None, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'rows'}])
     model.coalesce_tools = {'start_analysis', 'quick_profile', 'ask_user_question', 'describe_dataset'}
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
@@ -87,7 +87,6 @@ def test_s3_q12_normal_fixed_rows_model_dependency_claim_does_not_suspend(http_e
     proposed = [name for name in model.calls if name != 'tool_search']
     assert proposed == ['start_analysis', 'quick_profile'] + (['ask_user_question', 'describe_dataset', 'ask_user_question'] if injected else []) + ['describe_dataset']
     actual = [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]
-    assert actual.count('describe_dataset') == 1 and len(model.authorization_requests) == 1
     assert len(records) == int(injected)
     if injected:
         record = next(iter(records.values()))
@@ -130,7 +129,7 @@ def test_s3_q12_real_cleaning_producer_normal_original_answer(http_engine, monke
     tool = 'describe_dataset' if case == 'unrelated_rows' else 'compare_periods'
     args = {'name': 'experiment', 'sum_columns': []} if case == 'unrelated_rows' else {'name': 'experiment', 'date_col': 'day', 'metrics': metric, 'period_a': params['period_a'], 'period_b': params['period_b']}
     filters = [{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'rows'}] if case == 'unrelated_rows' else _comparison_products('experiment')
-    model = _NativeProductModel(content, 'experiment', tool, args, specs, preparatory_calls=[('quick_profile', {'name': 'experiment'})], product_filters=filters, batch_actions=True, authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', tool, args, specs, preparatory_calls=[('quick_profile', {'name': 'experiment'})], product_filters=filters, batch_actions=True)
     model.coalesce_tools = {'start_analysis', 'quick_profile', tool}
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
@@ -204,7 +203,7 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(ht
     scope_proposal = {'choices': [{'value': 'split6', 'label': question['options'][0]['label'], 'results': [{'source_ref': '$original_message', 'meaning': '按原请求比较所列两个六天窗口的amount差值', 'scope': {'datasets': ['comparison'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {'period_a': args['period_a'], 'period_b': args['period_b']}}}], 'explicit_limit_refs': ['$original_message']}]}
     ask = {'questions': encode([question]), 'measurement_mapping': encode(mapping), 'necessary_scope': encode(scope_proposal)}
     scope = {'datasets': ['comparison'], 'metrics': ['amount'], 'quantity': 'difference'}
-    script = _NativeProductModel(content, 'comparison', 'compare_periods', args, [{'kind': 'measurement', 'scope': scope}], preparatory_calls=[('start_analysis', {'datasets': ['comparison']}), ('ask_user_question', ask)], product_filters=[{'kind': 'claim', 'tool': 'compare_periods', 'dataset': 'comparison', 'metric': 'amount', 'quantity': 'difference'}], authorization_permissions='all')
+    script = _NativeProductModel(content, 'comparison', 'compare_periods', args, [{'kind': 'measurement', 'scope': scope}], preparatory_calls=[('start_analysis', {'datasets': ['comparison']}), ('ask_user_question', ask)], product_filters=[{'kind': 'claim', 'tool': 'compare_periods', 'dataset': 'comparison', 'metric': 'amount', 'quantity': 'difference'}])
     script.coalesce_tools = {'start_analysis', 'ask_user_question', 'compare_periods'}
     from data_agent.agent.confirmation.service import ConfirmationService
     original_candidate = ConfirmationService.request
@@ -271,7 +270,6 @@ def test_s3_normal_q12_mixed_mapping_r09_concurrent_card_resume_actual_answer(ht
     assert answer['requirement_outcomes'][0]['status'] == 'answered' and len(claimed) == 1
     assert claimed[0]['label'] == 'amount：差值' and claimed[0]['value'] == 60
     assert [name for name in script.calls if name != 'tool_search'] == ['start_analysis', 'ask_user_question', 'compare_periods', 'compare_periods']
-    assert len(script.authorization_requests) == 1
     assert len([r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'compare_periods']) == 1
     md = body
     assert body in md

@@ -160,7 +160,6 @@ def test_evidence_uses_actual_current_recompute_without_erasing_old_receipt(engi
     import hashlib
     from tests.support.source_units import unit_request
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
     from data_agent.llm.client import ToolCall
     from data_agent.tools.data_io import load_data
     loop,cfg=engine;state=loop.context.analysis_state
@@ -176,8 +175,6 @@ def test_evidence_uses_actual_current_recompute_without_erasing_old_receipt(engi
     replacement=tmp_path/'second.csv';replacement.write_bytes(b'group,amount\nall,110\n')
     native_operation_request(loop,'Load second.csv as the new versioned_sales and independently recompute the amount total.',[])
     load={'source':str(replacement),'name':'versioned_sales'}
-    authorize_existing_request(loop,permitted='all',proposed=[ToolCall('new_input','reload_data',load)],
-        files=[{'path':str(replacement),'sha256':'sha256:'+hashlib.sha256(replacement.read_bytes()).hexdigest()}])
     rid,result=native_tool_receipt(loop,'registry','reload_data',load)
     assert rid and result['status']=='loaded',result
     new_id,new=native_tool_receipt(loop,'registry','transform_data',{**args,'save_as':'versioned_sum_v2'})

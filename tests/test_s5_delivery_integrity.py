@@ -224,8 +224,6 @@ def test_public_evidence_schema_exposes_executable_conditional_fields(engine):
     assert validator.is_valid({"record_json": executable})
 
 
-
-
 @pytest.mark.parametrize("malformed_scope", [False, True, "persist_fail", "version_change"])
 def test_current_upload_alias_and_original_requirement_share_one_transaction_identity(http_engine, malformed_scope, monkeypatch):
     import io,inspect
@@ -274,7 +272,7 @@ def test_current_upload_alias_and_original_requirement_share_one_transaction_ide
                 self.actions.clear()
             return response
 
-    model=AliasAuthor(content,'experiment',actions[-1][0],actions[-1][1],[],actions[:-1], authorization_permissions='all')
+    model=AliasAuthor(content,'experiment',actions[-1][0],actions[-1][1],[],actions[:-1])
     manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model)
     app=create_app();app.config['agent_manager']=manager;sid='exact_alias'
     with app.test_client() as http:
@@ -543,11 +541,10 @@ def test_ordinary_known_rows_remain_partial_without_discharge_of_unexecuted_repo
     from data_agent.agent.publication.accepted_answers import read_answer
     loop,_=core_engine;seed(loop)
     author,_=run(loop,'报告orders全表记录数，并保存本次完整报告；本轮没有完成报告保存。',
-        [('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],partial=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
+        [('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})],partial=True,product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
     state=loop.context.analysis_state
     assert not hasattr(state,'analysis_plan')
     assert all(r['tool_name']!='start_analysis' for r in state.tool_receipts)
-    assert len(author.authorization_requests)==1 and len(author.audit_requests)==1
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert answer['requirement_outcomes'][0]['status']=='partial'
     kept={t['ref'] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}

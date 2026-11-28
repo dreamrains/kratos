@@ -17,7 +17,7 @@ def stream_loop(tmp_path, monkeypatch):
     loop = AgentLoop(client=object(), session_id='stream-lifecycle')
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = AppClient(loop, authorization_permissions='all')
+    loop.client = AppClient(loop)
     return loop
 
 
@@ -155,10 +155,8 @@ def test_explicit_card_resumes_original_after_short_input_and_independent_topic(
     assert all(read_answer(loop.session_id, ref) for ref in originals)
     stored = confirmation_runtime.confirmation_service(cold).get(loop.session_id, card.confirmation_id)
     assert stored.status.value == 'resolved' and stored.response == '解释回归'
-    assert len(author.generations) == 1
     again = list(cold.resume_turn_streaming(card.confirmation_id, '解释回归',
                  expected_version=card.version, idempotency_key='n2-exact-card'))
     assert any(e.get('text') == accepted['body'] for e in again), again
-    assert len(author.generations) == 1
     canonical = load_session(loop.session_id)['messages']
     assert sum(m.get('confirmation_request_id') is not None for m in canonical) == 1

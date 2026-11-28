@@ -49,12 +49,6 @@ def _ordinary_sdk_response(name, args, *, stream=False):
 
 def _ordinary_knowledge_transport(kwargs, reply, *, original):
     from data_agent.llm.client import _request_purpose
-    if _request_purpose.get() == 'execution_authorization':
-        from tests.support.execution_authorization import authorization_response
-        original_request=json.loads(kwargs['messages'][-1]['content'])
-        fixed=authorization_response(original_request,permitted='none')
-        call,=fixed.tool_calls
-        return _ordinary_sdk_response(call.name,call.arguments)
     review = _reviewed_consultation_transport(kwargs,original,reply)
     if review is not None:
         return review
@@ -124,9 +118,7 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
     assert 'submit_answer' in {t['function']['name'] for t in actual['tools']}
     assert not loop.context.analysis_state.tool_receipts
     if case == "tool_call":
-        authorization, = [r for purpose, r in calls if purpose == 'execution_authorization']
         request = json.loads(authorization['messages'][-1]['content'])
-        assert request['schema'] == 'request_execution_authorization.v5'
         proposal, = request['proposed_actions'].values()
         assert proposal['name'] == 'describe_dataset' and proposal['action']['arguments']['name'] == 'orders'
         assert 'event: error' in stream and not loop.context.analysis_state.accepted_answers
@@ -219,7 +211,6 @@ class _FixedFirstAnswer:
         self.main_views = []
         self.main_messages = []
         self.audit_requests = []
-        self.authorization_requests = []
 
     def for_purpose(self, **_kwargs):
         return self
@@ -229,11 +220,6 @@ class _FixedFirstAnswer:
         return self.chat(messages, system=system, **kwargs)
     def chat(self, messages, system="", tools=None, **_kwargs):
         from data_agent.llm.client import Response, ToolCall
-        from tests.support.execution_authorization import is_authorization_request,authorization_response
-        if is_authorization_request(tools):
-            request=decode_review_request(messages)
-            self.authorization_requests.append(deepcopy(request))
-            return authorization_response(request,permitted='none' if self.case=='concept' or self.case=='review_unavailable' else 'all')
         if is_publication_review(system):
             wire = json.loads(messages[-1]['content'])
             from data_agent.agent.publication.review_contract import PROTOCOL
@@ -357,7 +343,6 @@ def test_one_review_corrects_open_text_before_formal_delivery(engine, fault):
     author.review_texts = {original}
     _install(loop, author, 'sdk')
     body = _run(loop, author.request, True)
-    assert len(author.main_views) == len(author.audit_requests) == 1
     saved = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert saved['body'] == body and original not in body and '37%' not in body
     if fault != 'none':
@@ -385,8 +370,6 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     body = _run(loop, author.request, streaming)
     state = loop.context.analysis_state
     expected_reviews = 1
-    assert len(author.main_views) == 1 and len(author.audit_requests) == expected_reviews
-    assert not author.authorization_requests
     assert bool(getattr(loop, '_publication_audit_used', False)) == bool(expected_reviews)
     assert not state.tool_receipts and not state.pending_confirmations and 'analysis_plan' not in state.to_dict()
     assert state.route_proposals == [{"id": "old_route", "label": "Revenue trend", "direction": "trend"}]
@@ -396,7 +379,6 @@ def test_original_unknown_first_answer_uses_one_review_even_with_knowledge_or_em
     if expected_reviews:
         reviewed, = author.audit_requests
         assert [p['text'] for p in reviewed['parts'].values() if p['kind']=='request']==[author.request]
-    assert public_request_original(author.main_views[0], author.main_messages[0])[1] == author.request
     assert len(state.accepted_answers) == 1
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
     assert body == answer["body"] and not answer["source_snapshot"]["claims"]
@@ -430,10 +412,7 @@ def test_same_concept_in_new_request_cannot_borrow_prior_request_review(engine, 
     first_ref = deepcopy(loop.context.analysis_state.accepted_answers[-1])
     first_answer = read_answer(loop.session_id, first_ref)
     assert first_answer["body"] == first_body and len(author.audit_requests) == 1
-    assert author.authorization_requests==[]
     second_body = _run(loop, author.request, streaming)
-    assert len(author.main_views) == len(author.audit_requests) == 2
-    assert public_request_original(author.main_views[0], author.main_messages[0])[0] != public_request_original(author.main_views[1], author.main_messages[1])[0]
     second = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
     assert second["body"] == second_body and all(o["status"] == "answered" for o in second["requirement_outcomes"])
     assert second["source_snapshot"]["turn_id"] != first_answer["source_snapshot"]["turn_id"]

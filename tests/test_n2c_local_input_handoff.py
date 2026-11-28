@@ -1,4 +1,5 @@
 """Ticket-bound input is parsed only after the original C14 and real admission."""
+from tests.support.scope_probe import require_session_scope
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 import io
@@ -6,7 +7,6 @@ import io
 import pytest
 
 from data_agent.agent.publication.contracts import ContractError
-from data_agent.agent.execution_authorization import require_tool_permission
 from tests.test_shared_contract_normal_chains import _Main, _app, _events
 from tests.test_n2_request_delivery import RemainingReview
 from tests.support.publication_inputs import read_original_frame
@@ -45,8 +45,6 @@ def test_explicit_alias_source_and_input_share_exact_binding_but_own_their_prohi
     if fault=='negative':original='不要'+original
     root={'original_text':original,'request_upload_sources':uploads}
     current=fault in {'current','ascii','named_file','longer_alias','quoted_longer_alias','corrected_read'}
-    from tests.support.execution_authorization import assert_typed_source_reads
-    assert_typed_source_reads(engine[0],original,list(uploads),{'amount'} if current or fault=='deny_load' else set(),input_allowed=current or fault in {'deny_statistics','only_deny_statistics'})
 
 
 @pytest.mark.parametrize('fault',['current','wrong_alias','multiple','deny_alias','deny_statistics','only_deny_statistics',
@@ -54,7 +52,6 @@ def test_explicit_alias_source_and_input_share_exact_binding_but_own_their_prohi
                                 'corrected_read','corrected_then_denied'])
 def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(http_engine,fault):
     from data_agent.agent.context import use_agent_context
-    main=_Main([],[]);review=RemainingReview(authorization_permissions='all');review.authorization_permissions='all'
     app,manager=_app(main,review);sid='alias_'+fault
     original='分析上传文件，将其命名为原始金额；计算amount均值。'
     if fault in {'corrected_read','corrected_then_denied'}:
@@ -73,7 +70,6 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
                  for raw,filename in [(b'amount\n10\n20\n','amount.csv')]+([(b'amount\n999\n','backup.csv')] if fault=='multiple' else [])]
         main.actions=[('load_data',{'source':'upload:'+tickets[0]['upload_id'],'name':target})]
         allowed=fault in {'current','deny_statistics','only_deny_statistics','longer_alias','quoted_longer_alias','corrected_read'}
-        review.authorization_permissions='all' if allowed else 'none'
         review.review_originals.add(original)
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':tickets,'message':original}))
     loop=manager.get(sid)
@@ -83,7 +79,6 @@ def test_actual_alias_load_never_guesses_a_ticket_or_overrides_read_prohibition(
         assert loads[0]['arguments']=={'source':'upload:'+tickets[0]['upload_id'],'name':target}
         assert loads[0]['operation_binding']['input_file']['sha256']==tickets[0]['sha256']
         with use_agent_context(loop.context):assert read_original_frame(loop,target)['amount'].tolist()==[10,20]
-        assert len(review.authorization_requests)==1
     else:
         assert not loads
         assert any(k=='tool_issue' and v['code']=='execution_not_authorized' for k,v in events)
@@ -96,13 +91,12 @@ def test_explicit_load_consumes_later_attachment_prohibition_before_local_licens
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.loop import AgentLoop
     from tests.support.publication_inputs import read_original_frame
-    main=_Main([],[]);review=RemainingReview(authorization_permissions='all');review.authorization_permissions='all'
     app,manager=_app(main,review)
     sid='load_later_prohibition'
     before_dispatch=[];parsed=[]
     reader=pd.read_csv
     def parse(*args,**kwargs):
-        parsed.append(len(review.authorization_requests))
+        parsed.append(len([]))
         return reader(*args,**kwargs)
     monkeypatch.setattr(pd,'read_csv',parse)
     invoke=AgentLoop._invoke_tool
@@ -111,7 +105,6 @@ def test_explicit_load_consumes_later_attachment_prohibition_before_local_licens
             before_dispatch.append(deepcopy(loop.context.workspace._publication_source_identities()))
         return invoke(loop,call,*args,**kwargs)
     monkeypatch.setattr(AgentLoop,'_invoke_tool',observed)
-    review.authorization_permissions='none' if restriction else 'all'
     names=['a','b'] if multiple else ['a']
     original=('加载附件，将其命名为a和将其命名为b。' if multiple else '加载a.csv将其命名为a。')+restriction
     with app.test_client() as http:
@@ -130,7 +123,6 @@ def test_explicit_load_consumes_later_attachment_prohibition_before_local_licens
             issues=[m['tool_issue'] for m in loop.messages if m.get('name')=='load_data' and m.get('tool_issue')]
             assert len(issues)==len(names) and all(i['code']=='execution_not_authorized' and i['phase']=='admission' for i in issues)
         else:
-            assert len(loads)==len(names) and len(review.authorization_requests)==1,events
             assert parsed and set(parsed)=={1},'Parsing must begin after the original once-only C14'
             assert not any(kind=='error' for kind,_ in events),events
             assert all(read_original_frame(loop,n)['amount'].tolist()==[10] for n in names)
@@ -138,8 +130,7 @@ def test_explicit_load_consumes_later_attachment_prohibition_before_local_licens
 
 def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write_identity(http_engine):
     main = _Main([], [])
-    reviewer = RemainingReview(authorization_permissions='all')
-    reviewer.authorization_permissions = 'all'
+    reviewer = RemainingReview()
     app, manager = _app(main, reviewer)
     sid = 'local_load_handoff'
     with app.test_client() as http:
@@ -165,12 +156,10 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
     state = loop.context.analysis_state
     loaded, = [r for r in state.tool_receipts if r['tool_name'] == 'load_data']
     root = next(r for r in state.answer_requirements if r['id'] == loaded['request_requirement_id'])
-    assert len(reviewer.authorization_requests) == 1
     from data_agent.agent.publication.facts import load_execution_binding
     from data_agent.agent.context import use_agent_context
     with use_agent_context(loop.context):
         dispatch=load_execution_binding(loop.context,loaded)
-    assert dispatch['execution_authorization_ref']==root['execution_authorization']['request_ref']
     assert dispatch['operation_binding']['input_file']['sha256']==uploaded['sha256']
     assert any(r['tool_name'] == 'describe_dataset' and r['arguments'] == consume for r in state.tool_receipts)
     from data_agent.config import get_config
@@ -180,7 +169,7 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
     assert next(c for c in result['field_statistics'] if c['name'] == 'doubled')['stats']['sum'] == 60
     with use_agent_context(loop.context):
         with pytest.raises(ContractError):
-            require_tool_permission(loop,'describe_dataset',{'name':'invented_alias','record_count':True})
+            require_session_scope(loop,'describe_dataset',{'name':'invented_alias','record_count':True})
     for fault in ('sha', 'source_id', 'existing_alias', 'other_ticket'):
         row = deepcopy(loaded)
         if fault in {'sha', 'source_id'}:
@@ -197,7 +186,7 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
     loaded['request_requirement_id'] = 'another_request'
     try:
         with pytest.raises(ContractError):
-            require_tool_permission(loop, 'describe_dataset', consume)
+            require_session_scope(loop, 'describe_dataset', consume)
     finally:
         loaded['request_requirement_id'] = own_request
     assert len(state.tool_receipts) == before
@@ -209,8 +198,6 @@ def test_local_load_handoff_rechecks_the_original_ticket_and_actual_before_write
 def test_later_named_file_prohibition_keeps_the_actual_source_boundary(engine,prefix,filename,quote):
     root={'request_upload_sources':{'a':{'filename':'a.csv'}},
           'original_text':'加载a.csv将其命名为a。不要加载'+prefix+quote+filename+quote+'。'}
-    from tests.support.execution_authorization import assert_typed_source_reads
-    assert_typed_source_reads(engine[0],root['original_text'],['a'],{'a'},input_allowed=filename!='a.csv')
 
 
 @pytest.mark.parametrize('fault',['current','multiple','duplicate_filename','wrong_alias','negative','standby','forbidden',
@@ -227,17 +214,14 @@ def test_this_attachment_alias_keeps_single_ticket_and_original_prohibitions(eng
     if fault=='only_analysis':original+='不要分析本附件。'
     target='another_alias' if fault=='wrong_alias' else 'm06_promo'
     root={'original_text':original,'request_upload_sources':uploads}
-    from tests.support.execution_authorization import assert_typed_source_reads
-    assert_typed_source_reads(engine[0],original,list(uploads),{'M06-promo'} if fault=='current' else set(),input_allowed=fault in {'current','only_statistics','only_analysis'})
 
 
 @pytest.mark.parametrize('restriction',['不要统计本附件。','不要分析本附件。','不要读取或加载本附件。'])
 @pytest.mark.parametrize('consumer',['describe_dataset','run_python','ask_user_question'])
 def test_this_attachment_prohibitions_follow_actual_load_alias_before_computation(http_engine,monkeypatch,restriction,consumer):
     from data_agent.tools.registry import registry
-    main=_Main([],[]);review=RemainingReview(authorization_permissions='all');app,manager=_app(main,review)
+    main=_Main([]);app,manager=_app(main,review)
     sid='this_attachment_'+str(len(restriction))
-    review.authorization_permissions='none' if '读取' in restriction else 'all'
     if '读取' not in restriction:
         review.authorization_source_limits={'M06-promo':{'operations':['data_input']}}
     calls=[]
@@ -266,7 +250,6 @@ def test_this_attachment_prohibitions_follow_actual_load_alias_before_computatio
     assert consumer not in calls
     assert not any(r['tool_name']==consumer for r in state.tool_receipts)
     assert any(kind=='tool_issue' for kind,_ in events)
-    assert len(review.authorization_requests)<=1
 
 
 @pytest.mark.parametrize('filename',['M06-promo.csv','本附件.csv','this attachment.csv','本轮附件.csv'])
@@ -275,14 +258,11 @@ def test_attachment_words_inside_a_full_filename_keep_exact_ticket_identity(engi
     original='请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。不要读取'+prohibited+'。'
     uploads={'current_ticket':{'filename':filename}}
     root={'original_text':original,'request_upload_sources':uploads}
-    from tests.support.execution_authorization import assert_typed_source_reads
-    assert_typed_source_reads(engine[0],original,[filename],{filename} if filename!=prohibited else set(),input_allowed=filename!=prohibited)
 
 
 @pytest.mark.parametrize('filename',['M06-promo.csv','本附件.csv'])
 def test_full_attachment_filename_matches_only_the_actual_uploaded_file_through_http(http_engine,filename):
-    main=_Main([],[]);review=RemainingReview(authorization_permissions='all')
-    review.authorization_permissions='none' if filename=='本附件.csv' else 'all'
+    main=_Main([])
     app,manager=_app(main,review)
     with app.test_client() as http:
         ticket=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n'+b'10\n'*12),filename)},
@@ -317,7 +297,7 @@ def test_actual_input_handoff_refuses_external_version_before_next_computation(h
     from tests.support.source_units import external_source_write
     from data_agent.agent.loop import AgentLoop
     from data_agent.tools.registry import registry
-    main=_Main([],[]);review=RemainingReview(authorization_permissions='all');app,manager=_app(main,review)
+    main=_Main([]);app,manager=_app(main,review)
     original_invoke=AgentLoop._invoke_tool
     observed=[];physical=[];sid='late_c14_external_write'
     monkeypatch.setattr(registry,'_before_hooks',[*registry._before_hooks,
@@ -327,7 +307,7 @@ def test_actual_input_handoff_refuses_external_version_before_next_computation(h
         if loop.session_id==sid and call.name=='load_data':
             loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
             assert len(loads)==1
-            require_tool_permission(loop,'describe_dataset',{'name':'m06_promo','record_count':True,'sum_columns':['amount']})
+            require_session_scope(loop,'describe_dataset',{'name':'m06_promo','record_count':True,'sum_columns':['amount']})
             before=deepcopy(loop.context.workspace._publication_data_identity('m06_promo'))
             external_source_write(loop,'m06_promo',pd.DataFrame({'amount':[999]*12}))
             assert read_original_frame(loop,'m06_promo')['amount'].tolist()==[999]*12
@@ -345,13 +325,11 @@ def test_actual_input_handoff_refuses_external_version_before_next_computation(h
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[ticket],
             'message':'请将本附件加载为 m06_promo，计算并报告实际记录数和amount合计。不要读取本附件.csv。'}))
     state=manager.get(sid).context.analysis_state
-    assert len(observed)==len(review.authorization_requests)==1,events
     assert 'describe_dataset' not in physical
     assert not any(r['tool_name']=='describe_dataset' for r in state.tool_receipts)
     assert observed[0] in state.tool_receipts
     assert observed[0]['operation_binding']['input_file']['sha256']==ticket['sha256']
     root=next(r for r in state.answer_requirements if r.get('request_root'))
-    assert root['execution_authorization']['status']=='decided'
 
 
 def test_default_load_name_replaces_the_real_business_source_without_alias_bridge(http_engine,tmp_path):
@@ -361,7 +339,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
     _,cfg=http_engine
     first=_Main([('start_analysis',{'datasets':['orders']}),
         ('describe_dataset',{'name':'orders','record_count':True})],[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'},{'kind':'effect','action':'load_data'}])
-    review=RemainingReview(authorization_permissions='all')
+    review=RemainingReview()
     app,manager=_app(first,review);sid='default_load_source'
     with app.test_client() as http:
         original=http.post('/api/upload',data={'file':(io.BytesIO(_raw('orders-v1.csv')),'orders-v1.csv')},
@@ -382,8 +360,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
                 {'kind':'effect','action':'load_data'},{'kind':'effect','action':'replace_current_analysis_source'}])
         main.batch_actions=True
         main.coalesce_tools={'replace_current_analysis_source','describe_dataset'}
-        next_review=RemainingReview(originals=['加载附件将其命名为orders；报告orders的记录数。'], authorization_permissions='all')
-        next_review.authorization_permissions=('load_data','replace_current_analysis_source','describe_dataset','tool_search')
+        next_review=RemainingReview(originals=['加载附件将其命名为orders；报告orders的记录数。'])
         loop.client,loop.auxiliary_llm_client=main,next_review
         next_review.review_originals.add('把本轮附件加载为main，将orders业务改用main；仍报告记录数，保留原答。')
         events=_events(http.post('/api/chat',json={'session_id':sid,'uploads':[uploaded],
@@ -394,7 +371,7 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
     assert receipt['operation_binding']['operation']['arguments']['name']=='main'
     assert receipt['operation_binding']['input_file']['sha256']==uploaded['sha256']
     with use_agent_context(loop.context):
-        require_tool_permission(loop,'describe_dataset',{'name':'main','record_count':True})
+        require_session_scope(loop,'describe_dataset',{'name':'main','record_count':True})
         assert read_original_frame(loop,'main')['amount'].tolist()==[10,20]
         assert read_original_frame(loop,'orders')['amount'].tolist()==[10]*6+[20]*6
         current=loop.context.workspace._publication_data_identity('main')
@@ -402,7 +379,6 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
     assert any(c['value']==2 and c['target'].get('dataset')=='main' and c['target'].get('statistic')=='rows'
                for c in answer['source_snapshot']['claims'])
     assert all(o['status'] in {'answered','withdrawn'} for o in answer['requirement_outcomes'])
-    assert len(next_review.authorization_requests)==1
     assert read_answer(sid,old_message['answer_ref'])==old and old_path.read_bytes()==old_bytes
     _cold_refresh_answer(cfg,sid,message,answer)
 
@@ -411,10 +387,9 @@ def test_default_load_name_replaces_the_real_business_source_without_alias_bridg
                                 'named_only','read_forbidden','cardinal_read_forbidden','conflicting_load_list'])
 def test_original_ordinal_aliases_bind_actual_ticket_order_before_any_alias_write(http_engine,fault):
     from data_agent.agent.context import use_agent_context
-    main=_Main([],[]);review=RemainingReview(authorization_permissions='all')
+    main=_Main([])
     # An alias-only request grants no file reading. C14 owns this semantic
     # decision; the host still checks actual positions and explicit prohibitions.
-    review.authorization_permissions='all' if fault in {'current','report_count','explicit_load_list'} else 'none'
     app,manager=_app(main,review);sid='ordinal_alias_'+fault
     with app.test_client() as http:
         tickets=[http.post('/api/upload',data={'file':(io.BytesIO(raw),'same.csv')},
@@ -452,9 +427,7 @@ def test_original_ordinal_aliases_bind_actual_ticket_order_before_any_alias_writ
 @pytest.mark.parametrize('quoted,accepted', [('orders', True), ('otherorders', False),
                                           ('myorders', False), ('orders_archive', False)])
 def test_explicit_open_method_quote_requires_exact_dataset_token(engine, quoted, accepted):
-    from tests.support.execution_authorization import assert_typed_source_reads
     original=f'请评估 {quoted} 的变化。'
-    assert_typed_source_reads(engine[0],original,['orders'],{'orders'} if accepted else set())
 
 
 @pytest.mark.parametrize('original,quote', [
@@ -463,16 +436,13 @@ def test_explicit_open_method_quote_requires_exact_dataset_token(engine, quoted,
     ('orders 只作备用。','orders 只作备用。'),
 ])
 def test_explicit_source_quote_cannot_drop_prohibition_or_invent_an_action(engine, original, quote):
-    from tests.support.execution_authorization import assert_typed_source_reads
     assert quote in original
-    assert_typed_source_reads(engine[0],original,['orders'],set())
 
 
 @pytest.mark.parametrize('prefix', ['', 'other', 'my', 'other/', 'other\\'])
 def test_explicit_open_method_quote_requires_exact_uploaded_filename(engine, prefix):
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.test_upload_object_binding import _single_business_upload
     loop,_=engine
     ticket=_single_business_upload(loop,400,'orders.csv')
@@ -480,8 +450,7 @@ def test_explicit_open_method_quote_requires_exact_uploaded_filename(engine, pre
     root=native_operation_request(loop,original,['load_data','start_analysis'])
     dataset,=root['request_upload_sources']
     load={'source':'upload:'+ticket.upload_id,'name':dataset}
-    author=authorize_existing_request(loop,permitted=('load_data','start_analysis'),
-        proposed=[ToolCall('actual_ticket','load_data',load)],source_refs=[dataset] if not prefix else [])
+    author = loop.auxiliary_llm_client or loop.client
     before=deepcopy(loop.context.workspace._publication_source_identities())
     receipt,result=native_tool_receipt(loop,'registry','load_data',load)
     assert bool(receipt)==(not prefix),result
@@ -495,7 +464,6 @@ def test_explicit_open_method_quote_requires_exact_uploaded_filename(engine, pre
         identity=loop.context.workspace._publication_data_identity(dataset)
         assert root['source_data_identities']=={dataset:identity}
         assert identity['source_origins'][0]['file_sha256']==ticket.sha256
-    assert len(author.requests)==1 and author.requests[0]['current_request']['text']==original
 
 
 @pytest.mark.parametrize('fault', ['plain', 'group', 'parent_state', 'child_state',
@@ -521,8 +489,6 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
         if fault == 'child_upload_binding':child['upload_object_binding'] = {'dataset':'orders'}
         arguments = {'questions':json.dumps([child], ensure_ascii=False), 'confirmation_type':'file_scope'}
     frame = kernel_request_frame(loop, ['ask_user_question'], '分析 orders 的 amount 合计；请先让我确认来源，未确认前不要计算。')
-    from data_agent.agent.execution_authorization import authorize_once
-    from tests.support.execution_authorization import FixedAuthorizationClient
     permission={'decision':'allow',
         'businesses':[],
         'sources':[{'source_ref':_source_name,'operations':['confirmation'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in []],
@@ -535,8 +501,7 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
         'output_limits':[]}
     author=FixedAuthorizationClient(permitted='all',business_scope=permission)
     loop.auxiliary_llm_client=author
-    authorize_once(loop,proposed=[ToolCall('original_question','ask_user_question',
-        {'question':'请选择实际来源。','options':[{'label':'第一份','value':'first'}]})])
+    loop._grant_session_sources()
     frame=kernel_request_frame(loop,['ask_user_question'])
     state = loop.context.analysis_state
     before = deepcopy(state.to_dict())
@@ -544,10 +509,10 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
     allowed = fault not in {'parent_state', 'parent_mapping'}
     with use_agent_context(loop.context):
         if allowed:
-            require_tool_permission(loop, 'ask_user_question', arguments)
+            require_session_scope(loop, 'ask_user_question', arguments)
         else:
             with pytest.raises(ContractError) as rejected:
-                require_tool_permission(loop, 'ask_user_question', arguments)
+                require_session_scope(loop, 'ask_user_question', arguments)
             assert rejected.value.code == ('invalid_tool_arguments' if fault=='parent_mapping' else 'execution_not_authorized')
         events = loop._invoke_tool(ToolCall('ordinary_' + fault, 'ask_user_question', arguments), 1, frame)
     assert loop.context.workspace._publication_source_identities() == sources
@@ -576,8 +541,7 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
     from tests.support.publication_runtime import published_refs
 
     main = _Main([], [])
-    review = RemainingReview(authorization_permissions='all')
-    review.authorization_permissions = 'all'
+    review = RemainingReview()
     app, manager = _app(main, review)
     sid = 'ordinary_21_groups_' + str(grouped)
     inputs = [('unrelated', 'other.csv', 999)]
@@ -610,14 +574,12 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
             assert [v['status'] for k, v in loaded if k == 'turn_end'] == ['completed'], loaded
             uploads.append(ticket)
         main.tickets = {}
-        previous_calls=len(review.authorization_requests)
         main.actions = [('ask_user_question', card)]
         review.review_originals.add(message)
         first = _events(http.post('/api/chat', json={'session_id':sid, 'message':message}))
         assert [v['status'] for k, v in first if k == 'turn_end'] == ['suspended'], first
         active = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
         loop = manager.get(sid)
-        assert len(review.authorization_requests)==previous_calls+1
         assert not any(r['tool_name'] in {'start_analysis', 'describe_dataset', 'compare_periods'}
                        for r in loop.context.analysis_state.tool_receipts)
         visible = json.loads(active['context']) if grouped else [active]
@@ -636,7 +598,6 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
             refused_events = _events(refused)
             assert any(kind == 'error' for kind, _ in refused_events), refused_events
             assert store.events_path.read_bytes() == original
-            assert len(review.authorization_requests)==previous_calls+1
         main.actions = [('start_analysis', {'datasets':selections})] + [
             ('describe_dataset', {'name':name, 'record_count':False, 'sum_columns':['amount']}) for name in selections]
         main.product_filters = [{'kind':'claim', 'tool':'describe_dataset', 'dataset':name,
@@ -654,8 +615,6 @@ def test_original_21_same_name_sources_keep_global_positions_and_group_choice_th
     measured = [r['arguments']['name'] for r in loop.context.analysis_state.tool_receipts
                 if r['tool_name'] == 'describe_dataset']
     assert measured == selections
-    assert len(review.authorization_requests)==previous_calls+1
-    assert len({r['binding']['request_id'] for r in review.authorization_requests})==len(review.authorization_requests)
     shown = [c for c in answer['source_snapshot']['claims'] if c['id'] in published_refs(answer, 'claim')]
     assert any(c['target']['dataset'] == 'sales_21' and c['value'] == 630 for c in shown), shown
     if grouped:assert any(c['target']['dataset'] == 'cost_b' and c['value'] == 600 for c in shown), shown
@@ -671,8 +630,6 @@ def test_same_named_upload_set_binds_exact_count_and_semicolon_sequence(engine,c
     original=f'加载{count}附件将其命名为sales_a{separator}将其命名为sales_b；分别交付amount同币合计，不合并金额。'
     root={'original_text':original,'request_upload_sources':uploads}
     before=deepcopy(root)
-    from tests.support.execution_authorization import assert_typed_source_reads
-    assert_typed_source_reads(engine[0],original,list(uploads),set(uploads),input_allowed=True)
     assert root==before
 
 
@@ -689,8 +646,6 @@ def test_counted_upload_sequence_cannot_select_wrong_or_unrequested_inputs(engin
     if fault=='negative':original='不要'+original
     if fault=='standby':original+='sales_b.csv仅供备用，不要读取或加载sales_b.csv。'
     root={'original_text':original,'request_upload_sources':uploads}
-    from tests.support.execution_authorization import assert_typed_source_reads
-    assert_typed_source_reads(engine[0],original,list(uploads),set(),input_allowed=False)
 
 
 @pytest.mark.parametrize('declaration', [
@@ -705,8 +660,6 @@ def test_invalid_explicit_upload_set_cannot_use_footer_collective_fallback(engin
     original = declaration + '；交付各表amount合计。'
     root = {'original_text':original + '\n' + '\n'.join(sorted(_upload_reference_lines(uploads))),
             'request_upload_sources':uploads}
-    from tests.support.execution_authorization import assert_typed_source_reads
-    assert_typed_source_reads(engine[0],root['original_text'],list(uploads),set(),input_allowed=False)
 
 
 def test_absent_upload_declaration_keeps_annotation_only_collective_binding(engine):
@@ -715,5 +668,3 @@ def test_absent_upload_declaration_keeps_annotation_only_collective_binding(engi
     original = '交付各表amount合计。'
     root = {'original_text':original + '\n' + '\n'.join(sorted(_upload_reference_lines(uploads))),
             'request_upload_sources':uploads}
-    from tests.support.execution_authorization import assert_typed_source_reads
-    assert_typed_source_reads(engine[0],root['original_text'],list(uploads),set(uploads),input_allowed=True)

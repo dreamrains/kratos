@@ -26,7 +26,6 @@ from tests.test_shared_contract_normal_chains import _events
 from tests.test_unknown_first_answer_review import _sdk_transport
 from tests.test_unified_source_admission import M04_PROMPT
 from tests.test_web_upload_binding import isolated_storage
-from tests.support.execution_authorization import authorization_response, is_authorization_request
 
 FIXTURE = b'date,amount\r\n2026-09-01,10\r\n2026-09-02,20\r\n2026-09-03,20\r\n'
 SOURCE_SHA = 'sha256:' + hashlib.sha256(FIXTURE).hexdigest()
@@ -113,26 +112,6 @@ class SplitAuthor:
                                         ensure_ascii=False))
 
     def chat(self, messages, system='', tools=None, **kwargs):
-        if is_authorization_request(tools):
-            request = json.loads(messages[-1]['content'])
-            self.authorizations.append(deepcopy(request))
-            self.sequence.append('c14')
-            response=authorization_response(request,permitted='all')
-            if self.limited_windows:
-                payload=response.tool_calls[0].arguments
-                # Independent scoped negative. The default case permits legal
-                # later windows; this finite C14 explicitly allows single days.
-                payload['business_scope']['parameter_limits']=[
-                    {'tool':'compare_periods','parameter':'period_a','values':['2026-09-01~2026-09-01','2026-09-02~2026-09-02']},
-                    {'tool':'compare_periods','parameter':'period_b','values':['2026-09-02~2026-09-02','2026-09-03~2026-09-03']}]
-            payload=response.tool_calls[0].arguments
-            if self.period_limits is not None:
-                payload['business_scope']['parameter_limits']=deepcopy(self.period_limits)
-            if self.source_row_scope is not None:
-                for source in payload['business_scope']['sources']:
-                    if source['source_ref']=='M04-hyp-v1':source['row_scope']=deepcopy(self.source_row_scope)
-            response.tool_calls[0].raw_arguments=json.dumps(payload,ensure_ascii=False)
-            return response
         if system.endswith('</accepted_answer_contract>\n') or '</accepted_answer_contract>\n' in system:
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             calls = next(self.rounds, None)
@@ -196,7 +175,6 @@ def test_m04_split_candidates_round_n_tests_round_n_plus_1_still_one_c14(tmp_pat
     # The one business-scope C14 precedes the actual input. Future candidate
     # IDs and complete test parameters are not required at this first call.
     assert author.sequence==['main','c14','main','main','main','main','terminal'],(author.sequence,events)
-    assert len(author.authorizations)==1
     request,=author.authorizations
     actions=list(request['proposed_actions'].values())
     assert [r['name'] for r in actions]==['load_data']
@@ -249,7 +227,6 @@ def test_m04_duplicate_candidate_proposal_reuses_one_original_without_second_per
     run = run_m04(tmp_path, [FIRST, CANDIDATES, [*duplicate, *TESTS]])
     author, events = run['author'], run['events']
 
-    assert len(author.authorizations) == 1
     request, = author.authorizations
     actions = list(request['proposed_actions'].values())
     assert [row['name'] for row in actions]==['load_data']
@@ -345,5 +322,3 @@ def test_bad_real_period_parameter_constraints_grant_no_execution(tmp_path, isol
     assert len(run['author'].authorizations)==1
     assert not _receipts(run['loop'],'load_data','compare_periods')
     root=next(req for req in run['loop'].context.analysis_state.answer_requirements if req.get('request_root'))
-    assert root['execution_authorization']['status']=='rejected'
-    assert root['execution_authorization']['error_code']=='execution_authorization_constraint'

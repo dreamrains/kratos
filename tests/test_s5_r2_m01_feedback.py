@@ -209,7 +209,7 @@ def test_real_empty_workspace_keeps_missing_data_recovery(engine):
     # Exercise the unchanged question through the normal turn, with an explicit
     # independent missing-data author/reviewer; no tool or source is granted.
     model=_NativeProductModel('当前没有可分析的数据，请上传数据文件。',None,None,None,[],
-        expected_result_available=False,authorization_permissions='none')
+        expected_result_available=False)
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original=original)
     response=loop.run_turn_structured(original)
@@ -218,7 +218,6 @@ def test_real_empty_workspace_keeps_missing_data_recovery(engine):
     assert '当前没有可分析的数据' in response.content and '上传数据文件' in response.content
     assert answer['body']==response.content
     assert not answer['source_snapshot']['claims'] and not loop.context.analysis_state.tool_receipts
-    assert 'analysis_plan' not in loop.context.analysis_state.to_dict() and not model.authorization_requests
     assert len(model.audit_requests)==1
     assert [p['text'] for p in model.audit_requests[0]['parts'].values() if p['kind']=='request']==[original]
     assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
@@ -270,7 +269,6 @@ def test_r2_q4_real_period_products_keep_same_receipt_counts_in_workbench_and_re
 def test_r2_q4_original_two_prose_responses_exhaust_existing_correction_without_publication(engine, streaming):
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    from tests.support.execution_authorization import FixedAuthorizationClient
     loop, _ = engine
     before = deepcopy(loop.context.analysis_state.tool_receipts)
     originals = [(FIXTURE / f'q4-call{n}-prose.txt').read_text('utf-8') for n in [18, 19]]
@@ -290,7 +288,6 @@ def test_r2_q4_original_two_prose_responses_exhaust_existing_correction_without_
 
     loop.client = LLMClient(model_id='private/r2-terminal-replay', max_tokens=65536,
                             transport=transport, request_policy=ONE_SHOT)
-    loop.auxiliary_llm_client = FixedAuthorizationClient(permitted='none')
     # Only the terminal owner is exercised here; no q4 computation or permission
     # success is inferred from replaying prose in this isolated request.
     prompt = '解释这些已完成计算的限制，不执行新计算。'

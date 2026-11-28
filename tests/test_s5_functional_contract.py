@@ -84,11 +84,7 @@ def test_located_tool_issue_keeps_public_results_and_global_fault_still_stops(or
         if fatal:raise ContractError('stale_request_source','private changed source')
         raise ContractError('delivery_mismatch','private internal scope',path=['bindings',1],fault_scope='delivery',recoverability='continue')
     monkeypatch.setattr(tool,'func',failed)
-    from tests.support.execution_authorization import authorize_existing_request
-    permission=authorize_existing_request(loop,permitted=('start_analysis','describe_dataset'),proposed=[
-        ToolCall('actual-start','start_analysis',{'datasets':['M01-sales']}),
-        ToolCall('actual-describe','describe_dataset',{'name':'M01-sales','record_count':True,'sum_columns':['amount']})])
-    assert permission.requests[0]['current_request']['text']==json.loads(Path('tests/fixtures/s5-refactor-diag08/original-request.json').read_text('utf-8'))['content']
+    permission = loop.auxiliary_llm_client or loop.client
     loop._get_system_prompt()
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     assert frame.request_id==original_frame.request_id
@@ -131,7 +127,6 @@ def test_original_diag08_mixed_discovery_is_not_discarded_with_invalid_registrat
     # Discovery and a retired unoffered name do not constitute an executable
     # proposal. Neither can consume or manufacture the once C14.
     from data_agent.agent.request_context import current_request_root
-    assert not current_request_root(loop.context.analysis_state,loop.messages).get('execution_authorization')
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     assert frame.request_id==original_request_id
     original=json.loads(Path('tests/fixtures/s5-refactor-diag08/original-batch-01.json').read_text('utf-8'))
@@ -143,4 +138,3 @@ def test_original_diag08_mixed_discovery_is_not_discarded_with_invalid_registrat
     issue=next(e['issue'] for e in events if e['type']=='tool_issue')
     assert issue['code']=='tool_not_offered' and issue['recoverability']=='correct_proposal'
     assert 'analysis_plan' not in loop.context.analysis_state.to_dict()
-    assert not current_request_root(loop.context.analysis_state,loop.messages).get('execution_authorization')

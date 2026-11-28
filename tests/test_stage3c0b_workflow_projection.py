@@ -12,7 +12,6 @@ def test_actual_rounds_preserve_one_original_and_independent_numeric_delivery(en
     from data_agent.tools.registry import registry
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.contracts import encode
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import _NativeProductModel
     from tests.support.rendered_text import has_numeric_literal
     loop,cfg=engine
@@ -42,8 +41,7 @@ def test_actual_rounds_preserve_one_original_and_independent_numeric_delivery(en
         return next(r for r in current.context.analysis_state.tool_receipts if r['id']==rid)
 
     ensure_request_root(loop)
-    permission=authorize_existing_request(loop,permitted=('describe_dataset',),proposed=[ToolCall('first','describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})])
-    assert permission.requests[0]['current_request']['text']==original_request
+    permission = loop.auxiliary_llm_client or loop.client
     root=ensure_request_root(loop)
     assert root['original_text']==original_request
     rows=dispatch(loop,'describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]},'workflow-rows')
@@ -82,7 +80,7 @@ def test_actual_rounds_preserve_one_original_and_independent_numeric_delivery(en
 
 
     reviewer=CompleteWorkflowReview('',None,None,{},[],expected_root_kind='result',
-        expected_result_available=True,authorization_permissions='none')
+        expected_result_available=True)
     loop.auxiliary_llm_client=reviewer
     from tests.support.publication_runtime import declare_review_original
     declare_review_original(loop,original=original_request)
@@ -93,7 +91,6 @@ def test_actual_rounds_preserve_one_original_and_independent_numeric_delivery(en
             selected={('claim',claim['id']):[original_requirement_id] for claim in selected.values()})
     assert len(reviewer.host_review_requests)==1
     assert error is None and len(reviewer.audit_requests)==1
-    assert not reviewer.authorization_requests
     assert has_numeric_literal(body,12) and has_numeric_literal(body,15.0)
     assert persist_component_answer(loop,{'role':'assistant'},body) is None
     assert len(state.accepted_answers)==1
@@ -123,7 +120,6 @@ def test_python_workflow_outputs_remain_replayable_without_professional_completi
     from data_agent.agent.request_context import ensure_request_root, request_source_view
     from data_agent.agent.publication.products import collect_products
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     loop,cfg=engine
     state=loop.context.analysis_state
     original_request='计算记录数和均值'
@@ -143,8 +139,7 @@ def test_python_workflow_outputs_remain_replayable_without_professional_completi
     loop._auto_save()
     loop._prepare_analysis_turn(original_request)  # Actual per-turn discovery and physical budget owner.
     ensure_request_root(loop)
-    permission=authorize_existing_request(loop,permitted=('tool_search','run_python'),proposed=[ToolCall('first-python','run_python',first_arguments)])
-    assert permission.requests[0]['current_request']['text']==original_request
+    permission = loop.auxiliary_llm_client or loop.client
     def dispatch(name,arguments,call_id):
         from tests.support.publication_runtime import native_tool_receipt
         rid,result=native_tool_receipt(loop,'automatic',name,arguments,call_id=call_id)

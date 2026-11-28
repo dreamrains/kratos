@@ -212,8 +212,6 @@ def test_streaming_turn_reports_budget_truncation_explicitly(tmp_path, monkeypat
         def stream_chat_structured(self,**kwargs):
             yield StreamComplete(Response(text="",finish_reason="length",reasoning_content="r"*100))
     loop.client=TruncatedClient()
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    loop.auxiliary_llm_client=FixedAuthorizationClient(permitted="all")
     events = list(loop.stream_turn("分析订单与付费关系"))
     errors = [event for event in events if event.get("type") == "error"]
     assert len(errors) == 1

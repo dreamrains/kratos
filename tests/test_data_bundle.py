@@ -48,7 +48,6 @@ def test_original_latest_and_comparison_requests_use_the_one_explicit_source_sco
     from data_agent.session.workspace import Workspace
     from data_agent.tools.registry import registry,EXECUTION_DOMAINS
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     loop,cfg=engine;loop._reset_turn_tracking();loop.context.workspace=Workspace()
     historical,_=_source(loop,cfg,history_name,'orders',pd.DataFrame({'user_id':[1,2],'amount':[2,5]}))
     latest,_=_source(loop,cfg,latest_name,'latest',pd.DataFrame({'user_id':[1,2],'amount':[12,45]}))
@@ -69,8 +68,7 @@ def test_original_latest_and_comparison_requests_use_the_one_explicit_source_sco
         'method_limits':[],
         'answer_refs':[],
         'output_limits':[]}
-    author=authorize_existing_request(loop,permitted=('describe_dataset',),business_scope=scope,
-        proposed=[ToolCall('chosen-source','describe_dataset',{'name':'latest','record_count':True,'sum_columns':['amount']})])
+    author = loop.auxiliary_llm_client or loop.client
     for name,total in [('latest',57),('orders',7)]:
         rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':name,'record_count':True,'sum_columns':['amount']})
         if name in allowed:
@@ -79,7 +77,6 @@ def test_original_latest_and_comparison_requests_use_the_one_explicit_source_sco
         else:
             assert not rid and result['code']=='execution_not_authorized',result
     assert entered==['latest']+(['orders'] if 'orders' in allowed else [])
-    assert len(author.requests)==1 and author.requests[0]['current_request']['text']==original
     assert all(p.read_bytes()==raw for p,raw in before.items())
     assert not loop.context.analysis_state.pending_confirmations
     assert not loop.context.analysis_state.file_relationships

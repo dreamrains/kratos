@@ -122,14 +122,11 @@ def test_finalization_discards_unexecuted_tool_markup_then_allows_one_direct_ans
             _summary_response = fixed_compaction_response(self, *args, **kwargs)
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kwargs.get('tools')):
-                return super().chat(*args,**kwargs)
             if not is_publication_review(kwargs.get('system','')):
                 self.attempts+=1
                 if self.attempts==1:return Response(text='<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="run_python">')
             return super().chat(*args,**kwargs)
-    model=Recovering('先明确分析目标和可观察变量。',None,None,None,[],authorization_permissions='none')
+    model=Recovering('先明确分析目标和可观察变量。',None,None,None,[])
     loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='说明分析方法')
     events=list(loop.stream_turn('说明分析方法'))
@@ -155,9 +152,7 @@ def test_finalization_tool_markup_recovery_is_bounded(engine):
             self.attempts+=1
             assert not is_publication_review(kwargs.get('system',''))
             return Response(text='<｜｜DSML｜｜tool_calls>')
-    from tests.support.execution_authorization import FixedAuthorizationClient
     client=Invalid();loop.client=client
-    loop.auxiliary_llm_client=FixedAuthorizationClient(permitted='none')
     declare_review_original(loop,original='解释分析方法，不执行新计算。')
     result=loop.run_turn_structured('解释分析方法，不执行新计算。')
     assert client.attempts==2 and loop._turn_finalization_recovery_used
@@ -203,16 +198,13 @@ def test_streaming_turn_wraps_up_long_tool_loops(engine,monkeypatch):
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kwargs.get('tools'), **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kwargs.get('tools')):
-                return super().chat(messages,system=system,**kwargs)
             if not is_publication_review(system):
                 self.rounds+=1
                 if self.rounds<=2:
                     return Response(tool_calls=[ToolCall('discovery'+str(self.rounds),'tool_search',{'keyword':'describe_dataset' if self.rounds==1 else 'list_data'})])
                 self.content='wrap-up visible before round 3: '+str(any('<analysis_wrap_up_guard>' in str(m.get('content','')) for m in messages))
             return super().chat(messages,system=system,**kwargs)
-    model=Model('',None,None,None,[],authorization_permissions='none');loop.client=loop.auxiliary_llm_client=model
+    model=Model('',None,None,None,[]);loop.client=loop.auxiliary_llm_client=model
     declare_review_original(loop,original='说明分析步骤')
     events=list(loop.stream_turn('说明分析步骤'))
     body=''.join(e['text'] for e in events if e['type']=='text_delta')

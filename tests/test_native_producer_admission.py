@@ -75,7 +75,7 @@ def test_original_family_selection_reaches_receipted_delivery(engine,monkeypatch
     preparation=[('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]})] if tool=='create_chart' else []
     if tool=='create_chart':args=dict(args,purpose='evidence')
     model=FamilyAuthor('计算原方法的完整结果','orders',tool,args,[],preparation,
-        batch_actions=False,product_filters=[{'kind':'artifact' if tool=='create_chart' else 'claim','tool':tool,'dataset':'orders'}], authorization_permissions='all')
+        batch_actions=False,product_filters=[{'kind':'artifact' if tool=='create_chart' else 'claim','tool':tool,'dataset':'orders'}])
     loop.client=model;loop.auxiliary_llm_client=model
     declare_review_original(loop,original='请实际执行orders的'+tool+'，完整交付结果及限制。')
     from tests.support.sdk_metrics import measured_native_calls
@@ -122,7 +122,6 @@ def test_load_is_basic_and_actual_interpretation_owns_rich_metadata(core_engine,
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.publication.source_archives import hydrate_refs
     from tests.support.publication_runtime import kernel_request_frame
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_tool_receipt
     from data_agent.tools import data_understand, auto_insight
     from data_agent.utils import data_features
@@ -145,9 +144,6 @@ def test_load_is_basic_and_actual_interpretation_owns_rich_metadata(core_engine,
         'files':[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}],
         'answer_refs':[],
         'output_limits':[]}
-    authorize_existing_request(loop, permitted=('load_data','interpret_dataset'),
-        business_scope=allowed,
-        proposed=[ToolCall('first_input','load_data',{'source':str(source),'name':'selected'})])
     def no_deep_analysis(*args, **kwargs):
         pytest.fail('Loading cannot implicitly profile, interpret, inspect peer frames or scan insights.')
     with monkeypatch.context() as patch:

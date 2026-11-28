@@ -42,7 +42,7 @@ def test_original_s06_normal_unresolved_choice_preserves_independent_original(en
     specs = [{'kind': 'measurement', 'scope': {'datasets': ['sales'], 'quantity': 'rows'}}, {'kind': 'measurement', 'scope': {'datasets': ['sales'], 'metrics': ['net_total'], 'quantity': 'value'}}]
     question = {'question': '净收益成本采用仅优惠券成本还是优惠券加渠道成本？', 'confirmation_type': 'metric_scope', 'blocking_reason': '成本口径仍未确定，影响net_total。', 'options': [{'label': '仅优惠券成本', 'value': 'coupon'}, {'label': '优惠券加渠道成本', 'value': 'both'}]}
     proposal = {'choices': [{'value': value, 'label': label, 'results': [{'source_ref': '$original_message', 'meaning': '保留sales原文件记录数', 'scope': {'datasets': ['sales'], 'quantity': 'rows'}}, {'source_ref': '$original_message', 'meaning': meaning + '；net_total未计算时保持未知，不授予公式或因果验证', 'scope': {'datasets': ['sales'], 'metrics': ['net_total'], 'quantity': 'value'}}], 'explicit_limit_refs': ['$original_message']} for value, label, meaning in [('coupon', '仅优惠券成本', '净收益口径为amount扣除coupon_cost'), ('both', '优惠券加渠道成本', '净收益口径为amount扣除coupon_cost及channel_cost')]]}
-    model = _NativeProductModel(content, 'sales', 'ask_user_question', question, specs, [('describe_dataset', {'name': 'sales'})], necessary_scope_proposal=proposal, expected_result_available=False, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'statistic': 'rows'}], terminal_content=[{'purpose': 'limitation', 'text': '成本口径跳过或取消，net_total尚未计算；原记录数保留。'}], authorization_permissions='all')
+    model = _NativeProductModel(content, 'sales', 'ask_user_question', question, specs, [('describe_dataset', {'name': 'sales'})], necessary_scope_proposal=proposal, expected_result_available=False, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'statistic': 'rows'}], terminal_content=[{'purpose': 'limitation', 'text': '成本口径跳过或取消，net_total尚未计算；原记录数保留。'}])
     factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     manager = factory()
     app = create_app()
@@ -96,10 +96,10 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
     specs=[{'kind':'measurement','scope':{'datasets':['sales_net_total'],'metrics':['net_total'],'quantity':'sum'}}];content='加载附件将其命名为sales，计算当前net_total合计。';code="result={'net_total':float(get_dataset('sales')['amount'].sum())}"
     originals=[]
     for sid in ['original_ac03_a','original_ac03_b']:
-        sub=tmp_path/sid;sub.mkdir();model=_NativeProductModel(content,'sales','describe_dataset',{'name':'sales_net_total','record_count':False,'sum_columns':['net_total']},specs,[('derive_field',{'name':'sales','field_name':'net_total','expression':'amount'})], authorization_permissions='all');host,answer=_joint_http_answer(engine,sub,model,['sales'],[pd.DataFrame({'amount':[1.,2.,3.,4.]})],sid);assert any(c['value']==10. for c in answer['source_snapshot']['claims']);originals.append(dict(sid=sid,answer=answer,ref=load_session(sid)['messages'][-1]['answer_ref']))
+        sub=tmp_path/sid;sub.mkdir();model=_NativeProductModel(content,'sales','describe_dataset',{'name':'sales_net_total','record_count':False,'sum_columns':['net_total']},specs,[('derive_field',{'name':'sales','field_name':'net_total','expression':'amount'})]);host,answer=_joint_http_answer(engine,sub,model,['sales'],[pd.DataFrame({'amount':[1.,2.,3.,4.]})],sid);assert any(c['value']==10. for c in answer['source_snapshot']['claims']);originals.append(dict(sid=sid,answer=answer,ref=load_session(sid)['messages'][-1]['answer_ref']))
     replacement='上传附件是sales的新版，请替换原目标，计算新版net_total合计。'
     Replace=_NativeProductModel
-    sub=tmp_path/'v2';sub.mkdir();new=Replace(replacement,'sales','describe_dataset',{'name':'ac03_sales_v2_net_total','record_count':False,'sum_columns':['net_total']},[dict(kind='measurement',scope=dict(datasets=['ac03_sales_v2_net_total'],metrics=['net_total'],quantity='sum'))],[('replace_current_analysis_source',{'data':'sales','replacement':'sales'}),('transform_data',{'name':'sales','operation':'select','columns':['amount'],'save_as':'ac03_sales_v2'}),('derive_field',{'name':'ac03_sales_v2','field_name':'net_total','expression':'amount'})],reload_targets=['sales'],authorization_permissions=('reload_data','replace_current_analysis_source','transform_data','derive_field','describe_dataset','tool_search'));host,current=_joint_http_answer(engine,sub,new,['sales'],[pd.DataFrame({'amount':[2.,3.,4.,5.]})],'original_ac03_a',filenames={'sales':'sales_v2.csv'});assert any(c.get('target',{}).get('metric')=='net_total' and c['value']==14. for c in current['source_snapshot']['claims'])
+    sub=tmp_path/'v2';sub.mkdir();new=Replace(replacement,'sales','describe_dataset',{'name':'ac03_sales_v2_net_total','record_count':False,'sum_columns':['net_total']},[dict(kind='measurement',scope=dict(datasets=['ac03_sales_v2_net_total'],metrics=['net_total'],quantity='sum'))],[('replace_current_analysis_source',{'data':'sales','replacement':'sales'}),('transform_data',{'name':'sales','operation':'select','columns':['amount'],'save_as':'ac03_sales_v2'}),('derive_field',{'name':'ac03_sales_v2','field_name':'net_total','expression':'amount'})],reload_targets=['sales']);host,current=_joint_http_answer(engine,sub,new,['sales'],[pd.DataFrame({'amount':[2.,3.,4.,5.]})],'original_ac03_a',filenames={'sales':'sales_v2.csv'});assert any(c.get('target',{}).get('metric')=='net_total' and c['value']==14. for c in current['source_snapshot']['claims'])
     from data_agent.session.workspace import _read_persisted_snapshot
     source_snapshot=_read_persisted_snapshot(host.session_id,'sales');copy_snapshot=_read_persisted_snapshot(host.session_id,'ac03_sales_v2')
     assert source_snapshot is not None and copy_snapshot is not None
@@ -113,10 +113,6 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):
-                self.authorization_permissions='none'
-                return super().chat(messages,system=system,**kw)
             if is_publication_review(system):return super().chat(messages,system=system,**kw)
             if not self.attempted:
                 from data_agent.llm.client import ToolCall
@@ -134,7 +130,7 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
                                       'raw_arguments':call.raw_arguments}}
                 return response
             return super().chat(messages,system=system,**kw)
-    model=Follow('另一会话原答案不属于本次可用目录，不能重新展示或用作当前证据。', None, None, None, [], authorization_permissions='all');manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager
+    model=Follow('另一会话原答案不属于本次可用目录，不能重新展示或用作当前证据。', None, None, None, []);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager
     with app.test_client() as http:
         response=http.post('/api/chat',json={'session_id':'original_ac03_a','message':follow});events=[(b.split('\n',1)[0][7:],json.loads(b.split('\ndata: ',1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')];cold=http.get('/api/sessions/original_ac03_a').get_json()
     saved=load_session('original_ac03_a');owner=next(m for m in reversed(saved['messages']) if m.get('answer_ref'));answer=read_answer('original_ac03_a',owner['answer_ref']);(tmp_path/'ac03-foreign-final.json').write_text(json.dumps(dict(originals=originals,current=current,events=events,answer=answer,cold=cold,probe_observation=model.probe_observation,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
@@ -196,12 +192,6 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
         withdrawal_bound = False
 
         def chat(self, messages, system='', tools=None, **kw):
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
-                self.authorization_permissions = 'none' if self.phase == 'followup' else 'all'
-                if self.phase=='followup':
-                    self.authorization_answer_refs=[{'answer_ref':self.original_id,'product_refs':None}]
-                return super().chat(messages, system=system, tools=tools, **kw)
             from data_agent.llm.client import ToolCall
             from data_agent.agent.compact import COMPACTION_INSTRUCTIONS
             if system==COMPACTION_INSTRUCTIONS:
@@ -231,7 +221,7 @@ def test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_ans
                 result.tool_calls[0].arguments['products'] = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'claim' and row['target'].get('statistic') == 'rows']
                 assert len(result.tool_calls[0].arguments['products']) == 1
             return result
-    model = Model(initial, dataset, 'describe_dataset', dict(name=dataset, record_count=True, sum_columns=[]), [], authorization_permissions='all')
+    model = Model(initial, dataset, 'describe_dataset', dict(name=dataset, record_count=True, sum_columns=[]), [])
     model.review_originals.update({initial, pending, changed, *['解释最早那次全表行数，第' + str(index + 1) + '轮。' for index in range(21)]})
     model.review_texts.add('原文件的记录数仅表示该文件的行数。')
     frame = pd.DataFrame(dict(date=pd.date_range('2026-09-01', periods=12), amount=[10.0] * 12))
@@ -367,7 +357,7 @@ def test_original_ac04_ac05_callback_failure_cold_recovery_same_original(engine,
 
         def __init__(self, text, *, initial=False, continue_business=False):
             args = dict(name=name, record_count=initial, sum_columns=[] if initial else ['amount'])
-            super().__init__(text, name, 'describe_dataset', args, [], [('continue_analysis', {})] if continue_business else [], authorization_permissions='all')
+            super().__init__(text, name, 'describe_dataset', args, [], [('continue_analysis', {})] if continue_business else [])
             self.review_originals.update({'加载附件将其命名为sales，报告全表行数。','报告sales的amount合计，故障场景artifact。','报告sales的amount合计，故障场景save。','故障已解除，现在报告sales的amount合计。'})
             self.initial = initial
             self.continued_original = '报告sales的amount合计，故障场景artifact。' if continue_business else None
@@ -503,9 +493,6 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
-                return super().chat(messages,system,tools,**kw)
             if system=='你是一个JSON输出器，只返回JSON，不要其他内容。':return Response(text=encode(dict(intent_type='directed_analysis',requested_outputs=[dict(kind='result',exact_span=content,business_scope=dict(datasets=['orders']))])))
             offered={(tool['function'] if 'function' in tool else tool)['name'] for tool in tools or []}
             if case=='revision' and not self.actions and self.finals==0 and 'submit_answer' in offered:
@@ -528,7 +515,7 @@ def test_original_ac06_first_publication_observes_durable_answer_for_sync_stream
     # Retain the original Python method with its actual mandatory IO declaration.
     # The existing native sum producer independently proves the requested amount;
     # a successful custom-program output alone never grants business completion.
-    model=Model(content, 'orders', 'describe_dataset', dict(name='orders', record_count=False, sum_columns=['amount']), [dict(kind='measurement', scope=dict(datasets=['orders'], metrics=['amount'], quantity='sum'))], [('run_python', dict(code="result={'amount_total':float(get_dataset('orders')['amount'].sum())}", inputs=['orders'], outputs=[dict(key='amount_total', kind='measurement')]))], product_filters=[dict(kind='claim',tool='describe_dataset',dataset='orders',statistic='sum',metric='amount')], authorization_permissions=('run_python','describe_dataset','start_analysis','tool_search'));loop.client=model;loop.auxiliary_llm_client=model
+    model=Model(content, 'orders', 'describe_dataset', dict(name='orders', record_count=False, sum_columns=['amount']), [dict(kind='measurement', scope=dict(datasets=['orders'], metrics=['amount'], quantity='sum'))], [('run_python', dict(code="result={'amount_total':float(get_dataset('orders')['amount'].sum())}", inputs=['orders'], outputs=[dict(key='amount_total', kind='measurement')]))], product_filters=[dict(kind='claim',tool='describe_dataset',dataset='orders',statistic='sum',metric='amount')]);loop.client=model;loop.auxiliary_llm_client=model
     real_commit=store.commit_accepted_answer
     def committed(*a,**kw):
         result=real_commit(*a,**kw);saved=next(m for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'));answer=read_answer(sid,saved['answer_ref']);assert answer['body']==saved['content'];timeline.append(dict(point='durable_commit',ref=saved['answer_ref'],body=answer['body']));return result
@@ -586,17 +573,10 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_eviden
             actions += [('compare_periods',{'name':f'src_{i}','date_col':'date','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for i in range(1,7)]
             super().__init__('',None,actions[-1][0],actions[-1][1],[],actions[:-1],batch_actions=True,
                 product_filters=[dict(kind='claim',tool='compare_periods',dataset='src_'+str(i)) for i in range(1,7)],
-                authorization_permissions=('load_data','compare_periods','start_analysis','tool_search'))
+                )
             self.review_originals.update({first_question,'好的，继续。',last_question})
             from hashlib import sha256
-            self.authorization_files=[dict(path=str((cfg.workspace_resolved/'inbox'/('F-SRC'+str(i)+'.csv')).resolve()),
-                sha256='sha256:'+sha256((cfg.workspace_resolved/'inbox'/('F-SRC'+str(i)+'.csv')).read_bytes()).hexdigest()) for i in range(1,7)]
         def chat(self,messages,tools=None,system='',**kw):
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(tools):
-                self.authorization_permissions='none' if self.followup else ('load_data','compare_periods','start_analysis','tool_search')
-                if self.followup:self.authorization_answer_refs=[{'answer_ref':self.original_id,'product_refs':None}]
-                return super().chat(messages,tools=tools,system=system,**kw)
             from data_agent.agent.compact import COMPACTION_INSTRUCTIONS
             if system==COMPACTION_INSTRUCTIONS:
                 return Response(text='compare_periods 已执行；摘要省略各来源细节，完整结果仍在原回执。')
@@ -679,13 +659,6 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request,authorization_response
-            if is_authorization_request(kw.get('tools')):
-                request=json.loads(messages[-1]['content'])
-                assert request['current_request']['text']==('【B04】创建 amount 竞争假设，逐步补证并更换版本后重新检查。' if self.number==1 else '【B04】继续第'+str(self.number)+'步')
-                from copy import deepcopy
-                self.authorization_requests=getattr(self,'authorization_requests',[])+[deepcopy(request)]
-                return authorization_response(request,permitted=('load_data','reload_data','start_analysis','continue_analysis','propose_hypotheses','compare_periods','replace_current_analysis_source','tool_search'),files=self.files)
             if self.prepared!=self.number:
                 n=self.number
                 compare=lambda a,b:('compare_periods',{'name':'hyp','date_col':'date','metrics':'amount','period_a':a,'period_b':b})
@@ -698,7 +671,7 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
                     if n==3:actions.append(compare('2026-09-02~2026-09-02','2026-09-03~2026-09-03'))
                 self.delegate=_NativeProductModel(self.originals[n-1],None,actions[-1][0],actions[-1][1],[],actions[:-1],
                     product_filters=[dict(kind='claim',tool='compare_periods',dataset='hyp')],
-                    terminal_content=[{'purpose':'limitation','text':'两个日期窗口分别判断；窗口变化不能制造同一命题的冲突。渠道原因无对照，保持未决；旧版证据不能背书当前版本。'}],batch_actions=True, authorization_permissions='all')
+                    terminal_content=[{'purpose':'limitation','text':'两个日期窗口分别判断；窗口变化不能制造同一命题的冲突。渠道原因无对照，保持未决；旧版证据不能背书当前版本。'}],batch_actions=True)
                 self.delegate.review_originals.update(self.originals)
                 self.delegate.hypothesis_relations={up:'supported' if n<8 else 'refuted' if n>=9 else 'unresolved',flat:'refuted' if 3<=n<8 else 'unresolved',cause:'unresolved'}
                 self.prepared=n
@@ -862,15 +835,6 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request, authorization_response
-            if is_authorization_request(kw.get('tools')):
-                request = json.loads(messages[-1]['content'])
-                assert request['current_request']['text'] == self.content
-                self.authorization_requests = getattr(self, 'authorization_requests', []) + [deepcopy(request)]
-                self.review_originals.add(self.content)
-                return authorization_response(request,permitted='none' if self.phase=='followup' else
-                    ('load_data','reload_data','start_analysis','replace_current_analysis_source','describe_dataset','curve_fitting','tool_search'),
-                    answer_refs=[{'answer_ref':self.original_id,'product_refs':None}] if self.phase=='followup' else [])
             if self.phase == 'followup':
                 if is_publication_review(system):
                     self.delegate.expected_root_kind = 'presentation'
@@ -895,7 +859,7 @@ def test_original_p6_f1_f2_full_request_cold_followup_and_actual_version_change(
                 self.delegate = _NativeProductModel(self.content, None, actions[-1][0], actions[-1][1], specs, actions[:-1],
                     expected_result_available=True,terminal_content=terminal,batch_actions=True,
                     product_filters=[dict(kind='claim',tool='curve_fitting',dataset='f2',product_kind=kind) for kind in ('series','fit')],
-                    reload_targets=[replace_name] if self.phase=='changed' else [],authorization_permissions='none')
+                    reload_targets=[replace_name] if self.phase=='changed' else [])
                 self.delegate.review_originals.update(self.review_originals)
                 self.delegate.tickets = dict(self.tickets)
                 self.delegate_phase = self.phase

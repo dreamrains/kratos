@@ -120,7 +120,6 @@ def test_product_observation_is_available_before_stream_terminal(tmp_path, monke
             yield 'data: {"session_id":"session_one","turn_id":"live"}'
             yield ''
             yield 'event: llm_call_start'
-            yield 'data: {"purpose":"execution_authorization","round":1}'
             yield ''
             yield 'event: products_changed'
             yield 'data: {"session_id":"session_one","turn_id":"live"}'
@@ -142,7 +141,6 @@ def test_product_observation_is_available_before_stream_terminal(tmp_path, monke
     assert [r['event'] for r in (start, call, changed, visible, terminal)] == [
         'turn_start', 'llm_call_start', 'products_changed', 'verified_result_visible', 'turn_end',
     ]
-    assert call['purpose'] == 'execution_authorization' and call['round'] == 1
     assert 0 <= changed['observed_ms'] <= visible['observed_ms'] <= result['terminal_elapsed_ms']
     assert terminal['observed_ms'] == result['terminal_elapsed_ms']
     assert (tmp_path / visible['original']).read_bytes() == body.encode()
@@ -401,16 +399,8 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
                            for name in ("M01","M05")}}
     freeze["scenario_inputs"]["M01"].update(fixtures=[],upload_stages=[])
     replay=M05Transport(original_calculation=_original_prompts()[0])
-    from tests.support.m05_transport import ExplicitAuthorizationTransport
-    from tests.support.execution_authorization import is_authorization_request
-    m01_authorization=ExplicitAuthorizationTransport(None,permitted='none')
+    m01_authorization=None
     def transport(**kw):
-        if is_authorization_request(kw.get('tools')):
-            request=json.loads(kw['messages'][-1]['content'])
-            if request['current_request']['text']==freeze['scenario_inputs']['M01']['prompts'][0]:
-                return m01_authorization(**kw)
-            # The M05 owner has its own exact original-input oracle; unknown inputs fail there.
-            return replay(**kw)
         # The first session deliberately gets an owned answer whose public
         # projection is corrupted below. The next independent session uses
         # the actual M05 SDK/plan/tool chain rather than retired draft text.

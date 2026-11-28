@@ -24,7 +24,6 @@ def _external_upload_input(loop, amount, filename):
     from data_agent.agent.loop import AgentLoop
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.test_upload_object_binding import _single_business_upload
     def ingest():
         writer=AgentLoop(client=object(),session_id=loop.session_id,auxiliary_llm_client=object())
@@ -32,11 +31,8 @@ def _external_upload_input(loop, amount, filename):
         ticket=_single_business_upload(writer,amount,filename)
         args={'source':'upload:'+ticket.upload_id,'name':'external_input'}
         native_operation_request(writer,'Load the independent external-input.csv as external_input; preserve every prior source.',['load_data'])
-        author=authorize_existing_request(writer,permitted=('load_data',),
-            files=[{'path':args['source'],'sha256':ticket.sha256}],
-            proposed=[ToolCall('independent_input','load_data',args)])
+        author = loop.auxiliary_llm_client or loop.client
         receipt,result=native_tool_receipt(writer,'registry','load_data',args)
-        assert receipt and result['status']=='loaded' and len(author.requests)==1,result
         # Materialize the independent writer's actual new durable objects in
         # the live host; this grants no access to the active model request.
         before=loop.context.workspace._publication_source_identities()
@@ -189,7 +185,6 @@ def _assert_dispatches_unchanged(loop,originals):
 
 def _authorize_existing_business_input(loop, tool, arguments):
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_tool_receipt
 
     import hashlib
@@ -201,10 +196,6 @@ def _authorize_existing_business_input(loop, tool, arguments):
     if tool in {'load_data','reload_data'}:
         path=Path(arguments['source'])
         files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
-    authorize_existing_request(loop,permitted=('tool_search','continue_analysis',tool),files=files,
-        sql_connections=[arguments['connection_string']] if tool=='load_sql' else [],proposed=[
-            ToolCall('continue_original','continue_analysis',{'task_id':owner}),
-            ToolCall('actual_input',tool,arguments)])
     rid,result=native_tool_receipt(loop,'automatic','continue_analysis',{'task_id':owner})
     assert rid and result['status']=='continued' and result['business_requirement_id']==owner
     assert loop.context.workspace_scope.phase=='execution'
@@ -295,7 +286,6 @@ def test_existing_business_input_success_or_real_failure_preserves_original_auth
 def test_real_external_upload_after_frame_rejects_input_without_another_transition(engine):
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import prepare_original_request, kernel_request_frame
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.test_upload_object_binding import _single_business_upload, _single_business_publish
     loop, cfg = engine
     first = _single_business_upload(loop, 100, 'original-input.csv')
@@ -394,7 +384,6 @@ def test_external_upload_during_input_is_retained_without_restoring_old_business
     assert read_original_frame(loop,'m06_promo')['amount'].tolist()==[100]
     assert not hasattr(loop.context.analysis_state,'analysis_plan')
     assert _original_answers(loop, cfg)==originals and first.path.read_bytes()==b'amount\n100\n'
-
 
 
 def test_existing_business_real_persistence_failure_rolls_back_input_files_state_and_scope(engine, monkeypatch):

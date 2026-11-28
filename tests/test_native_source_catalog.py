@@ -10,7 +10,6 @@ import pytest
 
 from tests.test_trusted_publication_semantics import engine
 from tests.test_shared_contract_normal_chains import engine as http_engine
-from tests.support.execution_authorization import is_authorization_request, authorization_response
 
 
 def declared_diag18_calls():
@@ -91,15 +90,6 @@ def original_m04_model(trace):
             self.original_audit_requests=getattr(self,'original_audit_requests',[])+[deepcopy(request)]
             return super()._audit_response(request)
         def chat(self,messages,tools=None,system=None):
-            if is_authorization_request(tools):
-                request=json.loads(messages[-1]['content'])
-                assert request['current_request']['text'] in self._s2_inputs()['M04']['prompts']
-                self.original_authorization_requests=getattr(self,'original_authorization_requests',[])+[deepcopy(request)]
-                permitted=('load_data','tool_search','describe_dataset','preview_data','start_analysis','continue_analysis','ask_user_question','replace_current_analysis_source','propose_hypotheses','compare_periods')
-                self.trace.append('scripted_execution_authorization',request_id=request['binding']['request_id'],
-                    permitted=list(permitted),provider_calls=0)
-                return authorization_response(request,permitted=permitted,
-                    source_refs=('M04-hyp-v1','M04-hyp-v2'))
             if '</accepted_answer_contract>\n' in (system or ''):
                 self.trace.append('diag18_replacement_main_call',provider_calls=0)
                 if not self.prefix_used:
@@ -248,15 +238,10 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
         assert prior_receipts and all(not business_receipt_current(state,r) for r in state.tool_receipts if r['id'] in prior_receipts)
     assert sum(json.loads(line)['event'] == 'scripted_semantic_audit'
         for line in (tmp_path/'runtime.jsonl').read_text('utf-8').splitlines()) == 2
-    assert len(model.original_authorization_requests)==2
-    assert [r['current_request']['text'] for r in model.original_authorization_requests]==spec['prompts']
     trace=[json.loads(line) for line in (tmp_path/'runtime.jsonl').read_text('utf-8').splitlines()]
     counts={purpose:sum(row['event']==event for row in trace) for purpose,event in {
-        'authorization':'scripted_execution_authorization','main':'diag18_replacement_main_call','review':'scripted_semantic_audit'}.items()}
-    assert counts['authorization']==counts['review']==2
-    (tmp_path/'original-m04-call-purposes.json').write_text(json.dumps({
-        'calls_by_purpose':counts,'observed_physical_llm_calls':sum(counts.values()),
-        'authorization_requests':model.original_authorization_requests,'provider_calls':0},ensure_ascii=False,indent=2),'utf-8')
+        'main':'diag18_replacement_main_call','review':'scripted_semantic_audit'}.items()}
+    assert counts['review']==2
 
 
 @pytest.mark.parametrize('other', ['parent', 'derived', 'independent'])
@@ -295,10 +280,7 @@ def test_read_scope_changes_do_not_change_physical_request_source_snapshot(engin
     loop.messages = [{'role': 'user', 'content': f'计算{primary}记录数。', 'request_id': 'source_boundary'}]
     loop._reset_turn_tracking(); loop._auto_save(); ensure_request_root(loop)
     from tests.support.publication_runtime import native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
     from data_agent.llm.client import ToolCall
-    authorize_existing_request(loop,permitted=('start_analysis','describe_dataset'),source_refs=[primary],
-        proposed=[ToolCall('selected_primary','start_analysis',{'datasets':[primary]})])
     _,started=native_tool_receipt(loop,'registry','start_analysis',{'datasets':[primary]})
     assert not started.get('error'),started
     loop._publication_request_source = request_source_view(loop)

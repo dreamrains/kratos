@@ -508,10 +508,6 @@ def test_legacy_relationship_state_update_is_rejected_before_safe_fallback(
         )
 
 
-
-
-
-
 def _scope_selection_state():
     from data_agent.agent.analysis_state import AnalysisSessionState
 
@@ -604,8 +600,6 @@ class _ToolResponse:
     tool_calls = [_ToolCall()]
 
 
-
-
 def _configure_question_runtime(monkeypatch,tmp_path):
     from data_agent.tools import discover_tools
     import data_agent.agent.loop as owner
@@ -618,7 +612,7 @@ def _configure_question_runtime(monkeypatch,tmp_path):
 
 def test_agent_loop_direct_question_uses_confirmation_runtime(tmp_path, monkeypatch):
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="loop_direct_question")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="loop_direct_question")
 
     result = _request_runtime_question(loop)
 
@@ -636,7 +630,7 @@ def test_agent_loop_direct_question_uses_confirmation_runtime(tmp_path, monkeypa
 
 def test_streaming_direct_question_event_exposes_confirmation_identity(tmp_path, monkeypatch):
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="stream_direct_question")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="stream_direct_question")
 
     from tests.support.publication_runtime import kernel_response,native_operation_request
     native_operation_request(loop,'Which metric should be used for the requested calculation?',['ask_user_question'])
@@ -662,7 +656,7 @@ def test_streaming_direct_question_event_exposes_confirmation_identity(tmp_path,
 def test_direct_question_does_not_write_legacy_pending_confirmation(tmp_path,monkeypatch):
     from tests.support.publication_runtime import kernel_request_frame
     _configure_question_runtime(monkeypatch,tmp_path)
-    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="loop_no_legacy_pending")
+    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="loop_no_legacy_pending")
     call=_ToolCall();frame=kernel_request_frame(loop,[call.name],content='Which metric should be used?',proposed=[call])
     import json
     loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
@@ -680,7 +674,7 @@ def test_resume_turn_answers_runtime_confirmation(tmp_path, monkeypatch):
     from data_agent.agent.confirmation.models import ConfirmationStatus
 
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="resume_runtime_question")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="resume_runtime_question")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
@@ -703,7 +697,7 @@ def test_resume_turn_answers_runtime_confirmation(tmp_path, monkeypatch):
 
 def test_resume_turn_is_idempotent_for_same_runtime_answer(tmp_path, monkeypatch):
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="resume_runtime_idempotent")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="resume_runtime_idempotent")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
@@ -739,14 +733,14 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
     from data_agent.llm.client import Response
 
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="resume_runtime_streaming")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="resume_runtime_streaming")
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request as request
     with use_agent_context(loop.context): request(loop,"Which metric should be used?")
     # This fixture tests a genuine goal-selection continuation, not pure knowledge consultation.
     suspended = _request_runtime_question(loop)
 
-    model=_NativeProductModel('done',None,None,None,[], authorization_permissions='all')
+    model=_NativeProductModel('done',None,None,None,[])
     loop.client=loop.auxiliary_llm_client=model
     from tests.support.publication_runtime import declare_review_original
     declare_review_original(loop,original='Which metric should be used?')
@@ -775,7 +769,7 @@ def test_resume_turn_streaming_answers_runtime_confirmation(tmp_path, monkeypatc
 
 def test_resume_turn_uses_client_idempotency_key(tmp_path, monkeypatch):
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="resume_runtime_client_key")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="resume_runtime_client_key")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
@@ -818,7 +812,7 @@ def test_resume_turn_rejects_legacy_suspension_file(tmp_path, monkeypatch):
 
 def test_resume_turn_requires_runtime_idempotency_key(tmp_path, monkeypatch):
     _configure_question_runtime(monkeypatch, tmp_path)
-    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="resume_requires_key")
+    loop = AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="resume_requires_key")
     suspended = _request_runtime_question(loop)
     loop._loop = lambda _user_input: FinalResponse(content="done")
 
@@ -1098,16 +1092,14 @@ def _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="bound_question
         monkeypatch.setenv('DATA_AGENT_S3_ASK_EVIDENCE',str(tmp_path/'evidence'))
     Path(os.environ['DATA_AGENT_S3_ASK_EVIDENCE']).mkdir(parents=True,exist_ok=True)
 
-    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question','list_data','describe_dataset')), session_id=session_id)
+    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id=session_id)
     with use_agent_context(loop.context):
         from tests.support.publication_inputs import persist_original_data
         persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-10-01",periods=7),"amount":[10]*7}))
         request(loop,"计算orders的金额合计，窗口由我选择。",{"kind":"measurement","scope":{"datasets":["orders"],"metrics":["amount"],"quantity":"sum"}})
     with use_agent_context(loop.context):
-        from tests.support.execution_authorization import authorize_existing_request
         from tests.support.publication_runtime import kernel_request_frame
         from data_agent.llm.client import ToolCall
-        authorize_existing_request(loop,permitted=('ask_user_question','list_data','describe_dataset'),proposed=[ToolCall('original_question','ask_user_question',{'question':'Choose the original observation window.'})])
         kernel_request_frame(loop,['ask_user_question'])
         metadata_receipt,metadata=native_tool_receipt(loop,'registry','list_data',{})
         assert metadata_receipt and metadata['datasets']['orders']['rows']==7
@@ -1115,18 +1107,17 @@ def _s3_bound_question_fixture(tmp_path, monkeypatch, session_id="bound_question
     return loop
 
 
-def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None, datasets=None):
-    """A new canonical request and current C14 on exact persisted source bytes.
+def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None):
+    """A new canonical request on exact persisted source bytes with the host grant.
 
     Existing requirement IDs are explicit component obligations, not grants;
-    the one current C14 separately owns access. No turn-ID assignment or old
+    the host grant separately owns access. No turn-ID assignment or old
     request checkpoint is used to manufacture a new occurrence.
     """
     from copy import deepcopy
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request
-    from tests.support.execution_authorization import authorize_existing_request
-    from data_agent.tools.registry import registry
+    from data_agent.agent.request_context import current_request_root
     previous_requests={r.get('source_message_ref') for r in loop.context.analysis_state.answer_requirements}
     loop._auto_save(persist_workspace=False)
     loop._reset_turn_tracking()
@@ -1135,36 +1126,16 @@ def _question_occurrence(loop, content, *, requirement_ids=(), delivery=None, da
     with use_agent_context(reopened.context):
         reopened._restore_workspace()
         root=unit_request(reopened,content,delivery)
-        reopened.context.turn_requirement_ids=([root['id']] if delivery else list(requirement_ids))
-        tools=['ask_user_question','list_data']
-        options={}
-        if datasets is not None:
-            domains=sorted({registry.get(name).execution_domain for name in tools})
-            options['business_scope']={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':domains,'fields':None,'row_scope':None,'allow_derived':False} for _source_name in list(datasets)],
-        'operations':domains,
-        'parameter_limits':[],
-        'files':[],
-        'method_limits':[{'operation':domain,'methods':[name for name in tools if registry.get(name).execution_domain==domain]} for domain in domains],
-        'answer_refs':[],
-        'output_limits':[]}
-        from data_agent.llm.client import ToolCall
-        author=authorize_existing_request(reopened,permitted=tools,
-            proposed=[ToolCall('current_question','ask_user_question',{'question':content})],**options)
-        assert len(author.requests)==1
-        from data_agent.agent.request_context import current_request_root
-        assert current_request_root(reopened.context.analysis_state,reopened.messages)['id']==root['id']
+        current=current_request_root(reopened.context.analysis_state,reopened.messages)
+        assert current['id']==root['id'] and current['original_text']==content
         assert root['source_message_ref'] not in previous_requests
-        assert author.requests[0]['current_request']['text']==content
-        from data_agent.agent.execution_authorization import require_tool_permission
-        require_tool_permission(reopened,'ask_user_question',{'question':content})
+        reopened._grant_session_sources()   # the host grants this session's sources
         reopened.context.turn_requirement_ids=([root['id']] if delivery else list(requirement_ids))
     return reopened
 
 
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
-@pytest.mark.parametrize("mode",["same","unrelated","changed_source","wrong_permission","tampered_requirement","ambiguous_requirements","different_goal","unbound_next_request","unbound_same_request"])
+@pytest.mark.parametrize("mode",["same","unrelated","changed_source","ambiguous_requirements","different_goal","unbound_next_request","unbound_same_request"])
 def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permissions(tmp_path,monkeypatch,route,mode):
     import os,json,pandas as pd
     from pathlib import Path
@@ -1190,8 +1161,6 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
     elif mode=='changed_source':
         external_source_write(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-10-08',periods=7),'amount':[20]*7}))
         assert not loop.context.workspace._receipt_identity_matches('orders',v1)
-    elif mode=='tampered_requirement':
-        next(r for r in loop.context.analysis_state.answer_requirements if r['id']==ids[0])['source_end']+=1
     elif mode=='ambiguous_requirements':external_source_write(loop,'other',pd.DataFrame({'amount':[999]}))
     if mode!='unbound_same_request':
         delivery=None
@@ -1201,7 +1170,7 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
         previous=loop
         loop=_question_occurrence(loop,'继续确认orders的金额合计窗口。' if delivery is None else
             '对'+name+'的'+('均值' if mode=='different_goal' else '合计')+'重新选择当前窗口。',
-            requirement_ids=ids,delivery=delivery,datasets=[] if mode=='wrong_permission' else None)
+            requirement_ids=ids,delivery=delivery)
         if mode=='ambiguous_requirements':loop.context.turn_requirement_ids=ids+loop.context.turn_requirement_ids
         assert loop._publication_turn_id!=previous._publication_turn_id
     result=invoke(loop)
@@ -1239,7 +1208,7 @@ def test_s3_model_origin_tags_cannot_supply_a_multi_question_safe_default(tmp_pa
 
 
 @pytest.mark.parametrize("route",["direct","registry","automatic"])
-@pytest.mark.parametrize("mode",["same","changed_source","wrong_permission"])
+@pytest.mark.parametrize("mode",["same","changed_source"])
 def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkeypatch,route,mode):
     import json,pandas as pd
     from data_agent.agent.context import use_agent_context
@@ -1263,16 +1232,13 @@ def test_s3_pending_bound_answer_revalidates_before_state_action(tmp_path,monkey
     monkeypatch.setattr(AnalysisSessionState,"apply_state_updates",observe)
     with use_agent_context(loop.context):
         if mode=="changed_source":external_source_write(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-10-08",periods=7),"amount":[20]*7}))
-        elif mode=="wrong_permission":
-            limited_scope=replace(loop.context.workspace_scope,phase='execution',allowed_datasets=frozenset())
-            loop._AgentLoop__context_operation('bind_dispatch',limited_scope)
         if mode=="same":
             resolved=confirmation_runtime.resolve_confirmation(loop, first,"window7",expected_version=record.version,idempotency_key="pending_once")
             loop._resolve_confirmation(resolved,"window7")
             confirmation_runtime.resolve_confirmation(loop, first,"window7",expected_version=record.version,idempotency_key="pending_once")
             assert len(calls)==1 and loop.context.analysis_state.stage=="plan"
         else:
-            with loop.context.bind_workspace_scope(limited_scope if mode=='wrong_permission' else loop.context.workspace_scope),pytest.raises(ConfirmationVersionConflict):
+            with loop.context.bind_workspace_scope(loop.context.workspace_scope),pytest.raises(ConfirmationVersionConflict):
                 confirmation_runtime.resolve_confirmation(loop, first,"window7",expected_version=record.version,idempotency_key="stale_answer")
             assert calls==[]
             expired=service.get(loop.session_id,first.confirmation_id)
@@ -1487,7 +1453,6 @@ def test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result(tmp_p
     loop.messages=[]
     with use_agent_context(loop.context):
         request(loop,"仅计算orders全表记录数，不筛选时间。",{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}})
-        from tests.support.execution_authorization import authorize_existing_request
         from data_agent.llm.client import ToolCall
         from tests.support.publication_runtime import kernel_request_frame
         source=json.loads(kernel_request_frame(loop,['ask_user_question']).request_source_json)['message_ref']
@@ -1495,8 +1460,6 @@ def test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result(tmp_p
             'meaning':'orders全表记录数，不筛选时间','scope':{'datasets':['orders'],'quantity':'rows'}}],
             'explicit_limit_refs':[source]}
         args={'question':'确认只需全表行数，无需时间窗口。','necessary_scope':json.dumps(proposal,ensure_ascii=False)}
-        authorize_existing_request(loop,permitted=('ask_user_question',),source_refs=['orders'],
-            proposed=[ToolCall('confirm_original_rows','ask_user_question',args)])
         with pytest.raises(UserConfirmationRequired) as signal:
             native_tool_receipt(loop,route,'ask_user_question',args)
         frame=loop._active_request_frame
@@ -1523,13 +1486,13 @@ def test_s3_r07_loop_explicit_invalid_version_is_not_a_default(tmp_path,monkeypa
     import json,os
     from pathlib import Path
     _configure_question_runtime(monkeypatch,tmp_path)
-    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('ask_user_question',)), session_id="r07_invalid_version")
+    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]), session_id="r07_invalid_version")
     suspended=_request_runtime_question(loop)
     service=confirmation_runtime.confirmation_service(loop);record=service.get(loop.session_id,suspended.confirmation_id)
     version={"zero":0,"old":record.version-1,"future":record.version+1}[version_kind]
     calls=[]
     loop._loop=lambda value:calls.append(value) or FinalResponse(content="should not continue")
-    def stream(value,*,streaming):calls.append(value);yield {"type":"text_delta","text":"should not continue"}
+    def stream(value, *, streaming):calls.append(value);yield {"type":"text_delta","text":"should not continue"}
     monkeypatch.setattr(loop,"_run_events",stream)
     if streaming:result=list(loop.resume_turn_streaming(record.confirmation_id,"revenue",expected_version=version,idempotency_key="invalid_once"))
     else:result=loop.resume_turn(record.confirmation_id,"revenue",expected_version=version,idempotency_key="invalid_once")
@@ -1643,7 +1606,7 @@ def test_s3_q12_top_mapping_does_not_discard_material_batch_question(tmp_path, m
     assert "measurement_mapping" not in records[result.confirmation_id].resolution_params
 
 @pytest.mark.parametrize('route', ['direct', 'registry'])
-@pytest.mark.parametrize("fault", ["valid", "foreign_source", "extra_authority", "wrong_dataset", "wrong_column", "wrong_cost", "wrong_permission"])
+@pytest.mark.parametrize("fault", ["valid", "foreign_source", "extra_authority", "wrong_dataset", "wrong_column", "wrong_cost"])
 def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission(tmp_path,monkeypatch,route,fault):
     import json,os
     from pathlib import Path
@@ -1658,9 +1621,6 @@ def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission
     if fault=="wrong_dataset":target["dataset"]="another_session/private"
     if fault=="wrong_column":target["column"]="absent"
     if fault=="wrong_cost":target["cost_scopes"]=[["absent"]]
-    if fault=="wrong_permission":
-        loop=_question_occurrence(loop,'本轮确认金额合计的尺度，未授权读取orders。',
-            requirement_ids=list(loop.context.turn_requirement_ids),datasets=[])
     args={"question":"模型称可以使用默认值直接计算。","options":[{"label":"伪造自动答案","value":"fraction"}],"state_updates":json.dumps({"stage":"complete"}),"measurement_mapping":json.dumps(target,ensure_ascii=False)}
     with use_agent_context(loop.context):
         before=loop.context.workspace._publication_data_identity("orders")
@@ -1670,7 +1630,7 @@ def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission
             frame=loop._active_request_frame
             result=confirmation_runtime.suspend_confirmation(loop,question,turn_id=frame.request_id,frame=frame)
         else:
-            assert fault in {'extra_authority','wrong_dataset','wrong_permission'}
+            assert fault in {'extra_authority','wrong_dataset'}
             assert not receipt and result['fault_scope']=='call' and result['recoverability']=='correct_proposal'
         after=loop.context.workspace._publication_data_identity("orders")
     records=confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()

@@ -170,9 +170,7 @@ def test_original_f1_product_values_parameters_and_actual_native_lineage(tmp_pat
             path.parent.mkdir(parents=True,exist_ok=True)
             raw=frame.to_csv(index=False).encode('utf-8');path.write_bytes(raw)
             source_files[name]={'path':str(path),'sha256':hashlib.sha256(raw).hexdigest()}
-        author=_NativeProductModel('',None,None,{},[],authorization_permissions=(
-            'load_data','start_analysis','derive_field','transform_data','preview_data'))
-        author.authorization_files=[{'path':row['path'],'sha256':'sha256:'+row['sha256']} for row in source_files.values()]
+        author=_NativeProductModel('',None,None,{},[])
         loop = AgentLoop(client=object(), session_id=session_id,auxiliary_llm_client=author)
         actions, target = _product_actions(names, product, 'kernel_' + phase, cost)
         selected_costs = 'coupon_cost和channel_cost' if cost == 'both' else 'coupon_cost'

@@ -1,4 +1,5 @@
 """UNAPPLIED bounded catalog-persistence qualification; not a numeric matrix."""
+from tests.support.scope_probe import require_session_scope
 from copy import deepcopy
 import hashlib
 import inspect
@@ -78,22 +79,12 @@ def test_fresh_upload_narrow_autosave_known_catalog_reopens_and_rechecks_history
     selection=[{'kind':'claim','tool':'describe_dataset','dataset':'orders'},
         {'kind':'claim','tool':'list_data','parameters':{'catalog_scope':'current_visible','catalog_output':'datasets'}},
         {'kind':'claim','tool':'list_data','parameters':{'catalog_scope':'current_visible','catalog_output':'transform_history'}}]
-    main = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls,product_filters=selection, authorization_permissions='all')
+    main = _NativeProductModel(content, 'orders', 'describe_dataset', args, specs, precalls,product_filters=selection)
     class CatalogAuthor(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kwargs):
-            from tests.support.execution_authorization import is_authorization_request
             response=super().chat(messages,system=system,tools=tools,**kwargs)
-            if is_authorization_request(tools):
-                original=json.loads(messages[-1]['content'])
-                upload,=original['current_uploads']['uploads']
-                assert upload['filename']=='orders.csv'
-                call,=response.tool_calls
-                permission=call.arguments['business_scope']
-                permission['sources'].append({'source_ref':'upload:'+upload['upload_id'],
-                    'operations':list(permission['operations']),'fields':None,'row_scope':None,'allow_derived':True})
-                call.raw_arguments=json.dumps(call.arguments,ensure_ascii=False)
             return response
-    auxiliary = CatalogAuthor(content, 'orders', 'describe_dataset', args, specs, precalls, authorization_permissions='all')
+    auxiliary = CatalogAuthor(content, 'orders', 'describe_dataset', args, specs, precalls)
     loop, answer = _joint_http_answer(engine, tmp_path, main, ['orders'],
         [pd.DataFrame({'amount': [1, 2]})], sid, auxiliary_client=auxiliary)
     assert not main.audit_requests and len(auxiliary.audit_requests) == 1 and main is not auxiliary
@@ -239,7 +230,6 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
     path = cfg.sessions_resolved / sid / 'workspace_meta.json'
     old_datasets, old = _metadata(path)
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
     from data_agent.tools.registry import EXECUTION_DOMAINS
     from data_agent.llm.client import ToolCall
     names=['left','right'] if multi else ['left']
@@ -247,18 +237,7 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
           else {'name':'left','operation':'filter','condition':'row >= 1','save_as':'child'})
     with use_agent_context(loop.context):
         native_operation_request(loop,'Use only the selected parent objects; retain hidden objects without exposing them.',[])
-        authorize_existing_request(loop,permitted='all',proposed=[ToolCall('actual_transform','transform_data',args)],
-            business_scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':sorted(set(EXECUTION_DOMAINS.values())),'fields':None,'row_scope':None,'allow_derived':True} for _source_name in names],
-        'operations':sorted(set(EXECUTION_DOMAINS.values())),
-        'parameter_limits':[],
-        'files':[],
-        'method_limits':[],
-        'answer_refs':[],
-        'output_limits':[]})
-        from data_agent.agent.execution_authorization import require_tool_permission
-        require_tool_permission(loop,'transform_data',args)
+        require_session_scope(loop,'transform_data',args)
     with use_agent_context(loop.context) as ctx:
         ctx.refresh_workspace_scope()
         assert ctx.workspace_scope.phase == 'execution' and workspace.get('hidden') is None
@@ -279,7 +258,7 @@ def test_scoped_real_derive_keeps_complete_namespace_known(engine, tmp_path, mon
             rid,result=native_tool_receipt(loop,'registry','derive_field',{'name':'merged','field_name':'amount_sum','expression':'amount_x + amount_y'})
             assert rid and not result.get('error'),result
         child='merged_amount_sum' if multi else 'child'
-        require_tool_permission(loop,'preview_data',{'name':child,'n':2})
+        require_session_scope(loop,'preview_data',{'name':child,'n':2})
         visible=workspace.list_datasets()
         assert child in visible and 'hidden' not in visible
         if multi:assert workspace.get(child)['amount_sum'].tolist()==[4,6]

@@ -16,8 +16,8 @@ def test_current_results_render_the_published_formal_claims(engine):
     loop.client = ReceiptAuthor(
         [('start_analysis', {'datasets':['orders']}),
          ('describe_dataset', {'name':'orders','record_count':True})],
-        lambda row: row.get('target', {}).get('statistic') == 'rows', authorization_permissions='all')
-    loop.auxiliary_llm_client = RemainingReview(authorization_permissions='all')
+        lambda row: row.get('target', {}).get('statistic') == 'rows')
+    loop.auxiliary_llm_client = RemainingReview()
     loop.auxiliary_llm_client.review_originals.add('只报告当前orders记录数。')
     declare_review_original(loop,original='只报告当前orders记录数。')
     loop.run_turn_structured('只报告当前orders记录数。')

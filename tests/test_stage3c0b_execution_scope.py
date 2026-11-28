@@ -400,7 +400,6 @@ def test_create_chart_without_dataset_is_forced_to_unique_current_scope_dataset(
     arguments = {"chart_type": "bar"}
 
     with loop._AgentLoop__context_operation('use'):
-        from data_agent.agent.execution_authorization import canonical_action_arguments
         arguments = canonical_action_arguments(loop, 'create_chart', arguments)
         error = loop._current_execution_scope_guard("create_chart", arguments)
 

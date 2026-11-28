@@ -13,7 +13,6 @@ import pandas as pd
 import pytest
 
 from data_agent.llm.client import Response, ToolCall, StreamComplete
-from tests.support.execution_authorization import is_authorization_request
 from tests.support.publication_runtime import (
     _NativeProductModel, is_publication_review, public_product_slots, public_request_original,
 )
@@ -54,7 +53,6 @@ class ProducerAuthor:
         compacted = fixed_compaction_response(self, messages, system=system, tools=tools, **kwargs)
         if compacted is not None:
             return compacted
-        assert not is_authorization_request(tools) and not is_publication_review(system)
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
         source, original = public_request_original(view, messages)
         assert original.split('\n分析文件: ', 1)[0] == _original(self.case)
@@ -128,7 +126,7 @@ class OriginalReview(_NativeProductModel):
         super().__init__(_original(case), 'experiment', 'describe_dataset', {'name': 'experiment'}, [
             {'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}},
             {'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'quantity': 'mean'}},
-            {'kind': 'artifact', 'scope': {'datasets': ['prepared']}}], authorization_permissions='all')
+            {'kind': 'artifact', 'scope': {'datasets': ['prepared']}}])
 
     def review_live(self, view):
         self.validate_review_input(view)
@@ -189,7 +187,6 @@ def test_real_producer_choice_consumer_keeps_one_original_c14_and_effect(engine,
         producers = [r for r in state.tool_receipts if r['tool_name'] == 'transform_data']
         assert len(producers) == int(case != 'producer_after_choice')
         assert not [r for r in state.tool_receipts if r['tool_name'] in {'export_data', 'describe_dataset'}]
-        assert not state.accepted_answers and len(review.authorization_requests) == 1
         original_detail = None
         if producers:
             detail = cfg.sessions_resolved / sid / producers[0]['detail_ref']['path']
@@ -210,7 +207,6 @@ def test_real_producer_choice_consumer_keeps_one_original_c14_and_effect(engine,
         final = _events(resumed)
         state = manager.get(sid).context.analysis_state
         capture('resume', resume=final, submitted=payload, resumed_state=state.to_dict())
-        assert sum(r['purpose'] == 'execution_authorization' for r in first_sdk + second_sdk) == 1
         assert len([r for r in state.tool_receipts if r['tool_name'] == 'transform_data']) == 1
         if case == 'producer_detail':
             assert not [r for r in state.tool_receipts if r['tool_name'] == 'export_data']

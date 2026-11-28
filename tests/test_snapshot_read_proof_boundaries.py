@@ -314,7 +314,7 @@ def test_later_publication_boundary_reloads_changed_originals(engine, tmp_path, 
             _, result = run(loop, '报告orders的amount合计和当前记录数，保持原始数值及未知单位边界。', [
                 ('start_analysis', {'datasets': ['orders']}),
                 ('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})],
-                batch_actions=True, authorization_permissions='all')
+                batch_actions=True)
         assert len(changed) == len(mutated) == 1, result
         for reference in state.accepted_answers:
             assert reference['answer_id'] != changed[0]
@@ -345,7 +345,7 @@ def test_native_cold_read_has_no_warm_collect_proof_authority(engine, tmp_path):
     _, result = run(loop, '报告orders的amount合计，保留源单位未知边界。', [
         ('start_analysis', {'datasets': ['orders']}),
         ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})],
-        batch_actions=True, authorization_permissions='all')
+        batch_actions=True)
     assert loop.context.analysis_state.accepted_answers, result
     assert [c['value'] for c in _amounts(collect_products(loop.context.analysis_state, loop.session_id)[0])] == [30.]
     warm_context = get_current_context()

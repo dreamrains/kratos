@@ -18,8 +18,8 @@ from tests.support.publication_runtime import _NativeProductModel, published_ref
 
 class DirectMain(_NativeProductModel):
 
-    def __init__(self, tool, arguments, *, content=(), dataset='orders', authorization_permissions='none'):
-        super().__init__('', dataset, tool, arguments, [], terminal_content=list(content), product_filters=[], expected_result_available=True, authorization_permissions=authorization_permissions)
+    def __init__(self, tool, arguments, *, content=(), dataset='orders'):
+        super().__init__('', dataset, tool, arguments, [], terminal_content=list(content), product_filters=[], expected_result_available=True)
         self.live = []
         self.offered = []
 
@@ -37,8 +37,8 @@ class DirectMain(_NativeProductModel):
 
 
 class RemainingReview(_NativeProductModel):
-    def __init__(self, originals=(), texts=(), hypotheses=(), proposals=(), *, authorization_permissions='none'):
-        super().__init__('', None, None, {}, [], review_proposals=proposals, authorization_permissions=authorization_permissions)
+    def __init__(self, originals=(), texts=(), hypotheses=(), proposals=()):
+        super().__init__('', None, None, {}, [], review_proposals=proposals)
         self.review_originals.update(originals)
         self.review_texts.update(texts)
         self.review_hypotheses.update(hypotheses)
@@ -54,7 +54,6 @@ class RemainingReview(_NativeProductModel):
         return self.review_live(q)
 
 
-
 @pytest.mark.parametrize('position', ['before_products','after_products'])
 def test_default_host_products_honor_the_authored_position(engine, position):
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -62,10 +61,10 @@ def test_default_host_products_honor_the_authored_position(engine, position):
     seed(loop)
     note='这里解释已核统计的读取范围，不作因果推断。'
     main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']},
-                    content=[{'position':position,'purpose':'interpretation','text':note}], authorization_permissions='all')
+                    content=[{'position':position,'purpose':'interpretation','text':note}])
     main.specs=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}]
     main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
-    reviewer=RemainingReview(authorization_permissions='all')
+    reviewer=RemainingReview()
     loop.client,loop.auxiliary_llm_client=main,reviewer
     reviewer.review_originals.add('报告orders记录数和amount合计，解释口径。')
     reviewer.review_texts.update([note])
@@ -84,8 +83,7 @@ def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tm
     from data_agent.agent.publication.answer_source import build_view
     loop,_=engine
     seed(loop)
-    main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']}, authorization_permissions='all')
-    main.authorization_permissions=('start_analysis','describe_dataset')
+    main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
     main.actions.insert(0,('preview_data',{'name':'orders','n':12}))
     main.specs=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}]
     main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
@@ -95,15 +93,11 @@ def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tm
     state=loop.context.analysis_state
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
-    (tmp_path/'preview-events.json').write_text(json.dumps({'calls':main.calls,
-        'authorizations':main.authorization_requests,'messages':loop.messages,
-        'receipts':state.tool_receipts,'live':main.live},ensure_ascii=False),encoding='utf-8')
     previews = [r for r in state.tool_receipts if r['tool_name']=='preview_data']
     assert previews == []
     preview_error, = [json.JSONDecoder().raw_decode(m['content'])[0]
         for m in loop.messages if m.get('role')=='tool' and m.get('name')=='preview_data']
     assert preview_error['code']=='execution_not_authorized'
-    assert len(main.authorization_requests)==1
     from data_agent.agent.request_context import current_request_root
     assert current_request_products(loop.context,current_request_root(state,loop.messages))==[]
     view,_=build_view(answer,'turn')
@@ -160,7 +154,7 @@ def test_host_chart_binding_never_guesses_ambiguous_changed_or_foreign_evidence(
                         slot,=public_product_slots(view,[{'kind':'claim','tool':'compare_periods','metric':'amount','quantity':'difference'}])
                         call.arguments['evidence_ids']=model_product_slots(view)[slot]['ref']
             return response
-    main=ChartMain('compare_periods',args, authorization_permissions='all')
+    main=ChartMain('compare_periods',args)
     main.batch_actions = True
     main.coalesce_tools = {'start_analysis', 'compare_periods'}
     main.actions.insert(0, ('start_analysis', {'datasets':['orders']}))
@@ -234,8 +228,8 @@ def test_normal_diagnostic_review_receives_actual_spread_and_can_refute_prose(en
                         choice.update(disposition='fix', fixed_text='当前数值列存在变异，应保留观测分布。')
             return Response(text=json.dumps({'command':'submit_review','decisions':choices}))
     main = DirectMain('describe_dataset', {'name':'orders'}, content=[
-        {'purpose':'interpretation','text':'amount列所有取值相同、无变异。'}], authorization_permissions='all')
-    reviewer = SpreadReview(authorization_permissions='all')
+        {'purpose':'interpretation','text':'amount列所有取值相同、无变异。'}])
+    reviewer = SpreadReview()
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add('描述orders的amount分布并解释当前数据变异。')
     reviewer.review_texts.update(['amount列所有取值相同、无变异。'])
@@ -267,8 +261,7 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
                         if row['kind']=='claim' and row['target'].get('tool')=='describe_dataset'
                         and row['target'].get('statistic') in {'rows','sum'}]
             return response
-    main = AnalysisProducts('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']}, authorization_permissions='all')
-    main.authorization_files=[{'path':str(path),'sha256':'sha256:'+__import__('hashlib').sha256(original).hexdigest()}]
+    main = AnalysisProducts('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
     main.actions.insert(0, (tool, {'path':path.name} if tool=='read_file' else {'pattern':'*.json'}))
     proposals=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}]
     main.actions.insert(0, ('start_analysis', {'datasets':['orders'], 'obligations':proposals}))
@@ -277,9 +270,6 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
     loop.run_turn_structured('分析orders并报告记录数和amount合计，保留来源。')
     state = loop.context.analysis_state
     answer = read_answer(loop.session_id, state.accepted_answers[-1])
-    (tmp_path/'supporting-read.json').write_text(json.dumps({'calls':main.calls,
-        'authorizations':main.authorization_requests,'messages':loop.messages,
-        'answer':answer},ensure_ascii=False),encoding='utf-8')
     supporting = [c for c in answer['source_snapshot']['claims'] if c['target'].get('tool')==tool]
     assert supporting and any(r['tool_name']==tool for r in state.tool_receipts)
     assert not set(published_refs(answer,'claim')).intersection(c['id'] for c in supporting)
@@ -287,8 +277,6 @@ def test_analysis_supporting_file_read_stays_out_of_primary_results_and_saved_re
     for body in [answer['body'], *[g['reply_content'] for g in main.live]]:
         assert 'internal_diagnostic_marker' not in body and path.name not in body
     assert '180' in answer['body'] and path.read_bytes()==original
-    authorization, = main.authorization_requests
-    assert {row['name'] for row in authorization['proposed_actions'].values()} == {'start_analysis',tool,'describe_dataset'}
 
 
 def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(engine, monkeypatch):
@@ -312,7 +300,7 @@ def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(e
         return project(context,receipt,*args,**kwargs)
     monkeypatch.setattr(sys.modules[__name__],'current_request_products',observe_workbench)
     monkeypatch.setattr(native,'_native_products',observe_product)
-    main = DirectMain('preview_data', {'name':'orders', 'n':12}, authorization_permissions='all')
+    main = DirectMain('preview_data', {'name':'orders', 'n':12})
     main.actions.append(('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}))
     main.expected_result_available = False
     loop.client = loop.auxiliary_llm_client = main
@@ -343,8 +331,6 @@ def test_exploratory_preview_keeps_actual_sdk_fields_without_formal_membership(e
     retained=set(published_refs(answer,'claim'))
     assert not any(c['id'] in retained and any(b['receipt_id']==receipt['id'] for b in c['basis_refs'])
                    for c in answer['source_snapshot']['claims'])
-    authorization, = main.authorization_requests
-    assert {'preview_data','describe_dataset'} <= {r['name'] for r in authorization['proposed_actions'].values()}
 
 
 def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
@@ -368,8 +354,8 @@ def test_normal_version_and_date_proofs_keep_current_part_evidence(engine):
                     {'text':'；所引用原值 '},{'ref':value,'decimals':0},{'text':'。这些只描述当前范围，不表示因果。'}]}]}
             return response
     main = LabelMain('compare_periods', {'name':'orders','date_col':'day','metrics':'amount',
-        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}, authorization_permissions='all')
-    reviewer = RemainingReview(authorization_permissions='all')
+        'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'})
+    reviewer = RemainingReview()
     loop.client, loop.auxiliary_llm_client = main, reviewer
     reviewer.review_originals.add('请比较当前一个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数。')
     reviewer.review_texts.update([expected_prose])
@@ -395,10 +381,10 @@ def test_original_exact_quantity_uses_one_review_and_only_its_required_product(e
     if kind == 'mixed':
         text += '解释比较前应固定什么口径。'
         content = [{'purpose': 'interpretation', 'text': '比较前应固定来源、字段与统计口径。'}]
-    main = DirectMain('describe_dataset', {'name': 'orders', 'record_count': kind != 'sum', 'sum_columns': ['amount'] if kind == 'sum' else []}, content=content, authorization_permissions='all')
+    main = DirectMain('describe_dataset', {'name': 'orders', 'record_count': kind != 'sum', 'sum_columns': ['amount'] if kind == 'sum' else []}, content=content)
     main.specs=[{'kind':'measurement','scope':{'datasets':['orders'],**({'metrics':['amount']} if kind=='sum' else {}),'quantity':'sum' if kind=='sum' else 'rows'}}]
     main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
-    reviewer = RemainingReview(authorization_permissions='all')
+    reviewer = RemainingReview()
     loop.client, loop.auxiliary_llm_client = (main, reviewer)
     reviewer.review_originals.add(text)
     reviewer.review_texts.update(['比较前应固定来源、字段与统计口径。'])
@@ -439,12 +425,12 @@ def test_missing_required_quantity_and_empty_draft_cannot_claim_mechanical_compl
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
-    main = DirectMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]}, authorization_permissions='all')
+    main = DirectMain('describe_dataset', {'name':'orders', 'record_count':True, 'sum_columns':[]})
     main.specs=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}]
     main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
     # Existing independent author reports the missing original result.
     reviewer = _NativeProductModel('', None, None, {}, [], expected_root_kind='result',
-                                   expected_result_available=False,review_original='报告orders记录数和amount合计。', authorization_permissions='all')
+                                   expected_result_available=False,review_original='报告orders记录数和amount合计。')
     loop.client, loop.auxiliary_llm_client = main, reviewer
     original = '报告orders记录数和amount合计。'
     declare_review_original(loop,original=original,proposals=main.specs)
@@ -507,11 +493,6 @@ def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, 
         author.batch_actions=False
     sdk = []
     answer = run(loop, author, sdk, streaming=True)
-    c14 = [row for row in sdk if row['purpose'] == 'execution_authorization']
-    assert len(c14) <= 1
-    if c14:
-        proposed = json.loads(c14[0]['messages'][-1]['content'])['proposed_actions'].values()
-        assert {row['name'] for row in proposed} == ({'start_analysis', 'describe_dataset'} if batched else {'start_analysis'})
     assert sum(row['purpose'] == 'publication_review' for row in sdk) == 1
     assert all(o['status'] == 'answered' for o in answer['requirement_outcomes']) is not omit_mean
     if omit_mean:
@@ -521,8 +502,6 @@ def test_limited_metric_quantity_pairs_do_not_publish_the_cross_product(engine, 
     actual = {(c['target'].get('metric'), c['target'].get('statistic'), c['value'])
               for c in answer['source_snapshot']['claims'] if c['id'] in refs}
     assert actual == ({('amount', 'sum', 180)} if omit_mean else {('amount', 'sum', 180), ('cost', 'mean', 6.5)})
-
-
 
 
 @pytest.mark.parametrize('scope',['named','all','negated_all'])
@@ -542,7 +521,7 @@ def test_explicit_quantity_in_broad_analysis_does_not_auto_select_extra_statisti
                     call.arguments['products']=[slot for slot,row in model_product_slots(view).items()
                         if row['kind']=='claim' and (scope=='all' or row['target'].get('statistic')=='rows')]
             return response
-    main=SelectedResults('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']}, authorization_permissions='all')
+    main=SelectedResults('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']})
     loop.client=loop.auxiliary_llm_client=main
     declare_review_original(loop,original=text)
     result=loop.run_turn_structured(text)

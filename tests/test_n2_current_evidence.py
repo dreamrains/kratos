@@ -20,8 +20,8 @@ from tests.test_n2_request_delivery import DirectMain as LegacyDirectMain
 
 class DirectMain(LegacyDirectMain):
     """Current public product selection; original numerical duties unchanged."""
-    def __init__(self, tool, arguments, *, authorization_permissions='none', **kw):
-        super().__init__(tool, arguments, **kw, authorization_permissions=authorization_permissions)
+    def __init__(self, tool, arguments, **kw):
+        super().__init__(tool, arguments, **kw)
         self.selection_tool,self.selection_arguments=tool,deepcopy(arguments)
 
     def chat(self,messages,system='',**kw):
@@ -41,8 +41,7 @@ class ContinueMain(_NativeProductModel):
         super().__init__('', None, None, None, [], [('continue_analysis', {})] if bind else [],
             terminal_content=[{'purpose':'interpretation',
                 'text':'原请求已经完成，本轮没有新增计算结果。'}],
-            product_filters=[], expected_root_kind='explanation',
-            authorization_permissions=('continue_analysis',))
+            product_filters=[], expected_root_kind='explanation')
         self.views, self.sent_messages = [], []
 
     def chat(self, messages, system='', **kwargs):
@@ -141,8 +140,8 @@ def test_unsealed_preview_reuses_projection_and_commit_checks_actual_frame(engin
     monkeypatch.setattr(runtime, '_commit', before_commit)
     author = ReceiptAuthor([('start_analysis', {'datasets': ['orders']}),
                             ('preview_data', {'name': 'orders', 'n': 2})],
-                           lambda row: row.get('target', {}).get('tool') == 'preview_data', authorization_permissions='all')
-    loop.client, loop.auxiliary_llm_client = author, RemainingReview(authorization_permissions='all')
+                           lambda row: row.get('target', {}).get('tool') == 'preview_data')
+    loop.client, loop.auxiliary_llm_client = author, RemainingReview()
     loop.auxiliary_llm_client.review_originals.add('预览 orders 的前两行。')
     declare_review_original(loop,original='预览 orders 的前两行。')
     loop.run_turn_structured('预览 orders 的前两行。')
@@ -198,7 +197,7 @@ def test_completed_host_result_is_not_reloaded_for_short_continuation(engine, bi
     from data_agent.session.history import load_session
     loop, cfg = engine
     seed(loop)
-    first = DirectMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, authorization_permissions='all')
+    first = DirectMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
     loop.client = loop.auxiliary_llm_client = first
     declare_review_original(loop, original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
@@ -249,7 +248,7 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     loop, _ = engine
     seed(loop)
     args = {'name': 'orders', 'record_count': True}
-    first = DirectMain('describe_dataset', args, authorization_permissions='all')
+    first = DirectMain('describe_dataset', args)
     first.expected_result_available=False
     first.expected_result_available = False
     loop.client = loop.auxiliary_llm_client = first
@@ -264,7 +263,6 @@ def test_partial_continuation_keeps_original_delivery_without_dispatching_it_aga
     receipts = [r['id'] for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
     follow = ContinueMain()
     follow.actions.append(('describe_dataset', args))
-    follow.authorization_permissions = ('continue_analysis', 'describe_dataset')
     follow.terminal_content = [{'purpose': 'interpretation',
                                 'text': '旧答已有记录数，继续比较时应固定同一数据来源与统计口径。'}]
     follow.review_texts.add(follow.terminal_content[0]['text'])
@@ -300,7 +298,7 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     rows = {'name': 'orders', 'record_count': True, 'sum_columns': []}
     total = {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}
     state = loop.context.analysis_state
-    first = DirectMain('describe_dataset', rows, authorization_permissions='all')
+    first = DirectMain('describe_dataset', rows)
     if partial_first:
         first.expected_result_available=False
         first.expected_result_available = False
@@ -317,7 +315,6 @@ def test_three_turn_continuation_keeps_both_published_members(engine, partial_fi
     second.fixed_compaction_text = ('已报告 orders 实际记录数12；amount合计尚未计算，口径仍未核验。'
                                     if partial_first else '已报告 orders 实际记录数12；来源和方法保留在准确原件中。')
     second.actions.append(('describe_dataset', total))
-    second.authorization_permissions = ('continue_analysis', 'describe_dataset')
     second.batch_actions = True
     second.product_filters = [{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}]
     second.terminal_content = [{'purpose': 'limitation', 'text': '金额单位仍未知。'}]
@@ -374,7 +371,6 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
     from contextvars import Context
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response, ToolCall
-    from tests.support.execution_authorization import authorization_response, is_authorization_request
     from tests.support.publication_runtime import published_refs
     from tests.test_n2_multiturn_context import fixed_client
     from tests.test_shared_contract_normal_chains import _app, _answer, _events
@@ -387,7 +383,7 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
         ('订单复盘，请报告 orders 的记录数。', {'name':'orders', 'record_count':True, 'sum_columns':[]}),
         ('订单复盘，请报告 orders 的 amount 合计。', {'name':'orders', 'record_count':False, 'sum_columns':['amount']}),
     ):
-        loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments, authorization_permissions='all')
+        loop.client = loop.auxiliary_llm_client = DirectMain('describe_dataset', arguments)
         declare_review_original(loop,original=request)
         loop.run_turn_structured(request)
     refs = deepcopy(state.accepted_answers)
@@ -402,14 +398,9 @@ def test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer(e
         def __init__(self):
             super().__init__(bind=False)
             self.material = []
-            self.authorizations = []
             self.selections = 0
 
         def chat(self, messages, system='', tools=None, **kwargs):
-            if is_authorization_request(tools):
-                request = json.loads(messages[-1]['content'])
-                self.authorizations.append(request)
-                return authorization_response(request, permitted=(), answer_id=selected['answer_id'])
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 if material := view.get('rewrite_material'):
@@ -503,15 +494,14 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
     from data_agent.llm.client import Response, ToolCall
     from data_agent.session.history import load_canonical_history, save_session
     from data_agent.web.agent_manager import AgentManager
-    from tests.support.execution_authorization import authorization_response, is_authorization_request
     from tests.support.publication_runtime import published_refs
 
     loop, cfg = engine
     seed(loop)
     first_prompt = '订单复盘，请报告 orders 的 amount 合计。'
     other_prompt = '订单复盘，请报告 orders 的记录数。'
-    first = DirectMain('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}, authorization_permissions='all')
-    other = DirectMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}, authorization_permissions='all')
+    first = DirectMain('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})
+    other = DirectMain('describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []})
     state = loop.context.analysis_state
     original_refs = []
     for prompt, model in ((first_prompt, first), (other_prompt, other)):
@@ -550,11 +540,6 @@ def test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_bounda
             self.source_selections = []
 
         def chat(self, messages, system='', tools=None, **kwargs):
-            if is_authorization_request(tools):
-                request = json.loads(messages[-1]['content'])
-                self.c14.append(request)
-                selected = None if self.case == 'ambiguous' else first_ref['answer_id']
-                return authorization_response(request, permitted=(), answer_id=selected)
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 if self.c14:
@@ -612,7 +597,7 @@ def test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_pro
     from data_agent.llm.client import Response
     loop, _ = engine
     seed(loop)
-    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']}, authorization_permissions='all')
+    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
     loop.client = loop.auxiliary_llm_client = first
     declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
@@ -699,7 +684,7 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
-    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']}, authorization_permissions='all')
+    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
     loop.client = loop.auxiliary_llm_client = first
     declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
@@ -718,7 +703,7 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
         def __init__(self):
             super().__init__('',None,None,None,[],actions,product_filters=[],
                 terminal_content=[{'purpose':'interpretation','text':'原合计为180。'}],
-                expected_root_kind='explanation',authorization_permissions=('continue_analysis','read_file'))
+                expected_root_kind='explanation')
             self.views=[]
         def chat(self,messages,system='',**kwargs):
             repair=next((t for t in kwargs.get('tools',[]) if 'repair_of' in t['parameters'].get('properties',{})),None)
@@ -749,7 +734,6 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
                         {'text':'，来自原数据全表的描述性求和，不表示因果。'}]}]}
             return response
     model=ReadMain()
-    model.authorization_files=[{'path':path,'sha256':'sha256:'+sha}]
     declare_review_original(model, original='报告orders记录数和amount合计。')
     model.review_texts.update({'原合计为180，来自原数据全表的描述性求和，不表示因果。',
         '原证据未完整读取，本轮不发布原合计的数值说明。'})
@@ -834,8 +818,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
                 return Response(text=json.dumps(raw, ensure_ascii=False))
             return response
     permitted = ('load_data', 'start_analysis', 'compare_periods', 'create_chart', 'tool_search')
-    first = SixSourceMain(actions, lambda row: bool(row.get('members')) or row['kind']=='artifact',
-        authorization_permissions=permitted)
+    first = SixSourceMain(actions, lambda row: bool(row.get('members')) or row['kind']=='artifact')
     first.expected_root_kind='result'
     first.tickets=dict(zip(names, uploads))
     first.coalesce_tools = {'compare_periods'}

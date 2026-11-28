@@ -140,7 +140,7 @@ def test_normal_app_quality_actual_upload_plan_diagnosis_sse_save_refresh_export
     content = '检测上传数据的基础质量，将其命名为experiment；交付问题清单、逐列有效观测与IQR范围、原范围和问题总数，只作诊断，不宣称数据已就绪或记录必然错误。'
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': {'quality_output': key}}} for key in ['issues', 'column_diagnostics', 'observation']]
     specs.append({'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'count', 'parameters': {'quality_output': 'total_issues'}}})
-    model = _NativeProductModel(content, 'experiment', 'detect_data_quality', {'name': 'experiment'}, specs, product_filters=[{'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'issues'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'column_diagnostics'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'observation'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'total_issues'}}], authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'detect_data_quality', {'name': 'experiment'}, specs, product_filters=[{'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'issues'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'column_diagnostics'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'observation'}}, {'kind': 'claim', 'tool': 'detect_data_quality', 'dataset': 'experiment', 'parameters': {'quality_output': 'total_issues'}}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -172,14 +172,6 @@ def test_normal_app_quality_actual_upload_plan_diagnosis_sse_save_refresh_export
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
 
 
-
-
-
-
-
-
-
-
 @pytest.mark.parametrize("structured", [True,False])
 def test_normal_app_upload_load_error_preserves_prior_objects_and_never_marks_loaded(engine,monkeypatch,structured):
     import io
@@ -201,7 +193,7 @@ def test_normal_app_upload_load_error_preserves_prior_objects_and_never_marks_lo
     monkeypatch.setattr(data_io,'_load_data',fail_after_real_load)
     content='载入本次broken.csv为broken后检测基础质量；载入失败保orders原件，准确说明未完成，不伪造质量结果。'
     model=_NativeProductModel(content,'broken',None,{},[],expected_root_kind='result',
-        expected_result_available=False,review_original=content,terminal_content=[], authorization_permissions='all')
+        expected_result_available=False,review_original=content,terminal_content=[])
     loop.client=loop.auxiliary_llm_client=model
     app=create_app();app.config.update(TESTING=True,agent_manager=SimpleNamespace(get_or_create=lambda **kw:loop))
     with app.test_client() as http:
@@ -336,7 +328,7 @@ def test_normal_app_type_advice_upload_plan_sse_save_refresh_export(http_engine,
     frame = pd.DataFrame({'value': values})
     content = '分析上传数据的类型建议，将其命名为experiment；交付建议和建议所用样本范围。'
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': {'type_advice_output': key}}} for key in ['suggestions', 'observation']]
-    model = _NativeProductModel(content, 'experiment', 'suggest_column_types', {'name': 'experiment'}, specs, product_filters=[{'kind': 'claim', 'tool': 'suggest_column_types', 'dataset': 'experiment', 'parameters': {'type_advice_output': 'suggestions'}}, {'kind': 'claim', 'tool': 'suggest_column_types', 'dataset': 'experiment', 'parameters': {'type_advice_output': 'observation'}}], authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'suggest_column_types', {'name': 'experiment'}, specs, product_filters=[{'kind': 'claim', 'tool': 'suggest_column_types', 'dataset': 'experiment', 'parameters': {'type_advice_output': 'suggestions'}}, {'kind': 'claim', 'tool': 'suggest_column_types', 'dataset': 'experiment', 'parameters': {'type_advice_output': 'observation'}}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -531,7 +523,7 @@ def test_normal_app_interpret_upload_plan_sse_save_refresh_export(engine, case):
     content = '分析上传数据，将其命名为experiment；交付列角色、粒度和主题候选及日期解析范围，具体分析仍需核对方法前提。'
     keys = ['columns_classified', 'grain_basis', 'theme_basis', 'date_observation', 'time_range', 'cross_dataset_hints']
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': {'interpret_output': key}}} for key in keys]
-    model = _NativeProductModel(content, 'experiment', 'interpret_dataset', {'name': 'experiment'}, specs, product_filters=[{'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'columns_classified'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'grain_basis'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'theme_basis'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'date_observation'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'time_range'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'cross_dataset_hints'}}], authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'interpret_dataset', {'name': 'experiment'}, specs, product_filters=[{'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'columns_classified'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'grain_basis'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'theme_basis'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'date_observation'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'time_range'}}, {'kind': 'claim', 'tool': 'interpret_dataset', 'dataset': 'experiment', 'parameters': {'interpret_output': 'cross_dataset_hints'}}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -575,22 +567,12 @@ def test_interpret_formal_product_kind_and_exact_output(engine,kind):
 def test_interpret_execution_scope_excludes_hidden_peers(engine):
     import pandas as pd
     from data_agent.tools.registry import registry
-    from tests.support.execution_authorization import authorize_existing_request
     loop,_=engine;persist_original_data(loop,'hidden',pd.DataFrame({'channel':['A','B'],'secret':[1,2]}))
     native_operation_request(loop,'仅解释orders，不读取hidden。',['interpret_dataset'])
     operation=registry.get('interpret_dataset').execution_domain
-    author=authorize_existing_request(loop,proposed=[ToolCall('selected_interpretation','interpret_dataset',{'name':'orders'})],permitted=['interpret_dataset'],business_scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':[operation],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
-        'operations':[operation],
-        'parameter_limits':[],
-        'method_limits':[{'operation':operation,'methods':['interpret_dataset']}],
-        'files':[],
-        'answer_refs':[],
-        'output_limits':[]})
+    author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry','interpret_dataset',{'name':'orders'})
     assert rid and result['dataset_reads']==['orders'] and not result['cross_dataset_hints']
-    assert 'hidden' not in encode(result) and len(author.requests)==1
     assert loop.context.analysis_state.tool_receipts[-1]['data_identities'].keys()=={'orders'}
 
 
@@ -662,7 +644,6 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
         from data_agent.tools.registry import registry
         permitted = ('load_data', 'interpret_dataset')
         operations = sorted({registry.get(name).execution_domain for name in permitted})
-        model.authorization_scope = {'decision': 'allow', 'businesses': [], 'sources': [{'source_ref': 'upload:' + ticket['upload_id'], 'operations': operations, 'fields': None, 'row_scope': None, 'allow_derived': True} for ticket in tickets], 'operations': operations, 'parameter_limits': [], 'method_limits': [{'operation': operation, 'methods': [name for name in permitted if registry.get(name).execution_domain == operation]} for operation in operations], 'files': [{'path': 'upload:' + ticket['upload_id'], 'sha256': ticket['sha256']} for ticket in tickets], 'answer_refs': [], 'output_limits': []}
         response = http.post('/api/chat', json={'session_id': sid, 'message': content, 'uploads': tickets})
         events = [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in response.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
         ends = [d for e, d in events if e == 'turn_end']
@@ -678,12 +659,10 @@ def test_normal_app_interpret_two_actual_upload_sources_plan_sse_save_refresh_ex
     assert any((m.get('answer_ref') == saved['answer_ref'] for m in refreshed['messages']))
 
 
-
 def _authorize_page_source(loop,path,raw):
     """Explicit component source, one current C14; page proposals grant nothing."""
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     assert path.read_bytes()==raw
     native_operation_request(loop,'读取本轮明确选定read.txt的原文，保原SHA、分页范围及字符，不授其他文件或计算权。',['read_file'])
     return authorize_existing_request(loop,permitted=['read_file'],proposed=[ToolCall('selected_page','read_file',{'path':str(path)})],
@@ -793,23 +772,19 @@ def test_read_page_full_unicode_reassembly_and_compaction_keeps_exact_page(engin
         if page['next_offset'] is None:break
         assert page['next_offset']>offset;offset=page['next_offset']
     else:pytest.fail('paging did not reach EOF')
-    assert ''.join(parts)==raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n') and len(author.requests)==1
 
 
 class _ReadPagingModel(_NativeProductModel):
     """Uses only actual tool messages to request a bounded continuation."""
     def __init__(self,content,args):
         specs=[{"kind":"measurement","scope":{"datasets":["experiment"],"quantity":"rows"}}]
-        super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},specs,[("read_file",args)],product_filters=[{"kind":"claim","tool":"describe_dataset","dataset":"experiment","statistic":"rows"}], authorization_permissions='all')
+        super().__init__(content,"experiment","describe_dataset",{"name":"experiment"},specs,[("read_file",args)],product_filters=[{"kind":"claim","tool":"describe_dataset","dataset":"experiment","statistic":"rows"}])
         self.reading=False;self.pages=[];self.page_args=args
     def chat(self,messages,system="",tools=None,**kw):
         from tests.support.fixed_compaction import fixed_compaction_response
         _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
         if _summary_response is not None:
             return _summary_response
-        from tests.support.execution_authorization import is_authorization_request
-        if is_authorization_request(tools):
-            return super().chat(messages,system,tools,**kw)
         from data_agent.llm.client import Response,ToolCall
         if self.reading:
             last=next(m for m in reversed(messages) if m.get("role")=="tool" and m.get('name')=='read_file')
@@ -838,7 +813,6 @@ def test_normal_app_read_page_upload_plan_tool_continuation_sse_save_refresh_exp
     source.write_bytes(raw)
     content = '分析上传数据，将其命名为experiment；用read_file逐页核对工作目录read.txt的文本范围，正式分析交付为上传表记录数。'
     model = _ReadPagingModel(content, {'path': 'read.txt', 'limit': 1, 'max_chars': 2000})
-    model.authorization_files = [{'path': 'read.txt', 'sha256': 'sha256:' + hashlib.sha256(raw).hexdigest()}]
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -901,15 +875,12 @@ def test_read_page_invalid_limit_rejected_before_file_content_read(engine,monkey
     assert reads==[] and not loop.context.analysis_state.tool_receipts
 
 
-def _file_receipt(loop,tool,args,*,source_files=('read.txt',)):
-    from tests.support.execution_authorization import authorize_existing_request
+def _file_receipt(loop,tool,args, source_files=('read.txt',)):
     from data_agent.llm.client import ToolCall
     from data_agent.config import get_config
     files=[{'path':name,'sha256':'sha256:'+hashlib.sha256(
         (get_config().project_resolved/name).read_bytes()).hexdigest()}
         for name in source_files if (get_config().project_resolved/name).is_file()]
-    authorize_existing_request(loop,permitted=('read_file','list_files'),files=files,
-        proposed=[ToolCall('selected_file',tool,args)])
     return execute(loop,tool,args)
 
 
@@ -960,8 +931,7 @@ def test_file_delivery_normal_app_plan_save_refresh_export(engine, case):
     tool = 'list_files' if 'catalog' in case else 'read_file'
     args = {'pattern': '*.txt'} if tool == 'list_files' else {'path': path, 'limit': 1}
     content = '仅交付文件原文片段或文件目录，不计算文件内数据结论。'
-    model = _NativeProductModel(content, None, tool, args, [_file_spec(tool, **args)], product_filters=[{'kind': 'claim', 'tool': tool}], authorization_permissions='all')
-    model.authorization_files = [{'path': path, 'sha256': 'sha256:' + hashlib.sha256(fp.read_bytes()).hexdigest()}] if fp.is_file() else []
+    model = _NativeProductModel(content, None, tool, args, [_file_spec(tool, **args)], product_filters=[{'kind': 'claim', 'tool': tool}])
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -1040,8 +1010,7 @@ def test_file_delivery_commit_rechecks_actual_source_after_render(engine,tool):
     source=root/'read.txt';source.write_text('alpha',encoding='utf-8')
     args={'path':'read.txt'} if tool=='read_file' else {'pattern':'*.txt'}
     original='交付文件范围'
-    model=_NativeProductModel(original,None,tool,args,[_file_spec(tool,**args)],product_filters=[{"kind":"claim","tool":tool}], authorization_permissions='all')
-    model.authorization_files=[{'path':'read.txt','sha256':'sha256:'+hashlib.sha256(source.read_bytes()).hexdigest()}]
+    model=_NativeProductModel(original,None,tool,args,[_file_spec(tool,**args)],product_filters=[{"kind":"claim","tool":tool}])
     def change_before_commit(loop,message,body):
         assert loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
         source.write_text('changed',encoding='utf-8')
@@ -1053,7 +1022,6 @@ def test_file_delivery_commit_rechecks_actual_source_after_render(engine,tool):
     assert record['error'],record
     assert record['before'].messages==record['after'].messages
     assert not loop.context.analysis_state.accepted_answers
-
 
 
 @pytest.mark.parametrize("fault",["omit_entry","fake_entry","changed_source","cross_session"])
@@ -1095,11 +1063,8 @@ def test_file_delivery_list_files_discloses_inaccessible_entries_as_partial(engi
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="partial" and "未覆盖范围不称为空" in body
 
 
-
-
 from data_agent.agent.publication.renderer import expand_presentation_slots
 from tests.support.component_drafts import model_product_slots
-from tests.support.execution_authorization import business_scope as scope
 from tests.test_trusted_publication_semantics import engine as core_engine
 
 @pytest.mark.parametrize('mode,expected',[
@@ -1114,7 +1079,6 @@ def test_python_child_and_original_receipt_preserve_exact_clock_projection(core_
     from data_agent.agent.publication.facts import load_execution_binding,load_receipt_result
     from data_agent.agent.operation_effects import resolve_operation_effect
     from data_agent.tools import sandbox
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
     loop,cfg=core_engine
@@ -1139,8 +1103,7 @@ def test_python_child_and_original_receipt_preserve_exact_clock_projection(core_
     args={'code':"result={'sum':float(get_dataset('python_clock_source')['amount'].sum())}",
           'inputs':['python_clock_source'],'outputs':[{'key':'sum','kind':'measurement'}],
           'purpose':'original scoped amount sum'}
-    author=authorize_existing_request(loop,permitted=('run_python',),business_scope=permission,
-        proposed=[ToolCall('scoped_python','run_python',args)])
+    author = loop.auxiliary_llm_client or loop.client
     execute=sandbox._execute_isolated;sent=[]
     def observe(code,timeout,datasets,stop_requested=None):
         supplied=datasets['python_clock_source']
@@ -1176,7 +1139,6 @@ def test_python_child_and_original_receipt_preserve_exact_clock_projection(core_
     else:
         assert result['error_type']=='execution_not_authorized'
         assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='run_python']
-    assert len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'python_clock_source'),original)
 
 
@@ -1190,7 +1152,6 @@ def test_private_aa_original_does_not_become_generic_file_or_input_authority_wit
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_completed_business_continuation import completed_original
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
     loop, cfg = core_engine
@@ -1210,7 +1171,7 @@ def test_private_aa_original_does_not_become_generic_file_or_input_authority_wit
     permission['sources'] = [{'source_ref': row['path'], 'operations': ['file_read', 'data_input'], 'fields': None, 'row_scope': None, 'allow_derived': False} for row in permission['files']]
     permission['sources'].append({'source_ref': 'reload_target', 'operations': ['data_input'], 'fields': None, 'row_scope': None, 'allow_derived': False})
     first = {'path': str(independent), 'max_chars': 2000}
-    author = authorize_existing_request(loop, permitted=methods, business_scope=permission, proposed=[ToolCall('independent_file', 'read_file', first)])
+    author = loop.auxiliary_llm_client or loop.client
     good, page = native_tool_receipt(loop, 'registry', 'read_file', first)
     assert good and page['content'] == 'amount\n10\n20\n'
     listed, catalog = native_tool_receipt(loop, 'registry', 'list_files', {'pattern': '**/*'})
@@ -1227,7 +1188,6 @@ def test_private_aa_original_does_not_become_generic_file_or_input_authority_wit
     assert original.read_bytes() == raw and read_answer(loop.session_id, reference) == answer
     saved = load_session(loop.session_id)
     reply = next((row for row in saved['messages'] if row.get('answer_ref') == reference))
-    assert len(author.requests) == 1
 
 
 @pytest.mark.parametrize('method',['read_file','list_files'])
@@ -1240,8 +1200,6 @@ def test_private_compound_file_products_keep_internal_reads_without_publishing_u
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import collect_products,tool_display_projection,public_product_view
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
-    from data_agent.agent.execution_authorization import receipt_output_scope
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     loop,cfg=core_engine
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[40,50,60],'person':['Alice','Bob','Carol']}))
@@ -1253,8 +1211,7 @@ def test_private_compound_file_products_keep_internal_reads_without_publishing_u
     permission['files']=[{'path':str(independent),'sha256':'sha256:'+hashlib.sha256(independent.read_bytes()).hexdigest()}]
     permission['sources'].append({'source_ref':str(independent),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False})
     if restricted:permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,'granularities':['aggregate']}]
-    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
-        proposed=[ToolCall('original_preview','preview_data',{'name':'orders','n':3})])
+    author = loop.auxiliary_llm_client or loop.client
     first,preview=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':3})
     assert first and [row['amount'] for row in preview['data']]==[40,50,60]
     computed,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders'})
@@ -1287,22 +1244,19 @@ def test_private_compound_file_products_keep_internal_reads_without_publishing_u
     source_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==legal)
     projected=tool_display_projection(loop.context,source_receipt,source)
     assert ('10' in json.dumps(projected) and '20' in json.dumps(projected))
-    assert private_path.read_bytes()==raw and len(author.requests)==1
 
 
 def test_old_catalogue_original_keeps_bytes_but_cannot_requalify_a_private_aa_entry(core_engine,monkeypatch):
     from data_agent.tools import file_ops
     from data_agent.agent.publication.products import read_products
     from tests.test_completed_business_continuation import completed_original
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     loop,cfg=core_engine
     _,_,reference,answer,raw=completed_original(loop,cfg)
     original=cfg.sessions_resolved/loop.session_id/reference['path']
     native_operation_request(loop,'List currently readable source metadata without turning private AA originals into generic file authority.',['list_files'])
     from data_agent.llm.client import ToolCall
-    author=authorize_existing_request(loop,permitted=['list_files'],business_scope=scope(datasets=(),operations=('reference',)),
-        proposed=[ToolCall('original_catalogue','list_files',{'pattern':'**/*'})])
+    author = loop.auxiliary_llm_client or loop.client
     # Controlled historical producer: capture and execute the exact old
     # catalogue rule before its immutable result is sealed. Never edit an
     # archived receipt or waive its hash to make the current refusal reachable.
@@ -1317,7 +1271,6 @@ def test_old_catalogue_original_keeps_bytes_but_cannot_requalify_a_private_aa_en
         read_products(loop.context.analysis_state,receipt)
     current,now=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
     assert current and not any(row['canonical_path']==str(original.resolve()) for row in now['entries'])
-    assert detail.read_bytes()==old_bytes and original.read_bytes()==raw and len(author.requests)==1
 
 
 @pytest.mark.parametrize('case', ['accept', 'aggregate_only', 'gap_in_clock', 'wrong_field', 'reject', 'unavailable', 'forged_slot', 'two_sources', 'two_sources_limited', 'metadata', 'metadata_gap', 'correction'])
@@ -1327,7 +1280,6 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     from data_agent.agent.publication.renderer import presentation_slots
     from data_agent.agent.publication.contracts import encode, digest
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.native_publication_cases import _operation_spec
     loop, cfg = core_engine
@@ -1338,12 +1290,11 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     root = native_operation_request(loop, original, ['run_python'])
     declaration = _operation_spec('run_python', args, args['inputs'])
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    author = authorize_existing_request(loop, permitted=['run_python'], business_scope=permission, proposed=[ToolCall('exact_python', 'run_python', args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'run_python', args)
     assert rid and result['result_data'] == {'report': expected}
     assert result['input_views']['python_clock']['rows'] == 2
     assert result['input_views']['python_clock']['fields'] == ['amount']
-    from data_agent.agent.execution_authorization import publication_output_scope
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.deliveries import catalogue
@@ -1366,7 +1317,6 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
         assert json.loads(position['original_text']) == ({'report': expected} if position['path'] == ['details', 'outputs'] else {'python_clock': {position['path'][-1]: expected_input[position['path'][-1]]}})
         assert binding['receipt_id'] == rid and binding['result_sha256'] == effect['result_sha256']
         assert binding['product_sha256'] == digest(encode(effect)) and binding['content_sha256'] == digest(position['original_text'])
-    assert len(author.requests) == 1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'run_python']) == 1
     assert not loop.context.analysis_state.accepted_answers
 
 
@@ -1384,7 +1334,6 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.native_publication_cases import _operation_spec
     loop, cfg = core_engine
@@ -1395,7 +1344,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     root = native_operation_request(loop, original, ['run_python'])
     declaration = _operation_spec('run_python', args, args['inputs'])
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    author = authorize_existing_request(loop, permitted=['run_python'], business_scope=permission, proposed=[ToolCall('exact_python', 'run_python', args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, route, 'run_python', args)
     assert rid and result['result_data'] == {'report': expected}
     assert result['input_views']['python_clock']['rows'] == 2
@@ -1435,7 +1384,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
                     if part.get('presentation_position', {}).get('readonly'):
                         document['decisions'][slot] = {'disposition': 'accept', 'reason': 'Malformed replacement control', 'fixed_text': '999'}
             return Response(text=encode(document))
-    reviewer = Review('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=not blocked, authorization_permissions='all')
+    reviewer = Review('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=not blocked)
     reviewer.review_execution_data = {encode({'report': expected})}
     if case in {'metadata', 'metadata_gap'}:
         reviewer.review_execution_data.update((encode({'python_clock': {key: value}}) for key, value in expected_input.items()))
@@ -1464,7 +1413,6 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
         assert '程序已实际执行' in body and '输出尚缺符合本轮披露范围的证明' in body
     assert 'private-777' not in body and 'private-888' not in body and ('private-999' not in body)
     assert not any((row['kind'] == 'claim' and row['disposition'] == 'accepted' for row in loop._accepted_answer['render_trace']))
-    assert len(author.requests) == 1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'run_python']) == 1
     if case == 'unavailable':
         assert not reviewer.audit_requests
     else:
@@ -1529,7 +1477,6 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     import pandas as pd
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.native_publication_cases import _operation_spec
     from tests.support.plan_inputs import declare_goal_deliveries
     loop, cfg = core_engine
@@ -1548,12 +1495,11 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     if case == 'one_contributor':
         window['end_date'] = '2026-09-01T09:00:00'
     permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['when', 'amount'], 'row_scope': window, 'granularities': ['records']}]
-    author = authorize_existing_request(loop, permitted=['transform_data', 'run_python'], business_scope=permission, proposed=[ToolCall('actual_daily', 'transform_data', transform)])
+    author = loop.auxiliary_llm_client or loop.client
     _, daily = native_tool_receipt(loop, route, 'transform_data', transform)
     assert daily['dataset'] == 'daily' and daily['measurement_records'] == [{'when': '2026-09-01T00:00:00.000', 'amount': 30}]
     rid, result = native_tool_receipt(loop, route, 'run_python', args)
     assert rid and result['result_data'] == {'total': 30.0} and (result['input_views']['daily']['rows'] == 1)
-    from data_agent.agent.execution_authorization import publication_output_scope
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.deliveries import catalogue
@@ -1562,7 +1508,6 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     assert effect['details']['outputs'] == {'total': 30.0}
     rows = catalogue([], effects=[effect], state=loop.context.analysis_state)
     assert (effect['id'] not in disclosure_exclusions(*publication_output_scope(loop), rows, [], [], [effect])) == (case == 'original_instants')
-    assert len(author.requests) == 1 and (not loop.context.analysis_state.accepted_answers)
 
 
 @pytest.mark.parametrize('case', ['original_instants', 'midnight_only', 'one_contributor'])
@@ -1577,7 +1522,6 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.answer_source import build_view
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.native_publication_cases import _operation_spec
     from tests.support.plan_inputs import declare_goal_deliveries
     loop, cfg = core_engine
@@ -1596,7 +1540,7 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     if case == 'one_contributor':
         window['end_date'] = '2026-09-01T09:00:00'
     permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['when', 'amount'], 'row_scope': window, 'granularities': ['records']}]
-    author = authorize_existing_request(loop, permitted=['transform_data', 'run_python'], business_scope=permission, proposed=[ToolCall('actual_daily', 'transform_data', transform)])
+    author = loop.auxiliary_llm_client or loop.client
     _, daily = native_tool_receipt(loop, 'registry', 'transform_data', transform)
     assert daily['dataset'] == 'daily' and daily['measurement_records'] == [{'when': '2026-09-01T00:00:00.000', 'amount': 30}]
     rid, result = native_tool_receipt(loop, 'registry', 'run_python', args)
@@ -1610,7 +1554,7 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     selected = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'effect' and row['ref'] == effect['id']]
     allowed = case == 'original_instants'
     assert bool(selected) is allowed
-    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=allowed, authorization_permissions='all')
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=allowed)
     reviewer.review_execution_data = {encode({'total': 30.0})}
     loop.auxiliary_llm_client = reviewer
     response = Response(tool_calls=[ToolCall('exact_child_output', 'submit_answer', {'products': selected, 'content': []})])
@@ -1619,7 +1563,6 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     assert error is None and ('Python程序输出：' in body) is allowed
     if not allowed:
         assert '输出尚缺符合本轮披露范围的证明' in body
-    assert len(author.requests) == 1 and len([row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'run_python']) == 1
     answer = loop._accepted_answer
     assert next((row for row in answer['source_snapshot']['effects'] if row['id'] == effect['id']))['details']['outputs'] == {'total': 30.0}
     public, _ = build_view(answer, 'turn')

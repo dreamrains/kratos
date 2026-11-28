@@ -62,7 +62,6 @@ def test_dimensional_comparison_uses_current_fact_refs_and_rejects_wrong_delta(e
     with pytest.raises(ValueError):resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
-
 def test_dimensional_result_does_not_steal_simple_action_gap(engine):
     loop,_=_actual_comparisons(engine);_dimensional(loop);action=_action(loop)
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
@@ -70,7 +69,6 @@ def test_dimensional_result_does_not_steal_simple_action_gap(engine):
     assert has_number(body, 'revenue / paid：差值', -430) and has_number(body, 'amount：后期', 11)
     assert sum(t["kind"]=="gap" and t["ref"]==action for t in answer["render_trace"])==1
     assert next(o for o in answer["requirement_outcomes"] if o["requirement_id"]==action)["status"]=="failed"
-
 
 
 def test_two_independent_comparisons_keep_values_and_more_than_two_rows(engine):
@@ -85,7 +83,6 @@ def test_two_independent_comparisons_keep_values_and_more_than_two_rows(engine):
     assert all(c["scope"]["dataset"]!="合计" for c in host.as_dict()["claims"])
 
 
-
 def test_action_request_keeps_independent_comparisons_and_binds_one_gap(engine):
     loop,_=_actual_comparisons(engine);action=_action(loop)
     host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
@@ -94,7 +91,6 @@ def test_action_request_keeps_independent_comparisons_and_binds_one_gap(engine):
     malformed=json.loads(_v2_draft(host));malformed["sections"].append({"requirement_ids":["old-action"],"parts":[{"kind":"text","purpose":"conditional_action","text":"立即执行。","claim_refs":[]}]})
     body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(json.dumps(malformed)).get('sections', []));assert error is None and "立即执行。" not in body
     assert any(i["code"]=="unknown_requirement_ref" for i in loop._accepted_answer["issues"])
-
 
 
 def test_multiple_user_action_clauses_are_quoted_without_choosing_a_branch(engine):
@@ -114,7 +110,6 @@ def test_multiple_user_action_clauses_are_quoted_without_choosing_a_branch(engin
     refused=compose_component(PublicationService(host,auditor=reviewer("reject",[])), sections=_component_json.loads(json.dumps(bad)).get('sections', [])).as_dict()
     assert "立即增加预算。" not in refused["body"] and has_number(refused["body"], 'amount：后期', 22)
     assert all(o["status"]=="failed" for o in refused["requirement_outcomes"] if o["requirement_id"] in current)
-
 
 
 def test_terminal_host_comparison_does_not_depend_on_prose_gate(engine,monkeypatch):
@@ -222,7 +217,6 @@ def test_evidence_records_do_not_hide_distinct_comparison_windows_or_duplicate_r
     assert {c["value"] for c in changed.as_dict()["claims"] if c["label"]=="前期含首尾日数"}=={1,2}
 
 
-
 def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine):
     import pandas as pd
     loop,_=_actual_comparisons(engine)
@@ -259,7 +253,6 @@ def test_python_calculation_does_not_hide_six_native_comparison_receipts(engine)
     assert all(o["status"]=="answered" for o in loop._accepted_answer["requirement_outcomes"])
 
 
-
 def test_one_broken_source_only_loses_its_own_rows(engine):
     loop,cfg=_actual_comparisons(engine,deliveries=_WHOLE_COMPARISON_GOALS)
     receipt=loop.context.analysis_state.tool_receipts[-1]
@@ -270,7 +263,6 @@ def test_one_broken_source_only_loses_its_own_rows(engine):
     assert has_record(body,{'前期合计':10,'后期合计':11,'差值':1,'前期有效数':3,'后期有效数':4})
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in host.as_dict()['requirements'] if r['text']=='比较 src_2'))['status']=='evidence_insufficient'
     assert [o["status"] for o in loop._accepted_answer["requirement_outcomes"]]==["answered","evidence_insufficient"]
-
 
 
 def test_forged_difference_or_binding_does_not_publish(engine):
@@ -290,7 +282,6 @@ def test_forged_difference_or_binding_does_not_publish(engine):
     assert any(i["code"]=="unbound_deliverable_ref" for i in loop._accepted_answer["issues"])
 
 
-
 def test_zero_denominator_keeps_absolute_result_and_other_source(engine):
     import pandas as pd
     loop,_=_actual_comparisons(engine,frames={1:pd.DataFrame({"date":pd.to_datetime(["2026-09-01"]*2+["2026-09-02"]*3),"amount":[0,0,1,1,3]})})
@@ -300,7 +291,6 @@ def test_zero_denominator_keeps_absolute_result_and_other_source(engine):
     body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
     assert has_pair(body,'amount：相对变化','未知') or 'amount：相对变化：未知' in visible_text(body)
     assert has_number(body, 'amount：后期', 22)
-
 
 
 def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engine):
@@ -320,7 +310,6 @@ def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engi
     changed=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=changed,delivery_projection=projection,sections=_component_json.loads(_v2_draft(changed)).get('sections', []));assert error is None
     assert has_record(body,{'前期合计':21,'后期合计':25,'差值':4})
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in changed.as_dict()['requirements'] if r['text']=='比较 src_2'))['status']=='failed'
-
 
 
 def test_current_registered_chart_is_linked_only_to_matching_comparison(engine,monkeypatch):

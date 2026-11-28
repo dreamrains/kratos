@@ -58,7 +58,6 @@ def _h_original_cold_answer(loop, answer, texts):
     return cold
 
 
-
 @pytest.mark.parametrize('route,source',[('direct','current'),('registry','current'),('registry','changed_version'),('registry','missing_original')])
 def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engine,tmp_path,route,source):
     from data_agent.agent.hypotheses import persist_hypothesis_set,hydrate_hypothesis_refs
@@ -127,9 +126,9 @@ def test_original_q14_normal_competing_hypotheses_actual_evidence_and_unresolved
     actions=[('propose_hypotheses',{'data':'sales','candidates':[{'statement':text,'claim_type':kind,'target_metrics':['amount']} for text,kind in [(descriptive,'descriptive'),(causal,'causal'),(noise,'causal')]]}),
         ('compare_periods',{'name':'sales','date_col':'day','metrics':'amount','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'})]
     model=_NativeProductModel(content,'sales',actions[-1][0],actions[-1][1],[],actions[:-1],expected_result_available=False,
-        terminal_content=[{'purpose':'limitation','text':'渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。'}], authorization_permissions='all')
+        terminal_content=[{'purpose':'limitation','text':'渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。'}])
     model.hypothesis_relations={descriptive:'supported',causal:'unresolved',noise:'unresolved'}
-    reviewer=_HOriginalPublicReview(content,texts=['渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。'],expected_result_available=False, authorization_permissions=('load_data','start_analysis','propose_hypotheses','compare_periods','tool_search'))
+    reviewer=_HOriginalPublicReview(content,texts=['渠道与噪声是未决的竞争解释；当前描述比较未执行因果识别，原因仍未完成。'],expected_result_available=False)
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[pd.DataFrame({'day':pd.date_range('2026-09-01',periods=3),'amount':[10.,20.,30.]})],'original_q14_hypotheses',auxiliary_client=reviewer)
     sets=hydrate_hypothesis_refs(loop.context.analysis_state.hypothesis_sets);h=sets[-1]['hypotheses']
     (tmp_path/'q14-normal-hypotheses.json').write_text(json.dumps({'hypotheses':sets,'answer':answer,'calls':model.calls,'Provider':0},ensure_ascii=False,indent=2),encoding='utf-8')
@@ -277,11 +276,10 @@ def _h_lean_relation(view, part):
 
 class _HOriginalPublicReview:
     """Separate original host assertions and finite actual SDK verdict author."""
-    def __init__(self, content, *, permitted_unknown=False, texts=(), expected_result_available=None, proof_required=False,review_proposals=None, authorization_permissions='none'):
-        from tests.support.execution_authorization import FixedAuthorizationClient
+    def __init__(self, content, *, permitted_unknown=False, texts=(), expected_result_available=None, proof_required=False,review_proposals=None):
         self.review_proposals=review_proposals or [dict(kind='hypothesis',scope=dict(datasets=['sales'],metrics=['amount']))]
         self.content=content; self.permitted_unknown=permitted_unknown; self.texts=set(texts)
-        self.front=FixedAuthorizationClient(permitted=authorization_permissions)
+        self.front=self
         self.audit_requests=[]; self.host_requests=[]
         self.expected_result_available=expected_result_available
         self.proof_required=proof_required
@@ -312,8 +310,6 @@ class _HOriginalPublicReview:
         from tests.support.fixed_compaction import fixed_compaction_response
         summary=fixed_compaction_response(self, messages, system=system, tools=tools, **kwargs)
         if summary is not None: return summary
-        from tests.support.execution_authorization import is_authorization_request
-        if is_authorization_request(tools): return self.front.chat(messages, system=system, tools=tools, **kwargs)
         from data_agent.agent.publication.live_review import INSTRUCTIONS
         from data_agent.llm.client import Response
         from copy import deepcopy
@@ -493,10 +489,10 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
         terminal_content=[{'purpose':'interpretation','text':'整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'}],
         product_filters=[dict(kind='claim',tool='analyze_time_series',dataset='sales',parameters={'time_series_output':'trend'}),
             dict(kind='claim',tool='compare_periods',dataset='sales',parameters={'comparison_output':'comparison'})],
-        batch_actions=True, authorization_permissions='all')
+        batch_actions=True)
     model.hypothesis_relations={descriptive:'supported',causal:'unresolved'}
     frame=pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,3.,1.,3.]})
-    reviewer=_HOriginalPublicReview(content,permitted_unknown=True,texts=['整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'], authorization_permissions=('load_data','start_analysis','propose_hypotheses','analyze_time_series','compare_periods','record_evidence_record','tool_search'))
+    reviewer=_HOriginalPublicReview(content,permitted_unknown=True,texts=['整体趋势与分期总量回答不同问题；两期合计一致不能消除逐日波动，也不能识别渠道成因，竞争解释保持未决。'])
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_h_dependency',auxiliary_client=reviewer)
     state=loop.context.analysis_state;root=engine[1].sessions_resolved/loop.session_id
     retained={p['ref'] for p in answer['render_trace'] if p['kind']=='claim' and p['disposition']=='accepted'}
@@ -569,7 +565,7 @@ def test_original_h_normal_conflict_then_dependency_loss_and_cold_history(engine
     assert any(m.get('answer_id')==answer['answer_id'] and m['content']==answer['body'] for m in history['messages'])
     new_content='改为计算sales的amount当前合计，不继承旧假设状态。'
     next_model=_NativeOriginalModel(new_content,'sales','describe_dataset',{'name':'sales','record_count':True,'sum_columns':['amount']},[],
-        product_filters=[dict(kind='claim',tool='describe_dataset',dataset='sales',statistic='sum',metric='amount')],authorization_permissions=('describe_dataset','tool_search'))
+        product_filters=[dict(kind='claim',tool='describe_dataset',dataset='sales',statistic='sum',metric='amount')])
     declare_review_original(next_model,original=content)
     next_model.review_hypotheses.update({descriptive,causal})
     loop=app.config['agent_manager'].get_or_create(loop.session_id);loop.client=loop.auxiliary_llm_client=next_model
@@ -748,7 +744,7 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
         if source!='changed_version':
             actions.append(('analyze_time_series', {'name': 'sales', 'date_col': 'day', 'value_col': 'amount'}))
         author = ReturnAuthor(content, actions, tuple(tool for tool, _ in actions), parts, select=None)
-        reviewer = _HOriginalPublicReview(content, permitted_unknown=True, texts=[p['text'] for p in parts], authorization_permissions=('start_analysis','propose_hypotheses','analyze_time_series','tool_search'))
+        reviewer = _HOriginalPublicReview(content, permitted_unknown=True, texts=[p['text'] for p in parts])
         loop.client = fixed_client(author, requests)
         loop.auxiliary_llm_client = fixed_client(reviewer, requests)
         with observe_review(reviewer):
@@ -816,14 +812,14 @@ def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tm
     content_parts=[{'purpose':'interpretation','text':text}]
     if case=='distinguishing_steps':content_parts.append({'purpose':'conditional_action','text':'下一步先按segment分组核对day窗口及orders基线，再补充对照分组与分配信息设计区分性检验；目前未执行这些步骤，渠道成因仍未决。'})
     model=_NativeOriginalModel(content,'',actions[-1][0],actions[-1][1],[],actions[:-1],
-        batch_actions=True, terminal_content=content_parts, authorization_permissions='all')
+        batch_actions=True, terminal_content=content_parts)
     model.coalesce_tools = {name for name, _ in actions}
     model.hypothesis_relations={statement(n):'supported' if n==selected else 'unresolved' for n in names}
     model.hypothesis_relations.update({causal(n):'unresolved' for n in names})
     frame=(pd.DataFrame({'day':pd.date_range('2026-09-01',periods=60),'amount':list(range(1,61)),
         'orders':[i/10 for i in range(1,61)],'segment':['A','B']*30}) if case=='distinguishing_steps' else
         pd.DataFrame({'day':pd.date_range('2026-09-01',periods=4),'amount':[1.,2.,3.,4.],'orders':[1.,1.,2.,2.],'segment':['A','B','A','B']}))
-    reviewer=_HOriginalPublicReview(content,permitted_unknown=True,texts=[p['text'] for p in content_parts], authorization_permissions=('load_data','start_analysis','propose_hypotheses','describe_dataset','compare_periods','record_evidence_record','preview_data','tool_search'))
+    reviewer=_HOriginalPublicReview(content,permitted_unknown=True,texts=[p['text'] for p in content_parts])
     loop,answer=_joint_http_answer(engine,tmp_path,model,names,[frame]*len(names),'h_actual_'+case,auxiliary_client=reviewer)
     state=loop.context.analysis_state;records=hydrate_refs(state.evidence_records);hypotheses=hydrate_hypothesis_refs(state.hypothesis_sets)
     from collections import Counter
@@ -831,8 +827,7 @@ def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tm
     proposed_calls=Counter(model.calls)
     for tool in ('propose_hypotheses','compare_periods','record_evidence_record'):
         assert actual_calls[tool]==proposed_calls[tool]
-    assert len(reviewer.front.requests)==1
-    assert 'compare_periods' in {t['name'] for t in reviewer.front.requests[0]['tool_catalog'].values()}
+    assert actual_calls['compare_periods']>=1
     relations={p['ref']:p for p in answer['render_trace'] if p['kind']=='hypothesis'}
     statements={h['claim']:h['id'] for hs in hypotheses for h in hs['hypotheses']}
     # Full free statements are reviewed once; changed/trend rules and record
@@ -873,7 +868,6 @@ def test_original_h02_h03_h12_normal_real_producers_and_current_answer(engine,tm
 @pytest.mark.parametrize('report_order',[('report_A_amount','report_B_amount'),('report_B_amount','report_A_amount')])
 def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,tmp_path,report_order):
     from copy import deepcopy
-    from tests.support.execution_authorization import FixedAuthorizationClient,is_authorization_request
     from tests.support.audit_return import document,response
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     from data_agent.agent.hypotheses import hydrate_hypothesis_refs
@@ -921,11 +915,11 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     main=ReportAuthor(content,'reconciliation',actions[-1][0],actions[-1][1],specs,actions[:-1],
         product_filters=[dict(kind='claim',tool='describe_dataset',dataset='reconciliation',statistic='sum',metric=metric)
             for metric in report_order],terminal_content=[dict(purpose='interpretation',text=interpretation)],
-        batch_actions=True, authorization_permissions='all')
+        batch_actions=True)
     main.coalesce_tools = {'propose_hypotheses', 'describe_dataset'}
     class IndependentReview:
         def __init__(self):
-            self.front=FixedAuthorizationClient(permitted=('load_data','start_analysis','propose_hypotheses','describe_dataset','tool_search'))
+
             self.requests=[];self.host_requests=[]
         def observe_host_review(self,request):
             from data_agent.agent.publication.live_review import scoped_request
@@ -968,8 +962,6 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
             from tests.support.fixed_compaction import fixed_compaction_response
             summary=fixed_compaction_response(self,messages,system=system,tools=tools,**kwargs)
             if summary is not None:return summary
-            if is_authorization_request(tools):
-                return self.front.chat(messages,system=system,tools=tools,**kwargs)
             assert system==INSTRUCTIONS,'Independent review never falls back to main'
             public=json.loads(messages[-1]['content']);self.requests.append(deepcopy(public))
             from data_agent.llm.client import Response
@@ -1006,23 +998,22 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     sdk = []
     loop,answer=_joint_http_answer(engine,tmp_path,main,['reconciliation'],[frame],sid,
                                   auxiliary_client=auxiliary,sdk_requests=sdk)
-    assert len(auxiliary.front.requests)==1 and len(auxiliary.requests)==1
-    authorization, = [r for r in sdk if r['purpose'] == 'execution_authorization']
-    authorization_input=json.loads(authorization['messages'][-1]['content'])
-    offered=authorization_input['proposed_actions']
-    upload,=authorization_input['current_uploads']['uploads']
-    assert [p['name'] for p in offered.values()]==['load_data']
-    assert next(iter(offered.values()))['action']=={'action':'load_data','arguments':{
-        'name':'reconciliation','source':'upload:'+upload['upload_id'],'context':'','fmt':''}}
+    assert len(auxiliary.requests)==1
+    # The host grants this session's claimed ticket directly, so the actual
+    # load receipt is the alias evidence (P1-07/08).
+    from data_agent.session.uploads import session_upload_tickets
+    upload,=session_upload_tickets(loop.session_id)
     from hashlib import sha256
     assert upload['filename']=='reconciliation.csv' and upload['sha256']=='sha256:'+sha256(frame.to_csv(index=False).encode('utf-8')).hexdigest()
+    loads=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
+    assert len(loads)==1 and loads[0]['arguments']=={
+        'name':'reconciliation','source':'upload:'+upload['upload_id']}
     root=next(r for r in loop.context.analysis_state.answer_requirements if r.get('request_root'))
-    assert {'inspection','hypotheses','business_change','data_input'}==set(root['execution_authorization']['business_scope']['operations'])
-    assert len(auxiliary.front.requests)==1
+    from data_agent.agent.request_context import request_source_view
     registration, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
     assert registration['arguments']['datasets'] == actions[0][1]['datasets']
     assert registration['arguments']['obligations'] == [
-        {'kind':spec['kind'],'scope':spec['scope'],'source_ref':authorization_input['current_request']['message_ref']}
+        {'kind':spec['kind'],'scope':spec['scope'],'source_ref':request_source_view(loop)['message_ref']}
         for spec in specs]
     sums={c['target']['metric']:c for c in answer['source_snapshot']['claims']
         if c.get('target',{}).get('dataset')=='reconciliation' and c['target'].get('statistic')=='sum'}
@@ -1076,8 +1067,6 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
         input=content,source=[dict(row,day=row['day'].isoformat()) for row in frame.to_dict('records')],report_order=report_order,answer=answer,
         hypotheses=hypotheses,receipts=receipts,actual_public_review=auxiliary.requests,
         main_auxiliary_distinct=main is not auxiliary,Provider=0,remote_MCP=0),ensure_ascii=False,indent=2),encoding='utf-8')
-
-
 
 
 def _qualify_h03_legacy_execution_metadata_reader():
@@ -1146,14 +1135,11 @@ def qualify_hypothesis_receipt_boundaries(loop,answer,reviewer,monkeypatch):
         phases.append(dict(phase=label,warm=warm,cold=cold))
     with use_agent_context(loop.context):
         observe('original_actual_receipt',True)
-        from tests.support.execution_authorization import FixedAuthorizationClient
-        loop.auxiliary_llm_client=FixedAuthorizationClient(permitted=('describe_dataset',),source_refs=('sales',))
         unit_request(loop,'独立业务只核sales实际记录数，不改原假设关系。')
         rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'sales','record_count':True,'sum_columns':[]})
         assert rid and result['shape']['rows']==4
         assert state.active_business_requirement_id!=owner
         observe('different_business_actual_count',True)
-        loop.auxiliary_llm_client=FixedAuthorizationClient(permitted=('continue_analysis','describe_dataset'),source_refs=('sales',))
         unit_request(loop,'继续原竞争假设业务，另测全表amount统计，旧关系按实际新增测量重核。')
         rid,result=native_tool_receipt(loop,'registry','continue_analysis',{'task_id':owner})
         assert rid and result['business_requirement_id']==owner
@@ -1184,7 +1170,7 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
                 if selection == 'omitted':
                     del terminal['products']
             return returned
-    author = Author(content, 'sales', 'compare_periods', args, [declaration], actions, authorization_permissions='all')
+    author = Author(content, 'sales', 'compare_periods', args, [declaration], actions)
     class Review(_HOriginalPublicReview):
         def chat(self, messages, system='', tools=None, **kwargs):
             from data_agent.agent.publication.live_review import INSTRUCTIONS
@@ -1192,7 +1178,7 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
                 raise OSError('Original single review unavailable')
             return super().chat(messages, system=system, tools=tools, **kwargs)
     review = Review(content, permitted_unknown=case!='proof_unresolved', proof_required=case=='proof_unresolved',
-                    expected_result_available=False if case=='proof_unresolved' else None, authorization_permissions=('load_data','start_analysis','propose_hypotheses','compare_periods','tool_search'))
+                    expected_result_available=False if case=='proof_unresolved' else None)
     loop, answer = _joint_http_answer(engine, tmp_path, author, ['sales'],
         [pd.DataFrame(dict(day=pd.date_range('2026-09-01', periods=4), amount=[1.,2.,3.,4.]))],
         'hypothesis_formal_'+case, auxiliary_client=review)
@@ -1214,7 +1200,6 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
     else:
         assert outcome['status']!='answered' and relation['disposition']!='accepted'
         assert not relation.get('delivery_ids')
-    assert len(author.authorization_requests)==0 and len(review.front.requests)==1
     assert [name for name in author.calls if name not in {'tool_search','load_data'}]==['start_analysis','propose_hypotheses','compare_periods']
     assert not any(claim.get('derivation',{}).get('operator')=='hypothesis_relation' for claim in answer['source_snapshot']['claims'])
     cold = _h_original_cold_answer(loop, answer, [statement] if case in {'permitted_unknown','refuted'} else [])

@@ -200,7 +200,6 @@ def test_live_correction_keeps_exact_proven_ratio_without_reauthoring_it(keep):
 def test_permission_author_routes_the_actual_current_review_once(route):
     from data_agent.agent.publication.live_review import INSTRUCTIONS
     from data_agent.llm.client import Response
-    from tests.test_execution_authorization import PermissionClient
     client = PermissionClient()
     request_body = {'schema': AUDIT_REQUEST_SCHEMA, 'parts': []}
     messages = [{'role': 'user', 'content': encode(request_body)}]
@@ -273,7 +272,6 @@ def test_current_review_frame_is_host_identity_captured_at_response_creation(fau
     elif fault == 'missing_expected_frame': expected = None
     elif fault == 'foreign_frame': bound = review_frame(_scoped('另一咨询。', curve=False))
     elif fault == 'main_purpose': purpose = 'main'
-    elif fault == 'authorization_purpose': purpose = 'execution_authorization'
     elif fault == 'changed_request': actual['parts'][0]['text'] = '被改写的请求。'
     else: raw.update(schema='publication_review_return.v4', request_digest=digest(encode(q)))
     with bind_request_purpose(purpose), bind_request_frame(bound):

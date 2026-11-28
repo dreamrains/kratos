@@ -37,7 +37,7 @@ class AdviceAuthor(_NativeProductModel):
             'inputs':['sales'],'outputs':[{'key':'trial','kind':'measurement'}]} if prohibited else args)
         super().__init__(original,'sales',tool,actual,[],preparatory_calls=before,
             terminal_content=[{'purpose':'conditional_action','text':p} for p in parts],
-            expected_result_available=complete,authorization_permissions=('load_data','compare_periods','tool_search'))
+            expected_result_available=complete)
         self.rejected=set(rejected)
 
     def review_live(self,view):
@@ -55,7 +55,6 @@ def _normal(engine,tmp_path,original,parts,**kwargs):
     author=AdviceAuthor(original,parts,**kwargs)
     loop,answer=_joint_http_answer(engine,tmp_path,author,['sales'],[_frame()],
         'rec_'+tmp_path.name.replace('.','_'),sdk_requests=[])
-    assert len(author.authorization_requests)==len(author.audit_requests)==1
     assert author.calls.count('load_data')==author.calls.count('compare_periods')==1
     assert not any(n in author.calls for n in ('start_analysis','propose_hypotheses','record_evidence_record'))
     return loop,answer,author
@@ -188,14 +187,12 @@ def test_source_free_consultation_delivers_specific_steps_and_the_same_reviewed_
         [],review_original=original,
         terminal_content=[{'purpose':'knowledge','text':explanation},{'purpose':'conditional_action','text':guidance}],
         product_filters=[{'kind':'claim','tool':'describe_dataset','statistic':'rows'}] if mixed else [],
-        expected_result_available=True,authorization_permissions=('describe_dataset',) if mixed else 'none')
+        expected_result_available=True if mixed else 'none')
     sdk=[]
     result=native_http_turn(fixed_client(author,sdk),loop.session_id if mixed else loop.session_id+'_consultation',original)
     answer=result['answer'];active=result['loop']
     assert answer and explanation in answer['body'] and guidance in answer['body']
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
-    assert len(author.authorization_requests)==int(mixed) and len(author.audit_requests)==1
-    assert [call['purpose'] for call in sdk].count('execution_authorization')==int(mixed)
     assert [call['purpose'] for call in sdk].count('publication_review')==1
     assert not any(name in author.calls for name in ('start_analysis','propose_hypotheses','ask_user_question'))
     assert [receipt['tool_name'] for receipt in active.context.analysis_state.tool_receipts]==(['describe_dataset'] if mixed else [])

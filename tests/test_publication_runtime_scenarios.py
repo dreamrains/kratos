@@ -88,8 +88,8 @@ def test_normal_app_sensitivity_actual_upload_plan_visible_unknown_and_export(ht
     outputs = ['baseline_total' if reverse else 'baseline', 'breakdown']
     specs = [{'kind': 'scenario', 'scope': {'datasets': ['experiment'], 'metrics': ['amount'], 'parameters': dict(params, simulation_output=output)}} for output in outputs]
     content = '处理上传数据，将其命名为experiment；按指定敏感性算术情景保留基线与全部分组，不能反推的结果显示未知。'
-    model = _NativeProductModel(content, 'experiment', 'what_if_simulation', args, specs, expected_result_available=case != 'zero_reverse', authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', 'what_if_simulation', deepcopy(args), deepcopy(specs), expected_result_available=case != 'zero_reverse', authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'what_if_simulation', args, specs, expected_result_available=case != 'zero_reverse')
+    auxiliary = _NativeProductModel(content, 'experiment', 'what_if_simulation', deepcopy(args), deepcopy(specs), expected_result_available=case != 'zero_reverse')
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = app_with_manager(manager)
     sid = 's3_sensitivity_' + case
@@ -244,8 +244,8 @@ def test_normal_app_model_scenario_reuses_actual_trained_model_and_persists(http
     content = '处理上传数据，将其命名为experiment；先训练当前回归模型，再给x加10%的模型情景均值和差值，不作因果推断。'
     specs = [{'kind': 'scenario', 'scope': {'datasets': ['experiment'], 'metrics': ['target'], 'parameters': {'simulation_mode': 'predict', 'simulation_feature_changes': {'x': 10}, 'simulation_output': output}}} for output in ('baseline', 'projected', 'impact')]
     train = ('regression_analysis', {'name': 'experiment', 'target_col': 'target', 'features': 'x,z', 'method': 'rf'})
-    model = _NativeProductModel(content, 'experiment', 'what_if_simulation', {'name': 'experiment', 'mode': 'predict', 'target_col': 'target', 'feature_changes': '{"x":10}'}, specs, preparatory_calls=[train], authorization_permissions='all')
-    auxiliary = _NativeProductModel(content, 'experiment', 'what_if_simulation', {'name': 'experiment', 'mode': 'predict', 'target_col': 'target', 'feature_changes': '{"x":10}'}, deepcopy(specs), preparatory_calls=deepcopy([train]), authorization_permissions='all')
+    model = _NativeProductModel(content, 'experiment', 'what_if_simulation', {'name': 'experiment', 'mode': 'predict', 'target_col': 'target', 'feature_changes': '{"x":10}'}, specs, preparatory_calls=[train])
+    auxiliary = _NativeProductModel(content, 'experiment', 'what_if_simulation', {'name': 'experiment', 'mode': 'predict', 'target_col': 'target', 'feature_changes': '{"x":10}'}, deepcopy(specs), preparatory_calls=deepcopy([train]))
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: auxiliary)
     app = app_with_manager(manager)
     sid = 's3_model_scenario'

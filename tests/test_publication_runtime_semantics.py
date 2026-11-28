@@ -30,11 +30,11 @@ _ACCOUNTING_RELOAD_PERMIT=('tool_search','reload_data','replace_current_analysis
 
 class _AccountingModel(_NativeProductModel):
     """Frozen net oracle, independent of the model's chosen display products."""
-    def __init__(self, dataset, *, net, costs, actions, permitted, mapping_source=None):
+    def __init__(self, dataset, net, costs, actions, permitted, mapping_source=None):
         self.net, self.costs, self.mapping_source = net, costs, mapping_source
         super().__init__('', dataset, None, None, [], actions,
             product_filters=[{'kind':'claim','tool':'transform_data','dataset':dataset,'statistic':'accounting_net'}],
-            expected_root_kind='result', authorization_permissions=permitted, terminal_content=[{'purpose':'limitation',
+            expected_root_kind='result', terminal_content=[{'purpose':'limitation',
                 'text':'仅按当前已确认原列计算账面差额；单位未知，增量收入列不能证明促销因果。'}])
         self.batch_actions = True
         # A question consumes the actual source after load/start transactions.
@@ -51,7 +51,7 @@ class _AccountingModel(_NativeProductModel):
         return response
 
 
-def _accounting_actions(dataset, *, source=None, reload=False, continuation=False):
+def _accounting_actions(dataset, source=None, reload=False, continuation=False):
     actions = []
     if source:
         actions.append(('reload_data' if reload else 'load_data', {'source':source, 'name':dataset}))
@@ -85,51 +85,7 @@ class _UploadObjectChoice:
         _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
         if _summary_response is not None:
             return _summary_response
-        from tests.support.execution_authorization import is_authorization_request
         from tests.support.publication_runtime import public_request_original
-        if not is_authorization_request(tools) and not is_publication_review(system):
-            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-            source_ref, original = public_request_original(view, messages)
-            if self.object_selection is None:
-                start = max(index for index, message in enumerate(messages)
-                            if message.get('role') == 'user' and message.get('content') == original)
-                choices = []
-                for message in messages[start+1:]:
-                    content = message.get('content', '')
-                    if (message.get('role') != 'user' or not isinstance(content, str)
-                            or not content.startswith('<confirmation_response')):
-                        continue
-                    value = content.split('\nUser answered: ', 1)[1].rsplit('\n</confirmation_response>', 1)[0]
-                    try:
-                        selected = json.loads(value)
-                    except ValueError:
-                        continue
-                    if (isinstance(selected, list) and selected
-                            and all(isinstance(row, dict) and set(row) == {'upload_id', 'dataset', 'relation'}
-                                    and row['relation'] == 'replace' for row in selected)):
-                        choices.append(selected)
-                if choices:
-                    assert len(choices) == 1, 'The original request must have one genuine object-selection response.'
-                    selected = choices[0]
-                    if self.object_proposal is not None:
-                        relations = self.object_proposal['relations']
-                        assert len(selected) == len(relations)
-                        assert {row['upload_id'] for row in selected} == {row['upload_id'] for row in relations}
-                        assert all(row['dataset'] in next(r['candidates'] for r in relations
-                            if r['upload_id'] == row['upload_id']) for row in selected)
-                    for row in selected:
-                        self.public_upload_filename(row['upload_id'], view, messages[start+1:])
-                    self.object_selection = deepcopy(selected)
-                    self.after_object_selection(view, messages[start+1:])
-            if self.object_proposal is None and self.object_selection is None:
-                offered = view['current_uploads']
-                assert offered['uploads'] and offered['prior_objects']
-                self.object_proposal = {'source_ref': source_ref, 'relations': [
-                    {'upload_id': upload['upload_id'], 'relation': 'replace',
-                     'candidates': list(offered['prior_objects'])} for upload in offered['uploads']]}
-                self.actions = [('ask_user_question', {'upload_object_binding': encode(self.object_proposal)})]
-            elif self.object_selection is None and not self.actions:
-                raise AssertionError('No genuine public object-selection response reached the main model.')
         return super().chat(messages, system=system, tools=tools, **kwargs)
 
     @staticmethod
@@ -169,7 +125,7 @@ class _UploadObjectsOnlyModel(_UploadObjectChoice, _NativeProductModel):
     pass
 
 
-def _assert_accounting_originals(loop,cfg,answer,*,dataset,net,costs,confirmation_id,response_id,sums,identity=None):
+def _assert_accounting_originals(loop,cfg,answer, dataset,net,costs,confirmation_id,response_id,sums,identity=None):
     """Observe actual originals after publication; never add proof fields to review."""
     import hashlib
     from data_agent.agent.context import use_agent_context
@@ -230,7 +186,7 @@ def test_original_nine_card_outputs_keep_eight_measurements_one_missing_denomina
     original = f'【{marker}】' + P4_REQUESTS[marker][0]
     names = ['card_users', 'card_coupons', 'card_before', 'card_after']
     from tests.support.native_publication_cases import card_method_part
-    client = _NativeProductModel(original, None, 'run_python', {'code': P4_CARD_CODE, 'inputs': names, 'outputs': [{'key': metric, 'kind': 'table' if metric in {'购买偏好', '付费频次', '金额区间分布'} else 'measurement'} for metric in P4_CARD_METRICS if metric != '付费ARPU']}, [], terminal_content=[card_method_part(P4_REQUESTS[marker][2])], expected_result_available=False, authorization_permissions=('tool_search', 'start_analysis', 'run_python'))
+    client = _NativeProductModel(original, None, 'run_python', {'code': P4_CARD_CODE, 'inputs': names, 'outputs': [{'key': metric, 'kind': 'table' if metric in {'购买偏好', '付费频次', '金额区间分布'} else 'measurement'} for metric in P4_CARD_METRICS if metric != '付费ARPU']}, [], terminal_content=[card_method_part(P4_REQUESTS[marker][2])], expected_result_available=False)
     for name, filename in zip(names, ['F-CARD.csv', 'F-COUPON.csv', 'F-PAY-BEFORE.csv', 'F-PAY-AFTER.csv']):
         _, loaded = execute(loop, 'load_data', {'source': filename, 'name': name})
         assert not loaded.get('error')
@@ -284,7 +240,6 @@ def test_rehearsal_accounting_uses_host_cost_options_actual_sums_and_skip_gap(en
     client=_AccountingModel('ic_promo',net=net,costs=costs,permitted=_ACCOUNTING_INITIAL_PERMIT,
         actions=_accounting_actions('ic_promo',source='F-PROMO.csv'))
     source=cfg.workspace_resolved/'inbox/F-PROMO.csv'
-    client.authorization_files=[{'path':str(source),'sha256':'sha256:'+__import__('hashlib').sha256(source.read_bytes()).hexdigest()}]
     loop.client=client;loop.auxiliary_llm_client=client
     events=observed_events(loop,'stream_turn',"【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0])
     assert len([e for e in events if e["type"]=="suspended"])==1,events
@@ -302,7 +257,6 @@ def test_rehearsal_accounting_uses_host_cost_options_actual_sums_and_skip_gap(en
            and r["text"]=="【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0]]
     assert len(roots)==1
     req=roots[0]
-    assert len(client.authorization_requests)==1 and len(client.audit_requests)==1
     status=next(o["status"] for o in accepted["requirement_outcomes"] if o["requirement_id"]==req["id"])
     published={t["ref"] for t in accepted["render_trace"] if t["kind"]=="claim"
                and t["disposition"]=="accepted" and req["id"] in t["requirement_ids"]}
@@ -342,7 +296,6 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
     client=_AccountingModel('ic_promo',net=86,costs=costs,permitted=_ACCOUNTING_INITIAL_PERMIT,
         actions=_accounting_actions('ic_promo',source='F-PROMO.csv'))
     source=cfg.workspace_resolved/'inbox/F-PROMO.csv'
-    client.authorization_files=[{'path':str(source),'sha256':'sha256:'+__import__('hashlib').sha256(source.read_bytes()).hexdigest()}]
     loop.client=client;loop.auxiliary_llm_client=client
     observed_events(loop,'stream_turn',"【M06-TYPED】"+P4_REQUESTS["M06-TYPED"][0])
     first=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
@@ -360,11 +313,9 @@ def test_rehearsal_accounting_reuses_same_data_and_reasks_after_real_reload(engi
     _assert_accounting_originals(loop,cfg,answer,dataset='ic_promo',net=86,costs=costs,
         confirmation_id=first.confirmation_id,response_id='first',identity=original_identity,
         sums={'incremental_revenue':110,'coupon_cost':14,'channel_cost':10})
-    assert len(client.authorization_requests)==1 and len(client.audit_requests)==1
     client=_AccountingModel('ic_promo',net=96,costs=costs,permitted=_ACCOUNTING_RELOAD_PERMIT,
         actions=_accounting_actions('ic_promo',source='F-PROMO-V2.csv',reload=True))
     source=cfg.workspace_resolved/'inbox/F-PROMO-V2.csv'
-    client.authorization_files=[{'path':str(source),'sha256':'sha256:'+__import__('hashlib').sha256(source.read_bytes()).hexdigest()}]
     loop.client=client;loop.auxiliary_llm_client=client
     events=observed_events(loop,'stream_turn',"【M06-TYPED-CHANGE】"+P4_REQUESTS["M06-TYPED-CHANGE"][0])
     assert len([e for e in events if e["type"]=="suspended"])==1,events
@@ -395,7 +346,7 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
     first_client=_NativeProductModel(first_text,alias,'compare_periods',params,[],
         [('load_data',{'source':'F-SALES.csv','name':alias}),('start_analysis',{'datasets':[alias]})],
         expected_result_available=False, batch_actions=True,
-        authorization_permissions=('tool_search','load_data','start_analysis','compare_periods'),
+        
         terminal_content=[{'purpose':'limitation','text':'原数据不能给出所需复购率；七日原记录金额保持，缺口不补零。'}])
     first_client.coalesce_tools = {'load_data','start_analysis','compare_periods'}
     loop.client=first_client;loop.auxiliary_llm_client=first_client
@@ -409,7 +360,7 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
     second_client=_NativeProductModel(second_text,alias,'compare_periods',params,[],
         [('continue_analysis',{}),('withdraw_current_analysis',{'scope':withdrawn})],
         batch_actions=True,
-        authorization_permissions=('tool_search','continue_analysis','withdraw_current_analysis','compare_periods'))
+        )
     second_client.coalesce_tools = {'continue_analysis','withdraw_current_analysis','compare_periods'}
     loop.client=second_client;loop.auxiliary_llm_client=second_client
     events=observed_events(loop,'stream_turn',second_text);assert not [e for e in events if e['type'] in {'error','suspended'}],events
@@ -424,20 +375,13 @@ def test_rehearsal_window_replacement_withdrawal_compaction_and_followup_keep_so
     loop.messages=load_canonical_history(loop.session_id).messages
     class ExactOriginalRewrite(_NativeProductModel):
         def __init__(self):
-            super().__init__('',None,None,None,[],expected_root_kind='presentation',authorization_permissions=())
+            super().__init__('',None,None,None,[],expected_root_kind='presentation')
             self.selected=[]
         def chat(self,messages,system='',tools=None,**kwargs):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=tools, **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import authorization_response, is_authorization_request
-            if is_authorization_request(tools):
-                permission = json.loads(messages[-1]['content'])
-                offered = {r['answer_ref']['answer_id'] for key in ('prior_business', 'prior_requests')
-                           for r in permission.get(key, ()) if 'answer_ref' in r}
-                assert second_ref['answer_id'] in offered
-                return authorization_response(permission, permitted=(), answer_id=second_ref['answer_id'])
             if is_publication_review(system):
                 return super().chat(messages,system=system,tools=tools,**kwargs)
             from data_agent.llm.client import Response,ToolCall
@@ -576,17 +520,13 @@ def test_natural_consultation_keeps_history_without_reusing_old_results_as_facts
     from tests.support.publication_runtime import _NativeProductModel
     class Consultation(_NativeProductModel):
         def __init__(self):
-            super().__init__('先准备用户唯一标识、订单时间与业务事件字段；按首单或活跃口径分别构建cohort，比较观察窗口，注意未成熟队列与因果限制。',None,None,None,[],authorization_permissions=())
+            super().__init__('先准备用户唯一标识、订单时间与业务事件字段；按首单或活跃口径分别构建cohort，比较观察窗口，注意未成熟队列与因果限制。',None,None,None,[])
             self.inputs=[]
         def chat(self,messages,system='',**kw):
             from tests.support.fixed_compaction import fixed_compaction_response
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):
-                self.authorization_permissions='none'
-                return super().chat(messages,system=system,**kw)
             if not is_publication_review(system):self.inputs.append(deepcopy((messages,system)))
             return super().chat(messages,system=system,**kw)
     main=Consultation()
@@ -597,7 +537,6 @@ def test_natural_consultation_keeps_history_without_reusing_old_results_as_facts
     result=loop.run_turn_structured(archived["input"])
     assert hasattr(result,"content") and "用户唯一标识" in result.content
     assert len(main.inputs)==1
-    assert main.authorization_requests==[] and len(main.audit_requests)==1
     assert all(any("amount_sum=120" in m.get('content','') for m in messages)
                for messages,_ in main.inputs)
     assert not has_numeric_literal(result.content,'120') and not has_numeric_literal(result.content,'999')
@@ -636,7 +575,7 @@ def test_semantic_mapping_schedules_current_formula_before_any_model_computation
     actions=[('start_analysis',{'datasets':['orders']}),
         ('ask_user_question',{'question':'请确认当前账面净收益公式','measurement_mapping':mapping})]
     loop.client=_NativeProductModel('',None,None,None,[],actions,
-        authorization_permissions=('start_analysis','ask_user_question'))
+        )
     loop.client.coalesce_tools={'start_analysis','ask_user_question'}
     loop.auxiliary_llm_client=loop.client
     if streaming:
@@ -680,7 +619,7 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     first = '报告当前订单数'
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions=_DESCRIBE_PERMIT)
+    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'})
     loop.auxiliary_llm_client = loop.client
     declare_review_original(loop, original=first)
     loop.run_turn_structured(first)
@@ -699,9 +638,6 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):
-                return super().chat(messages, system=system, **kw)
             if not is_publication_review(system) and (not self.proposed):
                 self.proposed = True
                 return Response(tool_calls=[ToolCall('unrequested_total', 'run_python', {'code': "df=get_dataset('orders');result={'unrequested_total':999}", 'inputs': ['orders'], 'outputs': [{'key': 'unrequested_total', 'kind': 'measurement'}]})])
@@ -714,18 +650,15 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     answer = read_answer(loop.session_id, load_session(loop.session_id)['messages'][-1]['answer_ref'])
     assert len(loop.context.analysis_state.tool_receipts) == before
     assert any((m.get('tool_issue', {}).get('code') == 'tool_not_offered' for m in loop.messages))
-    assert len(loop.client.authorization_requests) == 1
     assert loop.context.analysis_state.active_business_requirement_id == business
     assert next((r for r in loop.context.analysis_state.answer_requirements if r['id'] == business)) == original_business
     root = next((r for r in loop.context.analysis_state.answer_requirements if r.get('request_root') and r['original_text'] == current))
-    assert root['execution_authorization']['business_scope']['decision'] == 'deny'
-    assert root['execution_authorization']['business_scope']['operations'] == []
     assert not root.get('business_request') and (not root.get('business_requirement_id'))
     assert {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'} == {t['ref'] for t in original['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
     assert not has_numeric_literal(answer['body'], '999')
 
 
-def _promotion_cost_author(frozen, *, wrong_metric=False, sealed_registration=False):
+def _promotion_cost_author(frozen, wrong_metric=False, sealed_registration=False):
     from data_agent.llm.client import Response, ToolCall
     from pathlib import Path
 
@@ -791,13 +724,13 @@ def _promotion_cost_author(frozen, *, wrong_metric=False, sealed_registration=Fa
 
     resumed_start = registration
     author = Author('', None, None, None, [], [resumed_start, total], batch_actions=True,
-        authorization_permissions=('load_data','ask_user_question', 'start_analysis', 'describe_dataset'),
+        
         terminal_content=[{'purpose': 'limitation', 'text': limit}],
         product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
         review_proposals=registration[1].get('obligations',()))
     reviewer = _NativeProductModel('', None, None, None, [],
         expected_result_available=False,
-        authorization_permissions=('load_data','ask_user_question', 'start_analysis', 'describe_dataset'))
+        )
     from tests.support.publication_runtime import review_proposal_shape
     from data_agent.agent.publication.contracts import encode
     reviewer.review_proposals.update(encode(review_proposal_shape(p)) for p in registration[1].get('obligations',()))
@@ -893,7 +826,6 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(http
         rows=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
         assert rows and all(r['arguments']['record_count'] and r['arguments']['sum_columns']==[] for r in rows)
         assert not any(c['id'] in published and c['target'].get('statistic')=='rows' for c in claims)
-    assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
     assert not any(c['target'].get('statistic')=='rows' for c in shown)
     assert not any(c['target'].get('statistic') == 'accounting_net' for c in shown)
     assert '尚未计算' in accepted['body'] and '缺反事实证据' in accepted['body']
@@ -976,8 +908,6 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(http_engine
                     assert not root.get('business_request')
                     assert not [r for r in warm.context.analysis_state.tool_receipts
                                 if r.get('request_requirement_id')==root['id'] and r['tool_name'] in {'describe_dataset','transform_data','run_python'}]
-                    assert [json.loads(r['messages'][-1]['content'])['current_request']['text']
-                            for r in dispatches if r['purpose']=='execution_authorization']==sent_requests,dispatches
                 manager.remove(sid)
                 current = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
                 assert (current['confirmation_id'], current['version'], current['options']) == (
@@ -1041,12 +971,9 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(http_engine
                     assert read_answer(sid, prior_message['answer_ref']) == prior_answer
     assert cards[3].data_version != cards[5].data_version
     assert len({card.confirmation_id for card in cards.values()}) == 3
-    authorized = [json.loads(row['messages'][-1]['content'])['current_request']['text']
-                  for row in dispatches if row['purpose'] == 'execution_authorization']
     # Every original controlled request owns its one v5 C14. A record-only
     # choice and cold resume reuse that same request license, never a local
     # shortcut or a second C14. Missing-source rejection retains its attempt.
-    assert authorized == sent_requests
     assert len([row for row in dispatches if row['purpose'] == 'publication_review']) == 5
     _cold_refresh_answer(cfg, sid, *answers[-1])
     (tmp_path / 'actual-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')
@@ -1111,7 +1038,7 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                     dispatch = author.chat
 
                     def chat(messages, system='', tools=None, **kwargs):
-                        if '</accepted_answer_contract>\n' in system and not author.authorization_requests:
+                        if '</accepted_answer_contract>\n' in system and not []:
                             original_actions = list(author.actions)
                             offered = {tool.get('function', tool)['name'] for tool in tools}
                             assert {name for name, _ in original_actions} <= offered
@@ -1176,8 +1103,6 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 assert model.object_selection==json.loads(choice)
                 if restart:
                     assert model.object_proposal is None
-                    assert len(models[0].authorization_requests)==1
-                    assert not model.authorization_requests  # The cold chooser reuses this original C14.
                 record=confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id)
                 assert record.resolution_action=="record_confirmation_answer"
                 assert record.confirmation_id!=resolved.confirmation_id
@@ -1201,7 +1126,6 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 response_id='version_'+str(index),sums={'incremental_revenue':amount,'coupon_cost':14,'channel_cost':10})
             assert all("因果" in " ".join(c["limitations"]) for c in facts)
             assert answer["body"]==terminal[0]["reply_content"]
-            assert sum(len(m.authorization_requests) for m in models)==1
             assert sum(len(m.audit_requests) for m in models)==1
             if previous_answer is not None:
                 assert read_answer(loop.session_id,previous_reference)==previous_answer
@@ -1254,7 +1178,7 @@ def test_unfinished_original_target_cannot_silently_bind_new_version(engine, mon
                     doc['decisions'][slot] = {'disposition': 'gap', 'reason': 'The original mean is computed; the requested interpretation is still absent.'}
             response.text = json.dumps(doc, ensure_ascii=False)
             return response
-    loop.client = MissingExplanation('', 'orders', 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}, [], [('start_analysis', {'datasets': ['orders']})], batch_actions=True, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'mean', 'metric': 'amount'}], authorization_permissions=_DESCRIBE_PERMIT)
+    loop.client = MissingExplanation('', 'orders', 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}, [], [('start_analysis', {'datasets': ['orders']})], batch_actions=True, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'mean', 'metric': 'amount'}])
     loop.auxiliary_llm_client = loop.client
     observed_turn(loop, first)
     original = read_answer(loop.session_id, load_session(loop.session_id)['messages'][-1]['answer_ref'])
@@ -1266,7 +1190,7 @@ def test_unfinished_original_target_cannot_silently_bind_new_version(engine, mon
     loop.prepare_for_bound_upload()
     external_source_write(loop, 'orders', pd.DataFrame({'amount': [999]}))
     current = '计算新版记录数'
-    loop.client = _NativeProductModel('', 'orders', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}, [], [('start_analysis', {'datasets': ['orders']})], batch_actions=True, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'}], authorization_permissions=_DESCRIBE_PERMIT)
+    loop.client = _NativeProductModel('', 'orders', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []}, [], [('start_analysis', {'datasets': ['orders']})], batch_actions=True, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'orders', 'statistic': 'rows'}])
     loop.auxiliary_llm_client = loop.client
     declare_review_original(loop, original=current)
     loop.run_turn_structured(current)
@@ -1299,8 +1223,8 @@ def test_all_material_mappings_are_confirmed_serially_before_computation(engine,
     mappings = [{'exact_span': span, 'dataset': 'orders', 'column': column} for span, column in [('金额', 'amount'), ('次数', 'count')]]
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    client = AppClient(loop, authorization_permissions=())
-    client.native = _NativeProductModel(user, 'orders', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount', 'count']}, [], [('start_analysis', {'datasets': ['orders']}), *[('ask_user_question', {'measurement_mapping': mapping}) for mapping in mappings]], authorization_permissions=('tool_search', 'ask_user_question', 'start_analysis', 'describe_dataset'))
+    client = AppClient(loop)
+    client.native = _NativeProductModel(user, 'orders', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount', 'count']}, [], [('start_analysis', {'datasets': ['orders']}), *[('ask_user_question', {'measurement_mapping': mapping}) for mapping in mappings]])
     client.native.coalesce_tools = {'start_analysis', 'ask_user_question', 'describe_dataset'}
     loop.client = client
     loop.auxiliary_llm_client = client
@@ -1361,7 +1285,7 @@ def test_host_refresh_precedes_issued_snapshot_and_cannot_invalidate_unchanged_d
                 assert 'snapshot_digest' not in view
                 issued.append(view['request_source'])
             return response
-    loop.client=FrozenInputClient(loop,"describe_dataset",{"name":"orders"},authorization_permissions=_DESCRIBE_PERMIT)
+    loop.client=FrozenInputClient(loop,"describe_dataset",{"name":"orders"})
     loop.auxiliary_llm_client=loop.client
     if streaming:
         events=observed_events(loop,'stream_turn',user);assert not [e for e in events if e["type"]=="error"]
@@ -1407,7 +1331,7 @@ def test_actual_tool_load_reuses_one_intent_and_original_requirement(engine, mon
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
     actions = [('load_data', {'source': str(source), 'name': 'loaded'}), ('start_analysis', {'datasets': datasets})]
     actions.extend((('describe_dataset', {'name': name, 'record_count': True}) for name in datasets))
-    client = LoadingClient(user, None, None, None, [], actions, expected_root_kind='result', terminal_content=[], authorization_permissions=('tool_search', 'load_data', 'start_analysis', 'describe_dataset'))
+    client = LoadingClient(user, None, None, None, [], actions, expected_root_kind='result', terminal_content=[])
     loop.client = client
     loop.auxiliary_llm_client = client
     declare_review_original(loop, original=user)
@@ -1460,7 +1384,7 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
             for upload,name in zip(uploads,['orders','second'])]
         model=_UploadObjectsOnlyModel('',None,None,None,[],[],
             expected_root_kind='result',expected_result_available=False,
-            authorization_permissions=('tool_search','ask_user_question','reload_data','replace_current_analysis_source','start_analysis','transform_data'),
+            
             terminal_content=[{'purpose':'limitation',
                 'text':'仅收到对象选择，尚未完成换源或确认任何净收益公式；不能计算账面净收益。'}])
         loop.client=model;loop.auxiliary_llm_client=model
@@ -1487,7 +1411,6 @@ def test_ambiguous_selected_objects_preserve_original_demand_without_formula_aut
     assert {name:loop.context.workspace._publication_data_identity(name) for name in originals}==originals
     assert final.content==answer['body'] and answer['requirement_outcomes'][0]['status']!='answered'
     assert not answer['source_snapshot']['claims'] and not loop.context.analysis_state.tool_receipts
-    assert not model.authorization_requests and len(model.audit_requests)==1
 
 
 def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveries(engine):
@@ -1543,7 +1466,7 @@ def test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveri
         ('create_chart',{'chart_type':'bar','data':'presentation_sales','title':'日期金额原值','x_col':'date','y_col':'amount','purpose':'evidence','scale_mode':'raw','evidence_ids':'presentation_source_original'}),
         ('run_python',{'code':code,'inputs':['presentation_sales'],'outputs':[{'key':key,'kind':'measurement'} for key in ['amount_sum','records','average_amount']]}),
         ('describe_dataset',{'name':'presentation_sales','record_count':True,'sum_columns':['amount']})],expected_root_kind='result',
-        authorization_permissions=('tool_search','start_analysis','create_chart','run_python','describe_dataset'))
+        )
     client.review_texts.add('## 当前数据概览\n\n| 指标 | 数值 | 口径 |\n|---|---:|---|\n| 订单金额 | 120 | 当前导入的 12 条订单 |\n| 订单数 | 12 | 当前导入记录数 |\n\n计算关系为：$$\\text{平均订单金额}=\\frac{120}{12}=10$$\n\n该结果只描述当前导入的 12 条记录，不能外推总体。')
     _,loaded=execute(loop,'load_data',{'source':'F-SALES.csv','name':'presentation_sales'})
     assert not loaded.get('error')
@@ -1649,7 +1572,7 @@ def test_knowledge_with_registered_data_example_uses_audit_for_actual_data(engin
     author=_NativeProductModel('', 'orders', 'describe_dataset',
         {'name':'orders','record_count':True,'sum_columns':[]},[],
         terminal_content=[{'purpose':'knowledge','text':'当前记录数仅作方法示例，不代表其他样本或总体。'}],
-        product_filters=[{'kind':'claim','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
+        product_filters=[{'kind':'claim','dataset':'orders','statistic':'rows'}])
     loop.client=loop.auxiliary_llm_client=author
     observed_turn(loop,"以当前样本记录数举例")
     snap=snapshot_for_turn(loop)

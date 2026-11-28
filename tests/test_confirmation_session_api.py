@@ -343,7 +343,7 @@ def test_unreadable_analysis_state_preserves_exact_published_history_and_refuses
     loop,cfg=engine
     original='请说明如何制定可复核的分析方案，不读取当前数据。'
     author=_NativeProductModel('先明确分析单位和窗口，再选择适用方法并保留局限。',None,None,None,[],
-        review_original=original,authorization_permissions='none')
+        review_original=original)
     loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original=original)
     observed_turn(loop,original)

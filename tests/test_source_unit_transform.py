@@ -58,7 +58,7 @@ def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(e
     args = dict(name='sales', sort_by='amount', n=2, save_as='ranked')
     spec = dict(kind='operation', scope=dict(datasets=['sales'], operation=dict(action='top_n', arguments=args)))
     content = '加载附件将其命名为sales；仅按amount排序保存全部2条到ranked，保留原数据和派生关系。'
-    initial = _NativeProductModel(content, 'sales', 'top_n', args, [spec], authorization_permissions='all')
+    initial = _NativeProductModel(content, 'sales', 'top_n', args, [spec])
     loop, first = _joint_http_answer(engine, tmp_path, initial, ['sales'], [pd.DataFrame(dict(amount=[10.0, 20.0], currency=['CNY', 'CNY']))], 'ac25_derived_child_normal')
     _, cfg = engine
     root = cfg.sessions_resolved / loop.session_id
@@ -67,7 +67,7 @@ def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(e
     class Child(_NativeProductModel):
 
         def __init__(self):
-            super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。', '', 'describe_dataset', dict(name='ranked'), [dict(kind='measurement', scope=dict(datasets=['ranked'], metrics=['amount'], quantity='sum', parameters=dict(source_unit_columns={'amount': 'currency'})))], authorization_permissions='all')
+            super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。', '', 'describe_dataset', dict(name='ranked'), [dict(kind='measurement', scope=dict(datasets=['ranked'], metrics=['amount'], quantity='sum', parameters=dict(source_unit_columns={'amount': 'currency'})))])
             self.public_results = []
 
         def chat(self, messages, system='', **kw):
@@ -75,9 +75,6 @@ def test_ac25_normal_real_derived_child_explicit_unit_scope_after_cold_restore(e
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):
-                return super().chat(messages, system=system, **kw)
             self.public_results = [m.get('content', '') for m in messages if m.get('role') == 'tool']
             result = super().chat(messages, system=system, **kw)
             return result
@@ -230,7 +227,7 @@ def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_co
     args = dict(name='sales', operation='select', columns=['amount', 'currency'], save_as='ranked')
     spec = dict(kind='operation', scope=dict(datasets=['sales'], operation=dict(action='transform_data', arguments=args)))
     content = '加载附件将其命名为sales；仅选取amount与currency两列保存全部2条到ranked，保留原数据和派生关系。'
-    initial = _NativeProductModel(content, 'sales', 'transform_data', args, [spec], authorization_permissions='all')
+    initial = _NativeProductModel(content, 'sales', 'transform_data', args, [spec])
     loop, first = _joint_http_answer(engine, tmp_path, initial, ['sales'], [pd.DataFrame(dict(amount=[10.0, 20.0], currency=['CNY', 'CNY']))], 'ac25_select_contract_gap')
     _, cfg = engine
     root = cfg.sessions_resolved / loop.session_id
@@ -239,7 +236,7 @@ def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_co
     class Child(_NativeProductModel):
 
         def __init__(self):
-            super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。', '', 'describe_dataset', dict(name='ranked'), [dict(kind='measurement', scope=dict(datasets=['ranked'], metrics=['amount'], quantity='sum', parameters=dict(source_unit_columns={'amount': 'currency'})))], authorization_permissions='all')
+            super().__init__('仅计算当前ranked的amount合计，源单位明确为currency，不能用父对象的计划代替。', '', 'describe_dataset', dict(name='ranked'), [dict(kind='measurement', scope=dict(datasets=['ranked'], metrics=['amount'], quantity='sum', parameters=dict(source_unit_columns={'amount': 'currency'})))])
             self.public_results = []
 
         def chat(self, messages, system='', **kw):
@@ -247,9 +244,6 @@ def test_ac25_normal_select_preserved_amount_and_currency_current_child_after_co
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):
-                return super().chat(messages, system=system, **kw)
             self.public_results = [m.get('content', '') for m in messages if m.get('role') == 'tool']
             result = super().chat(messages, system=system, **kw)
             return result
@@ -355,7 +349,7 @@ def test_ac25_normal_other_transform_cold_current_child_units_remain_independent
     spec = dict(kind='operation', scope=dict(datasets=names, operation=dict(action='transform_data', arguments=args)))
     content = ('加载附件将其命名为sales；' if case == 'sort' else '加载两附件，将其命名为sales_a和将其命名为sales_b；') + '按明确参数生成current_child，先保留实际变换原件和来源。'
     if case == 'sort':
-        initial = _NativeProductModel(content, 'sales', 'transform_data', args, [spec], authorization_permissions='all')
+        initial = _NativeProductModel(content, 'sales', 'transform_data', args, [spec])
     else:
         content = '加载两份附件，将其命名为sales_a和将其命名为sales_b；按key合并保存current_child；先保留实际变换原件和来源。'
         initial = _Ac25MultiInitial(content, [spec], tool='transform_data', args=args, preparatory_calls=[])
@@ -368,7 +362,7 @@ def test_ac25_normal_other_transform_cold_current_child_units_remain_independent
     class Child(_NativeProductModel):
 
         def __init__(self):
-            super().__init__('仅核当前current_child的amount，单位字段currency；' + ('同时独立核cost，单位字段cost_currency，不合并两种金额。' if case != 'sort' else '不借父范围或父合同替代。'), '', 'describe_dataset', dict(name='current_child'), [dict(kind='measurement', scope=dict(datasets=['current_child'], metrics=[metric], quantity='sum', parameters=dict(source_unit_columns={metric: unit}))) for metric, unit in pairs], preparatory_calls=[('start_analysis', {'datasets': ['current_child']})], expected_result_available=case != 'merge_mixed', authorization_permissions='all')
+            super().__init__('仅核当前current_child的amount，单位字段currency；' + ('同时独立核cost，单位字段cost_currency，不合并两种金额。' if case != 'sort' else '不借父范围或父合同替代。'), '', 'describe_dataset', dict(name='current_child'), [dict(kind='measurement', scope=dict(datasets=['current_child'], metrics=[metric], quantity='sum', parameters=dict(source_unit_columns={metric: unit}))) for metric, unit in pairs], preparatory_calls=[('start_analysis', {'datasets': ['current_child']})], expected_result_available=case != 'merge_mixed')
             self.public_results = []
 
         def chat(self, messages, system='', **kw):
@@ -376,9 +370,6 @@ def test_ac25_normal_other_transform_cold_current_child_units_remain_independent
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kw.get('tools'), **{k: v for k, v in kw.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(kw.get('tools')):
-                return super().chat(messages, system=system, **kw)
             self.public_results = [m.get('content', '') for m in messages if m.get('role') == 'tool']
             response = super().chat(messages, system=system, **kw)
             return response

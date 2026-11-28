@@ -13,25 +13,8 @@ def _reset_config(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "_config", None)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # S3 rules: a failed durable update must never become an in-memory prompt rule.
 import pytest
-
-
 
 
 def test_retired_remote_tools_and_management_have_no_runtime_surface():
@@ -63,9 +46,7 @@ def test_static_method_directory_and_exact_read_have_no_management_state(engine)
     assert all(r['description'] for r in rows)
     loop,_=engine
     native_operation_request(loop,'列出当前受版本控制的只读方法材料并读取所列原文片段，保真实文件身份和目录；不启用、安装或注入技能。',['list_skills','read_file'])
-    from tests.support.execution_authorization import authorize_existing_request
-    author=authorize_existing_request(loop,proposed=[ToolCall('catalogue','list_skills',{})],permitted=['list_skills','read_file'],
-        files=[{'path':row['path'],'sha256':row['sha256']} for row in rows])
+    author = loop.auxiliary_llm_client or loop.client
     receipt,result=native_tool_receipt(loop,'registry','list_skills',{})
     assert receipt and result['skills']==rows
     for r in rows:
@@ -74,7 +55,6 @@ def test_static_method_directory_and_exact_read_have_no_management_state(engine)
         read,page=native_tool_receipt(loop,'registry','read_file',{'path':r['path'],'expected_sha256':r['sha256'].removeprefix('sha256:')})
         assert read,page
         assert page['content']==raw.decode('utf-8').replace('\r\n','\n').replace('\r','\n')[:2000]
-    assert len(author.requests)==1
     with pytest.raises(ValueError): method_path('methods/../../config.py')
     from data_agent.tools.registry import registry
     assert not {'load_skill','unload_skill','enable_skill','disable_skill','delete_skill','write_file','edit_file'}.intersection(registry.tool_names)

@@ -22,15 +22,13 @@ from data_agent.config import AgentConfig
 from data_agent.session.workspace import Workspace
 
 
-
-
 @pytest.fixture
 def audit_env(tmp_path: Path, monkeypatch):
     cfg = AgentConfig(WORKSPACE_DIR=tmp_path / "workspace", SESSIONS_DIR=tmp_path / "sessions")
     monkeypatch.setattr(config_module, "_config", cfg)
     from data_agent.tools import discover_tools
     discover_tools()
-    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('analyze_time_series', 'assess_readiness', 'correlation_analysis', 'describe_dataset', 'load_data', 'record_evidence_record')),session_id='system_audit',project_name='system-audit')
+    loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]),session_id='system_audit',project_name='system-audit')
     loop.context.workspace=Workspace()
     with use_agent_context(loop.context):yield cfg,loop
 
@@ -138,7 +136,6 @@ def test_retention_analysis_records_quality_limits_for_descriptive_claims(audit_
     # The actual original weighted measurements remain exact. A self-reported
     # confidence label cannot publish these or invent a statistical test.
     assert weighted_day7 < weighted_day1 and "saved" in evidence
-
 
 
 def test_savings_card_order_flow_analysis_has_joinable_user_level_evidence(audit_env):

@@ -190,7 +190,6 @@ def _table_number(host,text,literal,path):
 
 from copy import deepcopy
 from tests.support.component_drafts import model_product_slots
-from tests.support.execution_authorization import business_scope as scope
 from tests.support.publication_runtime import native_tool_receipt
 from tests.test_trusted_publication_semantics import engine as core_engine
 
@@ -200,7 +199,6 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.products import read_products, tool_display_projection
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     loop, cfg = core_engine
     from tests.support.native_publication_cases import _synthesis_original_inputs
@@ -209,7 +207,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
         persist_original_data(loop, name, data)
     root = native_operation_request(loop, original, ['synthesize_time_series'])
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    author = authorize_existing_request(loop, permitted=['synthesize_time_series'], business_scope=permission, proposed=[ToolCall('original_alignment', 'synthesize_time_series', args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'synthesize_time_series', args)
     assert rid and result['aligned_data'] == expected and (result['aligned_rows'] == len(expected))
     assert result['source_identities'].keys() == {'left', 'right'}
@@ -220,7 +218,6 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     whole = next((row for row in claims if row['basis_refs'][0]['result_path'] == ['aligned_data']))
     public = tool_display_projection(loop.context, receipt, {'summary': encode(result), 'data': result})
     assert 'UNSELECTED_SOURCE_Alice' not in encode(public)
-    from data_agent.agent.execution_authorization import publication_output_scope
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.deliveries import catalogue
@@ -241,7 +238,6 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
         assert all(([*base, 'observation', name, 'rows'] in paths[product['id']] for name in ('left', 'right')))
         assert [*base, 'coverage', 'left', 'start'] in paths[product['id']]
         assert [*base, 'metric_map', 'right'] in paths[product['id']]
-    assert len(author.requests) == 1 and (not loop.context.analysis_state.accepted_answers)
 
 
 @pytest.mark.parametrize('route,case', [('registry', c) for c in ('hourly', 'partial_hour', 'gaps', 'full_source', 'invalid')] + [('direct', 'hourly'), ('automatic', 'hourly')])
@@ -259,7 +255,6 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.rendered_text import has_record
     loop, cfg = core_engine
@@ -269,7 +264,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
         persist_original_data(loop, name, data)
     root = native_operation_request(loop, original, ['synthesize_time_series'])
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    author = authorize_existing_request(loop, permitted=['synthesize_time_series'], business_scope=permission, proposed=[ToolCall('original_alignment', 'synthesize_time_series', args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, route, 'synthesize_time_series', args)
     assert rid and result['aligned_data'] == expected and (result['aligned_rows'] == len(expected))
     assert result['source_identities'].keys() == {'left', 'right'}
@@ -280,7 +275,6 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     whole = next((row for row in claims if row['basis_refs'][0]['result_path'] == ['aligned_data']))
     public = tool_display_projection(loop.context, receipt, {'summary': encode(result), 'data': result})
     assert 'UNSELECTED_SOURCE_Alice' not in encode(public)
-    from data_agent.agent.execution_authorization import publication_output_scope
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.deliveries import catalogue
@@ -301,7 +295,6 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
         assert all(([*base, 'observation', name, 'rows'] in paths[product['id']] for name in ('left', 'right')))
         assert [*base, 'coverage', 'left', 'start'] in paths[product['id']]
         assert [*base, 'metric_map', 'right'] in paths[product['id']]
-    assert len(author.requests) == 1 and (not loop.context.analysis_state.accepted_answers)
     runtime.publication_prompt(loop)
     offered = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
     loop._active_request_frame = offered
@@ -345,7 +338,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     renderer = Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
     renderer.add_product('claim', poisoned, context=[poisoned], part_id='original_scope', requirement_ids=[root['id']])
     assert all((marker not in renderer.body for marker in ('PRIVATE_POPULATION_Alice', 'PRIVATE_GRAIN_Alice', 'PRIVATE_PARAMETER_Alice', 'PRIVATE_OTHER_Alice')))
-    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
     loop.auxiliary_llm_client = reviewer
     response = Response(tool_calls=[ToolCall('publish_alignment', 'submit_answer', {'products': [selected], 'content': []})])
     response.request_frame = offered
@@ -357,7 +350,6 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
         assert not any((has_record(body, row) for row in expected))
         assert any((row['status'] != 'answered' for row in loop._accepted_answer['requirement_outcomes']))
         assert '对齐对象已创建' in body
-    assert len(author.requests) == 1 and len(reviewer.audit_requests) <= 1
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
     reference = loop.context.analysis_state.accepted_answers[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']

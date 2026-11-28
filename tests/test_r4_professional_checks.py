@@ -164,7 +164,7 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
 
     main=Main('', 'basis_sales','compare_periods',args,[],terminal_content=content,
         product_filters=[{'kind':'claim','tool':'compare_periods','product_kind':'table',
-                          'parameters':{'comparison_output':'comparison'}}], authorization_permissions='all')
+                          'parameters':{'comparison_output':'comparison'}}])
     judgments = {}
     class Reviewer(_NativeProductModel):
         def review_live(self, view):
@@ -212,7 +212,7 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
                         'reason':'保留独立10/40合计、不同窗口日均与原条件；原问必需门槛无依据时不能签完成。'}
             return Response(text=encode({'command':'submit_review','decisions':decisions}))
 
-    reviewer=Reviewer('', 'basis_sales','compare_periods',args,[], authorization_permissions='all')
+    reviewer=Reviewer('', 'basis_sales','compare_periods',args,[])
     reviewer.review_texts.update({BAD_GATE,BAD_MATH,GOOD_MATH,GOOD_GATE,GOOD})
     app,manager=_app(main,reviewer);sid='professional_'+str(required_missing)
     with app.test_client() as http:
@@ -256,7 +256,6 @@ def test_normal_http_rejects_false_premises_keeps_independent_facts_and_full_col
         assert item['daily_avg_a']==10 and item['daily_avg_b']==20
         math_trace=next(t for t in a['render_trace'] if span_text(a, t)==GOOD_MATH)
         assert math_trace['semantic_reviewed'] and not math_trace['professional_proofs']
-        assert len(reviewer.authorization_requests)==len(reviewer.audit_requests)==1
         from data_agent.agent.publication.review_contract import PROTOCOL
         assert reviewer.audit_requests[0]['protocol']==PROTOCOL
         assert sum(r['tool_name']=='compare_periods' for r in loop.context.analysis_state.tool_receipts)==1

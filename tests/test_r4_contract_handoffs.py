@@ -43,7 +43,7 @@ def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_exp
     main = Main('', 'm06_promo', 'describe_dataset', args, [],
         product_filters=[{'kind':'claim','statistic':'rows'},{'kind':'claim','statistic':'sum'},
                          {'kind':'effect','action':'load_data'}],
-        authorization_permissions=permissions)
+        )
     class Reviewer(_NativeProductModel):
         def observe_host_review(self, request):
             super().observe_host_review(request)
@@ -61,7 +61,7 @@ def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_exp
                     'kind':kind,'outcome':'satisfied','support_refs':support,
                     'reason':'Independent fixture checks exact public alias effect and full original 12/120.'})
 
-    reviewer = Reviewer('', 'm06_promo', 'describe_dataset', args, [], authorization_permissions='all')
+    reviewer = Reviewer('', 'm06_promo', 'describe_dataset', args, [])
     app, manager = _app(main, reviewer)
     sid = 'r4_product_alias'
     with app.test_client() as http, observe_review(reviewer):
@@ -84,8 +84,6 @@ def test_explicit_product_nodes_follow_real_upload_alias_to_cold_refresh_and_exp
         assert all(c['target']['dataset']=='m06_promo' for c in delivered)
         assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
         assert len(reviewer.host_review_requests)==1 and len(reviewer.original_oracle)==2
-        assert len(reviewer.authorization_requests) == len(reviewer.audit_requests) == 1
-        assert not main.authorization_requests
         loaded, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='load_data']
         assert loaded['arguments']['source'] == 'upload:'+ticket['upload_id']
         assert loaded['arguments']['name'] == 'm06_promo'
@@ -132,17 +130,12 @@ def test_product_node_uses_original_slot_and_fresh_guards_without_prose_fallback
 @pytest.mark.parametrize('fault', ['reclassify','omit','span'])
 def test_pure_rewrite_retains_sealed_obligation_origin_and_still_checks_current_support(engine, fault):
     from tests.test_s5_abc_handoffs import ORIGINAL, REWRITE
-    from tests.support.execution_authorization import is_authorization_request
     from data_agent.llm.client import Response, ToolCall
     from data_agent.agent.publication.accepted_answers import read_answer
 
     class Model(_NativeProductModel):
 
         def chat(self, messages, system='', tools=None, **kwargs):
-            if is_authorization_request(tools):
-                from tests.support.execution_authorization import authorization_response
-                request=json.loads(messages[-1]['content']);self.authorization_requests.append(deepcopy(request))
-                return authorization_response(request,permitted=(),answer_id=self.source_answer_id)
             if is_publication_review(system):
                 return super().chat(messages, system=system, tools=tools, **kwargs)
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
@@ -174,7 +167,7 @@ def test_pure_rewrite_retains_sealed_obligation_origin_and_still_checks_current_
 
     loop, cfg = engine
     model = Model(ORIGINAL, None, None, None, [], expected_root_kind='explanation',
-                  authorization_permissions=('tool_search','read_file'))
+                  )
     loop.client = loop.auxiliary_llm_client = model
     assert observed_turn(loop,'没有数据任务，请解释回归与因果的区别。').content == ORIGINAL
     original = deepcopy(loop.context.analysis_state.accepted_answers[-1])
@@ -215,7 +208,6 @@ def test_structured_confirmation_uses_original_card_owner_without_stringifying_o
         # persisted request or relax the producer's canonical msg_ guard.
         from data_agent.agent.confirmation.models import SuspendedForConfirmation
         from data_agent.llm.client import Response, ToolCall
-        from tests.support.execution_authorization import is_authorization_request
         import data_agent.agent.loop as loop_module
         monkeypatch.setattr(loop_module, '_interaction_mode', 'web')
 
@@ -223,19 +215,16 @@ def test_structured_confirmation_uses_original_card_owner_without_stringifying_o
             sent = False
 
             def chat(self, messages, system='', tools=None, **kwargs):
-                if is_authorization_request(tools):
-                    return super().chat(messages, system=system, tools=tools, **kwargs)
                 assert not self.sent, 'The original mapping must suspend without a second proposal.'
                 self.sent = True
                 return Response(tool_calls=[ToolCall('typed_mapping','ask_user_question', {
                     'question':'请确认本次口径', 'measurement_mapping':deepcopy(proposal)})])
 
-        author = MappingAuthor('', None, None, None, [], authorization_permissions=('ask_user_question',))
+        author = MappingAuthor('', None, None, None, [])
         loop.client = loop.auxiliary_llm_client = author
         declare_review_original(loop,original='计算orders全表记录数；销售额对应amount，先确认映射。')
         active = loop.run_turn_structured('计算orders全表记录数；销售额对应amount，先确认映射。')
         assert isinstance(active, SuspendedForConfirmation)
-        assert len(author.authorization_requests)==1 and not author.audit_requests
     else:
         active = confirmation_runtime.suspend_confirmation(loop, raised.value, turn_id='r4_typed', frame=frame)
     record = confirmation_runtime.confirmation_service(loop).get(loop.session_id, active.confirmation_id)
@@ -243,8 +232,6 @@ def test_structured_confirmation_uses_original_card_owner_without_stringifying_o
                              else 'host_necessary_scope.v1')
     if parameter=='measurement_mapping':
         mapping = record.resolution_params['measurement_mapping']
-        original = author.authorization_requests[0]['current_request']
-        assert mapping['source_message_ref']==original['request_id']
         assert mapping['source_message_ref'].startswith('msg_')
         assert {k:mapping[k] for k in proposal}==proposal
     assert not any(r.get('confirmed_necessary_scope') for r in loop.context.analysis_state.answer_requirements)
@@ -256,45 +243,3 @@ def test_structured_confirmation_uses_original_card_owner_without_stringifying_o
     assert confirmation_binding_is_current(resolved, context=loop.context, scope=loop.context.workspace_scope)
 
 
-@pytest.mark.parametrize('reason', ['current_request', 'x'*558, 'foreign_request'])
-def test_same_c14_short_source_reference_keeps_whole_response_and_permission_guards(engine, reason):
-    from tests.support.publication_runtime import prepare_original_request
-    from tests.support.execution_authorization import FixedAuthorizationClient
-    from data_agent.agent.execution_authorization import authorize_once
-    from data_agent.llm.client import ToolCall
-
-    class Author(FixedAuthorizationClient):
-        def chat(self, *args, **kwargs):
-            response = super().chat(*args, **kwargs)
-            call, = response.tool_calls
-            call.arguments['reason'] = reason
-            call.raw_arguments = json.dumps(call.arguments, ensure_ascii=False)
-            self.last = deepcopy(call.arguments)
-            return response
-
-    loop, cfg = engine
-    root = prepare_original_request(loop, '仅解释比较两期均值和合计的差别，无需计算数据。')
-    author = Author(permitted='none')
-    loop.auxiliary_llm_client = author
-    # A concrete unwanted proposal triggers this kernel authorization probe;
-    # consultation alone no longer requests an empty C14. It must grant none.
-    proposal=ToolCall('source-ref-probe','tool_search',{'keyword':'describe_dataset'})
-    authorize_once(loop,proposed=[proposal])
-    record = root['execution_authorization']
-    assert len(author.requests)==1
-    assert author.requests[0]['reason_sources']=={'current_request':{
-        'source_message_ref':record['binding']['request_id'],
-        'source_sha256':record['binding']['source_sha256']}}
-    original = json.loads((cfg.sessions_resolved/loop.session_id/record['response_ref']['path']).read_bytes())
-    assert original['tool_calls'][0]['arguments']['reason']==reason
-    assert json.loads(original['tool_calls'][0]['raw_arguments'])==original['tool_calls'][0]['arguments']
-    assert record['status']==('decided' if reason=='current_request' else 'rejected')
-    assert (record['business_scope'] is None if reason!='current_request' else
-            record['business_scope']['decision']=='deny' and record['business_scope']['operations']==[])
-    assert not loop.context.analysis_state.tool_receipts
-    host = snapshot_for_turn(loop).as_dict()
-    current = next(r for r in host['requirements'] if r['id']==root['id'])
-    if reason!='current_request':
-        assert current['execution_boundary']=={'source_message_ref':root['source_message_ref'],
-            'status':'rejected', 'error_code':record['error_code']}
-    assert current['gap'] is None  # A C14 rejection alone cannot invent data obligations.

@@ -52,7 +52,6 @@ class AuditClient:
         return Response(text=encode(self.mutate(value) if self.mutate else value))
 
 
-
 @pytest.fixture
 def host_reviews(monkeypatch):
     """Observe the actual frozen host request, independently of the wire view."""

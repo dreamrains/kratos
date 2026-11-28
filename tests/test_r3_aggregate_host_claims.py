@@ -17,7 +17,6 @@ import pandas as pd
 import pytest
 
 
-
 def _source():
     return pd.DataFrame({"channel":["A","A","A","B"],"order_id":["X","X","Y","Z"],"amount":[10.0,None,10.0,0.0]})
 
@@ -110,7 +109,7 @@ def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
         product_filters=[{'kind':'claim','tool':'transform_data','dataset':'sales','parameters':{'transform_output':output}}
                          for output in ('measurement_records','source_observation')]+[
                          {'kind':'claim','tool':'transform_data','dataset':'by_channel','parameters':{'transform_output':'derived_rows'}}],
-        authorization_permissions=('tool_search','transform_data',))
+        )
     loop.client=loop.auxiliary_llm_client=model
     def change_before_commit(owner,message,body):
         assert '2026-09-01 00:00:00' in body and '2026-09-04 00:00:00' in body
@@ -136,12 +135,6 @@ def test_aggregate_source_date_span_is_bound_to_current_source_version(engine):
     assert not any(message.get('answer_ref') for message in load_session(loop.session_id)['messages'])
     from tests.support.publication_inputs import read_original_frame
     assert read_original_frame(loop,'sales')['date'].min()==pd.Timestamp('2026-08-31')
-    assert len(model.audit_requests)==len(model.authorization_requests)==1
-    (cfg.sessions_resolved.parent/'aggregate-date-source-fault.original.json').write_text(json.dumps({
-        'original':original,'authorization':model.authorization_requests,'review':model.audit_requests,
-        'candidate':commits[0]['candidate'],'error':commits[0]['error'],'result':str(result),
-        'before_history_sha':commits[0]['before'].sha256,'after_history_sha':commits[0]['after'].sha256},
-        ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 def test_current_presentation_request_changes_only_the_verified_aggregate_claim(engine,tmp_path):
@@ -190,7 +183,6 @@ def test_current_action_subgoal_has_a_bound_gap_without_losing_aggregate_values(
     assert len(loop.client.calls)==1
     assert sum(t['kind']=='gap' and t['ref']==req['id'] for t in loop._accepted_answer['render_trace'])==1
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==req['id'])['status']!='answered'
-
 
 
 def test_confirmed_partial_result_keeps_observation_and_itemizes_missing_result(engine):
@@ -457,7 +449,7 @@ def _current_grouped(engine,tmp_path):
         product_filters=[{'kind':'claim','tool':'transform_data','dataset':'sales','parameters':{'transform_output':output}}
                          for output in ('measurement_records','source_observation')]+[
                          {'kind':'claim','tool':'transform_data','dataset':'by_channel','parameters':{'transform_output':'derived_rows'}}],
-        authorization_permissions='all')
+        )
     requests=[]
     loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[_source()],'current_grouped',sdk_requests=requests)
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])

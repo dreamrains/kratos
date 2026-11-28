@@ -76,7 +76,7 @@ def test_streaming_finalization_persists_without_exposing_the_verified_appendix(
     content = '计算当前记录数'
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'}, authorization_permissions='all')
+    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders'})
     declare_review_original(loop, original=content)
     events = list(loop.stream_turn(content))
     body = ''.join((e['text'] for e in events if e['type'] == 'text_delta'))
@@ -97,14 +97,11 @@ def test_streaming_corrects_one_invalid_proposal_and_never_projects_rejected_nar
             # original AppClient owns all-purpose counting, including failures.
             if (k.get('system', a[1] if len(a)>1 else '') or '') == COMPACTION_INSTRUCTIONS:
                 return super().chat(*a,**k)
-            from tests.support.execution_authorization import is_authorization_request
-            if is_authorization_request(k.get('tools')):
-                return super().chat(*a,**k)
-            if self.called-len(self.native.authorization_requests)==1:
+            if self.called-len([])==1:
                 self.called+=1;self.invalid_proposals=getattr(self,'invalid_proposals',0)+1
                 return Response(text="这6个零值均为未观测值而非真实零，可用于LTV预测。")
             return super().chat(*a,**k)
-    loop.client=RepairClient(loop,"describe_dataset",{"name":"orders"}, authorization_permissions='all')
+    loop.client=RepairClient(loop,"describe_dataset",{"name":"orders"})
     declare_review_original(loop,original=content)
     events=list(loop.stream_turn(content));body="".join(e["text"] for e in events if e["type"]=="text_delta")
     assert loop.client.invalid_proposals==1 and "12" in body and "这6个零值" not in body
@@ -204,7 +201,7 @@ def _v2_presentation_with_unit_rejection(engine, monkeypatch, text, check_stale=
     loop, _ = engine
     from tests.test_native_business_contracts import seed as _qualify_original_inputs
     _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']}, authorization_permissions='all')
+    loop.client = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})
     declare_review_original(loop, original='计算当前金额')
     original_body = loop.run_turn_structured('计算当前金额').content
     original = loop.context.analysis_state.accepted_answers[-1]
@@ -222,13 +219,6 @@ def _v2_presentation_with_unit_rejection(engine, monkeypatch, text, check_stale=
             _summary_response = fixed_compaction_response(self, messages, system=system, tools=kwargs.get('tools'), **{k: v for k, v in kwargs.items() if k not in {'system', 'tools'}})
             if _summary_response is not None:
                 return _summary_response
-            from tests.support.execution_authorization import is_authorization_request, authorization_response
-            if is_authorization_request(kwargs.get('tools')):
-                request = decode_review_request(messages)
-                assert request['current_request']['text'] == text
-                from copy import deepcopy
-                self.authorization_requests = getattr(self, 'authorization_requests', []) + [deepcopy(request)]
-                return authorization_response(request, permitted='none')
             if is_publication_review(system):
                 data = decode_review_request(messages)
                 bad = {p['part_id'] for p in data['parts'] if p.get('kind') == 'text' and p.get('text') == '订单合计180块钱。'}

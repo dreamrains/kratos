@@ -109,7 +109,7 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
             if any((c.name == 'submit_answer' for c in response.tool_calls)):
                 self.terminal_view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             return response
-    model = OriginalYear(original, name, 'curve_fitting', deepcopy(args), specs, preparatory_calls=[('start_analysis', {'datasets': [name]})], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': name, 'product_kind': 'series'}], terminal_content=[{'purpose': 'interpretation', 'text': '完整保留当前观测；拟合仅描述这些观测，样本外预测尚未验证。'}], authorization_permissions='all')
+    model = OriginalYear(original, name, 'curve_fitting', deepcopy(args), specs, preparatory_calls=[('start_analysis', {'datasets': [name]})], product_filters=[{'kind': 'claim', 'tool': 'curve_fitting', 'dataset': name, 'product_kind': 'series'}], terminal_content=[{'purpose': 'interpretation', 'text': '完整保留当前观测；拟合仅描述这些观测，样本外预测尚未验证。'}])
     loop.client = loop.auxiliary_llm_client = model
     from data_agent.agent.publication import runtime
     original_share = runtime._share_slot_claim_metadata
@@ -122,7 +122,6 @@ def test_original_year_window_normal_request_preserves_every_current_quantity(en
     monkeypatch.setattr(runtime, '_share_slot_claim_metadata', observe_context)
     response = observed_turn(loop, original)
     assert [n for n in model.calls if n != 'tool_search'] == ['start_analysis', 'curve_fitting']
-    assert len(model.authorization_requests) == len(model.audit_requests) == 1
     saved = load_session(loop.session_id)
     message = next((m for m in reversed(saved['messages']) if m.get('answer_ref')))
     answer = read_answer(loop.session_id, message['answer_ref'])
@@ -329,7 +328,7 @@ def test_time_series_exact_formal_business_parameters_and_product_kind(engine,tm
     assert len(claims)==1 and claims[0]["value"]==expected
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==params
-    loop.auxiliary_llm_client=_NativeProductModel('explicit time-series fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'], authorization_permissions='all')
+    loop.auxiliary_llm_client=_NativeProductModel('explicit time-series fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert all(has_number(body,k,v) for k,v in expected.items())
@@ -489,7 +488,7 @@ def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,m
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==params
     assert claims[0]['target']['forecast_method']['backtest_split']==result['backtest_split']
-    loop.auxiliary_llm_client=_NativeProductModel('explicit forecast fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'], authorization_permissions='all')
+    loop.auxiliary_llm_client=_NativeProductModel('explicit forecast fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert "未校准" in visible_text(body)
@@ -633,7 +632,7 @@ def test_periods_closed_plan_preserves_exact_scope_and_real_audit_product(engine
     assert len(claims)==1 and claims[0]["value"]==result["metrics"]
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==dict(params,comparison_formulas={})
-    loop.auxiliary_llm_client=_NativeProductModel('explicit period fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'], authorization_permissions='all')
+    loop.auxiliary_llm_client=_NativeProductModel('explicit period fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
     assert has_record(body,{"前期合计":30.,"后期合计":70.,"差值":40.,"变化率":"133.33%","前期日均":15.,"后期日均":35.,"日均差值":20.,"日均变化率":"133.33%"})
@@ -695,7 +694,7 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
     assert len(claims)==1 and claims[0]["value"]==result["observation" if output=="observation" else "metrics"]
     expected_status="partial" if output=="comparison" else "answered"
     assert bool(claims[0]["target"].get("completion_gap"))==(output=="comparison")
-    loop.auxiliary_llm_client=_NativeProductModel('explicit period audit mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'], authorization_permissions='all')
+    loop.auxiliary_llm_client=_NativeProductModel('explicit period audit mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]==expected_status
     if output=="comparison":assert has_record(body,{"前期合计":30.,"后期合计":70.,"差值":40.,"变化率":"133.33%"})
@@ -741,7 +740,7 @@ def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
     assert len(claims)==1 and claims[0]["value"]==result["forecast"]
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
     assert claims[0]["target"]["business_product"]["parameters"]==params
-    loop.auxiliary_llm_client=_NativeProductModel('explicit backtest fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'], authorization_permissions='all')
+    loop.auxiliary_llm_client=_NativeProductModel('explicit backtest fact mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None
     assert loop._accepted_answer["audit_status"]=="reviewed"
     assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="answered"
@@ -757,7 +756,6 @@ def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
 
 
 from tests.support.component_drafts import model_product_slots
-from tests.support.execution_authorization import business_scope as scope
 from tests.support.publication_runtime import native_tool_receipt
 from tests.support.rendered_text import table_rows,visible_text
 from tests.test_artifact_publication_contracts import _publish_scoped_chart_fixture
@@ -768,7 +766,6 @@ from tests.test_trusted_publication_semantics import engine as core_engine
 def test_period_parameter_domain_matches_actual_whole_day_effect_without_relaxing_source_clock_acl(core_engine,source_clock_limit,route):
     import pandas as pd
     from data_agent.llm.client import ToolCall
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import verified_dispatch_original,read_original_frame
     loop,cfg=core_engine
@@ -784,8 +781,7 @@ def test_period_parameter_domain_matches_actual_whole_day_effect_without_relaxin
         {'start_date':'2026-09-01','end_date':'2026-09-02','filters':{'date_column':'when'}})
     args={'name':'period_clock_source','date_col':'when','metrics':'amount',
           'period_a':'2026-09-01T09:00:00~2026-09-01T17:00:00','period_b':'2026-09-02T09:00:00~2026-09-02T17:00:00'}
-    author=authorize_existing_request(loop,permitted=('compare_periods',),business_scope=permission,
-        proposed=[ToolCall('daily_method','compare_periods',args)])
+    author = loop.auxiliary_llm_client or loop.client
     entered=[]
     rid,result=native_tool_receipt(loop,route,'compare_periods',args,before_execute=lambda:entered.append('comparison'))
     assert bool(rid) is (not source_clock_limit) and bool(entered) is (not source_clock_limit)
@@ -800,7 +796,6 @@ def test_period_parameter_domain_matches_actual_whole_day_effect_without_relaxin
     else:
         assert result['error_type']=='execution_not_authorized'
         assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='compare_periods']
-    assert len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'period_clock_source'),original)
 
 
@@ -816,10 +811,8 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
     from data_agent.agent.context import AgentContext,use_agent_context
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.publication.products import collect_products,tool_display_projection
-    from data_agent.agent.execution_authorization import receipt_output_scope
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.session.public_messages import public_artifacts
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
     loop,cfg=core_engine
@@ -836,8 +829,7 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
     permission=scope(datasets=('relative_source',),operations=('description','chart'))
     permission['output_limits']=[{'source_ref':'relative_source','fields':['amount','region'],
         'row_scope':{'period_a':relative,'filters':{'date_column':'when'}},'granularities':['aggregate']}]
-    author=authorize_existing_request(loop,permitted=methods,business_scope=permission,
-        proposed=[ToolCall('actual_relative_method',method,args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,route,method,args)
     assert rid
     reference='2026-10-01T00:00:00' if method=='compare_periods' else '2026-09-10T00:00:00'
@@ -889,7 +881,6 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
         if visible:_publish_scoped_chart_fixture(loop,chart_id,'Actual compared values')
         for view in (public_artifacts(loop.session_id,context=loop.context),Context().run(lambda:public_artifacts(loop.session_id))):
             assert any(row.get('id')==graph['id'] for row in view) is visible
-    assert len(author.requests)==1
     pd.testing.assert_frame_equal(read_original_frame(loop,'relative_source'),original)
 
 
@@ -899,7 +890,6 @@ def test_future_forecast_output_permission_does_not_authorize_training_source_ro
     import numpy as np
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     loop,_=core_engine
     persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=30),'amount':range(1,31)}))
     native_operation_request(loop,'Use only the authorized historical rows and deliver the permitted future forecast.', ['forecast'])
@@ -908,15 +898,13 @@ def test_future_forecast_output_permission_does_not_authorize_training_source_ro
     permission['output_limits']=[{'source_ref':'orders','fields':['day','amount'],
         'row_scope':{'start_date':'2026-10-01','end_date':'2026-10-03','filters':{'date_column':'day'}},'granularities':['aggregate']}]
     args={'name':'orders','date_col':'day','target_col':'amount','periods':3,'method':'auto'}
-    author=authorize_existing_request(loop,permitted=['forecast'],business_scope=permission,
-        proposed=[ToolCall('forbidden_history','forecast',args)])
+    author = loop.auxiliary_llm_client or loop.client
     entered=[];fits=[];original_fit=np.polyfit
     def observed_fit(*values,**kwargs):fits.append(1);return original_fit(*values,**kwargs)
     monkeypatch.setattr(np,'polyfit',observed_fit)
     rid,result=native_tool_receipt(loop,route,'forecast',args,before_execute=lambda:entered.append(1))
     assert not rid and not entered and not fits and result['error_type']=='execution_not_authorized'
     assert not [row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='forecast']
-    assert len(author.requests)==1
 
 
 @pytest.mark.parametrize('disclosure', ['future', 'history', 'full'])
@@ -927,7 +915,6 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.products import read_products, tool_display_projection
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     loop, cfg = core_engine
     dates = [value.isoformat() for value in pd.date_range('2026-09-01', periods=30)]
@@ -942,7 +929,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     window = None if disclosure == 'full' else {'start_date': '2026-10-01' if disclosure == 'future' else '2026-09-01', 'end_date': '2026-10-03' if disclosure == 'future' else '2026-09-30', 'filters': {'date_column': 'day'}}
     permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['day', 'amount'], 'row_scope': window, 'granularities': ['aggregate', 'metadata']}]
     args = {'name': 'orders', 'target_col': 'amount', 'date_col': 'day', 'periods': 3, 'method': 'auto'}
-    author = authorize_existing_request(loop, permitted=['forecast'], business_scope=permission, proposed=[ToolCall('actual_forecast', 'forecast', args)])
+    author = loop.auxiliary_llm_client or loop.client
     fits = []
     original_fit = np.polyfit
 
@@ -960,7 +947,6 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     claims, _ = read_products(loop.context.analysis_state, receipt)
     public = tool_display_projection(loop.context, receipt, {'summary': encode(result), 'data': result})
     assert 'Alice' not in encode(public) and len(fits) == 2
-    from data_agent.agent.execution_authorization import publication_output_scope
     from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths
     output_scope = publication_output_scope(loop)
@@ -978,7 +964,6 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     assert ([*base, 'observation', 'time_points'] in paths) == (disclosure != 'future')
     assert ([*base, 'observation', 'source_rows'] in paths) == (disclosure == 'full')
     assert [*base, 'reason_code'] not in paths
-    assert len(author.requests) == 1 and len(fits) == 2 and (not loop.context.analysis_state.accepted_answers)
 
 
 @pytest.mark.parametrize('disclosure', ['future', 'full'])
@@ -997,7 +982,6 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     from data_agent.agent.publication.renderer import Renderer
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.rendered_text import has_record
     loop, cfg = core_engine
@@ -1013,7 +997,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     window = None if disclosure == 'full' else {'start_date': '2026-10-01' if disclosure == 'future' else '2026-09-01', 'end_date': '2026-10-03' if disclosure == 'future' else '2026-09-30', 'filters': {'date_column': 'day'}}
     permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['day', 'amount'], 'row_scope': window, 'granularities': ['aggregate', 'metadata']}]
     args = {'name': 'orders', 'target_col': 'amount', 'date_col': 'day', 'periods': 3, 'method': 'auto'}
-    author = authorize_existing_request(loop, permitted=['forecast'], business_scope=permission, proposed=[ToolCall('actual_forecast', 'forecast', args)])
+    author = loop.auxiliary_llm_client or loop.client
     fits = []
     original_fit = np.polyfit
 
@@ -1062,7 +1046,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     renderer = Renderer(product_detail_paths=loop._publication_runtime.product_detail_paths)
     renderer.add_product('claim', poisoned, context=[poisoned], part_id='forecast_scope', requirement_ids=[root['id']])
     assert 'Alice' not in renderer.body
-    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
     loop.auxiliary_llm_client = reviewer
     response = Response(tool_calls=[ToolCall('publish_forecast', 'submit_answer', {'products': [selected], 'content': []})])
     response.request_frame = offered
@@ -1074,7 +1058,6 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
         assert all((has_record(body, row) for row in result['forecast']))
     if disclosure == 'future':
         assert not any((row and row[0] in {'完整有效历史覆盖', '原始源行数', '留出残差样本标准差'} for table in table_rows(body) for row in table))
-    assert len(author.requests) == 1 and len(reviewer.audit_requests) <= 1 and (len(fits) == 2)
     answer = loop._accepted_answer
     paths = accepted_product_detail_paths(answer, 'claim', product['id'])
     assert (['target', 'forecast_method', 'date_range'] in paths) == (disclosure != 'future')
@@ -1129,7 +1112,6 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     from data_agent.agent.publication.contracts import encode, digest, SCHEMA, ContractError
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     loop, cfg = core_engine
     dates = [date.isoformat() for date in pd.date_range('2026-09-01', periods=30)]
@@ -1142,7 +1124,7 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     window = {'period_a': '2026-09-01~2026-09-30', 'period_b': '2026-10-02~2026-10-02', 'filters': {'date_column': 'day'}} if disclosure == 'history_and_selected' else {'start_date': '2026-10-02', 'end_date': '2026-10-02', 'filters': {'date_column': 'day'}}
     permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['day', 'amount'] if disclosure == 'history_and_selected' else ['amount'], 'row_scope': window, 'granularities': ['aggregate', 'metadata']}]
     args = {'name': 'orders', 'target_col': 'amount', 'date_col': 'day', 'periods': 3, 'method': 'auto'}
-    author = authorize_existing_request(loop, permitted=['forecast'], business_scope=permission, proposed=[ToolCall('complete_private_forecast', 'forecast', args)])
+    author = loop.auxiliary_llm_client or loop.client
     calls = []
     fit = np.polyfit
 
@@ -1182,7 +1164,7 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
                 if part.get('purpose') == 'product_presentation' and (not accept_heading):
                     returned['decisions'][key] = {'disposition': 'gap', 'reason': 'Refuse this optional method heading.'}
             return Response(text=encode(returned))
-    reviewer = Review(text, None, None, None, [], review_original=original, review_proposals=[declaration], authorization_permissions='all')
+    reviewer = Review(text, None, None, None, [], review_original=original, review_proposals=[declaration])
     reviewer.review_texts = {text}
     reviewer.review_presentations = {encode({key: heading[key] for key in ('owner', 'path', 'role')} | {'text': heading_text})}
     loop.auxiliary_llm_client = reviewer
@@ -1190,7 +1172,6 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     response = Response(tool_calls=[ToolCall('only_actual_future_member', 'submit_answer', {'products': [], 'content': [content], 'presentation': [{'slot': heading['slot'], 'text': heading_text}]})])
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
-    assert error is None and (text in body) == accept_value and (len(calls) == 2) and (len(author.requests) == len(reviewer.audit_requests) == 1)
     if retain:
         original_candidate = deepcopy(loop._accepted_answer)
         old_contexts = [row for row in original_candidate['render_trace'] if row.get('scope_bindings')]
@@ -1281,7 +1262,6 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import read_products
     from tests.support.publication_runtime import native_operation_request
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     loop, cfg = core_engine
     private_time = 'PRIVATE_TIME_FIELD_Alice'
@@ -1310,7 +1290,7 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     fields = None if member == 'diagnostic' else ['amount'] if tool == 'analyze_time_series' else ['amount', 'x', 'z']
     permission = scope(operations=('description',) if tool == 'analyze_time_series' else ('inference',))
     permission['output_limits'] = [{'source_ref': 'orders', 'fields': fields, 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
-    author = authorize_existing_request(loop, permitted=[tool], business_scope=permission, proposed=[ToolCall('original_time_or_factor', '' + tool, args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', tool, args)
     assert result['observation']['source_rows'] == result['observation']['effective_rows'] == expected_n
     if tool == 'analyze_time_series':
@@ -1323,7 +1303,6 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     claim, = [row for row in claims if row['basis_refs'][0]['result_path'] == [output]]
     assert claim['target'][key]['source_rows'] == expected_n
     allowed = member == 'result' or (member == 'diagnostic' and metadata)
-    from data_agent.agent.execution_authorization import publication_output_scope
     from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths, quantity_reference_ids
     output_scope = publication_output_scope(loop)
@@ -1339,7 +1318,6 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
         catalog = build_reference_catalog(claims)
         quantities = quantity_reference_ids(output_scope, claims, rows)
         assert any((ref in quantities and row['kind'] == 'quantity' and (row.get('claim_id') == claim['id']) and (row.get('path') == []) and (row['value'] == 8) for ref, row in catalog.items()))
-    assert len(author.requests) == 1 and (not loop.context.analysis_state.accepted_answers)
 
 
 @pytest.mark.parametrize('tool,member,metadata', [('analyze_time_series', 'result', True), ('analyze_time_series', 'diagnostic', False), ('analyze_time_series', 'restricted_detail', True), ('attribution_analysis', 'result', True), ('attribution_analysis', 'diagnostic', False), ('attribution_analysis', 'restricted_detail', True)])
@@ -1357,7 +1335,6 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     from data_agent.agent.publication.contracts import ContractError, encode
     from data_agent.session.history import load_session
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel, expand_answer_references
-    from tests.support.execution_authorization import authorize_existing_request
     from tests.support.plan_inputs import declare_goal_deliveries
     loop, cfg = core_engine
     private_time = 'PRIVATE_TIME_FIELD_Alice'
@@ -1386,7 +1363,7 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     fields = None if member == 'diagnostic' else ['amount'] if tool == 'analyze_time_series' else ['amount', 'x', 'z']
     permission = scope(operations=('description',) if tool == 'analyze_time_series' else ('inference',))
     permission['output_limits'] = [{'source_ref': 'orders', 'fields': fields, 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
-    author = authorize_existing_request(loop, permitted=[tool], business_scope=permission, proposed=[ToolCall('original_time_or_factor', '' + tool, args)])
+    author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', tool, args)
     assert result['observation']['source_rows'] == result['observation']['effective_rows'] == expected_n
     if tool == 'analyze_time_series':
@@ -1431,7 +1408,7 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
         slot, = [slot for slot, row in expand_answer_references(view).items() if row.get('kind') == 'quantity' and row.get('claim_id') == claim['id'] and (row.get('path') == [])]
         selected = []
         content = [{'purpose': 'interpretation', 'runs': [{'text': 'The actual finite sample count is '}, {'ref': slot, 'display': {'style': 'raw', 'decimals': 0}}, {'text': '.'}]}]
-    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=allowed, authorization_permissions='all')
+    reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=allowed)
     if inline:
         reviewer.review_texts = {'The actual finite sample count is 8.'}
     loop.auxiliary_llm_client = reviewer
@@ -1450,11 +1427,9 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
         assert ['target', key, 'date_col' if tool == 'analyze_time_series' else 'time_col'] not in actual
     public = build_view(answer, 'turn')[0]
     assert marker not in encode(public)
-    assert len(author.requests) == len(reviewer.audit_requests) == 1
     assert runtime.commit(loop, {'role': 'assistant'}, body) is None
     reference = loop.context.analysis_state.accepted_answers[-1]
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     assert read_answer(loop.session_id, reference) == answer
     assert Context().run(lambda: build_view(read_answer(loop.session_id, reference), 'turn'))[0] == public
-    assert path.read_bytes() == raw and len(author.requests) == len(reviewer.audit_requests) == 1

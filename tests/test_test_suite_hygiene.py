@@ -45,8 +45,8 @@ NON_TEST_SUPPORT_MODULES = {
     "tests/support/audit_return.py",  # Typed fixed review transport; no semantic oracle.
     "tests/support/canonical_plan.py",  # Shared original internal plan fixture.
     "tests/support/m05_transport.py",  # Fixed original six-turn transport, no test exclusion.
-    "tests/support/execution_authorization.py",  # Explicit offline permission oracle; no test functions or local grants.
     "tests/support/plan_inputs.py",  # Canonical history/goal setup shared by plan tests.
+    "tests/support/scope_probe.py",  # Live dataset-boundary probe; no tests.
     "tests/support/rendered_text.py",  # Visible Markdown/table observer only; no test functions or exclusions.
     "tests/support/fixed_compaction.py",  # Shared fixed summary transport; no test definitions or exclusions.
 }

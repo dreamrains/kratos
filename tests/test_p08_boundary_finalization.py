@@ -128,7 +128,7 @@ def _run_boundary_turn(final_text, monkeypatch, substantive="run_python"):
             'x_column':'day','x_start':1,'x_end':7}}))
     model=BoundaryModel(request,'ret7',substantive,arguments,[],
         preparatory_calls=preparation,batch_actions=False,
-        authorization_permissions=('tool_search','load_data','ask_user_question',substantive,'preview_data'),
+        
         terminal_content=[{'purpose':'limitation','text':boundary}] if final_text==BOUNDARY_FINAL else
             [{'purpose':'interpretation','text':UNBOUND_FINAL}])
     # A real preview after the substantive calculation remains permitted. It
@@ -141,7 +141,6 @@ def _run_boundary_turn(final_text, monkeypatch, substantive="run_python"):
     from data_agent.config import get_config
     from hashlib import sha256
     fixture=get_config().workspace_resolved/'inbox'/'RET7.csv'
-    model.authorization_files=[{'path':str(fixture),'sha256':'sha256:'+sha256(fixture.read_bytes()).hexdigest()}]
     loop=AgentLoop(client=model,session_id='p08_m02_repro')
     declare_review_original(loop,original=request)
     events=list(loop.stream_turn(request))

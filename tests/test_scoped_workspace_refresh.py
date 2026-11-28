@@ -1,31 +1,20 @@
-"""Guard failures stay closed and recover under the same actual C14 scope."""
+"""Guard failures stay closed and recover under the host session grant."""
+from tests.support.scope_probe import require_session_scope
 import json
 
 from tests.test_trusted_publication_semantics import engine
 from tests.support.publication_runtime import kernel_request_frame,native_tool_receipt
-from tests.support.execution_authorization import FixedAuthorizationClient
 
 
 def test_scope_guard_registry_failure_is_sanitized_and_recovers(engine,monkeypatch):
-    from data_agent.agent.execution_authorization import authorize_once,require_tool_permission
     from data_agent.llm.client import ToolCall
     from data_agent.tools.registry import registry
     loop,_=engine
     kernel_request_frame(loop,['preview_data'],'仅预览 orders 一行。')
-    permission={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':['inspection'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in ['orders']],
-        'operations':['inspection'],
-        'parameter_limits':[{'tool':'preview_data','parameter':'n','maximum':1}],
-        'files':[],
-        'method_limits':[],
-        'answer_refs':[],
-        'output_limits':[]}
-    author=FixedAuthorizationClient(permitted='all',business_scope=permission)
-    loop.auxiliary_llm_client=author
     args={'name':'orders','n':1}
-    authorize_once(loop,proposed=[ToolCall('first','preview_data',args)])
-    require_tool_permission(loop,'preview_data',args)
+    args={'name':'orders','n':1}
+    loop._grant_session_sources()
+    require_session_scope(loop,'preview_data',args)
     get=registry.get
     lookups=[]
     def failed(name):
@@ -41,4 +30,3 @@ def test_scope_guard_registry_failure_is_sanitized_and_recovers(engine,monkeypat
     rid,result=native_tool_receipt(loop,'automatic','preview_data',args)
     assert rid and len(result['data'])==1 and result['observation']['source_rows']==12,result
     assert loop.context.workspace_scope.phase=='execution'
-    assert len(author.requests)==1

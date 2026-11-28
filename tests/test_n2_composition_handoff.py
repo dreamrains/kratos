@@ -43,17 +43,17 @@ def test_one_complete_slot_delivers_original_objects_and_useful_analysis(http_en
         'M02': '观测留存持续下降，后段绝对降幅收窄。各拟合族在观测区间外的情景分歧明显，不能据样本内拟合优度认定外推可靠。',
         'M03': '各来源后期金额均高于前期；这里只比较各源自身变化。相邻两日观测不足以判断长期趋势或干预效果。'}
     class Groups(ReceiptAuthor):
-        def __init__(self, actions, choose, content=(), *, authorization_permissions='none'):
+        def __init__(self, actions, choose, content=()):
             grouped = any(name in {'compare_periods','curve_fitting'} for name, _ in actions)
             super().__init__(actions, (lambda row: bool(row.get('members')) or row['kind']=='artifact') if grouped else choose,
-                ([{'purpose':'interpretation', 'text':analyses[scenario]}, *content] if grouped else content), authorization_permissions=authorization_permissions)
+                ([{'purpose':'interpretation', 'text':analyses[scenario]}, *content] if grouped else content))
     class ExplanationReview(RemainingReview):
         def __init__(self,*args,**kwargs):
             super().__init__(*args,**kwargs)
             self.review_texts.add(analyses[scenario])
     monkeypatch.setattr(original, 'ReceiptAuthor', Groups)
     monkeypatch.setattr(original, 'RemainingReview', ExplanationReview)
-    _, _, answer, main, review = run_original(http_engine, tmp_path, scenario, authorization_permissions='all')
+    _, _, answer, main, review = run_original(http_engine, tmp_path, scenario)
     assert review.wire[-1]['rendered_candidate']==answer['body']
     assert analyses[scenario] in answer['body']
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
@@ -95,7 +95,7 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
         'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for name in names]
     actions += [('create_chart',{'data':name,'chart_type':'line','x_col':'period','y_col':'amount','result_ref':'$comparison_result:'+name,
         'purpose':'evidence','scale_mode':'raw','title':name}) for name in names]
-    first=ReceiptAuthor(actions,lambda row:row['kind']=='artifact',[{'purpose':'interpretation','text':note}], authorization_permissions='all')
+    first=ReceiptAuthor(actions,lambda row:row['kind']=='artifact',[{'purpose':'interpretation','text':note}])
     first.coalesce_tools={'compare_periods'}
     class MissingExplanation(RemainingReview):
         def chat(self,messages,system='',**kwargs):
@@ -112,7 +112,7 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
             from data_agent.llm.client import Response
             return Response(text=json.dumps(value,ensure_ascii=False))
     reviewer=MissingExplanation(originals=[original],texts=[note],
-        proposals=start[1]['obligations'], authorization_permissions='all')
+        proposals=start[1]['obligations'])
     reviewer.review_titles.update(names)
     app,manager=_app(first,reviewer);sid='partial_composition_six'
     with app.test_client() as http:
@@ -135,10 +135,9 @@ def test_partial_six_source_explanation_is_completed_without_recomputing_facts_o
         chart_bytes={row['id']:(http_engine[1].sessions_resolved/sid/row['path']).read_bytes() for row in old['artifact_refs']}
         assert all(row['sha256']=='sha256:'+hashlib.sha256(chart_bytes[row['id']]).hexdigest() for row in old['artifact_refs'])
         before=deepcopy(loop.context.analysis_state.tool_receipts)
-        follow=ReceiptAuthor([('continue_analysis',{})],lambda row:False,[{'purpose':'interpretation','text':explanation}], authorization_permissions='all')
+        follow=ReceiptAuthor([('continue_analysis',{})],lambda row:False,[{'purpose':'interpretation','text':explanation}])
         review=RemainingReview(originals=[original,matrix['prompts'][1]],texts=[explanation],
-            proposals=start[1]['obligations'], authorization_permissions='all')
-        review.authorization_permissions=('continue_analysis',)
+            proposals=start[1]['obligations'])
         review.review_titles.update(names)
         loop.client,loop.auxiliary_llm_client=follow,review
         ev=_events(http.post('/api/chat',json={'session_id':sid,'message':matrix['prompts'][1]}))
@@ -200,8 +199,8 @@ def test_original_illegal_replacements_first_feedback_then_one_legal_submission(
             return response
     main=FirstBad([('start_analysis',{'datasets':['orders']}),('describe_dataset',{'name':'orders','record_count':True})],
         lambda row:row.get('target',{}).get('statistic')=='rows',
-        [{'purpose':'interpretation','text':'记录数是当前同来源范围的描述性结果。'}], authorization_permissions='all')
-    review=RemainingReview(authorization_permissions='all')
+        [{'purpose':'interpretation','text':'记录数是当前同来源范围的描述性结果。'}])
+    review=RemainingReview()
     loop.client,loop.auxiliary_llm_client=main,review
     review.review_originals.add('报告orders记录数并解释口径。')
     review.review_texts.update(['记录数是当前同来源范围的描述性结果。'])

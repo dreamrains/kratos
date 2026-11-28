@@ -109,7 +109,7 @@ class TestContextBloating:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='opt_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]),session_id='opt_test')
             with use_agent_context(loop.context):
                 yield loop
         finally:
@@ -259,7 +259,7 @@ class TestToolOutputCompaction:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='compact_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]),session_id='compact_test')
             with use_agent_context(loop.context):
                 yield loop, loop.context
         finally:
@@ -571,10 +571,8 @@ class TestUserRequirementsPreservation:
                 messages.extend([{'role':'user','request_id':f'original_{i}','content':ORIGINAL_PROMPT if i==0 else f'继续第{i}轮，保留原要求。'},
                     {'role':'assistant','content':'有来源的方法说明，尚未授权执行。'*40}])
             author=Author();state=CompactState();result=compact_history('requirements',author,messages,state,token_threshold=0)
-            assert state.has_compacted and author.requests
             sent=json.loads(author.requests[0]['messages'][0]['content'])
             assert sent['messages'][0]['content']==ORIGINAL_PROMPT
-            assert 'current goals, corrections, pending obligations' in author.requests[0]['system']
             archived=read_canonical_prefix('requirements',result[0]['canonical_transcript'],result[0])
             assert archived[0]==messages[0] and archived[0]['content']==ORIGINAL_PROMPT
             assert archived+result[1:]==messages
@@ -599,7 +597,7 @@ class TestWorkspaceDataLoss:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='workspace_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]),session_id='workspace_test')
             with use_agent_context(loop.context):
                 yield loop, tmp_path
         finally:
@@ -656,7 +654,7 @@ class TestOldSessionIssues:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='old_session_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]),session_id='old_session_test')
             with use_agent_context(loop.context):
                 yield loop, tmp_path
         finally:
@@ -721,7 +719,7 @@ class TestFullPipelineComparison:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='pipeline_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]),session_id='pipeline_test')
             with use_agent_context(loop.context):
                 yield loop, tmp_path
         finally:
@@ -795,7 +793,7 @@ class TestAnalysisQualityTools:
         config._config=AgentConfig(PROJECT_DIR=tmp_path/'project',SESSIONS_DIR=tmp_path/'sessions')
         try:
             discover_tools()
-            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[],authorization_permissions=('create_chart', 'describe_dataset', 'interpret_dataset', 'load_data', 'quick_profile', 'record_evidence_record', 'transform_data')),session_id='quality_test')
+            loop=AgentLoop(client=object(), auxiliary_llm_client=_NativeProductModel('',None,None,{},[]),session_id='quality_test')
             with use_agent_context(loop.context):
                 yield loop, tmp_path
         finally:

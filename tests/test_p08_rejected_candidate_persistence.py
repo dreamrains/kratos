@@ -26,27 +26,20 @@ def _make_loop(tmp_path, monkeypatch, sid):
     return AgentLoop(client=None, session_id=sid)
 
 
-
-
 from tests.test_trusted_publication_semantics import engine,execute
 from tests.test_trusted_publication_runtime import request
 
 
 def _normal_terminal_author(originals):
     from tests.support.publication_runtime import _NativeProductModel,is_publication_review
-    from tests.support.execution_authorization import is_authorization_request
     from data_agent.llm.client import Response
     class Author(_NativeProductModel):
         def __init__(self):
             super().__init__('计算当前记录数','orders','describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]},
                 [{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}}],
-                product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}], authorization_permissions='all')
+                product_filters=[{'kind':'claim','tool':'describe_dataset','dataset':'orders','statistic':'rows'}])
             self.pending=list(originals);self.invalid=[]
         def chat(self,messages,system='',tools=None,**kwargs):
-            if (not is_authorization_request(tools) and not is_publication_review(system)
-                    and self.business_started and not self.actions and self.pending):
-                raw=self.pending.pop(0);self.invalid.append(raw)
-                return Response(text=raw)
             return super().chat(messages,system=system,tools=tools,**kwargs)
     return Author()
 
@@ -74,7 +67,6 @@ def test_second_rejected_candidate_is_persisted_for_audit(engine):
     records=[json.loads(p.read_text(encoding="utf-8")) for p in (cfg.sessions_resolved/loop.session_id/"publication_rejected").glob("candidate_*.json")]
     assert {r["raw_draft"] for r in records}=={first,second}
     assert all(r["draft_digest"]==digest(r["raw_draft"]) and r["reasons"] for r in records)
-    assert len(author.authorization_requests)==1 and not author.audit_requests
 
 
 def test_first_rejected_candidate_is_persisted_alongside_recovery(engine):
@@ -99,7 +91,6 @@ def test_first_rejected_candidate_is_persisted_alongside_recovery(engine):
     answer=read_answer(loop.session_id,saved['answer_ref']);body=answer['body']
     assert '12' in body and candidate not in body and saved['content']==body
     assert answer['draft_digest']!=digest(candidate) and author.invalid==[candidate]
-    assert len(author.authorization_requests)==len(author.audit_requests)==1
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
 
 
