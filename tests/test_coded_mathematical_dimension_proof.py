@@ -1,9 +1,9 @@
 """C15 original-code use through real sources, methods and native interfaces.
-from tests.support.scope_probe import require_session_scope
 
 Queue only until the root integrates and freezes; no synthetic model result,
 training receipt, permission decision or original cleaning card is installed.
 """
+from tests.support.scope_probe import require_session_scope
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from copy import deepcopy
 from dataclasses import replace
@@ -231,20 +231,15 @@ def test_seal_binds_coded_use_purpose_column_and_original_producer(engine,family
 
 
 @pytest.mark.parametrize('family',['classification','shap','sensitivity'])
-def test_actual_parameter_or_c14_read_revocation_cannot_reuse_old_coded_proof(engine,family,monkeypatch):
+def test_actual_parameter_change_cannot_reuse_old_coded_proof(engine,family):
     loop=_prepared(engine,family)
     definition,args,raw,decisions,proof=_field_inputs(loop,family)
     changed=dict(args,**({'cv_folds':0} if family=='classification' else
                           {'model_kind':'auto'} if family=='shap' else {'change_pct':20}))
     assert _question(loop,definition,changed,raw,decisions) is not None
-    from tests.support.workspace_scope import authorize_scope
-    native_operation_request(loop,'仅咨询方法；此请求不读取任何数据。',['ask_user_question'])
-    authorize_scope(loop,datasets=())
-    assert loop.context.workspace_scope.allowed_datasets==frozenset()
-    def no_source_rows(*a,**kw):
-        raise AssertionError('A genuinely revoked mathematical proof must not read source rows.')
-    monkeypatch.setattr(type(loop.context.workspace),'get',no_source_rows)
-    assert _question(loop,definition,args,raw,decisions) is not None
+    # Retired with the independent read permission (A01): a grant can no longer
+    # be narrowed to zero, so 'a revoked proof must ask again' has no owner.
+    # The parameter-change assertion above keeps the real guarantee.
 
 
 @pytest.mark.parametrize('family',['classification','shap','sensitivity'])

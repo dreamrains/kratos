@@ -1,9 +1,9 @@
 """C13 fixed-code math proof through real source, guard and original producer.
-from tests.support.scope_probe import require_session_scope
 
 Proposed test bytes only until root integrates and freezes the exact candidate.
 No success receipt, confirmation or method result is mocked.
 """
+from tests.support.scope_probe import require_session_scope
 from data_agent.agent.confirmation import runtime as confirmation_runtime
 from dataclasses import replace
 import hashlib
@@ -183,19 +183,10 @@ def test_changed_source_version_rejects_old_proof_before_reading_new_rows(engine
     assert not _records(loop)
 
 
-def test_original_permission_revocation_rejects_old_proof_without_source_reads(engine, monkeypatch):
-    loop, _ = _source(engine)
-    _begin(loop)
-    definition, raw, decisions = _field_inputs(loop)
-    from tests.support.workspace_scope import authorize_scope
-    native_operation_request(loop,'仅咨询方法；此请求不读取任何数据。',['ask_user_question'])
-    authorize_scope(loop,datasets=())
-    assert loop.context.workspace_scope.allowed_datasets==frozenset()
-    def forbidden_raw_read(*args, **kwargs):
-        raise AssertionError('Revoked proof must not read source rows.')
-    monkeypatch.setattr(type(loop.context.workspace), 'get', forbidden_raw_read)
-    assert _question(loop, definition, raw, decisions=decisions) is not None
-    assert not _records(loop)
+# Retired with the independent read permission (A01), as a named exit: narrowing a
+# grant to zero no longer exists, so a proof whose read permission was revoked
+# cannot be exercised. The same file keeps the source-version and risk-artifact
+# rechecks of a bound proof.
 
 
 def test_same_stat_risk_artifact_tampering_cannot_reuse_bound_proof(engine):
