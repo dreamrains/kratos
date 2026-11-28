@@ -69,7 +69,14 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
     binding=business_task_binding(loop.context,unfinished=unfinished,data=data)
     roots=[r for r in state.answer_requirements if r['id'] in binding['task_ids']]
     selected_id, confirmed = selected_business_task(current, binding, task_id)
-    if len(roots)==1:
+    # The request root records the prior business this request already bound.
+    # Acting on a different one without the card is refused; a single candidate
+    # is only the default when nothing was selected.
+    bound=current.get('business_requirement_id')
+    if selected_id is not None and not confirmed and bound and bound!=current['id'] and selected_id!=bound:
+        raise ContractError('business_reference_unresolved','本请求已绑定另一原业务，改换须经确认。',
+                            fault_scope='call',recoverability='correct_proposal')
+    if selected_id is None and len(roots)==1:
         selected_id=roots[0]['id']
     if not roots:
         raise ContractError('business_task_missing','没有当前可继续或变更的原业务任务。',recoverability='finalize')
@@ -89,6 +96,9 @@ def _business_owner(*, unfinished=False, data=None, task_id=None):
         request=UserConfirmationRequired(candidate.question,[o.to_dict() for o in candidate.options])
         request.business_candidate=candidate
         raise request
+    if selected_id not in {r['id'] for r in roots}:
+        raise ContractError('business_reference_unresolved','本动作未绑定本次原问的明确历史业务。',
+                            fault_scope='call',recoverability='correct_proposal')
     selected=next(r for r in roots if r['id']==selected_id)
     return loop,frame,selected
 
@@ -879,4 +889,3 @@ def _analysis_summary(state):
         summary_parts["last_regression"] = state.regression_history[-1]
 
     return summary_parts
-
