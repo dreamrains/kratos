@@ -453,7 +453,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P4-01 | 部分（生产者已落地，未接线） | `publication/markdown_author.py`：解析器`parse_author_markdown`（顶层块、产品／值标记、calculations声明、局部诊断）与`bind_author_draft`（标记名＝宿主已提供的槽名），单测24/24；提交`68278f63`（解析器）与`7968f0b0`（绑定）。入口仍是`submit_answer`结构化JSON，`purpose`／`runs`／`literal_references`／`text_units`／`repair_of`／presentation均在 |
 | P4-02 | 未开始 | 必要范围分类、默认必答产品、语义覆盖仍在 |
 | P4-03 | 存量·未动 | C01四类显示承载待落实 |
-| P4-04 | 未开始 | `unbound_text_quantity`／`numeric_atoms`门仍在；六种一层派生唯一属主未建 |
+| P4-04 | 部分 | 唯一算术属主`answer_expressions`已补`sum`／`product`（求和只允许同单位或同一算术组；乘积不发明单位，记为不能再与原量加减的派生量；单测`tests/test_answer_expressions_variadic.py`7/7，提交`dc52ff48`）；数量硬门`unbound_text_quantity`（turns.py两处、service.py一处）与补证明轮尚未退出 |
 | P4-05 | 存量·未动 | — |
 | P4-06 | 存量·未动 | 一次审核保留；数字／方法／完整性／披露迁核未做 |
 | P4-07 | 未开始 | `repair_of`、数字repair、容量作者仍在 |
@@ -525,7 +525,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 5. 持久记录：`render_trace[].purpose`、`open_purposes`等字段随生产者退出；旧答作为数据保留，读者须同时接受有无这些字段的历史记录。
 6. 测试侧：共享固定模型经`tests/support/markdown_emitter.py`（已落地，提交`8bd0a74d`）产出Markdown；断言purpose的测试改为断言内容与审核决定。
 
-**进度：** 解析器、绑定、测试发射器已落地（未接消费者）。下一步按上面第1、4项切换入口并以共享模型跑通statistics／scripted两族，再做第2、3项。
+**进度：** 解析器、绑定、测试发射器（`tests/support/markdown_emitter.py`，提交`8bd0a74d`）与算式属主的`sum`／`product`已落地（均未接回合）；表达式相关32个测试文件在`sum`／`product`落地后的复跑结果记于§7.4。下一步按上面第1、4项切换入口并以共享模型跑通statistics／scripted两族，再做第2、3项。
 
 **不在本入口内：** C01四类显示配置的同次承载（P4-03，“另行明确”）；数量硬门退出（P4-04，独立子步骤）。
 
