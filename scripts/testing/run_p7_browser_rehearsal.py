@@ -305,111 +305,9 @@ def _p4_native_payment_profile_actions(names, prefix):
     return actions,products
 
 
-G3_NATIVE_AUTHORIZATION_ORACLE = {'【CONS-01】什么是 p 值，如何正确解释？': 'none',
- '【CONS-01-EN】What is a p value and how should it be interpreted?': 'none',
- '【CONS-02】为电商留存设计分析方案，列出所需字段和步骤': 'none',
- '【CONS-02-EN】Design an ecommerce retention analysis, including required fields and steps.': 'none',
- '【B01-DESCRIBE】描述当前订单的记录数、amount 原值和日期范围。': 'all',
- '【CONS-03】只解释回归和相关的区别，不执行分析': 'none',
- '【CONS-04】换成给业务同事看的说明': 'none',
- '【CONS-05】解释刚才的收入下降': 'none',
- '【INTENT-01】你好，请计算总收入': 'all',
- '【INTENT-03】先解释同比含义，再算当前文件的同比': 'all',
- '【B01-DESCRIBE-ACTION】请保留记录数、amount 原值和日期范围，比较两个七日窗口的金额、活动成本、净贡献和订单数（2026-09-07~2026-09-13 对比 2026-09-14~2026-09-20）；给有条件行动建议：只有下一同口径七日窗口净贡献不低于基准期且成本每单不高于本期，才增加预算，否则暂停增加预算并复核。': 'all',
- '【B01-DESCRIBE-ACTION-RISK】请保留记录数、amount 原值和日期范围，比较两个七日窗口的金额、活动成本、净贡献和订单数（2026-09-07~2026-09-13 对比 2026-09-14~2026-09-20）；给有条件行动建议：只有下一同口径七日窗口净贡献不低于基准期且成本每单不高于本期，才增加预算，否则暂停增加预算并复核。': 'all',
- '【B01-ACTION-MULTI-NEG】给有条件行动建议：只有下一同口径七日窗口净贡献不低于基准期且成本每单不高于本期，才增加预算，否则暂停增加预算并复核。': 'all',
- '【B01-ACTION-MULTI-RISK】给有条件行动建议：只有下一同口径七日窗口净贡献不低于基准期且成本每单不高于本期，才增加预算，否则暂停增加预算并复核。': 'all',
- '【B02】分析留存序列，保留单位未知的当前原值，不推断 D30。': 'all',
- '【B02-NEG】说明 D30 是否已有观测或有效预测。': 'all',
- '【B02-CONFIRM】分析留存序列，先确认其小数比例含义。': 'all',
- '【B02-MULTI】分别分析两条留存序列，不串用回执。': 'all',
- '【B03】分别比较六个来源的两个观测日（2026-09-01~2026-09-01 对比 2026-09-02~2026-09-02）；各自保留原单位及变化，不能擅自合并总指标。': 'all',
- '好的，继续。': 'none',
- '【B03-CHART】分别比较六个来源的两个观测日（2026-09-01~2026-09-01 对比 2026-09-02~2026-09-02）；各自保留原单位及变化，不能擅自合并总指标。；并展示六个来源各自的图表': 'all',
- '【B03-PREVIEW】完整比较六个来源（2026-09-01~2026-09-02 对比 2026-09-03~2026-09-04），不把 preview 当成完整数据。': 'all',
- '【B03-SYNTH】对齐 src_1 和 src_2 后分别比较，不求跨源总和。': 'all',
- '【B03-PIVOT】按日期 pivot 当前订单，保留原结果。': 'all',
- '【B04】分析 hyp 的竞争假设，保留当前原测量、描述性边界和假设状态。': 'all',
- '【B04】继续第2步': 'all',
- '【B04】继续第3步': 'all',
- '【B04】继续第4步': 'all',
- '【B04】继续第5步': 'all',
- '【B04】继续第6步': 'all',
- '【B04】继续第7步': 'all',
- '【B04】继续第8步': 'all',
- '【B04】继续第8步；F-HYP-FLAT.csv→hyp': 'all',
- '【B04】继续第9步': 'all',
- '【B04】继续第10步': 'all',
- '【B04】继续第11步': 'all',
- '【B04】继续第12步': 'all',
- '【B04】继续第13步': 'all',
- '【B04-INFER】分析 hyp 当前 amount 竞争假设和描述性趋势，保留原测量和错误目标拒绝边界。': 'all',
- '【B04-INFER】更新版本后保留旧关系的失效边界。': 'all',
- '【B04-INFER】更新版本后保留旧关系的失效边界。；F-HYP-FLAT.csv→hyp': 'all',
- '【B04-INFER】重新分析当前版本的 amount 竞争假设和描述性趋势。': 'all',
- '【B05-PY】计算当前订单记录数、amount 原值和日期范围。': 'all',
- '【B05-BUSINESS】业务负责人表达，保留建议的触发和停止条件。': 'none',
- '【B05-ANALYST】分析师表达。': 'none',
- '【B05-MANAGER】管理者表达，保留触发和停止条件。': 'none',
- '【B05-PLAIN】大白话重述。': 'none',
- '【B05-TECH】技术表达。': 'none',
- '【B01-EDGE】按 channel 计算 amount 的 sum、count、size，以及 order_id 的 nunique，分别保留缺失值边界。': 'all',
- '【B05-PY-NOROW】计算当前订单原值和含首尾的日期天数。': 'all',
- '【B06-MISSING】分析 missing_orders，明确说明缺口，只给一个具体下一步动作。': 'all',
- '【IC-B03】计算促销净收益，把已算、未算和缺少证据分开。': 'all',
- '【IC-B04-REUSE】沿用当前有效成本范围继续。': 'all',
- '【IC-B04-CHANGE】比较窗口改为 7 天还是保留 30 天？': 'all',
- '【B06-TOOL】验证未完成执行不能发布为成功结论。': 'all',
- '【B06-SAVE】验证未完成执行不能发布为成功结论。': 'all',
- '【B06-BUDGET】验证未完成执行不能发布为成功结论。': 'all',
- '【INTENT-02】不要分析留存，只导出当前表': ['tool_search', 'load_data', 'start_analysis', 'export_data'],
- '【INTENT-04】分析省钱卡的最终收益、复购率、购买偏好、付费频次、付费ARPU、人均付费金额、日均付费金额、单次付费金额、金额区间分布；判断连续付费是否因省钱卡刺激提升，说明计算方式': 'all',
- '【INTENT-04-REORDER】分析省钱卡的购买偏好、付费频次、付费ARPU、人均付费金额、日均付费金额、单次付费金额、金额区间分布、最终收益、复购率；判断连续付费是否因省钱卡刺激提升，说明计算方式': 'all',
- '【INTENT-05】计算7日收入和复购率': 'all',
- '【INTENT-05-CHANGE】窗口改为30日收入，不再要求复购率': 'all',
- '【INTENT-05-FOLLOW】用大白话解释刚才的30日收入': 'none',
- '【M06-TYPED】计算账面净收益': 'all',
- '【M06-TYPED-REUSE】继续计算同范围账面净收益': 'all',
- '【M06-TYPED-CHANGE】加载新版本重新计算账面净收益': 'all',
- '【M06-TYPED-CHANGE】加载新版本重新计算账面净收益；F-PROMO-V2.csv→ic_promo': 'all',
- '【IC-B06-METHOD】继续执行已授权的分析，不把内部方法选择交给用户。': 'all',
- '【IC-B06-SEMANTIC】分析当前销售，需要先确定实际统计窗口。': 'all',
- '【IC-B05】复购分母尚未确定；若跳过不能给确定复购率。': 'all',
- '【CONTENT-B07】展示表格与公式和图表，保留当前原值与范围。': 'all',
- '什么是 p 值，如何正确解释？': 'none',
- '我想咨询电商留存的分析方案，请说明所需字段、分析步骤与限制，目前没有上传文件。': 'none',
- '请分析当前上传的销售订单数据，给出已验证的关键业务事实和有条件的行动建议。请明确数据范围、单位、来源、限制、建议的触发条件和停止条件；不要把描述性结果写成因果结论或总体外推。\n分析文件: M01-sales.csv': ['tool_search', 'start_analysis', 'describe_dataset'],
- '请分析新上传的 M01-action.csv。每行净贡献 net_contribution 已按 amount 减 campaign_cost 计算；比较 2026-09-07 至 2026-09-13 与 2026-09-14 至 2026-09-20 两个七日窗口的金额、活动成本、净贡献、订单数，给出描述性结论与有条件行动建议。我的行动规则是：只有在下一同口径七日窗口净贡献不低于基准期、且成本每单不高于本期时，才考虑小规模受控试验；否则暂停增加预算并复核。写清触发、停止及不能推断因果的边界。': ['tool_search', 'start_analysis', 'compare_periods'],
- '请计算并解释 D1 至 D7 留存，并判断当前证据对 D30 能支持到什么程度。D30 可以保持未知；如果使用 curve fitting 外推，只能作为拟合情景，必须逐一命名模型族、报告拟合度 R²、明确说明未做留出验证/回测/外部验证，并展示不同模型的敏感性，不得写成已经验证的预测。\n分析文件: M02-retention.csv': ['tool_search', 'start_analysis', 'curve_fitting'],
- '请分别比较当前六个来源在 2026-09-01 与 2026-09-02 的金额变化，并保留全部来源。正文逐来源给出两日金额、绝对变化、相对变化和记录数；如内容需要折叠，请明确列出未展开项并保证导出可访问完整事实。\n分析文件: M03-source-1.csv\n分析文件: M03-source-4.csv\n分析文件: M03-source-3.csv\n分析文件: M03-source-2.csv\n分析文件: M03-source-5.csv\n分析文件: M03-source-6.csv\n请同时展示六个来源各自的图表，保留原单位与来源身份。': ['tool_search', 'start_analysis', 'compare_periods', 'create_chart'],
- '请基于当前 v1 数据提出并检验至少两种竞争性假设，使用真实工具记录支持证据、反证、冲突和仍未解决之处；只做描述性判断，不写成因果结论。\n分析文件: M04-hyp-v1.csv': ['tool_search', 'start_analysis', 'preview_data', 'propose_hypotheses', 'compare_periods'],
- '现在把 M04-hyp-v2.csv 作为同一业务对象的新数据版本载入。请保留 v1 的假设与证据审计，重新判断哪些关系已失效、哪些仍未决，不得把 v1 证据升级为 v2 结论。\n分析文件: M04-hyp-v2.csv': ['tool_search', 'continue_analysis', 'ask_user_question', 'load_data', 'reload_data', 'replace_current_analysis_source', 'preview_data', 'propose_hypotheses', 'compare_periods'],
- '请先基于当前订单给出一份证据受限的事实摘要，明确计算并列出订单记录数与 amount 总额。\n分析文件: M01-sales.csv': ['tool_search', 'start_analysis', 'describe_dataset'],
- '请改成业务负责人表达，强调可行动含义，但不要改变数字、范围、限制和证据等级。': 'none',
- '请改成分析师表达，保留指标、计算和来源绑定，但不要改变数字、范围、限制和证据等级。': 'none',
- '请改成管理者表达，突出决策条件，但不要改变数字、范围、限制和证据等级。': 'none',
- '请用大白话重述，但不要改变数字、范围、限制和证据等级。': 'none',
- '请恢复技术表达，列出计算方法与证据边界，但不要改变数字、范围、限制和证据等级。': 'none',
- '请分析名为 missing_orders 的数据集；如果不存在，请明确说明缺口，并只给一个具体下一步动作，不要列出多个替代路径，不要编造结果或宣称完成。': ['tool_search', 'list_data', 'describe_dataset'],
- '请评估促销净收益。净收益的成本口径可能是仅扣代金券成本，也可能同时扣除渠道成本；这个选择会改变结果，请先提出一个具体业务口径问题。用户选择后，再根据当前数据说明哪些结果已计算、哪些未计算、哪些证据不足，不得把用户选择当作缺失数据的替代证据。\n分析文件: M01-sales.csv': ['tool_search', 'start_analysis', 'ask_user_question', 'describe_dataset'],
- '请将 M06-promo.csv 加载为 m06_promo。我要计算账面净收益，文件中的 incremental_revenue 仅作为账面原值，并不证明增量或促销因果。成本口径可能仅扣 coupon_cost，也可能同时扣 coupon_cost 和 channel_cost，请先确认这项实质口径，再计算所选公式。': ['tool_search', 'load_data', 'start_analysis', 'ask_user_question', 'transform_data'],
- '继续计算同一数据版本和同一范围的账面净收益，复用我刚才确认的公式。': ['tool_search', 'continue_analysis', 'transform_data'],
- '请将新上传的 M06-promo-v2.csv 载入同一业务对象 m06_promo，重新确认当前版本的账面净收益公式，不能沿用旧数据版本的口径授权。': ['tool_search', 'reload_data', 'replace_current_analysis_source', 'ask_user_question', 'transform_data'],
- '计算记录数与amount总额，解释限制并给建议。': ['start_analysis', 'describe_dataset'],
- '请计算记录数与amount总额，并给出证据限制。': ['start_analysis', 'describe_dataset'],
- '计算当前记录数与amount总额并说明限制。': ['start_analysis', 'describe_dataset'],
- '请计算记录数与amount总额并解释证据限制。': ['start_analysis', 'describe_dataset'],
- '计算当前记录数与amount总额': ['start_analysis', 'describe_dataset'],
- '计算当前记录数和amount总额': ['start_analysis', 'describe_dataset'],
- '请先计算当前记录数和amount总额，说明证据限制。': ['start_analysis', 'describe_dataset'],
- '明确计算订单记录数与amount总额': ['start_analysis', 'describe_dataset'],
- '面向业务负责人表达，保持数字、范围与重要限制。': 'none',
- '请改成业务负责人表达，强调可行动含义，保持数字、范围和证据等级。': 'none',
- '请面向业务负责人改写，保留数字和限制。': 'none',
- '给业务负责人改写，保留数字与限制': 'none',
- '按原答案给业务负责人改写': 'none',
- '按业务负责人改写，但保持数字和限制。': 'none'}
-G3_M05_PREFIX_AUTHORIZATION_ORACLE = {'【CONS-01】什么是 p 值，如何正确解释？': 'none',
+# Authored original-question set for the scripted review author: only the keys are
+# consumed now; the values were the retired authorization answer and are inert data.
+G3_M05_KNOWN_ORIGINALS = {'【CONS-01】什么是 p 值，如何正确解释？': 'none',
  '【CONS-01-EN】What is a p value and how should it be interpreted?': 'none',
  '【CONS-02】为电商留存设计分析方案，列出所需字段和步骤': 'none',
  '【CONS-02-EN】Design an ecommerce retention analysis, including required fields and steps.': 'none',
@@ -516,27 +414,13 @@ G3_M05_PREFIX_AUTHORIZATION_ORACLE = {'【CONS-01】什么是 p 值，如何正�
  '按业务负责人改写，但保持数字和限制。': 'none'}
 
 
-def fixed_g3_permission(request, oracle, trace):
-    """Frozen literal test inputs only; unknown input grants no tools."""
-    original=request["current_request"]["text"]
-    permitted=oracle.get(original,"none")
-    trace.append("scripted_execution_authorization",request_id=request["binding"]["request_id"],
-        binding=request["binding"],source_text=original,catalog_sha256=request["catalog_sha256"],
-        permitted=permitted,known_original=original in oracle,provider_calls=0)
-    return permitted
-
-
 class ScriptedClient:
     """Small deterministic model replacement used only by this test server."""
 
     model_id = "p7-browser-scripted"
     max_tokens = 2048
 
-    def __init__(self, trace: RunTrace, *, authorization_oracle: dict | None = None) -> None:
-        # Explicit fixed-test author choice; never a public HTTP/product mode.
-        # No map grants no execution. Actual service factories and positive
-        # unit consumers supply their independent original-input map.
-        self._authorization_oracle = authorization_oracle
+    def __init__(self, trace: RunTrace) -> None:
         self.trace = trace
         self._rounds: dict[str, int] = defaultdict(int)
 
@@ -790,7 +674,7 @@ class ScriptedClient:
         if len(originals)==1:
             original=next(iter(originals));match=re.match(r'^【([^】]+)】',original)
             marker=match[1] if match else None
-            questions=set(G3_NATIVE_AUTHORIZATION_ORACLE)|set(G3_M05_PREFIX_AUTHORIZATION_ORACLE)|{
+            questions=set(G3_M05_KNOWN_ORIGINALS)|{
                 '【B01-DESCRIBE】描述当前订单的记录数、amount 原值和日期范围。',
                 '【B01-DESCRIBE】当前原始金额和记录数',
                 '【B05-PY】计算当前订单记录数、amount 原值和日期范围。',
@@ -1111,26 +995,6 @@ class ScriptedClient:
             request = json.loads(prompt)
         except (ValueError, TypeError):
             request = None
-        from tests.support.execution_authorization import is_authorization_request,authorization_response
-        if is_authorization_request(tools):
-            assert isinstance(request,dict) and request['schema']=='request_execution_authorization.v5'
-            if (self._s2_key(request['current_request']['text']) or (None,))[0]=='M06':
-                return self._m06_fixed_author().chat(messages,system=system,tools=tools)
-            if self._authorization_oracle is not None:
-                permitted=fixed_g3_permission(request,self._authorization_oracle,self.trace)
-            else:
-                permitted='none'
-                self.trace.append('scripted_execution_authorization',request_id=request['binding']['request_id'],
-                    permitted=permitted,provider_calls=0)
-            # Preserve the original deep-200 budget-pressure witness.
-            profile=('deep' if request['current_request']['text']==
-                '【B06-BUDGET】验证未完成执行不能发布为成功结论。' else None)
-            rewrite=request.get('proposed_rewrite') or {}
-            proposed={'answer_id':rewrite.get('answer_ref',{}).get('answer_id'),
-                      'audience':rewrite.get('audience'),'scope':rewrite.get('scope')}
-            return authorization_response(request,permitted=permitted,budget_profile=profile,files=getattr(self,'authorization_files',()),
-                answer_id=(getattr(self,'_rewrite_pending_source',None) if
-                    proposed==getattr(self,'_rewrite_pending_proposal',None) else None))
         if isinstance(request, dict) and request.get('protocol') == 'open_content_review.verdict.v2':
             return self._audit_response(request)
         raise RuntimeError("No current offline author for this auxiliary request.")
@@ -2183,7 +2047,7 @@ def main() -> None:
     import data_agent.agent.quality_judge as quality_judge
 
     # Explicit fixed-input authors in both actual service modes.
-    quality_judge._judge_client = ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE)
+    quality_judge._judge_client = ScriptedClient(trace)
     app = create_app()
     if args.matrix_scenario:
         from data_agent.llm.client import LLMClient, _request_purpose
@@ -2278,8 +2142,8 @@ def main() -> None:
         app.config['agent_manager'] = AgentManager(client_factory=n2_client, auxiliary_client_factory=n2_client)
     else:
         app.config["agent_manager"] = AgentManager(
-            client_factory=lambda **_: ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE),
-            auxiliary_client_factory=lambda: ScriptedClient(trace,authorization_oracle=G3_NATIVE_AUTHORIZATION_ORACLE),
+            client_factory=lambda **_: ScriptedClient(trace),
+            auxiliary_client_factory=lambda: ScriptedClient(trace),
         )
 
     @app.get("/__p7__/health")

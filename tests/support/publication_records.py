@@ -15,7 +15,7 @@ def _current_record_author(actions, choose, *, permissions, available=True, sql_
     author = ReceiptAuthor(actions, choose)
     author.coalesce_tools = {name for name, _ in actions}
     reviewer = _NativeProductModel('', None, None, {}, [], expected_result_available=available,
-        authorization_permissions=permissions)
+        )
     reviewer.authorization_sql_connections=tuple(sql_connections)
     sdk = []
     app, manager = _app(fixed_client(author, sdk), fixed_client(reviewer, sdk))

@@ -67,7 +67,6 @@ def measured_native_calls(label):
     from data_agent.agent.publication import turns
     from data_agent.llm.client import LLMClient,_convert_tools,_tool_payload
     from inspect import unwrap
-    from data_agent.agent.execution_authorization import require_tool_permission
     from data_agent.tools.registry import ToolDefinition,ToolRegistry
     from data_agent.tools import data_understand,eda,data_transform,forecasting,multifile,curve_fitting,factor_analysis,file_ops,statistics
     from data_agent.session.workspace import Workspace
@@ -75,7 +74,6 @@ def measured_native_calls(label):
     from data_agent.agent.publication import products,native,renderer,answer_source,answer_references,accepted_answers,contracts,runtime,snapshots
     from data_agent.agent.publication.service import PublicationService
     from data_agent.tools import result_reference
-    from data_agent.agent.execution_authorization import read_authorization_record,read_authorization_original
     from data_agent.agent.operation_effects import capture_execution_binding,seal_execution_binding
     from data_agent.session.history import load_canonical_history,commit_accepted_answer
     from copy import deepcopy as copy_original
@@ -87,7 +85,6 @@ def measured_native_calls(label):
         'sdk.tool_payload':_tool_payload,
         'sdk.validate_tools':_convert_tools,
         'sdk.physical_request_admission':LLMClient._admit_request,
-        'permission.require':require_tool_permission,
         'registry.require_current_call':ToolRegistry._require_current_call,
         'schema.argument_errors':ToolDefinition.argument_errors,
         'producer.describe':unwrap(data_understand.describe_dataset),

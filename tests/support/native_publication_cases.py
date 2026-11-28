@@ -85,7 +85,6 @@ def declared_delivery_gaps(loop):
 def _exact_python_output_input(case):
     import pandas as pd
     from copy import deepcopy
-    from tests.support.execution_authorization import business_scope as scope
     original = 'Execute the exact Python once and deliver its declared raw output if permitted. Keep the professional-method gap; do not publish unapproved prose or input metadata.'
     frame_data = pd.DataFrame({'when': pd.to_datetime(['2026-09-01T08:00:00', '2026-09-01T12:00:00', '2026-09-01T18:00:00']), 'amount': [10, 20, 20], 'secret': ['private-777', 'private-888', 'private-999']})
     inputs = {'python_clock': frame_data}
@@ -123,7 +122,6 @@ def _synthesis_original_inputs(case):
     import pandas as pd
     from copy import deepcopy
     from data_agent.agent.publication.contracts import encode
-    from tests.support.execution_authorization import business_scope as scope
     inputs = {}
     timezone = '+08:00' if case == 'same_tz' else ''
     stamp = lambda day, hour: f'2026-10-{day:02d}T{hour:02d}:00:00' + timezone
@@ -167,7 +165,6 @@ def _derived_curve_original_inputs(operation, gap):
     import pandas as pd
     from copy import deepcopy
     from data_agent.agent.publication.contracts import encode
-    from tests.support.execution_authorization import business_scope as scope
     inputs = {}
     values = [10, 20, 40, 80, 160]
     stamps = [pd.Timestamp('2026-09-10T09:00:00+08:00') + pd.Timedelta(days=i) for i in range(5)]

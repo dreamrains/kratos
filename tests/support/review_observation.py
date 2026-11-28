@@ -71,7 +71,7 @@ def observe_commit(before):
         yield records
 
 
-def read_selected_answer(author, messages, view, slot, tools, *, page_batch=2, source_view=False, scope='turn', page_chars=2000):
+def read_selected_answer(author, messages, view, slot, tools, page_batch=2, source_view=False, scope='turn', page_chars=2000):
     """Explicit fixed primary author: read one offered original through read_file.
 
     All bytes arrive in normal tool messages. No state, filesystem or private
@@ -124,7 +124,6 @@ def read_selected_answer(author, messages, view, slot, tools, *, page_batch=2, s
             {'path':path,'expected_sha256':sha,'offset':offset,'max_chars':page_chars,
              **({'view':mode,'source_answer':slot,'scope':scope} if source_view else {})}))
     return Response(tool_calls=calls),None
-
 
 
 def observed_events(loop,method,*args,**kwargs):

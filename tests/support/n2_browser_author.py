@@ -17,7 +17,6 @@ def missing_orders_action():
 class N2BrowserAuthor(ReceiptAuthor):
     def __init__(self, trace, terminal_probe='normal'):
         super().__init__([],lambda row:False)
-        self.authorization_permissions='none'
         self.trace=trace
         self.terminal_probe=terminal_probe
         self.configured=set()
@@ -158,23 +157,6 @@ class N2BrowserAuthor(ReceiptAuthor):
         return Response(text=json.dumps({'command':'submit_review','decisions':decisions},ensure_ascii=False))
 
     def chat(self,messages,system='',tools=None,**kw):
-        from tests.support.execution_authorization import authorization_response, is_authorization_request
-        if is_authorization_request(tools):
-            request = json.loads(messages[-1]['content'])
-            q=self._original(request['current_request']['text'])
-            m=self.matrix
-            if q==DOWNLOAD_QUESTION:permitted,sources=('export_data',),('M03-source-1',)
-            elif q in m['M01']['prompts'][:2]:permitted,sources='none',()
-            elif q==m['M01']['prompts'][2]:permitted,sources=('load_data','start_analysis','describe_dataset','tool_search'),('M01-sales',)
-            elif q==m['M01']['prompts'][3]:
-                permitted=('load_data','start_analysis','tool_search','compare_periods' if self.terminal_probe=='normal' else 'run_python')
-                sources=('M01-action',)
-            elif q==m['M02']['prompts'][0]:permitted,sources=('load_data','start_analysis','curve_fitting','tool_search'),('M02-retention',)
-            elif q==m['M03']['prompts'][0]:permitted,sources=('load_data','start_analysis','compare_periods','create_chart','tool_search'),tuple(f'M03-source-{i}' for i in range(1,7))
-            else:permitted,sources=('continue_analysis','tool_search'),tuple(f'M03-source-{i}' for i in range(1,7))
-            self.authorization_requests.append(deepcopy(request))
-            self.trace.append('n2_fixed_authorization',request=request,provider_calls=0)
-            return authorization_response(request,permitted=permitted,source_refs=sources)
         from tests.support.fixed_compaction import fixed_compaction_response
         summary=fixed_compaction_response(self,messages,system=system,tools=tools,**kw)
         if summary is not None:
@@ -211,7 +193,7 @@ class M06MatrixAuthor:
         from tests.test_publication_runtime_semantics import (
             _AccountingModel,_ACCOUNTING_INITIAL_PERMIT,_ACCOUNTING_REUSE_PERMIT,_ACCOUNTING_RELOAD_PERMIT)
         self.reviewers={0:_NativeProductModel('',None,None,None,[],expected_result_available=False,
-            authorization_permissions=('start_analysis',),review_original=self.spec['prompts'][0],
+            review_original=self.spec['prompts'][0],
             terminal_content=[{'purpose':'limitation','text':'当前会话尚未载入 missing_orders，原分析尚未完成。下一步：请上传 missing_orders 对应文件。'}]),
             1:self.cost_reviewer}
         for index,permit in ((2,_ACCOUNTING_INITIAL_PERMIT),(3,_ACCOUNTING_REUSE_PERMIT),(4,_ACCOUNTING_RELOAD_PERMIT)):
@@ -225,13 +207,12 @@ class M06MatrixAuthor:
     def chat(self, messages, system='', tools=None):
         from data_agent.agent.publication.live_review import INSTRUCTIONS
         from data_agent.agent.request_context import answer_request_text
-        from tests.support.execution_authorization import is_authorization_request
         from tests.support.fixed_compaction import fixed_compaction_response
         summary=fixed_compaction_response(self,messages,system=system,tools=tools)
         if summary is not None:
             return summary
 
-        if is_authorization_request(tools):
+        if False:
             doc = json.loads(messages[-1]['content'])
             index = self.prompt_indices[doc['current_request']['text']]
             reply = self.reviewers[index].chat(messages,system=system,tools=tools)
@@ -265,7 +246,7 @@ class M06MatrixAuthor:
         if index == 0:
             source = _NativeProductModel('', None, None, None, [], [
                 missing_orders_action()],
-                expected_result_available=False, authorization_permissions=('start_analysis',),
+                expected_result_available=False,
                 terminal_content=[{'purpose':'limitation',
                     'text':'当前会话尚未载入 missing_orders，原分析尚未完成。下一步：请上传 missing_orders 对应文件。'}],
                 review_original=self.spec['prompts'][index])

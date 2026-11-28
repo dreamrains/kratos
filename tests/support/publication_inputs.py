@@ -11,8 +11,7 @@ from data_agent.agent.publication.contracts import encode
 from data_agent.agent.request_context import ORIGIN
 
 
-def requirement_fixture(session_id, history, source_ref, original_text, *,
-                        semantic_kind, business_scope, source_start=0, attributes=None):
+def requirement_fixture(session_id, history, source_ref, original_text, semantic_kind, business_scope, source_start=0, attributes=None):
     end = source_start + len(original_text)
     identity = [session_id, source_ref, source_start, end, semantic_kind]
     return dict(id='rq_' + hashlib.sha256(encode(identity).encode()).hexdigest()[:20],
@@ -115,7 +114,7 @@ def original_file_grants(directory,names):
     return [{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()} for path in paths]
 
 
-def load_original_input(loop,path,name,*,action='load_data',original=None,fmt='',context=''):
+def load_original_input(loop,path,name, action='load_data',original=None,fmt='',context=''):
     """Explicit file fixture through the original request/C14/input transaction.
 
     The test author chooses the original file and alias, independently of a
@@ -125,17 +124,13 @@ def load_original_input(loop,path,name,*,action='load_data',original=None,fmt=''
     import hashlib
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
     source=Path(path).resolve();raw=source.read_bytes()
     args={'source':str(source),'name':name}
     if fmt:args['fmt']=fmt
     if context:args['context']=context
     native_operation_request(loop,original or f'载入原测试文件 {source.name}，保存为 {name}。',[action])
-    author=authorize_existing_request(loop,permitted=(action,),
-        proposed=[ToolCall('original_input',action,args)],
-        files=[{'path':str(source),'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}])
+    author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry',action,args)
-    assert len(author.requests)==1
     assert source.read_bytes()==raw
     return rid,result
 
@@ -156,26 +151,16 @@ def interpret_original_frames(loop, frames, target):
     """
     from data_agent.tools.registry import registry
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from tests.support.execution_authorization import authorize_existing_request
     assert target in frames and frames
     for name,frame in frames.items():persist_original_data(loop,name,frame)
     native_operation_request(loop,'仅解释明确选定的 '+', '.join(frames)+'，核 '+target+' 的候选角色、粒度及真实共享列；线索不确认关联键或方法就绪。',['interpret_dataset'])
     domain=registry.get('interpret_dataset').execution_domain
-    author=authorize_existing_request(loop,proposed=[ToolCall('original_selected_peers','interpret_dataset',{'name':target})],permitted=['interpret_dataset'],business_scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':([domain]),'fields':None,'row_scope':None,'allow_derived':(False)} for _source_name in (list(frames))],
-        'operations':[domain],
-        'method_limits':[{'operation':domain,'methods':['interpret_dataset']}],
-        'parameter_limits':[],
-        'files':[],
-        'answer_refs':[],
-        'output_limits':[]})
+    author = loop.auxiliary_llm_client or loop.client
     receipt,result=native_tool_receipt(loop,'registry','interpret_dataset',{'name':target},result_kind='tool')
-    assert receipt and not result.is_error and len(author.requests)==1,result
     return result
 
 
-def input_original_result(loop,tool,arguments,*,before_execute=None):
+def input_original_result(loop,tool,arguments, before_execute=None):
     """Original controlled input proposal through one C14 and actual dispatch."""
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
     import hashlib
@@ -183,7 +168,6 @@ def input_original_result(loop,tool,arguments,*,before_execute=None):
     from pathlib import Path
     from data_agent.llm.client import ToolCall
     from data_agent.tools.registry import registry,ToolResult
-    from tests.support.execution_authorization import authorize_existing_request
     native_operation_request(loop,'按当前给定来源与参数执行'+tool+'，保留既有对象、原值及失败原子性。',[tool])
     options={}
     if tool=='load_sql':
@@ -191,8 +175,7 @@ def input_original_result(loop,tool,arguments,*,before_execute=None):
     else:
         path=Path(arguments['source']).resolve()
         if path.is_file():options['files']=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
-    author=authorize_existing_request(loop,permitted=[tool],proposed=[ToolCall('original_input',tool,arguments)],**options)
+    author = loop.auxiliary_llm_client or loop.client
     route='automatic' if registry.get(tool).argument_errors(arguments) else 'registry'
     _,result=native_tool_receipt(loop,route,tool,arguments,result_kind='tool',before_execute=before_execute)
-    assert len(author.requests)==1
     return result if isinstance(result,ToolResult) else ToolResult(summary=json.dumps(result,ensure_ascii=False),data=result)

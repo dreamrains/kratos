@@ -43,8 +43,8 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     """Canonical inputs for kernel tests; no model or execution bypass.
 
     Normal SDK/app fixtures still exercise their own request construction.
-    This fixture deliberately does not refresh task scope: guard-race tests
-    must observe the real pre/guard/post checkpoints, without setup reads.
+    The only scope this adds is the host grant every real request receives at
+    its start; guard-race tests still observe the real pre/guard/post checks.
     """
     from data_agent.agent.analysis_state import AnalysisSessionState
     from data_agent.agent.publication.turns import RequestFrame
@@ -61,11 +61,11 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     if loop.context.turn_state is None:
         from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
         loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
-    # Persist the original before building any permission-aware tool view.
-    # The test or its fixture supplies the independent authorization author.
+    # Persist the original before building the tool view.
     save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
     ensure_request_root(loop)
+    loop._grant_session_sources()
     offered={t['name'] for t in loop._tools_for_current_round()}
     for name in sorted(set(tool_names)-offered):
         result=tool_search(name)
@@ -81,12 +81,13 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     loop._publication_request_view = {**getattr(loop, '_publication_request_view', {}),
         'model_view_schema': 'publication_model_view.v4',
         'request_source': public_request_source(loop._publication_request_source, loop._provider_messages() or [])}
-    frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round())
+    # One model round samples its surface once and admits every call of the
+    # batch against that same list; the kernel fixture mirrors it.
+    loop._round_tools_cache=loop._project_tools_for_round()
+    frame=RequestFrame.capture(loop,tools=loop._round_tools_cache)
     loop._active_request_frame=frame
     if proposed:
         frame.bind_proposed_actions(proposed)
-        from data_agent.agent.execution_authorization import authorize_proposed_actions
-        list(authorize_proposed_actions(loop,frame,proposed,0))
     return frame
 
 
@@ -160,9 +161,8 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
             return '',error.as_tool_error(phase='execution' if executing else 'admission')
 
 
-
 def native_method_result(loop, name, arguments, *, route='registry'):
-    """Method-family fixture through real authorization, dispatch and receipts.
+    """Method-family fixture through real admission, dispatch and receipts.
 
     Callers own original data, business scope and independent numeric oracles.
     This adapter never grants a file, rewinds a request or alters a source.
@@ -206,8 +206,7 @@ def native_operation_request(loop, content, tool_names, *, proposed=()):
     loop._publication_turn_id='turn_'+uuid4().hex
     frame=kernel_request_frame(loop,tool_names,content,proposed=proposed)
     if type(loop.client) is object:
-        loop.client=_NativeProductModel('',None,None,{},[],expected_root_kind='operation',
-            authorization_permissions='none')
+        loop.client=_NativeProductModel('',None,None,{},[],expected_root_kind='operation')
     return ensure_request_root(loop)
 
 
@@ -225,7 +224,6 @@ def request(loop,content,delivery=None,kind="result",purposes=None):
         root['purposes']=deepcopy(purposes)
         loop.context.analysis_state.save()
     return root
-
 
 
 def review_proposal_shape(proposal):
@@ -320,50 +318,21 @@ def draft(snapshot):
 
 class AppClient:
     """Fixture setup plus public-native proposals; no retired plan tool."""
-    def __init__(self, loop, tool=None, args=None, *, authorization_permissions='none', preparatory_calls=()):
+    def __init__(self, loop, tool=None, args=None, *, preparatory_calls=()):
         self.loop, self.tool, self.args, self.called = loop, tool, args, 0
-        self.authorization_permissions=authorization_permissions
-        self._permission_bad_requests=set()
         if tool == 'describe_dataset' and args is not None:
             args = dict(args, record_count=True, sum_columns=args.get('sum_columns', []))
         self.native = _NativeProductModel('回归描述变量间的条件关系，不证明因果。', None, tool, args, [], preparatory_calls,
             product_filters=([{'kind':'claim','tool':'describe_dataset','dataset':args['name'],'statistic':'rows'}]+[{'kind':'claim','tool':'describe_dataset','dataset':args['name'],'statistic':'sum','metric':metric} for metric in args.get('sum_columns',[])])
-                if tool == 'describe_dataset' else None,authorization_permissions=authorization_permissions)
+                if tool == 'describe_dataset' else None)
         if preparatory_calls:
             self.native.coalesce_tools = {name for name, _ in self.native.actions}
-        if authorization_permissions=='none':
-            self.native.tool=None
-            self.native.actions=[]
-            self.native.expected_root_kind='explanation'
-            self.native.expected_result_available=True
 
     def chat_once(self,messages,system='',response_format=None,**kw):
         assert response_format=={'type':'json_object'}
         return self.chat(messages,system=system,**kw)
     def chat(self, *args, **kwargs):
-        import json
         self.called += 1
-        from tests.support.fixed_compaction import fixed_compaction_response
-        _summary_response = fixed_compaction_response(self, *args, **kwargs)
-        if _summary_response is not None:
-            return _summary_response
-        from tests.support.execution_authorization import is_authorization_request
-        tools=kwargs.get('tools');system=kwargs.get('system') or ''
-        messages = args[0] if args else kwargs['messages']
-        if (self.authorization_permissions=='none' and self.tool is not None
-                and not is_authorization_request(tools) and not is_publication_review(system)):
-            from data_agent.llm.client import Response,ToolCall
-            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-            marker=public_request_original(view, messages)[0]
-            if marker not in self._permission_bad_requests:
-                self._permission_bad_requests.add(marker)
-                self.native.calls.append(self.tool)
-                return Response(tool_calls=[ToolCall('original_bad_proposal',self.tool,deepcopy(self.args),
-                    raw_arguments=json.dumps(self.args,ensure_ascii=False))])
-            assert marker not in self.native.terminal_requests,'Fixed consultation terminal was rejected'
-            self.native.terminal_requests.add(marker)
-            return Response(tool_calls=[ToolCall('original_knowledge','submit_answer',
-                {'content':[{'purpose':'knowledge','text':self.native.content}],'products':[]})])
         return self.native.chat(*args, **kwargs)
 
     def stream_chat_structured(self, *args, **kwargs):
@@ -373,11 +342,9 @@ class AppClient:
         yield StreamComplete(response)
 
 
-
-
 class _NativeProductModel:
     """One public-only model fixture; never reads state, receipts or workspace."""
-    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,authorization_permissions='none',reload_targets=(),review_original=None,review_proposals=()):
+    def __init__(self,content,dataset,tool,args,specs,preparatory_calls=(),*,expected_result_available=None,expected_root_kind=None,terminal_content=None,batch_actions=True,product_filters=None,necessary_scope_proposal=None,reload_targets=(),review_original=None,review_proposals=()):
         self.content,self.dataset,self.tool,self.args,self.specs=content,dataset,tool,args,specs
         self.review_originals={review_original} if review_original is not None else set()
         # In a data/action fixture, content is the constructor's original
@@ -394,9 +361,7 @@ class _NativeProductModel:
         self.batch_actions=batch_actions
         self.coalesce_tools=frozenset()
         self.group_discoveries=set()
-        self.authorization_permissions=authorization_permissions
         self.reload_targets=frozenset(reload_targets)
-        self.authorization_requests=[]
         self.preparatory_calls=list(preparatory_calls)
         self.review_hypotheses=set()
         self.review_titles=set()
@@ -532,17 +497,6 @@ class _NativeProductModel:
             return _summary_response
         from data_agent.llm.client import Response,ToolCall
         import json
-        from tests.support.execution_authorization import is_authorization_request,authorization_response
-        if is_authorization_request(tools):
-            request=json.loads(messages[-1]['content'])
-            self.authorization_requests.append(deepcopy(request))
-            return authorization_response(request,permitted=self.authorization_permissions,
-                business_scope=getattr(self,'authorization_scope',None),
-                answer_refs=getattr(self,'authorization_answer_refs',None),
-                source_refs=getattr(self,'authorization_source_refs',None),
-                source_limits=getattr(self,'authorization_source_limits',None),
-                sql_connections=getattr(self,'authorization_sql_connections',()),
-                files=getattr(self,'authorization_files',()))
         if is_publication_review(system):
             request=json.loads(messages[-1]['content'])
             from data_agent.agent.publication.review_contract import PROTOCOL
@@ -692,7 +646,7 @@ class _NativeProductModel:
 class NativeRewriteModel(_NativeProductModel):
     """Select an exact offered baseline through the public terminal contract."""
     def __init__(self, audience='plain', *, scope='turn'):
-        super().__init__('', None, None, None, [], expected_root_kind='presentation',authorization_permissions='none')
+        super().__init__('', None, None, None, [], expected_root_kind='presentation')
         self.audience = audience
         self.scope = scope
 
@@ -702,14 +656,6 @@ class NativeRewriteModel(_NativeProductModel):
         if _summary_response is not None:
             return _summary_response
         import json
-        from tests.support.execution_authorization import authorization_response, is_authorization_request
-        if is_authorization_request(tools):
-            doc = json.loads(messages[-1]['content'])
-            self.authorization_requests.append(deepcopy(doc))
-            answers = {row['answer_ref']['answer_id'] for key in ('prior_business','prior_requests')
-                       for row in doc.get(key, ()) if 'answer_ref' in row}
-            selected, = answers
-            return authorization_response(doc, permitted=self.authorization_permissions, answer_id=selected)
         if is_publication_review(system):
             return super().chat(messages, system, tools, **kwargs)
         from data_agent.llm.client import Response, ToolCall
@@ -719,8 +665,6 @@ class NativeRewriteModel(_NativeProductModel):
         from tests.support.rewrite_author import rewrite_response
         return rewrite_response(view, source_answer=next(iter(view['answer_slots'])),
             audience=self.audience, scope=self.scope, content=self.terminal_content or [], call_id='native_rewrite')
-
-
 
 
 def audit_reasons(answer):
@@ -933,36 +877,6 @@ def prepare_original_request(loop,content):
         if r.get('request_root') and r.get('source_message_ref')==request_id)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 def candidate_products(requirements, available, *, admissions=None):
     from data_agent.agent.publication.deliveries import product_admissions
 
@@ -970,8 +884,6 @@ def candidate_products(requirements, available, *, admissions=None):
         admissions = product_admissions(requirements, available)
     return {key for key, owners in admissions.items()
             if any('candidate' in roles for roles in owners.values())}
-
-
 
 
 def expand_answer_references(context):
@@ -999,3 +911,4 @@ def resolve_reference(catalog, ref, kind=None):
         from data_agent.agent.publication.answer_references import _fail
         _fail('kind', '来源引用类型与当前用途不一致。')
     return deepcopy(row)
+

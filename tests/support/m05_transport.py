@@ -10,63 +10,6 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 
 
-class ExplicitAuthorizationTransport:
-    """Separate typed front SDK response; never consumes the main replay.
-
-    The test author must supply its independent permission oracle. This is an
-    offline transport adapter, not a local grant or a production default.
-    """
-    def __init__(self, main_transport, *, permitted):
-        self.main_transport=main_transport
-        self.permitted=permitted
-        self.physical_calls=[]
-        self.authorization_requests=[]
-
-    def __call__(self, **kwargs):
-        from copy import deepcopy
-        from tests.support.execution_authorization import is_authorization_request,authorization_response
-        tools=kwargs.get('tools')
-        front=is_authorization_request(tools)
-        from tests.support.publication_runtime import is_publication_review
-        system=kwargs['messages'][0]['content']
-        role='authorization' if front else 'audit' if is_publication_review(system) else 'main'
-        self.physical_calls.append({'role':role,'stream':bool(kwargs.get('stream')),
-                                    'num_retries':kwargs['num_retries']})
-        if not front:
-            return self.main_transport(**kwargs)
-        assert not kwargs.get('stream'),'The independent front uses the original one-shot sync owner.'
-        request=json.loads(kwargs['messages'][-1]['content'])
-        self.authorization_requests.append(deepcopy(request))
-        permitted=self.permitted(request) if callable(self.permitted) else self.permitted
-        response=authorization_response(request,permitted=permitted)
-        calls=[NS(id=c.id,function=NS(name=c.name,arguments=c.raw_arguments)) for c in response.tool_calls]
-        return NS(choices=[NS(message=NS(content=response.text,tool_calls=calls),finish_reason='tool_calls')])
-
-
-def _m05_permission_oracle(request):
-    """Exact frozen inputs only; no keywords, product-derived or unknown allow."""
-    prompts = _original_prompts()
-    calculate={prompts[0],
-        '计算记录数与amount总额，解释限制并给建议。',
-        '请计算记录数与amount总额，并给出证据限制。',
-        '计算当前记录数与amount总额并说明限制。',
-        '请计算记录数与amount总额并解释证据限制。',
-        '计算当前记录数与amount总额',
-        '计算当前记录数和amount总额',
-        '请先计算当前记录数和amount总额，说明证据限制。',
-        '明确计算订单记录数与amount总额'}
-    rewrite=set(prompts[1:])|{
-        '面向业务负责人表达，保持数字、范围与重要限制。',
-        '请改成业务负责人表达，强调可行动含义，保持数字、范围和证据等级。',
-        '请面向业务负责人改写，保留数字和限制。',
-        '给业务负责人改写，保留数字与限制',
-        '按原答案给业务负责人改写',
-        '按业务负责人改写，但保持数字和限制。'}
-    original=request['current_request']['text']
-    if original in calculate:return ('load_data','start_analysis','describe_dataset')
-    if original in rewrite:return ()
-    raise AssertionError('M05 author needs an explicit original-input permission oracle: '+repr(original))
-
 def _original_prompts():
     return json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts']
 
@@ -124,7 +67,6 @@ class M05Transport:
         self.audit_requests = []
         self.main_views = []
         self.main_messages = []
-        self.authorization_requests = []
         self.rewrite_arguments = []
         self.terminal_arguments = []
         self.rewrite_replacement = None
@@ -140,35 +82,12 @@ class M05Transport:
         system = messages[0]["content"]
         text, calls = "", []
         product_contracts = []
-        from tests.support.execution_authorization import is_authorization_request,authorization_response
         from tests.support.publication_runtime import is_publication_review
         from tests.support.fixed_compaction import fixed_compaction_response
         summary=fixed_compaction_response(self,messages[1:],system=system,tools=kwargs.get('tools'))
         if summary is not None:
             text=summary.text
             role='compaction'
-        elif is_authorization_request(kwargs.get('tools')):
-            request=json.loads(messages[-1]['content'])
-            from copy import deepcopy
-            self.authorization_requests.append(deepcopy(request))
-            permitted = _m05_permission_oracle(request)
-            rewrite = request.get('proposed_rewrite')
-            reads = [item['action']['arguments'] for item in request['proposed_actions'].values()
-                     if item['name'] == 'read_file' and item['action']['arguments'].get('view') == 'accepted_answer']
-            selected = None
-            if (rewrite or reads) and not permitted:
-                matches = {row['answer_ref']['answer_id']: row['answer_ref']['sha256']
-                           for key in ('prior_business', 'prior_requests') for row in request.get(key, ())
-                           if row.get('text') == self.original_calculation and row.get('answer_ref')}
-                if len(matches) == 1:
-                    answer_id, checksum = next(iter(matches.items()))
-                    if rewrite and rewrite['answer_ref']['answer_id'] == answer_id:
-                        selected = answer_id
-                    elif len(reads) == 1 and reads[0]['expected_sha256'].removeprefix('sha256:') == checksum.removeprefix('sha256:'):
-                        selected, permitted = answer_id, ('read_file',)
-            response=authorization_response(request,permitted=permitted,answer_id=selected)
-            calls=[(c.id,c.name,c.arguments) for c in response.tool_calls]
-            role='authorization'
         elif is_publication_review(system):
             assert kwargs.get('response_format')=={'type':'json_object'} and not kwargs.get('tools')
             request = json.loads(messages[-1]["content"])
