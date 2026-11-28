@@ -918,7 +918,8 @@ class PublicationService:
                     disposition,reason = decision["disposition"],decision["reason"]
                     for rid in rids:
                         open_reasons[rid].append(reason)
-                        unreviewed_purposes[rid].add(node['purpose'])
+                        if node.get('purpose') is not None:
+                            unreviewed_purposes[rid].add(node['purpose'])
             if kind != 'text':
                 renderer.add(value, part_id=pid, kind=kind, ref=node.get('ref'), requirement_ids=rids,
                              disposition=disposition, reason=reason)
