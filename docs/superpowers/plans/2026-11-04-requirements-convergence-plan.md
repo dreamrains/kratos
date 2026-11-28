@@ -388,7 +388,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | C14辅助未定义使用（运行即`NameError`，18文件） | `test_publication_runtime_files`、`test_upload_object_binding`（`authorize_existing_request`9）、`test_n2_multiturn_context`（`c14`4、`FixedAuthorizationClient`、`authorize_proposed_actions`）、`test_review_source_ownership`、`test_native_publication_time_series`（`scope`8）、`test_publication_runtime_tabular_exports`（`scope`4）、`test_publication_runtime_chart_source`（`scope`3）、`test_publication_synthesis_curves`（`scope`3）、`test_answer_source_handoff`、`test_artifact_publication_contracts`、`test_atomic_receipt_replacement`、`test_necessary_scope_amendment`、`test_n2c_local_input_handoff`、`test_n2_responsibility_repair`、`test_publication_runtime_evidence_records`、`test_publication_synthesis_observation_bounds`、`test_web_overhaul`（`business_scope`）、`tests/support/native_publication_cases.py`（`scope`3） | 删C14作者块与`scope()`政策对象；访问事实改用直授、`scope_probe.require_session_scope`、真实回执与请求root |
 | A05披露符号（未定义或导入已失，12文件，与上行重叠5文件） | `test_publication_synthesis_curves`（`receipt_output_scope`9）、`test_native_publication_grouped_analysis`（`publication_output_scope`5）、`test_review_source_ownership`、`test_native_publication_time_series`、`test_publication_runtime_chart_source`、`test_publication_runtime_files`、`test_publication_runtime_tabular_exports`、`test_publication_synthesis_provenance`、`test_native_publication_products`、`test_native_publication_statistics`、`test_artifact_publication_contracts`、`test_publication_synthesis_observation_bounds` | A05已退；宿主“已提供”路径改无条件，已发表期望仍由脚本审核决定 |
 | 非C14／A05的已失导入（需逐个判定是基线既有还是迁移所致，12文件） | `_upload`：`test_m02_bounded_semantics`、`test_r4_contract_handoffs`、`test_r4_professional_checks`、`test_r4_ratio_selection`、`test_review_return_contract`（另`M05_PROMPT`）；`isolated_storage`：`test_bounded_delivery_admission`、`test_n2c_m04_split_admission`（另`M04_PROMPT`）、`test_unified_source_admission`；`BudgetAuthor`：`test_rootless_confirmation_budget_compatibility`；`_S3_WRITE_PNG`：`test_artifact_publication_contracts`；`scenario_ledger`：`scripts/testing/p08_scenario_audit.py`、`scripts/testing/run_p08_http_matrix.py` | 先对照基线运行结果：基线已失败者记为既有，基线通过者属本切片须迁 |
-| **本切片造成的迁移缺陷**（约80节点） | `require_session_scope`未导入：`test_coded_mathematical_dimension_proof`、`test_fixed_binary_dimension_proof`等；构造参数错位（`QuestionMain.__init__() missing 'wire'`）：`test_n2c_structured_source_veto`；解包错误：`test_scoped_workspace_dispatch`等 | 逐个修复，属本切片必须闭合项 |
+| 本切片造成的迁移缺陷 | 已处理66个（提交`61d7d988`、`1c98ca45`、`30677bf1`）：修复45（docstring内导入37、`permission_identity`6、`PermissionClient`与已删测试模块里的`install`／`accepted`2）；具名退出15（已撤许可不得复用证明4、自然语言来源否决10、冗余用途参数1）；改写后因该文件基线即不可运行而未验4（`proposal`改读真实回执）。仍在：`test_upload_object_binding`6与`test_n2_multiturn_context`4的解包错误（位于整片残留文件内，随残留迁）；`interpret`期望4（`test_phase4`的`dataset_reads`按“同伴即会话其他数据集”重定期望待做） | 已闭合大部分，余项具名 |
 | 结构化作者`purpose`／`runs` | 166文件／74文件 | 不在本切片处理，随P4-01 Markdown入口整体迁移 |
 
 ### 7.5 P1—P5逐项实施台账（2026-11-28实施起，只记实测）
@@ -450,7 +450,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P3-20 | 存量·未动 | — |
 | P3-21 | 存量·未动 | — |
 | P3-22 | 存量·未动 | — |
-| P4-01 | 未开始 | 仍为`submit_answer`结构化JSON（`typed_terminal_required`）；`purpose`／`runs`／`literal_references`／`text_units`／`repair_of`／presentation均在；冻结Markdown合同未实现 |
+| P4-01 | 部分（生产者已落地，未接线） | `publication/markdown_author.py`：解析器`parse_author_markdown`（顶层块、产品／值标记、calculations声明、局部诊断）与`bind_author_draft`（标记名＝宿主已提供的槽名），单测24/24；提交`68278f63`（解析器）与`7968f0b0`（绑定）。入口仍是`submit_answer`结构化JSON，`purpose`／`runs`／`literal_references`／`text_units`／`repair_of`／presentation均在 |
 | P4-02 | 未开始 | 必要范围分类、默认必答产品、语义覆盖仍在 |
 | P4-03 | 存量·未动 | C01四类显示承载待落实 |
 | P4-04 | 未开始 | `unbound_text_quantity`／`numeric_atoms`门仍在；六种一层派生唯一属主未建 |
@@ -479,7 +479,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P5-12 | 文档 | 三PRD、设计、计划已按冻结合同同步；本节为实施状态回填 |
 | P5-13 | 部分 | 已净减：C14 1,939行、`presentation_scope`−639、`local_analysis_permission`−237；整包净减未完 |
 | P5-14 | 存量·未动 | 算法oracle不改 |
-| P5-15 | 部分 | C14专属测试族已删；真实守卫与直授正反已迁正常入口（直授10/10、业务边界10/10、指纹3/3）；**整库实测相对基线新增失败864个（74文件）**，分类与处置见§7.4 |
+| P5-15 | 部分 | C14专属测试族已删；真实守卫与直授正反已迁正常入口（直授10/10、业务边界10/10、指纹3/3）；**整库实测相对基线新增失败864个（74文件）**，其后已处理66个（修复45、具名退出15、改写后未验4）；余项分类见§7.4 |
 | P5-16 | 部分 | 跨会话票据、坏字节、未直授文件、他会话数据库负例已入直授族；其余scoped_workspace族存量 |
 | P5-17 | 存量·已迁 | `test_stage3c0b_plan_contracts`25/25（六图见证改核`obligation_origins`） |
 | P5-18 | 存量·未动 | — |
@@ -496,7 +496,9 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 附录C的169项历史失败尚未按本台账逐项复核；其根因多数落在上表“未开始”项（数量门、义务账本、typed作者）与首包消费者残留，待对应生产退出落地后逐项处置。
 
-### 7.6 P4-01 Markdown作者入口的落点与子步骤（2026-11-28梳理，未开始实施）
+### 7.6 P4-01 Markdown作者入口的落点与子步骤（2026-11-28梳理；2026-11-29子步骤1、3的生产者已落地）
+
+**进度（2026-11-29）：** 子步骤1解析器与子步骤3名称绑定已在`publication/markdown_author.py`落地并有24项单测，**尚未接入回合**。命名决定：不另建命名层，标记里的NAME就是宿主已在模型视图中提供的槽名——`[[product:product_N]]`用`product_slots`的键，`[[value:q…]]`用`answer_references`的标量槽（quantity／coordinate／date／identifier／version／rule／request_literal；整表与程序文本不可用值标记），声明id不得与之重名。下一步是子步骤2（入口切换＋§7.2.2退出）与子步骤4（purpose退出）同包实施。
 
 **现状（源码取证）：** `turns.is_terminal_response`已把“无工具调用”的响应视为终止；但`_terminal_submission`随即以`typed_terminal_required`拒绝普通文本并进入finalization恢复轮（`_turn_finalization_mode`下只提供`submit_answer`）。因此§7.2.2的退出与P4-01是同一处改动的两面：普通Markdown必须直接成为终稿。现数据流：`submit_answer`参数（`content`项含`purpose`／`runs`／`literal_references`／`text_units`／`product`，另有`products`／`presentation`／`source_answer(s)`／`audience`／`scope`／`repair_of`）→`_prepare_terminal_draft`校验schema并`compile_runs`→`PreparedDraft`→`runtime.publish`（一次审核＋组成）→`commit`。
 
