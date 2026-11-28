@@ -492,6 +492,26 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 附录C的169项历史失败尚未按本台账逐项复核；其根因多数落在上表“未开始”项（数量门、义务账本、typed作者）与首包消费者残留，待对应生产退出落地后逐项处置。
 
+### 7.6 P4-01 Markdown作者入口的落点与子步骤（2026-11-28梳理，未开始实施）
+
+**现状（源码取证）：** `turns.is_terminal_response`已把“无工具调用”的响应视为终止；但`_terminal_submission`随即以`typed_terminal_required`拒绝普通文本并进入finalization恢复轮（`_turn_finalization_mode`下只提供`submit_answer`）。因此§7.2.2的退出与P4-01是同一处改动的两面：普通Markdown必须直接成为终稿。现数据流：`submit_answer`参数（`content`项含`purpose`／`runs`／`literal_references`／`text_units`／`product`，另有`products`／`presentation`／`source_answer(s)`／`audience`／`scope`／`repair_of`）→`_prepare_terminal_draft`校验schema并`compile_runs`→`PreparedDraft`→`runtime.publish`（一次审核＋组成）→`commit`。
+
+**冻结合同要点（审计稿§终稿的最小作者合同）：** 普通Markdown可直接结束；`[[product:名]]`独立成段＝整项选择＋插入位置；`[[value:名]]`可选行内标量；第一个顶层```calculations围栏（允许前有开场白）为`[{id,op,inputs}]`声明，须先于依赖引用；行内代码／围栏／引用／转义中的标记保持字面；不填purpose、旧runs、literal_references、text_units、presentation、repair_of、replacements、lang；仅剩普通文字不构成错误；同响应带真实工具调用时正文只作草稿。
+
+**已有可复用属主：** `answer_expressions.evaluate`（唯一算术属主，六种一层派生已在`OPERATIONS`）；行内`{ref:槽}`及`display`／`decimals`显示格式；`product_slots`与`expand_reference_tables`；块级审核`settle_reviewed_duties`。
+
+**子步骤（同包交付，每步一个检查点）：**
+
+1. **解析器（新增生产者，纯函数）** 复用已声明依赖`mistune>=3.0`的行内语法识别代码跨度与转义；块到源位置的映射需行级切分（mistune AST不提供源范围）。顶层块切分（段落／列表／表格／围栏代码／引用），识别`[[product:]]`与`[[value:]]`及calculations围栏；输出内部内容项（文本块→runs，产品段→选择＋位置，声明→交`answer_expressions`求值），未知引用／坏声明给局部诊断。独立单测，不接消费者。
+2. **入口切换＋§7.2.2退出** `is_terminal_response`、删`_terminal_submission`／`typed_terminal_required`／`_turn_finalization_mode`／仅供应`terminal_tool_definitions`／`closed_tool_response`／`_WRAP_UP_GUARD_MESSAGE`／`_FINALIZATION_*`／`_PUBLICATION_RECOVERY_MESSAGE`／`_maybe_inject_wrap_up`／`wrap_up_round`；`_prepare_terminal_draft`改以解析器输出建`PreparedDraft`。300轮强制总结提示删除，310兜底保留。
+3. **标量与产品字面名（N03）** 宿主在公开视图提供稳定短名并内部绑定答复／产品／回执／结果位置／版本；草稿内不得静默改绑；不强制全量数量目录常驻。
+4. **purpose退出（与P4-02同包）** service的`supported_open_goals`、`open_purposes`、按目的准入与“默认必答产品”改由主模型选择＋一次审核对照完整原问；审核无标签也核数字／方法／完整性／披露。
+5. **块级保留／删除／有限替换（P4-07）** 退`repair_of`／`replacements`／`_request_part_repair`／`_assemble_part_repair`；审核按块给决定，宿主只核引用与产品未被改写。
+6. **旧答改写** 不再有`source_answer(s)`／`audience`／`scope`字段：准确原答身份由旧答读取与产品／标量绑定承担；多候选经现有确认卡；`_stage_rewrite`／`build_rewrite_choice`随之改签名或退出。
+7. **消费者** 提示与工具目录（去`submit_answer`）、草稿流式（N14：声明不转发、产品用受控占位）、SSE／前端、SDK／CLI固定作者（`ScriptedClient`、`_NativeProductModel`、`M05Transport`改产出Markdown）、测试（`purpose`166文件／`runs`74文件随此迁移）、选择器与驱动。
+
+**不在本入口内：** C01四类显示配置的同次承载（P4-03，“另行明确”）；数量硬门退出（P4-04，独立子步骤）。
+
 ## 附录 A 逐文件与原函数验证处置
 
 原7.2.17表的独有输入／oracle／历史处置原字节见改前归档。下表给每个原记录的当前落点；类型规则不是批量删除许可，具体故障必须到其目标边界。旧自然语言权限／逐数字／句级／自动作者／文档导出等保证按C02及外围裁决具名改变，其余业务见证保留。两列中的原文件／函数名是追溯，不要求恢复已删公开名。
