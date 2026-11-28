@@ -516,6 +516,17 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 6. **旧答改写** 不再有`source_answer(s)`／`audience`／`scope`字段：准确原答身份由旧答读取与产品／标量绑定承担；多候选经现有确认卡；`_stage_rewrite`／`build_rewrite_choice`随之改签名或退出。
 7. **消费者** 提示与工具目录（去`submit_answer`）、草稿流式（N14：声明不转发、产品用受控占位）、SSE／前端、SDK／CLI固定作者（`ScriptedClient`、`_NativeProductModel`、`M05Transport`改产出Markdown）、测试（`purpose`166文件／`runs`74文件随此迁移）、选择器与驱动。
 
+**替换规则（2026-11-29源码取证；子步骤2＋4＋5与P1-01／P4-02／§7.2.2为同一块改动，按此实施）：**
+
+1. `turns._prepare_terminal_draft`：入口改为无工具调用的响应文本（删`_terminal_submission`／`_terminal_arguments`／typed schema校验／修复额度`terminal_recovery_checkpoint`／`_request_part_repair`／`_assemble_part_repair`／presentation槽／`literal_references`／`text_units`）；内容由`bind_author_draft(parse_author_markdown(response.text), view)`给出，声明值经`answer_expressions.evaluate`求值后作为标量操作数（须先补`sum`／`product`）；段落按文档顺序——文本块一段（无purpose）、`[[product:]]`一段，仅显式选中的产品进入`owners`，默认必答产品退出；删`unbound_text_quantity`（turns.py两处、service.py一处）。
+2. `service._compose`：文本段不再按purpose准入（删`supported_open_goals`对文本的`unrequested_purpose`、`conditional_action`特判、`gap_guidance`、`delivered_purposes`／`unreviewed_purposes`／`open_reasons`）；结果结算改为`complete = 审核接受该请求覆盖段 and 无coverage_gaps`，删`missing_purposes`、`missing_claims／artifacts／effects`、`pending_deliveries`／`obligation_origins`／`projected_gap`；`require_business_effects`保留（实际产出由回执证明）；`add_remaining`只补显式选中而未显示的产品。宿主自有块（`request_coverage`／`constraint`／`style`／`chart_presentation`／`product_presentation`／`source_scale_declaration`）是宿主块类型而非作者purpose，保留。
+3. `live_review`：审核请求的文本块不带purpose，按purpose的分支退出；块级保留／删除／有限替换保留。
+4. `loop.py`／`config.py`：删typed终稿恢复分支、`_turn_finalization_mode`、`terminal_tool_definitions`、`closed_tool_response`、wrap-up四条消息、`_maybe_inject_wrap_up`与`wrap_up_round`；工具投影不再含`submit_answer`。
+5. 持久记录：`render_trace[].purpose`、`open_purposes`等字段随生产者退出；旧答作为数据保留，读者须同时接受有无这些字段的历史记录。
+6. 测试侧：共享固定模型经`tests/support/markdown_emitter.py`（已落地，提交`8bd0a74d`）产出Markdown；断言purpose的测试改为断言内容与审核决定。
+
+**进度：** 解析器、绑定、测试发射器已落地（未接消费者）。下一步按上面第1、4项切换入口并以共享模型跑通statistics／scripted两族，再做第2、3项。
+
 **不在本入口内：** C01四类显示配置的同次承载（P4-03，“另行明确”）；数量硬门退出（P4-04，独立子步骤）。
 
 ## 附录 A 逐文件与原函数验证处置
