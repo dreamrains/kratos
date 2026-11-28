@@ -76,13 +76,14 @@ def _owned_raw_source(context, path, reference):
             return True
     # A claimed ticket stays readable in later requests of this session while
     # its bytes still match the ticket; an unselected path is never opened.
+    own_uploads = (get_config().sessions_resolved / context.session_id / 'uploads').resolve()
     for ticket in session_upload_tickets(context.session_id):
-        try:
-            if _resolve_source('upload:' + ticket['upload_id']).resolve() != path:
-                continue
-        except (ValueError, OSError):
+        if (own_uploads / ticket['upload_id'] / ticket['filename']).resolve() != path:
             continue
-        return 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest() == ticket['sha256']
+        # The ticket resolver verifies the stored bytes against the ticket record
+        # and reports a changed file with the same code as loading it.
+        _resolve_source('upload:' + ticket['upload_id'])
+        return True
     return False
 
 

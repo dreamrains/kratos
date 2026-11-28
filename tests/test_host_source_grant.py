@@ -349,6 +349,13 @@ def test_raw_file_read_needs_an_owned_ticket_or_a_recorded_tool_original(storage
         receipt_id, page = native_tool_receipt(loop, "registry", "read_file",
             {"path": "upload:" + ticket["upload_id"], "max_chars": 2000})
         assert receipt_id and page["content"] == SALES.decode("utf-8"), page
+        stored = storage.sessions_resolved / loop.session_id / "uploads" / ticket["upload_id"] / "sales.csv"
+        stored.write_bytes(SALES.replace(b",10\n", b",11\n", 1))
+        receipt_id, changed = native_tool_receipt(loop, "registry", "read_file",
+            {"path": "upload:" + ticket["upload_id"], "max_chars": 2000})
+        # A changed ticket is reported by the ticket owner, with the same code as loading it.
+        assert not receipt_id and changed["code"] == "upload_object_ticket" and "2026-09" not in json.dumps(changed), changed
+        stored.write_bytes(SALES)
 
         # A real tool original is readable once this session's receipt recorded it.
         from tests.support.publication_runtime import kernel_request_frame
