@@ -17,9 +17,12 @@ MIN_MAGNITUDE = Decimal('1e-1000')
 MAX_EXP_ARGUMENT = Decimal(700)
 WORK_PRECISIONS = (50, 80)
 OPERATIONS = ('raw', 'difference', 'ratio', 'percent_change',
-              'percentage_point_change', 'percentage_display', 'negate', 'abs', 'exp')
+              'percentage_point_change', 'percentage_display', 'negate', 'abs', 'exp',
+              'sum', 'product')
 RELATIONS = ('eq', 'ge', 'gt', 'le', 'lt')
 _UNARY = {'raw', 'percentage_display', 'negate', 'abs', 'exp'}
+_VARIADIC = {'sum', 'product'}  # one or more real scalars; never a chain through another derived value
+MAX_FACTORS = 8
 
 
 def _fail(code, reason):
@@ -140,6 +143,28 @@ def _interval_binary(op, a, b, precision):
     return _bounded(value), low, high
 
 
+def _interval_variadic(op, operands, precision):
+    """Directed bounds for a sum, or for a product over every sign combination."""
+    if op == 'sum':
+        low = _directed(lambda: sum((o['low'] for o in operands), Decimal(0)), precision, ROUND_FLOOR)
+        high = _directed(lambda: sum((o['high'] for o in operands), Decimal(0)), precision, ROUND_CEILING)
+        with localcontext() as context:
+            context.prec, context.rounding = precision, ROUND_HALF_EVEN
+            value = sum((o['value'] for o in operands), Decimal(0))
+        return _bounded(value), low, high
+    combinations = [Decimal(1)]
+    for operand in operands:
+        combinations = [previous * bound for previous in combinations for bound in (operand['low'], operand['high'])]
+    low = min(_directed(lambda c=c: c, precision, ROUND_FLOOR) for c in combinations)
+    high = max(_directed(lambda c=c: c, precision, ROUND_CEILING) for c in combinations)
+    with localcontext() as context:
+        context.prec, context.rounding = precision, ROUND_HALF_EVEN
+        value = Decimal(1)
+        for operand in operands:
+            value *= operand['value']
+    return _bounded(value), low, high
+
+
 def _multiply_hundred(value, precision):
     result = dict(value)
     result['value'] = _directed(lambda: _hundred(value['value']), precision, ROUND_FLOOR)
@@ -164,7 +189,10 @@ def _evaluate(expression, catalog, precision, hypothetical_scale):
         if set(node) != {'op', 'inputs'} or node['op'] not in OPERATIONS or not isinstance(node['inputs'], list):
             _fail('expression', '表达式只能使用已声明的有界操作和原引用叶。')
         op = node['op']
-        if len(node['inputs']) != (1 if op in _UNARY else 2):
+        if op in _VARIADIC:
+            if not node['inputs'] or op == 'product' and len(node['inputs']) > MAX_FACTORS:
+                _fail('operand', 'sum与product至少一个输入，product至多%d个。' % MAX_FACTORS)
+        elif len(node['inputs']) != (1 if op in _UNARY else 2):
             _fail('operand', '表达式操作数数量不正确。')
         operands = [visit(child, depth + 1) for child in node['inputs']]
         result = deepcopy(operands[0])
@@ -182,6 +210,23 @@ def _evaluate(expression, catalog, precision, hypothetical_scale):
         result['hypothetical_scale_allowed'] = all(child['hypothetical_scale_allowed'] for child in operands)
         a = operands[0]
         if op == 'raw':
+            return result
+        if op in _VARIADIC:
+            if op == 'sum':
+                # Only quantities of one unit add up; an unknown unit adds only within its own group.
+                if any(o['dimension'] != a['dimension'] or o['unit'] != a['unit']
+                       or o['source_unit'] != a['source_unit'] for o in operands):
+                    _fail('operand', '求和须来自同一单位；不同或未知单位的数量不能相加。')
+                scales = {o['scale'] for o in operands}
+                if len(scales) != 1:
+                    result['scale'] = None
+            else:
+                # A product invents no unit or currency: it is a derived quantity that
+                # no longer shares a unit or an arithmetic group with its factors.
+                result.update(unit='raw', dimension=('derived',), group=None, scale=None,
+                              dimensionless=all(o['dimensionless'] for o in operands))
+            value, low, high = _interval_variadic(op, operands, precision)
+            result.update(value=value, low=low, high=high, exp_coordinate_step=False)
             return result
         if op in {'negate', 'abs'}:
             if op == 'negate':
