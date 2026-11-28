@@ -424,4 +424,3 @@ def assistant_replies(messages: list[dict], session_id: str = "") -> list[dict]:
         elif role == "tool" and current is not None and not current.get("answer_ref") and isinstance(content, str):
             current["chart_paths"].extend(re.findall(r"Chart saved:\s*(sessions/\S+\.html)", content))
     return [reply for reply in replies if reply["content"].strip() or reply["chart_paths"]]
-

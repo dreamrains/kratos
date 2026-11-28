@@ -2383,4 +2383,3 @@ function chatApp() {
         },
     };
 }
-

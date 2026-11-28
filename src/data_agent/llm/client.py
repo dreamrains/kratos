@@ -651,4 +651,3 @@ class LLMClient:
                     yield event.text
         finally:
             close_stream(stream)
-

@@ -1006,4 +1006,3 @@ def resumed_answer(loop,confirmation_id):
     return None
 
 # The post-commit effect uses the original captured permission owner.
-

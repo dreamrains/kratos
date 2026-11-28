@@ -484,4 +484,3 @@ def _output_type_matches(value,kind):
     if kind=='series':return isinstance(value,list)
     if kind=='fit':return isinstance(value,dict)
     return isinstance(value,(dict,list))
-
