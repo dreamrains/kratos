@@ -22,8 +22,6 @@ SCENARIOS = {
         'tests/test_unknown_first_answer_review.py::test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open',
     'm02_first_fit':
         'tests/test_n2_publication_simplification.py::test_original_products_reach_same_formal_object_and_cold_export[M02]',
-    'm04_split_rounds':
-        'tests/test_n2c_m04_split_admission.py::test_m04_split_candidates_round_n_tests_round_n_plus_1_still_one_c14',
     'm05_exact_rewrite':
         'tests/test_completed_business_continuation.py::test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor',
     'm06_three_cards':
