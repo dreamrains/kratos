@@ -407,7 +407,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | ID | 状态 | 已核证据／缺口 |
 | --- | --- | --- |
-| P1-01 | 部分 | 结算侧义务账本已随P4-02退出（见该行）。`necessary_scope`19文件182处、`business_requirement_id`24文件182处、`request_obligations`／`obligation_origins`／`required_delivery_contracts`／`requirement_outcomes`自动answered仍在；`mechanical_settlements`／`carried_checks`／`"default"`角色承载用户已确认必要范围的交付，待与其确认卡生产者同包退出 | **取证结论（2026-11-29，P1-01动手前）：** 冻结稿划的分界线是——**真实确认保留**（产品PRD PROD-C01：仅确认影响交付的未定分母／窗口／成本／对象及必要范围；有效范围复用、相关变化重核、skip不授权、恢复一次），**退出的是账本**（冻结稿§493、PUB-CTX-01、产品PRD L119：退出宿主把确认规范化为`necessary_scope`语义对象、并据此做机械分母与自动answered的职责）。故P1-01不是删确认卡，而是断开“确认⇒登记`necessary_scope.results`⇒宿主机械结算”的链：生产者`propose_necessary_scope`／`confirmed_scope_requirements`／`_project_request_obligations`（`request_requirements.py` 1,510行属主内），消费者`mechanical_settlements`／`carried_checks`／confirmed-scope路径的`require_obligation_checks`／`required_delivery_contracts`／`confirmed_delivery`／`"default"`角色（`deliveries.py`）；确认运行时有50处引用须逐一判定是“真实确认记录”还是“账本登记”。**这是比结算翻转更大的单元，须在充足上下文下单独推进，不要在中途开始。**
+| P1-01 | 部分 | 结算侧义务账本已随P4-02退出（见该行）。`necessary_scope`19文件182处、`business_requirement_id`24文件182处、`request_obligations`／`obligation_origins`／`required_delivery_contracts`／`requirement_outcomes`自动answered仍在；`mechanical_settlements`／`carried_checks`／`"default"`角色承载用户已确认必要范围的交付，待与其确认卡生产者同包退出 | **取证结论（2026-11-29，P1-01动手前）：** 冻结稿划的分界线是——**真实确认保留**（产品PRD PROD-C01：仅确认影响交付的未定分母／窗口／成本／对象及必要范围；有效范围复用、相关变化重核、skip不授权、恢复一次），**退出的是账本**（冻结稿§493、PUB-CTX-01、产品PRD L119：退出宿主把确认规范化为`necessary_scope`语义对象、并据此做机械分母与自动answered的职责）。故P1-01不是删确认卡，而是断开“确认⇒登记`necessary_scope.results`⇒宿主机械结算”的链：生产者`propose_necessary_scope`／`confirmed_scope_requirements`／`_project_request_obligations`（`request_requirements.py` 1,510行属主内），消费者`mechanical_settlements`／`carried_checks`／confirmed-scope路径的`require_obligation_checks`／`required_delivery_contracts`／`confirmed_delivery`／`"default"`角色（`deliveries.py`）；确认运行时有50处引用须逐一判定是“真实确认记录”还是“账本登记”。**这是比结算翻转更大的单元，须在充足上下文下单独推进，不要在中途开始。** **替换规则与逐处分类见§7.7。**
 | P1-02 | 部分 | `admit_native_call`已不要求start／plan；多候选业务导航“未经确认卡不得改绑”规则已迁到请求root（见证2/2）；脚本作者未传`task_id`导致的约35个弹卡／未弹差异待迁；完整正常链待验 |
 | P1-03 | 未开始 | `branch_session`存在；`REQUEST_REWIND_FIELDS`等请求倒回仍在；A→继续→分支→B正链未做 |
 | P1-04 | 存量·未动 | 原话／角色／来源身份与连续原文不误拒待消费者核验 |
@@ -547,6 +547,34 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 **下一步：** (1) 子步骤5块级替换（P4-07，连同`RepairMain`见证）与子步骤4的service账本退出（P4-02）；(2) P4-11载体——导航态旧答已发布产品作为可绑定引用（绑定时才做`_read_baseline`的精确资格核定），解除CONS-04与重述两处xfail；(3) 测试尾部（`purpose`约166文件／`runs`约74文件）；(4) 首包其余消费者。P4-04已落地（§7.5）。
 
 **不在本入口内：** C01四类显示配置的同次承载（P4-03，“另行明确”）；数量硬门退出（P4-04，独立子步骤）。
+
+### 7.7 P1-01 必要范围与义务账本退出的落点与替换规则（2026-11-29取证；实施中）
+
+**边界取证（冻结原文）：** 冻结稿§491—506：退出“宿主规范化业务目标、必要范围、按目的登记、义务覆盖和由此自动判定answered”，保留的机械记录是“确认卡身份、具体选择、依赖参数／版本及消费状态”（确认真实选择、只恢复一次、拒绝过期确认）；并明文规定“记录的唯一作用若仍是让宿主决定一项业务是否必须完成、能否撤回或已覆盖，仍属退出职责”。产品PRD PROD-C01与计划§7.2.6保留真实确认（原问明确时不强制登记；真正成本／分母／字段意义未定才卡；同版复用、相关变化重核、skip不授权、恢复一次）。
+
+**取证分类结论（源码通读，逐处判定）：**
+
+1. **`host_necessary_scope.v1`卡本身是账本登记入口，不是须保留的真实确认。** 卡文即“确认本次原请求的完整必要范围…只有确认此完整范围，才能据此判断提前问题是否涉及原请求的必要结果”；其决议记录（`resolution_params.necessary_scope`／`necessary_scope_binding`）的唯一消费方是`confirmed_scope_requirements`。确认运行时50处引用全部属于该卡的构造、绑定失效检查、冷恢复对象或其消费（`build_necessary_scope_candidate`、`build_scope_amendment_candidate`、`scope_amendment_is_current`、`confirmation_binding_is_current`两分支、`historical_confirmation_payloads`的绑定对象、`time_window`不阻塞的账本分支、`_full_table_count_requirements`、`suspend_confirmation`分支），无一属于通用卡／口径卡／业务选择卡的记录。
+2. **`necessary_deliveries`只由已确认范围写入**（`confirmed_scope_requirements`与具名变更投影），没有其他生产者。故随账本退出的还有：`necessary_delivery_refs`、`required_delivery_contracts／refs`、`confirmed_delivery`、`mechanical_settlements`、`carried_checks`、`unsettled_ranges`、confirmed-scope路径的`require_obligation_checks`、必要用途视图`current_use_views`的写入、`pending_deliveries`、`shared_rewrite_needs`、被确认范围限定的过滤主体视图。
+3. **M06三张真实卡走独立生产者`host_measurement_mapping.v1`**（口径确认`metric_definition`，`decision_key`由会话／原句／数据集／列／数据版本播种，天然“同版复用／新版重核”），与必要范围机器无关。通用卡`ask_user_question`的同版复用由`_matching_resolution`（稳定决定键＋`data_version`＝`_host_confirmation_binding`的来源身份版本）承担，数据换版即不再复用。二者均保留。
+4. **typed业务目标同属账本：** `start_analysis`／`continue_analysis`的`obligations`写入`request_obligations`，经`project_deliveries`、`obligation_origins`、`retained_obligations`进入同一套机械缺口与义务核对。首个数据工具调用已自动绑定请求root的来源身份（`admit_native_call`），`start_analysis`不再承担登记前置。
+5. **`"default"`交付角色有两个来源：** 账本匹配的`direct_product_refs`（退出）与只读回`readback.product_refs`（`snapshots`只读回分支，保留——“把刚才的结果再给我看”）。角色与`direct_product_refs`字段保留，只删账本供料。
+6. **必须迁移的守护：** (a) `verified_limits`的源单位限制已由`gap.requirement_ids`独立发布（原生`execution_deliveries`声明），账本循环只是重复匹配；`hypothesis_pending`限制只在“必要假设交付”下发布，随账本退出（具名）。(b) 源单位核定（`source_units`）经回执的原生`execution_deliveries`继续成立，删除`necessary_deliveries`声明源即可。(c) 业务事务效果仍由`require_business_effects`核对。(d) 旧答读取只核摘要、身份与正文摘要，不校验账本字段；读者对旧记录中的`current_use_views`、`pending_deliveries`、`host_obligation_checks`等按存储事实读取，不重跑退休证明。
+
+**替换规则（按属主，同包交付）：**
+
+- R1 `request_requirements.py`：删必要范围schema／提议／choices／replacement／`confirmed_scope_requirements`／`confirmed_delivery`／`load_confirmed_scope_requirements`／`request_revision_references`（已无调用方）／`_project_request_obligations`／`validate_confirmed_necessary_scope`／整套具名变更／typed义务提议（`_declared_business_obligations`、`business_obligation_origins`、`business_delivery_proposals`、`bind_proposed_analysis_obligations`、`qualify_continued_obligations`）；`confirmation_ids_for_request`去`host_necessary_scope.v1`分支；`target_datasets`只读`business_scope.datasets`；`independent_continuation`去`proposed`。保留：`register_rewrite_style`、`resolve_confirmation`、`selected_business_task`、回执归属与来源现行性、`require_business_effects`、`_host_confirmation_binding`、请求槽位。
+- R2 确认运行时与合同：删三函数与上述分支；`UserConfirmationRequired.necessary_scope`、`ask_user_question(necessary_scope=…)`及其schema、`loop`对该字段的注入、`execution_scope`的结构化校验键、`local_analysis_permission.necessary_scope_binding`一并删除；`host_nonblocking_reason`失去唯一生产者，连同策略分支删除；`confirmation_policy.is_obsolete_confirmation_record`把`host_necessary_scope.v1`／`host_necessary_scope_amendment.v1`列为退休生产者（旧记录保为数据，不可续接）。
+- R3 `analysis_flow`：`start_analysis`／`continue_analysis`去`obligations`参数、schema与纯操作分支；`continue_analysis`的独立续用不再要求typed义务（接受的变化）；`turns.bind_start_obligations`删除；`_withdrawal`去按已确认范围解析子范围的分支，BusinessSpec子范围撤回恒拒`business_scope_ambiguous`，整业务与`source_request`两种撤回不变（撤回事务本体归P1-03）。
+- R4 `service._compose`：请求段一律进一次审核（`review_requests=request_parts`）；删机械结算、沿用核对、`host_checks`、`unsettled_ranges`、`obligation_checks`、`host_obligation_checks`、假设“正式交付”登记；`complete`仍为“审核接受覆盖∧无宿主缺口”，纯产品交付仍由宿主机械事实结算；`semantic_coverage`不再以沿用核对为条件。
+- R5 `live_review`：`settle_reviewed_duties`只保单元身份、`audit_missing_decision`与`audit_unit_composition`；删`_obligations`、`require_obligation_checks`、`bound／retained_obligations`、审核视图里的`necessary_scope／business_obligation`。
+- R6 `requirements.py`／`presentation_scope.py`／`deliveries.py`：删`required_delivery_contracts／refs`、`necessary_scope`投影、`project_current_uses`、`mechanical_settlements`及两个确认范围伴随规则；`presentation_products`只投影请求属主的已核产品，`direct`恒空；`project_deliveries`、`hypothesis_delivery_members`、`projected_gap`的账本调用删除；`catalogue`、`product_admissions`、`formal_product_owners`、`matches`、`delivery_candidates`保留。
+- R7 `snapshots.py`：有效需求即状态中的需求（不再投影已确认范围）；删账本供料（`shared_rewrite_needs`、`current_deliveries`、主体视图按必要范围重选、`pending_deliveries`、`current_use_views`构造与校验、`answer_baseline.obligation_origins`）；`current_use_views`作为存储格式字段恒写空表（旧答读者仍读）；`direct_product_refs`只由只读回分支产生。
+- R8 旧答读取（`answer_source.py`／`continuation_view.py`／`contracts.py`）：删`obligation_origins`、`published_checks`、`_published_obligation_checks`、`_verify_carried_checks`、`_host_settlement_current`、`remaining_request_ranges`及`deferred_completed_refs`的账本分支；原请求段是否成立读存储的`disposition`；续答身份去账本字段。
+- R9 其余读者：`audit.source_gap_products`去确认范围过滤；`answer_references`去`confirmed_scope`标量；`renderer`去`pending_deliveries`与`uncovered_request_spans`（后者本无生产者）；`source_units`去`necessary_deliveries`声明源；`operation_effects`去撤回的必要交付交集核对；`runtime`去`delivery_projection`与机械结算上下文；`continuation_requirement_identity`去账本键。
+- R10 测试：账本见证具名退出（必要范围／具名变更／替换／机械结算／沿用核对／必要用途／typed义务）；确认见证改经通用卡或口径卡保留；其余随迁移。
+
+**接受的变化（不计通过）：** 已确认必要范围不再使请求免审或自动answered；跨轮续答不再沿用旧答的逐段义务核对，每轮原问段整体交一次审核；`start_analysis`／`continue_analysis`不再登记typed结果义务，独立续用无须义务提议；BusinessSpec子范围撤回不可用；`continue_analysis`未带新义务时的旧产品沿用规则现适用于全部续用；`time_window`提问不再因登记的必要范围被宿主改为不阻塞；必要假设交付不再有正式片段登记。整库公平基线：`D:/Project/Daily/wta`＠`6ffa20f3`，`tmp/r/p101-full-before-fair`。
 
 ## 附录 A 逐文件与原函数验证处置
 
