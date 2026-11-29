@@ -19,14 +19,13 @@ def test_current_rehearsal_author_cannot_answer_retired_classifier_or_protocols(
         author.chat([{'role':'user','content':'你是一个数据分析助手的意图分类器。用户输入:计算订单总额。'}])
     with pytest.raises(RuntimeError,match='No current offline author'):
         author.chat([{'role':'user','content':json.dumps({'schema':'publication_audit_request.v5'})}])
-    with pytest.raises(AssertionError):
-        pass
 
 
 # ── P2 (D06/I11): host scope is never widened by request text ──
 
 
 def test_rehearsal_rewrite_submits_source_and_content_in_one_current_terminal(tmp_path):
+    """A rewrite is one Markdown terminal: the new text plus the source answer's exact products."""
     from data_agent.agent.publication.contracts import digest
     from scripts.testing.run_p7_browser_rehearsal import RunTrace, ScriptedClient
     body = '保留原答及其方法、范围和限制。'
@@ -34,12 +33,12 @@ def test_rehearsal_rewrite_submits_source_and_content_in_one_current_terminal(tm
     view = {'reusable_answers': [{'answer_id': 'first', 'original_requests': ['original']}],
             'answer_slots': {'answer_0': 'first'},
             'answer_materials': {'answer_0': {'answer_id': 'first', 'body_in_history': 0,
-                                               'body_sha256': digest(body)}}}
+                                               'body_sha256': digest(body)}},
+            'product_slots': {'product_0': {'kind': 'claim', 'ref': 'c1', 'accepted_answer_ids': ['first']},
+                              'product_1': {'kind': 'claim', 'ref': 'c2', 'accepted_answer_ids': ['other']}}}
     content = [{'purpose': 'interpretation', 'text': '向负责人解释原证据的决策边界。'}]
     response = author._rewrite_proposal(view, [{'role': 'assistant', 'content': body}],
         content=content, audience='business', group='fixed-original', original='original')
-    call, = response.tool_calls
-    assert call.name == 'submit_answer'
-    assert call.arguments == {'source_answer': 'answer_0', 'audience': 'business',
-                              'scope': 'turn', 'content': content}
+    assert not response.tool_calls
+    assert response.text == '[[product:product_0]]\n\n向负责人解释原证据的决策边界。'
     assert author._rewrite_pending_source == 'first'

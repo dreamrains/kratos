@@ -631,7 +631,7 @@ def validate_confirmed_necessary_scope(value):
             raise ContractError('necessary_scope_shape','已确认范围原文位置无效。')
 
 def register_rewrite_style(state, history, root, audience, scope):
-    """Persist the style selected by the current typed rewrite transaction."""
+    """Persist the presentation style of the rewrite the host identified."""
     request_id = root['source_message_ref']
     source = _owned_request_context._request_source_reader(history,state.session_id)(request_id)
     if (source != root['original_text'] or root['source_start'] != 0

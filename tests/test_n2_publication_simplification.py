@@ -120,11 +120,12 @@ class ReceiptAuthor(_NativeProductModel):
             if '</accepted_answer_contract>\n' in system:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 self.views.append(deepcopy(view))
-                for call in response.tool_calls:
-                    if call.name == 'submit_answer':
-                        from tests.support.publication_runtime import public_product_slots
-                        call.arguments['products'] = public_product_slots(view,self.choose)
-                        self.submissions.append(deepcopy(call.arguments))
+                if not response.tool_calls:
+                    # The frozen terminal is Markdown; the base author already applied
+                    # the chooser. Record the same intent the typed call used to carry.
+                    from tests.support.publication_runtime import public_product_slots
+                    self.submissions.append({'content':deepcopy(self.terminal_content),
+                        'products':public_product_slots(view,self.choose)})
             return response
         except Exception as exc:
             import traceback

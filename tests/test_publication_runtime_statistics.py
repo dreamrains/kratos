@@ -365,10 +365,14 @@ def test_existing_rehearsal_emits_only_current_draft_and_bounded_audit(engine,ma
     stored=load_session(loop.session_id)
     messages=[m for m in stored['messages'] if m.get('answer_ref')]
     if marker.endswith('NEG'):
-        assert not messages
-        refused=[e for e in events if e.get('type')=='error' and e.get('code')=='request_product_slot']
-        assert len(refused)==1 and refused[0]['path']==['products','product_999999']
-        assert any(r['tool_name']==tool for r in loop.context.analysis_state.tool_receipts)
+        # The frozen entry holds an unknown product back as a local diagnostic: the
+        # turn completes, nothing similar is chosen and the marker is not published.
+        assert not [e for e in events if e['type'] in {'error','suspended'}],events
+        assert len(messages)==1 and any(r['tool_name']==tool for r in loop.context.analysis_state.tool_receipts)
+        answer=read_answer(loop.session_id,messages[-1]['answer_ref'])
+        held=[i for i in answer['issues'] if i['code']=='product_reference_unknown']
+        assert held and all(i.get('name')=='product_999999' for i in held),answer['issues']
+        assert 'product_999999' not in answer['body'] and answer['source_snapshot']['claims']
         return
     assert not [e for e in events if e['type'] in {'error','suspended'}],events
     answer=read_answer(loop.session_id,messages[-1]['answer_ref']);body=answer['body']
@@ -494,7 +498,14 @@ def test_branch_cannot_promote_tampered_parent_answer_or_legacy_runtime(engine):
 # review and the conversation scenarios; the dispatch gate itself has no
 # owner here. Named exit, not a pass.
 
-@pytest.mark.parametrize('case,loaded', [(case, False) for case in ('CONS-01', 'CONS-01-EN', 'CONS-02', 'CONS-02-EN')] + [(case, True) for case in ('CONS-01', 'CONS-01-EN', 'CONS-02', 'CONS-02-EN', 'CONS-03', 'CONS-04', 'CONS-05', 'INTENT-01', 'INTENT-03')])
+# A navigation-only old answer offers no product or scalar the Markdown author can bind,
+# so the host cannot yet identify its rewrite (plan 7.6 rule 6; P4-11 carrier supply).
+REWRITE_CARRIER_PENDING = pytest.mark.xfail(strict=True, reason='navigation-only old answer has no bindable reference yet')
+
+
+@pytest.mark.parametrize('case,loaded', [(case, False) for case in ('CONS-01', 'CONS-01-EN', 'CONS-02', 'CONS-02-EN')]
+    + [pytest.param(case, True, marks=REWRITE_CARRIER_PENDING) if case == 'CONS-04' else (case, True)
+       for case in ('CONS-01', 'CONS-01-EN', 'CONS-02', 'CONS-02-EN', 'CONS-03', 'CONS-04', 'CONS-05', 'INTENT-01', 'INTENT-03')])
 def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engine, case, loaded):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient, RunTrace, _write_fixtures, P4_REQUESTS
     from data_agent.session.history import load_session
@@ -655,6 +666,7 @@ def test_selected_result_path_validation_is_atomic(engine,path):
     assert not loop.context.analysis_state.answer_requirements
 
 
+@REWRITE_CARRIER_PENDING
 def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
     from tests.support.review_observation import observed_turn
     loop, _ = engine

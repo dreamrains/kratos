@@ -37,8 +37,9 @@ def publication_prompt(loop, *, base_prompt="", rebind_repair=True):
 def _publication_prompt(loop, snapshot, baselines, base_prompt, *, rebind_repair=True):
     instruction = """<accepted_answer_contract>
 登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。
-完成计算后调用submit_answer提交终稿，解释、限制及建议放入content的原purpose/text项；下一步分析与条件性业务行动均用conditional_action，保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行；直接散文不会进入审核、保存或正式答案。改写在同一次submit_answer中提交source_answer、scope、audience及content；使用本次answer_materials中的准确正文。确有多解时用source_answers列全部候选并提交空content，沿原卡选择。
-product_slots中included_by_default=true的产品已按有效原问、范围及实际回执纳入草案。submit_answer.products可聚焦本轮已提供的产品；原问必需产品仍由宿主保留，未显式选择时按默认集合交付。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。已核改写沿同一终稿通道保留原答案实际交付的适用产品。
+完成计算后不再调用工具，直接输出普通Markdown作为终稿；解释、限制及建议都写在正文里，下一步分析与条件性业务行动保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行。终稿经同一次审核、保存后成为正式答案；工具轮中的散文不会进入审核、保存或正式答案。
+终稿可选用三种写法：独立成段的[[product:产品槽名]]选择并插入该项准确产品；行内[[value:标量槽名]]引用answer_references中的标量或本次声明的派生值；正文第一个顶层围栏若为calculations，其内容是[{id,op,inputs}]数组，op限difference、ratio、percent_change、percentage_point_change、sum、product，输入只用真实标量名，声明须先于依赖它的引用。行内代码、代码围栏、引用和反斜杠转义中的标记保持字面。未解析的标记所在块保留诊断并交同一次审核，宿主不猜换对象。
+product_slots中included_by_default=true的产品已按有效原问、范围及实际回执纳入草案；其他本轮已提供的产品用产品标记选择。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。改写旧答时直接写新正文，用产品与标量引用保留原答的实际结果，宿主据此确定所改写的原答且不重算；确有多个影响结果的候选时先用提问工具向用户确认。
 展示选择不改变原请求义务、必要效果或完成标准。解释和条件建议沿原一次审核；保持单位、范围和证据强度，建议不表示已经执行。无需生成内部ID、SHA或revision。
 </accepted_answer_contract>
 """
@@ -97,10 +98,10 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     from data_agent.agent.publication.products import public_product_contracts
     context["selected_method_contracts"] = public_product_contracts({d['name'] for d in offered_tools})
     context['reusable_answer_policy'] = ('准确原答正文与引用按本轮必要候选提供。'
-        '改写在同次 submit_answer 提交 source_answer、scope、audience、content，沿原一次审核。'
+        '改写直接在本轮终稿写新正文，用产品与标量引用保留原答的准确结果，沿原一次审核；宿主按所引用的旧答确定改写对象，不重算。'
         'answer_materials是历史语境；body_in_history指本次messages（不计单独主system参数）的零基位置，同一原答正文只供一份。'
-        '选择后宿主核当前来源、方法和正式成员，未选择的旧值不授当前事实。'
-        '确有多个影响结果的候选时用 source_answers 和空content沿原卡确认。'
+        '引用后宿主核当前来源、方法和正式成员，未引用的旧值不授当前事实。'
+        '确有多个影响结果的候选时先用提问工具向用户确认，再引用所选原答。'
         '用户明确查阅详情才按 answer_details 使用 read_file，普通改写不要求prepare、重选或强制分页。')
     if read.rewrite_material is not None:
         context['rewrite_material'] = read.rewrite_material
@@ -169,15 +170,15 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     from data_agent.agent.publication.renderer import presentation_slots
     if current_request and current_request.get('business_request', {}).get('arguments', {}).get('readback'):
         context['readback_product_policy'] = ('readback.product_refs保本轮默认必答；同业务其他准确AA的获准正式成员列在product_slots，'
-            '通过本次products或content.product选择才加入，accepted_answer_ids给准确原答。'
-            'presentation可同次给这些产品的文字；许可不等于必须选择，未发表或失效成员不提供，均不得重算。')
+            '用产品标记选择才加入，accepted_answer_ids给准确原答。'
+            '许可不等于必须选择，未发表或失效成员不提供，均不得重算。')
     context['model_view_instruction'] += ('带members的产品槽是原生产者的完整组，选择该槽即选择组内真实产品；'
         '完整比较或拟合分析优先选择完整组，再用行内引用解释重点，无需逐叶拼表或复述全部数值。'
         '范围明确只要求部分时仍只选相应产品；不得全选无关候选。')
     context['model_view_instruction'] += (
-        'presentation_slots同时提供全部可选产品的准确文字位置；可在本次终稿选择产品并给其presentation文字，'
-        '无需prepare或第二次提交。宿主保完整表、真实值／单位／范围／方法／状态，文字只表达该位置原义。'
-        '不改原字段名、用户标签、路径或ID。省略或拒绝的文字保原事实和限制，presentation不选产品或授权限。')
+        'presentation_slots列出全部可选产品的准确文字位置，只供了解各产品能承载的说明；'
+        '本轮终稿不接收逐位置的展示文字，产品的标题、列标签、行标签和说明沿产品已有内容，宿主保完整表、真实值／单位／范围／方法／状态。'
+        '不改原字段名、用户标签、路径或ID。')
     # Read handles project the same receipt originals; they grant no new
     # filesystem authority and never replace the immutable publication proof.
     receipts={r['id']:r for r in loop.context.analysis_state.tool_receipts}
@@ -293,12 +294,12 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     operands = terminal_reference_catalog(reference_catalog)
     operand_slots = reference_slots(operands)
     context['answer_references'] = {slot: operands[ref] for slot, ref in operand_slots.items()}
-    context['model_view_instruction'] += ('execution_text引用只显示准确调用参数原文；可在普通runs.ref中选择，'
+    context['model_view_instruction'] += ('execution_text引用只显示准确调用参数原文；可用[[value:标量槽名]]引用，'
         '无需重抄代码。它不证明结果、算法正确或所有分支执行，其中数字不能参与数量运算。'
         '原文仍是拟公开开放内容，随本次原一次审核核请求与披露限制，不自动选择整个产品。')
     context['model_view_instruction'] += (
-        ' 正文引用数量时按本轮工具 schema 用实际 answer_references 槽，按业务含义、路径和单位核原值。'
-        '显示省略时用 raw，运算省略时限 raw、negate、abs。列名、观测范围和值尺度参数不能证成实际比例尺度。'
+        ' 正文引用数量时用[[value:标量槽名]]引用实际 answer_references 槽，按业务含义、路径和单位核原值；'
+        '派生只用calculations声明的六种一层运算。列名、观测范围和值尺度参数不能证成实际比例尺度。'
         '规则引用不产生数据事实；坐标、示例、假设及程序算术保其证据边界，不能替代实际交付。'
         '建议分段保完整 AND、触发和停止条件。未来条件仍待观察，先交付不依赖该条件的当前结果。'
         'remaining_answer_obligations 是所有尚未闭合的原文义务。保完整结果、方法、操作和开放内容；正文连接本轮用途，避免重复已交付事实和共同限制。'
@@ -311,10 +312,8 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     quantity_example = next((key for key,row in context['answer_references'].items()
         if row['kind'] == 'quantity' and row.get('path') == []), None)
     if quantity_example is not None:
-        context['content_example'] = {'content':[{'purpose':'interpretation','runs':[
-            {'text':'结合已核结果 '},{'ref':quantity_example,'decimals':2},
-            {'text':' 解读其适用范围，实际业务含义仍须结合原口径。'}]}]}
-        context['model_view_instruction'] += 'content_example演示本轮真实槽的合法结构，只作格式参考，不是新增结果或建议。'
+        context['content_example'] = '结合已核结果 [[value:%s]]，解读其适用范围，实际业务含义仍须结合原口径。' % quantity_example
+        context['model_view_instruction'] += 'content_example演示本轮真实标量标记的写法，只作格式参考，不是新增结果或建议。'
     full_product_slots = context['product_slots']
     context['product_slots'] = _share_slot_claim_metadata(context)
     if context['product_slots'] != full_product_slots:

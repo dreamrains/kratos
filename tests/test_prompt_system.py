@@ -31,7 +31,7 @@ def test_accepted_state_and_all_context_injections_share_one_role():
 
 def test_business_semantics_and_evidence_boundaries_survive_prompt_retirement():
     for concept in ('分子分母','去重键','窗口','get_analysis_summary','多数据集','merge','竞争解释',
-                    '因果','总体外推','建议','同版本','submit_answer','create_chart'):
+                    '因果','总体外推','建议','同版本','[[product:','[[value:','create_chart'):
         assert concept in MAIN_AGENT_ROLE
     for field in ('{tool_list}','{session_context}','{_mermaid_ref}','{ambiguities}'):
         assert field not in build_system_prompt(tool_list='tool_search')

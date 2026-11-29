@@ -344,7 +344,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 ### 7.3 当前下一出口
 
-首包（§5.1第1步）尚未闭合。P4-01 Markdown作者入口、P4-04数量门退出、P1-01／P4-02义务账本与必要范围退出均未开始；§7.2.2点名的wrap-up／finalization旧决定权仍在源码；验证消费者残留见§7.4。下一出口＝这四项生产退出落地，并贯通“真实工具→一次审核→可靠保存”的正常、失败、恢复、持久读取、SDK／CLI／Web链，同包迁完其全部消费者。在此之前不出具局部通过以外的声明，也不启动七轮真实协议检验。逐项状态以§7.5为准，§3表“分类与当前状态”列保留批准时的原分类，不改写。
+首包（§5.1第1步）尚未闭合。**已落地：** P4-01子步骤1—3与入口切换（普通Markdown即终稿；typed通道、finalization／wrap-up、`submit_answer`提示均已退出，提交`584e87e2`、`b18cb36a`、`6ebf7aa0`及其后的改写身份提交），改写身份改由旧答产品绑定承担。**未开始或未闭合：** P4-04数量门退出；P1-01／P4-02义务账本与必要范围退出；P4-07块级替换与`repair_of`退出；P4-11旧答产品／标量载体（导航态旧答当前无可绑定引用，CONS-04与重述两节点具名xfail）；多候选改写卡的触发随typed通道删除后待退或重建；§7.4所列验证消费者残留。下一出口＝上述生产退出落地并贯通“真实工具→一次审核→可靠保存”的正常、失败、恢复、持久读取、SDK／CLI／Web链，同包迁完其全部消费者。在此之前不出具局部通过以外的声明，也不启动七轮真实协议检验。逐项状态以§7.5为准，§3表“分类与当前状态”列保留批准时的原分类，不改写。
 
 ### 7.4 本轮实施实际状态（2026-11-28实施起）
 
@@ -371,6 +371,9 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 - **“0新增失败”只对上一条所列族成立。** 另测涉及`read_file`的23文件（`tmp/r/impl-readfile-01`，1,602节点）：379F对基线112F，**新增308、修复41**。新增中34个来自新文件边界（全部在`test_publication_runtime_files.py`：11个期待旧`execution_not_authorized`、约14个用“仅凭位置可读”的`read.txt`夹具）；其余是首包第1切片后尚未迁移的测试消费者，按文件：`test_publication_runtime_files`120、`test_request_business_owner`45、`test_n2_multiturn_context`30、`test_native_business_contracts`19、`test_publication_runtime_evidence_records`18、`test_answer_source_handoff`18、`test_publication_runtime_extensions`15、`test_native_publication_transforms`13、`test_publication_runtime_session_evidence_budget`11、`test_artifact_publication_contracts`6、`test_native_source_catalog`3、`test_n2_current_evidence`3、`test_n2_request_delivery`2、`test_web_overhaul`2、`test_completed_business_continuation`／`test_global_capabilities`／`test_s5_native_entry`各1。**整库实测**（`tmp/r/impl-full-01`，提交`866e5a34`，1小时57分）：9,604节点，2,074F／7,501P／25S／4E；对基线（9,915节点，1,681F／8,111P／119S／4E）**新增失败864个、分布在74个文件**（基线通过→现在失败），另有11个节点基线因副本缺真实数据而跳过、在主树本来就失败（6文件，如`test_phase_comprehensive`的并行读取与六文件解释），不计为新增；修复475，退役节点324，新增节点13。按根因的近似分布（依junit归类，总数略有出入）：C14残留约344（`scope()`253、`authorize_existing_request`52、其他未定义名称39）；A05残留约178（`disclosure_exclusions`导入140、披露期望34、其他4）；期待旧`execution_not_authorized`拒绝码36；**本切片的迁移缺陷**（`require_session_scope`替换后未导入41、构造参数错位12、解包错误10、`permission_identity`6、残留变量与`PermissionClient`各4）；新文件边界34；多候选业务续问卡行为变化约35（27处弹卡、8处未弹）；私有操作数不再由宿主隐藏（待P4-01作者入口，见下）；finalization专用工具面8（随§7.2.2退出）；义务账本期望约20；“原请求：未完成”11尚未逐个定性；`AnalysisStateRestoreError`2与CLI“未弹确认卡”8经复跑确认均为基线既有失败。拆分清单：`tmp/impl-20261128-baseline/full-01-new-split.json`。
 - **测量后的处理（均已提交）：** 第三处漏迁（同一请求只绑定一个历史业务）已补回并有见证；行尾损伤已恢复；`test_coded_mathematical_dimension_proof`与`test_fixed_binary_dimension_proof`里被插进docstring的导入已移出（41个新增失败→0，其余66节点通过）。`interpret_original_frames`夹具曾试改为“移除未提供数据集”，因使持久化命名空间元数据不一致而撤回，相关4个节点待按“宿主直授整个会话、同伴即会话其他数据集”重定期望。
 - 尚未复跑：`test_native_publication_transforms.py`（本轮多处迁移后）。
+- **2026-11-29入口切换后：** statistics族由48F（固定模型仍发已不提供的`submit_answer`而逐轮悬挂）经`584e87e2`、`b18cb36a`、`6ebf7aa0`降到4F；本轮改写身份与提示迁移后**74P／2xf**（`tmp/r/impl-sw-21`、`-24`、`-25`）。同组scripted 42/42、analysis_entry 3/3、prompt_system全过、markdown_author 24、markdown_emitter 8、rewrite_identity 6，合计**174P／2xf**（`tmp/r/impl-sw-25`，7文件）。HEAD`6ebf7aa0`工作树（`.worktrees/impl-head-20261129`，`tmp/r/head-20261129-a`）同组3F，均为切换遗留并已迁移：scripted下载场景（固定作者的产品选择器挂在已删的`submit_answer`调用上，终稿为空致审核unavailable）、analysis_entry的typed改写调用断言、C14退役后遗留的`with pytest.raises(AssertionError): pass`。**两处xfail为导航态旧答改写**（见§7.6未闭合a），不计通过。
+- 行尾复核：`eol_audit2.py 2a9b2bb9`对279个变更文件报3项，逐项核为误报——两项是文件末尾空元素与基线内部空行的对齐歧义，一项是混合行尾文件因删除行而主导行尾改变（逐行行尾未变）。
+- 进行中／尚未复跑：18个改写与续问消费族的前后对比（主树`tmp/r/impl-sw-26-after`对HEAD工作树`-before`，873节点）结果另记；整库比对；`test_native_publication_transforms.py`。
 
 **具名退出（不记通过）：** C14派发门及窄权限参数（A01，含`wrong_permission`／`tampered_requirement`模式）；纯咨询“宿主拒绝未请求执行”4节点退为一次审核语义（P1-05）；`test_wrong_m05_original_cannot_authorize_a_second_answer`2节点（纯改写无独立许可，正向见证为`test_selected_python_field_rewording_retains_exact_original_receipt`）。
 
@@ -450,17 +453,17 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P3-20 | 存量·未动 | — |
 | P3-21 | 存量·未动 | — |
 | P3-22 | 存量·未动 | — |
-| P4-01 | 部分（生产者已落地，未接线） | `publication/markdown_author.py`：解析器`parse_author_markdown`（顶层块、产品／值标记、calculations声明、局部诊断）与`bind_author_draft`（标记名＝宿主已提供的槽名），单测24/24；提交`68278f63`（解析器）与`7968f0b0`（绑定）。入口仍是`submit_answer`结构化JSON，`purpose`／`runs`／`literal_references`／`text_units`／`repair_of`／presentation均在 |
+| P4-01 | 部分（入口已切换） | 解析器与绑定单测24/24（`68278f63`、`7968f0b0`）、测试发射器（`8bd0a74d`）；**入口切换已提交**：`turns.is_terminal_response`把无工具调用的响应当作终稿，`_prepare_terminal_draft`以解析器输出建稿（`584e87e2`），typed通道、finalization／wrap-up、`wrap_up_round`删除，`submit_answer`提示全部迁为Markdown合同；空草稿发布未完成答并选默认产品（`b18cb36a`，默认产品账本随P4-02退出）；purpose在service侧改为可选（`6ebf7aa0`）；改写身份按旧答产品绑定判定（见§7.6）。statistics 74P／2xf、scripted 42/42、analysis_entry 3/3（`tmp/r/impl-sw-25`）。**未做：** service目的账本退出（P4-02）、块级替换与`repair_of`（P4-07）、测试尾部（`purpose`约166文件／`runs`约74文件）、导航态旧答改写载体（P4-11）、草稿流式（N14） |
 | P4-02 | 未开始 | 必要范围分类、默认必答产品、语义覆盖仍在 |
 | P4-03 | 存量·未动 | C01四类显示承载待落实 |
 | P4-04 | 部分 | 唯一算术属主`answer_expressions`已补`sum`／`product`，操作数沿原批准范围（同一完整产品、同原量、同单位、同口径；无算术组的普通生产者值不可加；乘积拒绝已按百分数显示的值、不发明单位；内核保留原有有界嵌套，声明一层由作者解析器保证；单测`tests/test_answer_expressions_variadic.py`7/7，提交`7e438b70`）；数量硬门`unbound_text_quantity`（turns.py两处、service.py一处）与补证明轮尚未退出 |
 | P4-05 | 存量·未动 | — |
 | P4-06 | 存量·未动 | 一次审核保留；数字／方法／完整性／披露迁核未做 |
-| P4-07 | 未开始 | `repair_of`、数字repair、容量作者仍在 |
+| P4-07 | 部分 | `_request_part_repair`／`_assemble_part_repair`／`terminal_recovery_checkpoint`及修复额度已随入口切换删除；`repair_of`／replacements的审核侧消费与其余数字repair仍在；审核不可用时保留草稿与计算原件未核 |
 | P4-08 | 存量·未动 | — |
 | P4-09 | 存量·未动 | 草稿可见与执行中输入接线待核 |
 | P4-10 | 存量·未动 | — |
-| P4-11 | 部分 | 改写读取原答材料随`current_rewrite_selection`恢复；必要标量与已保存派生目录未做 |
+| P4-11 | 部分 | 改写读取原答材料随`current_rewrite_selection`恢复；改写身份由宿主按“本轮无证据工具成功＋绑定仅经已读旧答可达的产品”判定（`turns._bound_rewrite`，`tests/test_rewrite_identity.py`6/6），改写只重发作者标记的旧产品。**未做：** 导航态旧答（仅摘要＋正文，`product_slots`为空、标量未授予）没有可绑定载体，纯表达改写无法识别（CONS-04与重述两节点xfail）；必要标量与已保存派生目录未做；`read_file view=accepted_answer`在statistics引擎夹具内被`workspace_scope_guard_error`拒绝（调试实测，归P1-01文件边界残留） |
 | P4-12 | 部分 | 字面文件名预选已退；历史目录／分页／准确ID存量待核 |
 | P4-13 | 存量·未动 | — |
 | P4-14 | 未开始 | 分支／冷恢复按当前真实身份（与P1-03同包） |
@@ -498,7 +501,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 ### 7.6 P4-01 Markdown作者入口的落点与子步骤（2026-11-28梳理；2026-11-29子步骤1、3的生产者已落地）
 
-**进度（2026-11-29）：** 子步骤1解析器与子步骤3名称绑定已在`publication/markdown_author.py`落地并有24项单测，**尚未接入回合**。命名决定：不另建命名层，标记里的NAME就是宿主已在模型视图中提供的槽名——`[[product:product_N]]`用`product_slots`的键，`[[value:q…]]`用`answer_references`的标量槽（quantity／coordinate／date／identifier／version／rule／request_literal；整表与程序文本不可用值标记），声明id不得与之重名。下一步是子步骤2（入口切换＋§7.2.2退出）与子步骤4（purpose退出）同包实施。
+**进度（2026-11-29）：** 子步骤1解析器、3名称绑定与**2入口切换已接入回合并提交**（`584e87e2`入口、`b18cb36a`空草稿、`6ebf7aa0`目的空值及其后的改写身份提交）：`turns.is_terminal_response`把无工具调用的响应当作终稿，`_prepare_terminal_draft`以`bind_author_draft(parse_author_markdown(text), view)`建稿；typed通道、finalization／wrap-up、`wrap_up_round`与全部`submit_answer`提示（`prompts.py`角色、`<accepted_answer_contract>`、`reusable_answer_policy`、`model_view_instruction`、`read_file`描述）均已迁为Markdown合同。子步骤4只在service侧把purpose改为可选，`supported_open_goals`等账本退出未做。子步骤6已落地一半：`turns._bound_rewrite`在“本轮无证据工具成功”的回合里，按草稿绑定的**仅经已读旧答可达的产品**（`accepted_answer_ids`）确定唯一原答，`_stage_rewrite`改收宿主判定，改写只重发作者标记的旧产品。命名决定不变：标记里的NAME就是宿主已在模型视图中提供的槽名——`[[product:product_N]]`用`product_slots`的键，`[[value:q…]]`用`answer_references`的标量槽，声明id不得与之重名。
 
 **现状（源码取证）：** `turns.is_terminal_response`已把“无工具调用”的响应视为终止；但`_terminal_submission`随即以`typed_terminal_required`拒绝普通文本并进入finalization恢复轮（`_turn_finalization_mode`下只提供`submit_answer`）。因此§7.2.2的退出与P4-01是同一处改动的两面：普通Markdown必须直接成为终稿。现数据流：`submit_answer`参数（`content`项含`purpose`／`runs`／`literal_references`／`text_units`／`product`，另有`products`／`presentation`／`source_answer(s)`／`audience`／`scope`／`repair_of`）→`_prepare_terminal_draft`校验schema并`compile_runs`→`PreparedDraft`→`runtime.publish`（一次审核＋组成）→`commit`。
 
@@ -516,6 +519,14 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 6. **旧答改写** 不再有`source_answer(s)`／`audience`／`scope`字段：准确原答身份由旧答读取与产品／标量绑定承担；多候选经现有确认卡；`_stage_rewrite`／`build_rewrite_choice`随之改签名或退出。
 7. **消费者** 提示与工具目录（去`submit_answer`）、草稿流式（N14：声明不转发、产品用受控占位）、SSE／前端、SDK／CLI固定作者（`ScriptedClient`、`_NativeProductModel`、`M05Transport`改产出Markdown）、测试（`purpose`166文件／`runs`74文件随此迁移）、选择器与驱动。
 
+**子步骤6的未闭合项（2026-11-29，均不计通过）：**
+
+- (a) **导航态旧答没有可绑定载体。** “换成给业务同事看的说明”“只保留金额原值重述”这类回合里，旧答只以摘要和正文进入上下文（`answer_materials`仅`context_only`），`product_slots`为空、标量未授予，作者无从用产品／标量绑定表达改写，宿主无法识别。`test_rehearsal_consultation…[CONS-04-True]`与`test_selected_python_field_rewording_retains_exact_original_receipt`因此`xfail(strict=True)`，属P4-11载体供料（调试原件`tmp/impl-20261128-baseline/debug_cons2.json`、`debug_reword.json`）。设计路径是作者经现有读取能力（`read_file view=accepted_answer`）读取原答后，宿主提供其产品引用与标量；读取后的视图是否提供可绑定的产品槽待核（`test_completed_business_continuation`显示读取后旧标量进入`answer_references`）。另一条做法是在提示构建时为全部候选打开原答并发布其产品槽，这与`_rewrite_candidates`“不打开未选原答”的成本边界冲突，不采用。
+- (b) **标量引用不单独承载改写身份。** 冻结条文写“产品／标量绑定”；若仅引用旧答标量也判为改写，“解释刚才的结果”这类无工具续问会被登记展示要求并把旧需求重新纳入本轮范围，偏离原行为。本实现只让“仅经旧答可达的产品”承载身份，标量按既有引用目录渲染。这是实现取舍，**待用户确认**。
+- (c) **多候选改写卡无触发。** typed的`source_answers`触发已随通道删除，`build_rewrite_choice`及确认运行时两处钩子现为无调用方代码；按规则6应退出（多候选改由作者用提问工具确认后再绑定）或重建触发，**待用户确认**后同包删除。
+- (d) **读取路径在该夹具不通。** 设计写“准确原答应通过现有读取能力进入上下文”，但statistics引擎夹具内`read_file view=accepted_answer`被`workspace_scope_guard_error`拒绝（调试实测），归P1-01文件边界残留一并核。
+- (e) **空终稿。** 现实现把无正文、无默认产品的终稿发布为空答；冻结合同“空终稿”行要求说明本轮未完成、保原件、不以空内容签完成，随P4-02／P4-07核定。
+
 **替换规则（2026-11-29源码取证；子步骤2＋4＋5与P1-01／P4-02／§7.2.2为同一块改动，按此实施）：**
 
 1. `turns._prepare_terminal_draft`：入口改为无工具调用的响应文本（删`_terminal_submission`／`_terminal_arguments`／typed schema校验／修复额度`terminal_recovery_checkpoint`／`_request_part_repair`／`_assemble_part_repair`／presentation槽／`literal_references`／`text_units`）；内容由`bind_author_draft(parse_author_markdown(response.text), view)`给出，声明值经`answer_expressions.evaluate`求值后作为标量操作数（须先补`sum`／`product`）；段落按文档顺序——文本块一段（无purpose）、`[[product:]]`一段，仅显式选中的产品进入`owners`，默认必答产品退出；删`unbound_text_quantity`（turns.py两处、service.py一处）。
@@ -525,7 +536,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 5. 持久记录：`render_trace[].purpose`、`open_purposes`等字段随生产者退出；旧答作为数据保留，读者须同时接受有无这些字段的历史记录。
 6. 测试侧：共享固定模型经`tests/support/markdown_emitter.py`（已落地，提交`8bd0a74d`）产出Markdown；断言purpose的测试改为断言内容与审核决定。
 
-**进度：** 解析器、绑定、测试发射器（`tests/support/markdown_emitter.py`，提交`8bd0a74d`）与算式属主的`sum`／`product`已落地（均未接回合）；表达式相关32个测试文件在`sum`／`product`落地后的复跑结果记于§7.4。下一步按上面第1、4项切换入口并以共享模型跑通statistics／scripted两族，再做第2、3项。
+**下一步：** (1) P4-11载体——导航态旧答已发布产品作为可绑定的`product_slots`（绑定时才做`_read_baseline`的精确资格核定），解除两处xfail并迁B05／INTENT-05-FOLLOW／M05的改写固定作者；(2) 子步骤5块级替换（P4-07）与子步骤4的service账本退出（P4-02）；(3) P4-04数量门；(4) 测试尾部（`purpose`约166文件／`runs`约74文件）。
 
 **不在本入口内：** C01四类显示配置的同次承载（P4-03，“另行明确”）；数量硬门退出（P4-04，独立子步骤）。
 

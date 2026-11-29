@@ -152,7 +152,7 @@ def file_deliveries(context, tool, arguments):
     declare=lambda context, arguments:file_deliveries(context,'read_file',arguments),
     capability={"capability_id":"system.read_file","category":"data_read"},
     output_contract={"version":"native_business_product.v1","adapter":"data_agent.agent.publication.native.resolve_native_products","kinds":["table"]},
-    description="读取本轮获准选定文件、准确本会话工具原件或静态方法材料。文件存在和目录位置本身不授读取权。默认view=raw返回file_page.v1，保UTF-8及换行规范化文本，SHA绑定原始字节。明确查阅旧答详情时用view=accepted_answer，按本次answer_slots及answer_details提交source_answer、path、expected_sha256和scope，返回accepted_answer_source_page.v1。分页须完整才可用作原量值引用依据。普通改写在同次submit_answer使用本轮准确原答材料，无需分页握手。视图有独立view_sha256。offset按字符，max_chars为1—2000，limit可选正行数；同path/SHA及next_offset续读。禁止跨会话和路径穿越。",
+    description="读取本轮获准选定文件、准确本会话工具原件或静态方法材料。文件存在和目录位置本身不授读取权。默认view=raw返回file_page.v1，保UTF-8及换行规范化文本，SHA绑定原始字节。明确查阅旧答详情时用view=accepted_answer，按本次answer_slots及answer_details提交source_answer、path、expected_sha256和scope，返回accepted_answer_source_page.v1。分页须完整才可用作原量值引用依据。普通改写直接在终稿引用本轮准确原答材料，无需分页握手。视图有独立view_sha256。offset按字符，max_chars为1—2000，limit可选正行数；同path/SHA及next_offset续读。禁止跨会话和路径穿越。",
     schema_overrides={"limit":{"minimum":1},"offset":{"minimum":0},"max_chars":{"minimum":1,"maximum":2000}},
 )
 def read_file(path: str, limit: Optional[int] = None, offset: int = 0, max_chars: int = 2000,

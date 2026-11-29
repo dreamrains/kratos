@@ -458,8 +458,10 @@ class ScriptedClient:
         from tests.support.rewrite_author import supplied_material
         material = supplied_material(view, messages, slots[0])
         assert material['answer_id'] == answer_id
-        return self._response(calls=[('submit_answer',{'source_answer':slots[0],
-            'audience':audience,'scope':'turn','content':content})])
+        # The frozen author carries the source by binding its exact products.
+        kept=[slot for slot,row in view.get('product_slots',{}).items()
+              if answer_id in row.get('accepted_answer_ids',[])]
+        return self._response(calls=[('submit_answer',{'content':content,'products':kept})])
 
 
     def _draft(self, messages, system, text="", *, invalid_ref=False, gap_guidance=None, product_filters=()):

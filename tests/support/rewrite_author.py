@@ -1,14 +1,23 @@
-"""Finite authors submit exact source and expression in the same terminal."""
+"""Finite authors re-express an exact source answer in the same terminal Markdown."""
 from copy import deepcopy
-from data_agent.llm.client import Response, ToolCall
+from data_agent.llm.client import Response
 
 
 def rewrite_response(view, *, source_answer, audience, scope, content, call_id):
+    """Frozen Markdown for a rewrite of ``source_answer``.
+
+    The author names no source answer on the wire: the identity is carried by
+    the exact products of that answer which the Markdown binds. The retired
+    ``audience`` and ``scope`` intents have no carrier; the host keeps the
+    registered presentation preference.
+    """
+    from tests.support.markdown_emitter import markdown_from_typed
     material = view.get('rewrite_material') or view.get('answer_materials', {}).get(source_answer)
     assert material is not None and material['answer_id'] == view['answer_slots'][source_answer]
-    return Response(tool_calls=[ToolCall(call_id, 'submit_answer', {
-        'source_answer': source_answer, 'audience': audience, 'scope': scope,
-        'content': deepcopy(content)})])
+    kept = [slot for slot, row in view.get('product_slots', {}).items()
+            if source_answer in row.get('accepted_answer_ids', [])]
+    return Response(text=markdown_from_typed(
+        {'content': deepcopy(content) + [{'product': slot} for slot in kept], 'products': []}))
 
 
 def supplied_material(view, messages, source_answer):

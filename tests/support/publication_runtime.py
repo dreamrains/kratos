@@ -536,7 +536,9 @@ class _NativeProductModel:
                      [] if self.tool or not self.content else [{'purpose':'knowledge','text':self.content}])
             # Required members come from the host. Optional fixture choices
             # must have an explicit filter; a perfect select-all hides omissions.
-            selected=public_product_slots(view,self.product_filters) if self.product_filters is not None else []
+            chosen=getattr(self,'choose',None)
+            selected=(public_product_slots(view,chosen) if callable(chosen)
+                      else public_product_slots(view,self.product_filters) if self.product_filters is not None else [])
             from tests.support.markdown_emitter import markdown_from_typed
             return Response(text=markdown_from_typed({'content':content,'products':selected}))
         missing = name if name not in offered else None
