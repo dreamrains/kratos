@@ -36,9 +36,9 @@ def _reviewed_consultation_transport(kwargs, original, reply):
                      for slot in view['parts']}},ensure_ascii=False),tool_calls=[]),finish_reason='stop')],usage=None)
 
 
-def _ordinary_sdk_response(name, args, *, stream=False):
+def _ordinary_sdk_response(name, args, *, stream=False, text=None):
     finish_reason = 'tool_calls' if name else 'stop'
-    text = '' if name else 'untyped response'
+    text = 'untyped response' if name else text or 'untyped response'
     calls = [NS(index=0, id='fixed-' + name, type='function',
                 function=NS(name=name, arguments=json.dumps(args, ensure_ascii=False)))] if name else []
     if stream:
@@ -52,11 +52,10 @@ def _ordinary_knowledge_transport(kwargs, reply, *, original):
     review = _reviewed_consultation_transport(kwargs,original,reply)
     if review is not None:
         return review
-    return _ordinary_sdk_response('submit_answer', {'content': [{'purpose': 'knowledge', 'text': reply}]},
-                                  stream=kwargs.get('stream', False))
+    return _ordinary_sdk_response(None, {}, stream=kwargs.get('stream', False), text=reply)
 
 
-@pytest.mark.parametrize("case", ["concept", "cold", "mixed", "upload", "tool_call"])
+@pytest.mark.parametrize("case", ["concept", "cold", "mixed", "upload"])
 def test_ordinary_consultation_and_retired_override_through_original_entry(engine, case):
     from data_agent.llm.client import LLMClient, _request_purpose
     from data_agent.session.history import load_session
@@ -77,10 +76,6 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
     def transport(**kwargs):
         purpose = _request_purpose.get()
         calls.append((purpose, kwargs))
-        if case == 'tool_call' and purpose == 'main':
-            if sum(p == 'main' for p, _ in calls) == 1:
-                return _ordinary_sdk_response('describe_dataset', {'name': 'orders'}, stream=True)
-            return _ordinary_sdk_response(None, {}, stream=True)
         return _ordinary_knowledge_transport(kwargs, reply,original=question)
 
     loop.client = LLMClient(model_id="private/consultation", transport=transport)
@@ -115,14 +110,9 @@ def test_ordinary_consultation_and_retired_override_through_original_entry(engin
     loop = manager.get(loop.session_id)
     assert [m["content"] for m in actual["messages"] if m["role"] != "system"] == [
         *[m['content'] for m in prior], question]
-    assert 'submit_answer' in {t['function']['name'] for t in actual['tools']}
+    # Plain Markdown is the terminal: no typed terminal tool is offered or needed.
+    assert 'submit_answer' not in {t['function']['name'] for t in actual['tools']}
     assert not loop.context.analysis_state.tool_receipts
-    if case == "tool_call":
-        request = json.loads(authorization['messages'][-1]['content'])
-        proposal, = request['proposed_actions'].values()
-        assert proposal['name'] == 'describe_dataset' and proposal['action']['arguments']['name'] == 'orders'
-        assert 'event: error' in stream and not loop.context.analysis_state.accepted_answers
-        return
     assert [p for p, _ in calls] == ['main', 'publication_review']
     saved = load_session(loop.session_id)
     assert saved['messages'][:len(prior)] == prior
