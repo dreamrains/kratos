@@ -127,7 +127,7 @@ def _validate_output_scope(output, *, code='product_output_scope'):
 def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_revision,
            mode, requirements, claims, artifacts, data_identities,
            uses_result_context=False, confirmation_refs=(), effects=None, hypotheses=(),
-           hypothesis_execution_contexts=None, _method_members=None):
+           current_use_views=(), hypothesis_execution_contexts=None, _method_members=None):
     from .native import METHOD_FIELDS, method_members
     method_cache = {} if _method_members is None else _method_members
     if effects is None:effects=[]
@@ -135,6 +135,10 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     if (not isinstance(contexts, dict) or len(contexts) > 128
             or any(not isinstance(key, str) or not isinstance(value, dict) for key, value in contexts.items())):
         raise ContractError('hypothesis_execution_context', '共享执行上下文必须为当前有界映射。')
+    # Stored snapshots keep the use-view list of the retired ledger as data. It is
+    # only ever read back empty; the host no longer constructs a necessary use.
+    if current_use_views:
+        raise ContractError('current_use_view', '宿主不再构造必要用途视图；只能回读空清单。')
     text(session_id, limit=128)
     text(turn_id, limit=128)
     if mode not in {"consultation", "analysis", "result_followup"}:
@@ -669,7 +673,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
     payload = dict(session_id=session_id,turn_id=turn_id,history_revision=history_revision,
         requirement_revision=requirement_revision,mode=mode,requirements=requirements,claims=claims,
         artifacts=artifacts,effects=list(effects),data_identities=data_identities,uses_result_context=uses_result_context,confirmation_refs=list(confirmation_refs),
-        current_use_views=[], hypothesis_execution_contexts=contexts)
+        current_use_views=list(current_use_views), hypothesis_execution_contexts=contexts)
     if hypotheses:
         _unique([{'id': h['hypothesis_id']} for h in hypotheses])
         if len(hypotheses) > 128:
