@@ -373,4 +373,4 @@ def test_unreadable_analysis_state_preserves_exact_published_history_and_refuses
         assert failed.status_code==422 and failed.get_json()['requires_new_session']
     assert not calls
     assert {p.relative_to(own).as_posix():p.read_bytes() for p in own.rglob('*') if p.is_file()}==before
-    assert read_answer(loop.session_id,reference)==answer
+    assert read_answer(loop.session_id,reference)==answer

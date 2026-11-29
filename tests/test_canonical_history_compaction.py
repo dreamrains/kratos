@@ -789,4 +789,4 @@ def test_original_tool_pair_roles_and_correction_words_remain_canonical_data(tmp
     state=Context().run(load_analysis_state,sid)
     assert not state.answer_requirements and not state.pending_confirmations and not state.accepted_answers
     assert path.read_bytes()==raw and meta.read_bytes()==meta_raw
-    assert not (own/'analysis_state.json').exists()
+    assert not (own/'analysis_state.json').exists()
