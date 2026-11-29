@@ -4,7 +4,6 @@ This service has no tool executor, planner, storage or Provider transport. The
 application owns receipt resolution, the one turn instance and durable commit.
 """
 from copy import deepcopy
-from data_agent.agent.delivery_contracts import OPEN_KINDS
 from data_agent.agent.publication.audit import review_parts, source_gap_products
 from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PURPOSES, digest, encode,
@@ -298,8 +297,6 @@ class PublicationService:
                 if req.get('request_root'): row.update(request_root=True, source_turn=req['source_turn'])
                 if req.get('business_context'):row['business_task']=deepcopy(req['business_context'])
                 if req.get('necessary_scope'):row['necessary_scope']=deepcopy(req['necessary_scope'])
-                if req.get('obligation_origins'):
-                    row.setdefault('bound_obligations',[]).extend(deepcopy(req['obligation_origins']))
                 context = req.get('context_claim_ids', req['claim_ids']) if not prior_refs[rid] else [
                     ref for ref in req['claim_ids'] if ref not in prior_refs[rid]]
                 carried = prior_products[rid].get('claim', [])
@@ -542,26 +539,7 @@ class PublicationService:
                         part['uncovered_request_spans'] = spans
             if not (settled or pid in carried_checks) or remainder:
                 review_requests.append(part)
-        proposal_parts=[]
-        for original in review_requests:
-            for duty in original.get('bound_obligations',()):
-                delivery=duty.get('proposed_delivery')
-                if delivery is None:continue
-                pid='business_obligation:'+delivery['id']
-                duty['proposal_part_id']=pid
-                scope=deepcopy(delivery['scope'])
-                if delivery['kind']=='operation':
-                    # Full arguments already belong to the canonical action;
-                    # actual products carry them once. This is semantic intent.
-                    action=scope.pop('operation')
-                    scope['operation_action']=action['action']
-                proposal_parts.append({'part_id':pid,'kind':'request','purpose':'business_obligation',
-                    'text':original['text'][duty['source']['start']:duty['source']['end']],
-                    'requirement_ids':list(original['requirement_ids']),
-                    'claim_refs':[ref for ref in duty.get('products',()) if ref in claims],
-                    'support_refs':list(duty.get('products',())),
-                    'business_obligation':{'kind':delivery['kind'],'scope':scope}})
-        audit_parts = open_parts + hypothesis_parts + review_requests + proposal_parts + constraint_parts + style_parts + [part for part in chart_parts if not part.get('_retained_chart_presentation')] + scale_parts + [
+        audit_parts = open_parts + hypothesis_parts + review_requests + constraint_parts + style_parts + [part for part in chart_parts if not part.get('_retained_chart_presentation')] + scale_parts + [
             part for part in presentation_parts if not part.get('_retained_execution_data')]
         from .deliveries import catalogue
         hypothesis_catalogue = catalogue(list(claims.values())) if hypothesis_parts and not self.model_view_issue else []
@@ -679,38 +657,8 @@ class PublicationService:
                 part.pop('text_origin', None)
             if 'host_bindings' in decision:
                 part['host_bindings'] = deepcopy(decision['host_bindings'])
-        # One accepted-duty projection supplies both gap guidance and the
-        # outcome below; explaining a missing result cannot deliver that result.
-        publication_gaps = {}
-        requested_purposes = {}
-        for rid, req in active.items():
-            accepted_projections = []
-            purposes = set(req['open_purposes'])
-            for origin in req.get('obligation_origins', ()):
-                delivery = origin.get('proposed_delivery')
-                if delivery is None:
-                    continue
-                decision = decisions.get('business_obligation:' + delivery['id'], {})
-                if decision.get('disposition') != 'accept' or decision.get('issue'):
-                    continue
-                if delivery['kind'] in OPEN_KINDS:
-                    purposes.add(delivery['kind'])
-                else:
-                    row = (self.delivery_projection or {}).get(delivery['id'])
-                    if row is not None:
-                        accepted_projections.append(row)
-            gap = projected_gap(accepted_projections, req['gap'])
-            if gap is None and req.get('pending_deliveries'):
-                gap = {'status':'not_computed', 'reason':'仍有未完成的必要交付。'}
-            publication_gaps[rid] = gap
-            requested_purposes[rid] = purposes
-
-        def gap_guidance(rid, purpose):
-            return (publication_gaps[rid] is not None and purpose in {'limitation','conditional_action'}
-                    and purpose not in requested_purposes[rid])
 
         published = {kind: set() for kind in available_products}
-        delivered_purposes = {rid:set() for rid in active}
         coverage_gaps = {rid:[] for rid in active}
         for owners,code in default_presentation_issues:
             for rid in owners:coverage_gaps[rid].append('必要原因文字未核，保留实际数量与状态：'+code+'。')
@@ -778,21 +726,11 @@ class PublicationService:
             except ContractError as exc:
                 coverage_gaps[rid].append(str(exc))
                 issues.append({'code':exc.code,'reason':str(exc),'requirement_ids':[rid]})
-        open_reasons = {rid:[] for rid in active}
-        unreviewed_purposes = {rid:set() for rid in active}
         semantic_coverage = {rid for part in request_parts if decisions[part['part_id']]['disposition'] == 'accept'
                              and (part in review_requests or part['part_id'] in carried_checks)
                              for rid in part['requirement_ids']}
         reviewed_products={rid:set() for rid in active}
         for part in request_parts:
-            # One accepted meaning binds only the host-matched products of
-            # that original duty. A missing sibling keeps its gap; an actual
-            # delivered member still counts toward partial fulfilment.
-            for duty in part.get('bound_obligations',()):
-                proposal=duty.get('proposal_part_id')
-                if proposal and decisions[proposal]['disposition']=='accept':
-                    for rid in part['requirement_ids']:
-                        reviewed_products[rid].update(duty.get('products',()))
             for check in decisions[part['part_id']].get('obligation_checks',()):
                 if check['outcome']=='satisfied':
                     for rid in part['requirement_ids']:
@@ -875,24 +813,8 @@ class PublicationService:
                 if decision["disposition"] == "accept":
                     value = node["text"]
                     reason = decision['reason']
-                    for rid in rids:
-                        # Gap guidance explains a missing delivery; it does not
-                        # supply the missing result or promote its host status.
-                        # A purpose-less block covers open content only when the
-                        # host reports no gap for that requirement.
-                        if node.get('purpose') is None:
-                            if publication_gaps[rid] is None:
-                                delivered_purposes[rid].update(active[rid]['open_purposes'])
-                        elif not gap_guidance(rid, node['purpose']):
-                            delivered_purposes[rid].add(node["purpose"])
-                        if pure_consultation and active[rid]["open_purposes"] == ["knowledge"]:
-                            delivered_purposes[rid].add("knowledge")
                 else:
                     disposition,reason = decision["disposition"],decision["reason"]
-                    for rid in rids:
-                        open_reasons[rid].append(reason)
-                        if node.get('purpose') is not None:
-                            unreviewed_purposes[rid].add(node['purpose'])
             if kind != 'text':
                 renderer.add(value, part_id=pid, kind=kind, ref=node.get('ref'), requirement_ids=rids,
                              disposition=disposition, reason=reason)
@@ -925,8 +847,6 @@ class PublicationService:
         formal_deliveries = {}
         for rid, requirement in active.items():
             contracts = list(requirement.get('required_delivery_contracts', ()))
-            contracts.extend(origin['proposed_delivery'] for origin in requirement.get('obligation_origins', ())
-                if origin.get('proposed_delivery') and decisions.get('business_obligation:'+origin['proposed_delivery']['id'], {}).get('disposition')=='accept')
             expected = requirement.get('business_context', {}).get('source_data_identities', {})
             for delivery in contracts:
                 if delivery['kind']!='hypothesis': continue
@@ -962,9 +882,6 @@ class PublicationService:
                 if parent_trace['disposition']=='accepted' and parent_trace.get('rendered_text'):
                     for context in part.get('method_contexts',()):
                         renderer.add_saved_reference_context(context,source_part_id=parent_trace['part_id'],requirement_ids=owners)
-            for rid in owners:
-                if not gap_guidance(rid, part['purpose']):
-                    delivered_purposes[rid].add(part['purpose'])
         # Host facts remain deliverable even when the model omits or corrupts
         # its draft. A withdrawn-only binding is not revived by this recovery.
         add_remaining(renderer, published, inline_delivered)
@@ -977,16 +894,6 @@ class PublicationService:
             if trace['kind'] in available_products and trace['disposition'] == 'accepted' and trace.get('rendered_text'):
                 for rid in trace['requirement_ids']:
                     delivered[rid][trace['kind']].add(trace['ref'])
-        product_refs = claims.keys() | artifacts.keys() | effects.keys()
-        for part in request_parts:
-            retained_refs = {ref for rid in part['requirement_ids'] for refs in delivered[rid].values() for ref in refs}
-            retained_refs.update(carried_for_request.get(part['part_id'], ()))
-            for rid in part['requirement_ids']:
-                retained_refs.update(prior_refs[rid])
-            for check in decisions[part['part_id']].get('obligation_checks', []):
-                if (product_refs & set(check['support_refs'])) - retained_refs:
-                    for rid in part['requirement_ids']:
-                        coverage_gaps[rid].append('宿主已核产品未实际进入正式正文。')
         outcomes = []
         public_gaps = []
         from .continuation_view import exact_rewrite_scope
@@ -1013,13 +920,7 @@ class PublicationService:
             if req["withdrawn"] and not active:
                 renderer.add(req["text"]+"：用户已撤回。",part_id="withdrawn:"+rid,kind="withdrawn",ref=rid,requirement_ids=[rid])
             if not req["withdrawn"]:
-                previous = prior_products[rid]
                 own = delivered[rid]
-                missing_claims = set(req['claim_ids']) - own['claim'] - set(previous.get('claim', ()))
-                missing_artifacts = set(req['artifact_ids']) - own['artifact'] - set(previous.get('artifact', ()))
-                missing_effects = set(req.get('effect_ids', ())) - own['effect'] - set(previous.get('effect', ()))
-                missing_purposes = (set() if rid in semantic_coverage else
-                                    set(req["open_purposes"])-delivered_purposes[rid])
                 optional={'claim':set(req.get('context_claim_ids',[])+req.get('product_claim_ids',[])),
                           'artifact':set(req.get('product_artifact_ids',[])),
                           'effect':set(req.get('product_effect_ids',[]))}
@@ -1035,52 +936,40 @@ class PublicationService:
                     for t in renderer.trace)
                 own_text = any(t['kind'] == 'text' and t['disposition'] == 'accepted'
                     and (t.get('semantic_reviewed') is True or t.get('purpose') is None)
-                    and rid in t['requirement_ids']
-                    and (t.get('purpose') is None or not gap_guidance(rid, t.get('purpose')))
-                    for t in renderer.trace)
+                    and rid in t['requirement_ids'] for t in renderer.trace)
                 fulfilled = (any(claims[cid]["value"] is not None for cid in set(req["claim_ids"]) & own['claim'])
                              or bool(set(req["artifact_ids"]) & own['artifact'])
                              or bool(set(req.get("effect_ids",[])) & own['effect'])
-                             or bool(delivered_purposes[rid]) or own_text or own_context or own_hypothesis
+                             or own_text or own_context or own_hypothesis
                              or bool(prior_refs[rid]) or rid in semantic_coverage and bool(
                                  carried_for_request.get('request:' + req['source_turn'])))
-                gap = publication_gaps[rid]
+                gap = req['gap']
                 if gap is None and reviewed_source_gaps[rid]:
                     gap={'status':'evidence_insufficient',
                          'reason':'原请求所需结果的当前来源证明不可核，不能以未核产品代替该结果。'}
-                complete = bool(fulfilled) and not (gap or missing_claims or missing_artifacts or missing_effects or missing_purposes or coverage_gaps[rid])
+                # The once review owns completeness: an accepted request-coverage
+                # part with no remaining host gap answers the original request.
+                # A delivery of products alone never reaches the review (no open
+                # content), so the host's mechanical facts settle it: every
+                # product the request declares is delivered and no gap remains.
+                declared = set(req['claim_ids']) | set(req['artifact_ids']) | set(req.get('effect_ids', ()))
+                delivered_only = declared and declared <= (own['claim'] | own['artifact'] | own['effect'] | prior_refs[rid]) \
+                    and not any(claims[cid]['value'] is None or claims[cid].get('target', {}).get('completion_gap')
+                                for cid in own['claim'] | prior_refs[rid] if cid in claims)
+                complete = not (gap or coverage_gaps[rid]) and (rid in semantic_coverage or delivered_only)
                 if complete:
                     status,reason = "answered",""
                 else:
                     reasons = [gap["reason"]] if gap else []
                     reasons.extend(coverage_gaps[rid])
-                    if missing_claims: reasons.append("缺少当前可核结果："+", ".join(sorted(missing_claims))+"。")
-                    if missing_effects:reasons.append("缺少当前已核操作效果。")
-                    if missing_artifacts: reasons.append("缺少当前可用产物："+", ".join(sorted(missing_artifacts))+"。")
-                    if missing_purposes:
-                        reasons.append("未交付所需开放内容："+", ".join(sorted(missing_purposes))+"。")
-                        reasons.extend(open_reasons[rid] or ([issues[0]["reason"]] if issues else ["草案未提供对应片段。 "]))
-                    status = "partial" if fulfilled else gap["status"] if gap else "not_computed" if missing_claims else "failed"
+                    if not reasons:
+                        reasons.append("草案未提供对应片段。" if rid not in semantic_coverage and not delivered_only else "开放交付未核。")
+                    status = ("partial" if fulfilled else gap["status"] if gap else
+                              "not_computed" if req['claim_ids'] and not own['claim'] and not prior_refs[rid]
+                              else "failed")
                     reason = " ".join(dict.fromkeys(reasons))
-                    displayed = dict(req, reviewed_missing_spans=reviewed_missing_spans[rid],
-                                     undelivered_claims=[claims[ref] for ref in sorted(missing_claims)])
-                    pending=list(displayed.get('pending_deliveries',()))
-                    for origin in req.get('obligation_origins',()):
-                        delivery=origin.get('proposed_delivery')
-                        if delivery is None or origin.get('products'):continue
-                        if delivery['kind'] in OPEN_KINDS:continue
-                        if any(delivery['id'] in values for values in formal_deliveries.values()):continue
-                        reviewed=decisions.get('business_obligation:'+delivery['id'],{})
-                        if reviewed.get('disposition')!='accept' or reviewed.get('issue'):continue
-                        if any(row['id']==delivery['id'] for row in pending):continue
-                        scope=delivery['scope']
-                        pending.append({'id':delivery['id'],'kind':delivery['kind'],
-                            'datasets':list(scope.get('datasets',())), 'metrics':list(scope.get('metrics',())),
-                            'hypothesis_ids':list(scope.get('hypothesis_ids',())), 'quantity':scope.get('quantity',''),
-                            'status':gap['status'] if gap else 'not_computed'})
-                    displayed['pending_deliveries']=pending
-                    public_gaps.append((displayed,status,missing_purposes | unreviewed_purposes[rid],
-                                        coverage_gaps[rid],reason))
+                    displayed = dict(req, reviewed_missing_spans=reviewed_missing_spans[rid])
+                    public_gaps.append((displayed,status,set(),coverage_gaps[rid],reason))
             if rid in preserved_outcomes:
                 status,reason=(preserved_outcomes[rid][key] for key in ('status','reason'))
                 public_gaps=[(shown,status,missing,unreviewed,reason) if shown['id']==rid

@@ -16,7 +16,7 @@ INSTRUCTIONS = (
     'fix只纠正本段的关系、证据强度或必要条件。用 fixed_text 与本段原数量标记，保正确分析、顺序和语气。'
     '超出本段证据给 gap；可选坏段不参与原问结算。重复产品已交付的限制时保留该段独有分析。'
     'request 只核实际保留正文、固定产品和 uncovered_request_spans。缺必要结果、方法、操作或条件时具名给 gap。'
-    'purpose=business_obligation 的request仅核所提业务含义是否属于原问；符合给accept，额外或错误提议给gap。'
+    ''
     '该裁决不证明结果已计算或操作已执行；完整原问另按实际保留交付核覆盖，拒绝额外提议不扩大原问分母。'
     'conditional_action含下一步分析和条件性业务行动。分析建议核依据/缺口、价值、字段/窗口、方法、能区分的解释及就绪性；业务行动核对象、未来窗、完整触发AND、动作、验证和停止。推荐不等于已执行，不授执行权。'
     '保完整 AND、否定、触发、停止及展示限制。未知尺度保持原值，拟合情景保持未验证，行动阈值须有原规则。'
@@ -218,11 +218,11 @@ def _obligations(request, part):
         return part['bound_obligations']
     if part.get('_rejected_obligation_proposals'):
         return []
-    if 'unsettled_ranges' in part:
-        if part.get('necessary_scope',{}).get('results'):
-            return [dict(row,kind='result') for row in part['unsettled_ranges']]
-        return part['unsettled_ranges']
-    return [{'source': {'start': 0, 'end': len(part['text'])}, 'kind': 'explanation'}]
+    if 'unsettled_ranges' in part and part.get('necessary_scope',{}).get('results'):
+        # Confirmed necessary scope keeps its per-result duty settlement;
+        # a plain request carries no duties for the review to check.
+        return [dict(row,kind='result') for row in part['unsettled_ranges']]
+    return []
 
 
 def _lean_claim(claim, slot, source_versions):
@@ -516,13 +516,18 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
             supports += [ref for ref in part.get('support_refs', ()) if ref in proof_products | retained_presentation]
             supports = list(dict.fromkeys(supports))
             accepted = row['disposition'] == 'accept'
-            row['obligation_checks'] = [{'source': duty['source'], 'kind': duty.get('kind', 'explanation'),
-                'outcome': 'satisfied' if accepted else 'missing',
-                'support_refs': [ref for ref in supports if ref in duty['products']] if 'products' in duty else supports,
-                'reason': row['reason']} for duty in duties if duty.get('kind') or supports or not accepted]
-            row['evidence_refs'] = list(dict.fromkeys(row.get('evidence_refs', []) + supports))
-            if part.get('request_root'):
-                require_obligation_checks(request, part, row, parts, verdicts)
+            kept = [ref for ref in unit['members'] if verdicts[ref]['disposition'] == 'accept'
+                    and not verdicts[ref].get('coverage_excluded')]
+            if accepted and unit['members'] and not kept and not supports:
+                raise ContractError('audit_unit_composition', '审核接受了原问覆盖，却拒绝了它的全部成员，保留组合尚未成立。')
+            if duties:
+                row['obligation_checks'] = [{'source': duty['source'], 'kind': duty.get('kind', 'explanation'),
+                    'outcome': 'satisfied' if accepted else 'missing',
+                    'support_refs': [ref for ref in supports if ref in duty['products']] if 'products' in duty else supports,
+                    'reason': row['reason']} for duty in duties if duty.get('kind') or supports or not accepted]
+                row['evidence_refs'] = list(dict.fromkeys(row.get('evidence_refs', []) + supports))
+                if part.get('request_root'):
+                    require_obligation_checks(request, part, row, parts, verdicts)
         except (ValueError, TypeError, KeyError) as exc:
             rows[pid] = _failed(dict(row, disposition='unassessed'), exc, ['request', pid] + getattr(exc, 'path', []))
     return rows

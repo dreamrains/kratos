@@ -217,14 +217,6 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
                     assert json.loads(part['text'])==expected_outputs
                 elif position['path']==['value']:
                     assert json.loads(part['text']) in [{key:value} for key,value in expected_outputs.items()]
-            proposals=[p for p in request['parts'].values() if p['purpose']=='business_obligation']
-            assert len(proposals)==(1 if case=='effect_only' else 2 if case.startswith('bound_') else 3 if proposed else 0)
-            if proposals and case!='effect_only':
-                expected={('measurement','rows',()),('measurement','sum',('amount',))}
-                if not case.startswith('bound_'):expected.add(('measurement','calendar_days',()))
-                assert {(p['scope']['business_obligation']['kind'],p['scope']['business_obligation']['scope']['quantity'],
-                         tuple(p['scope']['business_obligation']['scope'].get('metrics',[]))) for p in proposals}=={
-                    *expected}
             if native:
                 for label,value,unit in [('记录数',12,'条'),('amount：sum',120,None),('观测日期含首尾日数',12,'天')]:
                     rows=[c for c in request['claims'] if c.get('dataset')=='f_sales' and c['label']==label]
@@ -233,12 +225,17 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
             for field,value in [('order_count',12),('amount_sum',120.),('inclusive_days',12)]:
                 rows=[c for c in request['claims'] if c.get('dataset')=='f_sales' and c['label']=='探索性Python程序输出：'+field]
                 assert len(rows)==1 and type(rows[0]['value']) is type(value) and rows[0]['value']==value and rows[0]['unit'] is None
-            # Deliberately overclaim only this exact insufficient result. The
-            # independent host must refuse to turn raw program output into proof.
+            # The duty ledger exited: the refusal of a program-only "result" is
+            # the review's own vote on the request coverage, not a host duty
+            # settlement. Native cases keep their real describe results.
+            coverage_accept = case in {'effect_only','with_native','bound_native','bound_native_effect','proposed_native_effect'}
             return self._response(text=json.dumps({'command':'submit_review','decisions':{
-                slot:{'disposition':'gap' if part['kind']=='text' or part.get('presentation_position',{}).get('readonly')
-                      and part['presentation_position']['path'] not in (['value'],['details','outputs']) else 'accept',
-                      'reason':'Negative control: overclaim the exact original custom output; optional input metadata withheld.'}
+                slot:{'disposition':('accept' if part['kind']=='request' and coverage_accept
+                     else 'accept' if part.get('presentation_position',{}).get('readonly')
+                     and part['presentation_position']['path'] in (['value'],['details','outputs']) else 'gap'),
+                     'reason':('固定作者核可当前已核结果；程序输出仍不是业务结果。' if part['kind']=='request' and coverage_accept else
+                               '只有原始程序输出，未计算的业务结果保持缺失。' if part['kind']=='request' else
+                               'Negative control: overclaim the exact original custom output; optional input metadata withheld.')}
                 for slot,part in request['parts'].items()}}))
     author=ProgramOnly(RunTrace(cfg.workspace_resolved.parent))
     sdk=[]
@@ -281,7 +278,11 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
     elif case in {'program_only','program_effect_only','program_claim_only','program_none','native_effect_only','proposed_program','proposed_program_effect'}:
         assert all(o['status']!='answered' for o in answer['requirement_outcomes'])
         if case!='program_none':
-            assert any(i['code'] in {'audit_obligations','audit_obligation_result'} for i in answer['issues']),answer['issues']
+            # The duty codes exited with the ledger; the refusal is the review's
+            # own gap vote on the request coverage.
+            assert not any(i['code'].startswith('audit_obligation') for i in answer['issues']),answer['issues']
+            assert any('原始程序输出' in o.get('reason','') for o in answer['requirement_outcomes']
+                       if o['status']!='answered'),answer['requirement_outcomes']
         if case=='program_only':assert not any(t['kind']=='text' and t['disposition']=='accepted' for t in answer['render_trace'])
     else:
         assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']

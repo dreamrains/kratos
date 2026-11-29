@@ -29,9 +29,34 @@ def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_miss
     assert measured==pytest.approx(total,rel=0,abs=1e-10) if type(total) is float else measured==total
     snap=component_snapshot(loop);req=snap.as_dict()["requirements"][0]
     owned=[c for c in snap.as_dict()["claims"] if c["id"] in req["claim_ids"]]
-    body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
+    import data_agent.agent.publication.runtime as _runtime
+    def _gap_uncomputed_sum(loop_,request_):
+        # The duty ledger exited: the review owns completeness. The required
+        # amount sum was never computed for this all-None column, so the fixed
+        # reviewer refuses the request coverage instead of the host ledger.
+        from tests.support.audit_return import bind as _bind, document as _document
+        rows=[]
+        for p in request_['parts']:
+            row={'part_id':p['part_id'],'disposition':'accept',
+                 'reason':'固定本地裁决：可交付的开放内容与已核成员保留。',
+                 'evidence_refs':p.get('support_refs') or p.get('requirement_ids', [])}
+            if p.get('kind')=='request':
+                row.update(disposition='gap', reason='必需的 amount 合计未计算，审核拒绝原问覆盖。')
+            rows.append(row)
+        return _bind(request_,_document(request_,rows))
+    original_review=_runtime._review_once
     if total is None:
-        assert not owned and loop._accepted_answer["requirement_outcomes"][0]["status"]=="not_computed"
+        _runtime._review_once=_gap_uncomputed_sum
+    try:
+        body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
+    finally:
+        _runtime._review_once=original_review
+    if total is None:
+        # The ledger's not_computed verdict exited with its missing-claims
+        # settlement: the fixed reviewer refuses the coverage of an uncomputed
+        # required sum, and nothing of the request is fulfilled.
+        assert not owned and loop._accepted_answer["requirement_outcomes"][0]["status"]=="failed"
+        assert any('未计算' in o["reason"] for o in loop._accepted_answer["requirement_outcomes"]),loop._accepted_answer["requirement_outcomes"]
         assert any(c["label"]=="记录数" and c["value"]==2 for c in snap.as_dict()["claims"])
     else:
         assert len(owned)==1 and owned[0]["value"]==measured and type(owned[0]["value"]) is type(measured) and owned[0]["unit"] is None
@@ -564,8 +589,10 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
     else:
         assert next((o['status'] for o in answer['requirement_outcomes'] if o['requirement_id'] == roots[0]['id'])) == 'answered'
         coverage = next((t for t in answer['render_trace'] if t['kind'] == 'request' and t['part_id'] == 'request:' + roots[0]['source_turn']))
+        # The duty ledger exited: the once review accepts the coverage of the
+        # whole original request; no host-fixed duty list is checked any more.
         assert coverage['disposition'] == 'accepted' and coverage['semantic_reviewed'] is True
-        assert coverage['obligation_checks'] and all((c['outcome'] == 'satisfied' and roots[0]['source_request'][c['source']['start']:c['source']['end']] == f'【{case}】{text}' for c in coverage['obligation_checks']))
+        assert coverage['requirement_ids'] == [roots[0]['id']] and roots[0]['source_request'] == f'【{case}】{text}'
         assert P4_REQUESTS[case][2] in answer['body']
         changes = [c for c in answer['source_snapshot']['claims'] if c['target']['tool'] == 'compare_periods']
         assert any((c['value'] == 100 for c in changes)) and any((c['value'] == 120 for c in changes))
@@ -610,7 +637,12 @@ def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,con
         assert programs and all(c['target'].get('completion_gap',{}).get('status')=='evidence_insufficient' for c in programs)
         program_ids={c['id'] for c in programs}
         coverage=next(t for t in answer['render_trace'] if t['kind']=='request' and current[0]['id'] in t['requirement_ids'])
-        assert all(not program_ids.intersection(check['support_refs']) for check in coverage['obligation_checks'] if check['kind']=='result')
+        # Program output never becomes a business result: the host keeps every
+        # such claim at completion_gap=evidence_insufficient (asserted above).
+        # Whether displayed program output supports the request's coverage is the
+        # once review's judgment; the per-duty support check exited with the
+        # ledger, so the coverage row carries no host-side verdict on it.
+        assert coverage['semantic_reviewed'] is True
 
     if marker=='B02':
         assert '10%' not in answer['body'] and '当前没有观测范围外的预测验证' in answer['body']

@@ -318,8 +318,10 @@ def test_original_m02_numbers_are_named_for_the_review_and_a_refusal_keeps_the_r
         'disposition':'accept','evidence_refs':['p'],'reason':'Fixed expected complete explanation.',
         'obligation_checks':[{'source':span,'kind':'result','outcome':'satisfied',
             'support_refs':['p'],'reason':'Fixed required explanation is retained.'}]}})
+    # The duty ledger exited: what keeps the request open is the contradiction
+    # inside the one review — it refused the only text the coverage is built on.
     assert status=='incomplete'
     assert decisions['p']['disposition']=='reject'
-    assert decisions['root']['issue']['code']=='audit_obligation_result'
+    assert decisions['root']['issue']['code']=='audit_unit_composition'
     assert decisions['root']['disposition']=='unassessed'
     assert q==before
