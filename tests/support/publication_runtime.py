@@ -537,8 +537,15 @@ class _NativeProductModel:
             # The fixed author names every product it shows. The host offers
             # products and no longer registers default (must-answer) ones.
             chosen=getattr(self,'choose',None)
-            selected=(public_product_slots(view,chosen) if callable(chosen)
-                      else public_product_slots(view,self.product_filters))
+            if callable(chosen):
+                selected=public_product_slots(view,chosen)
+            elif self.product_filters is None and self.specs:
+                # The host marks no default product: the author names what its specs describe.
+                selected=spec_product_slots(view,self.specs)
+                self.spec_selected=list(selected)
+            else:
+                selected=public_product_slots(view,self.product_filters)
+                self.spec_selected=[]
             from tests.support.markdown_emitter import markdown_from_typed
             return Response(text=markdown_from_typed({'content':content,'products':selected}))
         missing = name if name not in offered else None
@@ -745,6 +752,40 @@ def assert_native_call_refusal(loop,events,tool,answer,*,code,arguments,original
     kept=[part for part in answer['render_trace'] if part['disposition']=='accepted']
     assert kept and all(part['kind']=='gap' and part['requirement_ids']==[roots[0]['id']]
         and answer['body'][part['start']:part['end']]==span_text(answer, part) for part in kept)
+
+
+def spec_product_slots(view, specs):
+    """Offered slots of the products the fixed author's own specs describe (test-side matching).
+
+    The host registers no duty for these specs. The author simply names what it
+    asks for; unmatched specs select nothing.
+    """
+    return [slot for slot, row in model_product_slots(view).items() if any(_spec_matches(spec, row) for spec in specs)]
+
+
+def _spec_matches(spec, row):
+    kind, scope = spec.get('kind'), spec.get('scope') or {}
+    target = row.get('target') or {}
+    product = target.get('business_product') or {}
+    if kind in {'chart', 'artifact'}:
+        return row['kind'] == 'artifact'
+    if kind == 'operation':
+        return row['kind'] == 'effect'
+    if kind not in {'measurement', 'table', 'series', 'fit', 'forecast', 'scenario'}:
+        return False  # text purposes are written by the author, not selected products
+    if row['kind'] != 'claim' or product.get('kind', kind) != kind:
+        return False
+    datasets = scope.get('datasets') or []
+    if datasets and target.get('dataset') not in datasets:
+        return False
+    metrics = scope.get('metrics') or []
+    actual_metrics = product.get('metrics') or ([target['metric']] if target.get('metric') else [])
+    if metrics and not set(metrics) <= set(actual_metrics):
+        return False
+    if 'quantity' in scope and (product.get('quantity') or target.get('statistic')) != scope['quantity']:
+        return False
+    actual = product.get('parameters') or {}
+    return not any(key in actual and actual[key] != value for key, value in (scope.get('parameters') or {}).items())
 
 
 def public_product_slots(view, filters=None):

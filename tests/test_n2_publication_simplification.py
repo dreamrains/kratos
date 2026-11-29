@@ -455,7 +455,9 @@ def run_original(engine, tmp_path, scenario, omit_points=False, unavailable=Fals
     elapsed = time.monotonic()-started
     assert len(main.submissions) == 1
     assert bool(main.submissions[0].get('products')) is explicit_selection
-    defaults = [row for row in model_product_slots(main.views[-1]).values() if row['included_by_default']]
+    # The host marks no default product. The fixed author selects every product
+    # the scenario offered, so the offered set is what must reach the answer.
+    defaults = [model_product_slots(main.views[-1])[slot] for slot in main.spec_selected]
     if scenario == 'M03' and chart_purpose == 'evidence':
         assert {row['ref'] for row in defaults if row['kind'] == 'artifact'} >= set(published_refs(answer, 'artifact'))
         assert all(row['kind'] == 'artifact' or comparison(row) for row in defaults)
@@ -1014,10 +1016,8 @@ def test_only_difference_and_negated_total_do_not_select_other_eligible_products
     assert len(selected) == 1 and selected[0]['value'] == 70
     assert selected[0]['target']['business_product']['quantity'] == 'difference'
     assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
-    # The existing final author selects the one original difference. Neither
-    # the actual comparison output nor request wording creates a default.
-    defaults = [p for p in model_product_slots(main.views[-1]).values() if p['included_by_default']]
-    assert not defaults
+    # The host marks no default product; the author selects the one original difference.
+    assert all('included_by_default' not in p for p in model_product_slots(main.views[-1]).values())
     authored=[model_product_slots(main.views[-1])[slot] for slot in main.submissions[-1]['products']]
     assert len(authored)==1 and authored[0]['target']['business_product']['quantity']=='difference'
 
