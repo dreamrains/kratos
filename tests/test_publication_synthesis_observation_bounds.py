@@ -607,7 +607,10 @@ def _confirmed_observations(engine,name,values):
     point,=[c for c in host.as_dict()['claims'] if c['scope']['dataset']==name
         and c['basis_refs'][0]['result_path']==['points',len(values)-1,'y']]
     assert point['unit']=='proportion' and point['value']==values[-1]
-    owner=next(r['id'] for r in host.as_dict()['requirements'] if point['id'] in r['claim_ids'])
+    # The host no longer selects products for a typed duty; the point belongs to the
+    # requirement whose request offers it to the author.
+    owner=next(r['id'] for r in host.as_dict()['requirements']
+        if point['id'] in r['claim_ids'] or point['id'] in r.get('product_claim_ids', []))
     return host,owner
 
 
