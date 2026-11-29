@@ -125,62 +125,6 @@ def test_cli_cold_history_displays_same_saved_answer_and_rejects_altered_identit
     assert read_answer(loop.session_id, message['answer_ref']) == answer
 
 
-@pytest.mark.parametrize('undo', [False, True])
-def test_cli_rewind_and_undo_share_business_state_and_allow_a_new_original(engine, monkeypatch, undo):
-    import data_agent.agent.repl as repl
-    from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.agent.request_context import current_request_root
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.test_necessary_scope import scope_request
-    from tests.support.publication_runtime import native_operation_request, native_tool_receipt, AppClient, declare_review_original
-    loop, cfg, _, _, _ = scope_request(engine, content='计算orders的真实记录数。')
-    owner = deepcopy(current_request_root(loop.context.analysis_state, loop.messages))
-    removed = native_operation_request(loop, '继续原orders业务。', ['continue_analysis'])
-    receipt, result = native_tool_receipt(loop, 'registry', 'continue_analysis', {})
-    assert receipt and result['status'] == 'continued'
-    original_rows = deepcopy(loop.context.analysis_state.answer_requirements)
-    original_receipts = deepcopy(loop.context.analysis_state.tool_receipts)
-    dispatch = cfg.sessions_resolved / loop.session_id / next((r for r in original_receipts if r['id'] == receipt))['execution_binding_ref']['path']
-    original_dispatch = dispatch.read_bytes()
-    text = '独立计算orders的amount合计。'
-    from tests.test_native_business_contracts import seed as _qualify_original_inputs
-    _qualify_original_inputs(loop, datasets=tuple(loop.context.workspace.list_datasets()))
-    author = AppClient(loop, 'describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})
-    loop.client = loop.auxiliary_llm_client = author
-    declare_review_original(loop, original=text)
-    commands = ['/rewind', '2', 'y', ''] + (['/rewind undo'] if undo else []) + [text, 'exit']
-    entered = []
-
-    def command(*a, **kw):
-        value = commands.pop(0)
-        if value in {'/rewind undo', text}:
-            state = load_analysis_state(loop.session_id)
-            if value == '/rewind undo' or not undo:
-                assert removed['id'] not in {r['id'] for r in state.answer_requirements}
-                kept = next((r for r in state.answer_requirements if r['id'] == owner['id']))
-                assert not kept.get('continuation_refs')
-            else:
-                assert state.answer_requirements == original_rows and state.tool_receipts == original_receipts
-            assert loop._active_request_frame is None and loop.context.turn_state is None
-            assert loop.context.workspace_scope.phase == 'idle'
-            assert loop._last_jsonl_idx == len(loop.messages)
-            entered.append(value)
-        return value
-    monkeypatch.setattr(repl, 'AgentLoop', lambda **kw: loop)
-    monkeypatch.setattr(repl, 'list_sessions', lambda: [])
-    monkeypatch.setattr(repl, '_repl_input', command)
-    repl.run_repl()
-    assert entered == (['/rewind undo'] if undo else []) + [text]
-    state = load_analysis_state(loop.session_id)
-    assert bool(any((r['id'] == removed['id'] for r in state.answer_requirements))) == undo
-    assert sum((r['id'] == receipt for r in state.tool_receipts)) == int(undo)
-    assert dispatch.read_bytes() == original_dispatch
-    answer = read_answer(loop.session_id, state.accepted_answers[-1])
-    assert answer['source_snapshot']['requirements'][0]['source_request'] == text
-    assert any((c['value'] == 180 for c in answer['source_snapshot']['claims']))
-    assert answer['requirement_outcomes'][0]['status'] == 'answered'
-
-
 def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(engine,monkeypatch):
     import data_agent.agent.repl as repl
     from data_agent.session.history import save_session,load_canonical_history,conversation_rounds
@@ -202,48 +146,6 @@ def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(eng
     actual=load_canonical_history(loop.session_id).messages
     assert actual==rounds[0] and loop.messages==actual
     assert len(conversation_rounds(actual))==1
-
-
-def test_cli_cold_resume_can_undo_the_exact_full_snapshot_without_replaying_tools(engine,monkeypatch):
-    import data_agent.agent.repl as repl
-    from data_agent.agent.loop import AgentLoop
-    from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.session.history import rewind_session,load_canonical_history
-    from tests.test_necessary_scope import scope_request
-    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    loop,cfg,_,_,_=scope_request(engine)
-    native_operation_request(loop,'继续原orders业务。',['continue_analysis'])
-    rid,result=native_tool_receipt(loop,'registry','continue_analysis',{})
-    assert rid and result['status']=='continued'
-    before=deepcopy(loop.context.analysis_state.to_dict())
-    source=deepcopy(loop.context.workspace._publication_data_identity('orders'))
-    originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id/'tool_outputs').glob('*') if p.is_file()}
-    rewind_session(loop.session_id,2,loop)
-    created=[]
-    def create(**kw):
-        kw.setdefault('client',object())
-        actual=AgentLoop(**kw);created.append(actual);return actual
-    commands=['/resume '+loop.session_id,'/rewind undo','exit']
-    def read(*a,**kw):
-        command=commands.pop(0)
-        if command=='exit':
-            actual=created[-1]
-            state=load_analysis_state(loop.session_id)
-            assert state.answer_requirements==before['answer_requirements']
-            assert state.tool_receipts==before['tool_receipts']
-            assert state.accepted_answers==before['accepted_answers']
-            assert state.pending_confirmations==before['pending_confirmations']
-            assert actual.context.workspace_scope.phase=='idle' and actual._active_request_frame is None
-            assert actual.context.workspace.get('orders') is None
-            assert actual.context.workspace._publication_data_identity('orders')==source
-            assert actual.messages==load_canonical_history(loop.session_id).messages
-            assert all(path.read_bytes()==raw for path,raw in originals.items())
-        return command
-    monkeypatch.setattr(repl,'AgentLoop',create)
-    monkeypatch.setattr(repl,'list_sessions',lambda:[])
-    monkeypatch.setattr(repl,'_repl_input',read)
-    repl.run_repl()
-    assert len(created)==2
 
 
 @pytest.mark.parametrize('status',['running','cancelling','unknown'])

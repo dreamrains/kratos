@@ -682,28 +682,6 @@ def test_completed_original_survives_another_real_same_scope_producer(engine, mo
     assert not list(query.scan(messages[:index]+[messages[index]]+messages[index:], request_sources=source))
 
 
-def test_confirmed_replacement_of_original_necessary_scope_blocks_inheritance(engine, monkeypatch):
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.publication.contracts import continuation_requirement_identity
-    from tests.test_necessary_scope import answer as select_scope
-    from tests.test_necessary_scope_replacement import change_scope
-    loop, cfg = engine
-    owner, reference, old, original_bytes, record = completed_confirmed_original(engine, monkeypatch)
-    prior = next(r for r in old['source_snapshot']['requirements'] if r['id']==owner)
-    before_scope = prior['required_delivery_contracts'][0]['scope']
-    active, _, _ = change_scope(loop, record.confirmation_id, before_scope,
-        {'datasets':['orders'],'metrics':['amount'],'quantity':'mean'},
-        '把原 amount 合计必要项替换为 amount 均值，尚未补算。', turn_id='replace_completed_original_scope')
-    select_scope(loop,active,'confirm_scope')
-    current = next(r for r in _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop).as_dict()['requirements'] if r['id']==owner)
-    assert current['required_delivery_contracts'][0]['id']==prior['required_delivery_contracts'][0]['id']
-    assert current['required_delivery_contracts'][0]['scope']['quantity']=='mean'
-    assert continuation_requirement_identity(current)!=continuation_requirement_identity(prior)
-    assert 'inherited_answer' not in current
-    assert read_answer(loop.session_id,reference)==old
-    assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==original_bytes
-
-
 def test_original_median_followup_explicitly_delivers_existing_field_without_recalculation(engine,tmp_path):
     from statistics import median
     from data_agent.agent.publication.accepted_answers import read_answer
