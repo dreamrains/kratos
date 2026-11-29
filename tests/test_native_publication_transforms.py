@@ -35,6 +35,7 @@ from tests.support.publication_runtime import (
 )
 from tests.support.rendered_text import visible_text
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 def test_grouped_integer_sum_does_not_overflow_original_result(engine):
@@ -1173,7 +1174,7 @@ def test_cleaning_default_open_reason_shares_original_review_without_losing_real
     payload = {'products': [product], 'content': []}
     if case == 'replacement':
         payload['presentation'] = [{'slot': positions[0]['slot'], 'text': replacement}]
-    response = Response(tool_calls=[ToolCall('fill_terminal', 'submit_answer', payload)])
+    response = Response(text=markdown_from_typed(payload))
     response.request_frame = offered
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and (marker in visible_text(body)) == (case == 'accept_default') and ('操作部分完成' in body)
@@ -1311,7 +1312,7 @@ def test_fresh_daily_leaf_is_qualified_without_publishing_its_excluded_parent_or
     reviewer.review_texts = {text}
     loop.auxiliary_llm_client = reviewer
     content = {'purpose': 'interpretation', 'runs': [{'text': 'First permitted daily aggregate: '}, {'ref': slot}, {'text': '; arithmetic negation: '}, {'expression': {'op': 'negate', 'inputs': [{'ref': slot}]}, 'display': {'style': 'raw', 'decimals': 0}}, {'text': '. Finite contributing observations do not prove complete-period coverage.'}]}
-    response = Response(tool_calls=[ToolCall('selected_leaf_only', 'submit_answer', {'products': [], 'content': [content]})])
+    response = Response(text=markdown_from_typed({'products': [], 'content': [content]}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert not any((row['kind'] == 'claim' and row.get('ref') == parent['id'] and (row['disposition'] == 'accepted') for row in loop._accepted_answer['render_trace']))
@@ -1449,7 +1450,7 @@ def test_daily_leaf_method_uses_its_own_contributors_not_global_or_neighbor_samp
     reviewer = Review(original, None, None, None, [], review_original=original, review_proposals=[declaration])
     reviewer.review_texts = set(texts)
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('daily_leaf_method', 'submit_answer', {'products': [], 'content': contents})])
+    response = Response(text=markdown_from_typed({'products': [], 'content': contents}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and texts[0] in body
@@ -1598,7 +1599,7 @@ def test_resampled_table_method_members_follow_their_own_actual_metadata_qualifi
     selected, = [slot for slot, row in model_product_slots(view).items() if row['ref'] == table['id'] and row['kind'] == 'claim']
     reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=False)
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('original_table_only', 'submit_answer', {'products': [selected], 'content': []})])
+    response = Response(text=markdown_from_typed({'products': [selected], 'content': []}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and all((row['status'] != 'answered' for row in loop._accepted_answer['requirement_outcomes']))
@@ -1707,7 +1708,7 @@ def test_real_filtered_child_count_does_not_publish_its_private_predicate_as_sco
     slot, = [slot for slot, row in model_product_slots(view).items() if row['ref'] == rows['id'] and row['kind'] == 'claim']
     reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('actual_child_count', 'submit_answer', {'products': [slot], 'content': []})])
+    response = Response(text=markdown_from_typed({'products': [slot], 'content': []}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and has_number(body, rows['label'], 2)
@@ -1979,7 +1980,7 @@ def test_native_transform_method_is_actual_scoped_metadata_not_the_whole_paramet
     if inline:
         reviewer.review_texts = {'The exact transformed row count is 2.'}
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('actual_count_and_method', 'submit_answer', {'products': selected, 'content': content})])
+    response = Response(text=markdown_from_typed({'products': selected, 'content': content}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and (has_number(body, count['label'], expected_rows) if not inline else 'The exact transformed row count is 2.' in body)
@@ -2127,7 +2128,7 @@ def test_transform_configuration_uses_real_field_origins_without_exposing_privat
     view = json.loads(frame.view_json)
     slot, = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'claim' and row['ref'] == count['id']]
     loop.auxiliary_llm_client = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
-    response = Response(tool_calls=[ToolCall('literal_configuration_count', 'submit_answer', {'products': [slot], 'content': []})])
+    response = Response(text=markdown_from_typed({'products': [slot], 'content': []}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and private not in body
@@ -2236,7 +2237,7 @@ def test_transform_from_daily_child_keeps_original_clock_for_count_and_configura
     selected = [slot for slot, row in model_product_slots(view).items() if row['kind'] == 'claim' and row['ref'] == count['id']]
     assert bool(selected) is allowed
     loop.auxiliary_llm_client = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=allowed)
-    response = Response(tool_calls=[ToolCall('original_clock_count', 'submit_answer', {'products': selected, 'content': []})])
+    response = Response(text=markdown_from_typed({'products': selected, 'content': []}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and ('实际变换方法' in body) is allowed
