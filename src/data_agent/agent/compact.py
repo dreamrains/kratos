@@ -471,9 +471,7 @@ def compact_history(
     summary_input = [
         {key: value for key, value in message.items()
          if key not in {'reasoning_content', 'reasoning_model', 'execution_error', 'confirmation_display'}}
-        for message in early if not message.get('execution_internal') and not message.get('publication_rejected')
-        and message.get('context_kind') != 'terminal_feedback'
-    ]
+        for message in early if not message.get('execution_internal') and not message.get('publication_rejected')]
     system = COMPACTION_INSTRUCTIONS
     user = {'focus': focus, 'archive': reference, 'messages': summary_input}
     prompt = [{'role': 'user', 'content': json.dumps(user, ensure_ascii=False, default=str)}]

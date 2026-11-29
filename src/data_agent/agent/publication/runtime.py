@@ -563,46 +563,6 @@ def _record_candidate(loop, raw, answer):
     return loop._accepted_answer["body"],None
 
 
-def _commit_retained_repair(loop, code, pending):
-    from data_agent.agent.request_context import current_request_message
-    history = load_canonical_history(loop.session_id)
-    source = current_request_message(loop.session_id, history.messages)
-    frozen = pending['frame']
-    goals = [r for r in loop.context.analysis_state.answer_requirements if r.get('lifecycle_status') == 'active']
-    if (loop.session_id != frozen['session_id'] or source.get('request_id') != frozen['request_id']
-            or loop._publication_turn_id != frozen['turn_id']
-            or encode(loop.context.workspace._publication_source_identities()) != frozen['sources_json']
-            or encode(goals) != frozen['goals_json']):
-        raise ContractError('stale_terminal_repair', '预算阻断后原问、来源、权限或范围已变化，不能复用旧草案。')
-    saved = pending['prepared']
-    read = pending['runtime']
-    try:
-        current = _expanded_public_history(history.messages, loop.session_id, strict=True)
-        feedback = current[-1] if current else {}
-        if ((history.messages[:-1] != read.history.messages
-                and current[:-1] != _expanded_public_history(read.history.messages, loop.session_id, strict=True))
-                or feedback.get('role') != 'system'
-                or feedback.get('context_kind') != 'terminal_feedback'
-                or strict_loads(feedback['content']).get('repair', {}).get('repair_of') != pending['token']):
-            raise ContractError('publication_origin', '预算阻断后规范历史已变化。')
-        if scope := pending.get('staged_scope'):
-            state = loop.context.analysis_state
-            state.answer_requirements, state.requirement_revision, loop.context.turn_requirement_ids = scope
-            loop.context.requirement_revision = state.requirement_revision
-        issued = _owned_snapshots.recheck_publication(loop, read, history, expanded=current, retain_gaps=True)
-        if issued is None:
-            raise ContractError('publication_receipt', '预算阻断后原回执范围已变化。')
-    except (ValueError, OSError, KeyError, TypeError) as exc:
-        raise ContractError('stale_terminal_repair', '预算阻断后产品或提交围栏已变化。') from exc
-    fresh = issued.with_history_revision(history.revision)
-    loop._publication_runtime = read._replace(snapshot=fresh, history=history, messages=current)
-    issue = {'code': code, 'reason': '修复请求在派发前因容量额度拒绝；已核结果保留，开放内容和原问完成未核。'}
-    document = saved.as_dict()
-    document['submission_trace']['repair_capacity_refusal'] = issue
-    body = _publish_fallback(loop, fresh, issue, document, prepared=saved)['body']
-    if error := loop._persist_accepted_answer({'role': 'assistant', 'content': body}, body):
-        raise ContractError('publication_commit', error)
-    return loop._accepted_answer['body']
 
 
 def commit(loop,assistant_msg,final_text):
@@ -800,8 +760,6 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
             and not quantities & _published_quantities(retain_from)):
         raise ContractError('publication_snapshot', '提交前原交付已失效，没有独立有效产品可保留。')
     loop._publication_service, loop._accepted_answer = service, retained
-    if 'repair_capacity_refusal' in document.get('submission_trace', {}):
-        _record_candidate(loop, draft, composed)
     return retained
 
 

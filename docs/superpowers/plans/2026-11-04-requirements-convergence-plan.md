@@ -463,7 +463,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P4-04 | 已实施（局部） | `sum`／`product`已在唯一算术属主（`7e438b70`）；**数量硬门已退出**：入口／组成／默认文字三处拒绝、审核接受否决、缺口说明检查、目的标签豁免均删，未绑定数字以`unbound_quantities`交一次审核，审核纠偏不得新增未绑定数字。核心187P／2xf；18个消费文件对`e7fcecfe`新增失败0、修复37（§7.4）。**未做：** B修复轮见证随P4-07；整库比对；真实模型下“报告正文误接受” |
 | P4-05 | 存量·未动 | — |
 | P4-06 | 存量·未动 | 一次审核保留；数字／方法／完整性／披露迁核未做 |
-| P4-07 | 部分 | `_request_part_repair`／`_assemble_part_repair`／`terminal_recovery_checkpoint`及修复额度已随入口切换删除；`repair_of`／replacements的审核侧消费与其余数字repair仍在；审核不可用时保留草稿与计算原件未核；`RepairMain`类B修复轮见证（`test_n2_responsibility_repair`、`test_n2_audit_purpose_budget`）待按块级裁决重写 |
+| P4-07 | 部分 | `_request_part_repair`／`_assemble_part_repair`／`terminal_recovery_checkpoint`及修复额度已随入口切换删除；数量门及其修复轮随P4-04退出；修复轮在运行时的残留（无调用方的`_commit_retained_repair`、`_publish_fallback`的容量拒绝钩子、`loop.py`／`compact.py`里已无生产者的`terminal_feedback`过滤）已删，源码`repair_of`0命中；压缩相关5族89节点前后无变化（`tmp/r/impl-p407-02`对工作树`p407-before`）；审核不可用时保留草稿与计算原件未核；`RepairMain`类B修复轮见证（`test_n2_responsibility_repair`、`test_n2_audit_purpose_budget`）待按块级裁决重写 |
 | P4-08 | 存量·未动 | — |
 | P4-09 | 存量·未动 | 草稿可见与执行中输入接线待核 |
 | P4-10 | 存量·未动 | — |
@@ -526,10 +526,11 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 **子步骤6的未闭合项（2026-11-29，均不计通过）：**
 
 - (a) **导航态旧答没有可绑定载体。** “换成给业务同事看的说明”“只保留金额原值重述”这类回合里，旧答只以摘要和正文进入上下文（`answer_materials`仅`context_only`），`product_slots`为空、标量未授予，作者无从用产品／标量绑定表达改写，宿主无法识别。`test_rehearsal_consultation…[CONS-04-True]`与`test_selected_python_field_rewording_retains_exact_original_receipt`因此`xfail(strict=True)`，同根因另见`test_n2_consultation_review_boundary.py::test_exact_selected_long_answer_reaches_main_and_same_single_review`（2节点，`prior_context.accepted_answers`里没有旧答）。属P4-11载体供料（调试原件`tmp/impl-20261128-baseline/debug_cons2.json`、`debug_reword.json`）。设计路径是作者经现有读取能力（`read_file view=accepted_answer`）读取原答后，宿主提供其产品引用与标量；读取后的视图是否提供可绑定的产品槽待核（`test_completed_business_continuation`显示读取后旧标量进入`answer_references`）。另一条做法是在提示构建时为全部候选打开原答并发布其产品槽，这与`_rewrite_candidates`“不打开未选原答”的成本边界冲突，不采用。
-- (b) **标量引用不单独承载改写身份。** 冻结条文写“产品／标量绑定”；若仅引用旧答标量也判为改写，“解释刚才的结果”这类无工具续问会被登记展示要求并把旧需求重新纳入本轮范围，偏离原行为。本实现只让“仅经旧答可达的产品”承载身份，标量按既有引用目录渲染。这是实现取舍，**待用户确认**。
-- (c) **多候选改写卡无触发。** typed的`source_answers`触发已随通道删除，`build_rewrite_choice`及确认运行时两处钩子现为无调用方代码；按规则6应退出（多候选改由作者用提问工具确认后再绑定）或重建触发，**待用户确认**后同包删除。
+- (b) **标量引用不单独承载改写身份。** 冻结条文写“产品／标量绑定”；若仅引用旧答标量也判为改写，“解释刚才的结果”这类无工具续问会被登记展示要求并把旧需求重新纳入本轮范围，偏离原行为。本实现只让“仅经旧答可达的产品”承载身份，标量按既有引用目录渲染。这是实现取舍，**2026-11-29用户裁决：按上述分析执行，判定为否。**
+- (c) **多候选改写卡无触发。** typed的`source_answers`触发已随通道删除，`build_rewrite_choice`及确认运行时两处钩子现为无调用方代码；按规则6应退出（多候选改由作者用提问工具确认后再绑定）或重建触发，**2026-11-29用户指令：先对照各功能PRD、两份改进设计与VP／IC／CP核该模块是否仍有实用价值——有价值则重建，无价值则退出；结论记于此。**
 - (d) **读取路径在该夹具不通。** 设计写“准确原答应通过现有读取能力进入上下文”，但statistics引擎夹具内`read_file view=accepted_answer`被`workspace_scope_guard_error`拒绝（调试实测），归P1-01文件边界残留一并核。
 - (e) **空终稿。** 现实现把无正文、无默认产品的终稿发布为空答；冻结合同“空终稿”行要求说明本轮未完成、保原件、不以空内容签完成，随P4-02／P4-07核定。
+- (f) **对照工作树。** `.worktrees/impl-head-20261129`（`6ebf7aa0`）与`.worktrees/impl-head-e7fcecfe`（现指向最近一次提交，用于改前对照）：**2026-11-29用户授权：后续不再使用时由实施者判断并回收。**
 
 **替换规则（2026-11-29源码取证；子步骤2＋4＋5与P1-01／P4-02／§7.2.2为同一块改动，按此实施）：**
 

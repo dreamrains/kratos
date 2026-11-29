@@ -2567,12 +2567,6 @@ class AgentLoop:
                 "Dropped orphan tool messages from provider copy",
                 extra={"extra_data": {"dropped": dropped[:10], "session_id": self.session_id}},
             )
-        last = provider_copy[-1] if provider_copy else {}
-        active_feedback = (last if False
-            and last.get('feedback_request_id') == message_request_id(current)
-            and last.get('feedback_turn_id') == self._publication_turn_id else None)
-        provider_copy = [m for m in provider_copy
-                         if m.get('context_kind') != 'terminal_feedback' or m is active_feedback]
         violations = validate_tool_message_sequence(provider_copy)
         if violations:
             logger.warning(
