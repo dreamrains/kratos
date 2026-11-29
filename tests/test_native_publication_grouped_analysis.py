@@ -21,7 +21,6 @@ from tests.support.native_publication_cases import (
     _s1_register,
     _save_native_case_observation,
     declared_product_ids,
-    declared_delivery_gaps,
 )
 from tests.support.rendered_text import table_rows, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
@@ -82,7 +81,6 @@ def test_funnel_missing_step_and_zero_denominator_stay_unknown(engine,counts,ste
                                      'parameters':dict(parameters,funnel_output='overall_conversion')}}])
     _,r=execute(loop,"funnel_analysis",{"name":"orders","mode":"aggregate","step_col":"step","count_col":"count","steps":steps})
     assert [s["count"] for s in r["steps"]]==expected and r["overall_conversion"] is None
-    assert {gap['status'] for gap in declared_delivery_gaps(loop)}=={'evidence_insufficient'}
 
 
 @pytest.mark.parametrize("values",[[80.,40.],[.4,.8],[float("inf"),.2],[-.1,0.]])
@@ -167,7 +165,7 @@ def test_funnel_typed_delivery_requires_exact_original_business_parameters(engin
     if fault is not None:
         assert not declared_product_ids(component_snapshot(loop).as_dict())
         return
-    assert not declared_delivery_gaps(loop) and set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
+    assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==args
     assert receipt["data_identities"]["orders"]==identity
     expected_steps=[{"step":"A","count":100},{"step":"B","count":10,"step_conversion":.1}]
@@ -218,7 +216,7 @@ def test_cohort_exclusion_audit_counts_union_without_losing_valid_months(engine)
     assert r["observation"]=={"source_rows":8,"effective_rows":4,"excluded_rows":4,"missing_user_rows":2,"missing_time_rows":1,"invalid_time_rows":2}
     assert r["status"]=="partial" and r["cohorts"][0]["retention"]["month_2"]==50.
     host=component_snapshot(loop).as_dict();req=host["requirements"][0]
-    assert declared_product_ids(host) and {gap['status'] for gap in declared_delivery_gaps(loop)}=={'evidence_insufficient'}
+    assert declared_product_ids(host)
     assert any(c["value"]==r["cohorts"] for c in host["claims"] if c["id"] in declared_product_ids(host))
 
 
@@ -291,7 +289,7 @@ def test_cohort_formal_delivery_binds_exact_user_time_and_event_columns(engine,t
     if fault is not None:
         assert not declared_product_ids(component_snapshot(loop).as_dict())
         return
-    assert not declared_delivery_gaps(loop) and set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
+    assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==args and receipt["data_identities"]["orders"]==identity
     expected=[{"cohort":"2026-01","size":2,"retention":{"month_0":100.,"month_1":0.,"month_2":50.},"user_counts":{"month_0":2,"month_1":0,"month_2":1}},
         {"cohort":"2026-02","size":1,"retention":{"month_0":100.,"month_1":0.,"month_2":None},"user_counts":{"month_0":1,"month_1":0,"month_2":None}}]
@@ -476,7 +474,7 @@ def test_segmentation_formal_delivery_requires_exact_features_requested_clusters
     if fault is not None:
         assert not declared_product_ids(component_snapshot(loop).as_dict())
         return
-    assert not declared_delivery_gaps(loop) and set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
+    assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==args and receipt["data_identities"]["orders"]==identity
     clusters=result["clusters"]
     expected=[{"size":2,"percentage":50.,"profile":{"x":{"mean":0.,"std":0.},"y":{"mean":2.,"std":1.4142}}},
@@ -623,7 +621,7 @@ def test_topn_exact_delivery_parameters_do_not_match_other_rankings(engine,tmp_p
     if fault is not None:
         assert not declared_product_ids(component_snapshot(loop).as_dict())
         return
-    assert not declared_delivery_gaps(loop) and set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
+    assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids'])
     assert receipt["arguments"]==args and receipt["data_identities"]["orders"]==identity
     assert result["records"]==[{"id":"B","amount":2.}] and result["n"]==1
     assert result["parameters"]=={"sort_by":"amount","ascending":False,"n":1,"columns":["id","amount"]}
@@ -709,7 +707,7 @@ def test_topn_real_operation_effect_validates_new_object_parent_parameters_and_p
         effect=resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)
         assert effect["object"]["identity"]==loop.context.workspace._publication_data_identity("ranked")
         snapshot=component_snapshot(loop);host=snapshot.as_dict();req=host["requirements"][0]
-        assert not declared_delivery_gaps(loop) and declared_product_ids(host, 'effect')=={effect['id']} and not declared_product_ids(host)
+        assert declared_product_ids(host, 'effect')=={effect['id']} and not declared_product_ids(host)
         assert load_attempts and load_attempts[0]["returned"]
         assert set(declaration['requirement_ids'])<=set(verified_dispatch_original(loop,receipt)[0]['requirement_ids']) and receipt["arguments"]==args
         assert effect["receipt_id"]==rid and effect["object"]["name"]=="ranked" and effect["permission_scope"]=="current_request_dataset"

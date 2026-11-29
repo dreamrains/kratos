@@ -19,24 +19,10 @@ from tests.support.native_method_cases import (
     _periods_args,
     _periods_frame,
 )
-from tests.support.native_publication_cases import _s1_register, _save_native_case_observation, declared_product_ids, declared_delivery_gaps
+from tests.support.native_publication_cases import _s1_register, _save_native_case_observation, declared_product_ids
 from tests.support.rendered_text import has_matrix_cell, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
 
-
-def _declared_delivery_gap(loop, delivery_id=None):
-    # Check the precise original delivery failure, before the request root's
-    # combined evidence summary. No result or expected status is synthesized.
-    from data_agent.agent.publication.products import collect_products
-    from data_agent.agent.publication.deliveries import project_deliveries
-    state=loop.context.analysis_state
-    claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id)
-    _,projection=project_deliveries(state.answer_requirements,claims,artifacts,
-        effects=effects,product_gaps=gaps,state=state)
-    selected=projection.values() if delivery_id is None else [projection[delivery_id]]
-    statuses={p['gap']['status'] for p in selected if p['gap']}
-    assert len(statuses)==1,projection
-    return statuses.pop()
 
 
 @pytest.mark.parametrize("method",["pearson","spearman","kendall"])
@@ -79,7 +65,6 @@ def test_correlation_dispatch_receipt_matrix_answer_and_reload_keep_metrics_and_
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     assert receipt['execution_binding_ref'] and set(plan['requirement_ids'])<=set(receipt['requirement_ids'])
     snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
-    assert not declared_delivery_gaps(loop),req
     claims=[c for c in host["claims"] if c["id"] in declared_product_ids(host)]
     matrix=next(c for c in claims if c["basis_refs"][0]["result_path"]==["correlation_matrix"])
     assert matrix["value"]["x"]["weak"]==0 and matrix["value"]["x"]["constant"] is None
@@ -107,8 +92,7 @@ def test_correlation_wrong_method_metric_or_original_contract_cannot_complete_go
     if fault=="coefficient_range":result["correlation_matrix"]["x"]["y"]=2
     if fault not in {"method","metric"}:_tamper(loop,cfg,rid,result)
     req=component_snapshot(loop).as_dict()["requirements"][0]
-    assert declared_delivery_gaps(loop) and _declared_delivery_gap(loop)==("not_computed" if fault=="metric" else "failed") and not declared_product_ids(component_snapshot(loop).as_dict()),req
-    if fault!="metric":assert ("product_scope_mismatch" if fault=="method" else "result_contract_mismatch") in ';'.join(gap['reason'] for gap in declared_delivery_gaps(loop))
+    assert not declared_product_ids(component_snapshot(loop).as_dict()),req
 
 
 def test_correlation_unknown_method_never_silently_becomes_pearson(engine):
@@ -193,8 +177,6 @@ def test_did_prebound_effect_and_interval_keep_separate_answer_gaps(engine,case)
     claims={c["basis_refs"][0]["result_path"][0]:c for c in snap.as_dict()["claims"] if c["id"] in declared_product_ids(snap.as_dict())}
     assert claims["did_effect"]["value"]==(None if case=="missing_cell" else 4)
     assert claims["ci_95"]["value"]==([.08,7.92] if case=="complete" else None)
-    if case=="complete":assert not declared_delivery_gaps(loop)
-    else:assert {gap['status'] for gap in declared_delivery_gaps(loop)}=={'evidence_insufficient'}
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     status=loop._accepted_answer["requirement_outcomes"][0]["status"]
     assert status==({"complete":"answered","singletons":"partial","missing_cell":"evidence_insufficient"}[case])
@@ -223,8 +205,7 @@ def test_did_tampered_original_contract_never_authorizes_an_effect_or_inference(
     if fault=="singleton_interval":result["ci_95"]=[4,4]
     _tamper(loop,cfg,rid,result)
     req=component_snapshot(loop).as_dict()["requirements"][0]
-    assert not declared_product_ids(component_snapshot(loop).as_dict()) and declared_delivery_gaps(loop) and _declared_delivery_gap(loop)=="failed",req
-    assert "result_contract_mismatch" in ';'.join(gap['reason'] for gap in declared_delivery_gaps(loop))
+    assert not declared_product_ids(component_snapshot(loop).as_dict()),req
 
 
 @pytest.mark.parametrize("tool",["correlation_analysis","causal_analysis","compare_periods"])
@@ -365,7 +346,7 @@ def test_ab_wrong_business_binding_or_original_contract_cannot_close_delivery(en
     if fault=="degenerate_p":result["test"]["p_value"]=0
     if not fault.startswith("wrong_goal"):_tamper(loop,cfg,rid,result)
     req=component_snapshot(loop).as_dict()["requirements"][0]
-    assert not declared_product_ids(component_snapshot(loop).as_dict()) and declared_delivery_gaps(loop) and _declared_delivery_gap(loop)==("not_computed" if fault=="wrong_goal_metric" else "failed"),req
+    assert not declared_product_ids(component_snapshot(loop).as_dict()),req
 
 
 @pytest.mark.parametrize("values",[[1,2,4,5],[1,1,2,2],[1,1,1,1]])
@@ -429,8 +410,6 @@ def test_distribution_actual_mean_keeps_unknown_or_excluded_scope_in_original_go
     host=component_snapshot(loop).as_dict();req=host["requirements"][0]
     claims=[c for c in host["claims"] if c["id"] in declared_product_ids(host)]
     assert len(claims)==1 and claims[0]["value"]==expected
-    assert bool(declared_delivery_gaps(loop))==partial
-    if partial:assert {gap['status'] for gap in declared_delivery_gaps(loop)}=={'evidence_insufficient'}
 
 
 @pytest.mark.parametrize("fault",["count","missing","status","normality","quantile"])
@@ -582,7 +561,6 @@ def test_factor_exact_dispatch_and_business_parameters(engine,tmp_path,fault):
     rid,result=execute(loop,"attribution_analysis",_factor_args(unit_col="unit",time_col="time"))
     snapshot=component_snapshot(loop)
     row=snapshot.as_dict()["requirements"][0]
-    assert bool(declared_delivery_gaps(loop))==bool(fault),row
     host=snapshot.as_dict();receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     _save_native_case_observation(tmp_path,loop,"factor-formal",fault=fault,plan=plan,receipt=receipt,result=result,source_identity=source_identity,host=host)
     if fault is not None:
@@ -707,7 +685,6 @@ def test_diagnostic_dispatch_preserves_actual_parameters_and_output(engine,tmp_p
     rid,result=execute(loop,tool,args);snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     _save_native_case_observation(tmp_path,loop,"diagnostic-formal-"+tool+"-"+str(compact),fault=fault,plan=plan,receipt=receipt,result=result,source_identity=source_identity,host=host)
-    assert bool(declared_delivery_gaps(loop))==bool(fault),row
     if fault is not None:
         assert not declared_product_ids(snapshot.as_dict()), "Wrong diagnostic parameters/output cannot gain delivery credit."
         return

@@ -142,7 +142,7 @@ def authored_products(state, rows):
             continue
         business = req.get('business_requirement_id', req['id'])
         original = next((r for r in state.answer_requirements if r['id'] == business), req)
-        owned = {rid for rid, _ in admitted_business_receipts(state, req, original).values()}
+        owned = set(admitted_business_receipts(state, req, original))  # keyed by receipt id
         expected = req.get('source_data_identities', {})
         chosen = {'claim': [], 'artifact': [], 'effect': []}
         for row in rows:
@@ -155,6 +155,45 @@ def authored_products(state, rows):
                         chosen[kind].extend(row[key])
         result[req['id']] = chosen
     return result
+
+
+def _live_state(session_id):
+    from data_agent.agent.context import get_current_context
+    context = get_current_context()
+    state = getattr(context, 'analysis_state', None) if context is not None else None
+    if state is not None and getattr(state, 'session_id', None) == session_id:
+        return state
+    from data_agent.agent.analysis_state import load_analysis_state
+    try:
+        return load_analysis_state(session_id)
+    except Exception:
+        return None
+
+
+def authored_selection(host, state=None):
+    """The fixed author's choice for one snapshot: its specs matched on the snapshot.
+
+    The specs stay in the analysis state as inert fixture data; the host reads no
+    duty from them. Matching on the snapshot's own products also serves the
+    production snapshot path, where nothing can be injected.
+    """
+    from data_agent.agent.publication.deliveries import catalogue
+    state = state if state is not None else _live_state(host['session_id'])
+    if state is None:
+        return {}
+    rows = catalogue(host['claims'], host['artifacts'], host.get('effects', []), state=state)
+    return authored_products(state, rows)
+
+
+def selected_product_ids(host, state=None):
+    """{kind: refs} the fixed author names for a snapshot: bound ids plus its own matches."""
+    selection = authored_selection(host, state)
+    chosen = {'claim': set(), 'artifact': set(), 'effect': set()}
+    for requirement in host['requirements']:
+        for kind in chosen:
+            chosen[kind].update(requirement.get(kind + '_ids', ()))
+            chosen[kind].update(selection.get(requirement['id'], {}).get(kind, ()))
+    return chosen
 
 
 def confirmed_component_snapshot(loop, *, requirement_ids=None):

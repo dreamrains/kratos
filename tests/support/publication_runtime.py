@@ -308,10 +308,11 @@ def draft(snapshot):
     # This fixed author selects the original fixture's explicit duties, not
     # every produced value. Semantic root duties stay unadjudicated until the
     # actual one review; they are not host-mandatory claim_ids.
-    selected={ref for r in requirements for key in ('claim_ids','artifact_ids','effect_ids') for ref in r.get(key,[])}
+    from tests.support.component_drafts import selected_product_ids
+    chosen=selected_product_ids(host)
     parts=[{'kind':kind,'ref':item['id']} for key,kind in
         (('claims','claim'),('artifacts','artifact'),('effects','effect'))
-        for item in host.get(key,[]) if item['id'] in selected]
+        for item in host.get(key,[]) if item['id'] in chosen[kind]]
     return encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{
         'requirement_ids':[r['id'] for r in requirements],'parts':parts}],'issues':[]})
 

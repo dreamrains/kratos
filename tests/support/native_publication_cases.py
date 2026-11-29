@@ -60,11 +60,10 @@ def card_method_part(method_text):
 
 
 def declared_product_ids(host, kind='claim'):
-    """Products the fixed author named through the public binding input."""
-    selected = {ref for requirement in host['requirements']
-                for key in ('claim_ids', 'artifact_ids', 'effect_ids') for ref in requirement.get(key, ())}
+    """Products of the specs the fixed author wrote, chosen from what the snapshot offers."""
+    from tests.support.component_drafts import selected_product_ids
     key = {'claim':'claims','artifact':'artifacts','effect':'effects'}[kind]
-    return selected.intersection(product['id'] for product in host[key])
+    return selected_product_ids(host)[kind].intersection(product['id'] for product in host[key])
 
 
 def declared_delivery_gaps(loop):

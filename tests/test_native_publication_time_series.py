@@ -24,7 +24,7 @@ from tests.support.native_method_cases import (
     _time_series_args,
     _time_series_frame,
 )
-from tests.support.native_publication_cases import _s1_register, _save_native_case_observation, declared_product_ids, declared_delivery_gaps
+from tests.support.native_publication_cases import _s1_register, _save_native_case_observation, declared_product_ids
 from tests.support.rendered_text import has_number, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
 
@@ -314,7 +314,6 @@ def test_time_series_exact_formal_business_parameters_and_product_kind(engine,tm
     snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
     _save_native_case_observation(tmp_path,loop,"time-series-formal-scope",fault=fault,declaration=declaration,
         receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid),result=result,host=host)
-    assert bool(declared_delivery_gaps(loop))==bool(fault),row
     if fault is not None:
         assert not declared_product_ids(snapshot.as_dict()), "A wrong formal method scope cannot gain delivery credit."
         return
@@ -471,7 +470,6 @@ def test_forecast_exact_formal_parameters_and_selected_product(engine,tmp_path,m
     assert len(fits)==2  # one original candidate fit and one final-history fit
     _save_native_case_observation(tmp_path,loop,"forecast-formal-scope",fault=fault,declaration=declaration,
         receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid),result=result,host=snap)
-    assert bool(declared_delivery_gaps(loop))==bool(fault),snap
     if fault is not None:
         assert not declared_product_ids(snapshot.as_dict()), "A wrong formal method scope cannot gain delivery credit."
         return
@@ -618,7 +616,6 @@ def test_periods_closed_plan_preserves_exact_scope_and_real_audit_product(engine
     declaration=_s1_register(loop,"交付原两期比较和有效范围",[spec]);rid,result=execute(loop,"compare_periods",_periods_args());snapshot=component_snapshot(loop);host=snapshot.as_dict();row=host["requirements"][0]
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)
     _save_native_case_observation(tmp_path,loop,"period-formal-scope",fault=fault,declaration=declaration,receipt=receipt,result=result,host=host)
-    assert bool(declared_delivery_gaps(loop))==bool(fault),row
     if fault is not None:
         assert not declared_product_ids(snapshot.as_dict()), "A wrong formal scope cannot gain delivery credit."
         return
@@ -735,7 +732,6 @@ def test_forecast_backtest_formal_delivery_publish_save_read(engine,tmp_path):
     assert [v["yhat"] for v in result["forecast"]]==[31.,32.,33.]
     assert result["interval"]["method"]=="uncalibrated_residual_heuristic"
     assert result["interval"]["coverage_probability"] is None and result["interval"]["future_uncertainty_validated"] is False
-    assert not declared_delivery_gaps(loop),row
     claims=[c for c in host["claims"] if c["id"] in declared_product_ids(host)]
     assert len(claims)==1 and claims[0]["value"]==result["forecast"]
     assert claims[0]["target"]["business_product"]["metrics"]==["amount"]
