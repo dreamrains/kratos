@@ -25,6 +25,7 @@ from tests.support.native_publication_cases import (
 )
 from tests.support.rendered_text import table_rows, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 @pytest.mark.parametrize("window,expected",[(0,1),(2,1),(1,0)])
@@ -1063,7 +1064,7 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     assert all((value not in renderer.body for value in ('PRIVATE_POPULATION_Alice', 'PRIVATE_GRAIN_Alice', 'PRIVATE_PARAMETER_Alice', 'PRIVATE_OTHER_Alice')))
     reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('publish_change', 'submit_answer', {'products': [selected], 'content': []})])
+    response = Response(text=markdown_from_typed({'products': [selected], 'content': []}))
     response.request_frame = offered
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and has_numeric_literal(body, 30) and (marker not in body)
@@ -1260,7 +1261,7 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump_publica
     if inline:
         reviewer.review_texts = {'The actual returned record count is 2.'}
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('formal_ranking_method', 'submit_answer', {'products': selected, 'content': content})])
+    response = Response(text=markdown_from_typed({'products': selected, 'content': content}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and marker not in body and (private not in body)
@@ -1361,7 +1362,7 @@ def test_topn_observation_uses_metadata_and_original_source_range_publication(co
     allowed = case == 'metadata_full'
     assert bool(selected) is allowed
     loop.auxiliary_llm_client = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=allowed)
-    response = Response(tool_calls=[ToolCall('formal_source_diagnostic', 'submit_answer', {'products': selected, 'content': []})])
+    response = Response(text=markdown_from_typed({'products': selected, 'content': []}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and ('源表记录数' in body) is allowed
@@ -1526,7 +1527,7 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     if diagnostic:
         assert claim['target']['output_scope'] == {'fields': ['x', 'y'] if tool == 'segmentation_analysis' else ['user', 'when'], 'granularity': 'metadata', 'row_scope': None}
     loop.auxiliary_llm_client = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=allowed)
-    response = Response(tool_calls=[ToolCall('formal_cluster_or_cohort', 'submit_answer', {'products': selected, 'content': []})])
+    response = Response(text=markdown_from_typed({'products': selected, 'content': []}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and marker not in body and (('部分方法详情未获' in body) is (not metadata and allowed))
@@ -1709,7 +1710,7 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member_publica
     if not table:
         reviewer.review_texts = {statement}
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('formal_funnel_method', 'submit_answer', {'products': selected, 'content': content})])
+    response = Response(text=markdown_from_typed({'products': selected, 'content': content}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and marker not in body and (('部分方法详情未获' in body) is (allowed and (not metadata)))
@@ -1800,7 +1801,7 @@ def test_group_source_calendar_days_keeps_its_own_field_endpoints_and_same_answe
         reviewer.review_texts = {'Observed inclusive days: 5.'}
         selected = []
         content = [{'purpose': 'interpretation', 'runs': [{'text': 'Observed inclusive days: '}, {'ref': slot, 'decimals': 0}, {'text': '.'}]}]
-    response = Response(tool_calls=[ToolCall('publish_original_days', 'submit_answer', {'products': selected, 'content': content})])
+    response = Response(text=markdown_from_typed({'products': selected, 'content': content}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and 'PRIVATE_DATE_Alice' not in body and ('2030-' not in body)

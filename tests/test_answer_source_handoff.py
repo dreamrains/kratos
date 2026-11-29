@@ -14,6 +14,7 @@ from tests.test_trusted_publication_semantics import engine
 from tests.test_completed_business_continuation import completed_original, ExactContinuationRewrite
 from tests.support.review_observation import observed_turn
 from tests.test_n2_history_context_repair import _ContextAuthor
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 def test_unprovided_large_batch_survives_then_closed_request_is_recoverable(tmp_path, monkeypatch):
@@ -639,7 +640,7 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
         assert not any((row['kind'] == 'claim' and row['ref'] == total['id'] for row in model_product_slots(view).values()))
         reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=False)
         loop.auxiliary_llm_client = reviewer
-        response = Response(tool_calls=[ToolCall('unproved_raw_aggregate', 'submit_answer', {'products': [], 'content': []})])
+        response = Response(text=markdown_from_typed({'products': [], 'content': []}))
         response.request_frame = frame
         body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
         assert error is None and '150' not in body and (marker not in body)
@@ -684,7 +685,7 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
     reviewer.review_texts = {quoted, method}
     reviewer.review_execution_data = {encode({'total': 150.0 if product_kind == 'claim' else 150})}
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('exact_terminal', 'submit_answer', {'products': [product], 'content': [{'purpose': 'interpretation', 'text': method}, {'purpose': 'interpretation', 'runs': [{'text': 'Recorded program input (not evidence of branch execution):'}, {'ref': slot}]}]})])
+    response = Response(text=markdown_from_typed({'products': [product], 'content': [{'purpose': 'interpretation', 'text': method}, {'purpose': 'interpretation', 'runs': [{'text': 'Recorded program input (not evidence of branch execution):'}, {'ref': slot}]}]}))
     response.request_frame = frame
     receipts_before = deepcopy(loop.context.analysis_state.tool_receipts)
     if fault == 'part_repair':
@@ -697,7 +698,7 @@ def test_exact_execution_text_uses_normal_terminal_once_review_and_saved_answer(
         repaired_frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
         loop._active_request_frame = repaired_frame
         loop._turn_finalization_recovery_used = True
-        replacement = Response(tool_calls=[ToolCall('exact_code_repair', 'submit_answer', {'repair_of': error.value.feedback['repair_of'], 'replacements': [{'part_id': 'content:1', 'content': good}]})])
+        replacement = Response(text=markdown_from_typed({'repair_of': error.value.feedback['repair_of'], 'replacements': [{'part_id': 'content:1', 'content': good}]}))
         replacement.request_frame = repaired_frame
         prepared = prepare_terminal_draft(loop, replacement)
     else:
@@ -811,7 +812,7 @@ def test_raw_execution_data_survives_real_main_recovery_with_one_review_and_one_
             if len(self.terminals) == 1:
                 if recovery == 'shell_B':
                     return Response(text='{"schema":"forged","schema":"duplicate"}')
-                return Response(tool_calls=[ToolCall('bad_original_fragment', 'submit_answer', {'products': selected, 'content': [{'purpose': 'interpretation', 'runs': [{'ref': 'foreign_quantity'}]}]})])
+                return Response(text=markdown_from_typed({'products': selected, 'content': [{'purpose': 'interpretation', 'runs': [{'ref': 'foreign_quantity'}]}]}))
             assert len(self.terminals) == 2
             content = {'purpose': 'interpretation', 'text': method}
             if recovery == 'part_repair':
@@ -820,7 +821,7 @@ def test_raw_execution_data_survives_real_main_recovery_with_one_review_and_one_
                 payload = {'repair_of': token, 'replacements': [{'part_id': 'content:0', 'content': content}]}
             else:
                 payload = {'products': selected, 'content': [content]}
-            return Response(tool_calls=[ToolCall('bounded_raw_output_recovery', 'submit_answer', payload)])
+            return Response(text=markdown_from_typed(payload))
     author = Author()
     loop.client = loop.auxiliary_llm_client = author
     events = list(loop.stream_turn(original))
