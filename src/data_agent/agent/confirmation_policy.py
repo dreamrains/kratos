@@ -60,7 +60,10 @@ def is_obsolete_confirmation_record(record: Any) -> bool:
         or "method_confirmation" in state_updates
         # This retired upload bridge mutated data while answering its card.
         # New C19 file_scope cards use a different producer and record-only action.
-        or _text(value("source", "")) == "host_upload_object.v1"
+        # These retired upload bridges and ledger cards mutated or registered
+        # business state while answering; their records stay readable as data.
+        or _text(value("source", "")) in {
+            "host_upload_object.v1", "host_necessary_scope.v1", "host_necessary_scope_amendment.v1"}
         or resolution_action == "bind_uploaded_objects"
         or has_legacy_state_update
     )

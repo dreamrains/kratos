@@ -428,7 +428,6 @@ class UserConfirmationRequired(Exception):
         decision_context: dict | None = None,
         measurement_mapping: dict | str = "",
         reuse_decision_id: str = "",
-        necessary_scope: dict | str = "",
         upload_object_binding: str = "",
     ):
         self.reuse_decision_id = reuse_decision_id
@@ -445,7 +444,6 @@ class UserConfirmationRequired(Exception):
         self.decision_context = dict(decision_context or {})
         from copy import deepcopy
         self.measurement_mapping = deepcopy(measurement_mapping) if isinstance(measurement_mapping,dict) else str(measurement_mapping or "")
-        self.necessary_scope = deepcopy(necessary_scope)
         self.upload_object_binding = upload_object_binding
         super().__init__(question)
 

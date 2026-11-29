@@ -207,34 +207,20 @@ def _create_scope_guards(_text):
         if tool_name=='ask_user_question':
             from data_agent.agent.publication.contracts import strict_loads,ContractError,encode
             structured=dict(arguments)
-            for key in ('measurement_mapping','necessary_scope'):
-                if isinstance(structured.get(key),str) and structured[key]:
-                    structured[key]=strict_loads(structured[key])
-                if structured.get(key) and not isinstance(structured[key],dict):
-                    raise ContractError('invalid_tool_arguments','确认提议必须是JSON对象。',path=[key],
-                        fault_scope='call',recoverability='correct_proposal')
-            errors=tool.argument_errors({key:structured[key] for key in ('measurement_mapping','necessary_scope')
-                if structured.get(key)},partial=True)
+            mapping=structured.get('measurement_mapping')
+            if isinstance(mapping,str) and mapping:
+                structured['measurement_mapping']=strict_loads(mapping)
+            if mapping and not isinstance(structured['measurement_mapping'],dict):
+                raise ContractError('invalid_tool_arguments','确认提议必须是JSON对象。',path=['measurement_mapping'],
+                    fault_scope='call',recoverability='correct_proposal')
+            errors=tool.argument_errors({'measurement_mapping':structured['measurement_mapping']}
+                if structured.get('measurement_mapping') else {},partial=True)
             if errors:
                 raise ContractError('invalid_tool_arguments',encode(errors),path=errors[0]['path'],
                     fault_scope='call',recoverability='correct_proposal')
-            datasets=[]
-            for key in ('measurement_mapping','necessary_scope'):
-                value=structured.get(key)
-                if not value:continue
-                if key=='measurement_mapping':
-                    if isinstance(value.get('dataset'),str):datasets.append(value['dataset'])
-                    continue
-                scopes=[]
-                for choice in value.get('choices',[value]):
-                    for result in choice.get('results',()):
-                        scopes.append(result['scope'])
-                        if 'replaces' in result:scopes.append(result['replaces']['scope'])
-                for amendment in value.get('amendments',()):
-                    scopes.append(amendment['before'])
-                    scopes.extend(result['scope'] for result in amendment['after'])
-                datasets.extend(name for scope in scopes for name in scope.get('datasets',()))
-            return list(dict.fromkeys(datasets))
+            mapping=structured.get('measurement_mapping') or {}
+            return [mapping['dataset']] if isinstance(mapping.get('dataset'),str) else []
+
         if tool_name=="transform_data":
             from data_agent.tools.data_transform import _transform_sources
             try:return _transform_sources(arguments)

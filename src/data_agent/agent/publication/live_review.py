@@ -15,7 +15,7 @@ INSTRUCTIONS = (
     '按 response_contract 返回一个 JSON 对象，每个 decision_slots 键恰有一次裁决，字段限该槽 return_contract。'
     'fix只纠正本段的关系、证据强度或必要条件。用 fixed_text 与本段原数量标记，保正确分析、顺序和语气。'
     '超出本段证据给 gap；可选坏段不参与原问结算。重复产品已交付的限制时保留该段独有分析。'
-    'request 只核实际保留正文、固定产品和 uncovered_request_spans。缺必要结果、方法、操作或条件时具名给 gap。'
+    'request 只核实际保留正文、固定产品和 。缺必要结果、方法、操作或条件时具名给 gap。'
     ''
     '该裁决不证明结果已计算或操作已执行；完整原问另按实际保留交付核覆盖，拒绝额外提议不扩大原问分母。'
     'conditional_action含下一步分析和条件性业务行动。分析建议核依据/缺口、价值、字段/窗口、方法、能区分的解释及就绪性；业务行动核对象、未来窗、完整触发AND、动作、验证和停止。推荐不等于已执行，不授执行权。'
@@ -211,18 +211,6 @@ def _group_evidence(claims, refs, fixed):
     return retained
 
 
-def _obligations(request, part):
-    if part.get('retained_obligations'):
-        return part['retained_obligations']
-    if part.get('bound_obligations'):
-        return part['bound_obligations']
-    if part.get('_rejected_obligation_proposals'):
-        return []
-    if 'unsettled_ranges' in part and part.get('necessary_scope',{}).get('results'):
-        # Confirmed necessary scope keeps its per-result duty settlement;
-        # a plain request carries no duties for the review to check.
-        return [dict(row,kind='result') for row in part['unsettled_ranges']]
-    return []
 
 
 def _lean_claim(claim, slot, source_versions):
@@ -269,7 +257,7 @@ def review_view(request):
     parts = {}
     for slot, part in decisions.items():
         row = {key: part[key] for key in ('kind', 'text', 'purpose', 'statement', 'style',
-                                         'limitations', 'measurement_scope', 'uncovered_request_spans',
+                                         'limitations', 'measurement_scope',
                                          'execution_context_ref','chart_presentation','chart_artifact','source_scale_declaration',
                                          'presentation_position','presentation_source') if key in part}
         row['sources'] = part.get('_model_claim_refs', part.get('review_claim_refs', part['claim_refs']))
@@ -306,7 +294,6 @@ def review_view(request):
         part, row = decisions[slot], parts[slot]
         row['segments'] = [by_id[ref] for ref in unit['members']]
         row['membership_sha256'] = unit['members_sha256']
-        row['scope'] = {key: deepcopy(part[key]) for key in ('necessary_scope','business_obligation') if key in part}
     for slot, part in decisions.items():
         if part['kind'] in {'style', 'constraint'}:
             parts[slot]['segments'] = [other for other, row in decisions.items()
@@ -453,7 +440,7 @@ def prepare_decision(request, part, authored):
     return row, corrected, evidence
 
 
-def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
+def settle_reviewed_units(request, verdicts, parts, intended, malformed):
     """Settle one semantic vote on the host-fixed retained composition."""
     from data_agent.agent.publication.review_contract import _failed
     from data_agent.agent.publication.contracts import digest
@@ -472,8 +459,6 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
         pid = unit['part_id']
         part, row = original[pid], deepcopy(verdicts[pid])
         rows[pid] = row
-        if part.get('purpose')=='business_obligation':
-            continue  # Meaning only; the original root owns actual completion.
         if row['disposition'] == 'unassessed' or row.get('issue'):
             if row['disposition'] == 'unassessed' and not row.get('issue'):
                 rows[pid] = _failed(row, ContractError('audit_missing_decision', '本次完整原问缺少合法裁决。'), ['request', pid])
@@ -482,24 +467,17 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
             if (digest(encode(part)) != unit['root_sha256']
                     or digest(encode([original[ref] for ref in unit['members']])) != unit['members_sha256']):
                 raise ContractError('audit_unit_identity', '原问或宿主固定段归属在审核后发生变化。')
-            if part.get('bound_obligations'):
-                part=deepcopy(part)
-                part['bound_obligations']=[duty for duty in part['bound_obligations']
-                    if not duty.get('proposal_part_id') or verdicts[duty['proposal_part_id']]['disposition']=='accept']
-                if not part['bound_obligations']:part['_rejected_obligation_proposals']=True
             changed = malformed or any(intended.get(ref) not in {'accept', 'fix', 'gap'}
                 or intended[ref] in {'accept', 'fix'}
                 and (verdicts[ref]['disposition'] != 'accept' or verdicts[ref].get('coverage_excluded'))
                 for ref in unit['members'])
             if row['disposition'] == 'accept' and changed:
                 raise ContractError('audit_unit_composition', '宿主准入改变了审核预期保留的正文，原问尚未闭合。')
-            duties = _obligations(request, part)
             # A read-only presentation keeps its producer's proof role. Raw
             # program execution proves an operation, not business measurements
             # or an explanation supplied by an independent open-text segment.
             proof_products = products | {ref for ref, effect in effects.items()
-                if effect['object']['kind'] != 'program_output'
-                or any(duty.get('kind') == 'operation' for duty in duties)}
+                if effect['object']['kind'] != 'program_output'}
             supports = [ref for ref in unit['members'] if verdicts[ref]['disposition'] == 'accept'
                         and not verdicts[ref].get('coverage_excluded')
                         and (not _readonly_product_member(parts[ref], part)
@@ -510,27 +488,16 @@ def settle_reviewed_duties(request, verdicts, parts, intended, malformed):
             rewrite = (exact_rewrite_scope(request['requirements'], owners[0]) if len(owners)==1
                 and request.get('_request_id') is not None
                 and owners[0].get('source_turn')==request['_request_id'] else None)
-            if (rewrite and verdicts.get('style:'+rewrite[0]['id'], {}).get('disposition')=='accept'
-                    and not any(duty.get('kind') in {'result','operation'} for duty in _obligations(request,part))):
+            if rewrite and verdicts.get('style:'+rewrite[0]['id'], {}).get('disposition')=='accept':
                 retained_presentation = set().union(*rewrite[3].values()) & actual
             supports += [ref for ref in part.get('support_refs', ()) if ref in proof_products | retained_presentation]
             supports = list(dict.fromkeys(supports))
-            accepted = row['disposition'] == 'accept'
-            kept = [ref for ref in unit['members'] if verdicts[ref]['disposition'] == 'accept'
-                    and not verdicts[ref].get('coverage_excluded')]
-            if accepted and unit['members'] and not kept and not supports:
+            if row['disposition'] == 'accept' and unit['members'] and not supports:
                 raise ContractError('audit_unit_composition', '审核接受了原问覆盖，却拒绝了它的全部成员，保留组合尚未成立。')
-            if duties:
-                row['obligation_checks'] = [{'source': duty['source'], 'kind': duty.get('kind', 'explanation'),
-                    'outcome': 'satisfied' if accepted else 'missing',
-                    'support_refs': [ref for ref in supports if ref in duty['products']] if 'products' in duty else supports,
-                    'reason': row['reason']} for duty in duties if duty.get('kind') or supports or not accepted]
-                row['evidence_refs'] = list(dict.fromkeys(row.get('evidence_refs', []) + supports))
-                if part.get('request_root'):
-                    require_obligation_checks(request, part, row, parts, verdicts)
         except (ValueError, TypeError, KeyError) as exc:
             rows[pid] = _failed(dict(row, disposition='unassessed'), exc, ['request', pid] + getattr(exc, 'path', []))
     return rows
+
 
 
 from data_agent.agent.publication.contracts import ContractError, digest, encode, fields
@@ -641,86 +608,4 @@ def compile_correction(request, part, runs, *, retained=None):
 import data_agent.agent.publication.review_contract as _owned_review_contract
 
 
-from data_agent.agent.publication.contracts import ContractError
-from data_agent.agent.publication.review_sources import review_evidence_refs
 
-def require_obligation_checks(request, part, decision, parts, decisions):
-    if decision['disposition'] != 'accept':
-        return
-    checks = decision['obligation_checks']
-    if not checks:
-        raise ContractError('audit_obligations', '原请求覆盖缺少原义务核对。')
-    duties = _obligations(request, part)
-    for duty, check in zip(duties, checks):
-        start, end = check['source']['start'], check['source']['end']
-        if not 0 <= start < end <= len(part['text']):
-            raise ContractError('audit_obligation_source', '原义务必须定位非空原文区间。')
-        support = check['support_refs']
-        if check['outcome'] == 'missing' or not support:
-            code={'result':'audit_obligation_result','operation':'audit_obligation_operation'}.get(check['kind'],'audit_obligation_missing')
-            raise ContractError(code, '原必要义务仍有缺失或没有保留交付支持。')
-        if any(ref in parts and (parts[ref]['kind'] not in {'text', 'hypothesis'} and not _readonly_product_member(parts[ref], part)
-                or decisions[ref]['disposition'] != 'accept') for ref in support):
-            raise ContractError('audit_obligation_support', '原义务引用了被拒或未核内容。')
-        from data_agent.agent.publication.answer_references import selected_inline_claim_refs
-        inline_products = {cid for ref in support if ref in parts and parts[ref]['kind'] == 'text'
-                           for cid in selected_inline_claim_refs(decisions[ref].get('host_bindings', []))}
-        if not inline_products.issubset(set(review_evidence_refs(request, part))):
-            raise ContractError('audit_obligation_support', '正文引用的完整产品不属于该原义务允许范围。')
-        if check['kind'] == 'operation':
-            effects = [e for e in request.get('answer_context', {}).get('effects', []) if e['id'] in support]
-            if check['outcome'] != 'satisfied' or not effects or any(e.get('completion_gap') for e in effects):
-                raise ContractError('audit_obligation_operation', '必要操作须有当前已核完整效果；说明或建议不代替执行。')
-            continue
-        if check['kind'] != 'result' or check['outcome'] != 'satisfied':
-            continue
-        supported_products = [c for c in request['claims'] if c['id'] in set(support) | inline_products]
-        from data_agent.agent.publication.deliveries import claim_is_result_product
-        owners = [r for r in request['requirements'] if r['id'] in part['requirement_ids']]
-        products = [c for c in supported_products if any(claim_is_result_product(c, r) for r in owners)]
-        unavailable = {product['id'] for requirement in request.get('requirements', [])
-            if requirement['id'] in part['requirement_ids']
-            for product in requirement.get('gap_context',{}).get('products',[])}
-        if unavailable.intersection(set(support) | inline_products):
-            raise ContractError('audit_obligation_result', '必要结果引用了不可核来源产品；辅助成功不能代替缺失证明。')
-        hypothesis_results = [parts[ref] for ref in support if ref in parts and parts[ref]['kind']=='hypothesis']
-        delivery = duty.get('proposed_delivery')
-        formal_hypothesis = delivery is not None and delivery['kind'] == 'hypothesis'
-        from .deliveries import hypothesis_delivery_members
-        expected = {name: identity for owner in owners
-            for name, identity in owner.get('business_context', {}).get('source_data_identities', {}).items()}
-        # The same original range may carry both a typed hypothesis delivery
-        # and the general result duty. Reuse its exact current members rather
-        # than asking that second duty to turn a permitted unknown into proof.
-        declarations = [delivery] if formal_hypothesis else [row['proposed_delivery'] for row in duties
-            if row.get('source') == duty.get('source')
-            and row.get('proposed_delivery', {}).get('kind') == 'hypothesis']
-        formal_measurements = {}
-        for declaration in declarations:
-            members = hypothesis_delivery_members(declaration, hypothesis_results, request['claims'], expected,
-                rows=request['_hypothesis_catalogue'])
-            complete = members and all(set(refs) <= set(support) | inline_products for _, refs in members)
-            if formal_hypothesis and not complete:
-                raise ContractError('audit_obligation_result', '必要假设交付缺少同范围的正式片段及实际保留当前测量。')
-            if complete:
-                formal_measurements.update((member['part_id'], set(refs)) for member, refs in members)
-        if formal_hypothesis:
-            hypothesis_results = [member for member in hypothesis_results if member['part_id'] in formal_measurements]
-        for hypothesis in hypothesis_results:
-            relation = decisions[hypothesis['part_id']]
-            evidence = set(relation['evidence_refs']) & (formal_measurements[hypothesis['part_id']]
-                if hypothesis['part_id'] in formal_measurements else set(hypothesis['claim_refs']))
-            measurements = [c for c in request['claims'] if c['id'] in evidence]
-            allowed = {'supported', 'refuted', 'contested', 'unresolved'} if hypothesis['part_id'] in formal_measurements else {'supported', 'refuted'}
-            if (relation.get('relation') not in allowed or not measurements
-                    or any(c.get('target',{}).get('completion_gap') or c.get('value') is None for c in measurements)):
-                raise ContractError('audit_obligation_result', '必要关系结果仍未决、无当前测量或引用了未完成方法；辅助事实不能提升其证明等级。')
-        if not (
-                products or hypothesis_results or any(artifact['id'] in support
-                    for artifact in request.get('answer_context', {}).get('artifacts', []))):
-            raise ContractError('audit_obligation_result', '必要结果须有实际发表的已核产品；解释或业务登记不代替计算结果。')
-        if (any(
-                c.get('target', {}).get('completion_gap') or c.get('value') is None for c in supported_products)
-                or any(a['id'] in support and a.get('target',{}).get('completion_gap')
-                    for a in request.get('answer_context',{}).get('artifacts',[]))):
-            raise ContractError('audit_obligation_result', '必要结果支持引用含未完成产品，其他辅助事实不能提升其证明等级。')

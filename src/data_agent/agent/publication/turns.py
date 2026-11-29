@@ -369,39 +369,6 @@ def _admission_state(state):
     return (state.requirement_revision, encode([r for r in state.answer_requirements if r.get('lifecycle_status') == 'active']))
 
 
-def bind_start_obligations(loop, frame, arguments, *, proposed_calls=()):
-    """Bind typed original duties; this stores no second execution licence."""
-    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
-    frame.validate_admission(loop)
-    root = _owned_request_context.ensure_request_root(loop)
-    sources, obligations = bind_proposed_analysis_obligations(loop, root, arguments,
-        proposed_calls=proposed_calls or frame.proposed_actions)
-    old = root.get('request_obligations', [])
-    if old and old != obligations:
-        raise ContractError('business_obligations_changed', '已登记义务只可由具名业务修订改变。',
-            fault_scope='call', recoverability='correct_proposal')
-    known = root.get('source_data_identities', {})
-    if any(sources.get(name) != identity for name, identity in known.items()):
-        raise ContractError('business_obligation_version', '登记不能覆盖本请求已使用的来源版本。',
-            fault_scope='call', recoverability='correct_proposal')
-    if old == obligations and known == sources:
-        return
-    state = loop.context.analysis_state
-    revision, updated, before = state.requirement_revision, state.updated_at, deepcopy(root)
-    try:
-        root.update(source_data_identities=deepcopy(sources), request_obligations=obligations)
-        state.requirement_revision += 1
-        loop.context.requirement_revision = state.requirement_revision
-        state.save()
-    except BaseException:
-        root.clear(); root.update(before)
-        state.requirement_revision, state.updated_at = revision, updated
-        loop.context.requirement_revision = revision
-        raise
-    frame.accept_admission(loop)
-    loop._prompt_cache_dirty = True
-
-
 def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparation=None):
     """Bind this actual dispatch to the original request and its real outputs."""
     from data_agent.agent.delivery_contracts import normalize_delivery
@@ -451,7 +418,6 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
         declarations=tool.declare(loop.context,effective)
         root=_owned_request_context.ensure_request_root(loop)
         state=loop.context.analysis_state
-        if tool.name=='start_analysis':bind_start_obligations(loop,frame,arguments)
         before={key:deepcopy(getattr(state,key)) for key in
             ('answer_requirements','requirement_revision','active_business_requirement_id','updated_at')}
         previous_ids=list(loop.context.turn_requirement_ids)
@@ -476,7 +442,7 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                     from data_agent.agent.publication.continuation_view import qualify_prior_readback
                     qualify_prior_readback(loop,frame,root,owner,arguments)
                 transition={**deepcopy(operation_spec(tool.name,arguments)),'owner_id':owner['id'],'source_message_ref':frame.request_id}
-                if tool.name=='continue_analysis' and independent_continuation(root,owner,proposed=arguments.get('obligations') is not None):
+                if tool.name=='continue_analysis' and independent_continuation(root,owner):
                     continuation=transition
                 else:root['business_request']=transition
             owners=request_business_owners(state,root)

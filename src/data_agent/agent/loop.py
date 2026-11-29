@@ -1063,10 +1063,9 @@ class AgentLoop:
         """One Registry/phase view shared by detail discovery and actual SDK."""
         from data_agent.agent.request_context import current_request_root
         root = current_request_root(self.context.analysis_state, self.messages)
-        # A fresh request with no registered business and no measurement
-        # awaiting scope confirmation carries neither the continuation
-        # contract nor the full necessary-scope card: both expand on demand
-        # from the same Registry source when their context actually exists.
+        # A fresh request with no registered business carries no continuation
+        # contract: it expands on demand from the same Registry source when
+        # its context actually exists.
         if root is not None:
             has_business = any(r.get('business_requirement_id')
                                for r in self.context.analysis_state.answer_requirements
@@ -1077,13 +1076,6 @@ class AgentLoop:
         from data_agent.agent.local_analysis_permission import project_analysis_tools
         turn = self.context.turn_state
         expanded = set(detail_names).union(turn.detailed_tools if turn is not None else ())
-        if root is not None and not (root.get('confirmed_necessary_scope') or root.get('request_upload_sources')) and 'ask_user_question' not in expanded:
-            ask = next((t for t in tools if t['name'] == 'ask_user_question'), None)
-            if ask is not None:
-                ask['parameters']['properties']['necessary_scope'] = {
-                    'type': 'string',
-                    'description': ('本请求当前没有待确认的必要范围。确需范围确认提议时，宿主会在存在待确认测量时'
-                                    '提供完整合同；本字段此刻不接受范围提议。')}
         if self._session_has_sources():
             project_analysis_tools(self, tools, self.context.workspace._publication_source_identities())
         from data_agent.agent.execution_scope import tools_for_scope

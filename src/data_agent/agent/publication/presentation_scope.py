@@ -1,32 +1,20 @@
-"""Receipt-owned candidates and defaults from genuinely confirmed scopes.
+"""Receipt-owned product candidates of the request's own verified executions.
 
-No prose classifier selects products, grants an exemption or settles meaning.
-The original request remains the denominator for the one semantic review.
+No prose classifier selects products or grants an exemption. The original
+request, read by the one semantic review, remains the denominator.
 """
-import data_agent.agent.request_requirements as _owned_request_requirements
 
 
-def row_quantity(row):
-    return 'rows' if row.get('quantity') == 'count' else row.get('quantity')
+def presentation_products(root, rows, receipts, *, business=None, receipt_owners=None):
+    """Project the request owner's verified products for every current consumer.
 
-
-def presentation_products(root, rows, receipts, *, business=None, receipt_owners=None, request_id=None):
-    """Project verified request and confirmed scopes for every current consumer.
-
-    Bound measurements supply required products; other actual products remain
-    author-selected. Receipt identities and original scopes remain unchanged.
+    Every same-owner verified product stays author-selected. Receipt identities
+    and original scopes remain unchanged; withdrawn scopes stay excluded.
     """
     if not root:
-        return [], []
-    from data_agent.agent.publication.deliveries import delivery_candidates, matches, matches_withdrawn_scope
-    from data_agent.agent.request_requirements import confirmed_delivery, business_delivery_proposals
+        return []
+    from data_agent.agent.publication.deliveries import delivery_candidates, matches_withdrawn_scope
     business = business or root
-    expected = business.get('source_data_identities', {})
-    confirmed = root.get('confirmed_necessary_scope') or root.get('necessary_scope')
-    obligations = [item for result in (confirmed or {}).get('results', [])
-                   if (item := confirmed_delivery(result)) is not None]
-    if not confirmed and (request_id is None or root.get('source_message_ref') == request_id):
-        obligations.extend(business_delivery_proposals(root))
     current = {row['id']: row for row in receipts}
     if root.get('business_request', {}).get('action') == 'replace_current_analysis_source':
         # A restored version can reproduce an identical result. Prefer the
@@ -34,8 +22,7 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
         rows = sorted(rows, key=lambda row: not all(
             current.get(rid, {}).get('request_requirement_id') == root['id']
             for rid in row['receipt_ids']))
-    amended = root.get('recorded_scope_amendments', [])
-    visible, matching = [], {item['id']: [] for item in obligations}
+    visible = []
     for row in rows:
         if row['kind'] in {'hypothesis', 'operation'}:
             continue
@@ -48,75 +35,13 @@ def presentation_products(root, rows, receipts, *, business=None, receipt_owners
                    for rid in row['receipt_ids'][1:])}.values()
         if not any(not matches_withdrawn_scope(owner, row) for owner in scoped):
             continue
-        changed = [entry for entry in amended
-                   if entry['before'].get('quantity') == row_quantity(row)
-                   and set(entry['before'].get('metrics', [])) == set(row['metrics'])
-                   and set(entry['before'].get('datasets', [])) == set(row['data_identities'])]
-        if changed and not any(matches({'id': '', 'kind': row['kind'], 'scope': scope}, row, expected, explicit=True)
-                               for entry in changed for scope in entry['effective_after']):
-            continue
-        exact = [item for item in obligations if matches(item, row, expected, explicit=True)]
-        if (confirmed and not exact and not _companion_comparison(row, obligations, owners, expected)
-                and not _derived_companion(row, obligations, expected)):
-            continue
         visible.append(row)
-        if not row.get('completion_gap'):
-            for item in exact:
-                matching[item['id']].append(row)
-    direct = []
-    for candidates in matching.values():
-        groups = delivery_candidates(candidates, current)
-        if len(groups) == 1:
-            direct.extend(ref for row in groups[0] for ref in row['claim_ids'] + row['artifact_ids'])
     allowed = [ref for group in delivery_candidates(visible, current)
                for row in group for ref in row['claim_ids'] + row['artifact_ids']]
-    return list(dict.fromkeys(allowed)), list(dict.fromkeys(direct))
+    return list(dict.fromkeys(allowed))
 
 
-def _derived_companion(row, obligations, expected):
-    """Keep verified descendants of confirmed whole inputs author-selectable.
 
-    Admission has already checked the same-business receipt chain and native
-    product bytes. This supplies no default, new obligation or execution right.
-    A restricted input still requires its exact scope proof above.
-    """
-    scopes = [item['scope'] for item in obligations]
-    if not scopes or any(scope.get('parameters') for scope in scopes):
-        return False
-    names = {name for scope in scopes for name in scope.get('datasets', ())}
-    inputs = [expected.get(name) for name in names]
-    if not inputs or any(not identity for identity in inputs):
-        return False
-    versions = {identity['version_id'] for identity in inputs}
-    from data_agent.agent.publication.contracts import encode
-    origins = {encode(origin) for identity in inputs for origin in identity.get('source_origins', ())}
-    identities = row.get('data_identities', {})
-    return bool(origins and identities) and all(
-        name not in expected and versions.intersection(identity.get('ancestor_version_ids', ()))
-        and identity.get('source_origins')
-        and {encode(origin) for origin in identity['source_origins']} <= origins
-        for name, identity in identities.items())
-
-
-def _companion_comparison(row, obligations, owners, expected):
-    """Permit an exact whole-window table alongside its confirmed measurement."""
-    from data_agent.agent.publication.deliveries import matches
-    parameters = row['parameters']
-    if (row['kind'] != 'table' or len(owners) != 1 or owners[0]['tool_name'] != 'compare_periods'
-            or parameters.get('comparison_output') != 'comparison'
-            or parameters.get('comparison_dimensions') or parameters.get('comparison_formulas')):
-        return False
-    for item in obligations:
-        scope = item['scope']
-        window = scope.get('parameters', {})
-        if (scope.get('quantity') != 'difference' or set(row['metrics']) != set(scope.get('metrics', ()))
-                or set(row['data_identities']) != set(scope.get('datasets', ()))
-                or not {'period_a', 'period_b'} <= window.keys()):
-            continue
-        table = {'id':item['id'], 'kind':'table', 'scope':{k:v for k,v in scope.items() if k != 'quantity'}}
-        if matches(table, row, expected, explicit=True):
-            return True
-    return False
 
 
 def complete_comparison_metrics(claim, claims, observations=None):
@@ -169,40 +94,6 @@ def comparison_observations(claims):
     return observations
 
 
-def mechanical_settlements(requirement, claims, selected, *, artifacts=(), effects=()):
-    """Only confirmed closed definitions can settle the original request.
-
-    Natural-language coverage is never inferred from result names or tokens.
-    Exact historical semantic acceptance is inherited by the AA owner instead.
-    """
-    original = requirement.get('source_request', '')
-    spans = ([{'id': 'r0', 'source': {'start': 0, 'end': len(original)}, 'text': original}]
-             if original.strip() else [])
-    from data_agent.agent.request_requirements import confirmed_delivery
-    scope = requirement.get('necessary_scope') or {}
-    if (not spans or not scope or any(confirmed_delivery(result) is None for result in scope.get('results', ()))
-            or requirement.get('gap')
-            or requirement.get('pending_deliveries') or requirement.get('answer_style')):
-        return [], spans
-    # Confirmation proves the chosen statistical scope, not unmentioned
-    # siblings in a compound original. Only already bound closed source spans
-    # can exempt the whole original; the once review owns every remainder.
-    cursor=0
-    closed=sorted((row['source'] for row in requirement.get('obligation_origins',()) if row.get('closed_source')),
-                  key=lambda source:(source['start'],source['end']))
-    for source in closed:
-        if original[cursor:source['start']].strip():return [],spans
-        cursor=max(cursor,source['end'])
-    if not closed or original[cursor:].strip():return [],spans
-    required = {ref for key in ('claim_ids', 'artifact_ids', 'effect_ids') for ref in requirement.get(key, ())}
-    from data_agent.agent.publication.deliveries import chart_publication_gap
-    valid = {row['id'] for row in list(claims) + [a for a in artifacts if not chart_publication_gap(a)] + list(effects)
-             if not row.get('completion_gap') and not row.get('target', {}).get('completion_gap')
-             and ('value' not in row or row['value'] is not None)}
-    if not required or not required <= set(selected) & valid:
-        return [], spans
-    return [{'source': spans[0]['source'], 'kind': 'presentation', 'outcome': 'satisfied',
-             'support_refs': sorted(required), 'reason': '真实已确认完整范围的实际产品均已交付。'}], []
 
 
 def current_publication_requirement(requirement):

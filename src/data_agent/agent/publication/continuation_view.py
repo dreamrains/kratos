@@ -136,14 +136,13 @@ def partial_delivery_refs(host, request_id, baselines, *,
                     (('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects'))}
     result = {}
     carried = {}
-    checked = {}
 
     def duty_identity(requirement):
         identity = continuation_requirement_identity(requirement)
         business = identity.get('business_context', {})
         # A replacement invalidates each dependent product below, rather than
         # discarding unchanged products from every other source in the task.
-        for key in ('source_data_identities', 'source_changes', 'scope_amendments'):
+        for key in ('source_data_identities', 'source_changes'):
             business.pop(key, None)
         return identity
     for baseline in reversed(baselines):
@@ -223,21 +222,11 @@ def partial_delivery_refs(host, request_id, baselines, *,
                 for kind, identifiers in refs.items():
                     seen[kind].update(identifiers)
                 offered = set().union(*refs.values()) | {part['part_id'] for part in texts}
-                spans = checked.setdefault(rid, [])
-                checks = []
-                if continuation_requirement_identity(original) == continuation_requirement_identity(requirement):
-                    for check in baseline.get('published_checks', {}).get(rid, ()):
-                        source = check['source']
-                        span = source['start'], source['end']
-                        if (set(check['support_refs']) <= offered and not any(
-                                span[0] < right and left < span[1] for left, right in spans)):
-                            spans.append(span)
-                            checks.append(deepcopy(check))
                 result.setdefault(rid, []).append({'answer_id': baseline['answer_id'],
                                **{key: deepcopy(baseline[key]) for key in ('answer_ref', 'reply_id') if key in baseline},
                                'products': {kind: sorted(values) for kind, values in refs.items()},
                                **({'text_parts': texts} if texts else {}),
-                               **({'obligation_checks': checks} if checks else {})})
+                           **({'text_parts': texts} if texts else {})})
     return result
 
 
@@ -249,8 +238,7 @@ def exact_rewrite_scope(requirements, root):
     """
     if (not root.get('request_root') or root.get('withdrawn')
             or any(root.get(key) for key in ('business_request', 'business_continuation',
-                'necessary_scope', 'pending_deliveries', 'required_business_effects',
-                'required_delivery_contracts', 'required_delivery_refs', 'gap'))):
+                'required_business_effects', 'gap'))):
         return None
     current={r['id']:r for r in requirements if not r['withdrawn']}
     matches=[]
@@ -388,19 +376,6 @@ def answer_summary(baseline):
             for r in baseline['requirements'] if r.get('request_root')))}
 
 
-def remaining_request_ranges(original, checks):
-    ranges = []
-    cursor = 0
-    ordered = sorted((check['source'] for check in checks), key=lambda span: span['start'])
-    for span in [*ordered, {'start': len(original), 'end': len(original)}]:
-        end = span['start']
-        if original[cursor:end].strip():
-            ranges.append({'id': f'r{len(ranges)}', 'source': {'start': cursor, 'end': end},
-                           'text': original[cursor:end]})
-        cursor = span['end']
-    return ranges
-
-
 def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()):
     """Omit completed old detail unless a current duty or actual read needs it.
 
@@ -414,14 +389,6 @@ def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()
     for previous in partial.values():
         for kind, ids in previous.items():
             refs[kind].update(ids)
-    for rid, requirement in requirements.items():
-        checks = [check for row in prior_delivery_records(requirement)
-                  for check in row.get('obligation_checks', ())]
-        if (checks and not remaining_request_ranges(requirement['source_request'], checks)
-                and not requirement.get('gap') and not requirement.get('pending_deliveries')):
-            refs['claim'].update(requirement.get('context_claim_ids', ()))
-            refs['artifact'].update(requirement.get('product_artifact_ids', ()))
-            refs['effect'].update(requirement.get('product_effect_ids', ()))
     for rid, requirement in requirements.items():
         for kind, key in (('claim', 'claim_ids'), ('artifact', 'artifact_ids'), ('effect', 'effect_ids')):
             needed = set(requirement.get(key, ())) - set(partial.get(rid, {}).get(kind, ()))

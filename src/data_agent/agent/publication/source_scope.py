@@ -281,29 +281,3 @@ def validate_skills_binding(value,session_id):
         _require_digest(sha, 'skills_digest', 'Skills目录/文件摘要无效。')
     return value
 
-
-
-from copy import deepcopy
-
-def _scope_subset(container, wanted):
-    """Locate a typed subset; return its full existing constraints for display."""
-    def contains(actual, expected):
-        return (isinstance(actual,dict) and all(k in actual and contains(actual[k],v) for k,v in expected.items())
-                if isinstance(expected,dict) else actual==expected)
-    if any(not set(wanted.get(k,[])).issubset(container.get(k,[])) for k in ('datasets','metrics')):return None
-    if any(not contains(container.get(k),v) for k,v in wanted.items() if k not in {'datasets','metrics'}):return None
-    result=deepcopy(container)
-    for key in ('datasets','metrics'):
-        if key in wanted:result[key]=deepcopy(wanted[key])
-    _retain_scope_metric_parameters(result)
-    return result
-
-
-
-def _retain_scope_metric_parameters(scope):
-    if 'metrics' not in scope:
-        return
-    params = scope.get('parameters', {})
-    for key in ('source_unit_columns', 'formula_unit_columns', 'comparison_formulas'):
-        if key in params:
-            params[key] = {k: v for k, v in params[key].items() if k in scope['metrics']}

@@ -13,16 +13,10 @@ from data_agent.agent.publication.contracts import ContractError, digest, encode
 # The strict UTF-8 response decoder already bounds the entire document. A
 # display summary is not an additional validity condition on a legal verdict.
 def source_gap_products(requirement):
-    """Closed intent bounds missing-proof references, without creating needs."""
+    """Unprovable products of this request stay a context, never a new need."""
     context=requirement.get('gap_context',{})
     if context.get('code')!='source_trust_unavailable':return []
-    products=context.get('products',[])
-    confirmed=requirement.get('necessary_scope')
-    if not confirmed:return products
-    from data_agent.agent.publication.source_scope import _scope_subset
-    return [product for product in products if any(
-        _scope_subset(product['scope'],result['scope']) is not None
-        for result in confirmed['results'])]
+    return context.get('products',[])
 
 
 @dataclass(frozen=True)
@@ -74,9 +68,9 @@ def admit_review(request, response, *, expected_frame=None):
 
 
 def review_parts(request, auditor):
-    """Admit verdicts on this turn's segments, then settle the original duties."""
+    """Admit verdicts on this turn's segments, then settle the original request units."""
     from data_agent.agent.publication.review_contract import PROTOCOL
-    from data_agent.agent.publication.live_review import prepare_decision, settle_reviewed_duties
+    from data_agent.agent.publication.live_review import prepare_decision, settle_reviewed_units
 
     parts = {part['part_id']: part for part in request['parts']}
     fallback = {pid: {'disposition': 'unassessed', 'reason': '开放片段审核不可用。'} for pid in parts}
@@ -127,7 +121,7 @@ def review_parts(request, auditor):
         support = set(result[pid]['evidence_refs']) & set(part.get('support_refs', []))
         if not support:
             result[pid] = _owned_review_contract._failed(fallback[pid], ContractError('audit_support', '整体约束缺少实际保留的正文或产品。'), ['decisions', pid])
-    result.update(settle_reviewed_duties(request, result, parts, intended, malformed))
+    result.update(settle_reviewed_units(request, result, parts, intended, malformed))
     if malformed and result:
         result[next(iter(result))]['issues'] = malformed
     # The typed response arrived; local proof/compilation rejection is an

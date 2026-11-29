@@ -184,8 +184,6 @@ def _operation_effect(context, receipt, result, binding):
                 valid=bool(expected and proof==dict(expected,source_message_ref=source,operation='withdraw'))
                 valid=valid and all(rid in by_id and by_id[rid].get('lifecycle_status')=='withdrawn'
                     and by_id[rid].get('retired_by',{}).get('source_message_ref')==source for rid in proof['requirement_ids'])
-                valid=valid and all(rid in by_id and not ({d['id'] for d in removed}&{d['id'] for d in by_id[rid].get('necessary_deliveries',[])})
-                    for rid,removed in proof.get('withdrawn_deliveries',{}).items() if by_id.get(rid,{}).get('lifecycle_status')=='active')
             if valid and operation=='replace_source':
                 valid=(context.workspace._receipt_identity_matches(proof['replacement'],proof['new_identity'])
                     and context.workspace._publication_data_identity(args['data'])==before.get('original_source_identity')

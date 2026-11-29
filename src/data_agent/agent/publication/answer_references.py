@@ -26,7 +26,7 @@ def _fail(code, reason):
 
 
 def _handle(kind, identity):
-    prefix = 'k' if kind == 'confirmed_scope' else kind[0]
+    prefix = kind[0]
     return prefix + '_' + digest(encode(identity)).split(':', 1)[1][:24]
 
 
@@ -246,27 +246,6 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
             if (re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',label)
                     and any(c.isdigit() for c in label) and label not in known):
                 labels.add(('identifier',label))
-        if isinstance(requirement, dict) and isinstance(requirement.get('necessary_scope'), dict):
-            necessary = requirement['necessary_scope']
-            sha = digest(encode(necessary))
-            def parameters(value, path):
-                if len(path) > 16:
-                    _fail('path', '已确认范围参数超过原合同路径界限。')
-                if isinstance(value, dict):
-                    for key, child in sorted(value.items()):
-                        parameters(child, path + [key])
-                    return
-                if (type(value) in (int, float) or isinstance(value, list) and len(value) == 2
-                        and all(type(item) in (int, float) for item in value)):
-                    for item in value if isinstance(value, list) else [value]:
-                        _owned_numeric_literals._number(item)
-                    handle = _handle('confirmed_scope', [requirement['id'], path, sha])
-                    catalog[handle] = {'kind': 'confirmed_scope', 'requirement_id': requirement['id'],
-                        'path': deepcopy(path), 'value': deepcopy(value), 'scope_sha256': sha,
-                        'source_turn': requirement.get('source_turn')}
-            for index, item in enumerate(necessary.get('results', [])):
-                if isinstance(item, dict) and isinstance(item.get('scope', {}).get('parameters'), dict):
-                    parameters(item['scope']['parameters'], ['results', index, 'scope', 'parameters'])
     for kind, label in sorted(labels):
         catalog[_handle(kind, [kind, label])] = {'kind': kind, 'text': label,
             'authority': 'label_only', 'text_sha256': digest(label)}
@@ -331,7 +310,7 @@ def reference_slots(catalog):
     the catalog changes. Extend the digest when two offered slots collide.
     """
     prefixes = {'quantity': 'q', 'coordinate': 'x', 'date': 'd',
-                'identifier': 'i', 'window_record': 'w', 'confirmed_scope': 's', 'rule': 'r',
+                'identifier': 'i', 'window_record': 'w', 'rule': 'r',
                 'request_literal': 'u', 'version': 'v', 'execution_text': 't'}
     slots = {}
     for ref, row in sorted(catalog.items()):

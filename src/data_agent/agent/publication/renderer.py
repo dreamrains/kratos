@@ -316,22 +316,6 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
         label = ' / '.join([*scope.get('metrics', []), quantity]) if quantity else claim['label']
         details.append(_cell(_present(['claim_ids'], '尚未展示的已核结果：')) + _cell(label))
     _present(['claim_ids'], '尚未展示的已核结果：')
-    details.extend(_cell(_present(['uncovered_request_spans'], '尚未交付的原问片段「'))+_cell(span)+'」'
-                   for span in dict.fromkeys(requirement.get('reviewed_missing_spans', [])) if len(span) <= 512)
-    _present(['uncovered_request_spans'], '尚未交付的原问片段「')
-    for d in requirement.get("pending_deliveries",[]):
-        path = ['pending_deliveries',d['id']]
-        quantity = (_present([*path,'quantity'], quantities[d['quantity']], 'heading') if d['quantity'] in quantities else d['quantity'])
-        scope=' / '.join([*d['datasets'],*d['metrics'],*d['hypothesis_ids'], *([quantity] if quantity else [])])
-        if d.get('measurement_unverified'):
-            scope += ' / '+_present([*path,'measurement_unverified'],'测量描述待核','status_text')
-        if d.get('day'):
-            scope += ' / '+_present([*path,'day'],'仅 ') + d['day']
-        elif d.get('restriction_unverified'):
-            scope += ' / '+_present([*path,'restriction_unverified'],'原问限定范围待核','status_text')
-            if restriction := d.get('restriction_text'):
-                scope += '「' + restriction[:512] + '」'
-        details.append(_cell(_present([*path,'kind'], kinds.get(d['kind'],'必要交付'), 'heading'))+('（'+_cell(scope)+'）' if scope else '')+'：'+_cell(_present(['status',d['status']], STATUS_LABELS[d['status']], 'status_text')))
     purposes={"knowledge":"知识说明未核","interpretation":"方法与结果解释未核",
               "limitation":"限制说明未核","conditional_action":"条件性建议未核"}
     details.extend(_cell(_present(['open_purposes',p], purposes[p], 'limitation')) for p in sorted(missing_purposes))

@@ -308,7 +308,6 @@ def _ask_multiple(questions: list[dict]) -> dict:
 
 # ── 工具注册 ─────────────────────────────────────────────
 
-from data_agent.agent.request_requirements import necessary_scope_schema, scope_amendment_schema
 from data_agent.agent.confirmation.models import measurement_mapping_schema
 
 @registry.register(
@@ -393,22 +392,6 @@ from data_agent.agent.confirmation.models import measurement_mapping_schema
                     "宿主校验原文、列、范围及版本并生成业务选项；模型不得代替用户回答。"
                 ),
             },
-            "necessary_scope": {
-                "anyOf":[necessary_scope_schema(),scope_amendment_schema(),{"type":"string"}],
-                "description":("仅在确需证明提前问题与原请求必要范围的关系、且没有有效确认时提供的JSON提议。"
-                    "保留原文已明确的全部结果和窗口。用户给出的条件行动规则可以按其原条件交付；未观测的未来条件不是本轮应先计算的结果。"
-                    "results为完整必要结果，每项含本次request_source提供的source_ref、用户可读meaning、原BusinessSpec scope；"
-                    "直接给结构对象，不必在参数内重新编码JSON文本；原JSON文本输入仍经同一严格宿主入口。results[i].scope、choices[i].results[j].scope、replaces.scope，以及具名修改的before与after[i].scope都必须是JSON对象，不能是自然语言字符串。"
-                    "scope只用原字段datasets、metrics、quantity、parameters，并非四项全必填；datasets/metrics给出时为非空且不重复的名称字符串数组，最多16项。"
-                    "quantity可省略，给出时须同时给datasets，值限原枚举value/rows/count/sum/mean/std/min/max/25%/50%/75%/missing_count/missing_pct/unique_values/top_values/difference/relative_change/ratio_of_sums/calendar_days。"
-                    "parameters为原业务参数JSON对象，不是口径散文或工具参数；仅按原需求和现有schema使用period_a/period_b/start_date/end_date/filters/window_days/x_start/x_end/comparison_formulas/source_unit_columns/formula_unit_columns及其原约束。"
-                    "不含quantity的最小对象形状示意为{\"datasets\":[\"<本次真实数据集名>\"]}；这是结构占位示意，不可照填占位值、删减原必要结果/限制或视为已获权限。"
-                    "explicit_limit_refs为原明确限制的source_ref列表。不得填工具、步骤、产品或已确认标志。"
-                    "若原业务范围确有多个待选值，可改给choices列表；每项含稳定value、用户可读label以及该选择的完整results/explicit_limit_refs，用户在同一原卡选择并确认该完整范围。"
-                    "原请求允许多选时可在该提议中给multi_select=true，所选项合起来构成完整范围；修订、未选项及任意文字不授权。"
-                    "原未完整确认的旧原问仅具名修改时，可给独立JSON：schema=necessary_scope_amendment.v1，amendments每项含本次original_request_slots的original_ref、本次source_ref、typed before及after数组（meaning/scope），并给explicit_limit_refs。仅修改同来源/度量/数量的范围，不确认旧整段原问；原真实已确认项仍用原confirmation_id更替。"
-                    "宿主核原文/原业务/权限版本，以原确认卡请用户确认一次；提议本身不授权，不默认每请求确认。"),
-            },
             "upload_object_binding": {
                 "type": "string",
                 "description": (
@@ -436,7 +419,6 @@ def ask_user_question(
     related_spec_id: str = "",
     measurement_mapping: dict | str = "",
     reuse_decision_id: str = "",
-    necessary_scope: dict | str = "",
     upload_object_binding: str = "",
 ) -> str:
     """向用户展示问题并获取回答。支持单问题和多问题模式。"""
@@ -446,7 +428,7 @@ def ask_user_question(
 
     if upload_object_binding and any((question, options, multi_select, preview, questions,
             confirmation_type, blocking_reason, state_updates, related_spec_id,
-            measurement_mapping, reuse_decision_id, necessary_scope)):
+            measurement_mapping, reuse_decision_id)):
         raise ContractError('upload_object_binding', '附件对象提议须独立提供，由宿主构造原卡与选项。',
             path=['upload_object_binding'], fault_scope='call', recoverability='correct_proposal')
 
@@ -480,7 +462,6 @@ def ask_user_question(
             related_spec_id=related_spec_id,
             measurement_mapping=measurement_mapping,
             reuse_decision_id=reuse_decision_id,
-            necessary_scope=necessary_scope,
             upload_object_binding=upload_object_binding,
         )
 
@@ -510,6 +491,5 @@ def ask_user_question(
         related_spec_id=related_spec_id,
         measurement_mapping=measurement_mapping,
         reuse_decision_id=reuse_decision_id,
-        necessary_scope=necessary_scope,
         upload_object_binding=upload_object_binding,
     )

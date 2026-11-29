@@ -78,91 +78,6 @@ def build_direct_question_candidate(
     return replace(candidate, resolution_params=params, decision_key=session_id + ":questions:" + hashlib.sha256(identity.encode("utf-8")).hexdigest())
 
 
-def build_necessary_scope_candidate(loop, frame, proposal, *, turn_id, question="", blocking_reason=""):
-    from data_agent.agent.publication.contracts import strict_loads, ContractError
-    try:
-        parsed=strict_loads(proposal) if isinstance(proposal,str) else proposal
-    except ContractError as error:
-        # Only proposal decoding belongs to this call-level correction path.
-        # Binding, source, store and dispatch failures keep their own contracts.
-        raise ContractError(error.code,str(error),path=['necessary_scope',*error.path],
-                            fault_scope='call',recoverability='correct_proposal') from error
-    if isinstance(parsed,dict) and parsed.get('schema')=='necessary_scope_amendment.v1':
-        return build_scope_amendment_candidate(loop,frame,parsed,turn_id=turn_id,
-            question=question,blocking_reason=blocking_reason)
-    from data_agent.agent.request_requirements import NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements, necessary_scope_binding_version, necessary_scope_choices, propose_necessary_scope
-    from data_agent.agent.local_analysis_permission import necessary_scope_binding
-    from data_agent.agent.publication.contracts import ContractError, digest, encode
-    from data_agent.agent.request_context import current_request_root
-    from data_agent.session.history import load_canonical_history
-    history=load_canonical_history(loop.session_id)
-    effective=load_confirmed_scope_requirements(loop.context.analysis_state,history)
-    root=current_request_root(loop.context.analysis_state,history.messages)
-    current=next((r for r in effective if root is not None and r['id']==root['id']),None)
-    approved=current.get('confirmed_necessary_scope') if current and frame.request_id==root['source_message_ref'] else None
-    if approved:
-        original=confirmation_service(loop).get(loop.session_id,approved['confirmation_id'])
-        if confirmation_binding_is_current(original,context=loop.context,scope=loop.context.workspace_scope):
-            # A restatement cannot reopen or redefine this same request's
-            # durable choice, including a previously applied named change.
-            return QuestionCandidate(**{f.name:getattr(original,f.name) for f in dataclass_fields(QuestionCandidate)})
-    try:payload=propose_necessary_scope(loop,frame,proposal,effective=effective)
-    except ContractError as error:
-        path = list(error.path)
-        if path[:1] != ['necessary_scope']:
-            path.insert(0, 'necessary_scope')
-        raise ContractError(error.code,str(error),path=path,
-                            fault_scope='call',recoverability='correct_proposal') from error
-    binding=necessary_scope_binding(loop.context,loop.context.workspace_scope,payload,history=history)
-    if binding is None:
-        raise ContractError('necessary_scope_binding','必要范围的原业务、来源版本或读取权限不可核。',
-            fault_scope='call',recoverability='correct_proposal')
-    identity=digest(encode(payload));version=necessary_scope_binding_version(binding)
-    confirmation_id='scope_'+digest(encode([identity,version])).removeprefix('sha256:')[:24]
-    from data_agent.agent.confirmation.models import ConfirmationStatus
-    existing=confirmation_service(loop)._store(loop.session_id).load_records().get(confirmation_id)
-    if (existing is not None and existing.source=='host_necessary_scope.v1'
-            and existing.status in {ConfirmationStatus.PENDING,ConfirmationStatus.SUSPENDED}
-            and existing.spec_version==NECESSARY_SCOPE_SPEC and existing.data_version==version
-            and encode(existing.resolution_params.get('necessary_scope'))==encode(payload)
-            and confirmation_binding_is_current(existing,context=loop.context,scope=loop.context.workspace_scope)):
-        # This same original request/payload/source proof already has one
-        # pending card. Retain its actual first producer identity, including
-        # valid v2 originals, rather than treating a new tool-call ID as a new
-        # request. The service still compares all immutable fields and budget.
-        return QuestionCandidate(**{f.name:getattr(existing,f.name) for f in dataclass_fields(QuestionCandidate)})
-    def description(choice):
-        lines=['必要结果：']
-        for result in choice['results']:
-            business=result['scope']
-            if result.get('replaces'):
-                lines.append('替换旧必要范围：'+json.dumps(result['replaces']['scope'],ensure_ascii=False,sort_keys=True)
-                             +' → 新必要范围：'+json.dumps(business,ensure_ascii=False,sort_keys=True))
-            meaning=('当前来源全部记录的行数，不按时间筛选' if set(business)=={'datasets','quantity'}
-                     and business['quantity']=='rows' else json.dumps(business,ensure_ascii=False,sort_keys=True))
-            lines.append('• '+result['meaning']+'；口径：'+meaning+'；来源：'+', '.join(business.get('datasets',[]))
-                         +'；原文：'+result['source']['original_text'])
-        lines.append('明确限制：'+('；'.join(s['original_text'] for s in choice['explicit_limits']) or '提议未列出额外明确限制'))
-        return '\n'.join(lines)
-    choices=necessary_scope_choices(payload)
-    lines=([question] if question else [])+['请确认本次原请求的完整必要范围。确认范围不表示数据、计算或结论已经完成。',
-           '原请求：'+payload['request_source']['original_text']]
-    if 'choices' not in payload:lines.append(description(choices[0]))
-    else:lines.append('请选择并确认完整必要范围；'+('多选项合起来构成完整范围；' if payload.get('multi_select') else '')+'各项必要结果及限制见选项。')
-    options=tuple(ConfirmationOption(c['label'],c['value'],description(c)) for c in choices)+(
-        ConfirmationOption('需要修订范围','revise_scope','当前提议不完整或不准确；保持未确认。'),)
-    return QuestionCandidate(confirmation_id=confirmation_id,
-        session_id=loop.session_id,turn_id=turn_id,decision_key=loop.session_id+':necessary_scope:'+identity,
-        source='host_necessary_scope.v1',operation='confirm_original_scope',question='\n'.join(lines),
-        decision_impact='\n'.join(filter(None,(blocking_reason,
-            '只有确认此完整范围，才能据此判断提前问题是否涉及原请求的必要结果。'))),
-        answer_mode=AnswerMode.MULTI_SELECT if payload.get('multi_select') else AnswerMode.SINGLE_SELECT,options=options,
-        blocking_surfaces=('agent_turn',),skippable=True,resolution_action='record_confirmation_answer',
-        resolution_params={'confirmation_type':'scope_confirmation','decision_kind':'goal_choice',
-            'missing_value':'原请求完整必要结果与明确限制','affected_operations':['confirm_original_scope'],
-            'necessary_scope':payload,'necessary_scope_binding':binding},
-        data_version=version,spec_version=NECESSARY_SCOPE_SPEC)
-
 
 def build_required_question_candidate(
     *,
@@ -402,8 +317,7 @@ def historical_confirmation_payloads(state, messages, records, *, active_id, con
                     # Restore only the owned objects named by the original card.
                     names = set()
                     for binding, field in (
-                            ('host_binding', 'objects'), ('necessary_scope_binding', 'objects'),
-                            ('scope_amendment_binding', 'objects'), ('business_task_binding', 'sources'),
+                            ('host_binding', 'objects'), ('business_task_binding', 'sources'),
                             ('upload_object_binding', 'targets')):
                         names.update(params.get(binding, {}).get(field, {}))
                     if dataset := params.get('measurement_mapping', {}).get('dataset'):
@@ -677,47 +591,9 @@ def _state_updates(value: Any) -> dict[str, Any]:
 
 
 
-def host_curve_sensitivity_without_window(context=None, scope=None):
-    """Prove the current bound native deliveries, not a model dependency label."""
-    from data_agent.agent.context import get_current_context
-    from data_agent.tools.registry import registry
-    from data_agent.agent.delivery_contracts import MINIMAL_PRODUCT_CONTRACTS
-    from pandas.api.types import is_numeric_dtype
-    context=context or get_current_context()
-    if context is None:return False
-    scope=scope or context.workspace_scope
-    binding=_owned_request_requirements._host_confirmation_binding(context,scope)
-    if binding is None:return False
-    if (registry.capability_for("curve_fitting") or {}).get("output_contract")!=MINIMAL_PRODUCT_CONTRACTS["curve_fitting"]:return False
-    ids={r["id"] for r in binding["requirements"]}
-    required=[r for r in context.analysis_state.answer_requirements if r.get("id") in ids]
-    if not required:return False
-    allowed={"zero_values","curve_weight_col","curve_mature_through_col","curve_compare_weights","curve_output","curve_value_scale"}
-    try:
-        for req in required:
-            if req.get("semantic_kind")!="result":return False
-            declarations=req.get("necessary_deliveries") or [{"scope":req.get("business_scope",{})}]
-            for declaration in declarations:
-                business=declaration.get("scope",{});params=business.get("parameters",{})
-                if (params.get("curve_compare_weights") is not True
-                        or params.get("curve_output") not in {"sensitivity","max_absolute_difference"}
-                        or set(params)-allowed or not params.get("curve_weight_col")
-                        or not business.get("datasets") or not business.get("metrics")):return False
-                for name in business["datasets"]:
-                    if name not in binding["objects"]:return False
-                    frame=context.workspace.get(name)
-                    columns=set(business["metrics"])|{params["curve_weight_col"]}
-                    if params.get("curve_mature_through_col"):columns.add(params["curve_mature_through_col"])
-                    if frame is None or any(list(frame.columns).count(c)!=1 or not is_numeric_dtype(frame[c]) for c in columns):return False
-        return True
-    except (ValueError,KeyError,TypeError,PermissionError,AttributeError):return False
-
-
 def bind_confirmation_candidate(candidate, *, context, scope, request_id):
     errors = {
         'host_upload_object_binding.v1': 'Original upload object binding changed before confirmation.',
-        'host_necessary_scope_amendment.v1': 'Original named scope amendment changed before confirmation.',
-        'host_necessary_scope.v1': 'Original necessary scope changed before confirmation.',
         'native_business': 'Business task selection changed before confirmation.',
         'rewrite_answer_choice.v1': 'Original rewrite choices changed before confirmation.',
     }
@@ -740,38 +616,6 @@ def bind_confirmation_candidate(candidate, *, context, scope, request_id):
                    "request_id": request_id}
     version = _confirmation_binding_version(binding)
     params["host_binding"] = binding
-    params.pop("host_nonblocking_reason", None)
-    from data_agent.agent.confirmation.decision import decision_context_from_candidate
-    time_window = (candidate.resolution_action == 'record_confirmation_answer'
-        and not params.get('question_bindings')
-        and decision_context_from_candidate(candidate)['decision_kind'] == 'time_window')
-    if time_window:
-        if binding['status'] == 'host_bound':
-            # Decision 94 uses the original bound requirements and declared deliveries.
-            ids = {r['id'] for r in binding['requirements']}
-            required = [r for r in context.analysis_state.answer_requirements if r.get('id') in ids]
-            if candidate.source == 'ask_user_question' and _full_table_count_requirements(required):
-                params['host_nonblocking_reason'] = (
-                    '当前原需求与交付只计算已核定数据的全表记录数，不依赖时间窗口；'
-                    '请继续原任务，不据模型自报依赖暂停。')
-            if host_curve_sensitivity_without_window(context, scope):
-                params['host_nonblocking_reason'] = '当前已核原需求的全部原生曲线敏感性交付不依赖日期窗口；保留真实混合时段缺口。'
-        if candidate.source == 'ask_user_question' and scope is not None and scope.phase != 'error':
-            from data_agent.agent.request_requirements import load_confirmed_scope_requirements
-            from data_agent.agent.request_context import current_request_root
-            from data_agent.session.history import load_canonical_history
-
-            state = context.analysis_state
-            if state is not None and any(r.get('request_root') for r in state.answer_requirements):
-                history = load_canonical_history(context.session_id)
-                root = current_request_root(state, history.messages)
-                if root is not None:
-                    confirmed = next(r for r in load_confirmed_scope_requirements(state, history) if r['id'] == root['id'])
-                    if (confirmed.get('confirmed_necessary_scope') and _full_table_count_requirements([confirmed], confirmed=True)
-                            and (confirmed['source_data_identities'].keys() <= scope.allowed_datasets)
-                            and all(context.workspace._receipt_identity_matches(n, i)
-                                    for n, i in confirmed['source_data_identities'].items())):
-                        params['host_nonblocking_reason'] = '用户已确认的完整必要范围仅为当前来源全表记录数，不依赖时间窗口；继续原请求。'
     if params.get("question_bindings"):
         members = []
         for original in params["question_bindings"]:
@@ -861,67 +705,9 @@ def _confirmation_origin_is_present(record, session_id):
 def confirmation_binding_is_current(record, *, context, scope, request_id=None):
     if not _confirmation_origin_is_present(record, context.session_id):
         return False
-    if record.source=='host_necessary_scope_amendment.v1':
-        return scope_amendment_is_current(record,context=context,scope=scope)
     if record.source == 'host_upload_object_binding.v1':
         from data_agent.session.uploads import validate_upload_object_binding_candidate
         return validate_upload_object_binding_candidate(context, record)
-    if record.source=='host_necessary_scope.v1':
-        from data_agent.agent.request_requirements import NECESSARY_SCOPE_SPEC, load_confirmed_scope_requirements, necessary_scope_binding_version, necessary_scope_choices, resolve_necessary_replacement, selected_necessary_scope_choices
-        from data_agent.agent.local_analysis_permission import necessary_scope_binding
-        from data_agent.agent.publication.contracts import encode
-        from data_agent.agent.confirmation.models import ConfirmationStatus
-        from data_agent.agent.confirmation.store import ConfirmationStore
-        from data_agent.config import get_config
-        from data_agent.session.history import load_canonical_history
-        try:
-            loaded=ConfirmationStore(get_config().sessions_resolved,context.session_id).read_only()
-            if loaded.integrity_status!='ok':return False
-            durable=loaded.records.get(record.confirmation_id)
-            if durable is not None:
-                for key in ('session_id','source','operation','resolution_action','data_version','spec_version','answer_mode','options'):
-                    if getattr(record,key)!=getattr(durable,key):return False
-                if isinstance(record,ConfirmationRecord) and any(getattr(record,key)!=getattr(durable,key)
-                        for key in ('status','version','response_id','response')):
-                    return False
-                if (encode(record.resolution_params['necessary_scope'])!=encode(durable.resolution_params['necessary_scope'])
-                        or necessary_scope_binding_version(record.resolution_params['necessary_scope_binding'])!=durable.data_version):
-                    return False
-                record=durable
-            elif isinstance(record,ConfirmationRecord):
-                return False
-            status=getattr(record,'status',None)
-            if status in {ConfirmationStatus.SKIPPED,ConfirmationStatus.CANCELLED,ConfirmationStatus.EXPIRED,ConfirmationStatus.FAILED}:
-                return False
-            payload=record.resolution_params['necessary_scope']
-            frozen=record.resolution_params['necessary_scope_binding']
-            choices=necessary_scope_choices(payload)
-            if status==ConfirmationStatus.RESOLVED:
-                choices=selected_necessary_scope_choices(payload,record)
-                if not choices:return False
-            names={n for c in choices for r in c['results'] for n in r['scope'].get('datasets',[])}
-            relevant_frozen={**frozen,'objects':{n:i for n,i in frozen['objects'].items() if n in names}}
-            history=load_canonical_history(context.session_id)
-            binding=necessary_scope_binding(context,scope,payload,history=history,choices=choices)
-            if (record.session_id!=context.session_id or record.spec_version!=NECESSARY_SCOPE_SPEC
-                    or binding is None or necessary_scope_binding_version(binding)!=necessary_scope_binding_version(relevant_frozen)
-                    or necessary_scope_binding_version(frozen)!=record.data_version
-                    or binding['business_changes'][:len(frozen['business_changes'])]!=frozen['business_changes']):
-                return False
-            replacements=[r['replaces'] for c in choices
-                          for r in c['results'] if r.get('replaces')]
-            if replacements:
-                # The original before must still be the live named target.
-                # Exclude this record so an idempotent read can validate the
-                # very transition it already applied, rather than a new grant.
-                effective=load_confirmed_scope_requirements(context.analysis_state,history,
-                    exclude_confirmation_id=record.confirmation_id,confirmation_records=loaded)
-                for before in replacements:
-                    actual=resolve_necessary_replacement(effective,payload['business_requirement_id'],
-                        {'confirmation_id':before['current_confirmation_id'],'scope':before['scope']})
-                    if encode(actual)!=encode(before):return False
-            return True
-        except (OSError,ValueError,KeyError,TypeError,PermissionError):return False
     if record.source == 'host_measurement_mapping.v1':
         from data_agent.session.history import load_canonical_history
         mapping = record.resolution_params.get('measurement_mapping', {})
@@ -958,113 +744,6 @@ def confirmation_binding_is_current(record, *, context, scope, request_id=None):
         requirement_ids=[r["id"] for r in binding["requirements"]])
     return current is not None and _confirmation_binding_version(current) == record.data_version
 
-
-def _full_table_count_requirements(required, *, confirmed=False):
-    if confirmed and len(required)==1 and required[0].get('confirmed_necessary_scope'):
-        results=required[0]['confirmed_necessary_scope']['results']
-        return bool(results) and all(set(r['scope'])=={'datasets','quantity'} and r['scope']['quantity']=='rows'
-            for r in results)
-    return bool(required) and all(
-        r.get("semantic_kind") in {"request", "result"}
-        and r.get("necessary_deliveries")
-        and all(d.get("kind") == "measurement"
-                and set(d["scope"]) == {"datasets", "quantity"}
-                and d["scope"]["quantity"] == "rows"
-                and (not r.get("business_scope") or d["scope"] == r["business_scope"])
-                for d in r["necessary_deliveries"]) for r in required)
-
-
-def build_scope_amendment_candidate(loop,frame,proposal,*,turn_id,question="",blocking_reason=""):
-    """One visible present choice for a named delta to an unclosed original."""
-    from data_agent.agent.confirmation.models import ConfirmationStatus
-    from data_agent.agent.request_requirements import AMENDMENT_SCHEMA, AMENDMENT_SOURCE, propose_scope_amendment, scope_amendment_binding, necessary_scope_binding_version, verify_scope_amendment_targets, load_confirmed_scope_requirements
-    from data_agent.agent.publication.contracts import ContractError,digest,encode
-    from data_agent.session.history import load_canonical_history
-    history=load_canonical_history(loop.session_id)
-    payload=propose_scope_amendment(loop,frame,proposal,history=history,validate_target=False)
-    binding=scope_amendment_binding(loop.context,loop.context.workspace_scope,payload,history=history)
-    if binding is None:
-        raise ContractError('scope_amendment_binding','具名变更的当前业务、真实来源或读取权限不可核。',
-            fault_scope='call',recoverability='correct_proposal')
-    identity=digest(encode(payload));version=necessary_scope_binding_version(binding)
-    confirmation_id='amend_'+digest(encode([identity,version])).removeprefix('sha256:')[:24]
-    loaded=confirmation_service(loop)._store(loop.session_id).read_only()
-    if loaded.integrity_status!='ok':raise ContractError('scope_amendment_store','原确认记录完整性不可核。')
-    existing=loaded.records.get(confirmation_id)
-    if (existing is not None and existing.source==AMENDMENT_SOURCE
-            and existing.spec_version==AMENDMENT_SCHEMA and existing.data_version==version
-            and encode(existing.resolution_params.get('necessary_scope_amendment'))==encode(payload)
-            and scope_amendment_is_current(existing,context=loop.context,scope=loop.context.workspace_scope)):
-        return QuestionCandidate(**{f.name:getattr(existing,f.name) for f in dataclass_fields(QuestionCandidate)})
-    effective=load_confirmed_scope_requirements(loop.context.analysis_state,history,confirmation_records=loaded)
-    verify_scope_amendment_targets(effective,payload)
-    if any(r.source==AMENDMENT_SOURCE and r.resolution_params.get('necessary_scope_amendment',{}).get('requirement_id')==payload['requirement_id']
-           and r.status==ConfirmationStatus.RESOLVED for r in loaded.records.values()):
-        raise ContractError('scope_amendment_conflict','本原请求已有真实具名选择，不再重开或改写。')
-    lines=([question] if question else [])+['本次只确认具名范围变更；旧原请求历史上没有因此成为完整已确认范围。',
-        '确认范围不表示计算、权限或任务已完成；未选原义务与历史答案保持。',
-        '当前原请求：'+payload['request_source']['original_text']]
-    for row in payload['amendments']:
-        lines.extend(['旧原问原文：'+row['original']['original_text'],
-            '旧项（本次提议定位，非历史完整确认）：'+encode(row['before']),
-            '本次改为：'+encode(row['after'])])
-    root=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==payload['requirement_id'])
-    if root.get('business_withdrawal'):
-        lines.append('本次另已按原事务登记的撤回：'+encode(root['business_withdrawal']['scope']))
-    return QuestionCandidate(confirmation_id=confirmation_id,session_id=loop.session_id,turn_id=turn_id,
-        decision_key=loop.session_id+':scope_amendment:'+identity,source=AMENDMENT_SOURCE,
-        operation='confirm_named_scope_amendment',question='\n'.join(lines),
-        decision_impact='\n'.join(filter(None,(blocking_reason,
-            '只变更具名旧项，不确认整个旧原问，不撤回其他义务。'))),answer_mode=AnswerMode.SINGLE_SELECT,
-        options=(ConfirmationOption('确认此次具名变更','confirm_amendment'),ConfirmationOption('需要修订','revise_scope')),
-        blocking_surfaces=('agent_turn',),skippable=True,resolution_action='record_confirmation_answer',
-        resolution_params={'confirmation_type':'scope_confirmation','decision_kind':'goal_choice',
-            'missing_value':'具名旧项的本次范围变更','affected_operations':['confirm_named_scope_amendment'],
-            'necessary_scope_amendment':payload,'scope_amendment_binding':binding},data_version=version,spec_version=AMENDMENT_SCHEMA)
-
-
-def scope_amendment_is_current(record,*,context,scope):
-    from data_agent.agent.confirmation.models import ConfirmationStatus
-    from data_agent.agent.request_requirements import AMENDMENT_SCHEMA, AMENDMENT_SOURCE, load_confirmed_scope_requirements, scope_amendment_binding, necessary_scope_binding_version, verify_scope_amendment_targets
-    from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.confirmation.store import ConfirmationStore
-    from data_agent.config import get_config
-    from data_agent.session.history import load_canonical_history
-    try:
-        if record.source!=AMENDMENT_SOURCE or record.spec_version!=AMENDMENT_SCHEMA:return False
-        loaded=ConfirmationStore(get_config().sessions_resolved,context.session_id).read_only()
-        if loaded.integrity_status!='ok':return False
-        durable=loaded.records.get(record.confirmation_id)
-        if durable is not None:
-            for key in ('session_id','source','operation','resolution_action','data_version','spec_version','answer_mode','options'):
-                if getattr(record,key)!=getattr(durable,key):return False
-            if (encode(dict(record.resolution_params))!=encode(dict(durable.resolution_params))
-                    or isinstance(record,ConfirmationRecord) and any(getattr(record,k)!=getattr(durable,k)
-                        for k in ('status','version','response_id','response'))):return False
-            record=durable
-        elif isinstance(record,ConfirmationRecord):return False
-        status=getattr(record,'status',None)
-        if status in {ConfirmationStatus.SKIPPED,ConfirmationStatus.CANCELLED,ConfirmationStatus.EXPIRED,ConfirmationStatus.FAILED}:return False
-        payload=record.resolution_params['necessary_scope_amendment'];frozen=record.resolution_params['scope_amendment_binding']
-        if (record.session_id!=context.session_id or necessary_scope_binding_version(frozen)!=record.data_version
-                or scope is None or scope.phase=='error'):return False
-        history=load_canonical_history(context.session_id)
-        if status==ConfirmationStatus.RESOLVED:
-            if record.response!='confirm_amendment':return False
-            # Historical validity is pure original-store replay, not a current
-            # main frame or a copied projection. Fresh product/read guards stay
-            # independent; a closed record alone grants no execution authority.
-            effective=load_confirmed_scope_requirements(context.analysis_state,history,confirmation_records=loaded)
-            entries=[e for r in effective for e in r.get('recorded_scope_amendments',[])
-                     if e['confirmation_id']==record.confirmation_id and e['response_id']==record.response_id]
-            return bool(entries)
-        binding=scope_amendment_binding(context,scope,payload,history=history)
-        if binding is None or necessary_scope_binding_version(binding)!=record.data_version:return False
-        if binding['business_changes']!=frozen['business_changes']:return False
-        effective=load_confirmed_scope_requirements(context.analysis_state,history,confirmation_records=loaded)
-        verify_scope_amendment_targets(effective,payload)
-        return True
-    except (OSError,ValueError,KeyError,TypeError,PermissionError):return False
 
 
 # Confirmation candidate, card and continuation ownership migrated from AgentLoop.
@@ -1121,18 +800,12 @@ def suspend_confirmation(
         if any((request.question, request.options, request.context, request.multi_select,
                 request.confirmation_type, request.blocking_reason, request.state_updates,
                 request.related_spec_id, request.measurement_mapping,
-                request.reuse_decision_id, request.necessary_scope)):
+                request.reuse_decision_id)):
             raise ContractError('upload_object_binding', '附件对象提议不能混用其他确认或状态动作。')
         from data_agent.session.uploads import build_upload_object_binding_candidate
         from data_agent.agent.publication.turns import RequestFrame
         candidate = build_upload_object_binding_candidate(loop, frame or RequestFrame.capture(loop),
             request.upload_object_binding, turn_id=turn_id)
-        return request_confirmation(loop, candidate)
-    if request.necessary_scope:
-        from data_agent.agent.publication.turns import RequestFrame
-        candidate=build_necessary_scope_candidate(loop,frame or RequestFrame.capture(loop),
-            request.necessary_scope,turn_id=turn_id,
-            question=request.question,blocking_reason=request.blocking_reason)
         return request_confirmation(loop, candidate)
     # A top-level model mapping cannot cancel unresolved batch members.
     # Batch mappings stay unassessed; the existing per-question gate owns them.

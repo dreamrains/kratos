@@ -72,7 +72,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     from data_agent.agent.publication.turns import answer_owner
     owner = answer_owner(host['requirements'], source['request_id'])
     context = model_publication_context(host, loop.context.analysis_state, owner,
-                                        projection=read.projection, rows=read.rows,
+                                        rows=read.rows,
                                         completed_detail=deferred,
                                         source_claim_ids={row['claim_id'] for row in read.source_catalog.values()
                                                           if row.get('claim_id')})
@@ -129,12 +129,6 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
     registered = {ref['answer_id']: ref for ref in loop.context.analysis_state.accepted_answers}
     baseline_views = {aid: {'answer_ref': registered[aid]} for aid in context['answer_slots'].values()}
     admissions = read.admissions
-    from data_agent.agent.publication.presentation_scope import mechanical_settlements
-    selected = {ref for (_, ref), owners in admissions.items() if 'default' in owners.get(owner['id'], ())}
-    settled, pending = mechanical_settlements(owner, host['claims'], selected,
-                                             artifacts=host['artifacts'], effects=host['effects'])
-    if settled:
-        context['remaining_answer_obligations'] = [span['text'] for span in pending]
     eligible = {kind: set() for kind in available}
     for (kind, ref), owners in admissions.items():
         if ref not in deferred[kind] and any({'candidate', 'selected'} <= roles for roles in owners.values()):
@@ -384,7 +378,7 @@ def _share_slot_claim_metadata(context):
     return result
 
 
-def model_publication_context(host, state, owner, *, rows, projection, completed_detail,
+def model_publication_context(host, state, owner, *, rows, completed_detail,
                               source_claim_ids=()):
     """Project the issued catalogue; proofs never occupy model slots."""
     visible = {cid for req in host["requirements"] if not req["withdrawn"]
@@ -401,16 +395,9 @@ def model_publication_context(host, state, owner, *, rows, projection, completed
     if business:
         context['business_task'] = deepcopy(business)
     context["catalogue_fields"]=["id","kind","metrics","quantity","parameters","declared_delivery_ids"]
-    catalogue_ids = {row['id'] for row in rows}
-    context["delivery_projection"]={did:{"catalogue_ids":[ref for ref in r["catalogue_ids"] if ref in catalogue_ids],
-        "gap":r["gap"],"has_alternatives":r['has_alternatives']} for did,r in projection.items() if 'catalogue_ids' in r}
-    # Show only business-matched ownership. The complete predispatch step
-    # membership stays in immutable receipts and need not repeat on every row.
-    matched_ids = {}
-    for did, produced in context['delivery_projection'].items():
-        for cid in produced["catalogue_ids"]:
-            matched_ids.setdefault(cid, []).append(did)
-    rows = [dict(row, declared_delivery_ids=matched_ids.get(row['id'], [])) for row in rows]
+    # The complete predispatch step membership stays in immutable receipts and
+    # is not repeated on every catalogue row of the model view.
+    rows = [dict(row, declared_delivery_ids=[]) for row in rows]
     context["catalogue"]=[[row[k] for k in context["catalogue_fields"]] for row in rows if (set(row["artifact_ids"]) - completed_detail["artifact"]) or (set(row.get("effect_ids", [])) - completed_detail["effect"])]
     catalogue_by_claim={r["id"]:r for r in rows if r["claim_ids"]}
     tables = {"scopes":[],"limitations":[],"targets":[],"parameters":[]}
@@ -543,14 +530,13 @@ def _publication_service_for(loop, raw):
     _owned_snapshots._verify_publication_state(loop,snapshot.as_dict(),read)
     if (cache is None or cache.snapshot.digest!=snapshot.digest or cache.product_detail_paths!=read.product_detail_paths
             or cache.quantity_refs!=read.quantity_refs
-            or cache.delivery_projection != read.projection
 ):
         # One audit budget belongs to this turn even if a late snapshot changed.
         used=getattr(loop,"_publication_audit_used",False)
         cache=PublicationService(snapshot,auditor=None if used else lambda request: _review_once(loop,request),model_view_issue=getattr(loop,"_publication_model_view_issue",None),
             current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
             prior_context=read.review_context, execution_texts=read.execution_texts,
-            product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs, delivery_projection=read.projection)
+            product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
         loop._publication_service=cache
     return cache
 
@@ -747,8 +733,7 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
                                  current_request_id=(_owned_snapshots._publication_root(loop,snapshot.as_dict()) or {}).get('source_message_ref'),
                                  retained_text=retained_text, retained_presentation=retained_presentation,
                                  execution_texts=read.execution_texts,
-                                 product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs,
-                                 delivery_projection=read.projection)
+                                 product_detail_paths=read.product_detail_paths, quantity_refs=read.quantity_refs)
     composed = service.publish(draft)
     retained = composed.as_dict()
     actual = _published_product_refs(retained) if require_product or retain_from is not None else {}

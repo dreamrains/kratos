@@ -28,9 +28,6 @@ def _unit_declarations(state, receipt, name, versions):
               if r.get('lifecycle_status') == 'active' and r['id'] in receipt.get('requirement_ids', [])}
     required = set(receipt.get('required_delivery_ids', []))
     selected = {}
-    for req in active.values():
-        for delivery in req.get('necessary_deliveries', []):
-            selected[req['id'], delivery['id']] = (req, delivery, False)
     for delivery in receipt.get('execution_deliveries', []):
         req = active.get(delivery['requirement_id'])
         if req is None:

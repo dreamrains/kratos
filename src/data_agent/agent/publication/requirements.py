@@ -23,7 +23,7 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
         if req.get("origin") != _owned_request_context.ORIGIN:
             raise ContractError("legacy_requirements", "旧需求不转换为当前运行协议。")
         binding = deepcopy(bindings.get(req["id"], {}))
-        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","artifact_ids","effect_ids","open_purposes","gap","gap_context","pending_deliveries","uncovered_request_spans","obligation_origins"})
+        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","artifact_ids","effect_ids","open_purposes","gap","gap_context"})
         projected = dict(id=req["id"], text=req["original_text"], source_turn=req["source_message_ref"],
             claim_ids=[], artifact_ids=[], open_purposes=[], gap=None, withdrawn=req["lifecycle_status"] == "withdrawn")
         result.append(projected)
@@ -55,14 +55,6 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
                    else {"status":"not_computed","reason":"该需求尚无对应的成功计算或宿主交付绑定。"})
         projected.update(source_request=source, open_purposes=purposes, gap=gap,
             **{key: binding.get(key, []) for key in ('claim_ids','context_claim_ids','artifact_ids','effect_ids')})
-        # Project the original denominator, never reconstruct it from matched
-        # products or a producer's current declarations/progress.
-        if req.get('necessary_deliveries'):
-            projected['required_delivery_contracts'] = [{key: deepcopy(delivery[key])
-                for key in ('id','requirement_id','kind','label','scope')}
-                for delivery in req['necessary_deliveries']]
-        if req.get('necessary_delivery_refs'):
-            projected['required_delivery_refs'] = deepcopy(req['necessary_delivery_refs'])
         business_id=req.get('business_requirement_id')
         transition=req.get('business_request')
         if transition:
@@ -85,8 +77,6 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
                         for ref in state.hypothesis_sets if ref.get('business_requirement_id')==business_id],
                     'source_changes':[deepcopy(change) for change in changes
                         if change.get('operation')=='replace_source']}
-                if req.get('recorded_scope_amendments'):
-                    projected['business_context']['scope_amendments']=deepcopy(req['recorded_scope_amendments'])
                 # This is provenance, not a semantic choice or an active-pointer
                 # guess. The current first producer cannot erase prior tasks.
                 projected['business_context']['prior_tasks']=[{
@@ -96,13 +86,8 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
                     if r.get('request_root') and r.get('business_requirement_id')==r['id']
                     and r.get('lifecycle_status')=='active' and r['source_message_ref']!=req['source_message_ref']]
         if req.get('request_root'): projected['request_root'] = True
-        if req.get('request_root') and not req.get('source_answer_id'):
-            origins=binding.get('obligation_origins',_owned_request_requirements.business_obligation_origins(req))
-            if origins:projected['obligation_origins']=origins
-        if req.get('confirmed_necessary_scope'):
-            projected['necessary_scope']=deepcopy(req['confirmed_necessary_scope'])
         for key in ('product_claim_ids','product_artifact_ids','product_effect_ids','direct_product_refs',
-                    'gap_context','pending_deliveries','uncovered_request_spans'):
+                    'gap_context'):
             if binding.get(key):projected[key] = binding[key]
         if 'display_product_refs' in binding:
             projected['display_product_refs'] = binding['display_product_refs']
@@ -114,38 +99,12 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
     return result
 
 
-def project_current_uses(state, bindings, delivery_projection):
-    """Only actual fulfilled necessary items select current subject uses.
-
-    This read-only projection neither changes original matching/first
-    fulfillment nor requires a need to have been present in an older answer.
-    The runtime view owner alone rebuilds these selectors from native facts.
-    """
-    uses = []
-    for req in state.answer_requirements:
-        if req.get('lifecycle_status') != 'active':
-            continue
-        owned = set(bindings.get(req['id'], {}).get('claim_ids', []))
-        for delivery in req.get('necessary_deliveries', []):
-            projection = delivery_projection.get(delivery['id'])
-            if (delivery['kind'] != 'measurement' or projection is None or projection['gap']):
-                continue
-            for ref in projection['claim_ids']:
-                if ref in owned:
-                    uses.append({'requirement_id': req['id'], 'delivery_id': delivery['id'],
-                        'kind': 'claim', 'ref': ref, 'scope': deepcopy(delivery['scope']),
-                        'data_identities': deepcopy(req.get('source_data_identities', {}))})
-    return uses
-
-
-def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=(),catalogue_projection=None,
+def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None,product_gaps=(),catalogue_rows=None,
                       request_id=None,metadata_selection=None):
-    from data_agent.agent.publication.deliveries import matches_withdrawn_scope, project_deliveries
-    from data_agent.agent.delivery_contracts import OPEN_KINDS
-    if catalogue_projection is None:
-        catalogue_projection=project_deliveries(state.answer_requirements,claims,artifacts,effects=effects,
-                                               product_gaps=product_gaps,state=state,metadata_selection=metadata_selection)
-    catalogue_rows, projection = catalogue_projection
+    """Bind each active requirement to its request's verified products and real gaps."""
+    from data_agent.agent.publication.deliveries import catalogue, matches_withdrawn_scope
+    if catalogue_rows is None:
+        catalogue_rows = catalogue(claims, artifacts, effects, state=state)
     source_answers = source_answers or {}
     rendered = {aid: rendered_product_refs(answer) for aid, answer in source_answers.items()}
     bindings={}
@@ -189,60 +148,20 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                     and e['action']==transition['action'] and e['arguments']==transition['arguments']
                     and owned[e['receipt_id']][0].get('request_requirement_id')==req['id']
                     and e['object'].get('identity',{}).get('business_requirement_id')==transition['owner_id']]
-
-            # A selected revision can retain the original delivery identity.
-            explicit = [projection[d['id']] for d in [*req.get('necessary_deliveries', []), *_owned_request_requirements.business_delivery_proposals(req)] if d['kind'] not in OPEN_KINDS and d['kind'] != 'hypothesis']
-            explicit.extend(projection[need] for need in req.get('necessary_delivery_refs', []) if need in projection)
-            resolved = [p for p in explicit if not p['has_alternatives']]
-            declared=[]
-            for origin in req.get('request_obligations',()):
-                item={key:deepcopy(origin[key]) for key in ('source','kind')}
-                if origin['delivery']['kind'] not in OPEN_KINDS and origin['delivery']['kind'] != 'hypothesis':
-                    product=projection[origin['delivery']['id']]
-                    refs=([ref for key in ('claim_ids','artifact_ids','effect_ids') for ref in product[key]]
-                          if not product['has_alternatives'] else [])
-                    item['products']=list(dict.fromkeys(refs))
-                item['proposed_delivery']=deepcopy(origin['delivery'])
-                if item not in declared:declared.append(item)
-            origins = declared + _owned_request_requirements.business_obligation_origins(req)
-            necessary = [*req.get('necessary_deliveries', ())]
-            necessary.extend(d for owner in state.answer_requirements for d in owner.get('necessary_deliveries', ())
-                             if d['id'] in req.get('necessary_delivery_refs', ()))
-            for delivery in necessary:
-                if delivery['kind'] == 'hypothesis':
-                    origins.append({'source': {'start': 0, 'end': len(req['original_text'])},
-                                    'kind': 'result', 'proposed_delivery': deepcopy(delivery)})
-            if origins: binding['obligation_origins'] = origins
-            for key in ('claim_ids', 'artifact_ids', 'effect_ids'):
-                binding[key] = list(dict.fromkeys([*binding.get(key,()),*(ref for p in resolved for ref in p[key])]))
-            from .deliveries import hypothesis_delivery_members
-            hypothesis_parts = [g['semantic_part'] for g in product_gaps if g.get('semantic_part')
-                and g.get('business_requirement_id') == business
-                and g.get('public_context', {}).get('source_current') is True]
-            expected = {**original.get('source_data_identities', {}), **req.get('source_data_identities', {})}
-            for origin in origins:
-                delivery = origin.get('proposed_delivery')
-                if delivery and delivery['kind'] == 'hypothesis':
-                    for _, refs in hypothesis_delivery_members(delivery, hypothesis_parts, claims, expected, rows=catalogue_rows):
-                        binding['claim_ids'].extend(ref for ref in refs if ref not in binding['claim_ids'])
             # Same-owner verified products may be selected for the body even
-            # when a producer declared a larger compound output. Neither step
-            # deliveries nor the original necessary denominator filters these
-            # choices. Scope/source/withdrawal checks above remain authoritative;
-            # the same one review judges what the retained body actually covers.
+            # when a producer declared a larger compound output. Scope, source
+            # and withdrawal checks above stay authoritative; the same one
+            # review judges what the retained body actually covers.
             allowed = set(binding['context_claim_ids'])
             binding['product_claim_ids'] = list(dict.fromkeys(cid
                 for row in catalogue_rows
                 for cid in row['claim_ids'] if cid in allowed))
             visible = allowed | set(binding['product_artifact_ids']) | set(binding['product_effect_ids'])
             from data_agent.agent.publication.presentation_scope import presentation_products
-            display, direct = presentation_products(req, catalogue_rows, owner_receipts, business=original,
-                                                    receipt_owners=receipt_owners, request_id=request_id)
-            binding['direct_product_refs'] = list(dict.fromkeys(ref for ref in
-                [*direct, *binding['claim_ids'], *(ref for p in resolved
-                             for key in ('claim_ids', 'artifact_ids', 'effect_ids') for ref in p[key]),
-                  *(ref for origin in declared for ref in origin.get('products',()))]
-                if ref in visible))
+            display = presentation_products(req, catalogue_rows, owner_receipts, business=original,
+                                             receipt_owners=receipt_owners)
+            binding['direct_product_refs'] = list(dict.fromkeys(ref for ref in binding.get('claim_ids', ())
+                                                                 if ref in visible))
             binding['display_product_refs'] = list(dict.fromkeys(ref for ref in
                 [*display, *binding['direct_product_refs']] if ref in visible))
             if unavailable and not (binding['context_claim_ids'] or binding['product_artifact_ids']):
@@ -252,28 +171,18 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
                 # private rows come only from this collect's trust failure and
                 # are never published as usable claims or durable proof grants.
                 failed_rows=[g['_source_product'] for g in unavailable if '_source_product' in g]
-                _,requested_failed=presentation_products(req,failed_rows,owner_receipts,business=original,
-                                                         receipt_owners=receipt_owners, request_id=request_id)
+                requested_failed=presentation_products(req,failed_rows,owner_receipts,business=original,
+                                                         receipt_owners=receipt_owners)
                 if requested_failed:
                     binding['gap']={'status':'evidence_insufficient',
                         'reason':'原请求所需实际产物的当前来源证明不可核，不能把未核原件当作可用结果。'}
-            # A model's business proposal is still interpreted by the one
-            # review. Its missing optional sibling cannot become a hard
-            # request gap before that review accepts the proposed duty.
-            # Confirmed necessities and actual provenance failures remain
-            # host-owned; accepted open proposals are settled on their exact
-            # retained products by the existing composition owner.
-            necessary_ids={d['id'] for d in necessary}
-            hard=[projection[did] for did in necessary_ids if did in projection]
-            from .deliveries import projected_gap
-            binding['gap'] = projected_gap(hard, binding.get('gap'))
-            # Available products cannot create either a mandatory knowledge
-            # paragraph or an unconditional requirement to compute. The
-            # original request's one review judges conditional unknowns too.
+            # Available products cannot create an unconditional requirement to
+            # compute; the original request's one review judges conditional unknowns too.
             dependency = req.get('source_binding', {}).get('stale_source_dependencies')
             if dependency:
                 binding['gap'] = {'status': 'evidence_insufficient', 'reason': '原业务所需派生对象仍依赖旧版来源，须在新来源重建。'}
             continue
+
     # A rewrite can reuse only the exact products of the staged accepted
     # answer. Its style shares the root's verified context and adds no duty.
     by_id = {r['id']: r for r in state.answer_requirements

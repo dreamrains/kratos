@@ -330,24 +330,14 @@ def public_effect(effect, claims):
 
 
 def continuation_requirement_identity(requirement):
-    """Original duty identity, separate from offered execution candidates."""
+    """Original request identity, separate from offered execution candidates."""
     keys = ('id', 'text', 'source_turn', 'source_request', 'withdrawn', 'request_root',
-        'answer_constraint', 'answer_style', 'necessary_scope',
+        'answer_constraint', 'answer_style',
         'business_request', 'business_continuation', 'required_business_effects')
     identity = {key: deepcopy(requirement[key]) for key in keys if key in requirement}
-    # Necessary definitions precede execution. Candidate product IDs change
-    # when another legal producer runs and cannot redefine the original duty.
-    # An old AA without a nonempty definition cannot guess that new duty;
-    # empty optional projections retain their historical absent equivalent.
-    for key in ('required_delivery_contracts', 'required_delivery_refs'):
-        if requirement.get(key):
-            identity[key] = deepcopy(requirement[key])
-    if requirement.get('obligation_origins'):
-        identity['obligation_origins']=[{key:deepcopy(value) for key,value in row.items() if key!='products'}
-                                        for row in requirement['obligation_origins']]
     business = requirement.get('business_context')
     if business is not None:
         identity['business_context'] = {key: deepcopy(business[key]) for key in (
             'owner_id', 'original_request', 'source_data_identities', 'effective_changes',
-            'source_changes', 'scope_amendments', 'hypothesis_sets') if key in business}
+            'source_changes', 'hypothesis_sets') if key in business}
     return identity
