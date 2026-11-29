@@ -170,8 +170,13 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
                 if case in {'proposed_program_effect','proposed_native_effect'}:
                     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                     from tests.support.publication_runtime import public_product_slots
+                    filters=[{'kind':'effect','action':'run_python'}]
+                    if case=='proposed_native_effect':
+                        # The default-product ledger exits (P4-02): the author
+                        # marks the original request's own results as well.
+                        filters.append({'kind':'claim','tool':'describe_dataset'})
                     return self._response(calls=[('submit_answer',{'content':[],
-                        'products':public_product_slots(view,[{'kind':'effect','action':'run_python'}])})])
+                        'products':public_product_slots(view,filters)})])
                 return super()._draft(messages,system,*args,**kwargs)
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
             from tests.support.publication_runtime import public_product_slots
@@ -180,8 +185,17 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
                 slots=[slot for slot,row in model_product_slots(view).items() if row['kind']=='claim']
                 assert len(slots)==3
             else:
-                slots=public_product_slots(view,[{'kind':'effect','action':'run_python'}])
-                assert len(slots)==1
+                if case=='bound_native_effect':
+                    # The default-product ledger exits (P4-02). This session binds
+                    # every same-shape result of the reused request to one owner,
+                    # so the author cannot pick this turn's claims from the view
+                    # alone (the P4-11 carrier gap); it selects all offered
+                    # products exactly like the bound_native path does.
+                    slots=public_product_slots(view)
+                else:
+                    effect,=public_product_slots(view,[{'kind':'effect','action':'run_python'}])
+                    slots=[effect]
+                assert len(slots)==1 or case=='bound_native_effect'
             return self._response(calls=[('submit_answer',{'content':[],'products':slots})])
         def _audit_response(self,request):
             self.trace.append('program_only_review',request=request)

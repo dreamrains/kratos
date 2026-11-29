@@ -15,25 +15,6 @@ from .renderer import Renderer
 from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context
 
 
-def supported_open_goals(requirements, goal_ids, purpose, *, pure_consultation=False):
-    """The sole host purpose/context admission rule for the section's own owners."""
-    selected={rid:requirements[rid] for rid in goal_ids if rid in requirements and not requirements[rid]['withdrawn']}
-    if purpose is None:
-        # A block without an author purpose is owned by its section's requirements;
-        # the one review checks relevance, evidence and coverage.
-        return list(selected)
-    contextual={'interpretation','limitation'}
-    if purpose=='conditional_action' and not any(purpose in r['open_purposes'] for r in selected.values()):
-        contextual.add(purpose)
-    # Native prose types classify the submitted content, not four additional
-    # mandatory goals. The canonical request owns them all; its original single
-    # review still checks relevance, evidence and whole-request coverage.
-    return [rid for rid,r in selected.items() if (r.get('request_root') and purpose in PURPOSES)
-        or (pure_consultation and purpose in PURPOSES)
-        or bool(r.get('answer_style')) and purpose in PURPOSES
-        or purpose in r['open_purposes']
-        or purpose in contextual and r.get('context_claim_ids',r['claim_ids'])
-        or r['gap'] is not None and purpose in {'limitation','conditional_action'}]
 
 
 def _assembly_origin(node):
@@ -179,14 +160,10 @@ class PublicationService:
                     else:
                         node["requirement_ids"] = owners
                 elif part["kind"] == "text":
-                    if part['purpose'] == 'conditional_action' and all(
-                            active[rid].get('gap_context', {}).get('next_step') == 'upload_dataset'
-                            and not active[rid].get('claim_ids') for rid in rids):
-                        continue  # The gap renderer owns the requested single action.
-                    supported_rids = supported_open_goals(active,rids,part['purpose'],pure_consultation=pure_consultation)
-                    if not supported_rids:
-                        error = ("unrequested_purpose","片段不属于当前需求的开放交付。")
-                    elif any(cid not in claims or not any(cid in active[rid].get("context_claim_ids",active[rid]["claim_ids"]) for rid in supported_rids)
+                    # The section's own requirements own every text block; the one
+                    # review checks relevance, evidence and whole-request coverage.
+                    supported_rids = rids
+                    if any(cid not in claims or not any(cid in active[rid].get("context_claim_ids",active[rid]["claim_ids"]) for rid in supported_rids)
                              for cid in part["claim_refs"]):
                         error = ("unbound_text_claim","开放片段引用不属于该目标的当前同范围解释证据。")
                     else:
