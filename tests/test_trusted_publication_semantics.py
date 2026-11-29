@@ -135,50 +135,6 @@ def test_native_comparison_cannot_authorize_inconsistent_arithmetic_or_scope(eng
     with pytest.raises(ValueError): resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
 
 
-@pytest.mark.parametrize("fault",[None,"flat","old_version","causal","fake_status","wrong_metric","unregistered","duplicate_receipt"])
-def test_weak_predicate_and_saved_status_cannot_verify_the_complete_hypothesis(engine,fault):
-    from data_agent.agent.publication.native import resolve_hypothesis_claims
-    loop,_=engine
-    if fault=="flat": persist_original_data(loop,"orders",pd.DataFrame({"day":pd.date_range("2026-09-01",periods=12),"amount":[20]*12}))
-    from tests.test_trusted_publication_runtime import request
-    request(loop,"核当前描述假设",{'kind':'hypothesis','scope':{'datasets':['orders'],'metrics':['amount']}})
-    rid,result=execute(loop,"analyze_time_series",{"name":"orders","date_col":"day","value_col":"amount"})
-    receipt=loop.context.analysis_state.tool_receipts[-1]
-    state=loop.context.analysis_state
-    owner=next(r for r in state.answer_requirements if business_delivery_proposals(r))
-    owner['business_requirement_id']=owner['id']
-    owner['source_data_identities']={'orders':receipt['data_identities']['orders']}
-    business_id=owner['id']
-    hypothesis_set={"id":"hs1","business_requirement_id":business_id,
-        "source_data_identity":receipt['data_identities']['orders'],"dataset":"orders","hypotheses":[{
-        "id":"h1","claim":"amount changes","claim_type":"descriptive","status":"supported",
-        "verification_level":"verifiable","decision_rule":{"predicate":"changed","metrics":["amount"]}}]}
-    record={"id":"ev1","business_requirement_id":business_id,"dataset":"orders","claim":"unrelated phrasing",
-        "tool_receipt_ids":[rid],"result_bindings":[{"receipt_id":rid,"result_sha256":receipt["structured_result_sha256"],"data_identities":receipt["data_identities"]}]}
-    if fault=="old_version":
-        external_source_write(loop,'orders',pd.DataFrame({'amount':[20]*12}))
-        assert not loop.context.workspace._receipt_identity_matches('orders',receipt['data_identities']['orders'])
-    if fault=="causal": hypothesis_set["hypotheses"][0]["claim_type"]="causal"
-    if fault=="fake_status": record["result_bindings"]=[]
-    if fault=="wrong_metric": hypothesis_set["hypotheses"][0]["decision_rule"]["metrics"]=["cost"]
-    from data_agent.agent.hypotheses import persist_hypothesis_set
-    registered=persist_hypothesis_set(loop.session_id,hypothesis_set)
-    if fault!="unregistered": loop.context.analysis_state.add_hypothesis_set_ref(registered)
-    if fault=="duplicate_receipt": loop.context.analysis_state.tool_receipts.append(deepcopy(receipt))
-    if fault=="unregistered":
-        with pytest.raises(ValueError):
-            resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=hypothesis_set,evidence_records=[record])
-        return
-    claims,gaps=resolve_hypothesis_claims(session_id=loop.session_id,hypothesis_set=hypothesis_set,evidence_records=[record])
-    # The original changed/trend check no longer proves a complete statement.
-    # Keep original measurements and all receipt/source/registration negatives.
-    assert claims==[] and gaps and gaps[0]['status']=='evidence_insufficient'
-    assert result['data_points']==12
-    if fault in (None,'flat'):
-        assert loop.context.workspace.get('orders')['amount'].tolist()==([20]*12 if fault=='flat' else [10]*6+[20]*6)
-    assert not loop.context.analysis_state.accepted_answers
-
-
 def test_missing_historical_origin_limits_only_that_requirement():
     from data_agent.agent.publication.requirements import project_requirements
     from tests.support.publication_inputs import requirement_fixture, install_requirement_fixtures

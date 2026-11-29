@@ -1341,8 +1341,7 @@ def _verify_publication_state(loop, host, read):
             or read.active_requirements != encode([req for req in state.answer_requirements
                                                    if req.get('lifecycle_status') == 'active'])):
         raise ContractError('publication_revision', '终局生成后原需求内容已变化。')
-    if current_confirmation_refs(loop, current_request=True,
-                                 requirements=host['requirements']) != host['confirmation_refs']:
+    if current_confirmation_refs(loop, current_request=True) != host['confirmation_refs']:
         raise ContractError('publication_confirmation', '终局生成后确认身份已变化。')
 
 def _verify_publication_origins(loop, host, messages, read_sources):

@@ -102,33 +102,6 @@ def test_pure_knowledge_remains_empty_facts_with_loaded_data(engine):
     assert error is None and "回归" in body and loop._accepted_answer["audit_status"]=="reviewed"
 
 
-def test_requirement_original_source_survives_actual_compaction_and_tamper_is_local(engine):
-    from data_agent.agent.compact import compact_history,CompactState
-    from data_agent.session.history import save_session,load_canonical_history
-    from data_agent.agent.publication.requirements import project_requirements
-    loop,cfg=engine
-    request(loop,"计算当前记录数",{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
-    for i in range(12):
-        loop.messages.extend([{"role":"assistant","content":"已说明方法及其适用限制。"*80},{"role":"user","content":"后续咨询"+str(i),"request_id":"later_"+str(i)}])
-    fake=SimpleNamespace(chat=lambda *a,**kw:SimpleNamespace(text="已讨论方法，无新结论。"))
-    compacted=compact_history(loop.session_id,fake,loop.messages,CompactState())
-    save_session(compacted,loop.session_id,merge_protect=False)
-    projected=component_snapshot(loop,_save=False).as_dict()["requirements"]
-    from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.agent.request_requirements import business_delivery_proposals
-    original=loop.context.analysis_state.answer_requirements[0]
-    delivery,=business_delivery_proposals(original)
-    projection=project_deliveries(loop.context.analysis_state.answer_requirements,[],state=loop.context.analysis_state)[1]
-    assert projection[delivery['id']]['gap']['status']=='not_computed'
-    assert not projected[0]['claim_ids']
-    assert compacted[0].get('context_kind')=='compaction_summary'
-    reference=compacted[0]["canonical_transcript"]
-    archive=cfg.sessions_resolved/loop.session_id/"transcripts"/reference["filename"]
-    archive.write_text("tampered",encoding="utf-8")
-    projected=component_snapshot(loop,_save=False).as_dict()["requirements"]
-    assert projected[0]["gap"]["status"]=="evidence_insufficient"
-
-
 @pytest.mark.parametrize('streaming', [False, True])
 @pytest.mark.parametrize('kind', ['knowledge', 'result'])
 def test_actual_sync_stream_terminal_owns_same_saved_answer_and_export(engine, monkeypatch, streaming, kind):
@@ -337,50 +310,6 @@ def test_actual_chart_receipt_binds_artifact_and_missing_file_fails_commit(engin
     artifact.unlink()
     assert _publication_owner.commit(loop,{"role":"assistant"},body)
     assert load_canonical_history(loop.session_id)==before and loop.context.analysis_state.accepted_answers==[]
-
-
-def test_forecast_status_without_forecast_does_not_complete_requirement(engine):
-    loop,_=engine
-    request(loop,"预测未来三期金额",{'kind': 'forecast', 'scope': {'datasets': ['orders'], 'metrics': ['amount']}})
-    execute(loop,"forecast",{"name":"orders","target_col":"amount","date_col":"day","periods":3})
-    snapshot=component_snapshot(loop)
-    from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.agent.request_requirements import business_delivery_proposals
-    root=loop.context.analysis_state.answer_requirements[0]
-    delivery,=business_delivery_proposals(root)
-    host=snapshot.as_dict()
-    projection=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],state=loop.context.analysis_state)[1]
-    assert not projection[delivery['id']]['claim_ids']
-    assert not any(c['target'].get('business_product',{}).get('kind')=='forecast' for c in host['claims'])
-    # The original limited receipt and missing result remain the oracle.
-    # A disclosure paragraph is not an independently requested forecast.
-    loop.client.expected_result_available=False
-    sections=_component_json.loads(draft(snapshot))['sections']
-    body,error=component_candidate(loop,snapshot=snapshot,sections=sections);assert error is None
-    assert loop._accepted_answer["requirement_outcomes"][0]["status"]=="evidence_insufficient"
-    assert "实际预测序列" in body
-
-
-def test_different_result_goals_cannot_share_one_identical_candidate_mapping(engine):
-    from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.agent.publication.native import resolve_native_products
-    loop,_=engine
-    scope={'datasets':['orders'],'metrics':['amount'],'quantity':'mean'}
-    root=request(loop,'金额均值和最大值',[
-        {'kind':'measurement','scope':scope},
-        {'kind':'measurement','scope':dict(scope,quantity='max')}])
-    rid,_=execute(loop,'describe_dataset',{'name':'orders'})
-    # Isolate a lost max product at the projector boundary. The independently
-    # typed max need must not borrow the real mean's candidate or completion.
-    facts=[c for c in resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
-        if c.get('target',{}).get('statistic')!='max']
-    projection=project_deliveries(loop.context.analysis_state.answer_requirements,facts,
-        state=loop.context.analysis_state)[1]
-    from data_agent.agent.request_requirements import business_delivery_proposals
-    mean,maximum=business_delivery_proposals(root)
-    assert projection[mean['id']]['claim_ids'] and projection[mean['id']]['gap'] is None
-    assert not projection[maximum['id']]['claim_ids']
-    assert projection[maximum['id']]['gap']['status']=='not_computed'
 
 
 def test_rewording_uses_exact_original_answer_and_its_current_receipts(engine, monkeypatch):

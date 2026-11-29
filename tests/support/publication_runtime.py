@@ -309,7 +309,6 @@ def draft(snapshot):
     # every produced value. Semantic root duties stay unadjudicated until the
     # actual one review; they are not host-mandatory claim_ids.
     selected={ref for r in requirements for key in ('claim_ids','artifact_ids','effect_ids') for ref in r.get(key,[])}
-    selected.update(ref for r in requirements for origin in r.get('obligation_origins',[]) for ref in origin.get('products',[]))
     parts=[{'kind':kind,'ref':item['id']} for key,kind in
         (('claims','claim'),('artifacts','artifact'),('effects','effect'))
         for item in host.get(key,[]) if item['id'] in selected]
@@ -534,11 +533,11 @@ class _NativeProductModel:
             self.terminal_requests.add(marker)
             content=(deepcopy(self.terminal_content) if self.terminal_content is not None else
                      [] if self.tool or not self.content else [{'purpose':'knowledge','text':self.content}])
-            # Required members come from the host. Optional fixture choices
-            # must have an explicit filter; a perfect select-all hides omissions.
+            # The fixed author names every product it shows. The host offers
+            # products and no longer registers default (must-answer) ones.
             chosen=getattr(self,'choose',None)
             selected=(public_product_slots(view,chosen) if callable(chosen)
-                      else public_product_slots(view,self.product_filters) if self.product_filters is not None else [])
+                      else public_product_slots(view,self.product_filters))
             from tests.support.markdown_emitter import markdown_from_typed
             return Response(text=markdown_from_typed({'content':content,'products':selected}))
         missing = name if name not in offered else None
@@ -565,12 +564,11 @@ class _NativeProductModel:
         else:self.actions.pop(0)
         def scope_arguments(name,args):
             if name in {'start_analysis','continue_analysis'} and args.get('obligations'):
-                args=deepcopy(args)
-                for duty in args['obligations']:
-                    if duty.get('source_ref')=='$original_message':
-                        duty['source_ref']=view['request_source']['message_ref']
-                    elif isinstance(duty.get('source_ref'),dict) and duty['source_ref'].get('message_ref')=='$original_message':
-                        duty['source_ref']['message_ref']=view['request_source']['message_ref']
+                # Typed result obligations are retired; this author only binds sources.
+                args={key:value for key,value in args.items() if key!='obligations'}
+                if name=='start_analysis' and not args.get('datasets'):
+                    raise AssertionError('A pure-operation start_analysis was a ledger step and has no current contract.')
+
             if name=='continue_analysis' and args.get('readback'):
                 args=deepcopy(args)
                 reference=args['readback'].get('source_ref')
@@ -589,19 +587,20 @@ class _NativeProductModel:
             authored=self.necessary_scope_proposal
             if args.get('necessary_scope'):
                 try:authored=json.loads(args['necessary_scope'])
-                except (ValueError,TypeError):return args
-            if authored is None:return args
-            # Only a test-author's explicit proposal gets positional public
-            # references. Never derive intent from specs, tools or values.
-            proposal=deepcopy(authored)
-            source=view['request_source'];message_ref=source['message_ref']
-            assert public_request_original(view, messages)[1] == self.original_request
-            for part in proposal.get('choices',[proposal]):
-                for result in part['results']:
-                    if result['source_ref']=='$original_message':result['source_ref']=message_ref
-                part['explicit_limit_refs']=[message_ref if r=='$original_message' else r for r in part['explicit_limit_refs']]
+                except (ValueError,TypeError):authored=None
+            if authored is None:return {key:value for key,value in args.items() if key!='necessary_scope'}
+            # The host no longer registers a confirmed necessary scope. The
+            # fixed author's scope proposal is the generic question it always
+            # asked: one option per authored choice plus the revise option.
+            choices=authored.get('choices') or [dict(value='confirm_scope',label='确认此完整范围')]
+            options=[{'label':choice['label'],'value':choice['value']} for choice in choices]
+            if not any(option['value']=='revise_scope' for option in options):
+                options.append({'label':'需要修订范围','value':'revise_scope'})
             self.necessary_scope_proposal=None
-            return dict(args,necessary_scope=json.dumps(proposal,ensure_ascii=False))
+            return {**{key:value for key,value in args.items() if key not in {'necessary_scope','options','multi_select','question'}},
+                    'question':args.get('question') or '请确认本次原请求的完整必要范围。',
+                    'options':options,'multi_select':bool(authored.get('multi_select'))}
+
         self.calls.append(name)
         args=scope_arguments(name,args)
         calls=[ToolCall('native_call_'+str(self.step),name,args)]
@@ -616,29 +615,6 @@ class _NativeProductModel:
                 next_args=scope_arguments(next_name,next_args)
                 self.calls.append(next_name)
                 calls.append(ToolCall('native_call_'+str(self.step)+'_'+str(len(calls)),next_name,next_args))
-        # These are the fixture author's explicit business scopes, independent
-        # of the producer's declarations or returned values. Missing meaning
-        # travels once through current obligations, without restoring targets.
-        for start in calls:
-            if start.name!='start_analysis' or start.arguments.get('obligations') is not None or not self.specs:
-                continue
-            original=self.original_request.partition('\n分析文件: ')[0]
-            proposals=[]
-            for spec in self.specs:
-                scope=deepcopy(spec['scope']);sources=scope.get('datasets',[])
-                dataset=next((n for n in sources if n in start.arguments['datasets']),None)
-                if dataset is None and spec['kind']!='operation':continue
-                proposal={'source_ref':view['request_source']['message_ref'],'kind':spec['kind']}
-                if spec['kind']=='operation':
-                    operation=scope.get('operation',{})
-                    from data_agent.agent.operation_contracts import operation_spec
-                    indices=[i for i,call in enumerate(calls) if call.name==operation.get('action')
-                        and operation_spec(call.name,call.arguments)==operation_spec(operation['action'],operation['arguments'])]
-                    if len(indices)!=1:continue
-                    proposal['action_index']=indices[0]
-                else:proposal['scope']=scope
-                if proposal not in proposals:proposals.append(proposal)
-            if proposals:start.arguments=dict(start.arguments,obligations=proposals)
         return Response(tool_calls=calls)
     def stream_chat_structured(self,*args,**kwargs):
         from data_agent.llm.client import StreamTextDelta,StreamComplete

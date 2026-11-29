@@ -69,7 +69,7 @@ def compose_component(service, *, sections=(), selected=None, issues=()):
 
 def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, requirement_ids=None, _save=True, observed_projection=None):
     from data_agent.agent.publication.contracts import HostSnapshot
-    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.publication.requirements import project_requirements
     from data_agent.agent.publication.requirements import project_requirements
     from data_agent.agent.publication.products import collect_products
     from data_agent.agent.request_context import current_request_root
@@ -80,7 +80,6 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
         from data_agent.agent.publication.snapshots import snapshot_for_turn
         assert bindings is None and not confirmation_refs and not hypotheses and not verified_limits and data_identities is None
         snapshot=snapshot_for_turn(loop,_save=_save)
-        if observed_projection is not None:observed_projection.update(deepcopy(loop._publication_runtime.projection))
         return snapshot
     if _save:loop._auto_save()
     history=load_canonical_history(loop.session_id)
@@ -99,15 +98,20 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
     try:
         claims,artifacts,gaps,_,effects=collect_products(state,loop.session_id,
             receipt_ids=receipt_ids,hypothesis_refs=state.hypothesis_sets)
-        rows,projection=project_deliveries(state.answer_requirements,claims,artifacts,
-            effects=effects,product_gaps=gaps,state=state)
+        from data_agent.agent.publication.deliveries import catalogue
+        rows=catalogue(claims,artifacts,effects,state=state)
         if bindings is None:
             from data_agent.agent.publication.requirements import bind_requirements
             bindings=bind_requirements(state,claims,artifacts,effects=effects,
-                product_gaps=gaps,catalogue_projection=(rows,projection))
+                product_gaps=gaps,catalogue_rows=rows)
+            # The fixed author names the products its authored specs describe. The
+            # choice enters through the public binding input; the host registers no duty.
+            for rid,chosen in authored_products(state,rows).items():
+                binding=bindings.setdefault(rid,{})
+                for kind,key in (('claim','claim_ids'),('artifact','artifact_ids'),('effect','effect_ids')):
+                    binding[key]=list(dict.fromkeys([*binding.get(key,()),*chosen[kind]]))
     finally:
         loop.context.turn_requirement_ids=prior_selection
-    if observed_projection is not None:observed_projection.update(deepcopy(projection))
     requirements=project_requirements(state,history,bindings)
     for requirement in requirements:
         requirement['verified_limits']=deepcopy((verified_limits or {}).get(requirement['id'],[]))
@@ -118,6 +122,39 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
             if data_identities is None else data_identities),
         uses_result_context=bool(claims or artifacts or effects),
         confirmation_refs=list(confirmation_refs))
+
+
+def authored_products(state, rows):
+    """Products matching the specs the fixed author wrote (test-side only).
+
+    The authored specs stay in the analysis state as inert fixture data. The
+    host reads no duty from them; this helper only names what the author shows.
+    """
+    from data_agent.agent.delivery_contracts import OPEN_KINDS
+    from data_agent.agent.publication.deliveries import matches
+    from data_agent.agent.request_requirements import admitted_business_receipts
+    result = {}
+    for req in state.answer_requirements:
+        if req.get('lifecycle_status') != 'active':
+            continue
+        proposals = [origin['delivery'] for origin in req.get('request_obligations', ())]
+        if not proposals:
+            continue
+        business = req.get('business_requirement_id', req['id'])
+        original = next((r for r in state.answer_requirements if r['id'] == business), req)
+        owned = {rid for rid, _ in admitted_business_receipts(state, req, original).values()}
+        expected = req.get('source_data_identities', {})
+        chosen = {'claim': [], 'artifact': [], 'effect': []}
+        for row in rows:
+            if not set(row['receipt_ids']) <= owned:
+                continue
+            if any(delivery['kind'] not in OPEN_KINDS | {'hypothesis'}
+                   and matches(delivery, row, expected, explicit=True) for delivery in proposals):
+                for kind, key in (('claim', 'claim_ids'), ('artifact', 'artifact_ids'), ('effect', 'effect_ids')):
+                    if row.get(key):
+                        chosen[kind].extend(row[key])
+        result[req['id']] = chosen
+    return result
 
 
 def confirmed_component_snapshot(loop, *, requirement_ids=None):
@@ -134,7 +171,7 @@ def confirmed_component_snapshot(loop, *, requirement_ids=None):
     return component_snapshot(loop,confirmation_refs=refs,requirement_ids=requirement_ids)
 
 
-def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=(), delivery_projection=None):
+def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()):
     from data_agent.agent.publication.runtime import _review_once, _record_candidate
     from data_agent.agent.publication.service import PublicationService
     from data_agent.agent.publication.facts import execution_parameter_texts
@@ -146,20 +183,11 @@ def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()
     current_read=read if read is not None and read.snapshot.digest==snapshot.digest else None
     disclosure=current_read.review_context.get('current_disclosure') if current_read is not None else None
     quantities=current_read.quantity_refs if current_read is not None else None
-    if delivery_projection is not None:
-        projection=delivery_projection
-    elif current_read is not None:
-        projection=current_read.projection
-    else:
-        from data_agent.agent.publication.deliveries import project_deliveries
-        host=snapshot.as_dict()
-        _,projection=project_deliveries(loop.context.analysis_state.answer_requirements,
-            host['claims'],host['artifacts'],effects=host['effects'],state=loop.context.analysis_state)
     if (service is None or service.snapshot.digest!=snapshot.digest or service.current_disclosure!=disclosure
-            or service.quantity_refs!=quantities or service.delivery_projection!=projection):
+            or service.quantity_refs!=quantities):
         service=PublicationService(snapshot,auditor=lambda request:_review_once(loop,request),
             prior_context=current_read.review_context if current_read is not None else None,
-            quantity_refs=quantities, delivery_projection=projection,
+            quantity_refs=quantities,
             execution_texts=execution_parameter_texts(loop.context,snapshot.as_dict()),
             product_detail_paths=current_read.product_detail_paths if current_read is not None else None,
             model_view_issue=getattr(loop,'_publication_model_view_issue',None))
@@ -167,6 +195,7 @@ def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()
         execution_texts=service.execution_texts)
     answer=service.publish(prepared)
     loop._publication_service=service
+
     loop._component_history=history
     return _record_candidate(loop,prepared,answer)
 

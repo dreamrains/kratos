@@ -18,9 +18,9 @@ def _v2_compare_args():
     return {"name":"orders","date_col":"day","metrics":"amount","period_a":"2026-09-01~2026-09-06","period_b":"2026-09-07~2026-09-12"}
 
 
-def _host_answer(host,payload=None,*,auditor=None,delivery_projection=None):
+def _host_answer(host,payload=None,*,auditor=None):
     document=payload if payload is not None else json.loads(_v2_draft(host))
-    return compose_component(PublicationService(host,auditor=auditor,delivery_projection=delivery_projection),sections=document['sections']).as_dict()
+    return compose_component(PublicationService(host,auditor=auditor),sections=document['sections']).as_dict()
 
 
 def _claim_override(loop,host,**fields):
@@ -96,9 +96,8 @@ def _open_answer(host,text,disposition,*,claim_refs=None,runs=None,unbound=False
         decisions=[{'part_id':p['part_id'],'disposition':disposition,'reason':'原独立语义案例的冻结局部裁决','evidence_refs':p.get('support_refs') or p['requirement_ids']} for p in payload['parts']]
         for part,row in zip(payload['parts'],decisions):
             if part.get('request_root'):
-                row.update(disposition='reject',obligation_checks=[{'source':{'start':0,'end':len(part['text'])},
-                    'kind':'result','outcome':'missing','support_refs':[],
-                    'reason':'Exploratory execution alone does not validate the original business method.'}])
+                row.update(disposition='reject',
+                    reason='Exploratory execution alone does not validate the original business method.')
         return bind(payload,document(payload,decisions))
     answer=compose_component(PublicationService(scoped,auditor=audit),sections=raw['sections']).as_dict()
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
