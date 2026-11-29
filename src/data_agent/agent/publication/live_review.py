@@ -23,7 +23,7 @@ INSTRUCTIONS = (
     + METHOD_SCOPE_GUIDANCE +
     'rendered_candidate 是实际拟发布全文，segments 定位本轮文字。historical_delivery 仅按当前有效正式成员与本轮补交共同结算，保旧缺口。'
     'unselected_evidence 仅作反证或解释依据；prior_context 仅供消歧。区分未交付和未计算，旧审核结论不证明当前语义。'
-    '合法叶值仍须核整句关系及产品依赖。通用知识可表达已有数字，数据或混合义务须有实际依据。'
+    '合法叶值仍须核整句关系及产品依赖。unbound_quantities列出本段宿主未绑定来源的数字：对照已核事实与原问核对，不符则fix或gap。通用知识可表达已有数字，数据或混合义务须有实际依据。'
     '仅当保留的段落可独立成立，只依赖本段 sources、原问和已列规则时，可返回 segment_sources_only:true。'
     '若这段还依赖其他产品、历史材料、缺口或全文结构，省略此字段。'
     'hypothesis 核关系和限制。kind=hypothesis 的原义务由本次正式关系及当前测量交付；候选本身不是事实。'
@@ -277,6 +277,12 @@ def review_view(request):
             for disposition in (('accept','fix','gap') if part['kind']=='text' else ('accept','gap'))
             for required, optional in [_decision_fields(part, disposition)]}
         if part['kind'] == 'text':
+            source = part['text']
+            unbound = [atom['literal'] for atom in scoped_literal_evidence(request, part)[2]
+                       # A digit inside a name (D7, M03-source-1) is not a quantity.
+                       if not (atom['source']['start'] and re.match(r'[A-Za-z0-9_.-]', source[atom['source']['start'] - 1]))]
+            if unbound:
+                row['unbound_quantities'] = unbound
             retained = _retained_bindings(request, part)
             if retained:
                 row['retained_bindings'] = {key: item['literal'] for key, item in retained.items()}
@@ -404,8 +410,7 @@ def _rewrite(request, part, replacement):
             if '{{' in piece or '}}' in piece:
                 raise ContractError('audit_correction', '修订文字引用了不存在的宿主绑定。')
             runs.append({'text': piece})
-    return compile_correction(request, part, runs, retained=_retained_bindings(request, part),
-                              knowledge_review=unmeasured_knowledge_candidate(request,part))
+    return compile_correction(request, part, runs, retained=_retained_bindings(request, part))
 
 
 def prepare_decision(request, part, authored):
@@ -434,8 +439,6 @@ def prepare_decision(request, part, authored):
                 corrected, evidence = _rewrite(request, part, replacement)
             else:
                 evidence = scoped_literal_evidence(request, part)
-                if evidence[2]:
-                    raise ContractError('audit_numeric_coverage', '缺口说明含未绑定数量。')
             row.update(disposition='accept', coverage_excluded=True)
     elif disposition != 'accept':
         raise ContractError('audit_disposition', '开放段须返回保留、纠偏或缺口。')
@@ -598,24 +601,14 @@ def quantity_binding_context(host, *, requirements=None, execution_texts=(), qua
             '_quantity_refs':quantity_refs,
             '_result_context':bool(host['data_identities'] or host.get('uses_result_context'))}
 
-def unmeasured_knowledge_candidate(request, part):
-    """Input provenance for the existing semantic review, never an exemption.
 
-    These numbers have no empirical authority. Only the current typed review
-    can retain the proposed knowledge and settle its original question; its
-    gap/unavailable paths never acquire a numeric binding or a data product.
-    Ordinary result-context prose keeps the strict receipt quantity contract.
+def compile_correction(request, part, runs, *, retained=None):
+    """A correction may use verified references without choosing new products.
+
+    A number the author already wrote may stay in corrected text: the review
+    checked it against the facts. A correction never adds a number that is
+    neither host-bound nor in the original block.
     """
-    return (request.get('_result_context') is False
-            and part.get('kind')=='text' and part.get('purpose')=='knowledge'
-            and not request['claims']
-            and not request.get('answer_context',{}).get('selected_products')
-            and not any(r.get('business_context') or r.get('necessary_scope')
-                        or r.get('claim_ids') or r.get('artifact_ids')
-                        for r in request['requirements']))
-
-def compile_correction(request, part, runs, *, retained=None, knowledge_review=False):
-    """A correction may use verified references without choosing new products."""
     from data_agent.agent.publication.answer_references import compile_runs, part_reference_catalog, selected_inline_claim_refs
     if not isinstance(runs, list) or any(isinstance(run, dict) and 'expression' in run for run in runs):
         raise ContractError('audit_correction', '审核纠偏只可引用现有产品，不发起新计算。')
@@ -630,9 +623,8 @@ def compile_correction(request, part, runs, *, retained=None, knowledge_review=F
         from collections import Counter
         original_literals=Counter(a['literal'] for a in scoped_literal_evidence(request, part)[2])
         retained_literals=Counter(a['literal'] for a in unbound)
-        if (not knowledge_review or not unmeasured_knowledge_candidate(request,part)
-                or retained_literals-original_literals):
-            raise ContractError('audit_correction_quantity', '纠偏中的实际数量须用当前已核引用；知识修订不得新增无据数字。')
+        if retained_literals-original_literals:
+            raise ContractError('audit_correction_quantity', '纠偏新增的数字须用当前已核引用。')
     original = set(selected_inline_claim_refs(part.get('host_bindings', [])))
     corrected_products = set(selected_inline_claim_refs(corrected['host_bindings']))
     published = {row['ref'] for row in request.get('answer_context', {}).get('selected_products', ())

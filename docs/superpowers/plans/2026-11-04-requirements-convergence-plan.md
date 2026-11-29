@@ -344,7 +344,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 ### 7.3 当前下一出口
 
-首包（§5.1第1步）尚未闭合。**已落地：** P4-01子步骤1—3与入口切换（普通Markdown即终稿；typed通道、finalization／wrap-up、`submit_answer`提示均已退出，提交`584e87e2`、`b18cb36a`、`6ebf7aa0`及其后的改写身份提交），改写身份改由旧答产品绑定承担。**未开始或未闭合：** P4-04数量门退出；P1-01／P4-02义务账本与必要范围退出；P4-07块级替换与`repair_of`退出；P4-11旧答产品／标量载体（导航态旧答当前无可绑定引用，CONS-04与重述两节点具名xfail）；多候选改写卡的触发随typed通道删除后待退或重建；§7.4所列验证消费者残留。下一出口＝上述生产退出落地并贯通“真实工具→一次审核→可靠保存”的正常、失败、恢复、持久读取、SDK／CLI／Web链，同包迁完其全部消费者。在此之前不出具局部通过以外的声明，也不启动七轮真实协议检验。逐项状态以§7.5为准，§3表“分类与当前状态”列保留批准时的原分类，不改写。
+首包（§5.1第1步）尚未闭合。**已落地：** P4-01子步骤1—3与入口切换（普通Markdown即终稿；typed通道、finalization／wrap-up、`submit_answer`提示均已退出，提交`584e87e2`、`b18cb36a`、`6ebf7aa0`、`e7fcecfe`），改写身份改由旧答产品绑定承担；P4-04数量硬门退出（入口、组成、默认文字三处拒绝，审核接受否决与缺口说明检查，目的标签豁免；未绑定数字以`unbound_quantities`交给一次审核）。**未开始或未闭合：** P1-01／P4-02义务账本与必要范围退出；P4-07块级替换与`repair_of`的审核侧消费；P4-11旧答产品／标量载体（导航态旧答当前无可绑定引用，CONS-04、重述与`test_n2_consultation_review_boundary`的长答复写共3节点具名xfail／失败）；多候选改写卡的触发随typed通道删除后待退或重建；§7.4所列验证消费者残留。下一出口＝上述生产退出落地并贯通“真实工具→一次审核→可靠保存”的正常、失败、恢复、持久读取、SDK／CLI／Web链，同包迁完其全部消费者。在此之前不出具局部通过以外的声明，也不启动七轮真实协议检验。逐项状态以§7.5为准，§3表“分类与当前状态”列保留批准时的原分类，不改写。
 
 ### 7.4 本轮实施实际状态（2026-11-28实施起）
 
@@ -373,7 +373,11 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 - 尚未复跑：`test_native_publication_transforms.py`（本轮多处迁移后）。
 - **2026-11-29入口切换后：** statistics族由48F（固定模型仍发已不提供的`submit_answer`而逐轮悬挂）经`584e87e2`、`b18cb36a`、`6ebf7aa0`降到4F；本轮改写身份与提示迁移后**74P／2xf**（`tmp/r/impl-sw-21`、`-24`、`-25`）。同组scripted 42/42、analysis_entry 3/3、prompt_system全过、markdown_author 24、markdown_emitter 8、rewrite_identity 6，合计**174P／2xf**（`tmp/r/impl-sw-25`，7文件）。HEAD`6ebf7aa0`工作树（`.worktrees/impl-head-20261129`，`tmp/r/head-20261129-a`）同组3F，均为切换遗留并已迁移：scripted下载场景（固定作者的产品选择器挂在已删的`submit_answer`调用上，终稿为空致审核unavailable）、analysis_entry的typed改写调用断言、C14退役后遗留的`with pytest.raises(AssertionError): pass`。**两处xfail为导航态旧答改写**（见§7.6未闭合a），不计通过。
 - 行尾复核：`eol_audit2.py 2a9b2bb9`对279个变更文件报3项，逐项核为误报——两项是文件末尾空元素与基线内部空行的对齐歧义，一项是混合行尾文件因删除行而主导行尾改变（逐行行尾未变）。
-- 进行中／尚未复跑：18个改写与续问消费族的前后对比（主树`tmp/r/impl-sw-26-after`对HEAD工作树`-before`，873节点）结果另记；整库比对；`test_native_publication_transforms.py`。
+- **18个改写与续问消费族的前后对比（`e7fcecfe`对`6ebf7aa0`）：** 主树`tmp/r/impl-sw-26-after`357F／513P，HEAD工作树`impl-sw-26-before`385F／485P，可比870节点：**新增失败0、修复28**（`tmp/impl-20261128-baseline/delta.py`，只比两边都收集到的节点）。
+- **P4-04数量硬门退出（2026-11-29）：** 按冻结稿“数量硬门的完整退出”实施——删`turns._prepare_terminal_draft`正文数量拒绝与死typed presentation块（含其数量检查）、`service._compose`正文拒绝与默认文字拒绝、`audit._admit_segment`对审核接受的否决（`audit_numeric_coverage`）、`live_review.prepare_decision`对缺口说明的检查、目的标签豁免`unmeasured_knowledge_candidate`；审核纠偏改为与目的无关的“不得新增既未绑定又不在原块的数字”（`audit_correction_quantity`保留）。替代职责：审核请求的文本行带`unbound_quantities`（宿主未绑定的数字，剔除`D7`、`M03-source-1`一类名称片段），审核提示要求对照事实核对。保留：`analyze_literals`证据与trace（`professional_status`区分`bound_checks`／`semantic_only`）、宿主渲染真值、可选标量、六种派生、纠偏不得增删产品。
+- **P4-04证据：** 核心9文件**187P／2xf**（`tmp/r/impl-p404-09`）；18个数量门消费文件对`e7fcecfe`工作树（`impl-head-e7fcecfe`，`tmp/r/p404-tail-before`164F／324P）：现125F／363P，可比472节点**新增失败0、修复37**（`tmp/r/impl-p404-08`）。改写的见证：statistics B02与scripted程序输出负控制（宿主列出未绑定数字、审核拒绝错误天数、程序输出仍不成业务结果）、`test_inline_reference_review`6、`test_single_review_v8`5、`test_n2_review_authors`、`test_n2_failure_diagnostics`、`test_review_source_ownership`、`test_review_v11_boundaries`、`test_trusted_publication_pipeline`、`test_publication_synthesis_*`（`_open_answer`的`expect_error='unbound_text_quantity'`改为`unbound=True`：文字进入审核、数字被点名、审核裁决决定是否发布）、`test_n2_consultation_review_boundary`（固定作者改产出Markdown：1P／30F→29P／2F）。**接受的代价（不计通过）：** 接受一切的审核会把手写错数发布出去，答案trace只标`semantic_only`／无`host_bound`证明；缺口说明保留原文字时同样不再被宿主拒绝。
+- **P4-04尚未处理：** `test_n2_audit_purpose_budget`／`test_n2_responsibility_repair`的B修复轮见证（`RepairMain`依赖`repair_of`工具，属P4-07消费尾部）；上述18文件中剩余125F为C14／A05／typed发射器残留。
+- 尚未复跑：整库比对；`test_native_publication_transforms.py`。
 
 **具名退出（不记通过）：** C14派发门及窄权限参数（A01，含`wrong_permission`／`tampered_requirement`模式）；纯咨询“宿主拒绝未请求执行”4节点退为一次审核语义（P1-05）；`test_wrong_m05_original_cannot_authorize_a_second_answer`2节点（纯改写无独立许可，正向见证为`test_selected_python_field_rewording_retains_exact_original_receipt`）。
 
@@ -456,10 +460,10 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P4-01 | 部分（入口已切换） | 解析器与绑定单测24/24（`68278f63`、`7968f0b0`）、测试发射器（`8bd0a74d`）；**入口切换已提交**：`turns.is_terminal_response`把无工具调用的响应当作终稿，`_prepare_terminal_draft`以解析器输出建稿（`584e87e2`），typed通道、finalization／wrap-up、`wrap_up_round`删除，`submit_answer`提示全部迁为Markdown合同；空草稿发布未完成答并选默认产品（`b18cb36a`，默认产品账本随P4-02退出）；purpose在service侧改为可选（`6ebf7aa0`）；改写身份按旧答产品绑定判定（见§7.6）。statistics 74P／2xf、scripted 42/42、analysis_entry 3/3（`tmp/r/impl-sw-25`）。**未做：** service目的账本退出（P4-02）、块级替换与`repair_of`（P4-07）、测试尾部（`purpose`约166文件／`runs`约74文件）、导航态旧答改写载体（P4-11）、草稿流式（N14） |
 | P4-02 | 未开始 | 必要范围分类、默认必答产品、语义覆盖仍在 |
 | P4-03 | 存量·未动 | C01四类显示承载待落实 |
-| P4-04 | 部分 | 唯一算术属主`answer_expressions`已补`sum`／`product`，操作数沿原批准范围（同一完整产品、同原量、同单位、同口径；无算术组的普通生产者值不可加；乘积拒绝已按百分数显示的值、不发明单位；内核保留原有有界嵌套，声明一层由作者解析器保证；单测`tests/test_answer_expressions_variadic.py`7/7，提交`7e438b70`）；数量硬门`unbound_text_quantity`（turns.py两处、service.py一处）与补证明轮尚未退出 |
+| P4-04 | 已实施（局部） | `sum`／`product`已在唯一算术属主（`7e438b70`）；**数量硬门已退出**：入口／组成／默认文字三处拒绝、审核接受否决、缺口说明检查、目的标签豁免均删，未绑定数字以`unbound_quantities`交一次审核，审核纠偏不得新增未绑定数字。核心187P／2xf；18个消费文件对`e7fcecfe`新增失败0、修复37（§7.4）。**未做：** B修复轮见证随P4-07；整库比对；真实模型下“报告正文误接受” |
 | P4-05 | 存量·未动 | — |
 | P4-06 | 存量·未动 | 一次审核保留；数字／方法／完整性／披露迁核未做 |
-| P4-07 | 部分 | `_request_part_repair`／`_assemble_part_repair`／`terminal_recovery_checkpoint`及修复额度已随入口切换删除；`repair_of`／replacements的审核侧消费与其余数字repair仍在；审核不可用时保留草稿与计算原件未核 |
+| P4-07 | 部分 | `_request_part_repair`／`_assemble_part_repair`／`terminal_recovery_checkpoint`及修复额度已随入口切换删除；`repair_of`／replacements的审核侧消费与其余数字repair仍在；审核不可用时保留草稿与计算原件未核；`RepairMain`类B修复轮见证（`test_n2_responsibility_repair`、`test_n2_audit_purpose_budget`）待按块级裁决重写 |
 | P4-08 | 存量·未动 | — |
 | P4-09 | 存量·未动 | 草稿可见与执行中输入接线待核 |
 | P4-10 | 存量·未动 | — |
@@ -521,7 +525,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 **子步骤6的未闭合项（2026-11-29，均不计通过）：**
 
-- (a) **导航态旧答没有可绑定载体。** “换成给业务同事看的说明”“只保留金额原值重述”这类回合里，旧答只以摘要和正文进入上下文（`answer_materials`仅`context_only`），`product_slots`为空、标量未授予，作者无从用产品／标量绑定表达改写，宿主无法识别。`test_rehearsal_consultation…[CONS-04-True]`与`test_selected_python_field_rewording_retains_exact_original_receipt`因此`xfail(strict=True)`，属P4-11载体供料（调试原件`tmp/impl-20261128-baseline/debug_cons2.json`、`debug_reword.json`）。设计路径是作者经现有读取能力（`read_file view=accepted_answer`）读取原答后，宿主提供其产品引用与标量；读取后的视图是否提供可绑定的产品槽待核（`test_completed_business_continuation`显示读取后旧标量进入`answer_references`）。另一条做法是在提示构建时为全部候选打开原答并发布其产品槽，这与`_rewrite_candidates`“不打开未选原答”的成本边界冲突，不采用。
+- (a) **导航态旧答没有可绑定载体。** “换成给业务同事看的说明”“只保留金额原值重述”这类回合里，旧答只以摘要和正文进入上下文（`answer_materials`仅`context_only`），`product_slots`为空、标量未授予，作者无从用产品／标量绑定表达改写，宿主无法识别。`test_rehearsal_consultation…[CONS-04-True]`与`test_selected_python_field_rewording_retains_exact_original_receipt`因此`xfail(strict=True)`，同根因另见`test_n2_consultation_review_boundary.py::test_exact_selected_long_answer_reaches_main_and_same_single_review`（2节点，`prior_context.accepted_answers`里没有旧答）。属P4-11载体供料（调试原件`tmp/impl-20261128-baseline/debug_cons2.json`、`debug_reword.json`）。设计路径是作者经现有读取能力（`read_file view=accepted_answer`）读取原答后，宿主提供其产品引用与标量；读取后的视图是否提供可绑定的产品槽待核（`test_completed_business_continuation`显示读取后旧标量进入`answer_references`）。另一条做法是在提示构建时为全部候选打开原答并发布其产品槽，这与`_rewrite_candidates`“不打开未选原答”的成本边界冲突，不采用。
 - (b) **标量引用不单独承载改写身份。** 冻结条文写“产品／标量绑定”；若仅引用旧答标量也判为改写，“解释刚才的结果”这类无工具续问会被登记展示要求并把旧需求重新纳入本轮范围，偏离原行为。本实现只让“仅经旧答可达的产品”承载身份，标量按既有引用目录渲染。这是实现取舍，**待用户确认**。
 - (c) **多候选改写卡无触发。** typed的`source_answers`触发已随通道删除，`build_rewrite_choice`及确认运行时两处钩子现为无调用方代码；按规则6应退出（多候选改由作者用提问工具确认后再绑定）或重建触发，**待用户确认**后同包删除。
 - (d) **读取路径在该夹具不通。** 设计写“准确原答应通过现有读取能力进入上下文”，但statistics引擎夹具内`read_file view=accepted_answer`被`workspace_scope_guard_error`拒绝（调试实测），归P1-01文件边界残留一并核。
@@ -536,7 +540,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 5. 持久记录：`render_trace[].purpose`、`open_purposes`等字段随生产者退出；旧答作为数据保留，读者须同时接受有无这些字段的历史记录。
 6. 测试侧：共享固定模型经`tests/support/markdown_emitter.py`（已落地，提交`8bd0a74d`）产出Markdown；断言purpose的测试改为断言内容与审核决定。
 
-**下一步：** (1) P4-11载体——导航态旧答已发布产品作为可绑定的`product_slots`（绑定时才做`_read_baseline`的精确资格核定），解除两处xfail并迁B05／INTENT-05-FOLLOW／M05的改写固定作者；(2) 子步骤5块级替换（P4-07）与子步骤4的service账本退出（P4-02）；(3) P4-04数量门；(4) 测试尾部（`purpose`约166文件／`runs`约74文件）。
+**下一步：** (1) 子步骤5块级替换（P4-07，连同`RepairMain`见证）与子步骤4的service账本退出（P4-02）；(2) P4-11载体——导航态旧答已发布产品作为可绑定引用（绑定时才做`_read_baseline`的精确资格核定），解除CONS-04与重述两处xfail；(3) 测试尾部（`purpose`约166文件／`runs`约74文件）；(4) 首包其余消费者。P4-04已落地（§7.5）。
 
 **不在本入口内：** C01四类显示配置的同次承载（P4-03，“另行明确”）；数量硬门退出（P4-04，独立子步骤）。
 

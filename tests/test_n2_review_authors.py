@@ -137,12 +137,14 @@ def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(f
     from data_agent.agent.publication.live_review import scoped_request
     if fault == 'unbound':
         incomplete = scoped_request(q)
-        old_raw = {'command': 'submit_review', 'decisions': {'part_0': {'disposition': 'accept'}}}
-        refused, old_status = review_parts(incomplete, lambda actual: bind(actual, old_raw))
-        assert old_status == 'incomplete' and refused['p']['issue']['code'] == 'audit_numeric_coverage'
-        assert len(incomplete['parts'][0]['host_bindings']) == 1
-        # Separate legal author input: reuse its already-compiled explicit
-        # expression. Never infer a ratio from the unbound literal on review.
+        # The host neither refuses the accept nor invents the missing ratio
+        # binding: it names the unbound literal for the review, which decides.
+        assert review_view(incomplete)['parts']['part_0']['unbound_quantities'] == ['18.2%']
+        named, named_status = review_parts(incomplete, lambda actual: bind(actual, {
+            'command': 'submit_review', 'decisions': {'part_0': {'disposition': 'accept'}}}))
+        assert named_status == 'reviewed' and named['p']['disposition'] == 'accept'
+        assert len(named['p']['host_bindings']) == 1
+        # Separate legal author input: reuse its already-compiled explicit expression.
         part['host_bindings'] = deepcopy(compiled['host_bindings'])
     q = scoped_request(q)
     view = review_view(q)
@@ -156,12 +158,16 @@ def test_live_review_uses_authored_curve_binding_and_rejects_old_proof_returns(f
         row['quantity_bindings'] = {'n0': expression}
     raw = {'command': 'submit_review', 'decisions': {'part_0': row}}
     decisions, status = review_parts(q, lambda actual: bind(actual, raw))
-    assert (status == 'reviewed') == (fault in {'none', 'unbound'}), decisions
+    assert (status == 'reviewed') == (fault in {'none', 'unbound', 'wrong_literal'}), decisions
     if fault == 'none':
         assert decisions['p']['host_bindings'] == compiled['host_bindings']
     elif fault == 'unbound':
         assert decisions['p']['host_bindings'][-1]['proof']['operation'] == 'ratio'
         assert decisions['p']['host_bindings'][-1]['literal'] == '18.2%'
+    elif fault == 'wrong_literal':
+        # A handwritten ratio is never bound to the computed one; it is named.
+        assert view['parts']['part_0']['unbound_quantities'] == ['19.2%']
+        assert len(decisions['p']['host_bindings']) == 1
 
 
 @pytest.mark.parametrize('keep', ['b0', 'b99'])

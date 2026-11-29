@@ -63,8 +63,11 @@ def test_compiled_quantity_survives_actual_scope_but_cannot_survive_discarded_in
     q,compiled=ratio_request()
     before=deepcopy(q)
     lost=scoped_request(request(q['parts'][0]['text']))
+    # With the input discarded the ratio is no longer host-bound: the accept
+    # carries no binding, and the host names the number for the review.
+    assert review_view(lost)['parts']['part_0']['unbound_quantities']==['18.2%']
     declined,status=review_parts(lost,lambda actual:bind(actual,explicit_verdicts(actual)))
-    assert status=='incomplete' and declined['p']['issue']['code']=='audit_numeric_coverage'
+    assert status=='reviewed' and declined['p']['disposition']=='accept' and not declined['p']['host_bindings']
     current=scoped_request(q)
     accepted,status=review_parts(current,lambda actual:bind(actual,explicit_verdicts(actual)))
     assert status=='reviewed' and accepted['p']['disposition']=='accept'
@@ -99,7 +102,7 @@ def test_current_original_segment_replaces_retired_duties_without_accepting_old_
 
 
 @pytest.mark.parametrize('complete',[True,False])
-def test_original_unbound_ratio_is_refused_without_inventing_its_missing_binding(tmp_path,complete):
+def test_original_unbound_ratio_is_named_without_inventing_its_missing_binding(tmp_path,complete):
     from data_agent.agent.publication.answer_references import compile_runs,part_reference_catalog
     q=request('D1为0.55。D7与D1比值约18.2%。')
     refs=operands(q)
@@ -111,14 +114,13 @@ def test_original_unbound_ratio_is_refused_without_inventing_its_missing_binding
     q=scoped_request(q)
     before=deepcopy(q)
     decisions,status=review_parts(q,lambda actual:bind(actual,explicit_verdicts(actual)))
-    assert (status=='reviewed') is complete
+    assert status=='reviewed'
     if complete:
         assert decisions['p']['host_bindings'][-1]['proof']['operation']=='ratio'
         assert decisions['p']['host_bindings'][-1]['literal']=='18.2%'
     else:
-        assert decisions['p']['issue']['code']=='audit_numeric_coverage'
-        from data_agent.agent.publication.live_review import quantity_atoms
-        assert '18.2%' in [a['literal'] for a in quantity_atoms(q,q['parts'][0])]
+        assert decisions['p']['disposition']=='accept' and len(decisions['p']['host_bindings'])==1
+        assert review_view(q)['parts']['part_0']['unbound_quantities']==['18.2%']
         assert 'host_issues' not in review_view(q)['parts']['part_0']
         assert len(q['parts'][0]['host_bindings'])==1
     assert q==before

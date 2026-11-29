@@ -155,9 +155,13 @@ def test_authored_coordinate_name_never_grants_observation_or_quantity():
     for binding in bad['parts'][0]['host_bindings']:binding['text_sha256']=digest(bad['parts'][0]['text'])
     active=scoped_request(bad)
     assert [atom['literal'] for atom in quantity_atoms(active,active['parts'][0])]==['5%']
+    from data_agent.agent.publication.live_review import review_view
+    assert review_view(active)['parts']['part_0']['unbound_quantities']==['5%']
     result,_=review_parts(active,lambda actual:bind(actual,{'command':'submit_review',
         'decisions':{'part_0':{'disposition':'accept'}}}))
-    assert result['p']['issue']['code']=='audit_numeric_coverage'
+    # The accept stands, but nothing in it is a measurement of 5%.
+    assert result['p']['disposition']=='accept' and not [p for p in result['p']['professional_proofs']
+        if p['status']=='host_bound' and p['literal']=='5%']
 
 
 def test_source_date_context_keeps_its_owner_without_granting_equal_numbers():

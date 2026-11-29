@@ -98,7 +98,12 @@ def test_malformed_curve_quantity_is_local_and_has_no_usable_numeric_prefix():
     verdicts = [{'part_id': 'p', 'disposition': 'accept', 'reason': '固定语义作者用于宿主近失配挑战。'},
                 {'part_id': 'safe', 'disposition': 'accept', 'reason': '只描述当前观测。'}]
     raw = document(live, verdicts)
+    # The malformed number is neither bound nor refused: the host names it for
+    # the review, whose accept stands; the adjacent text is decided alone.
+    from data_agent.agent.publication.live_review import review_view
+    malformed, = [part for part in review_view(live)['parts'].values() if part['text'] == 'SSE=8.51e−。']
+    assert malformed['unbound_quantities'] == ['8.51e−']
     result, status = review_parts(live, lambda actual: bind(actual, raw))
-    assert status != 'reviewed'
-    assert result['p']['issue']['code'] == 'audit_numeric_coverage'
+    assert status == 'reviewed'
+    assert result['p']['disposition'] == 'accept' and not result['p']['host_bindings']
     assert result['safe']['disposition'] == 'accept'

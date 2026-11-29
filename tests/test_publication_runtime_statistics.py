@@ -615,7 +615,15 @@ def test_rehearsal_result_requirement_binds_actual_tool_family(engine,marker,con
     if marker=='B02':
         assert '10%' not in answer['body'] and '当前没有观测范围外的预测验证' in answer['body']
         assert '原始留存值单位未知，零值语义未知' in answer['body']
-        assert any(i['code']=='unbound_text_quantity' and i.get('submitted_part',{}).get('text')=='已验证观察：D7 留存为 10%。' for i in answer['issues'])
+        # The host no longer refuses an unbound number: it names the number for
+        # the one review, and that review refuses the false observation.
+        assert not any(i['code']=='unbound_text_quantity' for i in answer['issues'])
+        audit,=[row for row in (json.loads(line) for line in trace.path.read_text(encoding='utf-8').splitlines())
+                if row['event']=='scripted_semantic_audit']
+        slot,part=next((slot,part) for slot,part in audit['request']['parts'].items()
+                       if part['kind']=='text' and part['text']=='已验证观察：D7 留存为 10%。')
+        assert part['unbound_quantities']==['10%'] and audit['decisions'][slot]['disposition']=='gap'
+        assert any(t['kind']=='text' and t['disposition']=='reject' for t in answer['render_trace'])
         points=[c for c in answer['source_snapshot']['claims'] if c['target'].get('tool')=='curve_fitting' and c['label']=='curve_fitting：points']
         assert len(points)==1 and points[0]['unit'] is None
         assert [(p['x'],p['y']) for p in points[0]['value']]==list(zip([1.,2.,3.,4.,5.,6.,7.],[.55,.42,.31,.24,.18,.13,.10]))

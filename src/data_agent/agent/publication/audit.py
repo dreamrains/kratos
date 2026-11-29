@@ -138,7 +138,7 @@ def review_parts(request, auditor):
 
 
 def _admit_segment(request, part, row, corrected, evidence):
-    from data_agent.agent.publication.live_review import scoped_literal_evidence, unmeasured_knowledge_candidate
+    from data_agent.agent.publication.live_review import scoped_literal_evidence
 
     decision = {'disposition': row['disposition'], 'reason': text(row['reason'], limit=_owned_review_contract.MAX_REASON_CHARS),
                 'evidence_refs': row['evidence_refs']}
@@ -147,9 +147,6 @@ def _admit_segment(request, part, row, corrected, evidence):
     if part['kind'] == 'text':
         retained = corrected if corrected is not None else part
         bindings, roles, pending = evidence or scoped_literal_evidence(request, retained)
-        if (corrected is None and decision['disposition'] == 'accept' and not decision.get('coverage_excluded')
-                and pending and not unmeasured_knowledge_candidate(request, part)):
-            raise ContractError('audit_numeric_coverage', '开放段含未绑定数量，请按本段已核事实纠偏。')
         _text_trace(request, retained, decision, bindings, roles)
         if row.get('segment_sources_only') is True:
             decision['segment_sources_only'] = True

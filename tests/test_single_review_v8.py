@@ -71,6 +71,13 @@ def live_evaluate(q, verdicts):
     return result, status
 
 
+def named_for_review(q, text):
+    """Numbers of one text part that the host names for the review as not host-bound."""
+    from data_agent.agent.publication.live_review import review_view
+    part, = [part for part in review_view(q)['parts'].values() if part.get('text') == text]
+    return part.get('unbound_quantities', [])
+
+
 @pytest.mark.parametrize('kind', ['table', 'scenario'])
 def test_review_wire_preserves_original_observations_limits_and_full_window(kind):
     """Projection inputs confer no execution proof; all judgement fields survive."""
@@ -143,15 +150,19 @@ def test_unknown_source_unit_keeps_dimensionless_ratio_and_literal_precision(tex
 
 
 @pytest.mark.parametrize('purpose',['knowledge','interpretation','limitation','conditional_action'])
-def test_actual_accepted_m02_scale_error_cannot_hide_in_semantic_only(purpose):
+def test_accepted_m02_scale_error_is_named_for_the_review_whatever_the_purpose(purpose):
     fixture=json.loads(Path('tests/fixtures/review-contract-20261104/originals.json').read_text(encoding='utf-8'))
     actual=next(span_text(fixture['records']['M02-turn1'], t) for t in fixture['records']['M02-turn1']['render_trace']
                 if t['part_id']=='s8p0')
     assert '0.55=55%' in actual
+    # Without a verified scale the host binds nothing of 55%. It names that
+    # number for the review for every purpose alike and does not refuse the
+    # segment; an accept carries no host proof for that number.
     q=scoped(actual);q['parts'][0]['purpose']=purpose
+    assert '55%' in named_for_review(q,actual)
     result,status=live_evaluate(q,{'p':'accept'})
-    assert result['p']['disposition']=='unassessed'
-    assert result['p']['issue']['code']=='audit_numeric_coverage' and status!='reviewed'
+    assert status=='reviewed' and result['p']['disposition']=='accept'
+    assert not [p for p in result['p']['professional_proofs'] if p['status']=='host_bound' and p['literal']=='55%']
     assert q['parts'][0]['text']==actual
 
 
@@ -169,10 +180,13 @@ def test_future_coordinate_label_does_not_claim_an_observation_or_unit():
 
 def test_rules_never_grant_source_unit_or_invented_reliability():
     # A statistical alpha cannot grant an observed series a factual scale:
-    # the host leaves 55% unbound without a verified scale and rejects accept.
+    # without a verified scale the host leaves 55% unbound, names it for the
+    # review and records an accept as having no host proof.
     q=scoped('原观测为55%。')
+    assert named_for_review(q,'原观测为55%。')==['55%']
     result,status=live_evaluate(q,{'p':'accept'})
-    assert status!='reviewed' and result['p']['issue']['code']=='audit_numeric_coverage'
+    assert status=='reviewed' and result['p']['disposition']=='accept'
+    assert result['p']['professional_status']=='semantic_only' and not result['p']['host_bindings']
     # An invented reliability reading stays the semantic judge's call: the
     # fixed author gaps it instead of the rule value blessing months.
     q2=scoped('至少3个自然月才可靠。',curve=False)

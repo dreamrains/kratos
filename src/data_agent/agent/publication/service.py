@@ -12,7 +12,7 @@ from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, PU
 from .deliveries import chart_publication_gap, projected_gap
 from .answer_references import selected_inline_claim_refs, slice_host_bindings
 from .renderer import Renderer
-from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context, unmeasured_knowledge_candidate
+from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context
 
 
 def supported_open_goals(requirements, goal_ids, purpose, *, pure_consultation=False):
@@ -198,8 +198,6 @@ class PublicationService:
                             eligible = admit_inline(supported_rids) if inline else {}
                             if not set(inline) <= eligible.keys():
                                 raise ContractError('unbound_deliverable_ref', '行内结果越出本问展示范围。')
-                            if evidence[2] and not unmeasured_knowledge_candidate(numeric_context, node):
-                                raise ContractError('unbound_text_quantity', '开放文字含未绑定数量，未进入语义审核。')
                         except ContractError as exc:
                             error = (exc.code, str(exc))
                         else:
@@ -495,8 +493,6 @@ class PublicationService:
                 refs = [owner['ref']] if owner['kind']=='claim' else []
                 part = {'part_id':'default:'+position['slot'],'kind':'text','purpose':'limitation',
                         'text':text,'requirement_ids':owners,'claim_refs':refs,'host_bindings':[]}
-                if not position.get('readonly') and analyze_literals(numeric_context,part)[2]:
-                    raise ContractError('unbound_text_quantity','开放默认文字含未绑定数量。')
                 row=dict(deepcopy(position),text=text,requirement_ids=owners,claim_refs=refs,host_bindings=[])
                 if position.get('readonly'):
                     prior=retained_positions.get(encode(position['source_binding']))

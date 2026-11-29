@@ -14,12 +14,10 @@ class FixedAuthor:
         self.answer,self.verdict,self.review_mode,self.fixed=answer,verdict,review_mode,fixed
         self.generations=[];self.reviews=[]
     def chat(self, messages, system='', tools=None, **kw):
-        from data_agent.llm.client import ToolCall
+        from tests.support.markdown_emitter import markdown_from_typed
         assert '</accepted_answer_contract>' in system
-        assert 'submit_answer' in {tool['name'] for tool in tools}
         self.generations.append(deepcopy(messages))
-        return Response(tool_calls=[ToolCall('answer', 'submit_answer',
-            {'content': [{'purpose': 'knowledge', 'text': self.answer}]})], finish_reason='tool_calls')
+        return Response(text=markdown_from_typed({'content': [{'purpose': 'knowledge', 'text': self.answer}]}))
 
     def stream_chat_structured(self, messages, system='', tools=None, **kw):
         from data_agent.llm.client import StreamComplete
@@ -181,7 +179,7 @@ def test_relative_consultation_review_receives_exact_accepted_context(engine):
     assert loop._accepted_answer['audit_status']=='reviewed'
 
 
-def test_general_knowledge_label_cannot_relax_result_context_quantity_proof(engine):
+def test_general_knowledge_label_does_not_change_how_a_wrong_number_is_handled(engine):
     from tests.support.publication_runtime import request,draft
     from tests.test_trusted_publication_semantics import execute
     loop,_=engine
@@ -189,9 +187,15 @@ def test_general_knowledge_label_cannot_relax_result_context_quantity_proof(engi
     execute(loop,'describe_dataset',{'name':'orders','record_count':True})
     snapshot=component_snapshot(loop);candidate=json.loads(draft(snapshot))
     candidate['sections'][0]['parts'].append({'kind':'text','purpose':'knowledge','text':'orders共有999条记录。'})
+    # The label neither exempts nor condemns the number: the host names 999 for
+    # the review, and that review's refusal keeps it out of the published body.
+    reviewer=FixedAuthor('orders共有999条记录。',verdict='gap');loop.auxiliary_llm_client=reviewer
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(json.dumps(candidate,ensure_ascii=False)).get('sections', []))
     assert error is None and '999' not in body and '12' in body
-    assert any(i['code']=='unbound_text_quantity' for i in loop._accepted_answer['issues'])
+    named,=[part['unbound_quantities'] for part in reviewer.reviews[0]['parts'].values()
+            if part.get('text')=='orders共有999条记录。']
+    assert named==['999']
+    assert not any(i['code']=='unbound_text_quantity' for i in loop._accepted_answer['issues'])
 
 
 @pytest.mark.parametrize('expired',[False,True])
@@ -206,10 +210,10 @@ def test_actual_sdk_consultation_and_review_share_original_budget_and_deadline(e
         if purpose == 'main':
             state.budget.max_elapsed_seconds=123
             if expired:state.started_at-=124
+            from tests.support.markdown_emitter import markdown_from_typed
             args = {'content': [{'purpose':'knowledge','text':'p值范围是0到1。'}]}
-            return NS(choices=[NS(message=NS(content='',tool_calls=[
-                NS(id='answer',type='function',function=NS(name='submit_answer',arguments=json.dumps(args,ensure_ascii=False)))
-            ]),finish_reason='tool_calls')],usage={})
+            return NS(choices=[NS(message=NS(content=markdown_from_typed(args),tool_calls=[]),
+                finish_reason='stop')],usage={})
         assert purpose=='publication_review'
         view=json.loads(kw['messages'][-1]['content'])
         text=json.dumps({'command':'submit_review','decisions':{slot:{'disposition':'accept','reason':'Independent numeric knowledge oracle; no dataset fact.'} for slot in view['parts']}},ensure_ascii=False)
@@ -240,10 +244,15 @@ def test_mixed_false_proposal_keeps_independent_numeric_knowledge_but_not_data_c
 
 
 @pytest.mark.parametrize('root_verdict',['accept','gap'])
-def test_gap_cannot_retain_unbound_data_number_or_complete_empty_delivery(engine,root_verdict):
+def test_a_kept_gap_note_never_completes_the_request(engine,root_verdict):
+    # The review may keep an unverified sentence as a gap note: the host names
+    # its number, no longer refuses it, and the note never completes the request.
     loop,_=engine;author=FixedAuthor('orders共有999条记录。',verdict=root_verdict,review_mode='gap_keep')
     body,_=turn(loop,'orders共有多少条记录？',author,False)
-    assert '999' not in body and len(author.reviews)==1
+    assert '999' in body and len(author.reviews)==1
+    named,=[part['unbound_quantities'] for part in author.reviews[0]['parts'].values()
+            if part.get('text')=='orders共有999条记录。']
+    assert named==['999']
     assert all(r['status']!='answered' for r in loop._accepted_answer['requirement_outcomes'])
 
 

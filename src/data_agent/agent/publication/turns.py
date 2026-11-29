@@ -718,7 +718,7 @@ def _prepare_terminal_draft(loop, response):
         # the default-product ledger exits (P4-02); an empty draft selects them.
         raw['products']=list(defaults)
     local_issues = []
-    local_errors, local_diagnostics, sections, presentation = {}, [], [], []
+    local_errors, local_diagnostics, sections = {}, [], []
     for item in bound['content']:
         if item['kind'] == 'product':
             raw['content'].append({'product': item['slot']})
@@ -902,7 +902,7 @@ def _prepare_terminal_draft(loop, response):
                     and style.get('style') == rewrite_scope['audience']):
                 ids.extend([requirement['id']] + style['source_requirement_ids'])
         ids = list(dict.fromkeys(ids))
-    from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context, unmeasured_knowledge_candidate
+    from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context
     numeric_context = None
     execution_texts = [{key:deepcopy(row[key]) for key in ('text','origin')}
                        for row in reference_catalog.values() if row['kind']=='execution_text']
@@ -931,13 +931,9 @@ def _prepare_terminal_draft(loop, response):
             numeric_part={'part_id':f'content:{index}', 'kind':'text', 'purpose':item.get('purpose'),'text':rendered_text,
                  'requirement_ids':ids, 'claim_refs':refs,
                  'host_bindings':compiled['host_bindings'] if compiled else []}
-            evidence = analyze_literals(numeric_context, numeric_part)
-            pending = evidence[2]
-            if pending and not unmeasured_knowledge_candidate(numeric_context,numeric_part):
-                raise ContractError('unbound_text_quantity',
-                    '数量须使用本次真实引用或既有规则/示例/程序算术合同；宿主不能猜绑：'+
-                    encode([atom['literal'] for atom in pending]), path=['content',index,'text'])
-            literal_evidence[literal_identity(numeric_part)] = evidence
+            # A number without a host binding reaches the review as an unbound
+            # quantity; the host neither guesses a binding nor refuses it.
+            literal_evidence[literal_identity(numeric_part)] = analyze_literals(numeric_context, numeric_part)
         except ContractError as exc:
             # No guessed binding or reference repair. The original publisher
             # owns partial delivery, rejected parts and unmet obligations.
@@ -960,80 +956,7 @@ def _prepare_terminal_draft(loop, response):
             **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]})
     sections = preceding + sections + following
     presentation = []
-    from .answer_references import quantity_members
-    reference_owners={}
-    for section in sections:
-        for part in section['parts']:
-            if part['kind']!='text':continue
-            for member in quantity_members(part.get('host_bindings',())):
-                bound=reference_owners.setdefault(member['claim_id'],[])
-                bound.extend(rid for rid in section['requirement_ids'] if rid not in bound)
-    from .renderer import expand_presentation_slots
-    positions = {row['slot']:row for row in expand_presentation_slots(view)}
-    duplicates = {row.get('slot') for row in raw.get('presentation', ()) if isinstance(row,dict) and isinstance(row.get('slot'),str)
-        and sum(isinstance(other,dict) and other.get('slot')==row.get('slot') for other in raw.get('presentation', ()))>1}
-    for index,item in enumerate(raw.get('presentation', ())):
-        try:
-            if index in presentation_errors:
-                raise presentation_errors[index]
-            position = positions.get(item['slot'])
-            if position is None:
-                raise ContractError('presentation_slot', '文字位置未在本次实际请求提供。')
-            if position.get('readonly'):
-                raise ContractError('readonly_execution_data','实际执行数据不属于可改写文字位置。')
-            owner = position['owner']
-            product = (owner.get('kind'), owner.get('ref'))
-            if 'requirement_id' in owner:
-                rids = [owner['requirement_id']] if owner['requirement_id'] in by_id else []
-                refs = list(supported)
-            elif owner.get('kind')=='hypothesis':
-                candidate = next((row for row in snapshot.get('hypotheses', ()) if row['part_id']==owner['ref']), None)
-                rids = ([req['id'] for req in requirements if req.get('business_context',{}).get('owner_id')==candidate['business_requirement_id']] if candidate else [])
-                refs = list(candidate['claim_refs']) if candidate else []
-            else:
-                rids = list(owners.get(product, reference_owners.get(owner['ref'],()) if owner['kind']=='claim' else ()))
-                if not rids:
-                    continue  # Text cannot select or resurrect an omitted product.
-                refs = [owner['ref']] if owner['kind']=='claim' else []
-            if not rids:
-                continue
-            if item['slot'] in duplicates:
-                raise ContractError('presentation_slot_conflict', '同一文字位置不能重复提交。')
-            if 'runs' in item:
-                compiled = compile_runs([resolve_run_slots(run, offered_slots) for run in item['runs']], reference_catalog)
-            elif item.get('literal_references'):
-                compiled = compile_literal_references(item['text'],
-                    [{**row,'value':resolve_run_slots(row['value'],offered_slots)} for row in item['literal_references']], reference_catalog)
-            else:
-                compiled = {'text':item['text'],'host_bindings':[],'claim_refs':[]}
-            if len(compiled['text'])>12000:
-                raise ContractError('typed_terminal_schema', '引用展开后的文字位置超过原长度上限。')
-            if not set(compiled['claim_refs']).issubset(refs):
-                raise ContractError('presentation_source', '文字位置的数量引用不属于其准确事实属主。')
-            if 'text_units' in item:
-                from data_agent.agent.publication.contracts import text_unit_spans
-                from data_agent.agent.publication.answer_references import slice_host_bindings
-                for span in text_unit_spans(compiled['text'],item['text_units']):
-                    slice_host_bindings(compiled['text'],compiled['host_bindings'],span['start'],span['end'])
-            if numeric_context is None:
-                numeric_context = quantity_binding_context(snapshot, requirements=requirements,
-                    execution_texts=execution_texts,
-                    quantity_refs=loop._publication_runtime.quantity_refs)
-            part = {'part_id':f'presentation:{index}','kind':'text','purpose':'limitation',
-                'text':compiled['text'],'requirement_ids':rids,'claim_refs':refs,
-                'host_bindings':compiled['host_bindings']}
-            evidence = analyze_literals(numeric_context,part)
-            if evidence[2]:
-                raise ContractError('unbound_text_quantity', '呈现文字的数量须绑定本位置实际事实，不能改写或自报。')
-            presentation.append({**deepcopy(position),'text':compiled['text'],
-                'host_bindings':compiled['host_bindings'],'claim_refs':refs,'requirement_ids':rids,
-                **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})})
-        except ContractError as exc:
-            path = exc.path if exc.path[:1]==['presentation'] else ['presentation',index,*exc.path]
-            issues.append({'code':exc.code,'reason':str(exc),'path':path,
-                'part_id':f'presentation:{index}','requirement_ids':ids,'submitted_part':deepcopy(item)})
-    if (sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'] if p.get('kind')=='text')
-            +sum(len(row['text_units']) if isinstance(row.get('text_units'),list) else 1 for row in raw.get('presentation', ()) if isinstance(row,dict)))>256:
+    if sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'] if p.get('kind')=='text')>256:
         raise ContractError('parts_size','展开原文单元后仍须遵守原256节点上限。')
     from data_agent.agent.publication.contracts import PreparedDraft
     diagnostics = local_diagnostics + [issue for issue in issues

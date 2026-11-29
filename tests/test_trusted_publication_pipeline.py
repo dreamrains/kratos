@@ -591,7 +591,10 @@ def test_s4_unaccepted_gap_guidance_is_not_published_as_a_reviewed_action(decisi
 
 
 def test_gap_body_does_not_republish_rejected_numbers_or_internal_diagnostics():
+    named=[]
     def reviewer(request):
+        from data_agent.agent.publication.live_review import review_view
+        named.append(review_view(request)['parts']['part_0'].get('unbound_quantities'))
         result = decision_document(request)
         result["decisions"]["part_0"].update(disposition="gap", reason="internal-selector: unsupported 99999 threshold")
         return bind(request,result)
@@ -601,8 +604,11 @@ def test_gap_body_does_not_republish_rejected_numbers_or_internal_diagnostics():
     assert "120" in answer["body"] and "条件性建议未核" in answer["body"]
     assert all(value not in answer["body"] for value in ["99999", "88888", "internal-key", "internal-selector"])
     assert "88888" in outcomes(answer)["r1"]["reason"]
-    assert any(i['code']=='unbound_text_quantity' and i['part_id']=='s0p1' for i in answer['issues'])
-    assert any(t['kind']=='text' and t['disposition']=='rejected' for t in answer['render_trace'])
+    # The host no longer refuses the number itself: it names it for the review,
+    # and that review's gap keeps it out of the published body.
+    assert named==[['99999']]
+    assert not any(i['code']=='unbound_text_quantity' for i in answer['issues'])
+    assert any(t['kind']=='text' and t['disposition']=='reject' for t in answer['render_trace'])
 
 
 def test_one_audit_shares_exact_full_original_request_for_related_parts():

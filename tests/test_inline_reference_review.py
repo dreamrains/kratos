@@ -74,6 +74,13 @@ def evaluate(q, verdicts):
     return result, status
 
 
+def named_unbound(q, text):
+    """The numbers of one text the host names for the review as not host-bound."""
+    from data_agent.agent.publication.live_review import review_view
+    part, = [part for part in review_view(scoped(q))['parts'].values() if part.get('text') == text]
+    return part.get('unbound_quantities', [])
+
+
 def test_exact_host_reference_survives_verdicts_without_a_second_numeric_return():
     q = request()
     bind(q, [{'text': '原值为'}, {'ref': handle(q, [0, 'y'])}, {'text': '，尺度仍未知。'}])
@@ -151,13 +158,17 @@ def test_lean_label_context_keeps_each_distinct_source_range_and_method(differen
     assert len(review_view(scoped(q))['claims']) == 2
 
 
-def test_bound_value_does_not_exempt_an_unbound_quantity_in_the_same_text():
+def test_bound_value_does_not_hide_an_unbound_quantity_in_the_same_text():
     q = request()
     bind(q, [{'ref': handle(q, [0, 'y'])}, {'text': '=55%。'}])
     atoms = quantity_atoms(q, q['parts'][0])
     assert [a['literal'] for a in atoms] == ['55%']
+    # The host names the handwritten number for the review and leaves the
+    # decision to it; an accept stands, with the bound value still proven.
+    assert named_unbound(q, q['parts'][0]['text']) == ['55%']
     result, status = evaluate(scoped(q), {'p': 'accept'})
-    assert status != 'reviewed' and result['p']['issue']['code'] == 'audit_numeric_coverage'
+    assert status == 'reviewed' and result['p']['disposition'] == 'accept'
+    assert result['p']['professional_status'] == 'bound_checks'
     assert q['parts'][0]['text'] == '0.55=55%。'
 
 
@@ -227,10 +238,12 @@ def test_author_partition_keeps_original_inline_quantity_role():
     original = '前文说明，1. 项目。'
     q = authored_slice(request(), original, original.index('1'), len(original))
     # The sliced child's leading enumeration stays a pending quantity, not an
-    # exempt role; accept without a binding is rejected.
+    # exempt role: the host names it for the review, and nothing is bound by it.
     assert [atom['literal'] for atom in pending_atoms(q, q['parts'][0])] == ['1']
+    assert named_unbound(q, q['parts'][0]['text']) == ['1']
     result, status = evaluate(scoped(q), {'p': 'accept'})
-    assert status != 'reviewed' and result['p']['issue']['code'] == 'audit_numeric_coverage'
+    assert status == 'reviewed' and result['p']['disposition'] == 'accept'
+    assert result['p']['professional_status'] == 'semantic_only'
 
 
 @pytest.mark.parametrize('original,substring', [('原值0.55', '55'), ('M02-retention.csv', 'retention.csv')])
@@ -242,14 +255,22 @@ def test_author_partition_cannot_cut_a_numeric_atom_or_full_source_label(origina
     assert exc.value.code == 'audit_literal_units'
 
 
-def test_ordinary_prose_number_requires_binding_or_an_authored_fix():
-    # v6 boundary: an unbound number can no longer ride an accept as ordinary
-    # prose; the author fixes the wording or the segment stays a named gap.
+def test_ordinary_prose_number_is_named_for_the_review_which_decides():
+    # A handwritten number is no longer a host refusal. The review sees it
+    # named, and may keep it, refuse it, or correct the wording while keeping
+    # it; a correction never adds a number that is neither bound nor original.
     q = request('建议按3个步骤说明。', scalar=True)
+    assert named_unbound(q, q['parts'][0]['text']) == ['3']
     result, status = evaluate(scoped(q), {'p': 'accept'})
-    assert status != 'reviewed' and result['p']['issue']['code'] == 'audit_numeric_coverage'
-    result, status = evaluate(scoped(q), {'p': {'disposition': 'gap', 'reason': '建议数量未绑定。'}})
+    assert status == 'reviewed' and result['p']['disposition'] == 'accept'
+    assert result['p']['professional_status'] == 'semantic_only'
+    result, status = evaluate(scoped(q), {'p': {'disposition': 'gap', 'reason': '建议数量未经核实。'}})
     assert result['p']['disposition'] == 'reject'
+    result, status = evaluate(scoped(q), {'p': {'disposition': 'correct',
+                                                'text': '建议按3个步骤说明（数量为手写值）。'}})
+    assert status == 'reviewed' and result['p']['disposition'] == 'accept' and result['p']['correction']
+    result, status = evaluate(scoped(q), {'p': {'disposition': 'correct', 'text': '建议按4个步骤说明。'}})
+    assert status != 'reviewed' and result['p']['issue']['code'] == 'audit_correction_quantity'
 
 
 def test_percentage_point_expression_keeps_its_constraints_at_the_expression_owner():
@@ -277,24 +298,28 @@ def test_percentage_point_expression_keeps_its_constraints_at_the_expression_own
     assert '百分点' in str(exc.value)
 
 
-@pytest.mark.parametrize('text', [
-    '累积至少1–2个成熟cohort后才能评估。',
-    'D7比D1降低45个百分点。',
-    'retention 单位未声明，0.55=55% 为按值读取。',
+@pytest.mark.parametrize('text,numbers', [
+    ('累积至少1–2个成熟cohort后才能评估。', ['1', '2']),
+    ('D7比D1降低45个百分点。', ['45个百分点']),
+    ('retention 单位未声明，0.55=55% 为按值读取。', ['0.55', '55%']),
 ])
-def test_original_m02_numeric_admission_cannot_inherit_a_satisfied_request(text):
+def test_original_m02_numbers_are_named_for_the_review_and_a_refusal_keeps_the_request_open(text, numbers):
     # Exact former M02 challenge inputs; the live review owner is exercised
-    # directly, without repeating upload/fit/publication for every bad numeral.
+    # directly, without repeating upload/fit/publication for every numeral. The
+    # host names each handwritten number (D7 and D1 are names, not numbers) and
+    # no longer refuses the segment; a review that refuses it leaves the
+    # request open instead of inheriting a satisfied check.
     q=request(text,root=True)
     span={'start':0,'end':len(q['parts'][1]['text'])}
     q['parts'][1]['retained_obligations']=[{'source':span,'kind':'result'}]
     before=deepcopy(q)
-    decisions,status=evaluate(scoped(q),{'p':'accept','root':{
+    assert named_unbound(q,text)==numbers
+    decisions,status=evaluate(scoped(q),{'p':'gap','root':{
         'disposition':'accept','evidence_refs':['p'],'reason':'Fixed expected complete explanation.',
         'obligation_checks':[{'source':span,'kind':'result','outcome':'satisfied',
             'support_refs':['p'],'reason':'Fixed required explanation is retained.'}]}})
     assert status=='incomplete'
-    assert decisions['p']['issue']['code']=='audit_numeric_coverage'
-    assert decisions['root']['issue']['code']=='audit_unit_composition'
-    assert decisions['p']['disposition']==decisions['root']['disposition']=='unassessed'
+    assert decisions['p']['disposition']=='reject'
+    assert decisions['root']['issue']['code']=='audit_obligation_result'
+    assert decisions['root']['disposition']=='unassessed'
     assert q==before

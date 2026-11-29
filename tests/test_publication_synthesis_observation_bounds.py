@@ -140,7 +140,7 @@ class TestNSeriesPublication:
         host,_=d30_rule_hosts['power']
 
         candidate=text
-        answer,calls=_open_answer(host,candidate,'reject',expect_error=pre_error)
+        answer,calls=_open_answer(host,candidate,'reject',unbound=pre_error is not None)
         assert len(calls)==1
         if pre_error is None:assert submitted_text_part(calls[0])['text']==candidate
         assert (candidate in answer['body'])==('reject'=='accept')
@@ -150,8 +150,14 @@ class TestNSeriesPublication:
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
         host=component_snapshot(loop)
 
-        legacy,_=_open_answer(host,AUDITABLE_D30_SCENARIO,'accept',expect_error='unbound_text_quantity')
+        legacy,_=_open_answer(host,AUDITABLE_D30_SCENARIO,'reject',unbound=True)
         assert AUDITABLE_D30_SCENARIO not in legacy['body']
+        handwritten,_=_open_answer(host,AUDITABLE_D30_SCENARIO,'accept',unbound=True)
+        # A review that accepts the handwritten numbers publishes them on its own
+        # judgment: nothing in that answer presents them as receipt-bound.
+        assert AUDITABLE_D30_SCENARIO in handwritten['body']
+        row,=[t for t in handwritten['render_trace'] if t['kind']=='text' and t.get('text')==AUDITABLE_D30_SCENARIO]
+        assert not [p for p in row['professional_proofs'] if p['literal'] in {'0.97','12.83%'}]
         candidate,runs=_current_scenario_text(host,AUDITABLE_D30_SCENARIO.replace('R²=0.97','R²={power_r2}').replace('12.83%','{power_d30}'))
         answer,calls=_open_answer(host,candidate,'accept',runs=runs)
         assert len(calls)==1 and submitted_text_part(calls[0])['text']==candidate
@@ -161,16 +167,20 @@ class TestNSeriesPublication:
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
         assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
 
-    def test_n03_scenario_caveats_do_not_rescue_wrong_extrapolation_arithmetic(self,engine):
+    def test_n03_scenario_caveats_do_not_make_a_wrong_extrapolation_receipt_bound(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
         host=component_snapshot(loop)
 
         candidate=AUDITABLE_D30_SCENARIO.replace('12.83%', '5%')
-        answer,calls=_open_answer(host,candidate,'reject',expect_error='unbound_text_quantity')
+        answer,calls=_open_answer(host,candidate,'reject',unbound=True)
         assert len(calls)==1
         assert candidate not in answer['body']
-        guarded,_=_open_answer(host,candidate,'accept',expect_error='unbound_text_quantity')
-        assert candidate not in guarded['body']
+        # Only the review can refuse the wrong extrapolation now: an accept
+        # publishes it, and no host proof stands behind the handwritten 5%.
+        accepted,_=_open_answer(host,candidate,'accept',unbound=True)
+        assert candidate in accepted['body']
+        row,=[t for t in accepted['render_trace'] if t['kind']=='text' and t.get('text')==candidate]
+        assert not [p for p in row['professional_proofs'] if p['literal']=='5%']
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
@@ -201,7 +211,7 @@ class TestNSeriesPublication:
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         candidate=wrong_second
-        answer,calls=_open_answer(host,candidate,'reject',expect_error='unbound_text_quantity')
+        answer,calls=_open_answer(host,candidate,'reject',unbound=True)
         assert len(calls)==1
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -221,7 +231,7 @@ class TestNSeriesPublication:
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         candidate=wrong
-        answer,calls=_open_answer(host,candidate,'reject',expect_error='unbound_text_quantity')
+        answer,calls=_open_answer(host,candidate,'reject',unbound=True)
         assert len(calls)==1
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -317,7 +327,7 @@ class TestNSeriesPublication:
         host=component_snapshot(loop)
 
         candidate='D30 的 5% 只是一个假设，而非预测。'
-        answer,calls=_open_answer(host,candidate,'reject',expect_error='unbound_text_quantity')
+        answer,calls=_open_answer(host,candidate,'reject',unbound=True)
         assert len(calls)==1
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -357,7 +367,7 @@ class TestNSeriesPublication:
         host=component_snapshot(loop)
 
         candidate='2025-09-01 与 2026-09-01 相比，金额同比增长 10%。'
-        answer,calls=_open_answer(host,candidate,'reject',expect_error='unbound_text_quantity')
+        answer,calls=_open_answer(host,candidate,'reject',unbound=True)
         assert len(calls)==1
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -377,7 +387,7 @@ class TestNSeriesPublication:
         host=component_snapshot(loop)
 
         candidate='D30 留存预计为 5%。'
-        answer,calls=_open_answer(host,candidate,'reject',expect_error='unbound_text_quantity')
+        answer,calls=_open_answer(host,candidate,'reject',unbound=True)
         assert len(calls)==1
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -397,7 +407,7 @@ class TestNSeriesPublication:
         host=component_snapshot(loop)
 
         candidate='不能预测 D30，但 D30 大约是 5%。'
-        answer,calls=_open_answer(host,candidate,'reject',expect_error='unbound_text_quantity')
+        answer,calls=_open_answer(host,candidate,'reject',unbound=True)
         assert len(calls)==1
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -430,7 +440,7 @@ class TestNSeriesPublication:
         assert any(c['scope']['dataset']=='渠道 B' and c['basis_refs'][0]['result_path']==['points',29,'y'] for c in host.as_dict()['claims'])
 
         candidate='渠道 A 的 D30 留存预计为 5%。'
-        answer,calls=_open_answer(host,candidate,'reject',expect_error='unbound_text_quantity')
+        answer,calls=_open_answer(host,candidate,'reject',unbound=True)
         assert len(calls)==1
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -440,7 +450,7 @@ class TestNSeriesPublication:
         host=component_snapshot(loop)
 
         candidate='渠道 B 的 D30 留存为 8%。'
-        answer,calls=_open_answer(host,candidate,'reject',expect_error='unbound_text_quantity')
+        answer,calls=_open_answer(host,candidate,'reject',unbound=True)
         assert len(calls)==1
         assert (candidate in answer['body'])==('reject'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
@@ -485,18 +495,18 @@ class TestNSeriesPublication:
         assert (candidate in answer['body'])==('accept'=='accept')
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
 
-    def test_n11_issues_carry_position_and_stable_code(self,engine):
+    def test_n11_a_review_refusal_carries_its_position_and_is_no_host_issue(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=False)
         host=component_snapshot(loop)
         text = 'D7 为 10%。D30 大约是 5%。'
         candidate=text
-        answer,calls=_open_answer(host,candidate,'reject',expect_error='unbound_text_quantity')
+        answer,calls=_open_answer(host,candidate,'reject',unbound=True)
         assert len(calls)==1
-        assert (candidate in answer['body'])==('reject'=='accept')
+        assert candidate not in answer['body']
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
-        assert next(t for t in answer['render_trace'] if t.get('part_id')=='s0p0')['disposition']=='rejected'
-        issue,=[row for row in answer['issues'] if row['code']=='unbound_text_quantity']
-        assert issue['part_id']=='s0p0' and issue['requirement_ids']==[host.as_dict()['requirements'][0]['id']]
+        trace=next(t for t in answer['render_trace'] if t.get('part_id')=='s0p0')
+        assert trace['disposition']=='reject' and trace['requirement_ids']==[host.as_dict()['requirements'][0]['id']]
+        assert not [row for row in answer['issues'] if row['code']=='unbound_text_quantity']
 
 
 def test_mixed_observed_future_window_cannot_be_labeled_wholly_future(engine):

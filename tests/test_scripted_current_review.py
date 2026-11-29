@@ -186,8 +186,14 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
         def _audit_response(self,request):
             self.trace.append('program_only_review',request=request)
             self.reviewed=request
-            assert all(p['kind']=='request' and p['text']==original for p in request['parts'].values()
-                if not p.get('presentation_position',{}).get('readonly'))
+            candidate='模型候选：12 条、120，9 月 1—12 日覆盖 11 天。'
+            for part in request['parts'].values():
+                if part.get('presentation_position',{}).get('readonly'):continue
+                if part['kind']=='text':
+                    # The host no longer refuses the unbound candidate: it names
+                    # its numbers for the review, which refuses the false days.
+                    assert part['text']==candidate and part['unbound_quantities']==['12','120','9','1','12','11']
+                else:assert part['kind']=='request' and part['text']==original
             expected_outputs={'order_count':12,'amount_sum':120.0,'inclusive_days':12}
             for part in request['parts'].values():
                 position=part.get('presentation_position',{})
@@ -216,7 +222,7 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
             # Deliberately overclaim only this exact insufficient result. The
             # independent host must refuse to turn raw program output into proof.
             return self._response(text=json.dumps({'command':'submit_review','decisions':{
-                slot:{'disposition':'gap' if part.get('presentation_position',{}).get('readonly')
+                slot:{'disposition':'gap' if part['kind']=='text' or part.get('presentation_position',{}).get('readonly')
                       and part['presentation_position']['path'] not in (['value'],['details','outputs']) else 'accept',
                       'reason':'Negative control: overclaim the exact original custom output; optional input metadata withheld.'}
                 for slot,part in request['parts'].items()}}))
