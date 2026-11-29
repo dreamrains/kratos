@@ -407,7 +407,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | ID | 状态 | 已核证据／缺口 |
 | --- | --- | --- |
-| P1-01 | 部分 | 结算侧义务账本已随P4-02退出（见该行）。`necessary_scope`19文件182处、`business_requirement_id`24文件182处、`request_obligations`／`obligation_origins`／`required_delivery_contracts`／`requirement_outcomes`自动answered仍在；`mechanical_settlements`／`carried_checks`／`"default"`角色承载用户已确认必要范围的交付，待与其确认卡生产者同包退出 |
+| P1-01 | 部分 | 结算侧义务账本已随P4-02退出（见该行）。`necessary_scope`19文件182处、`business_requirement_id`24文件182处、`request_obligations`／`obligation_origins`／`required_delivery_contracts`／`requirement_outcomes`自动answered仍在；`mechanical_settlements`／`carried_checks`／`"default"`角色承载用户已确认必要范围的交付，待与其确认卡生产者同包退出 | **取证结论（2026-11-29，P1-01动手前）：** 冻结稿划的分界线是——**真实确认保留**（产品PRD PROD-C01：仅确认影响交付的未定分母／窗口／成本／对象及必要范围；有效范围复用、相关变化重核、skip不授权、恢复一次），**退出的是账本**（冻结稿§493、PUB-CTX-01、产品PRD L119：退出宿主把确认规范化为`necessary_scope`语义对象、并据此做机械分母与自动answered的职责）。故P1-01不是删确认卡，而是断开“确认⇒登记`necessary_scope.results`⇒宿主机械结算”的链：生产者`propose_necessary_scope`／`confirmed_scope_requirements`／`_project_request_obligations`（`request_requirements.py` 1,510行属主内），消费者`mechanical_settlements`／`carried_checks`／confirmed-scope路径的`require_obligation_checks`／`required_delivery_contracts`／`confirmed_delivery`／`"default"`角色（`deliveries.py`）；确认运行时有50处引用须逐一判定是“真实确认记录”还是“账本登记”。**这是比结算翻转更大的单元，须在充足上下文下单独推进，不要在中途开始。**
 | P1-02 | 部分 | `admit_native_call`已不要求start／plan；多候选业务导航“未经确认卡不得改绑”规则已迁到请求root（见证2/2）；脚本作者未传`task_id`导致的约35个弹卡／未弹差异待迁；完整正常链待验 |
 | P1-03 | 未开始 | `branch_session`存在；`REQUEST_REWIND_FIELDS`等请求倒回仍在；A→继续→分支→B正链未做 |
 | P1-04 | 存量·未动 | 原话／角色／来源身份与连续原文不误拒待消费者核验 |
