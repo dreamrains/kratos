@@ -99,7 +99,7 @@ def catalogue(claims, artifacts=(), effects=(), *, state=None, reuse=(), unchang
 
 
 def product_admissions(requirements, available):
-    """Project offered, explicitly selectable and default products together."""
+    """Project offered and explicitly selectable products."""
     requirements = list(requirements)
     active = [req for req in requirements if not req['withdrawn'] and not req.get('answer_constraint')]
     withdrawn_only = {cid for req in requirements if req['withdrawn'] for cid in req['claim_ids']} - {
@@ -108,7 +108,6 @@ def product_admissions(requirements, available):
     for req in active:
         carried = prior_delivery_products(req)
         request = req.get('business_request', {})
-        readback = request.get('arguments', {}).get('readback') if request.get('action') == 'continue_analysis' else None
         display = req.get('display_product_refs')
         for kind, products in available.items():
             key = kind + '_ids'
@@ -116,12 +115,7 @@ def product_admissions(requirements, available):
             declared = req.get(key, []) + req.get('product_' + key, [])
             declared_set = set(declared)
             formal = declared_set.union(prior)
-            required = set(req.get(key, [])).union(req.get('direct_product_refs', ()), prior)
-            if kind in {'claim', 'artifact'} and req.get('request_root') and display is not None:
-                direct = set(req.get('direct_product_refs', ())).union(prior)
-            else:
-                direct = required
-            for ref in dict.fromkeys([*declared, *prior, *sorted(required - formal)]):
+            for ref in dict.fromkeys([*declared, *prior]):
                 if ref not in products:
                     continue
                 roles = admissions.setdefault((kind, ref), {}).setdefault(req['id'], set())
@@ -144,8 +138,6 @@ def product_admissions(requirements, available):
                     roles.add('candidate')
                 if selectable:
                     roles.add('selected')
-                    if offered and ref in direct and (ref not in prior or readback and ref in readback['product_refs']):
-                        roles.add('default')
     return admissions
 
 
@@ -174,20 +166,19 @@ def matches_withdrawn_scope(business, row, *, include_request_withdrawals=False,
 
 
 def formal_product_owners(admissions, *, selected=None, retained=None):
-    """Project products eligible for formal presentation under the current owners.
+    """Products the author selected, or that an accepted answer retained, under the current owners.
 
-    A model can select an eligible optional product. The same projection, with
-    no selections, determines what the host can publish independently.
+    Nothing enters a formal answer without a selection: the host offers products
+    and never publishes one on its own.
     """
     if retained is not None:
         return {key: eligible for key, owners in retained.items() if (eligible := [
             rid for rid in admissions.get(key, {}) if rid in owners and
-            ('default' in (roles := admissions[key][rid]) or {'candidate', 'selected', 'declared'} <= roles)])}
+            {'candidate', 'selected', 'declared'} <= admissions[key][rid]])}
     selected = selected or {}
     return {key: eligible for key, owners in admissions.items()
             if (eligible := [rid for rid, roles in owners.items()
-                             if 'default' in roles
-                             or ('selected' in roles and rid in selected.get(key, ()))])}
+                             if 'selected' in roles and rid in selected.get(key, ())])}
 
 
 def subject_row(delivery, row, expected):

@@ -39,7 +39,7 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt, *, rebind_repair
 登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。
 完成计算后不再调用工具，直接输出普通Markdown作为终稿；解释、限制及建议都写在正文里，下一步分析与条件性业务行动保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行。终稿经同一次审核、保存后成为正式答案；工具轮中的散文不会进入审核、保存或正式答案。
 终稿可选用三种写法：独立成段的[[product:产品槽名]]选择并插入该项准确产品；行内[[value:标量槽名]]引用answer_references中的标量或本次声明的派生值；正文第一个顶层围栏若为calculations，其内容是[{id,op,inputs}]数组，op限difference、ratio、percent_change、percentage_point_change、sum、product，输入只用真实标量名，声明须先于依赖它的引用。行内代码、代码围栏、引用和反斜杠转义中的标记保持字面。未解析的标记所在块保留诊断并交同一次审核，宿主不猜换对象。
-product_slots中included_by_default=true的产品已按有效原问、范围及实际回执纳入草案；其他本轮已提供的产品用产品标记选择。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。改写旧答时直接写新正文，用产品与标量引用保留原答的实际结果，宿主据此确定所改写的原答且不重算；确有多个影响结果的候选时先用提问工具向用户确认。
+product_slots列出本轮已提供的产品，都不会自动进入答复，用产品标记选择才加入。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。改写旧答时直接写新正文，用产品与标量引用保留原答的实际结果，宿主据此确定所改写的原答且不重算；确有多个影响结果的候选时先用提问工具向用户确认。
 展示选择不改变原请求义务、必要效果或完成标准。解释和条件建议沿原一次审核；保持单位、范围和证据强度，建议不表示已经执行。无需生成内部ID、SHA或revision。
 </accepted_answer_contract>
 """
@@ -152,7 +152,6 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
                 metadata['target'] = _model_target(metadata['target'])
             context['product_slots']['product_'+str(len(context['product_slots']))] = {
                 'kind':kind, 'ref':ref,
-                'included_by_default': any('default' in roles for roles in admissions[kind, ref].values()),
                 **metadata}
             origins = [record['answer_id'] for req in host['requirements'] for record in prior_delivery_records(req)
                        if ref in record['products'][kind]]
@@ -163,7 +162,7 @@ product_slots中included_by_default=true的产品已按有效原问、范围及�
                 context['product_slots']['product_'+str(len(context['product_slots'])-1)]['members'] = members
     from data_agent.agent.publication.renderer import presentation_slots
     if current_request and current_request.get('business_request', {}).get('arguments', {}).get('readback'):
-        context['readback_product_policy'] = ('readback.product_refs保本轮默认必答；同业务其他准确AA的获准正式成员列在product_slots，'
+        context['readback_product_policy'] = ('readback.product_refs所指成员与同业务其他准确原答的获准正式成员都列在product_slots，'
             '用产品标记选择才加入，accepted_answer_ids给准确原答。'
             '许可不等于必须选择，未发表或失效成员不提供，均不得重算。')
     context['model_view_instruction'] += ('带members的产品槽是原生产者的完整组，选择该槽即选择组内真实产品；'
@@ -713,7 +712,7 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
     from data_agent.agent.publication.deliveries import formal_product_owners
 
     read = loop._publication_runtime
-    owners = prepared.product_owners if prepared else read.default_owners
+    owners = prepared.product_owners if prepared else {}
     if retain_from is not None:
         accepted = {}
         for trace in accepted_render_rows(retain_from, {'claim', 'artifact', 'effect'}, visible=True, spans=_render_spans):
@@ -788,7 +787,7 @@ def retain_verified_results(loop, reason, *, frame=None):
             for kind, key in [('claim', 'claims'), ('artifact', 'artifacts'), ('effect', 'effects')]:
                 if any(pinned.get(kind, {}).get(row['id']) != row for row in snapshot.as_dict().get(key, [])):
                     return None
-        if not any(r.get('direct_product_refs') or r.get('effect_ids') or r.get('product_effect_ids')
+        if not any(r.get('effect_ids') or r.get('product_effect_ids')
                    or frame is not None and r.get('claim_ids')
                    for r in snapshot.as_dict()['requirements']
                    if not r['withdrawn']):

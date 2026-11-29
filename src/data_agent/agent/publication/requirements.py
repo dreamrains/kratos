@@ -23,7 +23,7 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
         if req.get("origin") != _owned_request_context.ORIGIN:
             raise ContractError("legacy_requirements", "旧需求不转换为当前运行协议。")
         binding = deepcopy(bindings.get(req["id"], {}))
-        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","artifact_ids","effect_ids","open_purposes","gap","gap_context"})
+        fields(binding, set(), {"claim_ids","context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","display_product_refs","artifact_ids","effect_ids","open_purposes","gap","gap_context"})
         projected = dict(id=req["id"], text=req["original_text"], source_turn=req["source_message_ref"],
             claim_ids=[], artifact_ids=[], open_purposes=[], gap=None, withdrawn=req["lifecycle_status"] == "withdrawn")
         result.append(projected)
@@ -86,8 +86,7 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
                     if r.get('request_root') and r.get('business_requirement_id')==r['id']
                     and r.get('lifecycle_status')=='active' and r['source_message_ref']!=req['source_message_ref']]
         if req.get('request_root'): projected['request_root'] = True
-        for key in ('product_claim_ids','product_artifact_ids','product_effect_ids','direct_product_refs',
-                    'gap_context'):
+        for key in ('product_claim_ids','product_artifact_ids','product_effect_ids','gap_context'):
             if binding.get(key):projected[key] = binding[key]
         if 'display_product_refs' in binding:
             projected['display_product_refs'] = binding['display_product_refs']
@@ -160,10 +159,7 @@ def bind_requirements(state,claims,artifacts=(),*,effects=(),source_answers=None
             from data_agent.agent.publication.presentation_scope import presentation_products
             display = presentation_products(req, catalogue_rows, owner_receipts, business=original,
                                              receipt_owners=receipt_owners)
-            binding['direct_product_refs'] = list(dict.fromkeys(ref for ref in binding.get('claim_ids', ())
-                                                                 if ref in visible))
-            binding['display_product_refs'] = list(dict.fromkeys(ref for ref in
-                [*display, *binding['direct_product_refs']] if ref in visible))
+            binding['display_product_refs'] = list(dict.fromkeys(ref for ref in display if ref in visible))
             if unavailable and not (binding['context_claim_ids'] or binding['product_artifact_ids']):
                 # A real attempted original product failed its current source
                 # proof. Reuse the request-owned selector, never infer a need

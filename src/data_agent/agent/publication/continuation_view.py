@@ -225,8 +225,7 @@ def partial_delivery_refs(host, request_id, baselines, *,
                 result.setdefault(rid, []).append({'answer_id': baseline['answer_id'],
                                **{key: deepcopy(baseline[key]) for key in ('answer_ref', 'reply_id') if key in baseline},
                                'products': {kind: sorted(values) for kind, values in refs.items()},
-                               **({'text_parts': texts} if texts else {}),
-                           **({'text_parts': texts} if texts else {})})
+                               **({'text_parts': texts} if texts else {})})
     return result
 
 

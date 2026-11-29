@@ -258,8 +258,12 @@ def tool_display_projection(context, receipt, public_result):
     return {'summary':'\n\n'.join([body,*links])}
 
 
-def current_request_products(context, request):
-    """Read only this live request's selected products through the existing Renderer."""
+def current_request_products(context, request, selected):
+    """Read only this live request's author-selected products through the existing Renderer.
+
+    The host selects nothing by itself; ``selected`` is the product-owner mapping of the
+    live turn's draft, or None while no draft exists.
+    """
     if context is None:
         return []
     from types import SimpleNamespace
@@ -283,7 +287,7 @@ def current_request_products(context, request):
                                        if r['id'] in read.receipt_digests}):
         return []
     host = read.snapshot.as_dict()
-    refs = {ref for (kind, ref), owners in read.default_owners.items()
+    refs = {ref for (kind, ref), owners in (selected or {}).items()
             if kind in ('claim', 'artifact') and request['id'] in owners}
     claims = [c for c in host['claims'] if c['id'] in refs]
     artifacts = [a for a in host['artifacts'] if a['id'] in refs]

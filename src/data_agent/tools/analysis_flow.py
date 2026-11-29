@@ -195,7 +195,7 @@ def start_analysis(datasets: list[str]) -> str:
 
 
 
-@registry.register(name='continue_analysis',description='可选：继续准确原业务，或只读回已发表成员（readback.answer_ref准确AA身份及product_refs成员，可选source_ref定位当前原文）。该对象的product_refs保默认必答；同业务其他原答的正式成员可在终稿用产品标记同次选入累计，不新增握手，不用统计词或latest猜。普通改写在终稿同次完成，无须continue。',
+@registry.register(name='continue_analysis',description='可选：继续准确原业务，或只读回已发表成员（readback.answer_ref准确AA身份及product_refs成员，可选source_ref定位当前原文）。该对象product_refs所指成员与其他获准成员一样在终稿用产品标记选择；同业务其他原答的正式成员可在终稿用产品标记同次选入累计，不新增握手，不用统计词或latest猜。普通改写在终稿同次完成，无须continue。',
     declare=lambda context,args:operation_deliveries(context,args,'continue_analysis'),
     schema_overrides={'readback': {'type':['object','null'],'additionalProperties':False,
                           'required':['answer_ref','product_refs'],'properties':{

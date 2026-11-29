@@ -240,7 +240,7 @@ def get_analysis_state(session_id: str):
         if root is not None and getattr(loop, '_web_inflight_product_owner', None) == (
                 active['turn_id'], root['source_message_ref']):
             with use_agent_context(loop.context):
-                results = current_request_products(loop.context, root)
+                results = current_request_products(loop.context, root, getattr(loop, '_inflight_product_owners', None))
             if runs.snapshot(session_id) == active:
                 view['inflight_revision'] = {'turn_id': active['turn_id'], 'version': active.get('product_revision', 0)}
                 content = '\n\n'.join(row['reply_content'] for row in results if row.get('reply_content'))

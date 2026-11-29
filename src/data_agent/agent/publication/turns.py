@@ -809,6 +809,7 @@ def _prepare_terminal_draft(loop, response):
     selected_owners = {key: [rid for rid in owners if 'declared' in admissions[key][rid]]
                        for key, owners in selections.items()}
     owners = formal_product_owners(admissions, selected=selected_owners)
+    loop._inflight_product_owners = owners  # the author's selection of this turn's draft
     verified = set()
     def require_product(kind, ref):
         if (kind, ref) in verified:

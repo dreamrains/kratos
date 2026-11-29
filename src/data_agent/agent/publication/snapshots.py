@@ -152,7 +152,7 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
         if len(items) > limit:
             raise ContractError("manifest_size", "宿主清单超过上限。")
     for req in requirements:
-        fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","direct_product_refs","display_product_refs","effect_ids","source_request","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","prior_deliveries"})
+        fields(req, {"id","text","source_turn","claim_ids","open_purposes","artifact_ids","gap","withdrawn"}, {"context_claim_ids","product_claim_ids","product_artifact_ids","product_effect_ids","display_product_refs","effect_ids","source_request","gap_context","verified_limits","answer_constraint","answer_style","answer_baseline","request_root","business_context","business_request","business_continuation","required_business_effects","prior_deliveries"})
         priors = prior_delivery_records(req)
         if not isinstance(priors, list) or len(priors) > 128:
             raise ContractError('prior_delivery', '历史交付须按准确原答逐项绑定。')
@@ -189,6 +189,9 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             if (not req.get('request_root') or req['withdrawn']
                     or not carried):
                 raise ContractError('prior_delivery', '已交付产品不属于同一有效原请求。')
+            parts = prior.get('text_parts', [])
+            if not isinstance(parts, list) or len(parts) > 256:
+                raise ContractError('prior_delivery', '旧实际文字须有界并绑定准确原答。')
             for part in parts:
                 if (not isinstance(part, dict) or part.get('kind') not in {'text','hypothesis'} or part.get('disposition') != 'accepted'
                         or part.get('semantic_reviewed') is not True or req['id'] not in part.get('requirement_ids', ())):
@@ -341,13 +344,6 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
             available = set(req.get('product_claim_ids', [])) | set(req.get('product_artifact_ids', [])) | set(req.get('product_effect_ids', []))
             if not req.get('request_root') or not set(display).issubset(available):
                 raise ContractError('display_product_ref', '展示范围越出当前已核产品。')
-            if not set(req.get('direct_product_refs', [])).issubset(display):
-                raise ContractError('display_product_ref', '直达产品不属于本问展示范围。')
-        if 'direct_product_refs' in req:
-            direct = refs(req['direct_product_refs'], limit=2048)
-            available = set(req.get('product_claim_ids', [])) | set(req.get('product_artifact_ids', [])) | set(req.get('product_effect_ids', []))
-            if not req.get('request_root') or not set(direct).issubset(available):
-                raise ContractError('display_product_ref', '直达交付越出本次已核产品范围。')
         for kind, products in (('artifact',artifacts),('effect',effects)):
             key='product_'+kind+'_ids'
             if key in req:
@@ -819,7 +815,6 @@ class _PublicationRead(NamedTuple):
     turn_receipt_ids: tuple
     receipt_ids: tuple
     admissions: dict
-    default_owners: dict
     rewrite_products: dict | None
     native_checks: dict
     active_requirements: str
@@ -1027,7 +1022,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
             relevant.update(_snapshot_receipt_ids(answer['source_snapshot']))
         active_ids = {r['id'] for r in receipt_requirements if r.get('lifecycle_status') == 'active'}
         relevant.update(r['id'] for r in state.tool_receipts if active_ids.intersection(r.get('requirement_ids', [])))
-    from data_agent.agent.publication.deliveries import catalogue, formal_product_owners, product_admissions
+    from data_agent.agent.publication.deliveries import catalogue, product_admissions
     hypotheses = [ref for ref in state.hypothesis_sets if ref.get('business_requirement_id') in owners]
     if issued_products is None:
         issued_products = product_owner.collect_products(state, loop.session_id, receipt_ids=relevant,
@@ -1216,7 +1211,6 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
                 req['product_' + kind + '_ids'] = list(choices[kind]) if req['id'] == root['id'] else []
             if req['id'] == root['id']:
                 req['context_claim_ids'] = list(choices['claim'])
-                req['direct_product_refs'] = sorted(default & set().union(*(set(rows) for rows in choices.values())))
                 req['display_product_refs'] = [ref for products in choices.values() for ref in products]
                 if not default <= anchor_members and req['gap'] is None:
                     req['gap'] = {'status': 'evidence_insufficient', 'reason': '所选原答的具名正式成员不完整、已失效或未发表。'}
@@ -1287,7 +1281,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
              **({'readback_unavailable_members': readback_unavailable} if readback_unavailable else {})), expanded,
         receipt_digests, rows, read_sources, source_catalog, read_paths, rewrite_material,
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
-        admissions, formal_product_owners(admissions), selected_products, native_checks,
+        admissions, selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
         None if archive_errors else tuple(archive_digests),metadata_selection,history_coverage,execution_texts,detail_paths,quantity_refs,answer_reads)
     return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
