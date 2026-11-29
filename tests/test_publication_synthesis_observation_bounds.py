@@ -156,7 +156,9 @@ class TestNSeriesPublication:
         # A review that accepts the handwritten numbers publishes them on its own
         # judgment: nothing in that answer presents them as receipt-bound.
         assert AUDITABLE_D30_SCENARIO in handwritten['body']
-        row,=[t for t in handwritten['render_trace'] if t['kind']=='text' and t.get('text')==AUDITABLE_D30_SCENARIO]
+        from data_agent.agent.publication.renderer import rendered_text
+        row=next(t for t in handwritten['render_trace'] if t.get('part_id')=='s0p0')
+        assert rendered_text(handwritten,row)==AUDITABLE_D30_SCENARIO
         assert not [p for p in row['professional_proofs'] if p['literal'] in {'0.97','12.83%'}]
         candidate,runs=_current_scenario_text(host,AUDITABLE_D30_SCENARIO.replace('R²=0.97','R²={power_r2}').replace('12.83%','{power_d30}'))
         answer,calls=_open_answer(host,candidate,'accept',runs=runs)
@@ -179,7 +181,9 @@ class TestNSeriesPublication:
         # publishes it, and no host proof stands behind the handwritten 5%.
         accepted,_=_open_answer(host,candidate,'accept',unbound=True)
         assert candidate in accepted['body']
-        row,=[t for t in accepted['render_trace'] if t['kind']=='text' and t.get('text')==candidate]
+        from data_agent.agent.publication.renderer import rendered_text
+        row=next(t for t in accepted['render_trace'] if t.get('part_id')=='s0p0')
+        assert rendered_text(accepted,row)==candidate
         assert not [p for p in row['professional_proofs'] if p['literal']=='5%']
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])

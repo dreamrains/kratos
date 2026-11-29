@@ -4,8 +4,8 @@ v6 migration (P4): sealed v9 originals stay rejected and their bytes stay
 sha-pinned readable. The retired explicit-candidate quantity channel is
 witnessed through its live replacement - role-based host binding via
 scoped_request - and through the v6 boundary: numbers that only the old
-wire could select (fit parameters, scenario values) are unbindable on an
-accept and force fix/gap; drafts that need them author inline-ref runs.
+wire could select (fit parameters, scenario values) are never bound: the
+host names them for the review, and drafts that need them author value refs.
 """
 from copy import deepcopy
 from functools import lru_cache
@@ -98,18 +98,26 @@ def test_original_v9_request_and_unmodified_return_remain_rejected(batch):
     assert (digest(encode(old)), digest(returned)) == original_identity
 
 
-@pytest.mark.parametrize('case,fragment', [
-    ('signed_formula', '对数族 y=0.56522−0.23771·ln(x)'),
-    ('scenario_ratio', '指数与幂律的 D30 情景值相差约 255 倍')])
-def test_parameter_and_scenario_numbers_are_not_host_bindable_on_an_accept(case, fragment):
-    """v6 boundary: values the old wire selected as explicit candidates
-    (fitted parameters, scenario magnitudes) have no free-prose binding;
-    accept is rejected and the draft must author inline-ref runs instead."""
-    request = scoped(current_request(original_fragment(
-        {'signed_formula': 's1p0', 'scenario_ratio': 's3p0'}[case], fragment)))
-    result, status = live_verdict(request)
-    assert status != 'reviewed' and result['p']['issue']['code'] == 'audit_numeric_coverage'
-    assert request['parts'][0]['text'].count(fragment) == 1
+def named_for_review(live):
+    """Numbers of the text part that the host names for the review as not host-bound."""
+    from data_agent.agent.publication.live_review import review_view
+    part, = [part for part in review_view(live)['parts'].values() if part.get('kind') == 'text']
+    return part.get('unbound_quantities', [])
+
+
+@pytest.mark.parametrize('case,fragment,numbers', [
+    ('signed_formula', '对数族 y=0.56522−0.23771·ln(x)', {'0.56522', '0.23771'}),
+    ('scenario_ratio', '指数与幂律的 D30 情景值相差约 255 倍', {'255'})])
+def test_parameter_and_scenario_numbers_are_named_for_the_review_and_never_bound(case, fragment, numbers):
+    """Fitted parameters and scenario magnitudes have no free-prose binding: the
+    host names them for the review, binds nothing and does not refuse the
+    accept; a draft that needs them as values authors value references."""
+    live = scoped(current_request(original_fragment(
+        {'signed_formula': 's1p0', 'scenario_ratio': 's3p0'}[case], fragment)))
+    result, status = live_verdict(live)
+    assert status == 'reviewed' and result['p']['disposition'] == 'accept'
+    assert not result['p']['host_bindings'] and numbers <= set(named_for_review(live))
+    assert live['parts'][0]['text'].count(fragment) == 1
 
 
 def test_observed_ratio_binds_by_role_without_guessing_ties():
@@ -117,23 +125,26 @@ def test_observed_ratio_binds_by_role_without_guessing_ties():
     q = current_request(text)
     series = product(q, 'series')
     live = scoped(q)
-    result, status = live_verdict(live)
-    if status == 'reviewed':
-        # Role-based selection: the D7/D1 ratio binds the same series'
-        # coordinates; a value-equal claim is never silently chosen.
-        assert result['p']['mechanical_sources']['claims'] == [series['id']]
-        assert any(b['proof'].get('operation') == 'ratio' for b in result['p']['host_bindings'])
-    else:
-        assert result['p']['issue']['code'] == 'audit_numeric_coverage'
-        assert all(b['proof'].get('claim_id') == series['id'] for b in live['parts'][0].get('host_bindings', []))
+    result, status = live_verdict(live)
+    assert status == 'reviewed'
+    # Role-based selection: a binding may only use the same series' coordinates;
+    # a value-equal claim is never silently chosen, and none is invented.
+    authored = live['parts'][0].get('host_bindings', [])
+    assert all(b['proof'].get('claim_id') == series['id'] for b in authored)
+    assert [(b['proof'].get('claim_id'), b['literal']) for b in result['p']['host_bindings']] == [
+        (b['proof'].get('claim_id'), b['literal']) for b in authored]
+    assert set(result['p']['mechanical_sources']['claims']) <= {series['id']}
 
 
-def test_original_exp_derived_25_percent_cannot_pass_an_accept_without_quantity_proof():
-    text = original_fragment('s1p0', '每日约 25% 的比例衰减（由拟合参数直读的近似）。')
-    live = scoped(current_request(text))
-    result, status = live_verdict(live, reason='故意提交未绑定数量的接受反例；来源存在不能替代实际绑定。')
-    assert status != 'reviewed' and result['p']['disposition'] == 'unassessed'
-    assert result['p']['issue']['code'] == 'audit_numeric_coverage'
+def test_original_exp_derived_25_percent_is_named_for_the_review_without_a_host_binding():
+    text = original_fragment('s1p0', '每日约 25% 的比例衰减（由拟合参数直读的近似）。')
+    live = scoped(current_request(text))
+    # A deliberately accepted unbound number: the host names it, binds nothing
+    # (an existing source is not a binding) and leaves the accept to the review.
+    assert named_for_review(live) == ['25%']
+    result, status = live_verdict(live, reason='故意接受未绑定数量：宿主只点名，不绑定也不拒绝。')
+    assert status == 'reviewed' and result['p']['disposition'] == 'accept'
+    assert not result['p']['host_bindings']
 
 
 def test_assumption_quote_must_exist_in_the_same_text_at_the_expression_owner():
@@ -165,12 +176,13 @@ def test_equal_preview_and_curve_values_select_by_role_never_by_value():
     assert any(row.get('claim_id') == preview['id'] and row['kind'] == 'quantity'
                for row in catalog.values() for preview in previews)
     live = scoped(q)
-    result, status = live_verdict(live)
-    if status == 'reviewed':
-        bound_claims = {b['proof'].get('claim_id') for b in result['p']['host_bindings']}
-        assert bound_claims == {series['id']}  # the D1 role, not the value-equal preview claim
-    else:
-        assert result['p']['issue']['code'] == 'audit_numeric_coverage'
+    result, status = live_verdict(live)
+    assert status == 'reviewed'
+    # Any binding follows the D1 role, never the value-equal preview claim.
+    bound_claims = {b['proof'].get('claim_id') for b in result['p']['host_bindings']}
+    assert bound_claims <= {series['id']}
+    assert [(b['proof'].get('claim_id'), b['literal']) for b in result['p']['host_bindings']] == [
+        (b['proof'].get('claim_id'), b['literal']) for b in live['parts'][0].get('host_bindings', [])]
 
 
 @pytest.mark.parametrize('fault', ['self', 'foreign'])

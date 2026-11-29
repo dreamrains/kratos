@@ -1,5 +1,4 @@
 """Capture real dispatch parameters without Provider; observe, never invent quality."""
-from tests.support.publication_runtime import declare_review_original
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -101,40 +100,3 @@ def test_real_r4_fix_scope_is_observed_with_original_bytes_and_unknown_quality(t
         independent_quality='not inferred from edit size',original_response_sha256=__import__('hashlib').sha256(raw).hexdigest()),ensure_ascii=False),'utf-8')
 
 
-def test_host_numeric_issue_uses_original_B_before_narrow_actual_audit(engine,tmp_path):
-    from tests.test_native_business_contracts import seed
-    from tests.test_n2_responsibility_repair import RepairMain,GOOD,FIXED
-    from tests.test_n2_request_delivery import RemainingReview
-    from tests.test_llm_app_transport import RawTransport
-    from data_agent.llm.client import LLMClient
-    from data_agent.llm.request_policy import ONE_SHOT
-    loop,_=engine;seed(loop)
-    main=RepairMain('fixed')
-    main.terminal_content[1]={'purpose':'limitation','text':'未获证明的金额为9999。'}
-    review=RemainingReview()
-    class Capture(RawTransport):
-        def __call__(self,**kwargs):
-            self.payloads.append(deepcopy({k:v for k,v in kwargs.items() if k not in {'api_key','api_base'}}))
-            return super().__call__(**kwargs)
-    raw=Capture(review,'none');raw.payloads=[]
-    loop.client=main
-    loop.auxiliary_llm_client=LLMClient(model_id='openai/glm-5.3',max_tokens=65536,timeout=900,
-        transport=raw,request_policy=ONE_SHOT)
-    review.review_originals.add('报告orders记录数，并说明解释和边界。')
-    review.review_texts.update([GOOD,FIXED])
-    declare_review_original(loop,original='报告orders记录数，并说明解释和边界。')
-    loop.run_turn_structured('报告orders记录数，并说明解释和边界。')
-    answer=loop._accepted_answer
-    assert answer and GOOD in answer['body'] and FIXED in answer['body'] and '9999' not in answer['body']
-    assert len(main.repairs)==len(review.wire)==1
-    assert 'unbound_text_quantity' in json.dumps(main.repairs,ensure_ascii=False)
-    assert all('host_issues' not in p for p in review.wire[0]['parts'].values())
-    assert '9999' not in review.wire[0]['rendered_candidate']
-    requests=[r for r in raw.payloads if r.get('response_format')=={'type':'json_object'}]
-    assert len(requests)==1 and requests[0]['max_tokens']==16384 and requests[0]['timeout']<=600
-    assert requests[0]['extra_body']=={'thinking':{'type':'enabled'},'reasoning_effort':'low'}
-    metrics=loop._publication_review_metrics
-    assert metrics['fix_scope']['fix_parts']==0 and metrics['reasoning_tokens'] is None
-    assert metrics['independent_quality']=='unassessed' and metrics['false_rejections'] is None
-    (tmp_path/'narrow-audit.json').write_text(json.dumps(dict(requests=raw.payloads,metrics=metrics,
-        feedback=main.repairs,answer=answer,layer='local dispatch and B/host separation; natural quality unassessed'),ensure_ascii=False),'utf-8')

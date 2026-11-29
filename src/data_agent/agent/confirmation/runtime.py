@@ -861,9 +861,6 @@ def _confirmation_origin_is_present(record, session_id):
 def confirmation_binding_is_current(record, *, context, scope, request_id=None):
     if not _confirmation_origin_is_present(record, context.session_id):
         return False
-    if record.source == 'rewrite_answer_choice.v1':
-        from data_agent.agent.publication.answer_source import rewrite_choice_is_current
-        return rewrite_choice_is_current(context, record)
     if record.source=='host_necessary_scope_amendment.v1':
         return scope_amendment_is_current(record,context=context,scope=scope)
     if record.source == 'host_upload_object_binding.v1':
@@ -1496,10 +1493,6 @@ def resolve_confirmation(
             binding_current = confirmation_binding_is_current(
                 record, context=loop.context, scope=loop._AgentLoop__context_operation("refresh"),
                 request_id=getattr(loop,"_publication_turn_id",None))
-            from data_agent.agent.publication.answer_source import REWRITE_CHOICE, selected_rewrite_is_current
-            if binding_current and record.source == REWRITE_CHOICE:
-                selected = _owned_models.normalize_confirmation_answer(record, response_text)
-                binding_current = selected_rewrite_is_current(loop, record, selected)
         if not binding_current:
             service.expire(loop.session_id, confirmation_id, record.version,
                 "confirmation_host_binding_changed: 原需求、相关对象版本或原权限已变化，未应用用户回答。")

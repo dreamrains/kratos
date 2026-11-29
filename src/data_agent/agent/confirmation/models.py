@@ -455,10 +455,6 @@ def confirmation_record_belongs_to_request(record, *, session_id, root, associat
     if record.session_id != session_id:
         return False
     continuation = record.continuation_context
-    if record.source == 'rewrite_answer_choice.v1':
-        choice = record.resolution_params.get('rewrite_choice', {})
-        return (root['id'] in continuation.get('requirement_ids', ())
-                and root['source_message_ref'] == continuation.get('request_id') == choice.get('request_id'))
     binding = record.resolution_params.get('host_binding', {})
     original_ids = set(continuation.get('requirement_ids', []))
     if binding.get('status') == 'request_only':

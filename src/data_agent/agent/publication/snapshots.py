@@ -1009,7 +1009,7 @@ def _metadata_scope_for_request(loop, history, *, selection=None):
     selection = selection or selected_rewrite_basis(loop, history, state.answer_requirements)
     kind = 'registered'
     if selection is None:
-        allowed = current_rewrite_selection(loop, root, records=_read_confirmation_records(loop))
+        allowed = current_rewrite_selection(loop, root)
         if not allowed:
             return None
         ref = allowed['answer_ref']
@@ -1091,7 +1091,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     lookups = source_lookups(loop, history, last_request, failure=failure, messages=expanded)
     complete = complete_reads(loop, last_request,answer_reads=answer_reads)
     read_paths = {(path, sha) for path, sha, _, _ in complete}
-    rewrite_selection = current_rewrite_selection(loop, root, effective_requirements, confirmation_records) if root else None
+    rewrite_selection = current_rewrite_selection(loop, root, effective_requirements) if root else None
     if rewrite_selection:
         ref = rewrite_selection['answer_ref']
         read_paths.add((ref['path'], ref['sha256'].removeprefix('sha256:')))
@@ -1569,7 +1569,7 @@ def recheck_publication(loop, read, history, *, expanded=None, retain_gaps=False
         for row in read.read_sources:
             (chosen if row.get('authorization') == 'rewrite_selection' else pages).append(row)
         if chosen:
-            selected = current_rewrite_selection(loop, root, records=_read_confirmation_records(loop)) or {}
+            selected = current_rewrite_selection(loop, root) or {}
             if any(any(selected.get(k) != row[k] for k in ('answer_ref', 'scope', 'audience')) for row in chosen):
                 raise ContractError('stale_answer_baseline', '准确原答的改写选择或范围已经变化。')
         if pages:

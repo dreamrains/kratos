@@ -12,93 +12,6 @@ from data_agent.agent.publication.renderer import accepted_render_rows, rendered
 MODE = 'accepted_answer'
 PAGE = 'accepted_answer_source_page.v1'
 VIEW = 'accepted_answer_source_view.v1'
-REWRITE_CHOICE = 'rewrite_answer_choice.v1'
-
-
-def _rewrite_choice_rows(context, original, answer_ids):
-    """Verify the proposed canonical reply identities without opening their bodies."""
-    from data_agent.config import get_config
-    from data_agent.session.history import load_canonical_history
-    from data_agent.session.public_messages import _expanded_public_history
-    from data_agent.agent.publication.history_origins import CanonicalAnswerOrigins
-    from data_agent.agent.publication.accepted_answers import read_answer
-
-    history = load_canonical_history(context.session_id)
-    messages = _expanded_public_history(history.messages, context.session_id, strict=True)
-    requests = [m for m in messages if m.get('role') == 'user' and m.get('request_id') == original]
-    if len(requests) != 1:
-        return None, []
-    origins = CanonicalAnswerOrigins(context.analysis_state, lambda ref: read_answer(context.session_id, ref),
-                                     sessions_root=get_config().sessions_resolved)
-    rows = []
-    for root, _, reply, _ in origins.headers(messages, before_request=original):
-        if root.get('lifecycle_status') == 'active' and reply['answer_ref']['answer_id'] in answer_ids:
-            rows.append({'answer_ref': deepcopy(reply['answer_ref']), 'reply_id': reply['reply_id'],
-                         'request_text': root['original_text'], 'request_id': root['source_message_ref']})
-    return requests[0]['content'], rows
-
-
-def _rewrite_options(rows):
-    from data_agent.agent.confirmation.models import ConfirmationOption
-
-    return tuple(ConfirmationOption(value=row['answer_ref']['answer_id'],
-        label=f"第 {index} 份：{row['request_text'][:160]}", description='对应已保存的准确原答')
-        for index, row in enumerate(rows, 1))
-
-
-def build_rewrite_choice(loop, frame, arguments, view, products):
-    from data_agent.agent.confirmation.models import AnswerMode, QuestionCandidate
-
-    frame.validate(loop)
-    ids = {view.get('answer_slots', {}).get(slot) for slot in arguments['source_answers']}
-    baselines = products.get('baseline_views', {})
-    if None in ids or len(ids) < 2 or len(ids) != len(arguments['source_answers']):
-        raise ContractError('execution_reference_unresolved', '请提供本轮不同的原答候选。')
-    original, rows = _rewrite_choice_rows(loop.context, frame.request_id, ids)
-    if (original is None or any(aid in original for aid in ids) or len(rows) != len(ids)
-            or {row['answer_ref']['answer_id'] for row in rows} != ids
-            or any(baselines.get(row['answer_ref']['answer_id'], {}).get('answer_ref') != row['answer_ref'] for row in rows)):
-        raise ContractError('execution_reference_unresolved', '本次候选及准确原答身份不可核。')
-    binding = {'request_id': frame.request_id, 'request_sha256': digest(original), 'answers': rows,
-               'scope': arguments['scope'], 'audience': arguments['audience']}
-    version = digest(encode(binding))
-    return QuestionCandidate(confirmation_id='rewrite_'+version[-24:], session_id=loop.session_id,
-        turn_id=frame.turn_id, decision_key=loop.session_id+':rewrite:'+version,
-        source=REWRITE_CHOICE, operation='rewrite_answer', question='请选择要改写的原答。',
-        decision_impact='选择决定本轮要保留的准确结果与口径。', answer_mode=AnswerMode.SINGLE_SELECT,
-        options=_rewrite_options(rows), blocking_surfaces=('publication',), skippable=False,
-        resolution_action='record_confirmation_answer', data_version=version, spec_version=REWRITE_CHOICE,
-        resolution_params={'decision_kind':'goal_choice', 'missing_value':'确切原答',
-                           'affected_operations':['rewrite_answer'], 'rewrite_choice': binding})
-
-
-def rewrite_choice_is_current(context, record):
-    try:
-        binding = record.resolution_params['rewrite_choice']
-        answer_ids = {row['answer_ref']['answer_id'] for row in binding['answers']}
-        original, rows = _rewrite_choice_rows(context, binding['request_id'], answer_ids)
-        return (record.session_id == context.session_id and record.spec_version == REWRITE_CHOICE
-                and original is not None and digest(original) == binding['request_sha256']
-                and len(answer_ids) >= 2 and len(rows) == len(answer_ids)
-                and rows == binding['answers'] and record.options == _rewrite_options(rows)
-                and record.data_version == digest(encode(binding)))
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-
-
-def selected_rewrite_is_current(loop, record, selected):
-    from data_agent.agent.publication.accepted_answers import answer_sources_current, read_answer
-
-    refs = [row['answer_ref'] for row in record.resolution_params['rewrite_choice']['answers']
-            if row['answer_ref']['answer_id'] == selected]
-    if len(refs) != 1:
-        return False
-    try:
-        return answer_sources_current(loop, read_answer(loop.session_id, refs[0])['source_snapshot'])
-    except (OSError, ValueError, KeyError, TypeError):
-        return False
-
-
 
 
 def _required_method_paths(product, kind, members, *, method_members):
@@ -831,14 +744,12 @@ def rewrite_original_targets(loop, history, ids):
     return roots
 
 
-def current_rewrite_selection(loop, root, effective_requirements=None, records=None):
+def current_rewrite_selection(loop, root, effective_requirements=None):
     """This request's exact rewrite answer, as the host itself recorded it.
 
     A rewrite admitted together with its content registers the canonical style
     requirement in the same transaction; that root+style pair is the durable
-    identity. A resolved choice card is only the authoring window before that
-    call: it supplies the exact material the model must quote. Neither grants a
-    separate execution permission.
+    identity. It grants no separate execution permission.
     """
     if not root:
         return None
@@ -855,24 +766,6 @@ def current_rewrite_selection(loop, root, effective_requirements=None, records=N
         if len(styles) == 1 and len(refs) == 1:
             return {'answer_ref': deepcopy(refs[0]), 'scope': styles[0].get('presentation_scope', 'session'),
                     'audience': styles[0].get('presentation_style')}
-    from data_agent.agent.confirmation.models import ConfirmationStatus
-
-    if records is None:
-        from data_agent.config import get_config
-        from data_agent.agent.confirmation.store import ConfirmationStore
-        records = ConfirmationStore(get_config().sessions_resolved, loop.session_id).read_only()
-    if getattr(records, 'integrity_status', 'ok') != 'ok':
-        return None
-    for record in getattr(records, 'records', records or {}).values():
-        binding = record.resolution_params.get('rewrite_choice') if record.source == REWRITE_CHOICE else None
-        if (binding is None or record.session_id != loop.session_id
-                or record.status != ConfirmationStatus.RESOLVED
-                or binding.get('request_id') != root['source_message_ref']
-                or not rewrite_choice_is_current(loop.context, record)):
-            continue
-        refs = [row['answer_ref'] for row in binding['answers'] if row['answer_ref']['answer_id'] == record.response]
-        if len(refs) == 1 and selected_rewrite_is_current(loop, record, record.response):
-            return {'answer_ref': deepcopy(refs[0]), 'scope': binding['scope'], 'audience': binding['audience']}
     return None
 
 
