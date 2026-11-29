@@ -155,8 +155,8 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     root=native_operation_request(loop,original,[])
     from data_agent.agent.request_context import request_source_view
     declaration={'kind':'hypothesis','scope':{'datasets':['sales'],'metrics':['revenue']}}
-    rid,result=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['sales'],
-        'obligations':[dict(declaration,source_ref=request_source_view(loop)['message_ref'])]});assert rid,result
+    # The host registers no typed obligation; the hypothesis set is registered below.
+    rid,result=native_tool_receipt(loop,'registry','start_analysis',{'datasets':['sales']});assert rid,result
     candidates=revenue_candidates()
     rid,result=native_tool_receipt(loop,'registry','propose_hypotheses',{'data':'sales','candidates':candidates})
     assert rid and result['status']=='registered',result
