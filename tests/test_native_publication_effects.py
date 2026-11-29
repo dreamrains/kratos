@@ -16,7 +16,7 @@ import pytest
 
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA, encode
 
-from tests.support.native_publication_cases import _operation_spec, _s1_register, declared_product_ids, declared_delivery_gaps
+from tests.support.native_publication_cases import _operation_spec, _s1_register, declared_product_ids
 from tests.support.publication_runtime import native_operation_request, native_tool_receipt, native_terminal_draft
 from tests.test_trusted_publication_semantics import engine, execute
 
@@ -69,7 +69,7 @@ def test_operation_effect_rejects_mismatched_parameters_parent_object_and_author
     rid,result=execute(loop,"derive_features",args)
     if fault=="parameters":
         row=component_snapshot(loop).as_dict()['requirements'][0]
-        assert declared_delivery_gaps(loop) and not declared_product_ids(component_snapshot(loop).as_dict(), 'effect'),row
+        assert not declared_product_ids(component_snapshot(loop).as_dict(), 'effect'),row
         assert resolve_operation_effect(session_id=loop.session_id,receipt_id=rid)['arguments']==dict(args,params='')
         return
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==rid)

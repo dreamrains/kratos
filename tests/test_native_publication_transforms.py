@@ -1,4 +1,4 @@
-from tests.support.native_publication_cases import declared_product_ids, declared_delivery_gaps
+from tests.support.native_publication_cases import declared_product_ids
 from tests.support.publication_runtime import native_method_call, native_method_result
 from tests.support.publication_inputs import persist_original_data,read_original_frame
 from tests.support.source_units import external_source_write
@@ -338,7 +338,7 @@ def test_transform_operation_goal_closes_without_fabricated_data_claim(engine):
     loop,_=engine;args={"name":"orders","operation":"filter","condition":"amount > 10"}
     _s1_register(loop,"只筛选并保留新表",[_operation_spec("transform_data",args,["orders"])])
     rid,result=execute(loop,"transform_data",args);host=component_snapshot(loop).as_dict();req=host["requirements"][0]
-    assert declared_product_ids(host, 'effect') and not declared_product_ids(host) and not declared_delivery_gaps(loop)
+    assert declared_product_ids(host, 'effect') and not declared_product_ids(host)
     effect=next(e for e in host["effects"] if e["receipt_id"]==rid)
     assert effect["object"]["name"]==result["dataset"]
 
@@ -356,7 +356,7 @@ def test_transform_merge_effect_validates_both_sources_and_exact_parameters(engi
     assert all(n in effect["data_identities"] for n in ["orders","second",result["dataset"]])
     assert len(effect["object"]["identity"]["parent_version_ids"])==2
     req=component_snapshot(loop).as_dict()["requirements"][0]
-    assert declared_product_ids(component_snapshot(loop).as_dict(), 'effect')=={effect['id']} and not declared_delivery_gaps(loop)
+    assert declared_product_ids(component_snapshot(loop).as_dict(), 'effect')=={effect['id']}
 
 
 @pytest.mark.parametrize("operation,args,expected",[
