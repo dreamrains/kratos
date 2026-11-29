@@ -218,13 +218,12 @@ class _FixedFirstAnswer:
         assert "</accepted_answer_contract>\n" in system, "Unexpected auxiliary/model layer"
         view = json.loads(system.split("</accepted_answer_contract>\n", 1)[1])
         assert public_request_original(view, messages)[1] == self.request
-        assert "submit_answer" in {(t.get("function") or t)["name"] for t in tools or []}
+        assert "submit_answer" not in {(t.get("function") or t)["name"] for t in tools or []}
         self.main_views.append(deepcopy(view))
         self.main_messages.append(deepcopy(messages))
         assert len(self.main_views) <= 2, "No adaptive author retry is configured"
-        payload = {"content": deepcopy(self.content), "products": []}
-        return Response(tool_calls=[ToolCall("terminal", "submit_answer", payload,
-                                             raw_arguments=json.dumps(payload, ensure_ascii=False))])
+        from tests.support.markdown_emitter import markdown_from_typed
+        return Response(text=markdown_from_typed({"content": deepcopy(self.content), "products": []}))
 
     def live_review(self, request):
         from data_agent.llm.client import Response
