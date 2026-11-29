@@ -407,7 +407,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | ID | 状态 | 已核证据／缺口 |
 | --- | --- | --- |
-| P1-01 | 部分 | 结算侧义务账本已随P4-02退出（见该行）。`necessary_scope`19文件182处、`business_requirement_id`24文件182处、`request_obligations`／`obligation_origins`／`required_delivery_contracts`／`requirement_outcomes`自动answered仍在；`mechanical_settlements`／`carried_checks`／`"default"`角色承载用户已确认必要范围的交付，待与其确认卡生产者同包退出 | **取证结论（2026-11-29，P1-01动手前）：** 冻结稿划的分界线是——**真实确认保留**（产品PRD PROD-C01：仅确认影响交付的未定分母／窗口／成本／对象及必要范围；有效范围复用、相关变化重核、skip不授权、恢复一次），**退出的是账本**（冻结稿§493、PUB-CTX-01、产品PRD L119：退出宿主把确认规范化为`necessary_scope`语义对象、并据此做机械分母与自动answered的职责）。故P1-01不是删确认卡，而是断开“确认⇒登记`necessary_scope.results`⇒宿主机械结算”的链：生产者`propose_necessary_scope`／`confirmed_scope_requirements`／`_project_request_obligations`（`request_requirements.py` 1,510行属主内），消费者`mechanical_settlements`／`carried_checks`／confirmed-scope路径的`require_obligation_checks`／`required_delivery_contracts`／`confirmed_delivery`／`"default"`角色（`deliveries.py`）；确认运行时有50处引用须逐一判定是“真实确认记录”还是“账本登记”。**这是比结算翻转更大的单元，须在充足上下文下单独推进，不要在中途开始。** **替换规则与逐处分类见§7.7。**
+| P1-01 | 部分（生产退出已落地，测试尾部未闭合） | **结算侧义务账本已随P4-02退出；必要范围与typed义务账本的生产与消费已按§7.7 R1—R9退出（生产`b443f496`；测试系统与一处提交期调用修正`87dd8eed`、`5722af1b`、`0ca59fdd`）。** 已删：`host_necessary_scope.v1`卡及其登记、具名变更、`confirmed_necessary_scope`→`necessary_deliveries`／`required_delivery_contracts`、`start_analysis`／`continue_analysis`的`obligations`与`request_obligations`、`mechanical_settlements`、`carried_checks`、`require_obligation_checks`、必要用途视图写入、`pending_deliveries`、按确认范围限定的缺口与主体视图；26个源码文件净减约2,690行。保留：通用卡、口径卡、业务选择卡、附件对象卡及其绑定失效／恢复一次／skip不授权；`require_business_effects`；只读回的"default"角色；`verified_limits`经`gap.requirement_ids`发布；源单位经原生`execution_deliveries`核定。**证据边界：** 整库收集9,491节点0错误；`test_host_source_grant`10/10；核心族statistics 63P／11F／2xf、scripted 30P／12F、confirmation_runtime 193P／4F、trusted_runtime 34P／9F、trusted_semantics 32P／34F（`tmp/r/impl-p101-13`），其中新增失败尚未对公平基线分类。**具名退出（不记通过）：** 三个必要范围专属文件（40个测试）及27个只观察账本的测试，清单在`tmp/impl-20261128-baseline/p101-retired-tests.json`；其中6个（`test_confirmation_session_api`2、`test_request_business_owner`2、`test_session_restore_boundaries`2）只是以范围卡为载体见证会话倒回／撤销／冷恢复，须改经通用卡重表。**未做：** 约100个测试文件的尾部分类与迁移（`obligations`／`necessary_scope`夹具残留、账本断言）；整库前后对比（基线`D:/Project/Daily/wta`＠`6ffa20f3`、after-0＠`5722af1b`在`D:/Project/Daily/wtb`，两份整库运行在2026-11-30仍在进行；完成须再在最终提交上跑一次after）；持久状态中`request_obligations`等惰性字段的读取核验；BusinessSpec子范围撤回恒拒的见证；独立续用不再要求义务提议的见证 |
 | P1-02 | 部分 | `admit_native_call`已不要求start／plan；多候选业务导航“未经确认卡不得改绑”规则已迁到请求root（见证2/2）；脚本作者未传`task_id`导致的约35个弹卡／未弹差异待迁；完整正常链待验 |
 | P1-03 | 未开始 | `branch_session`存在；`REQUEST_REWIND_FIELDS`等请求倒回仍在；A→继续→分支→B正链未做 |
 | P1-04 | 存量·未动 | 原话／角色／来源身份与连续原文不误拒待消费者核验 |
@@ -548,7 +548,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 **不在本入口内：** C01四类显示配置的同次承载（P4-03，“另行明确”）；数量硬门退出（P4-04，独立子步骤）。
 
-### 7.7 P1-01 必要范围与义务账本退出的落点与替换规则（2026-11-29取证；实施中）
+### 7.7 P1-01 必要范围与义务账本退出的落点与替换规则（2026-11-29取证；2026-11-30生产退出已落地，测试尾部进行中）
 
 **边界取证（冻结原文）：** 冻结稿§491—506：退出“宿主规范化业务目标、必要范围、按目的登记、义务覆盖和由此自动判定answered”，保留的机械记录是“确认卡身份、具体选择、依赖参数／版本及消费状态”（确认真实选择、只恢复一次、拒绝过期确认）；并明文规定“记录的唯一作用若仍是让宿主决定一项业务是否必须完成、能否撤回或已覆盖，仍属退出职责”。产品PRD PROD-C01与计划§7.2.6保留真实确认（原问明确时不强制登记；真正成本／分母／字段意义未定才卡；同版复用、相关变化重核、skip不授权、恢复一次）。
 
@@ -575,6 +575,8 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 - R10 测试：账本见证具名退出（必要范围／具名变更／替换／机械结算／沿用核对／必要用途／typed义务）；确认见证改经通用卡或口径卡保留；其余随迁移。
 
 **接受的变化（不计通过）：** 已确认必要范围不再使请求免审或自动answered；跨轮续答不再沿用旧答的逐段义务核对，每轮原问段整体交一次审核；`start_analysis`／`continue_analysis`不再登记typed结果义务，独立续用无须义务提议；BusinessSpec子范围撤回不可用；`continue_analysis`未带新义务时的旧产品沿用规则现适用于全部续用；`time_window`提问不再因登记的必要范围被宿主改为不阻塞；必要假设交付不再有正式片段登记。整库公平基线：`D:/Project/Daily/wta`＠`6ffa20f3`，`tmp/r/p101-full-before-fair`。
+
+**进度（2026-11-30）：** R1—R9生产侧已落地（见§7.5 P1-01行）。实施中纠正的三处：提交复核仍向`current_confirmation_refs`传已删关键字（每份答复提交即TypeError，`0ca59fdd`修正）；测试系统的脚本作者改为自行选择全部已提供产品（原“默认必答”由账本提供），范围提议改经通用卡（相同选项）；组件夹具把固定作者的产品选择经公开`bindings`输入记入快照，宿主不再登记任何义务。**下一步：** (1) 两份整库运行完成后以`delta.py`＋`masked.py`得到新增失败全表，按文件分为夹具残留／账本断言／真实回归；(2) 逐文件迁移或具名退出；(3) 六个倒回／冷恢复见证改经通用卡重表；(4) 在最终提交上重跑整库after并更新本节。
 
 ## 附录 A 逐文件与原函数验证处置
 
