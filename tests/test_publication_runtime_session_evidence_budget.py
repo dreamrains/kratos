@@ -313,7 +313,7 @@ def test_s3_original_e09_normal_app_late_evidence_change_cannot_commit_old_packa
  text='分析上传数据，将其命名为experiment；按amount降序交付全部四组原值。';params={'topn_sort_by':'amount','topn_ascending':False,'topn_n':4,'topn_columns':['group','amount'],'topn_output':'records'};model=_S3OriginalBudgetModel(text, 'experiment', 'top_n', {'name': 'experiment', 'n': 4, 'sort_by': 'amount', 'ascending': False, 'columns': 'group,amount'}, [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'metrics': ['group', 'amount'], 'parameters': params}}], preparatory_calls=[('start_analysis',{'datasets':['experiment']})], product_filters=[{'kind':'claim','tool':'top_n','parameters':params}]);manager=AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);app=create_app();app.config['agent_manager']=manager;sid='original_e09_'+change;seen=[];original=runtime.publish
  def late(loop,raw):
   if loop.session_id==sid and not seen:
-   seen.append({'raw':raw,'issued_snapshot':loop._publication_runtime[1].as_dict(),'issued_digest':loop._publication_runtime[1].digest});receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='top_n');path=cfg.sessions_resolved/sid/receipt['detail_ref']['path'];seen[0]['path']=str(path);seen[0]['preimage_hex']=path.read_bytes().hex()
+   seen.append({'raw':raw,'issued_snapshot':loop._publication_runtime.snapshot.as_dict(),'issued_digest':loop._publication_runtime[1].digest});receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='top_n');path=cfg.sessions_resolved/sid/receipt['detail_ref']['path'];seen[0]['path']=str(path);seen[0]['preimage_hex']=path.read_bytes().hex()
    if change=='tamper':path.write_bytes(path.read_bytes()+b'changed')
    else:path.unlink()
   try:

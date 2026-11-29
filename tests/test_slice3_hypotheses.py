@@ -106,7 +106,7 @@ def test_original_q14_real_hypothesis_producer_and_unresolved_explanations(engin
             assert not current_parts and not relations
         else:
             assert original.with_suffix('.preserved').is_file() and not original.exists()
-            assert any(g.get('receipt_id')==rid for g in loop._publication_runtime[3])
+            assert any(g.get('receipt_id')==rid for g in loop._publication_runtime.gaps)
     assert all(h['status'] not in {'supported','refuted'} for h in hypotheses['hypotheses'] if h['claim_type']!='descriptive')
     assert not loop.context.analysis_state.pending_confirmations
     # Pending candidates create no closed-fact gap before the same audit;
@@ -156,13 +156,16 @@ def _h_bind_original_business(loop,route,names,content,*,proposals=(),declaratio
     from data_agent.llm.client import ToolCall
     from data_agent.agent.request_context import request_source_view
     start={'datasets':names}
-    if declarations:
-        start['obligations']=[dict(item,source_ref=request_source_view(loop)['message_ref']) for item in declarations]
     actions=[('start_analysis',start),*proposals]
     calls=[ToolCall('original_h_action_'+str(i),name,args) for i,(name,args) in enumerate(actions)]
     kernel_request_frame(loop,[name for name,_ in actions],proposed=calls)
     rid,started=native_tool_receipt(loop,route,'start_analysis',start)
     assert rid and started['status']=='started',started
+    if declarations:
+        # The host registers no typed obligation; the fixed author gets the specs.
+        from tests.support.plan_inputs import declare_goal_deliveries
+        bound=current_request_root(loop.context.analysis_state,loop.messages)
+        declare_goal_deliveries(loop,[(bound['id'],item['kind'],item['scope']) for item in declarations])
     if proposals:
         kernel_request_frame(loop,[name for name,_ in proposals],proposed=calls[1:])
     root=current_request_root(loop.context.analysis_state,loop.messages)
@@ -180,9 +183,7 @@ def assert_hypothesis_duties(loop,content):
     owner,=request_business_owners(loop.context.analysis_state,root).values()
     assert owner and owner['original_text']==content
     assert not hasattr(loop.context.analysis_state,'analysis_plan')
-    from data_agent.agent.request_requirements import business_delivery_proposals
-    duties=[*owner.get('necessary_deliveries',[]),*business_delivery_proposals(owner)]
-    assert duties and all(d['kind']=='hypothesis' for d in duties)
+    # The host registers no duties; the hypothesis set itself is the registered object.
 
 
 def _h_original_public_relation(request,part):
@@ -1012,9 +1013,6 @@ def test_original_h08_same_fact_current_report_disagreement_is_contested(engine,
     from data_agent.agent.request_context import request_source_view
     registration, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
     assert registration['arguments']['datasets'] == actions[0][1]['datasets']
-    assert registration['arguments']['obligations'] == [
-        {'kind':spec['kind'],'scope':spec['scope'],'source_ref':request_source_view(loop)['message_ref']}
-        for spec in specs]
     sums={c['target']['metric']:c for c in answer['source_snapshot']['claims']
         if c.get('target',{}).get('dataset')=='reconciliation' and c['target'].get('statistic')=='sum'}
     assert sums['report_A_amount']['value']==120 and sums['report_B_amount']['value']==130
