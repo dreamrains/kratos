@@ -378,10 +378,14 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     args=comparison['arguments']
     if fault!='implicit_daily_sum':args['metric_formulas']=deepcopy(material['corrected_formula'])
     if fault=='invalid_formula':args['metric_formulas']['cost_per_order']['denominator']='invented'
-    start_args={'datasets':['M01-action'],'obligations':[
-        {'kind':'measurement','scope':{'datasets':['M01-action'],'metrics':['cost_per_order'],
-            'quantity':'ratio_of_sums','parameters':{'period_a':args['period_a'],'period_b':args['period_b'],
-                'comparison_formulas':deepcopy(material['corrected_formula'])}}}]}
+    goal={'kind':'measurement','scope':{'datasets':['M01-action'],'metrics':['cost_per_order'],
+        'quantity':'ratio_of_sums','parameters':{'period_a':args['period_a'],'period_b':args['period_b'],
+            'comparison_formulas':deepcopy(material['corrected_formula'])}}}
+    start_args={'datasets':['M01-action']}
+    # The host registers no typed obligation; the fixed author and reviewer get the spec.
+    from tests.support.plan_inputs import declare_goal_deliveries
+    declare_goal_deliveries(loop,[(root_id,goal['kind'],goal['scope'])])
+
     actions=[('load_data',{'source':str(source),'name':'M01-action'}),
              ('start_analysis',start_args),
              (derive['tool'],derive['arguments']),(comparison['tool'],args)]
@@ -482,7 +486,7 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     reviewer=RatioReview('',None,None,None,[],expected_root_kind='result',review_original=original,
         terminal_content=([{'purpose':'limitation','text':'前期分母为零或原列合计缺失，完整比较及差值仍未知。'}] if fault else []),
         expected_result_available=not bool(fault))
-    declare_review_original(reviewer,original=original,proposals=start_args['obligations'])
+    declare_review_original(reviewer,original=original,proposals=[goal])
     loop.auxiliary_llm_client=reviewer
     raw=encode({'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[root_id],
         'parts':[{'kind':'claim','ref':c['id']} for c in facts]}]})
@@ -846,41 +850,6 @@ def test_s1_exploration_receipt_cannot_be_claimed_by_a_later_plan(engine):
     delivery,=[o['delivery'] for o in current_root['request_obligations']]
     assert projection[delivery['id']]['gap']['status']=='not_computed' and not projection[delivery['id']]['claim_ids']
     assert next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==receipt)==before
-
-
-def test_s1_invalid_scope_is_localized_but_valid_goal_still_answers(engine):
-
-    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,native_terminal_draft
-    from data_agent.llm.client import ToolCall
-    loop,_=engine
-    original="计算7日收入，并解释p值"
-    text="p值是在原假设与方法前提成立时，观测到至少同样极端结果的概率；7日收入的日期窗口尚未明确。"
-    root=native_operation_request(loop,original,['start_analysis','submit_answer'])
-    args={'datasets':['orders'],'obligations':[{'kind':'measurement','scope':{
-        'datasets':['orders'],'metrics':['amount'],'quantity':'sum','parameters':{'window':7}}}]}
-    author=_NativeProductModel('',None,None,{},[],terminal_content=[{'purpose':'knowledge','text':text}],
-        expected_result_available=False,review_original=original)
-    loop.auxiliary_llm_client=author
-    from tests.support.publication_runtime import kernel_request_frame
-    from data_agent.llm.client import Response,bind_request_frame
-    frame=kernel_request_frame(loop,['start_analysis'])
-    call=ToolCall('invalid_scope','start_analysis',args)
-    with bind_request_frame(frame):response=Response(tool_calls=[call])
-    loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
-        'function':{'name':call.name,'arguments':json.dumps(args,ensure_ascii=False)}}]})
-    list(loop._process_tool_calls(response,0))
-    result=next(m['tool_issue'] for m in loop.messages if m.get('tool_call_id')==call.id)
-    assert result['recoverability']=='correct_proposal' and result['phase']=='admission'
-    assert result['code']=='invalid_tool_arguments'
-    assert not loop.context.analysis_state.tool_receipts and loop._accepted_answer is None
-    loop.auxiliary_llm_client=author
-    body,error=_publication_owner.publish(loop,native_terminal_draft(loop,content=[{'purpose':'knowledge','text':text}]))
-    assert error is None and text in body
-    answer=loop._accepted_answer
-    assert answer['audit_status']=='reviewed' and len(author.audit_requests)==1
-    assert all(outcome['status']!='answered' for outcome in answer['requirement_outcomes'])
-    assert not answer['source_snapshot']['claims']
-    assert any(t['kind']=='text' and t['disposition']=='accepted' for t in answer['render_trace'])
 
 
 @pytest.mark.parametrize('reject_action', [False, True])
