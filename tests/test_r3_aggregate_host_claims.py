@@ -360,8 +360,13 @@ def test_stale_source_or_wrong_derived_row_cannot_bind(engine,fault):
     assert not any(c["basis_refs"][0]["receipt_id"]==rid for c in snap.as_dict()["claims"])
     body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None
     assert not has_number(body,'amount_sum',20.0)
-    assert loop._accepted_answer['requirement_outcomes'][0]['status']==('failed' if fault=='wrong_result_dataset' else 'evidence_insufficient')
-    assert ("未完成" if fault=='wrong_result_dataset' else "证据不足") in body
+    # A derived product that changed after this request started is dropped from
+    # the snapshot and the body (asserted above). Whether the original request is
+    # then complete is the one review's call: this fixture's reviewer accepts, so
+    # the request settles as answered (plan 7.7, accepted change).
+    settled={'wrong_result_dataset':'failed','changed_derived':'answered'}.get(fault,'evidence_insufficient')
+    assert loop._accepted_answer['requirement_outcomes'][0]['status']==settled
+    if fault!='changed_derived':assert ("未完成" if fault=='wrong_result_dataset' else "证据不足") in body
 
 
 def test_auto_named_grouped_result_requires_one_recorded_derived_identity(engine):
@@ -526,7 +531,9 @@ def _formula(engine,*,choice="both",columns=None,missing=False):
     spec={'kind':'measurement','scope':{'datasets':['promo'],'metrics':['账面净收益'],'quantity':'value'}}
     root=request(loop,"计算账面净收益")
     declare_review_original(loop,original=root['original_text'],proposals=[spec])
-    execute(loop,'start_analysis',{'datasets':['promo'],'obligations':[spec]})
+    from tests.support.plan_inputs import declare_goal_deliveries
+    declare_goal_deliveries(loop,[(root['id'],spec['kind'],spec['scope'])])
+    execute(loop,'start_analysis',{'datasets':['promo']})
     history=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="aggregate_turn",workspace=loop.context.workspace,canonical_history=history,source_message_ref=root['source_message_ref'],exact_span="账面净收益",dataset="promo",column="increment",cost_scopes=[["coupon"],["coupon","channel_cost"]])
     assert candidate is not None

@@ -22,7 +22,9 @@ def scenario(engine,response):
     root=request(loop,"请汇总当前销售额，先让我确认它与 amount 列的关系")
     from tests.support.publication_runtime import declare_review_original
     declare_review_original(loop,original=root['original_text'],proposals=[spec])
-    execute(loop,'start_analysis',{'datasets':['sales'],'obligations':[spec]})
+    from tests.support.plan_inputs import declare_goal_deliveries
+    declare_goal_deliveries(loop,[(root['id'],spec['kind'],spec['scope'])])
+    execute(loop,'start_analysis',{'datasets':['sales']})
     history=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=history,
         source_message_ref=root['source_message_ref'],exact_span="销售额",dataset="sales",column="amount")

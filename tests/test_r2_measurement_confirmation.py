@@ -28,7 +28,9 @@ def setup_actual(engine,response="fraction",*,scenarios=False):
     root=request(loop,"请解释留存序列并判断 D30 证据边界")
     from tests.support.publication_runtime import declare_review_original
     declare_review_original(loop,original=root['original_text'],proposals=specs)
-    execute(loop,'start_analysis',{'datasets':['ret_a'],'obligations':specs})
+    from tests.support.plan_inputs import declare_goal_deliveries
+    declare_goal_deliveries(loop,[(root['id'],spec['kind'],spec['scope']) for spec in specs])
+    execute(loop,'start_analysis',{'datasets':['ret_a']})
     current=load_canonical_history(loop.session_id)
     candidate=build_measurement_mapping_candidate(session_id=loop.session_id,turn_id="runtime_turn",workspace=loop.context.workspace,canonical_history=current,
         source_message_ref=root['source_message_ref'],exact_span="留存序列",dataset="ret_a",column="retention",x_column="day",x_start=1,x_end=7)
