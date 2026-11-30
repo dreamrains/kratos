@@ -650,7 +650,10 @@ class NativeRewriteModel(_NativeProductModel):
         view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
         self.original_request_source,self.original_request=public_request_original(view, messages)
         assert len(view['reusable_answers']) == 1, 'Fixture requires exactly its original baseline.'
-        from tests.support.rewrite_author import rewrite_response
+        from tests.support.rewrite_author import read_first, rewrite_response
+        pending_read = read_first(view)
+        if pending_read is not None:
+            return pending_read
         return rewrite_response(view, source_answer=next(iter(view['answer_slots'])),
             audience=self.audience, scope=self.scope, content=self.terminal_content or [], call_id='native_rewrite')
 

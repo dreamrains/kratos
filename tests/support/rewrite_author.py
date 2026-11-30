@@ -1,6 +1,23 @@
 """Finite authors re-express an exact source answer in the same terminal Markdown."""
 from copy import deepcopy
-from data_agent.llm.client import Response
+from data_agent.llm.client import Response, ToolCall
+
+
+def read_first(view):
+    """Read the one offered old answer completely before a rewrite of it.
+
+    A registered rewrite (rewrite_material) and a read that already carries its
+    products need no further page; otherwise the offered slot is read in full.
+    """
+    source_answer = next(iter(view['answer_slots']))
+    if view.get('rewrite_material') or any(row.get('read_source')
+                                            for row in view.get('product_slots', {}).values()):
+        return None
+    detail = view['answer_details'][source_answer]
+    return Response(tool_calls=[ToolCall('read_old_answer', 'read_file', {
+        'path': detail['path'], 'expected_sha256': detail['expected_sha256'],
+        'view': 'accepted_answer', 'source_answer': source_answer, 'scope': 'turn',
+        'offset': 0, 'max_chars': 2000})])
 
 
 def rewrite_response(view, *, source_answer, audience, scope, content, call_id):
@@ -15,7 +32,7 @@ def rewrite_response(view, *, source_answer, audience, scope, content, call_id):
     material = view.get('rewrite_material') or view.get('answer_materials', {}).get(source_answer)
     assert material is not None and material['answer_id'] == view['answer_slots'][source_answer]
     kept = [slot for slot, row in view.get('product_slots', {}).items()
-            if source_answer in row.get('accepted_answer_ids', [])]
+            if row.get('read_source') and view['answer_slots'][source_answer] in row.get('accepted_answer_ids', ())]
     return Response(text=markdown_from_typed(
         {'content': deepcopy(content) + [{'product': slot} for slot in kept], 'products': []}))
 

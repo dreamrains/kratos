@@ -461,6 +461,12 @@ class ScriptedClient:
         # The frozen author carries the source by binding its exact products.
         kept=[slot for slot,row in view.get('product_slots',{}).items()
               if answer_id in row.get('accepted_answer_ids',[])]
+        read=any(row.get('answer_id')==answer_id for row in view.get('read_answer_sources',[]))
+        if not kept and not read and not view.get('rewrite_material'):
+            # A navigation-only original is bound through its complete read (P4-11 carrier).
+            detail=view['answer_details'][slots[0]]
+            return self._response(calls=[('read_file',{'path':detail['path'],'expected_sha256':detail['expected_sha256'],
+                'view':'accepted_answer','source_answer':slots[0],'scope':'turn','offset':0,'max_chars':2000})])
         return self._response(calls=[('submit_answer',{'content':content,'products':kept})])
 
 
@@ -617,8 +623,10 @@ class ScriptedClient:
         if len(consultation_originals)==1 and next(iter(consultation_originals)) in consultation:
             case=consultation[next(iter(consultation_originals))]
             assert all(p['kind'] in ({'request','text','style'} if case=='CONS-04' else {'request','text'}) and
+                # The style label is the registered presentation preference (none in this session);
+                # the audience change lives in the reviewed text, not in a wording verdict.
                 (p['kind']=='request' or p['kind']=='style' and p['text']==next(iter(consultation_originals))
-                 and p['style']['style']=='business' and p['style']['scope']=='turn'
+                 and p['style']['style']=='plain' and p['style']['scope']=='turn'
                  or p['kind']=='text' and p['text']==P4_REQUESTS[case][2]) for p in request['parts'].values()), request['parts']
             def exact(dataset,label,value,unit):
                 rows=[c for c in request['claims'] if c.get('dataset')==dataset and c['label']==label]

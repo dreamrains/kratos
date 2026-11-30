@@ -523,13 +523,10 @@ def test_branch_cannot_promote_tampered_parent_answer_or_legacy_runtime(engine):
 # review and the conversation scenarios; the dispatch gate itself has no
 # owner here. Named exit, not a pass.
 
-# A navigation-only old answer offers no product or scalar the Markdown author can bind,
-# so the host cannot yet identify its rewrite (plan 7.6 rule 6; P4-11 carrier supply).
-REWRITE_CARRIER_PENDING = pytest.mark.xfail(strict=True, reason='navigation-only old answer has no bindable reference yet')
-
-
+# A navigation-only old answer becomes bindable once the author has read it completely;
+# its published products then carry its identity into the Markdown rewrite (P4-11 carrier).
 @pytest.mark.parametrize('case,loaded', [(case, False) for case in ('CONS-01', 'CONS-01-EN', 'CONS-02', 'CONS-02-EN')]
-    + [pytest.param(case, True, marks=REWRITE_CARRIER_PENDING) if case == 'CONS-04' else (case, True)
+    + [(case, True)
        for case in ('CONS-01', 'CONS-01-EN', 'CONS-02', 'CONS-02-EN', 'CONS-03', 'CONS-04', 'CONS-05', 'INTENT-01', 'INTENT-03')])
 def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engine, case, loaded):
     from scripts.testing.run_p7_browser_rehearsal import ScriptedClient, RunTrace, _write_fixtures, P4_REQUESTS
@@ -558,7 +555,7 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
         observed_turn(loop, '计算当前记录数')
         prior = load_session(loop.session_id)['messages'][-1]['answer_ref']
         loop.client = loop.auxiliary_llm_client = client
-    receipts_before = len(loop.context.analysis_state.tool_receipts)
+    receipts_before = list(loop.context.analysis_state.tool_receipts)
     audit_before = sum((json.loads(line)['event'] == 'scripted_semantic_audit' for line in trace.path.read_text('utf-8').splitlines())) if trace.path.exists() else 0
     text, route, _ = P4_REQUESTS[case]
     declare_review_original(loop, original=f'【{case}】{text}')
@@ -572,7 +569,9 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
     assert len(roots) == 1
     assert loop._publication_audit_used is True
     if case.startswith('CONS-'):
-        assert len(loop.context.analysis_state.tool_receipts) == receipts_before
+        # No consultation case executes anything; CONS-04's rewrite reads its original in full.
+        added = [r for r in loop.context.analysis_state.tool_receipts if r not in receipts_before]
+        assert [r['tool_name'] for r in added] == (['read_file'] if case == 'CONS-04' else [])
         if case == 'CONS-04':
             presentations = [r for r in answer['source_snapshot']['requirements'] if r.get('answer_style')]
             assert len(presentations) == 1 and presentations[0]['answer_style']['source_answer_id'] == prior['answer_id']
@@ -706,7 +705,6 @@ def test_selected_result_path_validation_is_atomic(engine,path):
     assert not loop.context.analysis_state.answer_requirements
 
 
-@REWRITE_CARRIER_PENDING
 def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
     from tests.support.review_observation import observed_turn
     loop, _ = engine
@@ -759,7 +757,11 @@ def test_selected_python_field_rewording_retains_exact_original_receipt(engine):
     assert {c['id']: c['basis_refs'] for c in latest['source_snapshot']['claims'] if c['id'] in selected} == {c['id']: c['basis_refs'] for c in old['source_snapshot']['claims'] if c['id'] in original}
     assert [c['value'] for c in latest['source_snapshot']['claims'] if c['id'] in selected] == [180]
     assert author.material['body'] == old['body'] and author.material['answer_id'] == old['answer_id']
-    assert loop.context.analysis_state.tool_receipts == before_receipts
+    # Nothing was computed again: the only new receipt is the complete read of the old answer.
+    receipts = loop.context.analysis_state.tool_receipts
+    assert [r for r in receipts if r not in before_receipts and r['tool_name'] == 'read_file'] == [
+        r for r in receipts if r not in before_receipts]
+    assert len(receipts) == len(before_receipts) + 1
     assert old_path.read_bytes() == original_bytes and read_answer(loop.session_id, old_ref) == old
     styles = {r['id'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')}
     assert styles and all((o['status'] == 'answered' for o in latest['requirement_outcomes'] if o['requirement_id'] in styles))
