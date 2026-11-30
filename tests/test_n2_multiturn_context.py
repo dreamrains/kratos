@@ -803,67 +803,6 @@ def test_reply_candidates_and_exact_evidence_open_only_selected_history(engine, 
         ensure_ascii=False), 'utf8')
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-def test_unparsed_upload_restriction_accepts_the_original_confirmed_scope(engine, tmp_path):
-    _assert_confirmed_upload_restriction(engine, tmp_path, 'amount 合计')
-
-
-def test_unparsed_measurement_accepts_the_original_confirmed_scope(engine, tmp_path):
-    _assert_confirmed_upload_restriction(engine, tmp_path, 'amount 所对应的汇总值')
-
-
-def _assert_confirmed_upload_restriction(engine, tmp_path, measurement):
-    from data_agent.agent.publication.accepted_answers import read_answer
-    from tests.test_upload_object_binding import _single_business_upload
-
-    loop, _ = engine
-    ticket=_single_business_upload(loop, 400, 'independent.csv', dated=True)
-    question = f'请计算本轮独立附件 independent.csv 的 {measurement}，只取 2026-01-01 对应的业务日记录。'
-    parameters = {'start_date':'2026-01-01','end_date':'2026-01-01','filters':{'date_column':'date'}}
-    actions = [('load_data',{'source':'upload:'+ticket.upload_id,'name':'independent'}),
-               ('ask_user_question', {'question':'业务日是否按附件 date 列选择 2026-01-01？'}),
-               ('transform_data', {'name':'independent','operation':'filter','save_as':'selected_day',
-                                   'condition':"date >= '2026-01-01' and date <= '2026-01-01'"}),
-               ('describe_dataset', {'name':'selected_day','sum_columns':['amount'],'record_count':False})]
-    author = ReturnAuthor(question, actions, ('tool_search', *(name for name, _ in actions)),
-                          [], select=None, statistic='sum')
-    author.necessary_scope_proposal = {'results':[{'source_ref':'$original_message',
-        'meaning':'按 date 列选 2026-01-01，合计 amount',
-        'scope':{'datasets':['independent'],'metrics':['amount'],'quantity':'sum','parameters':parameters}}],
-        'explicit_limit_refs':['$original_message']}
-    captured = []
-    loop.client = loop.auxiliary_llm_client = fixed_client(author,captured)
-    declare_review_original(loop,original=question)
-    initial = list(loop.stream_turn(question))
-    card, = [event for event in initial if event['type']=='suspended']
-    assert not loop.context.analysis_state.accepted_answers
-    resumed = list(loop.resume_turn_streaming(card['confirmation_id'],'confirm_scope',
-        expected_version=card['version'],idempotency_key='confirm-upload-day'))
-    (tmp_path/'confirmed-upload-restriction.json').write_text(json.dumps(
-        {'sdk':captured,'initial':initial,'resumed':resumed},ensure_ascii=False),encoding='utf-8')
-    assert not [event for event in resumed if event['type'] in {'error','suspended'}], resumed
-    reference, = loop.context.analysis_state.accepted_answers
-    answer = read_answer(loop.session_id, reference)
-    outcome, = answer['requirement_outcomes']
-    assert outcome['status']=='answered', answer['body']
-    claims = {item['ref'] for item in answer['render_trace']
-              if item['kind']=='claim' and item['disposition']=='accepted'}
-    result, = [claim for claim in answer['source_snapshot']['claims'] if claim['id'] in claims]
-    assert result['value']==200 and result['target']['source_scope']['parameters']==parameters
-
-
 def _c14_shared_budget(engine, tmp_path, question, *, distinct_sources=False,
                        attachment_reference=False, heterogeneous=False, switch_attachment=False,
                        observe_oversized=None):

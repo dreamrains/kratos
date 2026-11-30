@@ -894,6 +894,7 @@ def _prepare_terminal_draft(loop, response):
                        for row in reference_catalog.values() if row['kind']=='execution_text']
     issues = []
     preceding, following = [], []
+    first_product = next((index for index, item in enumerate(raw['content']) if 'product' in item), None)
     literal_evidence = {}
     for index, item in enumerate(raw['content']):
         try:
@@ -935,7 +936,11 @@ def _prepare_terminal_draft(loop, response):
                 issue['name'] = item['issue']['name']
             issues.append(issue)
             continue
-        target = preceding if item.get('position') == 'before_products' else following
+        # Plain Markdown has no position attribute: text the author wrote before the first product
+        # marker precedes the products; text after a marker follows them.
+        before = (item.get('position') == 'before_products'
+                  or first_product is not None and index < first_product)
+        target = preceding if before else following
         target.append({'requirement_ids': ids, 'parts': [{'kind': 'text',
             'purpose': item.get('purpose'), 'text': rendered_text, 'claim_refs': refs,
             'host_bindings':numeric_part['host_bindings'],

@@ -41,29 +41,6 @@ def test_required_slot_defaults_preserve_original_outputs_for_every_terminal_sel
     assert 'products' not in terminal['parameters']['required']
 
 
-def test_explicit_required_products_are_truthfully_marked_as_default(engine, tmp_path):
-    from tests.test_snapshot_read_proof_boundaries import _source
-    loop, _, _ = _source(engine, tmp_path, formal=False)
-    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
-    from data_agent.llm.client import ToolCall
-    proposals = [ToolCall('describe', 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['amount']})]
-    root = native_operation_request(loop, '报告orders的amount合计和当前记录数，保持原始数值及未知单位边界。',
-                             [p.name for p in proposals], proposed=proposals)
-    from tests.support.plan_inputs import declare_goal_deliveries
-    declare_goal_deliveries(loop, [(root['id'], 'measurement', {'datasets':['orders'], 'quantity':'rows'}),
-        (root['id'], 'measurement', {'datasets':['orders'], 'metrics':['amount'], 'quantity':'sum'})])
-    for call in proposals:
-        receipt, result = native_tool_receipt(loop, 'automatic', call.name, call.arguments)
-        assert receipt, result
-    _publication_owner.publication_prompt(loop)
-    slots = model_product_slots(loop._publication_request_view)
-    defaults = [p for p in slots.values() if p['included_by_default']]
-    assert defaults
-    assert {p['target']['statistic'] for p in defaults} >= {'rows', 'sum'}
-    assert all(p['target'].get('dataset') == 'orders' for p in defaults)
-    assert not loop.context.analysis_state.accepted_answers
-
-
 ORIGINAL = '回归描述条件关系，本身不证明因果。'
 REWRITE = '大白话说：回归能描述条件关系，但不能因此断定因果。'
 

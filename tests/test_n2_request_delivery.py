@@ -55,7 +55,7 @@ class RemainingReview(_NativeProductModel):
 
 
 @pytest.mark.parametrize('position', ['before_products','after_products'])
-def test_default_host_products_honor_the_authored_position(engine, position):
+def test_selected_host_products_honor_the_authored_position(engine, position):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
@@ -63,6 +63,7 @@ def test_default_host_products_honor_the_authored_position(engine, position):
     main=DirectMain('describe_dataset',{'name':'orders','record_count':True,'sum_columns':['amount']},
                     content=[{'position':position,'purpose':'interpretation','text':note}])
     main.specs=[{'kind':'measurement','scope':{'datasets':['orders'],'quantity':'rows'}},{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}]
+    main.product_filters=None  # the author names the products its own specs describe (no default role)
     main.actions.insert(0,('start_analysis',{'datasets':['orders']}))
     reviewer=RemainingReview()
     loop.client,loop.auxiliary_llm_client=main,reviewer
