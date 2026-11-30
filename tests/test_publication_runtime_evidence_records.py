@@ -28,6 +28,7 @@ from tests.support.rendered_text import has_numeric_literal
 from tests.test_trusted_publication_semantics import engine, execute
 from tests.test_shared_contract_normal_chains import engine as detached_engine
 import os
+from tests.support.component_drafts import selected_product_ids
 
 
 _evidence_record_out=Path(os.environ.get('DATA_AGENT_S3_EVIDENCE_RECORD_EVIDENCE','tmp/s3-evidence-record-20261013-r1'))
@@ -285,7 +286,7 @@ def test_canonical_named_operations_and_original_scope_joint_contract(engine,tmp
         assert response.get('saved') and len(records)==1,response
         assert Decimal(records[0]['derived_measurements'][0]['result'])==Decimal(expected)
     snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=json.loads(draft(snap))['sections']);assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
-    visible={cid for q in snap.as_dict()['requirements'] for cid in q['claim_ids']};selected=[c for c in snap.as_dict()['claims'] if c['id'] in visible];assert len(selected)==1 and selected[0]['value']==12 and selected[0]['target']['statistic']=='rows'
+    visible=selected_product_ids(snap.as_dict())['claim'];selected=[c for c in snap.as_dict()['claims'] if c['id'] in visible];assert len(selected)==1 and selected[0]['value']==12 and selected[0]['target']['statistic']=='rows'
     assert all(b['tool_name']=='describe_dataset' and b['receipt_id']==rid for c in selected for b in c['basis_refs'])
 
 
