@@ -197,6 +197,9 @@ class ProjectionMain(DirectMain):
         self.only_count=only_count
         if only_count:
             self.batch_actions=False
+        # The author names the rows (and sum) products itself; the host selects nothing.
+        self.product_filters=[{'kind':'claim','tool':'describe_dataset','statistic':statistic}
+                             for statistic in ({'rows'} if only_count else {'rows','sum'})]
         self.projection_pending=False
 
     def chat(self, messages, system='', **kwargs):
@@ -217,10 +220,6 @@ class ProjectionMain(DirectMain):
                 call.arguments['response_projection'] = {'source_ref': view['request_source']['message_ref'], 'results': [
                     {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}},
                     {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}}]}
-            if call.name == 'submit_answer':
-                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                call.arguments['products']=[slot for slot,row in model_product_slots(view).items()
-                    if row.get('target',{}).get('statistic') in ({'rows'} if self.only_count else {'rows','sum'})]
         return response
 
 
