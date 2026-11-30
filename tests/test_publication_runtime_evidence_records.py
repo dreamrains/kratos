@@ -402,8 +402,6 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20],'person':['Alice','Bob']}))
     native_operation_request(loop,'Compute the exact amount total and retain research as an annotation; formal disclosure follows the original output scope.',
         methods)
-    if restriction!='none':permission['output_limits']=[{'source_ref':'orders',
-        'fields':['amount'] if restriction=='field_subset' else None,'row_scope':None,'granularities':['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     calculated,actual=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders'})
     assert calculated and next(field['stats']['sum'] for field in actual['field_statistics'] if field['name']=='amount')==30

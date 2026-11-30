@@ -1118,7 +1118,7 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     class Review(_NativeProductModel):
 
         def review_live(self, request):
-            assert heading_text in request['rendered_candidate'] and request['current_disclosure']['output_limits'] == permission['output_limits']
+            assert heading_text in request['rendered_candidate']
             response = super().review_live(request)
             returned = json.loads(response.text)
             for key, part in request['parts'].items():

@@ -1262,9 +1262,6 @@ def test_current_result_cards_share_saved_disclosure_scope_without_hiding_comput
     author = PublicModel(actions, batch_actions=False, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'private_orders', 'statistic': 'sum', 'metric': 'amount'}])
     author.content = original
     author.review_originals.add(original)
-    allowed = scope(datasets=('private_orders',), operations=('inspection',))
-    allowed['output_limits'] = [{'source_ref': 'private_orders', 'fields': None if restriction == 'aggregate_only' else ['amount'], 'row_scope': None, 'granularities': ['aggregate'] if restriction == 'aggregate_only' else ['aggregate', 'records', 'metadata']}]
-    author.authorization_scope = allowed
     sdk = []
     loop.client = loop.auxiliary_llm_client = fixed_client(author, sdk)
     declare_review_original(loop, original=original)

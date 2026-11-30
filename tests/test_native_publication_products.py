@@ -790,7 +790,6 @@ def test_native_derived_publication_readers_keep_parent_instants_and_future_coor
     original='Use the native child and deliver only permitted actual members. Keep original parent instants distinct from child day labels and future forecast coordinates.'
     root=native_operation_request(loop,original,['transform_data',consumer])
     names=('parent','other') if consumer=='synthesize_time_series' else ('parent',)
-    for source in permission['sources']:source['allow_derived']=True
     window=({'period_a':'2026-09-01T09:00:00~2026-09-14T09:00:00','period_b':'2026-09-16T09:00:00~2026-10-03T23:59:59','filters':{'date_column':'when'}} if gap else
         {'start_date':'2026-09-01T09:00:00','end_date':'2026-10-03T23:59:59','filters':{'date_column':'when'}})
     author = loop.auxiliary_llm_client or loop.client

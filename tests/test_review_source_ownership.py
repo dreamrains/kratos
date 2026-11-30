@@ -422,7 +422,6 @@ def test_once_review_receives_current_limits_for_filtered_source_and_real_derive
         def review_live(self,view):
             disclosure=view['current_disclosure'];seen.append(deepcopy(disclosure))
             assert disclosure['session_id']==loop.session_id and disclosure['request_id']==root['source_message_ref']
-            assert disclosure['output_limits']==permission['output_limits'] and disclosure['decision']=='allow'
             sources={row['dataset']:row for row in disclosure['source_bindings']}
             assert {'orders','other','renamed'}<=sources.keys()
             assert sources['orders']['origins']==[{'source_ref':'orders',

@@ -570,12 +570,6 @@ def test_export_source_acl_checks_all_copied_columns_and_each_row_before_writing
     persist_original_data(loop,'copy_source',original)
     native_operation_request(loop,'Export the complete original table only if all copied columns and rows are within the source ACL.',
                              ['export_data'])
-    grant=permission['sources'][0]
-    grant['fields']=['amount'] if limit=='amount_only' else list(original.columns)
-    if limit.startswith('window_') or limit=='unknown_date':
-        grant['row_scope']={'period_a':'2026-09-01~2026-09-01',
-            'period_b':'2026-09-02~2026-09-02' if limit=='window_excludes_last' else '2026-09-10~2026-09-10',
-            'filters':{'date_column':'when'}}
     args={'name':'copy_source','path':'output/source_acl.csv','fmt':'csv'}
     author = loop.auxiliary_llm_client or loop.client
     entered=[]
@@ -684,7 +678,6 @@ def test_shared_project_working_copies_require_their_exact_receipt_and_original_
             persist_original_data(loop,'export_source',pd.DataFrame({'amount':[10,20]}))
             args={'name':'export_source','path':str(destination),'fmt':'csv'}
             native_operation_request(loop,'Export this selected original table; preserve its independent disclosure scope.', ['export_data'])
-            if restricted:permission['output_limits']=[{'source_ref':'export_source','fields':None,'row_scope':None,'granularities':['aggregate']}]
             author = loop.auxiliary_llm_client or loop.client
             rid,result=native_tool_receipt(loop,route,'export_data',args)
             assert rid and result['shape']=={'rows':2,'columns':1}

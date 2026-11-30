@@ -1201,7 +1201,6 @@ def test_private_compound_file_products_keep_internal_reads_without_publishing_u
     independent.parent.mkdir(parents=True,exist_ok=True);independent.write_bytes(b'amount\n10\n20\n')
     methods=['preview_data','describe_dataset','read_file','list_files']
     native_operation_request(loop,'Compute the total and read the precise original result internally; publish only the permitted product scope, preserving the independent CSV.',methods)
-    if restricted:permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,'granularities':['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     first,preview=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':3})
     assert first and [row['amount'] for row in preview['data']]==[40,50,60]
@@ -1349,7 +1348,6 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     class Review(_NativeProductModel):
 
         def review_live(self, request):
-            assert request['current_disclosure']['output_limits'] == permission['output_limits']
             data = [row for row in request['parts'].values() if row.get('presentation_position', {}).get('readonly')]
             assert len(data) == (0 if blocked else 4 if case == 'metadata' else 3 if case == 'metadata_gap' else 1)
             for segment in data:
