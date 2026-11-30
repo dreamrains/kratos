@@ -402,9 +402,6 @@ def test_research_originals_keep_saved_effects_without_disclosing_unproved_notes
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[10,20],'person':['Alice','Bob']}))
     native_operation_request(loop,'Compute the exact amount total and retain research as an annotation; formal disclosure follows the original output scope.',
         methods)
-    permission=scope(operations=('inspection','research','reference','file_read'))
-    permission['files']=[{'path':str(independent),'sha256':'sha256:'+hashlib.sha256(independent.read_bytes()).hexdigest()}]
-    permission['sources'].append({'source_ref':str(independent),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False})
     if restriction!='none':permission['output_limits']=[{'source_ref':'orders',
         'fields':['amount'] if restriction=='field_subset' else None,'row_scope':None,'granularities':['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client

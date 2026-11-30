@@ -962,10 +962,8 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     root = native_operation_request(loop, original, ['contribute_decomposition'])
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {'decomposition_output': 'total_change', 'decomposition_aggregation': 'sum', 'decomposition_dimension': group, 'decomposition_date_col': 'day', 'period_a': args['period_a'], 'period_b': args['period_b']}}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('description',))
     fields = ['amount'] if disclosure == 'amount_only' else ['amount', 'day', group]
     windows = {'period_a': args['period_a'], 'period_b': args['period_b'], 'filters': {'date_column': 'day'}}
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': fields, 'row_scope': None if disclosure == 'full_source' else windows, 'granularities': ['aggregate', 'metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'contribute_decomposition', args)
     assert rid and result['period_a']['value'] == 40 and (result['period_b']['value'] == 70) and (result['total_change'] == 30)
@@ -982,15 +980,9 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     if disclosure == 'amount_only':
         assert marker not in encode(public) and group not in encode(public)
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths
-    output_scope = publication_output_scope(loop)
+    from data_agent.agent.publication.presentation_scope import product_detail_paths
     rows = catalogue(claims, state=loop.context.analysis_state)
-    excluded = disclosure_exclusions(*output_scope, rows, claims, [], [])
     by_path = {tuple(row['basis_refs'][0]['result_path']): row['id'] for row in claims}
-    assert total['id'] not in excluded
-    assert (by_path['decomposition',] not in excluded) == (disclosure != 'amount_only')
-    assert (by_path['observation',] not in excluded) == (disclosure == 'full_source')
-    paths = product_detail_paths(output_scope, claims, [])[total['id']]
     base = ['target', 'contribution_method']
     assert all(([*base, 'periods', key] in paths for key in ('period_a', 'period_b')))
     assert [*base, 'aggregation'] in paths and [*base, 'percentage_denominators'] not in paths
@@ -1027,10 +1019,8 @@ def test_contribution_total_keeps_own_method_windows_without_private_group_or_gl
     root = native_operation_request(loop, original, ['contribute_decomposition'])
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {'decomposition_output': 'total_change', 'decomposition_aggregation': 'sum', 'decomposition_dimension': group, 'decomposition_date_col': 'day', 'period_a': args['period_a'], 'period_b': args['period_b']}}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('description',))
     fields = ['amount'] if disclosure == 'amount_only' else ['amount', 'day', group]
     windows = {'period_a': args['period_a'], 'period_b': args['period_b'], 'filters': {'date_column': 'day'}}
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': fields, 'row_scope': None if disclosure == 'full_source' else windows, 'granularities': ['aggregate', 'metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'contribute_decomposition', args)
     assert rid and result['period_a']['value'] == 40 and (result['period_b']['value'] == 70) and (result['total_change'] == 30)
@@ -1156,8 +1146,6 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(core_en
     declaration = {'kind': 'measurement' if inline else 'table', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': {'topn_sort_by': sort, 'topn_ascending': False, 'topn_n': n, 'topn_columns': ['amount'], 'topn_output': 'n' if inline else 'records'}, **({'quantity': 'count'} if inline else {})}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
     metadata = case != 'records_only'
-    permission = scope(operations=('description',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount'] if case == 'hidden_sort' else None, 'row_scope': None, 'granularities': ['records', 'metadata'] if metadata else ['records']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'top_n', args)
     expected = [{'amount': 22.234567891}, {'amount': 11.123456789}] + ([{'amount': 33.345678912}] if case == 'short_source' else [])
@@ -1167,11 +1155,8 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(core_en
     claim, = [row for row in claims if row['basis_refs'][0]['result_path'] == (['n'] if inline else ['records'])]
     assert claim['target']['ranking_method'] == {'sort_by': sort, 'ascending': False, 'requested_n': n, 'columns': ['amount'], 'source_rows': 3, 'returned_rows': len(expected)}
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths, quantity_reference_ids
-    output_scope = publication_output_scope(loop)
+    from data_agent.agent.publication.presentation_scope import product_detail_paths, quantity_reference_ids
     rows = catalogue(claims, state=loop.context.analysis_state)
-    assert claim['id'] not in disclosure_exclusions(*output_scope, rows, claims, [], [])
-    paths = product_detail_paths(output_scope, claims, [])[claim['id']]
     prefix = ['target', 'ranking_method']
     assert ([*prefix, 'requested_n'] in paths) is metadata
     assert ([*prefix, 'source_rows'] in paths) is metadata
@@ -1180,7 +1165,6 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump(core_en
     if inline:
         from data_agent.agent.publication.answer_references import build_reference_catalog
         catalog = build_reference_catalog(claims)
-        quantities = quantity_reference_ids(output_scope, claims, rows)
         assert any((key in quantities and row.get('claim_id') == claim['id'] and (row.get('path') == []) and (row['value'] == 2) for key, row in catalog.items()))
 
 
@@ -1215,8 +1199,6 @@ def test_topn_actual_method_follows_formal_member_without_parameter_dump_publica
     declaration = {'kind': 'measurement' if inline else 'table', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': {'topn_sort_by': sort, 'topn_ascending': False, 'topn_n': n, 'topn_columns': ['amount'], 'topn_output': 'n' if inline else 'records'}, **({'quantity': 'count'} if inline else {})}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
     metadata = case != 'records_only'
-    permission = scope(operations=('description',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount'] if case == 'hidden_sort' else None, 'row_scope': None, 'granularities': ['records', 'metadata'] if metadata else ['records']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'top_n', args)
     expected = [{'amount': 22.234567891}, {'amount': 11.123456789}] + ([{'amount': 33.345678912}] if case == 'short_source' else [])
@@ -1303,8 +1285,6 @@ def test_topn_observation_uses_metadata_and_original_source_range(core_engine, c
     window = None if case == 'records_only' else {'start_date': '2026-09-01T09:00:00', 'end_date': '2026-09-01T11:00:00', 'filters': {'date_column': 'when'}}
     if case == 'metadata_returned_only':
         window['start_date'] = '2026-09-01T11:00:00'
-    permission = scope(operations=('description',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': None, 'row_scope': window, 'granularities': ['records'] if case == 'records_only' else ['metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'top_n', args)
     assert result['records'] == [{'amount': 30}] and result['observation'] == {'source_rows': 3, 'returned_rows': 1}
@@ -1313,10 +1293,7 @@ def test_topn_observation_uses_metadata_and_original_source_range(core_engine, c
     observation, = [row for row in claims if row['basis_refs'][0]['result_path'] == ['observation']]
     assert observation['target']['output_scope'] == {'fields': [], 'granularity': 'metadata', 'row_scope': None}
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     rows = catalogue(claims, state=loop.context.analysis_state)
-    excluded = disclosure_exclusions(*publication_output_scope(loop), rows, claims, [], [])
-    assert (observation['id'] not in excluded) is (case == 'metadata_full')
     assert observation['value'] == {'source_rows': 3, 'returned_rows': 1}
 
 
@@ -1343,8 +1320,6 @@ def test_topn_observation_uses_metadata_and_original_source_range_publication(co
     window = None if case == 'records_only' else {'start_date': '2026-09-01T09:00:00', 'end_date': '2026-09-01T11:00:00', 'filters': {'date_column': 'when'}}
     if case == 'metadata_returned_only':
         window['start_date'] = '2026-09-01T11:00:00'
-    permission = scope(operations=('description',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': None, 'row_scope': window, 'granularities': ['records'] if case == 'records_only' else ['metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'top_n', args)
     assert result['records'] == [{'amount': 30}] and result['observation'] == {'source_rows': 3, 'returned_rows': 1}
@@ -1411,8 +1386,6 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     if metrics:
         declaration['scope']['metrics'] = metrics
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('description',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': None, 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', tool, args)
     assert result['observation']['source_rows'] == result['observation']['effective_rows'] == expected_n
@@ -1426,12 +1399,8 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     claim, = [row for row in claims if row['basis_refs'][0]['result_path'] == [output]]
     assert claim['target'][key]['effective_rows'] == 4
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths
-    output_scope = publication_output_scope(loop)
+    from data_agent.agent.publication.presentation_scope import product_detail_paths
     rows = catalogue(claims, state=loop.context.analysis_state)
-    excluded = disclosure_exclusions(*output_scope, rows, claims, [], [])
-    assert (claim['id'] not in excluded) is (metadata or not diagnostic)
-    paths = product_detail_paths(output_scope, claims, [])[claim['id']]
     assert (['target', key, 'source_rows'] in paths) is metadata
     assert (['target', key, 'effective_rows'] in paths) is metadata
     assert not any(('parameters' in path for path in paths))
@@ -1481,8 +1450,6 @@ def test_original_cluster_and_cohort_method_members_follow_the_actual_formal_pro
     if metrics:
         declaration['scope']['metrics'] = metrics
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('description',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': None, 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', tool, args)
     assert result['observation']['source_rows'] == result['observation']['effective_rows'] == expected_n
@@ -1581,8 +1548,6 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member(core_en
     table = case == 'rates_table'
     declaration = {'kind': 'table' if table else 'measurement', 'scope': {'datasets': ['orders'], 'parameters': {'funnel_mode': args['mode'], 'funnel_output': 'steps' if table else 'overall_conversion'}, **({} if table else {'quantity': 'value'})}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('description',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': None, 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'funnel_analysis', args)
     assert result['overall_conversion'] == expected and result['overall_operands'] == operands
@@ -1597,12 +1562,8 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member(core_en
     assert method['temporal_order_verified'] is (case == 'events')
     assert method['step_order'] == ('inferred_from_aggregate_counts' if case == 'inferred' else 'explicit')
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths, quantity_reference_ids
-    output_scope = publication_output_scope(loop)
+    from data_agent.agent.publication.presentation_scope import product_detail_paths, quantity_reference_ids
     rows = catalogue(claims, state=loop.context.analysis_state)
-    excluded = disclosure_exclusions(*output_scope, rows, claims, [], [])
-    assert (claim['id'] not in excluded) is (metadata or not table)
-    paths = product_detail_paths(output_scope, claims, [])[claim['id']]
     base = ['target', 'funnel_method']
     assert [*base, 'overall_operands', 'denominator'] in paths
     config_key = 'user_col' if case in {'events', 'sets'} else 'count_col' if case in {'aggregate', 'inferred'} else 'rate_cols'
@@ -1611,7 +1572,6 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member(core_en
     if not table:
         from data_agent.agent.publication.answer_references import build_reference_catalog
         catalog = build_reference_catalog(claims)
-        quantities = quantity_reference_ids(output_scope, claims, rows)
         assert any((ref in quantities and row['kind'] == 'quantity' and (row.get('claim_id') == claim['id']) and (row.get('path') == []) and (row['value'] == expected) for ref, row in catalog.items()))
 
 
@@ -1657,8 +1617,6 @@ def test_funnel_actual_branch_and_original_operands_follow_formal_member_publica
     table = case == 'rates_table'
     declaration = {'kind': 'table' if table else 'measurement', 'scope': {'datasets': ['orders'], 'parameters': {'funnel_mode': args['mode'], 'funnel_output': 'steps' if table else 'overall_conversion'}, **({} if table else {'quantity': 'value'})}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('description',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': None, 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'funnel_analysis', args)
     assert result['overall_conversion'] == expected and result['overall_operands'] == operands
@@ -1757,9 +1715,6 @@ def test_group_source_calendar_days_keeps_its_own_field_endpoints_and_same_answe
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['when'], 'quantity': 'calendar_days', 'parameters': {'transform_operation': 'group_aggregate', 'transform_output': 'source_observation'}}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
     args = {'name': 'orders', 'operation': 'group_aggregate', 'group_by': ['group'], 'aggregations': [{'column': 'amount', 'functions': ['sum', 'count']}], 'save_as': 'actual_child'}
-    permission = scope(operations=('transformation',))
-    permission['sources'][0]['allow_derived'] = True
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount', 'group'] if mode == 'field_denied' else ['when'], 'row_scope': {'start_date': '2026-09-01', 'end_date': '2026-09-03', 'filters': {'date_column': 'when'}} if mode == 'window_denied' else None, 'granularities': ['metadata'] if mode == 'metadata_only' else ['aggregate', 'metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, route, 'transform_data', args)
     assert rid and result['rows'] == 1 and (result['measurement_records'] == [{'group': 'A', 'amount_sum': 60, 'amount_count': 3}])

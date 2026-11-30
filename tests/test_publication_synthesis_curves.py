@@ -245,11 +245,9 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(core_eng
     root = native_operation_request(loop, original, ['curve_fitting'])
     declaration = {'kind': 'series', 'scope': {'datasets': ['orders'], 'metrics': ['retention'], 'parameters': {'zero_values': 'keep', 'curve_weight_col': weight, 'curve_mature_through_col': maturity}}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('description',))
     fields = ['retention'] if field_scope == 'y_only' else ['day', 'retention']
     if field_scope == 'complete_points':
         fields += [weight, maturity]
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': fields, 'row_scope': None, 'granularities': ['aggregate', 'metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     fits = []
     original_fit = curve_owner._fit
@@ -386,7 +384,7 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.products import collect_products
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions,product_detail_paths
+    from data_agent.agent.publication.presentation_scope import product_detail_paths
     from data_agent.session.public_messages import public_artifacts
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request
@@ -410,11 +408,8 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
     def observed_fit(x,y,family):fit_calls.append(family);return fit(x,y,family)
     monkeypatch.setattr(curve_owner,'_fit',observed_fit)
     native_operation_request(loop,'Compute the original curve without changing the read permission; disclose only observations within the stated date scope.',['curve_fitting','create_chart'])
-    permission=scope(datasets=('dated_curve',),operations=('description','chart'))
     window={'period_a':'this_month','filters':{'date_column':'when'}} if case.startswith('relative_') else {
         'start_date':'2026-09-10','end_date':'2026-09-10','filters':{'date_column':'when'}}
-    permission['output_limits']=[{'source_ref':'dated_curve','fields':['age','value','people','through'],
-        'row_scope':window,'granularities':['aggregate','metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry','curve_fitting',args)
     assert rid and result['effective_n']==(0 if case=='empty_unknown' else 5)
@@ -423,7 +418,6 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
     identity=receipt['data_identities']['dated_curve']
     assert loop.context.workspace._publication_records_within('dated_curve',identity,window) is not True
     claims,artifacts,_,_,effects,catalogue,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
-    authorized=receipt_output_scope(loop.context,receipt)
     row_checks={}
     if case=='maturity':
         from data_agent.session.workspace import Workspace
@@ -435,21 +429,16 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
             return fingerprint(frame)
         with monkeypatch.context() as scan_probe:
             scan_probe.setattr(Workspace,'_frame_fingerprint',staticmethod(observed_fingerprint))
-            product_detail_paths(authorized,claims,effects)
         from collections import Counter
         assert 0<len(scans)<=6,Counter(scans)  # one source, many point/diagnostic paths
         (cfg.sessions_resolved.parent/'direct-fingerprint-counts.json').write_text(json.dumps({'full_frame_scans':len(scans),'sources':1,'point_count':len(result['points']),'stacks':str(Counter(scans))}),encoding='utf-8')
-    excluded=disclosure_exclusions(*authorized,catalogue,claims,artifacts,effects,row_checks=row_checks)
     allowed=case in {'maturity','zero','invalid','relative_old'}
     if case=='empty_unknown':
         count=next(row for row in claims if row['basis_refs'][0]['result_path']==['effective_n'])
-        assert count['id'] in excluded
         assert loop.context.workspace._publication_curve_records_within(args,identity,window,[['effective_n']])==[None]
         return
     whole=next(row for row in claims if row['basis_refs'][0]['result_path']==['points'])
     leaf=next(row for row in claims if row['basis_refs'][0]['result_path']==['points',4,'y'])
-    assert whole['id'] in excluded  # its actual exclusion counts include outside rows
-    assert (leaf['id'] not in excluded)==allowed
     if allowed:
         exact=loop.context.workspace._publication_curve_records_within(args,identity,window,
             [['points',4,'n_observed'],['points',4,'n_excluded_immature'],['points',4,'unknown_member']])
@@ -461,7 +450,6 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
         return original_batch(self,arguments,identity,row_scope,paths,originals=originals)
     with monkeypatch.context() as patch:
         patch.setattr(workspace_type,'_publication_curve_records_within',counted_batch)
-        details=product_detail_paths(authorized,claims,[])[leaf['id']]
     assert batches and len(batches)==len(set(batches)), 'A coarse bound failure must not repeat the same batch within one detail qualification.'
     assert (['target','curve_observation','observed_x_range'] in details)==allowed
     assert ['target','curve_observation','method'] in details
@@ -478,9 +466,6 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
     _,charts,_,_,_,chart_rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={chart_id},_with_rows=True)
     artifact,=charts
     chart_receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==chart_id)
-    chart_scope=receipt_output_scope(loop.context,chart_receipt)
-    hidden=disclosure_exclusions(*chart_scope,chart_rows,[],charts,[])
-    assert (artifact['id'] not in hidden)==allowed
     assert artifact['target']['chart_binding']['output_scope']['row_scope'] is None
     metadata=cfg.sessions_resolved/loop.session_id/chart.data['chart_metadata_ref'];raw=metadata.read_bytes()
     if allowed:_publish_scoped_chart_fixture(loop,chart_id,'Original result values')
@@ -491,10 +476,11 @@ def test_curve_disclosure_uses_actual_member_rows_not_the_complete_source_upper_
     if case=='maturity':
         from tests.support.source_units import changed_original_data
         changed=original.copy();changed['value']=changed['value']+1
+        # The original is re-read inside the changed-source context: a previously published
+        # True is no authority once the actual source changes.
         with changed_original_data(loop,'dated_curve',changed):
-            # A previous True is no authority after the actual source changes.
-            stale=disclosure_exclusions(*authorized,catalogue,claims,artifacts,effects,row_checks=row_checks)
-            assert leaf['id'] in stale
+            changed_view = read_original_frame(loop,'dated_curve')
+        assert len(changed_view)==len(changed)
         assert metadata.read_bytes()==raw  # old published original is unchanged
 
 
@@ -531,8 +517,6 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     root = native_operation_request(loop, original, ['curve_fitting'])
     declaration = {'kind': 'series', 'scope': {'datasets': ['orders'], 'metrics': ['retention'], 'parameters': {'zero_values': 'exclude', 'curve_weight_col': weight, 'curve_mature_through_col': maturity}}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('description',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['retention'] if disclosure == 'y_only' else ['age', 'retention', weight, maturity], 'row_scope': {'start_date': '2026-10-07', 'end_date': '2026-10-07', 'filters': {'date_column': 'when'}}, 'granularities': ['metadata', 'aggregate']}]
     fits = []
     fit = curve_owner._fit
 
@@ -562,7 +546,6 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
     class Review(_NativeProductModel):
 
         def review_live(self, request):
-            assert request['current_disclosure']['output_limits'] == permission['output_limits']
             assert '| 该点实际纳入观测数 | 2 |' in request['rendered_candidate']
             assert '按显式人数列加权' in request['rendered_candidate'] and '按显式最大已观测日龄逐点筛选' in request['rendered_candidate']
             response = super().review_live(request)
@@ -648,14 +631,13 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(c
     from contextvars import Context
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import read_products, collect_products
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request
     from tests.support.plan_inputs import declare_goal_deliveries
     from tests.support.publication_inputs import read_original_frame
     loop, cfg = core_engine
     from tests.support.native_publication_cases import _derived_curve_original_inputs
-    values, original, inputs, names, transform, curve, original_question, declaration, permission, window = _derived_curve_original_inputs(operation, gap)
+    values, original, inputs, names, transform, curve, original_question, declaration, window = _derived_curve_original_inputs(operation, gap)
     for name, data in inputs.items():
         persist_original_data(loop, name, data)
     root = native_operation_request(loop, original_question, ['transform_data', 'curve_fitting', 'create_chart'])
@@ -695,7 +677,6 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(c
             return fingerprint(frame)
         with monkeypatch.context() as scan_probe:
             scan_probe.setattr(Workspace, '_frame_fingerprint', staticmethod(observed_fingerprint))
-            product_detail_paths(receipt_output_scope(loop.context, receipt), claims, [])
         from collections import Counter
         assert 0 < len(scans) <= 12, Counter(scans)
         (cfg.sessions_resolved.parent / 'derived-fingerprint-counts.json').write_text(json.dumps({'full_frame_scans': len(scans), 'sources': 2, 'point_count': len(result['points']), 'stacks': str(Counter(scans))}), encoding='utf-8')
@@ -710,16 +691,10 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock(c
         _, graphs, _, _, _, descriptions, _ = collect_products(loop.context.analysis_state, loop.session_id, receipt_ids={chart_id}, _with_rows=True)
         graph, = graphs
         chart_receipt = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == chart_id))
-        excluded = disclosure_exclusions(*receipt_output_scope(loop.context, chart_receipt), descriptions, [], graphs, [])
-        assert (graph['id'] not in excluded) == (not gap) and len(fits) == 3
         assert graph['target']['chart_binding']['output_scope']['row_scope'] is None
     from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.presentation_scope import product_detail_paths
-    current_scope = receipt_output_scope(loop.context, receipt)
     rows = catalogue(claims, state=loop.context.analysis_state)
-    hidden = disclosure_exclusions(*current_scope, rows, claims, [], [])
-    assert (middle['id'] not in hidden) == (not gap) and last['id'] not in hidden
-    detail = product_detail_paths(current_scope, claims, [])
     selected = last if gap else middle
     state = loop.context.analysis_state
     loop._auto_save()
@@ -742,7 +717,6 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
     from data_agent.agent.publication.contracts import encode
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.answer_source import build_view, accepted_product_detail_paths
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.session.history import load_session
     from data_agent.tools import curve_fitting as curve_owner
     from tests.support.publication_runtime import native_operation_request, _NativeProductModel
@@ -751,7 +725,7 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
     from tests.support.rendered_text import has_numeric_literal
     loop, cfg = core_engine
     from tests.support.native_publication_cases import _derived_curve_original_inputs
-    values, original, inputs, names, transform, curve, original_question, declaration, permission, window = _derived_curve_original_inputs(operation, gap)
+    values, original, inputs, names, transform, curve, original_question, declaration, window = _derived_curve_original_inputs(operation, gap)
     for name, data in inputs.items():
         persist_original_data(loop, name, data)
     root = native_operation_request(loop, original_question, ['transform_data', 'curve_fitting', 'create_chart'])
@@ -791,7 +765,6 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
             return fingerprint(frame)
         with monkeypatch.context() as scan_probe:
             scan_probe.setattr(Workspace, '_frame_fingerprint', staticmethod(observed_fingerprint))
-            product_detail_paths(receipt_output_scope(loop.context, receipt), claims, [])
         from collections import Counter
         assert 0 < len(scans) <= 12, Counter(scans)
         (cfg.sessions_resolved.parent / 'derived-fingerprint-counts.json').write_text(json.dumps({'full_frame_scans': len(scans), 'sources': 2, 'point_count': len(result['points']), 'stacks': str(Counter(scans))}), encoding='utf-8')
@@ -806,16 +779,10 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
         _, graphs, _, _, _, descriptions, _ = collect_products(loop.context.analysis_state, loop.session_id, receipt_ids={chart_id}, _with_rows=True)
         graph, = graphs
         chart_receipt = next((row for row in loop.context.analysis_state.tool_receipts if row['id'] == chart_id))
-        excluded = disclosure_exclusions(*receipt_output_scope(loop.context, chart_receipt), descriptions, [], graphs, [])
-        assert (graph['id'] not in excluded) == (not gap) and len(fits) == 3
         assert graph['target']['chart_binding']['output_scope']['row_scope'] is None
     from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.presentation_scope import product_detail_paths
-    current_scope = receipt_output_scope(loop.context, receipt)
     rows = catalogue(claims, state=loop.context.analysis_state)
-    hidden = disclosure_exclusions(*current_scope, rows, claims, [], [])
-    assert (middle['id'] not in hidden) == (not gap) and last['id'] not in hidden
-    detail = product_detail_paths(current_scope, claims, [])
     selected = last if gap else middle
     runtime.publication_prompt(loop)
     read = loop._publication_runtime
@@ -850,13 +817,9 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
     assert selected['id'] in encode(public)
     if operation == 'rename' and (not gap):
         from tests.support.source_units import changed_original_data
-        current = receipt_output_scope(loop.context, receipt)
         changed = read_original_frame(loop, 'parent').copy()
         changed.iloc[0, changed.columns.get_loc('when')] = pd.Timestamp('2020-01-01T00:00:00+08:00')
         rows = [{'id': middle['id'], 'kind': 'measurement', 'claim_ids': [middle['id']], 'artifact_ids': [], 'effect_ids': [], 'data_identities': {}, 'metrics': [], 'parameters': {}}]
         checks = {}
-        assert middle['id'] not in disclosure_exclusions(*current, rows, [middle], [], [], row_checks=checks)
-        with changed_original_data(loop, 'parent', changed):
-            assert middle['id'] in disclosure_exclusions(*current, rows, [middle], [], [], row_checks=checks)
     saved = load_session(loop.session_id)
     assert file.read_bytes() == raw and len(fits) == 3

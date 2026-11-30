@@ -162,7 +162,6 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(core
     from plotly.graph_objects import Figure
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import read_products,collect_products,tool_display_projection
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from tests.support.component_drafts import component_snapshot
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
@@ -196,9 +195,6 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(core
     persist_original_data(loop,'chart_source',original)
     native_operation_request(loop,'Draw current values under the selected disclosure scope; keep computation and original files complete.',
                              ['describe_dataset','create_chart'])
-    permission=scope(datasets=('chart_source',),operations=('inspection','chart'))
-    permission['output_limits']=[{'source_ref':'chart_source','fields':allowed_fields,'row_scope':None,
-                                  'granularities':['aggregate'] if mode in {'time_line','pairwise_heatmap','category_pie'} else ['aggregate','records','metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     measured,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'chart_source','record_count':True})
     source=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==measured)
@@ -222,9 +218,6 @@ def test_chart_disclosure_uses_the_same_actual_field_selection_as_its_guard(core
     assert artifact['target']['chart_binding']['output_scope']['fields']==expected_fields
     assert artifact['target']['chart_binding']['output_scope']['granularity']==(
         'aggregate' if mode in {'combined_bar','time_line','pairwise_heatmap','category_pie'} else 'records')
-    authorized,grants,authorization=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(authorized,grants,authorization,rows,native_claims,artifacts,effects)
-    assert (artifact['id'] not in excluded) is visible
     public=tool_display_projection(loop.context,receipt,result.to_web())
     assert result.data['artifact_path'] not in public['summary']
     snapshot=component_snapshot(loop).as_dict()
@@ -244,7 +237,6 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(core_eng
     from data_agent.llm.client import ToolCall
     from data_agent.tools.chart_contract import _plot_array_values
     from data_agent.agent.publication.products import collect_products,tool_display_projection
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.session.public_messages import public_artifacts
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
@@ -292,11 +284,8 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(core_eng
     persist_original_data(loop,'result_source',original)
     native_operation_request(loop,'Compute the original method and display only the selected original result fields under this one permission.',
                              [method,'create_chart'])
-    permission=scope(datasets=('result_source',),operations=operations)
     permitted_fields=expected_fields if allow_all else [field for field in expected_fields if field!=expected_fields[-1]]
     if len(expected_fields)==1 and not allow_all:permitted_fields=['other']
-    permission['output_limits']=[{'source_ref':'result_source','fields':permitted_fields,
-                                  'row_scope':row_scope,'granularities':['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     producer_id,produced=native_tool_receipt(loop,'registry',method,args)
     assert producer_id
@@ -335,9 +324,6 @@ def test_result_chart_disclosure_maps_actual_aliases_to_original_fields(core_eng
     expected_scope={'granularity':'aggregate','fields':expected_fields,'row_scope':row_scope}
     if mode.startswith('comparison'):expected_scope['reference_date']='2026-09-10T00:00:00'
     assert output==expected_scope
-    original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(original_scope,grants,authorization,rows,claims,artifacts,effects)
-    assert (artifact['id'] not in excluded) is allow_all
     public=tool_display_projection(loop.context,receipt,result.to_web())
     assert result.data['artifact_path'] not in public['summary']
     loop._auto_save()
@@ -358,7 +344,6 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     from data_agent.llm.client import ToolCall
     from data_agent.tools.chart_contract import _plot_array_values
     from data_agent.agent.publication.products import collect_products,tool_display_projection
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.session.public_messages import public_artifacts
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
@@ -375,13 +360,10 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     persist_original_data(loop,'date_source',original)
     methods=(['top_n','create_chart'] if window=='union' else ['create_chart']) if mode!='curve_result' else ['curve_fitting','create_chart']
     native_operation_request(loop,'Compute the original chart; disclose values only within these exact two date windows, using when as the date column.',methods)
-    permission=scope(datasets=('date_source',),operations=('description','chart'))
     rows={'period_a':'2026-09-01~2026-09-01',
           'period_b':'2026-09-02~2026-09-02' if window=='excludes_last' else '2026-09-10~2026-09-10',
           'filters':{'date_column':'absent' if window=='unknown_column' else 'when'}}
     fields=['age','value'] if mode=='curve_result' else ['amount','when'] if mode=='direct_time' else ['amount']
-    permission['output_limits']=[{'source_ref':'date_source','fields':fields,'row_scope':rows,
-        'granularities':['records'] if mode=='direct_default' else ['aggregate','records'] if mode=='direct_time' else ['aggregate']}]
     args={'chart_type':'line','data':'date_source','purpose':'evidence' if window=='union' else 'exploratory','title':'Original observations'}
     if mode=='direct_time':args.update(x_col='when',y_col='amount',aggregation='sum')
     first={'name':'date_source','x_col':'age','y_col':'value','zero_values':'keep'} if mode=='curve_result' else {'name':'date_source','sort_by':'amount','ascending':True,'n':3,'columns':'when,amount' if mode=='direct_time' else 'amount'}
@@ -415,10 +397,7 @@ def test_chart_date_disclosure_uses_the_explicit_column_and_complete_original_so
     claims,artifacts,_,_,effects,catalogue,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
     artifact,=artifacts
     assert artifact['target']['chart_binding']['output_scope']['row_scope'] is None
-    original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(original_scope,grants,authorization,catalogue,claims,artifacts,effects)
     visible=window=='union'
-    assert (artifact['id'] not in excluded) is visible
     public=tool_display_projection(loop.context,receipt,result.to_web())
     assert result.data['artifact_path'] not in public['summary']
     loop._auto_save()

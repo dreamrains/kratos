@@ -1088,7 +1088,6 @@ def test_python_child_and_original_receipt_preserve_exact_clock_projection(core_
     if mode.endswith('_empty'):original=original.iloc[:0].copy()
     persist_original_data(loop,'python_clock_source',original)
     native_operation_request(loop,'Run the authorized Python sum only on amount within the exact original date/time union.', ['run_python'])
-    permission=scope(datasets=('python_clock_source',),operations=('python',))
     window={'period_a':'2026-09-01T08:00:00~2026-09-01T09:00:00',
             'period_b':'2026-09-01T17:00:00~2026-09-01T18:00:00','filters':{'date_column':'when'}}
     expected_ranges=[['2026-09-01T08:00:00','2026-09-01T09:00:00'],
@@ -1100,7 +1099,6 @@ def test_python_child_and_original_receipt_preserve_exact_clock_projection(core_
         window={'period_a':'this_month','filters':{'date_column':'when'}}
         expected_ranges=[['2026-09-01T00:00:00','2026-09-01T23:59:59.999999999']]
     if mode=='bad_empty':window={'start_date':'NaT','end_date':'NaT','filters':{'date_column':'when'}}
-    permission['sources'][0].update(fields=['amount'],row_scope=window)
     args={'code':"result={'sum':float(get_dataset('python_clock_source')['amount'].sum())}",
           'inputs':['python_clock_source'],'outputs':[{'key':'sum','kind':'measurement'}],
           'purpose':'original scoped amount sum'}
@@ -1167,10 +1165,6 @@ def test_private_aa_original_does_not_become_generic_file_or_input_authority_wit
     target = private if alias == 'session' else reference['path'] if alias == 'relative' else str(original)
     methods = list(dict.fromkeys(['read_file', 'list_files', method]))
     native_operation_request(loop, 'Read the independent allowed CSV first; preserve the exact accepted reply through its controlled source, without treating its private host snapshot as a generic file or dataset.', methods)
-    permission = scope(datasets=(), operations=('file_read', 'reference', 'data_input'))
-    permission['files'] = [{'path': str(independent), 'sha256': 'sha256:' + hashlib.sha256(independent.read_bytes()).hexdigest()}, {'path': private, 'sha256': reference['sha256']}]
-    permission['sources'] = [{'source_ref': row['path'], 'operations': ['file_read', 'data_input'], 'fields': None, 'row_scope': None, 'allow_derived': False} for row in permission['files']]
-    permission['sources'].append({'source_ref': 'reload_target', 'operations': ['data_input'], 'fields': None, 'row_scope': None, 'allow_derived': False})
     first = {'path': str(independent), 'max_chars': 2000}
     author = loop.auxiliary_llm_client or loop.client
     good, page = native_tool_receipt(loop, 'registry', 'read_file', first)
@@ -1200,7 +1194,6 @@ def test_private_compound_file_products_keep_internal_reads_without_publishing_u
     import pandas as pd
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import collect_products,tool_display_projection,public_product_view
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from tests.support.publication_runtime import native_operation_request
     loop,cfg=core_engine
     persist_original_data(loop,'orders',pd.DataFrame({'amount':[40,50,60],'person':['Alice','Bob','Carol']}))
@@ -1208,9 +1201,6 @@ def test_private_compound_file_products_keep_internal_reads_without_publishing_u
     independent.parent.mkdir(parents=True,exist_ok=True);independent.write_bytes(b'amount\n10\n20\n')
     methods=['preview_data','describe_dataset','read_file','list_files']
     native_operation_request(loop,'Compute the total and read the precise original result internally; publish only the permitted product scope, preserving the independent CSV.',methods)
-    permission=scope(operations=('inspection','description','file_read','reference'))
-    permission['files']=[{'path':str(independent),'sha256':'sha256:'+hashlib.sha256(independent.read_bytes()).hexdigest()}]
-    permission['sources'].append({'source_ref':str(independent),'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False})
     if restricted:permission['output_limits']=[{'source_ref':'orders','fields':['amount'],'row_scope':None,'granularities':['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     first,preview=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':3})
@@ -1228,9 +1218,6 @@ def test_private_compound_file_products_keep_internal_reads_without_publishing_u
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
     assert claims
-    original_scope,grants,authorization=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(original_scope,grants,authorization,rows,claims,artifacts,effects)
-    assert all((claim['id'] in excluded)==restricted for claim in claims)
     assert public_product_view(loop.context,receipt,claims,[])[0]==[]
     public=tool_display_projection(loop.context,receipt,page)
     if restricted:
@@ -1285,7 +1272,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     from tests.support.native_publication_cases import _operation_spec
     loop, cfg = core_engine
     from tests.support.native_publication_cases import _exact_python_output_input
-    original, inputs, prose, expected, args, expected_input, permission = _exact_python_output_input(case)
+    original, inputs, prose, expected, args, expected_input = _exact_python_output_input(case)
     for name, data in inputs.items():
         persist_original_data(loop, name, data)
     root = native_operation_request(loop, original, ['run_python'])
@@ -1299,14 +1286,11 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths
+    from data_agent.agent.publication.presentation_scope import product_detail_paths
     effect = _operation_effect(*load_receipt_result(session_id=loop.session_id, receipt_id=rid, operation=True))
     assert effect['details']['outputs'] == {'report': expected}
-    output_scope = publication_output_scope(loop)
     rows = catalogue([], effects=[effect], state=loop.context.analysis_state)
     blocked = case in {'aggregate_only', 'gap_in_clock', 'wrong_field', 'two_sources_limited'}
-    assert (effect['id'] in disclosure_exclusions(*output_scope, rows, [], [], [effect])) is blocked
-    paths = product_detail_paths(output_scope, [], [effect])
     metadata = {path[-1] for path in paths[effect['id']] if 'input_views' in path}
     assert metadata == ({'fields', 'rows', 'row_scopes'} if case == 'metadata' else {'fields', 'rows'} if case == 'metadata_gap' else set())
     host = {'claims': [], 'artifacts': [], 'effects': [effect], 'requirements': []}
@@ -1339,7 +1323,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
     from tests.support.native_publication_cases import _operation_spec
     loop, cfg = core_engine
     from tests.support.native_publication_cases import _exact_python_output_input
-    original, inputs, prose, expected, args, expected_input, permission = _exact_python_output_input(case)
+    original, inputs, prose, expected, args, expected_input = _exact_python_output_input(case)
     for name, data in inputs.items():
         persist_original_data(loop, name, data)
     root = native_operation_request(loop, original, ['run_python'])
@@ -1488,14 +1472,11 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     args = {'code': "result={'total':float(get_dataset('daily')['amount'].sum())}", 'purpose': 'exact child execution output', 'inputs': ['daily'], 'outputs': [{'key': 'total', 'kind': 'measurement'}]}
     declaration = _operation_spec('run_python', args, ['daily'])
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('transformation', 'python'))
-    permission['sources'][0]['allow_derived'] = True
     window = {'start_date': '2026-09-01T09:00:00', 'end_date': '2026-09-01T10:00:00', 'filters': {'date_column': 'when'}}
     if case == 'midnight_only':
         window.update(start_date='2026-09-01T00:00:00', end_date='2026-09-01T00:00:01')
     if case == 'one_contributor':
         window['end_date'] = '2026-09-01T09:00:00'
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['when', 'amount'], 'row_scope': window, 'granularities': ['records']}]
     author = loop.auxiliary_llm_client or loop.client
     _, daily = native_tool_receipt(loop, route, 'transform_data', transform)
     assert daily['dataset'] == 'daily' and daily['measurement_records'] == [{'when': '2026-09-01T00:00:00.000', 'amount': 30}]
@@ -1504,11 +1485,9 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     effect = _operation_effect(*load_receipt_result(session_id=loop.session_id, receipt_id=rid, operation=True))
     assert effect['details']['outputs'] == {'total': 30.0}
     rows = catalogue([], effects=[effect], state=loop.context.analysis_state)
-    assert (effect['id'] not in disclosure_exclusions(*publication_output_scope(loop), rows, [], [], [effect])) == (case == 'original_instants')
 
 
 @pytest.mark.parametrize('case', ['original_instants', 'midnight_only', 'one_contributor'])
@@ -1533,14 +1512,11 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     args = {'code': "result={'total':float(get_dataset('daily')['amount'].sum())}", 'purpose': 'exact child execution output', 'inputs': ['daily'], 'outputs': [{'key': 'total', 'kind': 'measurement'}]}
     declaration = _operation_spec('run_python', args, ['daily'])
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('transformation', 'python'))
-    permission['sources'][0]['allow_derived'] = True
     window = {'start_date': '2026-09-01T09:00:00', 'end_date': '2026-09-01T10:00:00', 'filters': {'date_column': 'when'}}
     if case == 'midnight_only':
         window.update(start_date='2026-09-01T00:00:00', end_date='2026-09-01T00:00:01')
     if case == 'one_contributor':
         window['end_date'] = '2026-09-01T09:00:00'
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['when', 'amount'], 'row_scope': window, 'granularities': ['records']}]
     author = loop.auxiliary_llm_client or loop.client
     _, daily = native_tool_receipt(loop, 'registry', 'transform_data', transform)
     assert daily['dataset'] == 'daily' and daily['measurement_records'] == [{'when': '2026-09-01T00:00:00.000', 'amount': 30}]

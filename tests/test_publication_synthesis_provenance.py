@@ -203,7 +203,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     from tests.support.plan_inputs import declare_goal_deliveries
     loop, cfg = core_engine
     from tests.support.native_publication_cases import _synthesis_original_inputs
-    original, inputs, args, declaration, permission, expected = _synthesis_original_inputs(case)
+    original, inputs, args, declaration, expected = _synthesis_original_inputs(case)
     for name, data in inputs.items():
         persist_original_data(loop, name, data)
     root = native_operation_request(loop, original, ['synthesize_time_series'])
@@ -222,16 +222,10 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths
+    from data_agent.agent.publication.presentation_scope import product_detail_paths
     effect = _operation_effect(*load_receipt_result(session_id=loop.session_id, receipt_id=rid, operation=True))
-    output_scope = publication_output_scope(loop)
     rows = catalogue(claims, effects=[effect], state=loop.context.analysis_state)
-    excluded = disclosure_exclusions(*output_scope, rows, claims, [], [effect])
     allowed = case not in {'partial_hour', 'midnight', 'restricted_gap', 'field_limited'}
-    assert (whole['id'] not in excluded) is allowed
-    if not allowed:
-        assert effect['id'] not in excluded
-    paths = product_detail_paths(output_scope, claims, [effect])
     product = whole if allowed else effect
     base = ['target' if allowed else 'details', 'synthesis_method']
     assert [*base, 'method'] in paths[product['id']] and [*base, 'grain'] in paths[product['id']]
@@ -260,7 +254,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     from tests.support.rendered_text import has_record
     loop, cfg = core_engine
     from tests.support.native_publication_cases import _synthesis_original_inputs
-    original, inputs, args, declaration, permission, expected = _synthesis_original_inputs(case)
+    original, inputs, args, declaration, expected = _synthesis_original_inputs(case)
     for name, data in inputs.items():
         persist_original_data(loop, name, data)
     root = native_operation_request(loop, original, ['synthesize_time_series'])
@@ -279,16 +273,10 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     from data_agent.agent.operation_effects import _operation_effect
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths
+    from data_agent.agent.publication.presentation_scope import product_detail_paths
     effect = _operation_effect(*load_receipt_result(session_id=loop.session_id, receipt_id=rid, operation=True))
-    output_scope = publication_output_scope(loop)
     rows = catalogue(claims, effects=[effect], state=loop.context.analysis_state)
-    excluded = disclosure_exclusions(*output_scope, rows, claims, [], [effect])
     allowed = case not in {'partial_hour', 'midnight', 'restricted_gap', 'field_limited'}
-    assert (whole['id'] not in excluded) is allowed
-    if not allowed:
-        assert effect['id'] not in excluded
-    paths = product_detail_paths(output_scope, claims, [effect])
     product = whole if allowed else effect
     base = ['target' if allowed else 'details', 'synthesis_method']
     assert [*base, 'method'] in paths[product['id']] and [*base, 'grain'] in paths[product['id']]

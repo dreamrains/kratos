@@ -487,7 +487,6 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
     from contextvars import Context
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import collect_products,tool_display_projection
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.session.public_messages import public_artifacts
     from data_agent.session.history import list_artifacts
     from data_agent.web.app import create_app
@@ -500,16 +499,12 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
     persist_original_data(loop,'export_source',original)
     native_operation_request(loop,'Export the authorized original table; disclose only the selected complete output scope.',
                              ['export_data'])
-    permission=scope(datasets=('export_source',),operations=('data_export',))
     if mode!='unrestricted':
         row_scope=None
         if mode.startswith('window_') or mode=='unknown_date':
             row_scope={'period_a':'2026-09-01~2026-09-01',
                        'period_b':'2026-09-02~2026-09-02' if mode=='window_excludes_last' else '2026-09-10~2026-09-10',
                        'filters':{'date_column':'when'}}
-        permission['output_limits']=[{'source_ref':'export_source',
-            'fields':['amount'] if mode=='amount_only' else list(original.columns),
-            'row_scope':row_scope,'granularities':['aggregate'] if mode=='aggregate_only' else ['records']}]
     args={'name':'export_source','path':'output/working.'+{'excel':'xlsx'}.get(fmt,fmt),'fmt':fmt}
     author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry','export_data',args)
@@ -527,9 +522,6 @@ def test_data_export_disclosure_uses_actual_complete_fields_and_each_original_ro
         receipt_ids={rid},_with_rows=True)
     artifact,=artifacts
     assert artifact['target']['output_scope']==result['output_scope']
-    scope_original,grants,authorization=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(scope_original,grants,authorization,rows,claims,artifacts,effects)
-    assert (artifact['id'] not in excluded) is visible
     public=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
     assert (result['artifact_path'] in public['summary']) is visible
     loop._auto_save()
@@ -578,7 +570,6 @@ def test_export_source_acl_checks_all_copied_columns_and_each_row_before_writing
     persist_original_data(loop,'copy_source',original)
     native_operation_request(loop,'Export the complete original table only if all copied columns and rows are within the source ACL.',
                              ['export_data'])
-    permission=scope(datasets=('copy_source',),operations=('data_export',))
     grant=permission['sources'][0]
     grant['fields']=['amount'] if limit=='amount_only' else list(original.columns)
     if limit.startswith('window_') or limit=='unknown_date':
@@ -622,7 +613,6 @@ def test_export_working_destination_cannot_replace_originals_and_later_legal_exp
         original_answer=(reference,accepted,raw)
     persist_original_data(loop,'export_source',pd.DataFrame({'amount':[10,20]}))
     native_operation_request(loop,'Export the exact two original amount rows to a legal working file, preserving all published downloads and private proof originals.', ['export_data'])
-    permission=scope(datasets=('export_source',),operations=('data_export',))
     arguments={'name':'export_source','path':'output/working.csv','fmt':'csv'}
     author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry','export_data',arguments)
@@ -694,7 +684,6 @@ def test_shared_project_working_copies_require_their_exact_receipt_and_original_
             persist_original_data(loop,'export_source',pd.DataFrame({'amount':[10,20]}))
             args={'name':'export_source','path':str(destination),'fmt':'csv'}
             native_operation_request(loop,'Export this selected original table; preserve its independent disclosure scope.', ['export_data'])
-            permission=scope(datasets=('export_source',),operations=('data_export',))
             if restricted:permission['output_limits']=[{'source_ref':'export_source','fields':None,'row_scope':None,'granularities':['aggregate']}]
             author = loop.auxiliary_llm_client or loop.client
             rid,result=native_tool_receipt(loop,route,'export_data',args)

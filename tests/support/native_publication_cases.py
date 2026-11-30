@@ -86,25 +86,8 @@ def _exact_python_output_input(case):
         inputs['other_clock'] = pd.DataFrame({'when': pd.to_datetime(['2026-09-01T11:00:00', '2026-09-01T12:00:00']), 'orders': [100, 200], 'private': ['other-private-1', 'other-private-2']})
         args['inputs'].append('other_clock')
         args['code'] = "left=get_dataset('python_clock'); right=get_dataset('other_clock'); result={'report':{'sum':float(left['amount'].sum()+right['orders'].sum()),'note':" + repr(prose) + '}}'
-    permission = scope(datasets=tuple(args['inputs']), operations=('python',))
-    permission['sources'][0].update(fields=['amount'], row_scope=window)
     expected_input = {'fields': ['amount'], 'rows': 2, 'row_scopes': [{'date_column': 'when', 'ranges': [['2026-09-01T08:00:00', '2026-09-01T09:00:00'], ['2026-09-01T17:00:00', '2026-09-01T18:00:00']]}]}
-    disclosed = deepcopy(window)
-    if case == 'metadata_gap':
-        disclosed = {'period_a': '2026-09-01T08:00:00~2026-09-01T08:00:00', 'period_b': '2026-09-01T18:00:00~2026-09-01T18:00:00', 'filters': {'date_column': 'when'}}
-    if case == 'gap_in_clock':
-        disclosed = {'start_date': '2026-09-01T00:00:00', 'end_date': '2026-09-01T00:00:01', 'filters': {'date_column': 'when'}}
-    permission['output_limits'] = [{'source_ref': 'python_clock', 'fields': ['secret'] if case == 'wrong_field' else ['amount'], 'row_scope': disclosed, 'granularities': ['aggregate'] if case == 'aggregate_only' else ['records']}]
-    if case in {'metadata', 'metadata_gap'}:
-        permission['output_limits'][0].update(fields=['amount', 'when'], granularities=['records', 'metadata'])
-    if two:
-        other_window = {'start_date': '2026-09-01T11:00:00', 'end_date': '2026-09-01T12:00:00', 'filters': {'date_column': 'when'}}
-        permission['sources'][1].update(fields=['orders'], row_scope=other_window)
-        other_limit = deepcopy(other_window)
-        if case == 'two_sources_limited':
-            other_limit['end_date'] = '2026-09-01T11:00:00'
-        permission['output_limits'].append({'source_ref': 'other_clock', 'fields': ['orders'], 'row_scope': other_limit, 'granularities': ['records']})
-    return (original, inputs, prose, expected, args, expected_input, permission)
+    return (original, inputs, prose, expected, args, expected_input)
 
 
 def _synthesis_original_inputs(case):
@@ -141,14 +124,7 @@ def _synthesis_original_inputs(case):
     original = 'Create aligned from the two explicit sources and deliver the complete finite daily alignment. State the missing delivery when disclosure limits exclude it. Keep original timestamps, each sources real coverage and structural unknowns; a rejected true value must not become None. Do not expose private extra fields or unrestricted source audits.'
     args = {'datasets': 'left,right', 'date_col': 'when', 'metrics': 'left:revenue,right:orders', 'save_as': 'aligned'}
     declaration = {'kind': 'series', 'scope': {'datasets': ['left', 'right'], 'metrics': ['revenue', 'orders'], 'parameters': {'synthesis_date_col': 'when', 'synthesis_metrics': {'left': 'revenue', 'right': 'orders'}, 'synthesis_output': 'aligned_data'}}}
-    permission = scope(datasets=('left', 'right'), operations=('transformation',))
-    for source in permission['sources']:
-        source['allow_derived'] = True
-    permission['output_limits'] = [{'source_ref': 'left', 'fields': ['when'] if case == 'field_limited' else ['when', 'revenue'], 'row_scope': a, 'granularities': ['aggregate', 'metadata']}, {'source_ref': 'right', 'fields': ['when', 'orders'], 'row_scope': b, 'granularities': ['aggregate', 'metadata']}]
-    if case == 'full_source':
-        for limit in permission['output_limits']:
-            limit['row_scope'] = None
-    return (original, inputs, args, declaration, permission, expected)
+    return (original, inputs, args, declaration, expected)
 
 def _derived_curve_original_inputs(operation, gap):
     import pandas as pd
@@ -188,9 +164,5 @@ def _derived_curve_original_inputs(operation, gap):
         curve['y_col'] = 'melted_value'
     original_question = 'Create the native child and fit its original weighted mature curve. Publish only the permitted middle value, retain an independent last value if the middle is excluded, and keep the actual original source date scope. Do not publish other curve members.'
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['child'], 'metrics': [curve['y_col']], 'quantity': 'value', 'parameters': {'zero_values': 'keep', 'curve_weight_col': curve['weight_col'], 'curve_mature_through_col': curve['mature_through_col']}}}
-    permission = scope(datasets=names, operations=('transformation', 'description', 'chart'))
-    for source in permission['sources']:
-        source['allow_derived'] = True
     window = {'period_a': '2026-09-10T09:00:00+08:00~2026-09-11T10:00:00+08:00', 'period_b': '2026-09-13T09:00:00+08:00~2026-09-14T10:00:00+08:00', 'filters': {'date_column': 'when'}} if gap else {'start_date': '2026-09-10T09:00:00+08:00', 'end_date': '2026-09-14T10:00:00+08:00', 'filters': {'date_column': 'when'}}
-    permission['output_limits'] = [{'source_ref': 'parent', 'fields': None, 'row_scope': window, 'granularities': ['aggregate', 'metadata']}]
-    return (values, original, inputs, names, transform, curve, original_question, declaration, permission, window)
+    return (values, original, inputs, names, transform, curve, original_question, declaration, window)

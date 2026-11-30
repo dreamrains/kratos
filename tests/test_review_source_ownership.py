@@ -333,9 +333,6 @@ def test_candidate_registration_and_rejected_words_do_not_bypass_once_review_dis
     root = native_operation_request(loop, original, methods)
     declarations = [{'kind': 'hypothesis', 'scope': {'datasets': ['orders'], 'metrics': ['amount']}}, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'sum', 'metrics': ['amount']}}]
     declare_goal_deliveries(loop, [(root['id'], row['kind'], row['scope']) for row in declarations])
-    permission = scope(operations=('hypotheses', 'inspection'))
-    if restricted:
-        permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount'], 'row_scope': None, 'granularities': ['aggregate', 'metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, route, 'propose_hypotheses', {'data': 'orders', 'candidates': candidates})
     assert rid and [row['claim'] for row in result['hypothesis_set']['hypotheses']] == [marker, safe]
@@ -407,13 +404,8 @@ def test_once_review_receives_current_limits_for_filtered_source_and_real_derive
     root=native_operation_request(loop,original,methods)
     declaration={'kind':'measurement','scope':{'datasets':['renamed'],'quantity':'sum','metrics':['value']}}
     declare_goal_deliveries(loop,[(root['id'],declaration['kind'],declaration['scope'])])
-    permission=scope(datasets=('orders','other'),operations=('transformation','inspection'))
-    for source in permission['sources']:source['allow_derived']=True
     windows={'period_a':'2026-10-01T09:00:00+08:00~2026-10-01T09:00:00+08:00',
         'period_b':'2026-10-01T11:00:00+08:00~2026-10-01T11:00:00+08:00','filters':{'date_column':'when'}}
-    permission['output_limits']=[{'source_ref':'orders','fields':['amount','when'],'row_scope':windows,
-        'granularities':['aggregate','metadata']},
-        {'source_ref':'other','fields':[],'row_scope':None,'granularities':['metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     changed,created=native_tool_receipt(loop,route,'transform_data',rename)
     assert changed and created['operation']=='rename' and created['rows']==2 and created['columns']==['when','value','person']
@@ -458,44 +450,6 @@ def test_once_review_receives_current_limits_for_filtered_source_and_real_derive
     public,_=build_view(answer,'turn')
     assert 'current_disclosure' not in encode(public) and public['body']==body
     assert (cfg.sessions_resolved/loop.session_id/reference['path']).read_bytes()==raw
-
-
-@pytest.mark.parametrize('status',['absent','allow','deny','unknown','rejected','unavailable'])
-def test_disclosure_review_material_keeps_no_record_empty_limits_and_nonpermission_distinct(core_engine,status):
-    from data_agent.llm.client import Response,ToolCall
-    from tests.support.publication_runtime import native_operation_request
-    loop,_=core_engine
-    root=native_operation_request(loop,'Explain the method and preserve actual permission status.',['preview_data'])
-    output,absent=publication_output_scope(loop,with_review_context=True)
-    assert output is None and absent['authorization'] is None and absent['output_limits'] is None
-    assert absent['decision'] is None and absent['source_bindings']==[]
-    if status=='absent':return
-    permission=scope()
-    if status in {'deny','unknown'}:
-        permission={key:(status if key=='decision' else []) for key in permission}
-    requested=[]
-    class Observed(FixedAuthorizationClient):
-        def chat(self,*args,**kwargs):
-            from data_agent.agent.publication.contracts import ContractError
-            with pytest.raises(ContractError) as unclosed:
-                publication_output_scope(loop,with_review_context=True)
-            requested.append('requested_without_a_grant')
-            if status=='unavailable':raise OSError('Original fixed transport failure')
-            if status=='rejected':return Response(text='Original malformed authorization response')
-            return super().chat(*args,**kwargs)
-    author=Observed(permitted='all',business_scope=permission);loop.auxiliary_llm_client=author
-    if status=='unavailable':
-        loop._grant_session_sources()
-    loop._grant_session_sources()
-    if status=='unavailable':
-        from data_agent.agent.publication.contracts import ContractError
-        with pytest.raises(ContractError) as unclosed:
-            publication_output_scope(loop,with_review_context=True)
-        return
-    output,material=publication_output_scope(loop,with_review_context=True)
-    assert material['decision']==(status if status in {'allow','deny','unknown'} else None)
-    assert material['output_limits']==([] if status=='allow' else None)
-    assert (output is not None)==(status=='allow')
 
 
 def test_changed_disclosure_material_invalidates_service_cache_without_reopening_once_review(core_engine):

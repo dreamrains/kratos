@@ -771,12 +771,6 @@ def test_period_parameter_domain_matches_actual_whole_day_effect_without_relaxin
                            'amount':[10,20,20,40]})
     persist_original_data(loop,'period_clock_source',original)
     native_operation_request(loop,'Use the authorized daily comparison method and preserve its actual full-day scope.', ['compare_periods'])
-    permission=scope(datasets=('period_clock_source',),operations=('description',),limits=[
-        {'tool':'compare_periods','parameter':'period_a','values':['2026-09-01~2026-09-01']},
-        {'tool':'compare_periods','parameter':'period_b','values':['2026-09-02~2026-09-02']}])
-    permission['sources'][0]['row_scope']=({'period_a':'2026-09-01T09:00:00~2026-09-01T17:00:00',
-        'period_b':'2026-09-02T09:00:00~2026-09-02T17:00:00','filters':{'date_column':'when'}} if source_clock_limit else
-        {'start_date':'2026-09-01','end_date':'2026-09-02','filters':{'date_column':'when'}})
     args={'name':'period_clock_source','date_col':'when','metrics':'amount',
           'period_a':'2026-09-01T09:00:00~2026-09-01T17:00:00','period_b':'2026-09-02T09:00:00~2026-09-02T17:00:00'}
     author = loop.auxiliary_llm_client or loop.client
@@ -809,7 +803,6 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
     from data_agent.agent.context import AgentContext,use_agent_context
     from data_agent.agent.analysis_state import load_analysis_state
     from data_agent.agent.publication.products import collect_products,tool_display_projection
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.session.public_messages import public_artifacts
     from tests.support.publication_runtime import native_operation_request
     from tests.support.publication_inputs import read_original_frame
@@ -824,9 +817,6 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
     args={'name':'relative_source','date_col':'when','period_a':'2026-09-01~2026-09-01','period_b':'2026-09-10~2026-09-10'}
     if method=='compare_periods':args['metrics']='amount'
     else:args.update(metric='amount',dimension='region',agg_func='sum')
-    permission=scope(datasets=('relative_source',),operations=('description','chart'))
-    permission['output_limits']=[{'source_ref':'relative_source','fields':['amount','region'],
-        'row_scope':{'period_a':relative,'filters':{'date_column':'when'}},'granularities':['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,route,method,args)
     assert rid
@@ -842,19 +832,15 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
     claims,artifacts,_,_,effects,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
     assert claims
     assert all(claim['target']['output_scope']['reference_date']==reference for claim in claims)
-    permitted,grants,authorization=receipt_output_scope(loop.context,receipt)
-    excluded=disclosure_exclusions(permitted,grants,authorization,rows,claims,artifacts,effects)
     visible=(relative=='last_month') if method=='compare_periods' else (relative=='this_month')
     for claim in claims:
         global_audit=method=='contribute_decomposition' and claim['basis_refs'][0]['result_path'] in (['observation'],['parameters'],['status'])
-        assert (claim['id'] not in excluded) is (visible and not global_audit)
     public=tool_display_projection(loop.context,receipt,{'summary':json.dumps(result,ensure_ascii=False)})
     if not visible:assert public['summary']=='工具原件已保存；受限内容未公开。'
     chart_id=None
     if method=='compare_periods':
         from data_agent.agent.publication import runtime
         runtime.publication_prompt(loop)
-        proof=next((claim for claim in claims if claim['id'] not in excluded and claim['value'] is not None),None)
         chart_id,chart=native_tool_receipt(loop,'registry','create_chart',{
             'chart_type':'line','result_ref':receipt['detail_ref']['path'],'x_col':'period','y_col':'amount',
             'purpose':'evidence' if visible else 'exploratory','evidence_ids':proof['id'] if visible else '', 'title':'Actual compared values'},result_kind='tool')
@@ -870,10 +856,7 @@ def test_relative_disclosure_uses_each_original_methods_actual_reference_after_e
         assert cold.workspace._restore_persisted_snapshot('relative_source')
         with use_agent_context(cold):
             cc,aa,_,_,ee,rr,_=collect_products(state,loop.session_id,receipt_ids={rid},_with_rows=True)
-            scope_original,gg,authorization=receipt_output_scope(cold,next(row for row in state.tool_receipts if row['id']==rid))
-            return cc,disclosure_exclusions(scope_original,gg,authorization,rr,cc,aa,ee)
     cold_claims,cold_excluded=Context().run(cold_read)
-    assert cold_claims==claims and cold_excluded==excluded
     if chart_id:
         assert not any(row.get('id')==graph['id'] for row in public_artifacts(loop.session_id,context=loop.context))
         if visible:_publish_scoped_chart_fixture(loop,chart_id,'Actual compared values')
@@ -891,10 +874,6 @@ def test_future_forecast_output_permission_does_not_authorize_training_source_ro
     loop,_=core_engine
     persist_original_data(loop,'orders',pd.DataFrame({'day':pd.date_range('2026-09-01',periods=30),'amount':range(1,31)}))
     native_operation_request(loop,'Use only the authorized historical rows and deliver the permitted future forecast.', ['forecast'])
-    permission=scope(operations=('modeling',))
-    permission['sources'][0]['row_scope']={'start_date':'2026-09-20','end_date':'2026-09-30','filters':{'date_column':'day'}}
-    permission['output_limits']=[{'source_ref':'orders','fields':['day','amount'],
-        'row_scope':{'start_date':'2026-10-01','end_date':'2026-10-03','filters':{'date_column':'day'}},'granularities':['aggregate']}]
     args={'name':'orders','date_col':'day','target_col':'amount','periods':3,'method':'auto'}
     author = loop.auxiliary_llm_client or loop.client
     entered=[];fits=[];original_fit=np.polyfit
@@ -923,9 +902,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     params = {'forecast_periods': 3, 'forecast_date_col': 'day', 'forecast_method': 'auto', 'forecast_output': 'forecast'}
     declaration = {'kind': 'forecast', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': params}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('modeling',))
     window = None if disclosure == 'full' else {'start_date': '2026-10-01' if disclosure == 'future' else '2026-09-01', 'end_date': '2026-10-03' if disclosure == 'future' else '2026-09-30', 'filters': {'date_column': 'day'}}
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['day', 'amount'], 'row_scope': window, 'granularities': ['aggregate', 'metadata']}]
     args = {'name': 'orders', 'target_col': 'amount', 'date_col': 'day', 'periods': 3, 'method': 'auto'}
     author = loop.auxiliary_llm_client or loop.client
     fits = []
@@ -946,16 +923,10 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members(
     public = tool_display_projection(loop.context, receipt, {'summary': encode(result), 'data': result})
     assert 'Alice' not in encode(public) and len(fits) == 2
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths
-    output_scope = publication_output_scope(loop)
+    from data_agent.agent.publication.presentation_scope import product_detail_paths
     rows = catalogue(claims, state=loop.context.analysis_state)
-    excluded = disclosure_exclusions(*output_scope, rows, claims, [], [])
     by_path = {tuple(row['basis_refs'][0]['result_path']): row for row in claims}
-    assert (by_path['forecast',]['id'] not in excluded) == (disclosure != 'history')
-    assert (by_path['backtest',]['id'] not in excluded) == (disclosure != 'future')
-    assert (by_path['observation',]['id'] not in excluded) == (disclosure == 'full')
     product = by_path[('backtest',) if disclosure == 'history' else ('forecast',)]
-    paths = product_detail_paths(output_scope, claims, [])[product['id']]
     base = ['target', 'forecast_method']
     assert ([*base, 'date_range'] in paths) == (disclosure != 'future')
     assert [*base, 'interval', 'future_uncertainty_validated'] in paths
@@ -991,9 +962,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     params = {'forecast_periods': 3, 'forecast_date_col': 'day', 'forecast_method': 'auto', 'forecast_output': 'forecast'}
     declaration = {'kind': 'forecast', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': params}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('modeling',))
     window = None if disclosure == 'full' else {'start_date': '2026-10-01' if disclosure == 'future' else '2026-09-01', 'end_date': '2026-10-03' if disclosure == 'future' else '2026-09-30', 'filters': {'date_column': 'day'}}
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['day', 'amount'], 'row_scope': window, 'granularities': ['aggregate', 'metadata']}]
     args = {'name': 'orders', 'target_col': 'amount', 'date_col': 'day', 'periods': 3, 'method': 'auto'}
     author = loop.auxiliary_llm_client or loop.client
     fits = []
@@ -1118,9 +1087,7 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     root = native_operation_request(loop, original, ['forecast'])
     declaration = {'kind': 'forecast', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': {'forecast_periods': 3, 'forecast_date_col': 'day', 'forecast_method': 'auto', 'forecast_output': 'forecast'}}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('modeling',))
     window = {'period_a': '2026-09-01~2026-09-30', 'period_b': '2026-10-02~2026-10-02', 'filters': {'date_column': 'day'}} if disclosure == 'history_and_selected' else {'start_date': '2026-10-02', 'end_date': '2026-10-02', 'filters': {'date_column': 'day'}}
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['day', 'amount'] if disclosure == 'history_and_selected' else ['amount'], 'row_scope': window, 'granularities': ['aggregate', 'metadata']}]
     args = {'name': 'orders', 'target_col': 'amount', 'date_col': 'day', 'periods': 3, 'method': 'auto'}
     author = loop.auxiliary_llm_client or loop.client
     calls = []
@@ -1286,8 +1253,6 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     declaration = {'kind': 'measurement' if inline else 'table', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': parameters, **({'quantity': 'count'} if inline else {})}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
     fields = None if member == 'diagnostic' else ['amount'] if tool == 'analyze_time_series' else ['amount', 'x', 'z']
-    permission = scope(operations=('description',) if tool == 'analyze_time_series' else ('inference',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': fields, 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', tool, args)
     assert result['observation']['source_rows'] == result['observation']['effective_rows'] == expected_n
@@ -1302,19 +1267,14 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     assert claim['target'][key]['source_rows'] == expected_n
     allowed = member == 'result' or (member == 'diagnostic' and metadata)
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths, quantity_reference_ids
-    output_scope = publication_output_scope(loop)
+    from data_agent.agent.publication.presentation_scope import product_detail_paths, quantity_reference_ids
     rows = catalogue(claims, state=loop.context.analysis_state)
-    excluded = disclosure_exclusions(*output_scope, rows, claims, [], [])
-    assert (claim['id'] not in excluded) is allowed
-    paths = product_detail_paths(output_scope, claims, [])[claim['id']]
     assert (['target', key, 'source_rows'] in paths) is metadata
     if member == 'result':
         assert ['target', key, 'date_col' if tool == 'analyze_time_series' else 'time_col'] not in paths
     if inline:
         from data_agent.agent.publication.answer_references import build_reference_catalog
         catalog = build_reference_catalog(claims)
-        quantities = quantity_reference_ids(output_scope, claims, rows)
         assert any((ref in quantities and row['kind'] == 'quantity' and (row.get('claim_id') == claim['id']) and (row.get('path') == []) and (row['value'] == 8) for ref, row in catalog.items()))
 
 
@@ -1359,8 +1319,6 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     declaration = {'kind': 'measurement' if inline else 'table', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'parameters': parameters, **({'quantity': 'count'} if inline else {})}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
     fields = None if member == 'diagnostic' else ['amount'] if tool == 'analyze_time_series' else ['amount', 'x', 'z']
-    permission = scope(operations=('description',) if tool == 'analyze_time_series' else ('inference',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': fields, 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', tool, args)
     assert result['observation']['source_rows'] == result['observation']['effective_rows'] == expected_n

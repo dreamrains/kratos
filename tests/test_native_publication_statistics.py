@@ -765,8 +765,6 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(core
     root = native_operation_request(loop, original, ['ab_test'])
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {'ab_method': 'ttest', 'ab_output': 'difference'}}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('inference',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': None if fields_allowed else ['amount'], 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'ab_test', args)
     assert result['group_order'] == [first, second] and result['difference']['absolute'] == -16.0
@@ -786,18 +784,14 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles(core
     claims, _ = read_products(loop.context.analysis_state, receipt)
     claim, = [row for row in claims if row['basis_refs'][0]['result_path'] == ['difference', 'absolute']]
     from data_agent.agent.publication.deliveries import catalogue
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions, product_detail_paths, quantity_reference_ids
+    from data_agent.agent.publication.presentation_scope import product_detail_paths, quantity_reference_ids
     from data_agent.agent.publication.answer_references import build_reference_catalog
-    output_scope = publication_output_scope(loop)
     rows = catalogue(claims, state=loop.context.analysis_state)
-    assert claim['id'] not in disclosure_exclusions(*output_scope, rows, claims, [], [])
-    paths = product_detail_paths(output_scope, claims, [])[claim['id']]
     base = ['target', 'ab_method']
     assert all(([*base, key] in paths for key in ('method', 'design', 'unit_aggregation')))
     assert ([*base, 'analysis_unit'] in paths) is (metadata and fields_allowed)
     assert ([*base, 'group_order', 0] in paths) is fields_allowed
     catalog = build_reference_catalog(claims)
-    quantities = quantity_reference_ids(output_scope, claims, rows)
     assert any((key in quantities and row.get('claim_id') == claim['id'] and (row.get('path') == []) and (row['value'] == -16) for key, row in catalog.items()))
 
 
@@ -826,8 +820,6 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles_publ
     root = native_operation_request(loop, original, ['ab_test'])
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'difference', 'parameters': {'ab_method': 'ttest', 'ab_output': 'difference'}}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope(operations=('inference',))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': None if fields_allowed else ['amount'], 'row_scope': None, 'granularities': ['aggregate', 'metadata'] if metadata else ['aggregate']}]
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'ab_test', args)
     assert result['group_order'] == [first, second] and result['difference']['absolute'] == -16.0

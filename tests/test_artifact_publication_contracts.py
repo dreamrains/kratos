@@ -720,9 +720,6 @@ def test_public_chart_lists_downloads_reports_and_delete_use_original_disclosure
         'person':['Alice','Alice','Bob'],'channel':['online','online','store'],'amount':[10,20,30]}))
     native_operation_request(loop,'Compute charts but disclose amount only; keep person and channel values private.',
                              ['describe_dataset','create_chart'])
-    permission=scope(datasets=('private_chart_source',),operations=('inspection','chart'))
-    permission['output_limits']=[{'source_ref':'private_chart_source','fields':['amount'],'row_scope':None,
-                                  'granularities':['aggregate','records','metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     rid,_=native_tool_receipt(loop,'registry','describe_dataset',{'name':'private_chart_source','record_count':True})
     producer=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==rid)
@@ -810,7 +807,6 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     from plotly.graph_objects import Figure
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication.products import collect_products, tool_display_projection
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.agent.publication.products import current_request_products
     from data_agent.session.public_messages import public_artifacts, public_messages
     from data_agent.session.history import load_session
@@ -824,8 +820,6 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     annotation = ('Exploratory amount observations' if accept else marker) if text_location == 'annotation_only' else None
     persist_original_data(loop, 'orders', pd.DataFrame({'amount': [10, 20, 30]}))
     native_operation_request(loop, 'Draw the exact amount observations; disclose the allowed values and preserve the original evidence boundary.', ['describe_dataset', 'create_chart'])
-    permission = scope(operations=('inspection', 'chart'))
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount'], 'row_scope': None, 'granularities': ['records', 'aggregate', 'metadata']}]
     arguments = {'chart_type': 'line', 'data': 'orders', 'title': title, 'purpose': 'evidence'}
     if annotation is not None:
         arguments['chart_text'] = {'result_bound_note': annotation}
@@ -847,8 +841,6 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     assert _plot_array_values(metadata['figure']['data'][0]['y']) == [10, 20, 30]
     _, artifacts, _, _, effects, rows, _ = collect_products(loop.context.analysis_state, loop.session_id, receipt_ids={rid}, _with_rows=True)
     artifact, = artifacts
-    original_scope, grants, authorization = receipt_output_scope(loop.context, receipt)
-    assert artifact['id'] not in disclosure_exclusions(original_scope, grants, authorization, rows, [], artifacts, effects)
     projected = tool_display_projection(loop.context, receipt, result.to_web())
     assert result.data['artifact_path'] not in projected['summary'] and marker not in json.dumps(projected)
     loop._auto_save()

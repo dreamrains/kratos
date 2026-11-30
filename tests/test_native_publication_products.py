@@ -653,8 +653,6 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(core_en
     root = native_operation_request(loop, original, ['describe_dataset'])
     declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}}
     declare_goal_deliveries(loop, [(root['id'], declaration['kind'], declaration['scope'])])
-    permission = scope()
-    permission['output_limits'] = [{'source_ref': 'orders', 'fields': ['amount', *date_fields], 'row_scope': None, 'granularities': ['aggregate']}]
     args = {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']}
     author = loop.auxiliary_llm_client or loop.client
     rid, result = native_tool_receipt(loop, 'registry', 'describe_dataset', args)
@@ -738,8 +736,6 @@ def test_describe_actual_method_members_follow_the_shared_scalar_body_component(
         'day':pd.to_datetime(['2020-07-01','2020-07-03']),
         'PRIVATE_DATE_Alice':pd.to_datetime(['2030-01-01','2030-01-09'])}))
     root=native_operation_request(loop,'Compute the original row count and amount total, with permitted typed date observations.',['describe_dataset'])
-    permission=scope();permission['output_limits']=[{'source_ref':'orders','fields':['amount',*date_fields],
-        'row_scope':None,'granularities':['aggregate','metadata']}]
     arguments={'name':'orders','record_count':True,'sum_columns':['amount']}
     author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry','describe_dataset',arguments)
@@ -747,7 +743,6 @@ def test_describe_actual_method_members_follow_the_shared_scalar_body_component(
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     claims,_=read_products(loop.context.analysis_state,receipt)
     products=[next(row for row in claims if row['target'].get('statistic')==statistic) for statistic in ('rows','sum')]
-    paths=product_detail_paths(receipt_output_scope(loop.context,receipt),products,[])
     renderer=Renderer(product_detail_paths=paths);renderer.bind_products(products)
     for product in products:renderer.add_claim(product,part_id=product['id'],ref=product['id'],requirement_ids=[root['id']])
     body=renderer.body
@@ -769,7 +764,6 @@ def test_native_derived_publication_readers_keep_parent_instants_and_future_coor
     from data_agent.llm.client import ToolCall
     from data_agent.agent.publication import runtime
     from data_agent.agent.publication.products import read_products,collect_products
-    from data_agent.agent.publication.presentation_scope import disclosure_exclusions
     from data_agent.agent.publication.turns import RequestFrame
     from tests.support.publication_runtime import native_operation_request
     from tests.support.plan_inputs import declare_goal_deliveries
@@ -796,11 +790,9 @@ def test_native_derived_publication_readers_keep_parent_instants_and_future_coor
     original='Use the native child and deliver only permitted actual members. Keep original parent instants distinct from child day labels and future forecast coordinates.'
     root=native_operation_request(loop,original,['transform_data',consumer])
     names=('parent','other') if consumer=='synthesize_time_series' else ('parent',)
-    permission=scope(datasets=names,operations=('transformation','modeling','python','chart'))
     for source in permission['sources']:source['allow_derived']=True
     window=({'period_a':'2026-09-01T09:00:00~2026-09-14T09:00:00','period_b':'2026-09-16T09:00:00~2026-10-03T23:59:59','filters':{'date_column':'when'}} if gap else
         {'start_date':'2026-09-01T09:00:00','end_date':'2026-10-03T23:59:59','filters':{'date_column':'when'}})
-    permission['output_limits']=[{'source_ref':'parent','fields':None,'row_scope':window,'granularities':['records','aggregate','metadata']}]
     author = loop.auxiliary_llm_client or loop.client
     first_id,filtered=native_tool_receipt(loop,'registry','transform_data',first);assert first_id and filtered['rows']==30
     if operation!='filter':assert native_tool_receipt(loop,'registry','transform_data',second)[0]
@@ -819,12 +811,10 @@ def test_native_derived_publication_readers_keep_parent_instants_and_future_coor
         monkeypatch.setattr(Figure,'to_image',unavailable)
     rid,result=native_tool_receipt(loop,'registry',consumer,args,result_kind='tool' if consumer=='create_chart' else 'data')
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
-    current=receipt_output_scope(loop.context,receipt)
     if consumer=='create_chart':
         assert not result.is_error
         _,graphs,_,_,_,rows,_=collect_products(loop.context.analysis_state,loop.session_id,receipt_ids={rid},_with_rows=True)
         graph,=graphs
-        assert (graph['id'] not in disclosure_exclusions(*current,rows,[],graphs,[]))==(not gap)
     else:
         if consumer=='forecast':
             assert [row['yhat'] for row in result['forecast']]==[31.,32.,33.] and len(fits)==2

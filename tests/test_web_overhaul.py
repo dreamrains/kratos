@@ -155,8 +155,6 @@ class TestArtifactFileServing:
         methods=['list_files','read_file']
         native_operation_request(loop,'Deliver exactly the selected original file bytes; directory access grants no other source.',methods)
         permission=business_scope(datasets=(),operations=('reference','file_read'))
-        permission['files']=[{'path':file_reference,'sha256':'sha256:'+hashlib.sha256(raw).hexdigest()}]
-        permission['sources']=[{'source_ref':file_reference,'operations':['file_read'],'fields':None,'row_scope':None,'allow_derived':False}]
         author = loop.auxiliary_llm_client or loop.client
         rid,result=native_tool_receipt(loop,'registry','list_files',{'pattern':'**/*'})
         assert rid and any(row['canonical_path']==str(path.resolve()) and row['sha256']==hashlib.sha256(raw).hexdigest() for row in result['entries'])
