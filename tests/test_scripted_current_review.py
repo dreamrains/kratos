@@ -140,22 +140,7 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
             response=super()._scenario_next(marker,messages,system)
             if not native:
                 response.tool_calls=[call for call in response.tool_calls if call.name!='describe_dataset']
-            for call in response.tool_calls:
-                if call.name=='start_analysis' and (proposed or case.startswith('bound_')):
-                    if case=='effect_only':
-                        index,= [i for i,item in enumerate(response.tool_calls) if item.name=='run_python']
-                        source=json.loads(str(system).split('</accepted_answer_contract>\n',1)[1])['request_source']['message_ref']
-                        call.arguments['obligations']=[{'source_ref':source,'kind':'operation','action_index':index}]
-                    else:
-                        source=json.loads(str(system).split('</accepted_answer_contract>\n',1)[1])['request_source']['message_ref']
-                        quantities=[('rows',[]),('sum',['amount'])] if case.startswith('bound_') else [('rows',[]),('sum',['amount']),('calendar_days',[])]
-                        call.arguments['obligations']=[{'source_ref':source,'kind':'measurement',
-                            'scope':{'datasets':['f_sales'],'quantity':q,**({'metrics':metrics} if metrics else {})}}
-                            for q,metrics in quantities]
-                    if anchor_mode!='explicit':
-                        for duty in call.arguments['obligations']:
-                            duty.pop('source_ref')
-                            if anchor_mode=='omit_both':assert 'dataset' not in duty
+            # Typed result obligations exited with the ledger (P1-01); start_analysis binds sources only.
             return response
         def _draft(self,messages,system,*args,**kwargs):
             self.trace.append('program_only_origin',requirements=loop.context.analysis_state.answer_requirements)
@@ -247,13 +232,6 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
     assert not [e for e in events if e['type'] in {'error','suspended'}],events
     receipts=loop.context.analysis_state.tool_receipts
     if anchor_mode!='explicit':
-        start,=[r for r in receipts if r['tool_name']=='start_analysis']
-        assert all('source_text' not in duty for duty in start['arguments']['obligations'])
-        if anchor_mode=='omit_both':assert all('dataset' not in duty for duty in start['arguments']['obligations'])
-        root,=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]
-        origins=root['request_obligations']
-        assert all(original[duty['source']['start']:duty['source']['end']]==original for duty in origins)
-        trace=[json.loads(line) for line in author.trace.path.read_text(encoding='utf-8').splitlines()]
         assert sum(row['purpose']=='publication_review' for row in sdk)==1
         (cfg.workspace_resolved.parent/'mechanical-anchor-actual-sdk.json').write_text(json.dumps(sdk,ensure_ascii=False,indent=2),encoding='utf-8')
     assert any(r['tool_name']=='describe_dataset' for r in receipts)==native
@@ -263,13 +241,9 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
                                'date_max':'2026-09-12','inclusive_days':12}
     answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
     if case.startswith('bound_'):
+        # The typed obligation anchors left with the ledger; the request root keeps its own scope.
         root,=[r for r in loop.context.analysis_state.answer_requirements if r.get('request_root')]
-        measures=[proposal['delivery']['scope'] for proposal in root['request_obligations']]
-        assert {(m['quantity'],tuple(m.get('metrics',()))) for m in measures}=={
-            ('rows',()),('sum',('amount',))},measures
-        assert all(m['datasets']==['f_sales'] for m in measures)
-        assert all(original[proposal['source']['start']:proposal['source']['end']]==original
-            for proposal in root['request_obligations'])
+        assert 'request_obligations' not in root
         assert all(o['status']=='answered' for o in answer['requirement_outcomes'])==native,answer['requirement_outcomes']
         if native:
             assert all(value in answer['body'] for value in ('120','12'))
@@ -284,6 +258,11 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
             assert any('原始程序输出' in o.get('reason','') for o in answer['requirement_outcomes']
                        if o['status']!='answered'),answer['requirement_outcomes']
         if case=='program_only':assert not any(t['kind']=='text' and t['disposition']=='accepted' for t in answer['render_trace'])
+    elif case=='effect_only':
+        # A program-only output is not a member of the request coverage; the review's accept of the
+        # request while rejecting every member is the mechanical composition contradiction (N05).
+        assert all(o['status']!='answered' for o in answer['requirement_outcomes']),answer['issues']
+        assert any(i['code']=='audit_unit_composition' for i in answer['issues']),answer['issues']
     else:
         assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
         assert not any(i['code']=='audit_obligation_result' for i in answer['issues'])
@@ -295,12 +274,6 @@ def test_same_original_program_only_result_cannot_be_completed_by_a_review_accep
     assert all(c['target']['completion_gap']['status']=='evidence_insufficient'
         for c in answer['source_snapshot']['claims'] if c['target'].get('tool')=='run_python')
     assert hasattr(author,'reviewed')
-
-
-@pytest.mark.parametrize('case',['with_native','proposed_program_effect','effect_only'])
-@pytest.mark.parametrize('anchor_mode',['omit_quote','omit_both'])
-def test_same_original_missing_mechanical_anchors_bind_without_another_handshake(engine,case,anchor_mode):
-    test_same_original_program_only_result_cannot_be_completed_by_a_review_accept(engine,case,anchor_mode)
 
 
 @pytest.mark.parametrize('fault', ['none', 'kind', 'dataset', 'quantity', 'metric', 'parameter', 'undeclared'])
