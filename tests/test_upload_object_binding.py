@@ -68,8 +68,6 @@ def binding_case(engine, tmp_path, upload_count=1, permitted=("ask_user_question
     assert loop._current_uploads == expected_uploads
     if permitted is not None:
         from data_agent.llm.client import ToolCall
-        author = authorize_existing_request(loop, permitted=permitted, proposed=[
-            ToolCall('fixture_reload', 'reload_data', {'source':tickets[0].filename, 'name':'other'})])
     kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     _publication_owner.publication_prompt(loop)
     frame = kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
@@ -193,7 +191,6 @@ def test_multiple_selected_mappings_allow_only_their_own_actual_reload_effects(e
             ToolCall(f'reload_{index}', 'reload_data', {'source':'upload:' + ticket.upload_id, 'name':name}),
             ToolCall(f'replace_{index}', 'replace_current_analysis_source', {'data':name, 'replacement':name}),
         ])
-    authorize_existing_request(loop, permitted=('reload_data', 'replace_current_analysis_source'), proposed=actions)
     for index, (ticket, name) in enumerate(mappings):
         source = 'upload:' + ticket.upload_id
         receipt, result = native_tool_receipt(loop, 'automatic', 'reload_data', {'source': source, 'name': name})
@@ -262,8 +259,6 @@ def test_object_choice_does_not_authorize_unanswered_stale_or_denied_consumption
         loop.messages.append({'role': 'user', 'content': user, 'request_id': 'msg_different_object_request'})
         loop._prepare_analysis_turn(user)
         from data_agent.llm.client import ToolCall
-        author = authorize_existing_request(loop, permitted=('reload_data',), proposed=[ToolCall(
-            'new_request_reload', 'reload_data', {'source': 'upload:' + tickets[0].upload_id, 'name': 'other'})])
         assert loop._current_uploads == previous_uploads
         kernel_request_frame(loop, ['reload_data'])
         _publication_owner.publication_prompt(loop)
@@ -419,9 +414,6 @@ def test_actual_new_alias_load_cannot_choose_an_old_target_but_explicit_relation
         {'source': 'upload:' + tickets[0].upload_id, 'name': replacement})])
     proposed.append(ToolCall('new_relation', 'replace_current_analysis_source',
         {'data': 'm06_promo', 'replacement': replacement}))
-    authorize_existing_request(loop,
-        permitted=('tool_search', 'ask_user_question', 'load_data', 'replace_current_analysis_source'),
-        proposed=proposed)
     if not preloaded:
         receipt, result = native_tool_receipt(loop, 'automatic', 'load_data', {'source': 'upload:' + tickets[0].upload_id, 'name': replacement})
         assert receipt and result['status'] == 'loaded'
@@ -447,12 +439,6 @@ def test_real_filename_containing_old_alias_does_not_identify_replacement_target
     user = ('请将 ' + filename + ' 作为同一业务对象新版载入并更新其业务来源。'
             '请先将本轮附件加载为 fresh_alias，旧对象尚未选择。')
     loop, cfg, frame, _, tickets = binding_case(engine, tmp_path, filename=filename, user=user, build_card=False, permitted=None)
-    authorize_existing_request(loop,
-        permitted=('tool_search', 'ask_user_question', 'load_data', 'reload_data', 'replace_current_analysis_source'),
-        proposed=[ToolCall('new_input', 'load_data', {'source': 'upload:' + tickets[0].upload_id, 'name': 'fresh_alias'}),
-                  ToolCall('ambiguous_reload', 'reload_data', {'source': tickets[0].filename, 'name': 'm06_promo'}),
-                  ToolCall('ambiguous_relation', 'replace_current_analysis_source',
-                           {'data': 'm06_promo', 'replacement': 'fresh_alias'})])
     assert filename in user and user.replace(filename, '').count('m06_promo') == 0
     assert json.loads(frame.view_json)['current_uploads']['uploads'][0]['filename'] == filename
     state = loop.context.analysis_state
@@ -505,9 +491,6 @@ def test_c14_permitted_technical_input_does_not_choose_the_old_business_object(e
         (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes() for ref in state.accepted_answers}
     load={'source':'upload:'+tickets[0].upload_id,'name':'arbitrary_alias'}
     relation={'data':'m06_promo','replacement':'arbitrary_alias'}
-    author=authorize_existing_request(loop,permitted=('load_data','replace_current_analysis_source'),
-        proposed=[ToolCall('unnamed_input','load_data',load),
-                  ToolCall('unselected_object','replace_current_analysis_source',relation)])
     from tests.support.publication_inputs import read_original_frame
     receipt,loaded=native_tool_receipt(loop,'automatic','load_data',load)
     assert receipt and loaded['status']=='loaded'
@@ -886,8 +869,6 @@ def _single_business_probe(loop, ticket, *, proposed_target='m06_promo'):
     assert all(m.get('request_id') != request_id for m in loop.messages)
     loop.messages.append({'role': 'user', 'content': user, 'request_id': request_id})
     loop._prepare_analysis_turn(user)
-    author = authorize_existing_request(loop, permitted=('reload_data',), proposed=[
-        ToolCall('probe_reload', 'reload_data', {'source': 'upload:' + ticket.upload_id, 'name': proposed_target})])
     kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
     _publication_owner.publication_prompt(loop)
     frame = kernel_request_frame(loop, ['ask_user_question', 'reload_data', 'replace_current_analysis_source'])
@@ -1393,10 +1374,6 @@ def test_single_business_new_alias_input_never_borrows_same_name_shortcut_but_ex
             '本轮附件请先加载为 m06_promo_v2，再用它更新原业务；尚未选择对应的旧对象。')
     loop.messages.append({'role': 'user', 'content': user, 'request_id': 'msg_new_alias_no_d10_permission'})
     loop._prepare_analysis_turn(user)
-    authorize_existing_request(loop, permitted=('tool_search', 'ask_user_question', 'load_data', 'replace_current_analysis_source'),
-        proposed=[ToolCall('new_input', 'load_data', {'source': 'upload:' + new.upload_id, 'name': 'm06_promo_v2'}),
-                  ToolCall('new_relation', 'replace_current_analysis_source',
-                           {'data': 'm06_promo', 'replacement': 'm06_promo_v2'})])
     kernel_request_frame(loop, ['load_data', 'replace_current_analysis_source'])
     _publication_owner.publication_prompt(loop)
     frame = kernel_request_frame(loop, ['load_data', 'replace_current_analysis_source'])
@@ -1481,12 +1458,6 @@ def test_current_upload_alias_cannot_masquerade_as_its_ticket_after_ordinary_rel
     ordinary = cfg.workspace_resolved / 'inbox' / 'different-materialization.csv'
     ordinary.parent.mkdir(parents=True, exist_ok=True)
     ordinary.write_text('amount\n777\n', encoding='utf-8')
-    authorize_existing_request(loop,
-        permitted=('reload_data', 'replace_current_analysis_source'),
-        proposed=[ToolCall('ordinary_reload', 'reload_data', {'source': ordinary.name, 'name': alias}),
-                  ToolCall('ticket_relation', 'replace_current_analysis_source',
-                           {'data': 'm06_promo', 'replacement': alias})],
-        files=[{'path':str(ordinary),'sha256':'sha256:'+hashlib.sha256(ordinary.read_bytes()).hexdigest()}])
     loaded, result = native_tool_receipt(loop, 'automatic', 'reload_data', {'source': ordinary.name, 'name': alias})
     assert loaded and result['status'] == 'loaded', result
     actual = next(r for r in state.tool_receipts if r['id'] == loaded)
