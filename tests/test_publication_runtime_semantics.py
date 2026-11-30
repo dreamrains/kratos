@@ -1033,16 +1033,21 @@ def test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_ob
                 author = model_type('m06_promo',net=None if rejected else expected,costs=['coupon_cost','channel_cost'],
                     actions=[] if object_choice else actions,
                     permitted=_ACCOUNTING_RELOAD_PERMIT if index else _ACCOUNTING_INITIAL_PERMIT)
+                # The fixed reviewer accepts only the originals declared before dispatch (both requests of
+                # the chain stay covered after the object choice and the restart).
+                author.review_originals.update({original[2], original[4], user})
                 if not object_choice:
                     from data_agent.llm.client import Response, ToolCall
                     dispatch = author.chat
 
                     def chat(messages, system='', tools=None, **kwargs):
-                        if '</accepted_answer_contract>\n' in system and not []:
+                        # Dispatch the whole batch once; the base author then writes the terminal. Keeping the
+                        # last action queued re-dispatched it every round until the round cap (~190 s per node).
+                        if '</accepted_answer_contract>\n' in system and author.actions:
                             original_actions = list(author.actions)
                             offered = {tool.get('function', tool)['name'] for tool in tools}
                             assert {name for name, _ in original_actions} <= offered
-                            author.actions = [] if rejected else [original_actions[-1]]
+                            author.actions = []
                             return Response(tool_calls=[ToolCall(f'formula_{i}', name, args)
                                                         for i, (name, args) in enumerate(original_actions)])
                         return dispatch(messages, system=system, tools=tools, **kwargs)
