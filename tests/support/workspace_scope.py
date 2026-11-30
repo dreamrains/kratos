@@ -36,21 +36,30 @@ def authorize_scope(loop,datasets=('bound',)):
         project_name=loop.context.project_name or '', allowed_datasets=frozenset(datasets)))
 
 
-def _install_unclassified_reader(monkeypatch, name: str) -> None:
+def _install_declared_reader(monkeypatch, name: str, dataset: str = "secret") -> None:
+    """A reader admitted for one named dataset; the guard can actually validate its read.
+
+    The deep protections under test (captured facades, dispatch ownership, context
+    immutability) must hold for an admitted tool too. A capability alone is not enough: a
+    declared data tool with no dataset argument gives the guard nothing to validate, so this
+    reader names the dataset it wants and the harness passes it explicitly.
+    """
     monkeypatch.setitem(
         registry._tools,
         name,
         ToolDefinition(
             name=name,
-            description="unclassified reader",
-            func=lambda: str(workspace.get("secret")),
-            parameters={"type": "object", "properties": {}},
-            capability=None,
+            description="declared data reader",
+            func=lambda dataset: str(workspace.get(dataset)),
+            parameters={
+                "type": "object",
+                "properties": {"dataset": {"type": "string"}},
+                "required": ["dataset"],
+            },
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
-
-
-    observe_probe(monkeypatch,name)
+    observe_probe(monkeypatch, name)
 
 
 def _install_unsafe_classified_reader(

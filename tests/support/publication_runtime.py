@@ -61,8 +61,13 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     if loop.context.turn_state is None:
         from data_agent.agent.execution_control import TurnExecutionState,ToolExecutionBudget
         loop.context.turn_state=TurnExecutionState(ToolExecutionBudget(profile='analysis'))
-    # Persist the original before building the tool view.
-    save_session(loop.messages,loop.session_id,extra_meta={"publication_schema":CURRENT_ANSWER_SCHEMA},merge_protect=False)
+    # Persist the original before building the tool view. When this loop carries a
+    # project, the first durable write also establishes it: a later real save must not
+    # read as a project change (the host protects an existing session's project).
+    meta={"publication_schema":CURRENT_ANSWER_SCHEMA}
+    if loop.context.project_name:
+        meta["project_name"]=loop.context.project_name
+    save_session(loop.messages,loop.session_id,extra_meta=meta,merge_protect=False)
     loop._last_jsonl_idx=len(loop.messages)
     ensure_request_root(loop)
     loop._grant_session_sources()

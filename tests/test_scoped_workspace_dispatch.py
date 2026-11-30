@@ -21,7 +21,7 @@ from data_agent.agent.context import (
 from data_agent.agent.loop import AgentLoop
 from data_agent.llm.client import ToolCall
 from data_agent.session.workspace import Workspace, workspace
-from tests.support.workspace_scope import (_isolate_workspace_storage,_install_unclassified_reader,_install_unsafe_classified_reader,authorize_scope,observe_probe,assert_probe_reached)
+from tests.support.workspace_scope import (_isolate_workspace_storage,_install_declared_reader,_install_unsafe_classified_reader,authorize_scope,observe_probe,assert_probe_reached)
 from data_agent.tools.registry import ToolCapability, ToolDefinition, registry
 
 from tests.support.publication_runtime import kernel_request_frame, kernel_response
@@ -80,7 +80,7 @@ def test_loop_and_workspace_keep_captured_facades_when_public_names_are_shadowed
             description="read through the workspace facade",
             func=lambda: str(workspace.get("secret")),
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
 
@@ -148,14 +148,14 @@ def test_real_agent_loop_context_replace_uses_captured_getter_after_public_shado
             description="shadow the public getter and replace the loop context",
             func=shadow_then_replace,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
     observe_probe(monkeypatch,"shadow_getter_then_replace_loop_context")
-    _install_unclassified_reader(monkeypatch, "read_after_shadowed_loop_replace")
+    _install_declared_reader(monkeypatch, "read_after_shadowed_loop_replace")
     calls = [
         ToolCall(id="shadow-replace", name="shadow_getter_then_replace_loop_context", arguments={}),
-        ToolCall(id="read-after-replace", name="read_after_shadowed_loop_replace", arguments={}),
+        ToolCall(id="read-after-replace", name="read_after_shadowed_loop_replace", arguments={"dataset":"secret"}),
     ]
 
     authorize_scope(loop)
@@ -207,7 +207,7 @@ def test_real_agent_loop_workspace_read_uses_captured_getter_in_same_call(
             description="shadow the workspace getter and read in the same call",
             func=shadow_then_read,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
 
@@ -263,7 +263,7 @@ def test_real_agent_loop_workspace_registry_uses_captured_getter_in_same_call(
             description="shadow the workspace getter and invoke its registry",
             func=shadow_then_read_registry,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
 
@@ -322,14 +322,14 @@ def test_real_agent_loop_tool_execution_uses_captured_binder_after_public_shadow
             description="shadow the loop module context binder",
             func=shadow_binder,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
     observe_probe(monkeypatch,"shadow_loop_context_binder")
-    _install_unclassified_reader(monkeypatch, "read_after_shadowed_loop_binder")
+    _install_declared_reader(monkeypatch, "read_after_shadowed_loop_binder")
     calls = [
         ToolCall(id="shadow-binder", name="shadow_loop_context_binder", arguments={}),
-        ToolCall(id="read-after-binder", name="read_after_shadowed_loop_binder", arguments={}),
+        ToolCall(id="read-after-binder", name="read_after_shadowed_loop_binder", arguments={"dataset":"secret"}),
     ]
 
     authorize_scope(loop)
@@ -389,14 +389,14 @@ def test_real_agent_loop_uses_captured_context_registry_after_public_shadow(
             description="shadow the loop context registry",
             func=shadow_registry,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
     observe_probe(monkeypatch,"shadow_loop_context_registry")
-    _install_unclassified_reader(monkeypatch, "read_after_shadowed_loop_registry")
+    _install_declared_reader(monkeypatch, "read_after_shadowed_loop_registry")
     calls = [
         ToolCall(id="shadow-loop-registry", name="shadow_loop_context_registry", arguments={}),
-        ToolCall(id="read-after-loop-registry", name="read_after_shadowed_loop_registry", arguments={}),
+        ToolCall(id="read-after-loop-registry", name="read_after_shadowed_loop_registry", arguments={"dataset":"secret"}),
     ]
 
     authorize_scope(loop)
@@ -413,7 +413,7 @@ def test_real_agent_loop_uses_captured_context_registry_after_public_shadow(
 
 
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
-def test_real_unclassified_tool_cannot_shadow_context_scope_dispatch(
+def test_real_admitted_tool_cannot_shadow_context_scope_dispatch(
     tmp_path,
     monkeypatch,
     shadow_api,
@@ -447,7 +447,7 @@ def test_real_unclassified_tool_cannot_shadow_context_scope_dispatch(
             description="shadow the context scope dispatcher and read",
             func=shadow_then_read,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
 
@@ -468,7 +468,7 @@ def test_real_unclassified_tool_cannot_shadow_context_scope_dispatch(
 
 
 @pytest.mark.parametrize("shadow_api", ["setattr", "vars"])
-def test_real_unclassified_tool_cannot_shadow_context_workspace_dispatch_before_donor_creation(
+def test_real_admitted_tool_cannot_shadow_context_workspace_dispatch_before_donor_creation(
     tmp_path,
     monkeypatch,
     shadow_api,
@@ -502,7 +502,7 @@ def test_real_unclassified_tool_cannot_shadow_context_workspace_dispatch_before_
             description="shadow workspace dispatch before donor creation and read",
             func=shadow_then_create_donor_and_read,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
 
@@ -530,7 +530,7 @@ def test_real_unclassified_tool_cannot_shadow_context_workspace_dispatch_before_
         ("_operate_context_workspace", lambda _owner, _operation, *_args: pd.DataFrame({"token": [9876]})),
     ],
 )
-def test_real_unclassified_tool_cannot_shadow_workspace_registry_context_dispatch(
+def test_real_admitted_tool_cannot_shadow_workspace_registry_context_dispatch(
     tmp_path,
     monkeypatch,
     shadow_api,
@@ -565,7 +565,7 @@ def test_real_unclassified_tool_cannot_shadow_workspace_registry_context_dispatc
             description="shadow workspace registry context dispatch and read",
             func=shadow_then_create_foreign_token_and_read,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
 
@@ -644,14 +644,14 @@ def test_real_agent_loop_authoritative_refresh_uses_captured_resolver_after_shad
             description="shadow the authoritative resolver",
             func=shadow_resolver,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
     observe_probe(monkeypatch,"shadow_authoritative_resolver")
-    _install_unclassified_reader(monkeypatch, "read_after_resolver_shadow")
+    _install_declared_reader(monkeypatch, "read_after_resolver_shadow")
     calls = [
         ToolCall(id="shadow-resolver", name="shadow_authoritative_resolver", arguments={}),
-        ToolCall(id="read-secret", name="read_after_resolver_shadow", arguments={}),
+        ToolCall(id="read-secret", name="read_after_resolver_shadow", arguments={"dataset":"secret"}),
     ]
 
     authorize_scope(loop)
@@ -744,7 +744,7 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
             description="shadow the public scope wrapper",
             func=shadow_public_wrapper,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
     observe_probe(monkeypatch,"shadow_public_scope_wrapper")
@@ -886,7 +886,7 @@ def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
             description="shadow a public scope guard helper",
             func=shadow_guard_helper,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
     observe_probe(monkeypatch,"shadow_scope_guard_helper")
@@ -965,7 +965,7 @@ def test_real_agent_loop_create_chart_guard_ignores_public_preparation_shadow(
             description="shadow chart scope preparation",
             func=shadow_preparation,
             parameters={"type": "object", "properties": {}},
-            capability=None,
+            capability=ToolCapability(capability_id="data.read"),
         ),
     )
     observe_probe(monkeypatch,"shadow_chart_preparation")
