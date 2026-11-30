@@ -28,7 +28,8 @@ def test_descriptive_total_is_measured_by_original_tool_without_rounding_or_miss
     measured=original["field_statistics"][0]["stats"]["sum"]
     assert measured==pytest.approx(total,rel=0,abs=1e-10) if type(total) is float else measured==total
     snap=component_snapshot(loop);req=snap.as_dict()["requirements"][0]
-    owned=[c for c in snap.as_dict()["claims"] if c["id"] in req["claim_ids"]]
+    from tests.support.component_drafts import selected_product_ids
+    owned=[c for c in snap.as_dict()["claims"] if c["id"] in selected_product_ids(snap.as_dict())["claim"]]
     import data_agent.agent.publication.runtime as _runtime
     def _gap_uncomputed_sum(loop_,request_):
         # The duty ledger exited: the review owns completeness. The required
@@ -96,7 +97,8 @@ def test_original_description_statistics_do_not_round_or_float_cast_observed_end
     assert value==pytest.approx(expected,rel=0,abs=1e-16) if type(expected) is float else value==expected
     if type(expected) is int: assert type(value) is int
     snap=component_snapshot(loop).as_dict();req=snap["requirements"][0]
-    owned=[c for c in snap["claims"] if c["id"] in req["claim_ids"]]
+    from tests.support.component_drafts import selected_product_ids
+    owned=[c for c in snap["claims"] if c["id"] in selected_product_ids(snap)["claim"]]
     assert len(owned)==1 and owned[0]["value"]==value and type(owned[0]["value"]) is type(value)
 
 
@@ -242,7 +244,8 @@ def test_repeated_accounting_choices_keep_distinct_user_sources(engine):
     execute(loop,"transform_data",{"name":"orders","operation":"group_aggregate","group_by":["group"],"aggregations":[{"column":col,"functions":["sum"]} for col in ["amount","coupon","channel"]]})
     snap=confirmed_component_snapshot(loop);host=snap.as_dict()
     current_req=next(r for r in host["requirements"] if r["id"]==previous)
-    owned=[c for c in host["claims"] if c["id"] in current_req["claim_ids"]]
+    from tests.support.component_drafts import selected_product_ids
+    owned=[c for c in host["claims"] if c["id"] in selected_product_ids(host)["claim"]]
     assert len(owned)==1 and float(owned[0]["value"])==86
     assert owned[0]["derivation"]["response_id"]=="choice1"
     assert len({c["id"] for c in host["claims"]})==len(host["claims"])
