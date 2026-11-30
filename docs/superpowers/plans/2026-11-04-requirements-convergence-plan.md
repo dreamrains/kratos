@@ -669,6 +669,15 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 #### 7.8.3e 第3批执行结果（2026-12-01，进行中）
 
+**本会话改动面的整体核对（2026-12-01）：** 本会话自冻结运行 `f1ff4c05` 起共改动 33 个测试文件（含 4 个支撑模块）。对这 33 个文件统一实跑并与冻结运行逐文件对比：
+
+| | 失败节点 |
+| --- | --- |
+| 冻结运行（同一文件集） | 710 |
+| 当前树 | 556 |
+
+**净修复 154 个节点**，且每个文件都已单独核对为"新增 0"（逐文件明细见各提交说明与 §7.8.3c／§7.8.3d，以及 `7b7d1cac`、`2e9111a1`）。这不是整库结论——未改动文件的状态沿用冻结运行的表。
+
 已落地并实测：
 
 | 项 | 处置 | 实测 |
@@ -677,7 +686,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | `authorize_existing_request`（9 处） | 生产已删、返回值从未被读取、各测试随后都改走 `kernel_request_frame` | `2e9111a1`：15 节点转通过（44F→29F），0 新增 |
 | 能力域边界的两个目录读取器例外 | 用见证钉住盘点 | `33c83bc5` |
 
-**待处置（需先定做法）：** `necessary_deliveries`（23 文件）不是单纯的死引用——`tests/support/plan_inputs.py::install_declared_deliveries` 仍在**写入**该字段，`tests/support/source_units.py` 与 `test_source_unit_*` 再从 `q['necessary_deliveries']` 取用，形成"支撑写已退字段、测试再从那里读"的闭环。生产侧的现行载体是**回执上的 `execution_deliveries`**（`request_requirements.py:174`、`facts.py:479`）。因此正确处置是让支撑改用现行载体，而不是删测试断言——这属于测试支撑语义变更。
+**待处置（需先定做法）：** `necessary_deliveries`（23 文件）不是单纯的死引用——`tests/support/plan_inputs.py::install_declared_deliveries` 仍在**写入**该字段（root 请求走 `request_obligations`，非 root 走 `necessary_deliveries`），`tests/support/source_units.py` 与 `test_source_unit_*` 再从 `q['necessary_deliveries']` 取用。已核实：**`necessary_deliveries` 与 `request_obligations` 在生产均为 0 处**，现行载体是**回执上的 `execution_deliveries`**（由派发提议产生，`turns.py:516`、`operation_effects.py:306`）。因此该支撑函数目前是空转记账：写进去的字段没有任何生产消费者，测试却依赖它。正确处置是让支撑改走现行载体，属于测试支撑语义变更，须单独一批并全量验证。
 
 #### 7.8.4 后续任务顺序（建议执行顺序，每步单独可验证）
 
