@@ -138,7 +138,8 @@ def test_normal_app_funnel_actual_upload_exact_plan_full_results_sse_save_refres
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'funnel_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_binding_ref']
+    # The sealed dispatch reference lives on the receipt; the binding itself is its content.
+    assert receipt['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     assert receipt['arguments'] == dict(name='experiment', **args)
@@ -254,7 +255,8 @@ def test_normal_app_cohort_complete_months_actual_scope_sse_save_refresh_export(
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'cohort_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_binding_ref']
+    # The sealed dispatch reference lives on the receipt; the binding itself is its content.
+    assert receipt['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     assert receipt['arguments'] == args
@@ -393,7 +395,8 @@ def test_normal_app_segmentation_actual_clusters_unknown_std_scope_sse_save_refr
     assert any((m.get('answer_ref') == saved['answer_ref'] and m['content'] == answer['body'] for m in refreshed['messages']))
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'segmentation_analysis'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_binding_ref']
+    # The sealed dispatch reference lives on the receipt; the binding itself is its content.
+    assert receipt['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     assert receipt['arguments'] == args
@@ -667,7 +670,8 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     from data_agent.agent.context import use_agent_context
     receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'top_n'))
     dispatch, _ = verified_dispatch_original(manager.get(sid), receipt)
-    assert dispatch['execution_binding_ref']
+    # The sealed dispatch reference lives on the receipt; the binding itself is its content.
+    assert receipt['execution_binding_ref']
     assert all((k not in receipt for k in ('plan_id', 'plan_sha256', 'step_id', 'task_id')))
     assert receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']]
     published_claim_owners = [{'claim_id': c['id'], 'path': c['basis_refs'][0]['result_path'], 'receipt_id': c['basis_refs'][0]['receipt_id']} for c in claims]
