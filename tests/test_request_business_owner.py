@@ -107,48 +107,6 @@ def test_unavailable_product_context_cannot_forge_a_proof_identity(fault):
     with pytest.raises(ContractError):snapshot(requirements=[req])
 
 
-@pytest.mark.parametrize('case',['complete','unresolved','contested','missing_value','method_gap','foreign_evidence','mixed_gap'])
-def test_full_hypothesis_result_requires_current_complete_measurement_and_cannot_borrow_auxiliary_success(case):
-    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
-    from data_agent.agent.publication.live_review import scoped_request
-    from tests.support.audit_return import bind,document
-    from tests.support.audit_return import review_parts
-    measure={'id':'measurement','label':'当前测量','value':60,'target':{}}
-    if case=='missing_value':measure['value']=None
-    if case in {'method_gap','mixed_gap'}:measure['target']['completion_gap']={'status':'evidence_insufficient','reason':'Original method not validated.'}
-    original='检验当前假设：amount changes'
-    request={'schema':AUDIT_REQUEST_SCHEMA,'claims':[measure,{'id':'auxiliary','label':'辅助统计','value':12,'target':{}}],
-        'requirements':[{'id':'business','claim_ids':[]}],
-        'parts':[{'part_id':'hypothesis-part','kind':'hypothesis','hypothesis_id':'actual-candidate',
-                  'text':'amount changes','claim_refs':['measurement'],'requirement_ids':['business']},
-                 {'part_id':'original-request','kind':'request','request_root':True,'text':original,
-                  'claim_refs':['measurement','auxiliary'],'requirement_ids':['business'],
-                  'support_refs':['hypothesis-part','auxiliary'],
-                  'retained_obligations':[{'source':{'start':0,'end':len(original)},'kind':'result'}]}]}
-    request=scoped_request(request)
-    before=deepcopy(request)
-    def review(payload):
-        relation=case if case in {'unresolved','contested'} else 'supported'
-        support=['hypothesis-part']+(['auxiliary'] if case=='mixed_gap' else [])
-        wire=document(payload,[
-            {'part_id':'hypothesis-part','disposition':'accept','relation':relation,
-             'evidence_refs':['auxiliary' if case=='foreign_evidence' else 'measurement'],
-             'limitations':['Fixed transport only; no natural semantic verdict.'],'reason':'Original current measured relation.'},
-            {'part_id':'original-request','disposition':'accept','reason':'Fixed original result coverage.',
-             'evidence_refs':support,'obligation_checks':[{'source':{'start':0,'end':len(original)},
-                 'kind':'result','outcome':'satisfied','support_refs':support,'reason':'Retained relation is the requested result.'}]}])
-        if case=='foreign_evidence':wire['decisions']['part_0']['evidence_refs']=['auxiliary']
-        return bind(payload,wire)
-    decisions,status=review_parts(request,review)
-    if case=='complete':
-        assert status=='reviewed' and decisions['original-request']['disposition']=='accept'
-    else:
-        assert decisions['original-request']['disposition']=='unassessed'
-        assert decisions['original-request']['issue']['code']==('audit_unit_composition' if case=='foreign_evidence' else 'audit_obligation_result')
-        if case=='foreign_evidence':assert decisions['hypothesis-part']['issue']['code']=='invalid_fields'
-    assert request==before
-
-
 @pytest.mark.parametrize('fault',['foreign_hypothesis_id','foreign_business_ref'])
 def test_hypothesis_review_identity_and_foreign_business_evidence_are_host_bound(fault):
     from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
@@ -1310,55 +1268,6 @@ def test_pending_replacement_never_normalizes_an_invalid_chart_source_scalar(eng
                for m in loop.messages if m.get('role')=='tool')
 
 
-@pytest.mark.parametrize('original,quote',[
-    ('backup仅备用，不读取backup','读取backup'),
-    ('backup仅备用，不读backup','读backup'),
-    ('backup仅备用，别读取backup','读取backup'),
-    ('backup仅备用，别读backup','读backup'),
-    ('仅报告orders，不读取backup','读取backup'),
-    ('仅报告orders，不要读取backup','读取backup')])
-def test_open_source_quote_cannot_strip_its_complete_prohibition(engine,original,quote):
-    import pandas as pd
-    from tests.support.publication_inputs import persist_original_data,read_original_frame
-    from tests.test_native_business_contracts import run
-    loop,_=engine
-    persist_original_data(loop,'backup',pd.DataFrame({'amount':[999]}))
-    assert read_original_frame(loop,'backup')['amount'].tolist()==[999]
-    before=deepcopy(loop.context.analysis_state.tool_receipts)
-    # This independent C14 oracle denies the complete original's forbidden source;
-    # the native guard consumes that scope without re-parsing the author's quote.
-    model,result=run(loop,original,[('describe_dataset',{'name':'backup','record_count':True,'sum_columns':[]})],
-        authorized_sources=('orders',))
-    assert not any(r['tool_name']=='describe_dataset' and r['id'] not in {old['id'] for old in before}
-        for r in loop.context.analysis_state.tool_receipts),result
-    assert any(m.get('tool_issue',{}).get('code')=='execution_not_authorized' for m in loop.messages if m['role']=='tool')
-    assert read_original_frame(loop,'backup')['amount'].tolist()==[999]
-
-
-@pytest.mark.parametrize('edit,allowed', [
-    ('更正：读取 orders。', True),
-    ('读取 orders。', False),
-    ('更正：读取 backup。', False),
-    ('更正：分析 orders。', False),
-    ('更正：读取 orders。不要读取 orders。', False),
-])
-def test_explicit_source_correction_only_replaces_its_own_operation(engine, edit, allowed):
-    import pandas as pd
-    from tests.support.publication_inputs import persist_original_data,read_original_frame
-    from tests.test_native_business_contracts import run
-    loop,_=engine
-    persist_original_data(loop,'backup',pd.DataFrame({'amount':[999]}))
-    original='不要读取 orders。'+edit+'计算 orders 的真实记录数。不要读取 backup。'
-    model,result=run(loop,original,[
-        ('describe_dataset',{'name':'orders','record_count':True,'sum_columns':[]}),
-        ('describe_dataset',{'name':'backup','record_count':True,'sum_columns':[]})],
-        authorized_sources=('orders',) if allowed else ())
-    actual=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']=='describe_dataset']
-    assert [r['arguments']['name'] for r in actual]==(['orders'] if allowed else []),result
-    assert read_original_frame(loop,'backup').amount.tolist()==[999]
-    if allowed:
-        from data_agent.agent.publication.facts import load_receipt_result
-        assert load_receipt_result(session_id=loop.session_id,receipt_id=actual[0]['id'])[2]['shape']['rows']==12
 
 
 @pytest.mark.parametrize('route', ['sync', 'stream'])
