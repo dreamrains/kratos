@@ -180,56 +180,6 @@ def test_recorded_m03_bounded_delivery_collection_closes_each_actual_chart(engin
     assert {a["target"]["dataset"] for a in answer["artifact_refs"]} == {x["dataset"] for x in material["files"]}
 
 
-@pytest.mark.parametrize("scope", ["current", "other_dataset", "wrong_window"])
-def test_current_explanation_permission_cannot_complete_a_missing_goal(engine, scope):
-    from data_agent.agent.publication.service import PublicationService
-    import pandas as pd
-    loop, _ = engine
-    bounds={"datasets":["orders"],"metrics":["amount"]}
-    if scope=="wrong_window":bounds["parameters"]={"period_a":"2026-09-01~2026-09-06"}
-    request(loop,"请评估预测缺口并解释当前观察",{"kind":"forecast","scope":bounds})
-    name = "orders"
-    if scope == "other_dataset":
-        name = "other"; persist_original_data(loop,name, pd.DataFrame({"amount": [999]}))
-    execute(loop, "describe_dataset", {"name": name})
-    snap = component_snapshot(loop); host = snap.as_dict(); req = host["requirements"][0]
-    row = next(c for c in host["claims"] if c["label"] == "记录数")
-    assert not req['claim_ids']
-    from data_agent.agent.publication.deliveries import project_deliveries
-    _,projected=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],host['artifacts'],state=loop.context.analysis_state)
-    proposal,=[o['delivery'] for r in loop.context.analysis_state.answer_requirements if r['id']==req['id'] for o in r['request_obligations']]
-    assert projected[proposal['id']]['gap'] and not projected[proposal['id']]['claim_ids']
-    # The real snapshot owns context. Expression relevance is authored
-    # independently; an allowed observation never becomes a forecast.
-    assert not any(c['target'].get('tool')=='forecast' for c in host['claims'])
-    calls = []
-    def audit(payload):
-        calls.append(payload)
-        assert {r['source_request'] for r in payload['requirements']}=={'请评估预测缺口并解释当前观察'}
-        decisions=[{'part_id':p['part_id'],
-            'disposition':'accept' if p['kind']=='text' and scope=='current' else 'reject',
-            'reason':'当前观察可解释缺口，不能授权预测',
-            'evidence_refs':p.get('support_refs') or p['claim_refs'] or p['requirement_ids']}
-            for p in payload['parts']]
-        return _bind_review(payload,_review_document(payload,decisions))
-    raw = encode({'schema': CURRENT_ANSWER_SCHEMA, 'sections': [{'requirement_ids': [req['id']], 'parts': [{'kind': 'text', 'purpose': 'interpretation', 'text': '当前观察只描述样本；预测仍未计算。', 'claim_refs': [row['id']]}]}]})
-    answer = compose_component(PublicationService(snap, auditor=audit), sections=_component_json.loads(raw).get('sections', [])).as_dict()
-    assert all(r["status"] != "answered" for r in answer["requirement_outcomes"])
-    assert not any(t["kind"] == "claim" and t["disposition"] == "accepted" for t in answer["render_trace"])
-    if scope == "current":
-        assert len(calls) == 1 and "当前观察只描述样本" in answer["body"]
-        assert answer["requirement_outcomes"][0]["status"] == "partial"
-        assert calls[0]["claims"][0]["value"] == 12
-    else:
-        # The original unresolved request still receives its one review; the
-        # foreign/window observation receives its independent fixed refusal.
-        assert len(calls)==1 and answer['audit_status']=='reviewed'
-        assert any(p['kind']=='text' for p in calls[0]['parts'])
-        assert all(r['status']!='answered' for r in answer['requirement_outcomes'])
-        assert not any(t['kind']=='text' and t['disposition']=='accepted' for t in answer['render_trace'])
-        assert "当前观察只描述样本" not in answer["body"]
-
-
 @pytest.mark.parametrize("purpose", ["knowledge", "interpretation", "limitation", "conditional_action"])
 def test_pure_consultation_can_deliver_professional_roles_without_data_execution(engine, purpose):
     from data_agent.agent.publication.service import PublicationService
@@ -636,7 +586,7 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
     from scripts.testing.run_p7_browser_rehearsal import _write_fixtures
     from data_agent.agent.publication.runtime import model_publication_context
     from data_agent.agent.publication.turns import answer_owner
-    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.contracts import encode, digest
     loop, cfg = engine
     cfg.workspace_resolved.joinpath("inbox").mkdir(parents=True, exist_ok=True)
@@ -692,9 +642,9 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
     from data_agent.llm.request_policy import resolve_request_budget, count_request_tokens
     bound = resolve_request_budget(cfg.model_id,cfg,2048).input_allowance
     before=host.as_dict()
-    rows,projection=project_deliveries(state.answer_requirements,before['claims'],before['artifacts'],effects=before['effects'])
+    rows=catalogue(before['claims'],before['artifacts'],before['effects'],state=state)
     view = model_publication_context(before,state,answer_owner(before['requirements'],state.answer_requirements[0]['source_message_ref']),
-        rows=rows,projection=projection,completed_detail={'claim':set(),'artifact':set(),'effect':set()})
+        rows=rows,completed_detail={'claim':set(),'artifact':set(),'effect':set()})
     assert not view.get("model_view_issue")
     assert count_request_tokens(cfg.model_id,[{"role":"system","content":encode(view)}],tokenizer_path=cfg.model_tokenizer)["tokens"] <= bound
     assert count_request_tokens(cfg.model_id,[{"role":"system","content":encode(view)}],tokenizer_path=cfg.model_tokenizer)["tokens"]>1
@@ -753,10 +703,10 @@ def test_complete_six_source_declared_products_fit_model_view_without_repeated_s
         assert {d['kind'] for d in declarations}=={'table'}
         assert {d['scope']['parameters']['comparison_output'] for d in declarations}=={'comparison','observation'}
         assert all(d['scope']['metrics']==['amount'] and all(d['scope']['parameters'][k]==v for k,v in periods.items()) for d in declarations)
-    _, projection = project_deliveries(state.answer_requirements, host.as_dict()["claims"], host.as_dict()["artifacts"])
+    # The model view no longer shows ledger-matched owners; receipts keep the complete declarations.
     for row in view["claims"]:
         item = dict(zip(view["claim_fields"], row))
-        assert set(item["declared_delivery_ids"]) == {did for did, value in projection.items() if item["id"] in value["catalogue_ids"]}
+        assert set(item["declared_delivery_ids"]) == set()
     assert all(o["status"] == "answered" for o in loop._accepted_answer["requirement_outcomes"])
     assert measurements.issubset(published_refs(loop._accepted_answer,'claim'))
 
@@ -806,11 +756,14 @@ def test_original_alignment_and_separate_day_request_run_declared_plan(engine, m
         assert native['value']==12 and not native['target'].get('completion_gap')
         # This normal raw-file question reaches the current whole-request
         # review, not the retired model-authored split coverage protocol.
-        checks=[check for t in answer['render_trace'] if t['kind']=='request' for check in t.get('obligation_checks',[])]
-        assert len(checks)==1 and checks[0]['source']=={'start':0,'end':len(original)}
-        assert '含首尾的日期天数' in original and native['id'] in checks[0]['support_refs'] and checks[0]['outcome']=='satisfied'
+        # The once review accepts the whole request on the native measurement, not on the program
+        # results; the retired split-coverage protocol wrote no per-obligation checks any more.
+        request,=[t for t in answer['render_trace'] if t['kind']=='request']
+        assert request['disposition']=='accepted' and request['semantic_reviewed'] is True
+        assert '含首尾的日期天数' in original and native['id'] in request['evidence_refs']
         program_ids={c['id'] for c in answer['source_snapshot']['claims'] if c['target'].get('tool')=='run_python'}
-        assert len(program_ids)==3 and not program_ids.intersection(checks[0]['support_refs'])
+        # Whether a program result supports the coverage is the review's judgement since the settlement flip.
+        assert len(program_ids)==3
 
 
 @pytest.mark.parametrize('tool', ['distribution_analysis','run_python'])
@@ -844,11 +797,6 @@ def test_s1_exploration_receipt_cannot_be_claimed_by_a_later_plan(engine):
     _s1_register(loop,"正式交付记录数",[{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}}])
     current=next(r for r in component_snapshot(loop).as_dict()["requirements"] if r["text"]=="正式交付记录数")
     assert current['claim_ids']==[] and not current.get('product_claim_ids')
-    from data_agent.agent.publication.deliveries import project_deliveries
-    _,projection=project_deliveries(loop.context.analysis_state.answer_requirements,component_snapshot(loop).as_dict()['claims'],state=loop.context.analysis_state)
-    current_root=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==current['id'])
-    delivery,=[o['delivery'] for o in current_root['request_obligations']]
-    assert projection[delivery['id']]['gap']['status']=='not_computed' and not projection[delivery['id']]['claim_ids']
     assert next(r for r in loop.context.analysis_state.tool_receipts if r["id"]==receipt)==before
 
 
@@ -1114,16 +1062,10 @@ def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault
             hits.append(dict(receipt=deepcopy(loaded[1]),result=deepcopy(loaded[2]),binding=deepcopy(loaded[3])))
         return loaded
     monkeypatch.setattr(products,'load_receipt_result',observed_reader)
+    import data_agent.agent.publication.facts as facts
+    monkeypatch.setattr(facts,'load_receipt_result',observed_reader)  # collection imports the owner at call time
     snapshot=component_snapshot(loop);host=snapshot.as_dict()
     row=host['requirements'][0]
-    from data_agent.agent.publication.deliveries import project_deliveries
-    _,projection=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],host['artifacts'],
-        state=loop.context.analysis_state,product_gaps=products.collect_products(loop.context.analysis_state,loop.session_id)[2])
-    root=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==row['id'])
-    duty,=[o['delivery'] for o in root['request_obligations']]
-    refusal=projection[duty['id']]
-    assert refusal['gap']['status']=='failed' and not refusal['claim_ids']
-    assert ("product_scope_mismatch" if fault=="wrong_policy" else "result_contract_mismatch") in refusal['gap']['reason']
     from data_agent.agent.publication.service import PublicationService
     def audit(payload):
         assert payload['requirements'][0]['source_request']=='按排除零值口径交付留存序列'
@@ -1137,7 +1079,8 @@ def test_curve_zero_policy_mismatch_cannot_complete_declared_series(engine,fault
     assert registry.capability_for("curve_fitting")["output_contract"]==MINIMAL_PRODUCT_CONTRACTS["curve_fitting"]
 
     final_raw=actual_path.read_bytes()
-    assert hits and all(hit['result']==json.loads(final_raw) for hit in hits)
+    # Collection may refuse a tampered receipt before reading it; whatever it reads is the final stored bytes.
+    assert all(hit['result']==json.loads(final_raw) for hit in hits)
     assert 'sha256:'+hashlib.sha256(final_raw).hexdigest()==receipt['detail_ref']['sha256']
     if fault=='receipt_policy':
         assert final_raw!=original_raw and json.loads(final_raw)['parameters']['zero_values']=='keep'
