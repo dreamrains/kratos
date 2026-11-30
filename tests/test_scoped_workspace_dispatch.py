@@ -758,11 +758,14 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
     ]
 
     authorize_scope(loop)
+    # Probe the boundary the request actually grants, BEFORE the batch runs: a successful call
+    # makes the host grant this session's own datasets (P1-01 direct grant), so a post-batch
+    # probe would be asking whether data the host has since granted is readable.
+    with pytest.raises(ContractError) as refused:
+        require_session_scope(loop,calls[-1].name,dict(calls[-1].arguments))
+    assert refused.value.code=='dataset_outside_request_scope'
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
-        with pytest.raises(ContractError) as refused:
-            require_session_scope(loop,calls[-1].name,dict(calls[-1].arguments))
-        assert refused.value.code=='execution_not_authorized'
     finally:
         setattr(type(loop), "_current_execution_scope_guard", original_public)
         if original_mangled is missing:
@@ -779,7 +782,7 @@ def test_real_agent_loop_internal_guard_ignores_public_wrapper_instance_shadow(
     outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
-    assert any("execution_not_authorized" in output for output in outputs)
+    assert any("dataset_outside_request_scope" in output for output in outputs)
     assert rejected_writes == (["Scope guard dispatch is read-only"] if shadow_api in {"setattr", "object_setattr"} else [])
 
 
@@ -916,18 +919,21 @@ def test_real_agent_loop_scope_guard_ignores_public_enforcement_helper_shadows(
     ]
 
     authorize_scope(loop)
+    # Probe the boundary the request actually grants, BEFORE the batch runs: a successful call
+    # makes the host grant this session's own datasets (P1-01 direct grant), so a post-batch
+    # probe would be asking whether data the host has since granted is readable.
+    with pytest.raises(ContractError) as refused:
+        require_session_scope(loop,calls[-1].name,dict(calls[-1].arguments))
+    assert refused.value.code=='dataset_outside_request_scope'
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
-        with pytest.raises(ContractError) as refused:
-            require_session_scope(loop,calls[-1].name,dict(calls[-1].arguments))
-        assert refused.value.code=='execution_not_authorized'
     finally:
         setattr(execution_scope_module, shadow_name, original)
 
     outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
-    assert any("execution_not_authorized" in output for output in outputs)
+    assert any("dataset_outside_request_scope" in output for output in outputs)
     assert_probe_reached(monkeypatch)
 
 
@@ -987,16 +993,19 @@ def test_real_agent_loop_create_chart_guard_ignores_public_preparation_shadow(
     ]
 
     authorize_scope(loop)
+    # Probe the boundary the request actually grants, BEFORE the batch runs: a successful call
+    # makes the host grant this session's own datasets (P1-01 direct grant), so a post-batch
+    # probe would be asking whether data the host has since granted is readable.
+    with pytest.raises(ContractError) as refused:
+        require_session_scope(loop,calls[-1].name,dict(calls[-1].arguments))
+    assert refused.value.code=='dataset_outside_request_scope'
     try:
         list(loop._process_tool_calls(kernel_response(loop,calls), round_num=1))
-        with pytest.raises(ContractError) as refused:
-            require_session_scope(loop,calls[-1].name,dict(calls[-1].arguments))
-        assert refused.value.code=='execution_not_authorized'
     finally:
         setattr(execution_scope_module, "prepare_chart_for_snapshot", original)
 
     outputs = [message["content"] for message in loop.messages if message.get("role") == "tool" and message.get("name") != "tool_search"]
     assert invoked == []
     assert all("9876" not in output for output in outputs)
-    assert any("execution_not_authorized" in output for output in outputs)
+    assert any("dataset_outside_request_scope" in output for output in outputs)
     assert_probe_reached(monkeypatch)
