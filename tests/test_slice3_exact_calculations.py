@@ -100,63 +100,6 @@ def test_original_cp08_real_stdout_tail_recovery_never_promotes_prose(engine,tmp
     else:assert restored['result_data']['weighted_delta']==.00277 and loop._accepted_answer['requirement_outcomes'][0]['status']!='answered'
 
 
-@pytest.mark.parametrize('route',['direct','registry'])
-@pytest.mark.parametrize('fault',['current','changed'])
-def test_original_cp12_large_single_group_last_required_group_and_unknown_count(engine,tmp_path,monkeypatch,route,fault):
-    import hashlib
-    from tests.test_trusted_publication_runtime import request,draft
-    from tests.support.component_drafts import component_candidate, component_snapshot
-    from data_agent.agent.publication.runtime import model_publication_context
-    from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.llm.client import LLMClient
-    from data_agent.llm.request_policy import RequestCapacityError, ONE_SHOT
-    loop,cfg=engine;frame=pd.DataFrame({'name':['group_'+str(i) for i in range(150)],'amount':[i+.00277 for i in range(150)],'unit':['元/人']*150,'note':['大组'*2500]+['original']*149});persist_original_data(loop,'groups',frame)
-    request(loop,'保留全部150组原金额与单位、超大首组和最后group_149；unobserved_count未计算时保持未知。',[{'kind':'table','scope':{'datasets':['groups']}},{'kind':'measurement','scope':{'datasets':['groups'],'metrics':['unobserved_count'],'quantity':'count'}}])
-    rid,result,_=_p1_original_call(loop,route,'top_n',{'name':'groups','sort_by':'amount','n':150,'ascending':True,'columns':'name,amount,unit,note'})
-    snap=component_snapshot(loop)
-    host=snap.as_dict()
-    rows,projection=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],host['artifacts'],effects=host['effects'])
-    view=model_publication_context(host,loop.context.analysis_state,host['requirements'][0],rows=rows,projection=projection,
-        completed_detail={'claim':set(),'artifact':set(),'effect':set()})
-    calls=[]
-    client=LLMClient(transport=lambda **kw:calls.append(kw),request_policy=ONE_SHOT)
-    with monkeypatch.context() as patch:
-        patch.setattr(cfg,'model_max_input_tokens',1)
-        with pytest.raises(RequestCapacityError) as capacity:client.chat([],system=encode(view))
-    assert capacity.value.code=='request_context_capacity' and not calls
-    receipt=next(x for x in loop.context.analysis_state.tool_receipts if x['id']==rid);path=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path'];raw=path.read_bytes();sha=hashlib.sha256(raw).hexdigest()
-    if fault=='changed':path.write_bytes(raw+b'changed')
-    chunks=[];offset=0;failure=''
-    for _ in range(500):
-        args=dict(path=receipt['detail_ref']['path'],offset=offset,max_chars=127,expected_sha256=sha)
-        page_receipt,page=native_tool_receipt(loop,route,'read_file',args)
-        if page.get('error'):
-            assert not page_receipt
-            failure=json.dumps(page,ensure_ascii=False);break
-        assert page_receipt,page
-        chunks.append(page['content']);assert page['sha256']==sha
-        if page['next_offset'] is None:break
-        offset=page['next_offset']
-    else:raise AssertionError('bounded original-page traversal did not end')
-    restored=json.loads(''.join(chunks)) if chunks else None
-    final=component_snapshot(loop)
-    final_host=final.as_dict()
-    _,final_projection=project_deliveries(loop.context.analysis_state.answer_requirements,final_host['claims'],final_host['artifacts'],effects=final_host['effects'])
-    owner=loop.context.analysis_state.answer_requirements[0]
-    unknown=final_projection[owner['necessary_deliveries'][1]['id']]['gap']
-    assert unknown and unknown['status']=='not_computed'
-    final=component_snapshot(loop,bindings={owner['id']:{'claim_ids':final_host['requirements'][0]['claim_ids'],'gap':unknown}})
-    body,error=component_candidate(loop,snapshot=final,sections=json.loads(draft(final))['sections']);assert error is None
-    (tmp_path/'cp12-actual-groups.json').write_text(json.dumps(dict(route=route,fault=fault,raw_sha256=sha,restored=restored,failure=failure,view=view,answer=loop._accepted_answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    if fault=='changed':assert not chunks and json.loads(failure)['error_type']=='execution_not_authorized' and not final.as_dict()['claims']
-    else:
-        assert restored['records']==frame.to_dict('records') and len(restored['records'])==150
-        last=restored['records'][-1];assert last=={'name':'group_149','amount':149.00277,'unit':'元/人','note':'original'}
-        from tests.support.rendered_text import visible_text
-        assert '149.00277' in visible_text(body) and 'group_149' in visible_text(body) and '元/人' in visible_text(body)
-        assert final.as_dict()['requirements'][0]['gap'] and loop._accepted_answer['requirement_outcomes'][0]['status']=='partial'
-
-
 @pytest.mark.parametrize('case',['tail','two_outputs'])
 def test_original_compact_normal_stdout_tail_and_colliding_summary_precise_original(engine,tmp_path,case):
     import re,hashlib

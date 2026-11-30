@@ -486,20 +486,9 @@ def test_normal_app_topn_original_precision_exact_range_and_real_effect_sse_save
     assert saved['answer_ref']['answer_id'] == answer['answer_id']
     if case == 'operation_only':
         assert answer['audit_status'] == 'not_applicable' and (not auxiliary.audit_requests)
-        trace, = [t for t in answer['render_trace'] if t['kind'] == 'request']
-        checked = {c['kind']: c['support_refs'] for c in trace['host_obligation_checks']}
-        assert set(checked) == {'presentation', 'result', 'operation'}
-        assert set(checked['result']) == set(published_refs(answer, 'claim'))
-        assert checked['operation'] == published_refs(answer, 'effect')
-        from data_agent.agent.publication.presentation_scope import mechanical_settlements
-        snapshot = answer['source_snapshot']
-        requirement, = snapshot['requirements']
-        without_effect, pending = mechanical_settlements(requirement, snapshot['claims'], set(checked['result']), effects=snapshot['effects'])
-        assert {c['kind'] for c in without_effect} == {'presentation', 'result'}
-        assert [d['kind'] for d in pending] == ['operation']
-        without_rank, pending = mechanical_settlements(requirement, snapshot['claims'], set(checked['operation']), effects=snapshot['effects'])
-        assert [c['kind'] for c in without_rank] == ['operation']
-        assert any((d.get('kind') == 'result' for d in pending))
+        # The host obligation checks and mechanical settlements left with the ledger; the
+        # operation-only answer publishes its effect and no reviewed open text.
+        assert published_refs(answer, 'effect') and not published_refs(answer, 'claim')
     else:
         assert answer['audit_status'] == 'reviewed' and auxiliary.audit_requests
     assert not model.audit_requests

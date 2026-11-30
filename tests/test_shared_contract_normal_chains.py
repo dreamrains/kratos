@@ -929,11 +929,9 @@ def test_normal_source_only_replacement_keeps_scope_and_original_answer_after_co
             'user_response':'confirm_amendment','expected_version':card.version,'idempotency_key':'actual_last6_choice'}))
         loop,saved,answer=_answer(http,manager,sid,changed_window)
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
-    from data_agent.agent.request_requirements import load_confirmed_scope_requirements
-    from data_agent.session.history import load_canonical_history
-    effective=load_confirmed_scope_requirements(loop.context.analysis_state,load_canonical_history(sid))
-    root=next(r for r in effective if r['id']==before_owner['id'])
-    assert root['original_text']==_COUNT_PROMPT and not root.get('confirmed_necessary_scope')
+    # The confirmed-scope ledger left with P1-01; the live requirement keeps the original text and the withdraw.
+    root=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==before_owner['id'])
+    assert root['original_text']==_COUNT_PROMPT
     assert any(c['operation']=='withdraw' and c['scope']=={'datasets':['orders'],'quantity':'rows'} for c in root['business_changes'])
     selected_claims={c['id']:c for c in answer['source_snapshot']['claims']}
     displayed=[selected_claims[p['ref']] for p in answer['render_trace'] if p['kind']=='claim' and p['disposition']=='accepted']

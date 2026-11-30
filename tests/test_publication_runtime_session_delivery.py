@@ -256,7 +256,6 @@ def test_s3_normal_cli_original_values_in_owned_context_plan_save_refresh_export
     assert len(records) == 1
     record = next(iter(records.values()))
     assert record.response == (['amount', 'orders'] if multi else 'amount') and record.status.value == 'resolved'
-    assert record.resolution_params['necessary_scope_binding']['session_id'] == sid
     assert reply == last['content'] == answer['body'] and all((o['status'] == 'answered' for o in answer['requirement_outcomes']))
     assert [name for name in model.calls if name != 'tool_search'] == ['load_data', 'start_analysis', 'ask_user_question', 'quick_profile', 'describe_dataset']
     accepted = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}

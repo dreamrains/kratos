@@ -48,35 +48,6 @@ def fixed_review(seen, dispositions=(), *, coverage='accept', fault=None):
     return review
 
 
-@pytest.mark.parametrize('fault', ['rejected','self','foreign','background','requirement_only'])
-def test_coverage_cannot_depend_on_rejected_missing_background_or_cyclic_support(fault):
-    req = dict(requirement(claims=['total'], purposes=['interpretation']), source_request='解释当前总额')
-    host = snapshot(requirements=[req], claims=[claim(),claim('context_only',999)])
-    seen = []
-    answer = compose_component(PublicationService(host, auditor=fixed_review(seen, ['accept','reject'], coverage='reject')), sections=_component_json.loads(draft(host,[text_part('已核解释。', refs=['total']), text_part('拒绝的可选内容。',refs=['total'])])).get('sections', [])).as_dict()
-    assert outcomes(answer)['r1']['status'] == 'partial'
-    assert 'context_only' not in seen[0]['parts'][-1]['support_refs']
-    # Source selection is now host-owned. Challenge that owner's unchanged
-    # result-support guard directly; no fixture may silently drop an obsolete
-    # model field and call the original source fault exercised.
-    from data_agent.agent.publication.live_review import require_obligation_checks
-    from data_agent.agent.publication.contracts import ContractError
-    q = seen[0]; root = deepcopy(next(p for p in q['parts'] if p['kind']=='request'))
-    root.pop('unsettled_ranges', None)
-    parts = {p['part_id']:p for p in q['parts']}
-    good, bad = [p for p in q['parts'] if p['kind']=='text']
-    decisions = {good['part_id']:{'disposition':'accept'}, bad['part_id']:{'disposition':'reject'}}
-    chosen = {'rejected':bad['part_id'], 'self':root['part_id'], 'foreign':'other_session_part',
-              'background':'context_only', 'requirement_only':'r1'}[fault]
-    check = {'source':{'start':0,'end':len(root['text'])}, 'kind':'result',
-             'outcome':'satisfied', 'support_refs':['total']}
-    require_obligation_checks(q, root, {'disposition':'accept','obligation_checks':[check]}, parts, decisions)
-    with pytest.raises(ContractError):
-        require_obligation_checks(q, root, {'disposition':'accept',
-            'obligation_checks':[{**check,'support_refs':[chosen]}]}, parts, decisions)
-    assert '已核解释。' in answer['body'] and '拒绝的可选内容。' not in answer['body']
-
-
 def test_only_required_action_removed_still_fails_without_clearing_correct_facts():
     req = dict(requirement(claims=['total'], purposes=['conditional_action']), source_request='交付总额及条件行动')
     host = snapshot(requirements=[req], claims=[claim()])

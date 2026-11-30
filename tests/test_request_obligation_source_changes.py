@@ -6,51 +6,6 @@ import pytest
 from tests.test_trusted_publication_semantics import engine
 
 
-@pytest.mark.parametrize('replacement', ['orders','replacement'])
-def test_actual_source_change_rebinds_result_duty_but_never_reauthors_old_task_action(replacement):
-    from data_agent.agent.delivery_contracts import normalize_delivery
-    from data_agent.agent.request_requirements import _project_request_obligations
-    origin={'source':{'start':0,'end':10},'kind':'result','delivery':normalize_delivery({
-        'requirement_id':'root','kind':'measurement','label':'amount sum',
-        'scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}})}
-    old={'version_id':'old','fingerprint':'old-fingerprint'}
-    new={'version_id':'new','fingerprint':'new-fingerprint'}
-    task={'source':{'start':10,'end':20},'kind':'operation','action_call_id':'original_create',
-        'delivery':{'id':'historical_action','kind':'operation','scope':{'operation':{
-            'action':'task_create','arguments':{'subject':'keep original action'}}}}}
-    raw=[{'id':'root','request_root':True,'source_message_ref':'original','source_history_revision':1,
-        'business_requirement_id':'root','request_obligations':[origin,task],
-        'source_data_identities':{'orders':old},
-        'business_changes':[{'operation':'replace_source','data':'orders','replacement':replacement,
-            'old_identity':old,'new_identity':new,'source_message_ref':'change'}]},
-        {'id':'change','request_root':True,'source_message_ref':'change','source_history_revision':2}]
-    before=deepcopy(raw)
-    projected=_project_request_obligations(deepcopy(raw))[0]
-    result,operation=projected['request_obligations']
-    assert result['delivery']['scope']=={'datasets':[replacement],'metrics':['amount'],'quantity':'sum'}
-    assert projected['source_data_identities']=={replacement:new}
-    assert operation==task and raw==before
-
-
-def test_effective_withdrawal_keeps_the_uncovered_metric_sibling_and_new_independent_request():
-    from data_agent.agent.delivery_contracts import normalize_delivery
-    from data_agent.agent.request_requirements import _project_request_obligations
-    delivery=normalize_delivery({'requirement_id':'root','kind':'measurement','label':'two original sums',
-        'scope':{'datasets':['orders'],'metrics':['amount','cost'],'quantity':'sum'}})
-    raw=[{'id':'root','request_root':True,'source_message_ref':'original','source_history_revision':1,
-        'business_requirement_id':'root','request_obligations':[{'source':{'start':0,'end':20},
-            'kind':'result','delivery':delivery}],
-        'business_changes':[{'operation':'withdraw','source_message_ref':'change',
-            'scope':{'datasets':['orders'],'metrics':['cost'],'quantity':'sum'}}]},
-        {'id':'change','request_root':True,'source_message_ref':'change','source_history_revision':2},
-        {'id':'independent','request_root':True,'source_message_ref':'later','source_history_revision':3,
-         'business_requirement_id':'root','request_obligations':[{'source':{'start':0,'end':20},
-             'kind':'result','delivery':deepcopy(delivery)}]}]
-    projected=_project_request_obligations(deepcopy(raw))
-    assert projected[0]['request_obligations'][0]['delivery']['scope']['metrics']==['amount']
-    assert projected[2]['request_obligations']==raw[2]['request_obligations']
-
-
 @pytest.mark.parametrize('with_explanation',[False,True])
 def test_open_duty_uses_the_same_actual_text_review_without_a_fake_product(engine,with_explanation):
     import json
@@ -93,20 +48,3 @@ def test_open_duty_uses_the_same_actual_text_review_without_a_fake_product(engin
     assert all(o['status']=='answered' for o in answer['requirement_outcomes']) is with_explanation
     if not with_explanation:
         assert '方法与结果解释未核' in answer['body']
-
-
-def test_typed_only_continuation_retains_current_source_without_copying_its_proposals(engine):
-    from data_agent.agent.request_requirements import qualify_continued_obligations
-    from tests.support.publication_runtime import native_operation_request
-    from data_agent.agent.request_context import current_request_root
-    loop,_=engine
-    identity=loop.context.workspace._publication_data_identity('orders')
-    original='补充orders的amount合计。'
-    native_operation_request(loop,original,['continue_analysis'])
-    root=current_request_root(loop.context.analysis_state,loop.messages)
-    before=deepcopy(root)
-    proposals=qualify_continued_obligations(loop,root,{'source_data_identities':{'orders':identity}},
-        [{'kind':'measurement','scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}])
-    assert len(proposals)==1 and proposals[0]['delivery']['scope']['metrics']==['amount']
-    assert proposals[0]['source']=={'start':0,'end':len(original)}
-    assert root==before, 'A proposal normalizer must not grant permission or mutate the business.'

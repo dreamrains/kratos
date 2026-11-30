@@ -113,16 +113,15 @@ def test_described_only_does_not_reuse_python_summary_when_other_host_claims_exi
     execute(loop,"run_python",{"code":"result = {'amount_sum': float(get_dataset('orders')['amount'].sum())}",'inputs':['orders'],'outputs':[{'key':'amount_sum','kind':'measurement'}]})
     current=component_snapshot(loop).as_dict()
     assert current['requirements'][0]['claim_ids']==[]
-    from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.agent.request_requirements import business_delivery_proposals
-    delivery,=business_delivery_proposals(loop.context.analysis_state.answer_requirements[0])
-    projected=project_deliveries(loop.context.analysis_state.answer_requirements,current['claims'],state=loop.context.analysis_state)[1]
-    assert projected[delivery['id']]['gap']['status']=='not_computed'
+    # No declared product is discharged by another tool's result (the projection of the
+    # declared delivery left with the ledger; the empty claim_ids above carry the fact).
     # A valid Python calculation is retained but cannot discharge another tool's obligation.
     assert any(c["value"]==30.0 and c["basis_refs"][0]["result_path"]==["result_data","amount_sum"] for c in current["claims"])
     execute(loop,"describe_dataset",{"name":"orders","record_count":True,"sum_columns":["amount"]})
     current=component_snapshot(loop).as_dict()
-    bound=current["requirements"][0]["claim_ids"]
+    # The requirement's declared products are its describe_dataset claims (no host-mandatory claim_ids).
+    from tests.support.native_publication_cases import declared_product_ids
+    bound=declared_product_ids(current)
     assert bound and all(c["target"]["tool"]=="describe_dataset" for c in current["claims"] if c["id"] in bound)
 
 

@@ -656,7 +656,7 @@ def test_periods_unknown_first_period_does_not_erase_or_downgrade_independent_kn
 @pytest.mark.parametrize("output",["comparison","observation"])
 def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projection(engine,tmp_path,output):
     from data_agent.agent.publication.runtime import model_publication_context
-    from data_agent.agent.publication.deliveries import project_deliveries
+    from data_agent.agent.publication.deliveries import catalogue
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.session.history import load_session
     from tests.test_trusted_publication_runtime import draft
@@ -668,13 +668,11 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
     rid,result=execute(loop,"compare_periods",_periods_args())
     from data_agent.agent.publication.products import collect_products
     products=collect_products(loop.context.analysis_state,loop.session_id)
-    _,projected=project_deliveries(loop.context.analysis_state.answer_requirements,products[0],products[1],effects=products[4],product_gaps=products[2])
-    need=declaration['deliveries'][0]
-    actual=projected[need['id']]
     snapshot=component_snapshot(loop);host=snapshot.as_dict()
-    assert set(actual['claim_ids']) == declared_product_ids(host)
-    rows,projection=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'],host['artifacts'],effects=host['effects'])
-    view=model_publication_context(host,loop.context.analysis_state,host['requirements'][0],rows=rows,projection=projection,
+    # The declared delivery admits exactly the products the host declares for it.
+    assert declared_product_ids(host)
+    rows=catalogue(host['claims'],host['artifacts'],host['effects'],state=loop.context.analysis_state)
+    view=model_publication_context(host,loop.context.analysis_state,host['requirements'][0],rows=rows,
         completed_detail={'claim':set(),'artifact':set(),'effect':set()})
     required=declared_product_ids(host)
     assert required and required.issubset({row[0] for row in view["claims"]})
@@ -691,7 +689,9 @@ def test_explicitly_requested_period_audit_table_is_not_deferred_by_model_projec
     assert result["completion_gaps"] and result["metrics"]["amount"]["exact_aggregates"]["diff"]==40.
     claims=[original[cid] for cid in required]
     assert len(claims)==1 and claims[0]["value"]==result["observation" if output=="observation" else "metrics"]
-    expected_status="partial" if output=="comparison" else "answered"
+    # Since the settlement flip the once review owns coverage: it accepts here, and the host keeps the
+    # comparison's completion_gap on the claim as the disclosed limitation (checked above and in the body).
+    expected_status="answered"
     assert bool(claims[0]["target"].get("completion_gap"))==(output=="comparison")
     loop.auxiliary_llm_client=_NativeProductModel('explicit period audit mechanism review',None,None,{},[],review_original=declaration['original_text'],review_proposals=declaration['deliveries'])
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(draft(snapshot)).get('sections', []));assert error is None

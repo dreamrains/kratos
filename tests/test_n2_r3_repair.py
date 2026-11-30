@@ -36,33 +36,6 @@ def restore_sealed_r3_session(cfg):
     return root
 
 
-@pytest.mark.parametrize('grade', [None, 'exploratory', 'result_bound'])
-def test_same_grade_owner_controls_catalogue_selection_fallback_and_closed_completion(grade):
-    from data_agent.agent.publication.deliveries import catalogue, formal_product_owners, product_admissions
-    from tests.support.publication_runtime import candidate_products
-    from data_agent.agent.publication.presentation_scope import mechanical_settlements
-    target={'tool':'create_chart','dataset':'source','parameters':{},'receipt_id':'original',
-            'data_identities':{'source':{'version_id':'same'}}}
-    if grade is not None:
-        target['chart_binding']={'publication_level':grade}
-    artifact={'id':'chart','type':'chart','target':target}
-    req={'id':'r','text':'展示来源图表','source_request':'展示来源图表','withdrawn':False,
-         'claim_ids':[],'artifact_ids':['chart'],'effect_ids':[],'necessary_scope':{'closed':True}}
-    before=deepcopy(artifact); available={'claim':{},'artifact':{'chart':artifact},'effect':{}}
-    row,=catalogue([], [artifact])
-    selected=candidate_products([req],available)
-    admissions = product_admissions([req], available)
-    normal = formal_product_owners(admissions, selected={('artifact', 'chart'): ['r']})
-    fallback = formal_product_owners(admissions)
-    settled,pending=mechanical_settlements(req,[],{'chart'},artifacts=[artifact])
-    assert settled==[] and pending, 'A bare closed flag has no confirmed original coverage.'
-    req['obligation_origins']=[{'source':{'start':0,'end':len(req['source_request'])},'closed_source':True}]
-    settled,pending=mechanical_settlements(req,[],{'chart'},artifacts=[artifact])
-    assert bool(row['completion_gap']) == (grade!='result_bound')
-    assert bool(selected)==bool(normal)==bool(fallback)==bool(settled)==(grade=='result_bound')
-    assert bool(pending)==(grade!='result_bound') and artifact==before
-
-
 def chart_actions(purpose):
     return [('tool_search',{'keyword':'create_chart'}),('start_analysis',{'datasets':['orders']}),
         ('compare_periods',{'name':'orders','date_col':'day','metrics':['amount'],

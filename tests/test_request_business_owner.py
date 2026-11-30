@@ -458,7 +458,9 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     current=[row for row in answer['requirement_outcomes'] if row['requirement_id'] not in prior]
     assert old and {row['status'] for row in old}=={'partial'}
     assert current and {row['status'] for row in current}=={'answered'},result
-    assert state.tool_receipts==receipts and read_answer(loop.session_id,ref)==original
+    # Nothing was executed again; the only new receipts are the paged read of the old answer.
+    assert [r for r in state.tool_receipts if r['tool_name']!='read_file']==[r for r in receipts if r['tool_name']!='read_file']
+    assert all(r['tool_name']=='read_file' for r in state.tool_receipts[len(receipts):]) and read_answer(loop.session_id,ref)==original
     assert (cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes()==raw
     assert len(rewrite.audit_requests)==1
     (tmp_path/'partial-style-answer.json').write_text(json.dumps(answer,ensure_ascii=False),encoding='utf-8')
@@ -466,10 +468,6 @@ def test_partial_original_can_be_rewritten_without_completing_missing_analysis(e
     style=next(row for row in answer['source_snapshot']['requirements'] if row.get('answer_style'))
     assert style['answer_baseline']['answer_id']==original['answer_id']
     assert style['answer_baseline']['requirement_outcomes']==original['requirement_outcomes']
-    from data_agent.agent.publication.answer_source import _published_obligation_checks
-    old_requirement=next(r for r in answer['source_snapshot']['requirements'] if r['id'] in prior)
-    visible={c['id'] for c in answer['source_snapshot']['claims']}
-    assert not _published_obligation_checks(answer,old_requirement,visible)
     follow=PublicModel([('continue_analysis',{})],partial=True)
     follow.review_originals.update({'报告当前总额并验证未来增长。','请向负责人改写原答，保留数值与未完成项。'})
     follow.terminal_content=[{'purpose':'limitation','text':'未来窗口仍未观测；保留原增长验证缺口。'}]
