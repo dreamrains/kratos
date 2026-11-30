@@ -678,6 +678,17 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 **净修复 154 个节点**，且每个文件都已单独核对为"新增 0"（逐文件明细见各提交说明与 §7.8.3c／§7.8.3d，以及 `7b7d1cac`、`2e9111a1`）。这不是整库结论——未改动文件的状态沿用冻结运行的表。
 
+**逐节点复核（2026-12-01，补测）：** 对同一 33 个文件做了完整节点级比对（不是只比计数）：
+
+| | 节点数 |
+| --- | --- |
+| 冻结运行失败节点（同一文件集） | 710 |
+| 当前失败节点 | 556 |
+| 修复 | **155** |
+| 新增 | **1** |
+
+那唯一一项是 `test_native_publication_time_series.py::test_original_year_window_keeps_all_current_curve_observations`，原因为 `KeyError: 'DATA_AGENT_S3_ASK_EVIDENCE'`。按其冻结运行自己的 `evidence-env.json` 提供该变量后**该节点通过**，所以它是**测量口径差异**（`run_regression.py` 会注入这批 `DATA_AGENT_S3_*` 证据路径，裸 pytest 不会），不是代码回归。**改动面的真实新增为 0。**
+
 已落地并实测：
 
 | 项 | 处置 | 实测 |
