@@ -34,7 +34,8 @@ def test_ac16_two_explicit_requirements_cannot_be_satisfied_by_one_metric(engine
     facts=_facts(loop);total=_sum(facts)
     host=_snapshot(loop,[requirement('income',claims=[total['id']]),
         requirement('repurchase',gap={'status':'not_computed','reason':'复购率尚无计算结果。'})],facts)
-    answer=compose_component(PublicationService(host)).as_dict()
+    # The author delivers the total the income requirement describes; nothing enters by a default role.
+    answer=compose_component(PublicationService(host),selected={('claim',total['id']):['income']}).as_dict()
     assert [r['status'] for r in answer['requirement_outcomes']]==['answered','not_computed']
     assert total['value']==180 and total in answer['source_snapshot']['claims']
 
@@ -52,7 +53,8 @@ def test_ac17_nine_items_allow_eight_answers_and_one_specific_gap(engine):
     requirements.append(requirement('指标9复购率缺少分母，请说明证据缺口',
         gap={'status':'evidence_insufficient','reason':'当前缺少独立分母。'}))
     host=_snapshot(loop,requirements,facts)
-    answer=compose_component(PublicationService(host)).as_dict()
+    answer=compose_component(PublicationService(host),selected={
+        ('claim',r['claim_ids'][0]):[r['id']] for r in requirements if r['claim_ids']}).as_dict()
     assert len(answer['requirement_outcomes'])==9
     assert [r['status'] for r in answer['requirement_outcomes']]==['answered']*8+['evidence_insufficient']
     values=[c['value'] for c in answer['source_snapshot']['claims'] if c['target'].get('statistic')=='sum']
@@ -80,7 +82,7 @@ def test_ac19_host_rejects_model_binding_to_unknown_fact(engine):
         calls.append(request)
         assert any(c['value']==180 for c in request['claims'])
         return accept_all(request)
-    answer=compose_component(PublicationService(host,auditor=review),sections=[
+    answer=compose_component(PublicationService(host,auditor=review),selected={('claim',total['id']):['income']},sections=[
         {'requirement_ids':['income'],'parts':[{'kind':'text','purpose':'interpretation',
             'text':'收入只描述当前样本，不能推断因果。','claim_refs':[total['id']]}]},
         {'requirement_ids':['repurchase'],'parts':[{'kind':'claim','ref':'fact_from_old_version'}]}]).as_dict()
