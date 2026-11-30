@@ -61,10 +61,6 @@ def _validate_baseline_metadata_origin(loop, frame, *, native_read):
         _validate_terminal_origin(loop, frame)
 
 
-
-    return not response.tool_calls or any(c.name == TERMINAL_CHANNEL for c in response.tool_calls)
-
-
 def is_terminal_response(response):
     """A response with no tool call is the author's terminal Markdown."""
     return not any(getattr(call, "name", "") for call in response.tool_calls or ())
@@ -936,9 +932,6 @@ def _prepare_terminal_draft(loop, response):
 
 
 import json
-from data_agent.agent.publication.contracts import ContractError
-from data_agent.agent.publication.contracts import ContractError
-from data_agent.agent.publication.contracts import ContractError
 
 def qualify_read(loop, frame, arguments, *, fresh=False):
     """Explicit source selection before any source operand is offered."""
