@@ -667,6 +667,18 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 **另需记录：** 块级保留／删除／同次有限纠正（P4-07）已于`506481d0`落地并有四个在位见证通过（§7.8.1第7行），不属于待办。
 
+#### 7.8.3e 第3批执行结果（2026-12-01，进行中）
+
+已落地并实测：
+
+| 项 | 处置 | 实测 |
+| --- | --- | --- |
+| `dispatch['execution_binding_ref']`（10 处） | 该字段在**回执**上，`verified_dispatch_original` 返回的是 binding 内容，断言指错了层 | `7b7d1cac`：47 节点转通过（`tabular_time_series` 22→0），0 新增 |
+| `authorize_existing_request`（9 处） | 生产已删、返回值从未被读取、各测试随后都改走 `kernel_request_frame` | `2e9111a1`：15 节点转通过（44F→29F），0 新增 |
+| 能力域边界的两个目录读取器例外 | 用见证钉住盘点 | `33c83bc5` |
+
+**待处置（需先定做法）：** `necessary_deliveries`（23 文件）不是单纯的死引用——`tests/support/plan_inputs.py::install_declared_deliveries` 仍在**写入**该字段，`tests/support/source_units.py` 与 `test_source_unit_*` 再从 `q['necessary_deliveries']` 取用，形成"支撑写已退字段、测试再从那里读"的闭环。生产侧的现行载体是**回执上的 `execution_deliveries`**（`request_requirements.py:174`、`facts.py:479`）。因此正确处置是让支撑改用现行载体，而不是删测试断言——这属于测试支撑语义变更。
+
 #### 7.8.4 后续任务顺序（建议执行顺序，每步单独可验证）
 
 #### 7.8.3c 第1批执行结果：C14 披露脚手架退出（2026-12-01）
