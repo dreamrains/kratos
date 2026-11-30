@@ -94,7 +94,7 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
             if 'accepted_answer_contract' in system and response.tool_calls[0].name=='submit_answer':
                 from data_agent.agent.request_context import current_request_root
                 self.before_submit = current_request_products(loop.context,
-                    current_request_root(loop.context.analysis_state, loop.messages))
+                    current_request_root(loop.context.analysis_state, loop.messages), None)
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 slots=model_product_slots(view)
                 chosen=[slot for slot,p in slots.items() if p['kind']=='claim' and
@@ -129,7 +129,7 @@ def test_terminal_display_choice_is_not_an_obligation_or_workbench_filter(engine
     # The same real catalogue remains available to the author's explicit
     # selection; formal delivery contains only its exact accepted members.
     from data_agent.agent.request_context import current_request_root
-    assert current_request_products(loop.context,current_request_root(state,loop.messages)) == []
+    assert current_request_products(loop.context,current_request_root(state,loop.messages),None) == []
     request=model.audit_requests[-1]
     retained=set(published_refs(answer,'claim'))
     selected_claims=[c for c in answer['source_snapshot']['claims'] if c['id'] in retained]

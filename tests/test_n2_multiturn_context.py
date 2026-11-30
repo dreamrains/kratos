@@ -1271,7 +1271,7 @@ def test_original_closed_measurement_is_independent_of_action_round(engine, tmp_
                 state = loop.context.analysis_state
                 with monkeypatch.context() as patch:
                     patch.setattr(presentation_scope, 'presentation_products', refuse_consumer_selection)
-                    previews.extend(current_request_products(_product_context(), current_request_root(state, loop.messages)))
+                    previews.extend(current_request_products(_product_context(), current_request_root(state, loop.messages), None))
             return response
     sdk = []
     author = Author(question, [], ('preview_data', 'describe_dataset'), [], select=None, statistic='sum')

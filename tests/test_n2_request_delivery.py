@@ -29,7 +29,7 @@ class DirectMain(_NativeProductModel):
             from data_agent.agent.context import get_current_context
             state = get_current_context().analysis_state
             root = next((r for r in reversed(state.answer_requirements) if r.get('request_root')))
-            self.live = current_request_products(_product_context(), root)
+            self.live = current_request_products(_product_context(), root, None)
             self.offered = model_product_slots(json.loads(system.split('</accepted_answer_contract>\n', 1)[1]))
             for call in response.tool_calls:
                 call.arguments = {'content': deepcopy(self.terminal_content)}
@@ -100,7 +100,7 @@ def test_completed_request_does_not_resurrect_its_unpermitted_preview(engine, tm
         for m in loop.messages if m.get('role')=='tool' and m.get('name')=='preview_data']
     assert preview_error['code']=='execution_not_authorized'
     from data_agent.agent.request_context import current_request_root
-    assert current_request_products(loop.context,current_request_root(state,loop.messages))==[]
+    assert current_request_products(loop.context,current_request_root(state,loop.messages),None)==[]
     view,_=build_view(answer,'turn')
     published=set(published_refs(answer,'claim'))
     assert published.issubset({c['id'] for c in view['claims']})

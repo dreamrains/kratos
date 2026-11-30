@@ -855,7 +855,7 @@ def test_restricted_chart_open_text_is_private_until_the_original_once_review_an
     files = {suffix: (own / 'charts' / Path(result.data['artifact_path']).with_suffix(suffix).name).read_bytes() for suffix in ('.html', '.json', '.png')}
     for view in (public_artifacts(loop.session_id, context=loop.context), Context().run(lambda: public_artifacts(loop.session_id))):
         assert not any((row.get('id') == artifact['id'] for row in view)) and marker not in json.dumps(view)
-    current = current_request_products(loop.context,next((row for row in loop.context.analysis_state.answer_requirements if row.get('request_root'))))
+    current = current_request_products(loop.context,next((row for row in loop.context.analysis_state.answer_requirements if row.get('request_root'))),None)
     assert marker not in json.dumps(current) and (not any((row.get('reply_artifacts') for row in current)))
     with create_app().test_client() as http:
         for suffix in files:

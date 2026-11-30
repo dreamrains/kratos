@@ -722,7 +722,7 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
             from data_agent.agent.request_context import current_request_root
             state = loop.context.analysis_state
             root = current_request_root(state, loop.messages)
-            results = current_request_products(_product_context(), root)
+            results = current_request_products(_product_context(), root, None)
             assert not any((row.get('reply_artifacts') for row in results))
             from data_agent.agent.publication.products import collect_products
             running_charts.extend(collect_products(state, loop.session_id)[1])
