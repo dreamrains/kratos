@@ -33,29 +33,33 @@ P1-01（义务账本机器＋`"default"`产品角色）、P4-07（块级保留�
 | 300 轮强制总结提示已删除（计划§7.2.2）；310 轮通用阀保留 | `baa8a82b` |
 | 27 个以“未分类工具”为载体的见证改载体（声明 `data.read` **且显式命名数据集**），名称 `unclassified`→`admitted`；两家族新增失败 0，agent-loop 5F→2F | `339d514f` |
 | `current_request_products` 7 处两参调用改为显式 `None`（生产 `selected` 必填，两参在模型请求路径抛 `TypeError`→`provider_request_failed`） | `610f10b4` |
+| **第1批完成**：C14 披露脚手架（`scope`／`disclosure_exclusions`／`receipt_output_scope`／`publication_output_scope`）全部退出；99 节点转通过，0 真实新增 | `df4d697f`、`4f48788a`、`dde7f3e4`、`e6299800` |
+| **第2批完成**：`DID NOT RAISE` 安全判定——守卫有效，是探针放在了直授扩大范围之后；38 处消失，27F 不变 | `395d3c35`、`29f57629` |
+| **第3批部分完成**：`dispatch['execution_binding_ref']` 指错层（47 节点）＋ `authorize_existing_request` 死调用（15 节点），共 62 节点转通过 | `7b7d1cac`、`2e9111a1` |
+| 能力域边界钉住：两个目录读取器例外（`list_data`／`list_skills`）写成见证 | `33c83bc5` |
+| **整体核对**：本会话改动的 33 个测试文件，失败 710→556，净修复 154，无文件变差 | `1c7e2e97` |
 
-## 3. 剩余工作（按阻塞程度与安全优先级排序）
+## 3. 剩余工作（2026-12-01 本会话结束时）
 
-### 第1批：C14 许可域夹具具名退出（最大单块，约 367 节点）
-- `scope(...)` 已无定义：13 文件 45 处（`test_artifact_publication_contracts`、`test_native_publication_{statistics,products,time_series,grouped_analysis}`、`test_publication_runtime_{files,evidence_records,chart_source,tabular_exports}`、`test_publication_synthesis_curves`、`test_review_source_ownership`、`test_shared_contract_normal_chains`、`test_atomic_receipt_replacement`、`test_web_overhaul`）。其判据是C14许可／输出粒度（239 个 `NameError: scope` 节点）。
-- `disclosure_exclusions` 导入失败 128 节点（同属C14披露排除）。
-- **做法**：逐文件确认其断言是否**全部**属于C14机制；若同一测试还含产品值／原问完成等仍有效的断言，先重表那部分再由其它在位见证覆盖，**不得整体删掉有独立价值的内容**。具名退出须在计划§7.5对应行与`p101-retired-tests.json`记录：原判据、退出理由（依§7.2.8／§7.2.22）、替代见证（如有）。
+### 已完成（不必重做，证据在计划 §7.8.3c／3d／3e）
+第1批（C14 披露脚手架退出）、第2批（`DID NOT RAISE` 安全判定）、第3批的 `execution_binding_ref` 与 `authorize_existing_request` 两项。
 
-### 第2批：恢复守卫（安全项，优先于任何计入“通过”的动作）
-- **`DID NOT RAISE` 57 节点**：`test_scoped_workspace_dispatch` 19、`test_s5_typed_terminal` 12、`test_interaction` 9、其余零散。逐个判定“机制已退出”还是**守卫失效**；守卫失效必须当期补回，标未闭合，不得计入退出。
-- 已验证的一条：dispatch 家族的 `DID NOT RAISE` **不是**丢守卫——`require_session_scope` 仍对 `dataset_outside_request_scope` 拒绝；这些断言的期望是已退出的 C14 拒绝码。
+### 待办一：`necessary_deliveries` 支撑改造（已试并回退，需先设计）
+**不是死引用。** `tests/support/plan_inputs.py::install_declared_deliveries` 仍在写该字段（root 请求写 `request_obligations`，非 root 写 `necessary_deliveries`），`source_units.py` 与 `test_source_unit_*` 再从 `q['necessary_deliveries']` 取。生产这两个字段**均为 0 处**，现行载体是回执上的 `execution_deliveries`。
 
-### 第3批：夹具重表（约 250 节点）
-- `execution_binding_ref` KeyError 56：先核该字段是否仍在 `operation_effects` 派发原件中；在则改读该属主，否则具名退出。
-- `authorize_existing_request`（58）、`main`（19）、`_Main(filters)`（21）、`AgentLoop` 解包（22）：重表到 `kernel_request_frame` ＋ `WorkspaceScopeSnapshot`。
-- `necessary_deliveries` 128、`pending_deliveries` 14、`obligations` 6、`business_changes` 3：账本字段，具名退出（先确认无其它有效断言同处）。
-- `_PublicationRead.projection` 4：改读 `read_products`／`read_sources`。
+**已试做法与失败原因：** 改成"支撑返回声明、测试从 `declared_deliveries` 读"。三族持平、`test_source_unit_transform` 新增 2 失败——原字段在某些用例里由别处写入、内容多于本次调用，本地载体取到空列表，丢了"追加交付不改变已有交付"的语义。**须先设计与 `execution_deliveries` 的对应关系（特别是同一请求多次申报的累积语义），不要机械替换。**
 
-### 第4批：通过转失败 131 节点逐处置
-`classify_regressions.py tmp/r/p101-full-final-fair tmp/r/p101-fair-runs/before` 复现清单。C 类（`turn_start…`，95 节点）多为固定作者未按新载体改写——照 `459708b2`／`6534f24a` 模式修。
+### 待办二：`_PublicationRead.projection`（4 节点）
+改读 `read_products`／`read_sources`。
 
-### 第5批：小族收尾
-N-series 余 1；`curves` 残余（`disclosure_exclusions` 27、`projection` 4、`delivery_projection` 1）；上传别名 4；rbo 11；统计 4；`native_business_contracts` 24。
+### 待办三：第4批——通过转失败节点
+`classify_regressions.py tmp/r/p101-full-final-fair tmp/r/p101-fair-runs/before` 复现清单。C 类（`turn_start…`）多为固定作者未按新载体改写——照 `459708b2`／`6534f24a` 模式修。
+
+### 待办四：小族收尾
+N-series 余 1；`curves` 残余（`projection` 4、`delivery_projection` 1）；rbo 11；统计 4；`native_business_contracts` 24。
+
+### 已知但不属本包（留作基线缺陷）
+`test_interaction` 的 10 处 `DID NOT RAISE`：`tests/support/publication_runtime.py::native_tool_receipt` 在 `admit_native_call` 返回 `SuspendedForConfirmation` 时提前返回，工具未执行；该短路在 HEAD 即存在。生产工具仍无条件抛异常、Loop 仍正确转 suspension。改这批会把原本通过的用例改红（实测 +3），故按 suspension 载体重写留给后续批次。
 
 ### 第5.5批：测试系统简化（计划§7.8.1a，附录B未完成项）
 1. `native_tool_receipt` 仍复制输入事务与回执编排 → 改为调用真实回执属主。
