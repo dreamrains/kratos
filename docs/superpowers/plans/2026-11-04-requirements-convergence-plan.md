@@ -667,6 +667,19 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 #### 7.8.4 后续任务顺序（建议执行顺序，每步单独可验证）
 
+#### 7.8.3c 第1批执行结果：C14 披露脚手架退出（2026-12-01）
+
+**取证（先于处置）。** `scope(...)`、`disclosure_exclusions`、`receipt_output_scope`、`publication_output_scope`、`current_disclosure`、`authorization_scope` 均已不在生产（随 `da293c28` 的宿主会话直授退出）。AST 核查证明 `permission` 只被写入、从未被读回，也从未作为参数传给任何生产调用——删除它是删脚手架，不是删证据。`tests/support/native_publication_cases.py` 的两个构造器同时返回 `window`／`expected_input` 等**仍在用**的值，故一并保留。
+
+**两步处置（`df4d697f`、`4f48788a`、`dde7f3e4`）：**
+1. 删死构造：`permission = scope(...)`、`permission[...]` 写入、`allow_derived` 循环；空块头一并清理。
+2. 只退**消费已删符号的行**及其专属局部变量。其余断言（图表标题与数值、403 拒绝、SHA 校验、`render_trace`、原问完成）全部保留。
+3. 判据整体属该链的测试经`tests_p101_lib.retire`具名退出并记入`p101-retired-tests.json`（`test_disclosure_review_material_keeps_no_record_empty_limits_and_nonpermission_distinct` 6 个参数化）。
+
+**实测（对冻结运行逐节点）：** 18 个文件共 **99 个节点转为通过**，0 个真实新增；唯一"新增"`test_original_year_window_keeps_all_current_curve_observations` 是既有的 `DATA_AGENT_S3_ASK_EVIDENCE` 环境依赖（该族须走`run_regression.py`），HEAD 原文即如此。全库已无上述任一符号的引用。
+
+**保留的例外与理由：** 未整测退出的那些测试仍验证真实发布行为——例如 `test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_diagnostics` 的曲线取值与权重、`test_restricted_chart_open_text_is_private_until_the_original_once_review_and_saved_aa` 的 403 与 SHA。退出只限于披露上限断言本身。
+
 1. **第1批（清机制残留）**：`scope()`与`disclosure_exclusions`具名退出（367节点，须逐文件记录原判据与被保留断言）；`necessary_deliveries`／`pending_deliveries`具名退出。
 2. **第2批（恢复守卫）**：D类57个`DID NOT RAISE`逐个判定；确认真正失效的守卫要在同包补回（这是安全项，优先于任何计入“通过”的动作）。
 3. **第3批（夹具重表）**：`execution_binding_ref`改读派发原件属主；`authorize_existing_request`／`main`／`_Main`重表到现行执行入口；C类95个固定作者按新载体改写（参照`459708b2`与`6534f24a`的成功模式）。
