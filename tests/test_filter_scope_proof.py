@@ -179,9 +179,9 @@ def _run_filter_actions(loop, prompt, actions):
     calls = []
     for name, arguments in actions:
         arguments = deepcopy(arguments)
-        for proposal in arguments.get('obligations', ()):
-            if proposal.get('source_ref') == '$original_message':
-                proposal['source_ref'] = json.loads(frame.view_json)['request_source']['message_ref']
+        if name in {'start_analysis', 'continue_analysis'}:
+            # Typed result obligations exited with the ledger (P1-01); sources bind via datasets.
+            arguments.pop('obligations', None)
         calls.append(ToolCall('filter_' + uuid4().hex, name, arguments))
     with bind_request_frame(frame):
         response = Response(tool_calls=calls)
