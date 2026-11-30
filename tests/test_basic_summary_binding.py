@@ -81,7 +81,10 @@ def test_described_table_renders_only_packet_bound_observations(engine):
     values=_values(snapshot)
     assert values["记录数"]==12 and values["amount：sum"]==180 and values["观测日期含首尾日数"]==12
     answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
-    assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={cid for r in snapshot.as_dict()["requirements"] for cid in r["claim_ids"]}
+    # The accepted claims are the products the fixed draft selected (no host-mandatory claim_ids).
+    from tests.support.component_drafts import selected_product_ids
+    chosen=selected_product_ids(snapshot.as_dict())
+    assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={c["id"] for c in snapshot.as_dict()["claims"] if c["id"] in chosen["claim"]}
     from tests.test_trusted_publication_pipeline import _terminal_tool
     claim=next(c for c in snapshot.as_dict()['claims'] if c['label']=='amount：sum')
     errors=_terminal_tool().argument_errors({'content':[],'products':[{'ref':claim['id'],'value':181}]})

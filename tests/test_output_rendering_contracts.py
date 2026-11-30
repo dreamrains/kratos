@@ -116,7 +116,10 @@ def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine
     answer=compose_component(PublicationService(snapshot,auditor=scoped_audit), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
     assert len(calls)==1 and "ROI最高" not in answer["body"]
     assert "零值含义未知" in answer["body"]
-    assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={cid for r in snapshot.as_dict()["requirements"] if not r["withdrawn"] for cid in r["claim_ids"]}
+    # The accepted claims are the products the fixed draft selected (no host-mandatory claim_ids).
+    from tests.support.component_drafts import selected_product_ids
+    chosen=selected_product_ids(snapshot.as_dict())
+    assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={c["id"] for c in snapshot.as_dict()["claims"] if c["id"] in chosen["claim"]}
     assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
 
 

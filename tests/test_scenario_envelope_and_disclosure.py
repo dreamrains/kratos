@@ -50,7 +50,12 @@ def _publish(scope, *, text=None, disposition="accept", reverse=False, extra=Non
                           "evidence_refs":p.get("support_refs") or p["requirement_ids"]+p["claim_refs"]} for p in candidate["parts"]]))
     answer=compose_component(PublicationService(snapshot,auditor=audit), sections=_component_json.loads(encode(payload)).get('sections', [])).as_dict()
     accepted={t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}
-    assert accepted=={cid for r in snapshot.as_dict()["requirements"] if not r["withdrawn"] for cid in r["claim_ids"]}
+    # Since the settlement flip the accepted products are the ones the fixed draft selected;
+    # requirement claim_ids are no longer host-mandatory deliveries.
+    from tests.support.component_drafts import selected_product_ids
+    chosen=selected_product_ids(snapshot.as_dict())
+    selected={item["id"] for key,kind in (("claims","claim"),("artifacts","artifact"),("effects","effect")) for item in snapshot.as_dict().get(key,[]) if item["id"] in chosen[kind]}
+    assert accepted<=selected and (extra is not None or accepted==selected)
     assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
     return answer,calls
 

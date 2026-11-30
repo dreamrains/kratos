@@ -44,7 +44,11 @@ def _auditor(calls,disposition):
 
 def _assert_preserved(answer,snapshot):
     assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
-    assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={cid for r in snapshot.as_dict()["requirements"] for cid in r["claim_ids"]}
+    # The accepted claims are the products the fixed draft selected (no host-mandatory claim_ids).
+    from tests.support.component_drafts import selected_product_ids
+    chosen=selected_product_ids(snapshot.as_dict())
+    assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={
+        item["id"] for item in snapshot.as_dict()["claims"] if item["id"] in chosen["claim"]}
 
 
 def test_origin_finding_is_revision_only_classification(engine):
