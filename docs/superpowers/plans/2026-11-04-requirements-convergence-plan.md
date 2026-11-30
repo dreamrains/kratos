@@ -682,6 +682,16 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 **保留的例外与理由：** 未整测退出的那些测试仍验证真实发布行为——例如 `test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_diagnostics` 的曲线取值与权重、`test_restricted_chart_open_text_is_private_until_the_original_once_review_and_saved_aa` 的 403 与 SHA。退出只限于披露上限断言本身。
 
+#### 7.8.3d 第2批执行结果：`DID NOT RAISE` 的安全判定（2026-12-01）
+
+**先把安全项查清再动手。** 对 `test_scoped_workspace_dispatch` 的 38 处 `DID NOT RAISE` 做了独立探针：在隔离环境下对同一工具名与同一越界数据集调用 `require_session_scope`，守卫**仍然拒绝**（`dataset_outside_request_scope`），对已授权数据集**正常放行**。因此这不是守卫失效。
+
+**真实原因（时点错位）：** 这三个见证把探针放在 `_process_tool_calls` **之后**。按 P1-01 直授模型，一次成功调用会让宿主把**本会话全部数据集**写入 `allowed_datasets`，于是探针问的是"宿主刚授予的数据能不能读"——答案是可以，而工具输出里其实已经带了 `dataset_outside_request_scope`。同一语义在 §7.8.3a 第4条已记录一次。
+
+**处置（`395d3c35`）：** 探针移到批次**之前**，输出断言保留，于是"该调用被拒 ∧ 循环从未见到秘密"在时点前后都被检查。同时把期望拒绝码从已退出的 `execution_not_authorized`（生产 0 处）改为 `dataset_outside_request_scope`。改名映射后对冻结运行：**同 27 个失败节点，0 新增**，38 处 `DID NOT RAISE` 消失。
+
+**未处置并说明理由：** `test_interaction` 的 10 处 `DID NOT RAISE`（期望 `UserConfirmationRequired`）是**基线既有行为**——`tests/support/publication_runtime.py` 的 `native_tool_receipt` 在 `admit_native_call` 返回 `SuspendedForConfirmation` 时提前返回，工具根本未执行，该短路在 HEAD 即存在。生产工具本身仍无条件抛出（`interaction.py:483`），Loop 也仍正确转成 suspension。改这批测试会连带把原本通过的用例改红（实测新增 3 个），故**回退改动并留作基线缺陷**，归后续以 suspension 载体重写的批次。
+
 1. **第1批（清机制残留）**：`scope()`与`disclosure_exclusions`具名退出（367节点，须逐文件记录原判据与被保留断言）；`necessary_deliveries`／`pending_deliveries`具名退出。
 2. **第2批（恢复守卫）**：D类57个`DID NOT RAISE`逐个判定；确认真正失效的守卫要在同包补回（这是安全项，优先于任何计入“通过”的动作）。
 3. **第3批（夹具重表）**：`execution_binding_ref`改读派发原件属主；`authorize_existing_request`／`main`／`_Main`重表到现行执行入口；C类95个固定作者按新载体改写（参照`459708b2`与`6534f24a`的成功模式）。
