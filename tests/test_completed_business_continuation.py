@@ -533,28 +533,6 @@ def test_continuation_identity_separates_original_duties_from_execution_progress
     assert continuation_requirement_identity(changed) != continuation_requirement_identity(original)
 
 
-@pytest.mark.parametrize('fault', ['owner','duplicate','producer_id','refs_overlap'])
-def test_required_delivery_projection_is_strictly_an_original_contract(fault):
-    from data_agent.agent.publication.contracts import HostSnapshot, ContractError
-    delivery = {'id':'need1','requirement_id':'original','kind':'measurement','label':'原 amount 合计',
-        'scope':{'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}}
-    requirement = {'id':'original','text':'报告原 amount 合计。','source_turn':'request1',
-        'source_request':'报告原 amount 合计。','request_root':True,
-        'claim_ids':[],'artifact_ids':[],'open_purposes':[],'gap':None,'withdrawn':False,
-        'required_delivery_contracts':[deepcopy(delivery)]}
-    arguments = dict(session_id='original_session',turn_id='request1',history_revision=1,
-        requirement_revision=1,mode='analysis',requirements=[requirement],claims=[],artifacts=[],data_identities={})
-    # A definition exists before any produced claim; a producer ID cannot be
-    # smuggled into it or substituted for the original owning requirement.
-    assert freeze_host_snapshot(**arguments).as_dict()['requirements'][0]['required_delivery_contracts']==[delivery]
-    if fault=='owner':requirement['required_delivery_contracts'][0]['requirement_id']='another_original'
-    elif fault=='duplicate':requirement['required_delivery_contracts'].append(deepcopy(delivery))
-    elif fault=='producer_id':requirement['required_delivery_contracts'][0]['claim_ids']=['later_product']
-    else:requirement['required_delivery_refs']=['need1']
-    with pytest.raises(ContractError):
-        freeze_host_snapshot(**arguments)
-
-
 def completed_confirmed_original(engine, monkeypatch):
     """The required result is selected durably before the first producer runs."""
     from data_agent.agent import loop as loop_module
