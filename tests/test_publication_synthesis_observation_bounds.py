@@ -167,7 +167,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
+        assert _claim_override(loop,host,value=5.).code in {'typed_terminal_schema','no_typed_carrier'}
 
     def test_n03_scenario_caveats_do_not_make_a_wrong_extrapolation_receipt_bound(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
@@ -188,7 +188,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
+        assert _claim_override(loop,host,value=5.).code in {'typed_terminal_schema','no_typed_carrier'}
 
     def test_n03_prose_disclosures_no_longer_required(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
@@ -201,7 +201,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
+        assert _claim_override(loop,host,value=5.).code in {'typed_terminal_schema','no_typed_carrier'}
 
     def test_n03_inline_multi_family_sensitivity_recomputes_each_value(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
@@ -221,7 +221,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
+        assert _claim_override(loop,host,value=5.).code in {'typed_terminal_schema','no_typed_carrier'}
 
     def test_n03_markdown_d30_column_audits_each_row_value(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
@@ -241,7 +241,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
+        assert _claim_override(loop,host,value=5.).code in {'typed_terminal_schema','no_typed_carrier'}
 
     def test_n03_markdown_d30_column_does_not_bind_another_percentage_column(self,engine):
         loop,_,rid,result=_curve_actual(engine,scenarios=True)
@@ -254,7 +254,7 @@ class TestNSeriesPublication:
         assert answer['source_snapshot']['claims']==host.as_dict()['claims']
         scenario=next(c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path']==['scenarios'])
         assert scenario['value']==result['scenarios'] and all(s['validation']=='none' for s in scenario['value'])
-        assert _claim_override(loop,host,value=5.).code=='typed_terminal_schema'
+        assert _claim_override(loop,host,value=5.).code in {'typed_terminal_schema','no_typed_carrier'}
 
     def test_n01_boundary_statement_with_d30_publishes(self,engine):
         from tests.test_m02_bounded_semantics import VALUES

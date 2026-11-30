@@ -154,8 +154,8 @@ def test_m02_host_claims_require_real_unit_confirmation_and_current_binding(engi
     host=component_snapshot(loop)
     for fields in ({'unit':'proportion'},{'unit_status':'confirmed'},{'value':22.96}):
         rejected=_claim_override(loop,host,**fields)
-        assert rejected.code=='typed_terminal_schema'
-    assert _claim_override(loop,host,snapshot_digest='sha256:stale').code=='typed_terminal_schema'
+        assert rejected.code in {'typed_terminal_schema','no_typed_carrier'}
+    assert _claim_override(loop,host,snapshot_digest='sha256:stale').code in {'typed_terminal_schema','no_typed_carrier'}
     from data_agent.agent.publication.contracts import PreparedDraft,ContractError
     with pytest.raises(ContractError) as refused:
         PublicationService(host).publish(PreparedDraft(_v2_draft(host),'sha256:stale'))

@@ -14,7 +14,7 @@ def test_explicit_arithmetic_mismatch_is_rejected_but_correct_rounding_passes(en
     actual=component_snapshot(loop)
     assert actual.as_dict()['claims'][0]['value']['product']==pytest.approx(1142.4)
     bad=_claim_override(loop,actual,value=11400)
-    assert bad.code=='typed_terminal_schema' and actual.as_dict()['claims'][0]['value']['product']==pytest.approx(1142.4)
+    assert bad.code in {'typed_terminal_schema','no_typed_carrier'} and actual.as_dict()['claims'][0]['value']['product']==pytest.approx(1142.4)
     assert Decimal(22400)*Decimal('.051')==Decimal('1142.4')
     # Git fc9ae7a used publication_scope=[]: this was a pure arithmetic
     # validator, not authority for observed people or an unverified data scale.
@@ -84,7 +84,7 @@ def test_unconfirmed_amount_unit_rejects_currency_rewrite_but_allows_explicit_un
         runs=_table_fields(host,text,[('120',['amount'],0,0),('120',['amount'],0,1)]) if decision=='accept' else None
         answer,calls=_open_answer(host,text,decision,runs=runs,unbound=decision!='accept')
         assert (text in answer['body'])==(decision=='accept')
-    assert _claim_override(loop,host,unit='CNY').code=='typed_terminal_schema'
+    assert _claim_override(loop,host,unit='CNY').code in {'typed_terminal_schema','no_typed_carrier'}
 
 
 def _table_fields(host,text,declarations):

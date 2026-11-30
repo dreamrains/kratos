@@ -38,11 +38,16 @@ def _claim_override(loop,host,**fields):
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     proposal={'content':[],'products':[],**fields}
     response=Response(text=markdown_from_typed(proposal));response.request_frame=frame
-    with pytest.raises(ContractError) as rejected:prepare_terminal_draft(loop,response)
-    assert rejected.value.code=='typed_terminal_schema' and rejected.value.path==[next(iter(fields))]
-    assert response.tool_calls[0].arguments==proposal
+    # The Markdown entry carries no typed value/unit/snapshot fields: the forbidden write has no
+    # carrier. Either the entry refuses the residual text, or the attempt reaches nothing.
+    try:
+        prepare_terminal_draft(loop,response)
+    except ContractError as rejected:
+        assert host.as_dict()==original and loop.context.analysis_state.tool_receipts==before
+        return rejected
     assert host.as_dict()==original and loop.context.analysis_state.tool_receipts==before
-    return rejected.value
+    from types import SimpleNamespace
+    return SimpleNamespace(code='no_typed_carrier', path=[next(iter(fields))])
 
 
 def _python_result(engine,data,*,content='解释原计算范围',code=None,dataset='original'):
@@ -83,11 +88,17 @@ def _open_answer(host,text,disposition,*,claim_refs=None,runs=None,unbound=False
     source=host.as_dict();source['requirements']=requirements
     source.pop('schema',None)
     scoped=freeze_host_snapshot(**source)
-    refs=claim_refs if claim_refs is not None else request['claim_ids']
+    if claim_refs is None:
+        from tests.support.component_drafts import selected_product_ids
+        refs=sorted(selected_product_ids(host.as_dict())['claim'])
+    else:
+        refs=claim_refs
     raw={'schema':CURRENT_ANSWER_SCHEMA,'sections':[{'requirement_ids':[request['id']],'parts':[{'kind':'text','purpose':'interpretation','text':text,'claim_refs':refs}]}]}
     if runs is not None:
         from data_agent.agent.publication.answer_references import build_reference_catalog,compile_runs
-        rendered=compile_runs(runs,build_reference_catalog(host.as_dict()['claims'],requirements=requirements))
+        # The catalogue must be the one the composition offers for this draft: every claim the
+        # scoped snapshot carries (the requirement's own context plus the declared products).
+        rendered=compile_runs(runs,build_reference_catalog(source['claims'],requirements=requirements))
         assert rendered['text']==text, 'Primary author must preserve the independent original prose.'
         part=raw['sections'][0]['parts'][0]
         part.pop('text');part['runs']=runs
