@@ -107,6 +107,9 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
     from data_agent.agent.publication.contracts import ContractError
     from uuid import uuid4
     arguments=deepcopy(arguments)
+    if name in {'start_analysis', 'continue_analysis'}:
+        # Typed result obligations exited with the ledger (P1-01); sources bind via datasets.
+        arguments.pop('obligations', None)
     call=ToolCall(call_id or 'cross_interface_'+uuid4().hex,name,deepcopy(arguments))
     try:
         frame=kernel_request_frame(loop,[name], proposed=[call])
