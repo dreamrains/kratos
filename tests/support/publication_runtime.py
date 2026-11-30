@@ -653,7 +653,7 @@ class NativeRewriteModel(_NativeProductModel):
         self.original_request_source,self.original_request=public_request_original(view, messages)
         assert len(view['reusable_answers']) == 1, 'Fixture requires exactly its original baseline.'
         from tests.support.rewrite_author import read_first, rewrite_response
-        pending_read = read_first(view)
+        pending_read = read_first(view, self, messages)
         if pending_read is not None:
             return pending_read
         return rewrite_response(view, source_answer=next(iter(view['answer_slots'])),

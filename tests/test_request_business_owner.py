@@ -523,7 +523,7 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
             from tests.support.rewrite_author import read_first, rewrite_response
             slot, = [slot for slot,aid in view['answer_slots'].items() if aid==selected['answer_id']]
-            pending=read_first({**view,'answer_slots':{slot:selected['answer_id']}})  # read the selected answer first
+            pending=read_first({**view,'answer_slots':{slot:selected['answer_id']}}, self, messages)  # read the selected answer first
             if pending is not None:return pending
             return rewrite_response(view,source_answer=slot,audience='plain',scope='turn',
                 content=deepcopy(self.terminal_content),call_id='exact_write')

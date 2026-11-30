@@ -1,23 +1,60 @@
 """Finite authors re-express an exact source answer in the same terminal Markdown."""
+import json
 from copy import deepcopy
 from data_agent.llm.client import Response, ToolCall
 
 
-def read_first(view):
+def _read_pages(messages, detail):
+    """The accepted-answer source pages of one exact file already in the request, in offset order."""
+    pages = []
+    for message in messages:
+        if message.get('role') != 'tool':
+            continue
+        try:
+            page = json.JSONDecoder().raw_decode(message.get('content', ''))[0]
+        except (ValueError, TypeError):
+            continue
+        if (isinstance(page, dict) and page.get('schema_version') == 'accepted_answer_source_page.v1'
+                and page.get('path') == detail['path'] and page.get('sha256') == detail['expected_sha256']):
+            pages.append(page)
+    # Every page still visible in the request (compaction may have removed earlier ones).
+    pages.sort(key=lambda page: page['offset'])
+    return pages, (pages[-1]['end_offset'] if pages else 0), (pages[0]['total_chars'] if pages else None)
+
+
+def read_first(view, author, messages):
     """Read the one offered old answer completely before a rewrite of it.
 
     A registered rewrite (rewrite_material) and a read that already carries its
-    products need no further page; otherwise the offered slot is read in full.
+    products need no further page. Otherwise the offered slot is paged through
+    read_file: the continuation offset comes from the latest visible page's
+    next_offset, and completeness from the host's read_answer_sources (earlier
+    pages may already be compacted out of the request). A refused read is not
+    retried: a productless old answer exposes nothing after its read, and
+    re-issuing reads spun the turn to the round cap.
     """
     source_answer = next(iter(view['answer_slots']))
-    if view.get('rewrite_material') or any(row.get('read_source')
-                                            for row in view.get('product_slots', {}).values()):
+    answer_id = view['answer_slots'][source_answer]
+    if (view.get('rewrite_material')
+            or any(row.get('read_source') for row in view.get('product_slots', {}).values())
+            or answer_id in {row.get('answer_id') for row in view.get('read_answer_sources', ())}):
         return None
     detail = view['answer_details'][source_answer]
+    pages, end, total = _read_pages(messages, detail)
+    if pages:
+        latest = max(pages, key=lambda page: page['offset'])
+        if latest.get('next_offset') is None:
+            return None  # the last page was read; the host exposes the products, or the answer has none
+        offset = latest['next_offset']
+    else:
+        if getattr(author, 'read_issued', False):
+            return None  # the read was refused
+        offset = 0
+    author.read_issued = True
     return Response(tool_calls=[ToolCall('read_old_answer', 'read_file', {
         'path': detail['path'], 'expected_sha256': detail['expected_sha256'],
         'view': 'accepted_answer', 'source_answer': source_answer, 'scope': 'turn',
-        'offset': 0, 'max_chars': 2000})])
+        'offset': offset, 'max_chars': 2000})])
 
 
 def rewrite_response(view, *, source_answer, audience, scope, content, call_id):
@@ -31,8 +68,15 @@ def rewrite_response(view, *, source_answer, audience, scope, content, call_id):
     from tests.support.markdown_emitter import markdown_from_typed
     material = view.get('rewrite_material') or view.get('answer_materials', {}).get(source_answer)
     assert material is not None and material['answer_id'] == view['answer_slots'][source_answer]
+    # Every slot that carries the answer's identity: the read carrier's slots, and the same
+    # answer's products this request already offers as carried (prior) deliveries.
+    # The refs the old answer published are listed in its material (claims), so the author keeps
+    # them whether the host offers them as read carriers, carried deliveries or the still-active
+    # business's own products.
+    published = {claim['id'] for claim in material.get('claims', ())}
     kept = [slot for slot, row in view.get('product_slots', {}).items()
-            if row.get('read_source') and view['answer_slots'][source_answer] in row.get('accepted_answer_ids', ())]
+            if view['answer_slots'][source_answer] in row.get('accepted_answer_ids', ())
+            or row.get('read_source') or row.get('ref') in published]
     return Response(text=markdown_from_typed(
         {'content': deepcopy(content) + [{'product': slot} for slot in kept], 'products': []}))
 

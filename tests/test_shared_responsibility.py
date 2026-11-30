@@ -188,6 +188,8 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
     receipts = deepcopy(state.tool_receipts)
     model = NativeRewriteModel()
     loop.client = loop.auxiliary_llm_client = model
+    # The rewrite answer covers its own request and the original request of the old answer.
+    declare_review_original(model,original='请执行orders的'+tool+'并保留原结果。')
     declare_review_original(loop,original='以简明方式保留原结果。')
     result = list(loop.stream_turn('以简明方式保留原结果。')) if streaming else loop.run_turn_structured('以简明方式保留原结果。')
     assert len(state.accepted_answers) == 2, result
@@ -204,7 +206,9 @@ def test_exact_rewrite_reuses_all_original_native_families_without_reexecution(e
     for kind in ['claim', 'artifact', 'effect']:
         refs = {t['ref'] for t in original['render_trace'] if t['kind']==kind and t['disposition']=='accepted'}
         assert refs <= {t['ref'] for t in current['render_trace'] if t['kind']==kind and t['disposition']=='accepted'}
-    assert state.tool_receipts == receipts
+    # Nothing was executed again; the only new receipts are the paged read of the old answer (design 8.4 rule 6).
+    assert [r for r in state.tool_receipts if r['tool_name']!='read_file']==[r for r in receipts if r['tool_name']!='read_file']
+    assert all(r['tool_name']=='read_file' for r in state.tool_receipts[len(receipts):])
     assert original == read_answer(loop.session_id, state.accepted_answers[0])
     assert len(model.audit_requests) == 1
 
