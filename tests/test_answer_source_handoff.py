@@ -104,8 +104,8 @@ class InvalidSourceAuthor(_ContextAuthor):
         if '</accepted_answer_contract>\n' in system and any(m.get('role')=='tool'
                 and '"error"' in m.get('content','') and 'read_original_' in m.get('tool_call_id','') for m in messages):
             from data_agent.llm.client import Response,ToolCall
-            return Response(tool_calls=[ToolCall('source_read_refusal','submit_answer',
-                {'content':[{'purpose':'limitation','text':'原答来源读取尚未完成，本轮不新增分析。'}],'products':[]})])
+            return Response(text=markdown_from_typed(
+                {'content':[{'purpose':'limitation','text':'原答来源读取尚未完成，本轮不新增分析。'}],'products':[]}))
         response = super().chat(messages, system=system, tools=tools, **kwargs)
         for call in response.tool_calls:
             if call.name != 'read_file': continue

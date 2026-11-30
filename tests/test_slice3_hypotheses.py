@@ -361,8 +361,8 @@ def _h_publish_original_once(loop,content,*,permitted_unknown=False,review_propo
     slots = [key for key, product in model_product_slots(view).items()
              if product['kind'] == 'claim' and product['ref'] in {c['id'] for c in selected}]
     text = []
-    response = Response(tool_calls=[ToolCall('original-h-terminal', 'submit_answer',
-                                            {'content': text, 'products': slots})])
+    from tests.support.markdown_emitter import markdown_from_typed
+    response = Response(text=markdown_from_typed({'content': text, 'products': slots}))
     response.request_frame = frame
     prepared = prepare_terminal_draft(loop, response)
     with observe_review(review):

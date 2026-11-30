@@ -107,8 +107,9 @@ def read_selected_answer(author, messages, view, slot, tools, page_batch=2, sour
     if 'read_file' not in offered:
         if 'tool_search' not in offered:
             author.closed_source_unavailable = True
-            return Response(tool_calls=[ToolCall('source_unavailable', 'submit_answer',
-                {'content':[{'purpose':'limitation','text':'原答尚未完整读取，本轮表达任务未完成。'}]})]),None
+            from tests.support.markdown_emitter import markdown_from_typed
+            return Response(text=markdown_from_typed(
+                {'content':[{'purpose':'limitation','text':'原答尚未完整读取，本轮表达任务未完成。'}]})),None
         author.calls.append('tool_search')
         return Response(tool_calls=[ToolCall('discover_original_answer','tool_search',{'keyword':'read_file'})]),None
     total=next(iter(pages.values()))['total_chars'] if pages else page_chars
