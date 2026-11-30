@@ -2296,13 +2296,8 @@ class AgentLoop:
                 yield {"type": "error", "message": "Turn interrupted by user"}
                 return
 
-            # Safety valve: force summary at high round count
-            if round_num == 300:
-                self.messages.append({"role": "system", "context_kind": "runtime_reminder", "content": (
-                    "分析已进行超过 300 轮工具调用。请立即停止调用工具，"
-                    "基于已获得的所有数据和分析结果输出总结报告。"
-                )})
-
+            # The former 300-round forced-summary reminder exited with the fixed-round protocol
+            # (plan 7.2.2): only the existing budget hints and the generic 310-round stop remain.
             from data_agent.agent.publication.answer_source import provided_outputs
             _microcompact(self.session_id, self.messages, provided=provided_outputs(self))
 

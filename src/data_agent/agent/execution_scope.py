@@ -75,6 +75,8 @@ _DATASET_ARGUMENT_NAMES = frozenset({
 # Older native tools predate ToolCapability metadata. Keep their actual dataset
 # inputs explicit so output names and unrelated ``name`` arguments are never
 # mistaken for dataset reads.
+_CONTROL_ONLY_TOOLS = frozenset({"tool_search", "get_analysis_summary"})
+
 _LEGACY_DATASET_ARGUMENTS: dict[str, frozenset[str]] = {
     "apply_type_conversion": frozenset({"name"}),
     "assess_readiness": frozenset({"name"}),
@@ -185,6 +187,38 @@ def ensure_dataset_allowed_in_current_context(dataset: str) -> ScopeGuardResult:
 
 def _create_scope_guards(_text):
     # The existing scope owner captures its real readers; public aliases grant no authority.
+    def undeclared_workspace_access(registry, tool_name):
+        """Refuse workspace access to a tool that declares no reviewable data surface.
+
+        A capability domain (``data.*`` / ``analysis.*``) or the explicit legacy argument table
+        states which arguments name datasets; a producer that declares deliveries states its
+        outputs instead. A tool with none of these gives the guard nothing to validate, and the
+        PRDs forbid reading workspace objects merely because the catalogue is visible.
+        """
+        tool = registry.get(tool_name)
+        capability = getattr(tool, "capability", None)
+        capability_id = _text(getattr(capability, "capability_id", ""))
+        if capability_id.startswith(("data.", "analysis.")):
+            return None
+        if tool_name in _LEGACY_DATASET_ARGUMENTS:
+            return None
+        if getattr(tool, "declare", None) is not None:
+            return None
+        if tool_name in _CONTROL_ONLY_TOOLS:
+            # Navigation and the session summary read the catalogue, never a workspace object
+            # (product PRD L195: tool_search returns names, summaries and scores; CTX-04 keeps the
+            # catalogue navigable). They declare no data surface by design.
+            return None
+        if capability_id:
+            # A declared non-data capability (interaction, artifact, visual, system, fallback)
+            # names its own surface; it reads no dataset argument by this guard.
+            return None
+        return ScopeGuardResult(
+            False,
+            "tool_capability_undeclared",
+            f"Tool '{tool_name}' declares neither a data capability nor dataset arguments; it may not read workspace objects.",
+        )
+
     def dataset_arguments_for_tool(registry, tool_name: str, arguments: dict[str, Any]):
         if tool_name=='interpret_dataset' and isinstance(arguments.get('name'),str):
             from data_agent.tools.data_understand import _interpret_source_names
@@ -293,6 +327,9 @@ def _create_scope_guards(_text):
             preparation_error = prepare_chart_for_snapshot(scope, arguments)
             if preparation_error is not None:
                 return preparation_error
+        undeclared = undeclared_workspace_access(registry, tool_name)
+        if undeclared is not None:
+            return undeclared
         first_error = None
         for dataset in dataset_arguments_for_tool(registry, tool_name, arguments):
             result = ensure_dataset_for_snapshot(scope, dataset)
