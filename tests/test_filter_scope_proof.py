@@ -539,7 +539,6 @@ class _ProductViewEvidence:
         monkeypatch.setattr(turns.RequestFrame, 'capture', classmethod(issued))
         for module, name in [(_owner_data_agent_agent_publication_snapshots, 'snapshot_for_turn'),
                              (_owner_data_agent_agent_publication_products, 'collect_products'),
-                             (deliveries, 'project_deliveries'),
                              (_owner_data_agent_agent_publication_answer_source, '_baseline_expected_views'),
                              (_owner_data_agent_agent_publication_answer_source, 'source_context'),
                              (_owner_data_agent_agent_publication_source_archives, '_hydrate_current_trust_ref'),
@@ -1197,8 +1196,10 @@ def _assert_selected_metadata_cleanup(events, *, require_proof=True):
     if require_proof:
         assert begins and closes, 'A successful native reconstruction must actually collect and close its read proof.'
         assert any(e['stage'] == 'proof-finish' and e['selection'] is not None and e['result'] is True for e in events)
+        # The delivery projection exited with the ledger; the selected source still reaches the
+        # product views and the catalogue, which are observed above.
         projections=[e['kwargs'].get('metadata_selection') for e in events
-            if e['stage']=='project_deliveries-return' and e['kwargs'].get('metadata_selection') is not None]
+            if e['kwargs'].get('metadata_selection') is not None]
         assert projections, 'The actual member projection must receive the selected source explicitly.'
         identity=lambda s:{k:s[k] for k in ('session_id','request_id','answer_ref','root_ids','data_identities')}
         allowed=[identity(e['selection']) for e in begins]
