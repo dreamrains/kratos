@@ -686,7 +686,9 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | `authorize_existing_request`（9 处） | 生产已删、返回值从未被读取、各测试随后都改走 `kernel_request_frame` | `2e9111a1`：15 节点转通过（44F→29F），0 新增 |
 | 能力域边界的两个目录读取器例外 | 用见证钉住盘点 | `33c83bc5` |
 
-**待处置（需先定做法）：** `necessary_deliveries`（23 文件）不是单纯的死引用——`tests/support/plan_inputs.py::install_declared_deliveries` 仍在**写入**该字段（root 请求走 `request_obligations`，非 root 走 `necessary_deliveries`），`tests/support/source_units.py` 与 `test_source_unit_*` 再从 `q['necessary_deliveries']` 取用。已核实：**`necessary_deliveries` 与 `request_obligations` 在生产均为 0 处**，现行载体是**回执上的 `execution_deliveries`**（由派发提议产生，`turns.py:516`、`operation_effects.py:306`）。因此该支撑函数目前是空转记账：写进去的字段没有任何生产消费者，测试却依赖它。正确处置是让支撑改走现行载体，属于测试支撑语义变更，须单独一批并全量验证。
+**待处置（需先定做法）：** `necessary_deliveries`（23 文件）不是单纯的死引用——`tests/support/plan_inputs.py::install_declared_deliveries` 仍在**写入**该字段（root 请求走 `request_obligations`，非 root 走 `necessary_deliveries`），`tests/support/source_units.py` 与 `test_source_unit_*` 再从 `q['necessary_deliveries']` 取用。已核实：**`necessary_deliveries` 与 `request_obligations` 在生产均为 0 处**，现行载体是**回执上的 `execution_deliveries`**（由派发提议产生，`turns.py:516`、`operation_effects.py:306`）。因此该支撑函数目前是空转记账：写进去的字段没有任何生产消费者，测试却依赖它。
+
+**已试并回退（2026-12-01）：** 把支撑改为"返回声明、测试从 `declared_deliveries` 读"的局部载体。结果四族中三族持平、`test_source_unit_transform` **新增 2 个失败**——因为原字段在某些用例里由别处写入、内容多于本次调用，本地载体取到空列表，丢了"追加交付不改变已有交付"这条语义。**结论：这不是机械替换能解决的问题**，需要先设计测试侧的声明清单与生产 `execution_deliveries` 的对应关系（尤其"同一请求多次申报"的累积语义）。回退后工作树与冻结状态一致。
 
 #### 7.8.4 后续任务顺序（建议执行顺序，每步单独可验证）
 
