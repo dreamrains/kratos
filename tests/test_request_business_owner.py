@@ -519,11 +519,12 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
             super().__init__()
             self.terminal_content=[{'purpose':'limitation','text':'保留原记录数和原总额；金额单位仍未知。'}]
         def chat(self,messages,system='',tools=None,**kwargs):
-            pass
             if is_publication_review(system):return super().chat(messages,system,tools,**kwargs)
             view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-            from tests.support.rewrite_author import rewrite_response
+            from tests.support.rewrite_author import read_first, rewrite_response
             slot, = [slot for slot,aid in view['answer_slots'].items() if aid==selected['answer_id']]
+            pending=read_first({**view,'answer_slots':{slot:selected['answer_id']}})  # read the selected answer first
+            if pending is not None:return pending
             return rewrite_response(view,source_answer=slot,audience='plain',scope='turn',
                 content=deepcopy(self.terminal_content),call_id='exact_write')
     for prompt in ('准确改写刚才补齐的原答。','再次准确改写刚才原答。'):
@@ -536,7 +537,10 @@ def test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_anc
         assert all(o['status']=='answered' for o in current['requirement_outcomes']), (result,current['requirement_outcomes'])
         assert len(author.audit_requests)==1
         selected=current
-    assert state.tool_receipts==receipts
+    # Nothing was computed again across the two rewrites; each read its exact answer in full once.
+    assert [r for r in state.tool_receipts if r['tool_name']!='read_file']==[
+        r for r in receipts if r['tool_name']!='read_file']
+    assert len([r for r in state.tool_receipts if r['tool_name']=='read_file'])==2
     assert read_answer(loop.session_id,original_ref)==original
     assert (cfg.sessions_resolved/loop.session_id/original_ref['path']).read_bytes()==original_raw
 
@@ -586,9 +590,10 @@ def test_same_turn_completion_and_rewording_requires_the_original_missing_measur
             assert 'rewrite_answer' not in {t['name'] for t in tools}
             filters=[{'kind':'claim','statistic':'rows'}]
             if calculation!='missing_total':filters.append({'kind':'claim','statistic':'sum'})
-            return Response(tool_calls=[ToolCall('merged_current_delivery','submit_answer',{
-                'products':public_product_slots(view,filters),
-                'content':deepcopy(self.terminal_content)})])
+            from tests.support.markdown_emitter import markdown_from_typed
+            # The frozen entry is ordinary Markdown: the author names the products it keeps.
+            return Response(text=markdown_from_typed({'products':public_product_slots(view,filters),
+                'content':deepcopy(self.terminal_content)}))
     author=Combined();loop.client=loop.auxiliary_llm_client=author
     declare_review_original(loop,original='继续原业务，补算尚缺的 amount 合计，并按原答改写；保留记录数与限制。')
     result=loop.run_turn_structured('继续原业务，补算尚缺的 amount 合计，并按原答改写；保留记录数与限制。')

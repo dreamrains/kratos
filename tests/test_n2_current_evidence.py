@@ -21,19 +21,12 @@ from tests.test_n2_request_delivery import DirectMain as LegacyDirectMain
 class DirectMain(LegacyDirectMain):
     """Current public product selection; original numerical duties unchanged."""
     def __init__(self, tool, arguments, **kw):
+        # The author names the products its own call describes (no product enters by a default role).
+        filters=([{'kind':'claim','tool':tool,'statistic':'rows'}] if arguments.get('record_count') else [])+[
+            {'kind':'claim','tool':tool,'statistic':'sum','metric':metric} for metric in arguments.get('sum_columns',[])]
         super().__init__(tool, arguments, **kw)
+        self.product_filters=filters
         self.selection_tool,self.selection_arguments=tool,deepcopy(arguments)
-
-    def chat(self,messages,system='',**kw):
-        response=super().chat(messages,system=system,**kw)
-        for call in response.tool_calls:
-            if call.name=='submit_answer':
-                view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-                call.arguments['products']=[slot for slot,row in model_product_slots(view).items()
-                    if row.get('target',{}).get('tool')==self.selection_tool and (
-                        row['target'].get('statistic')=='rows' and self.selection_arguments.get('record_count')
-                        or row['target'].get('statistic')=='sum' and row['target'].get('metric') in self.selection_arguments.get('sum_columns',[]))]
-        return response
 
 
 class ContinueMain(_NativeProductModel):
