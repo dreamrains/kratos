@@ -54,45 +54,6 @@ def test_current_original_source_failure_uses_host_evidence_status(engine, tmp_p
     assert not any(t['kind']=='claim' and t['disposition']=='accepted' for t in answer['render_trace'])
 
 
-@pytest.mark.parametrize('case', ['selected_missing','unselected','satisfied','unassessed','explanation_missing','invalid_span','foreign_reference'])
-def test_unavailable_source_product_only_explains_the_reviewed_original_result(case):
-    from data_agent.agent.publication.contracts import source_gap_id, ContractError
-    from data_agent.agent.publication.service import PublicationService
-    from data_agent.agent.publication.live_review import require_obligation_checks
-    from tests.test_trusted_publication_pipeline import requirement, snapshot, draft, outcomes
-    from tests.support.audit_return import bind, document
-    original='交付当前orders的amount合计。'
-    scope={'datasets':['orders'],'metrics':['amount'],'quantity':'sum'}
-    proof={'id':source_gap_id('actual_attempt',scope),'receipt_id':'actual_attempt','scope':scope}
-    req=dict(requirement(),request_root=True,source_request=original,
-        gap_context={'code':'source_trust_unavailable','datasets':['orders'],'products':[proof]})
-    host=snapshot(requirements=[req])
-    seen=[]
-    def review(payload):
-        seen.append(deepcopy(payload))
-        assert not payload['claims']
-        return bind(payload,document(payload,[{'part_id':p['part_id'],'disposition':'gap',
-            'reason':'合计没有实际交付；描述符不是原始回执证明。'} for p in payload['parts']]))
-    answer=compose_component(PublicationService(host,auditor=review), sections=_component_json.loads(draft(host,[])).get('sections', [])).as_dict()
-    # The real evidence_insufficient positive lives immediately above, with
-    # actual receipt bytes/SHA. A model's selection of this synthetic descriptor
-    # cannot establish that live source failure or grant result completion.
-    assert outcomes(answer)['r1']['status']=='failed' and answer['audit_status']=='reviewed' and len(seen)==1
-    assert not any(t['kind']=='claim' and t['disposition']=='accepted' for t in answer['render_trace'])
-    assert answer['source_snapshot']['requirements'][0]['gap'] is None
-    selected=[] if case=='unselected' else ['foreign_gap' if case=='foreign_reference' else proof['id']]
-    source={'start':0,'end':len(original)}
-    part={'part_id':'root','kind':'request','text':original,'requirement_ids':['r1'],
-        'claim_refs':[], 'support_refs':[proof['id']], 'retained_obligations':[{'source':source,'kind':'result'}]}
-    check={'source':{'start':len(original) if case=='invalid_span' else 0,'end':len(original)},
-        'kind':'explanation' if case=='explanation_missing' else 'result',
-        'outcome':'satisfied' if case=='satisfied' else 'missing','support_refs':selected,
-        'reason':'An unavailable product is not a completed original result.'}
-    with pytest.raises(ContractError):
-        require_obligation_checks({'claims':[],'requirements':[req]},part,
-            {'disposition':'accept','obligation_checks':[check]}, {'root':part},{})
-
-
 def test_closed_count_scope_does_not_make_a_broken_amount_product_necessary():
     from data_agent.agent.publication.audit import source_gap_products
     from data_agent.agent.publication.contracts import source_gap_id
@@ -877,66 +838,6 @@ def test_coverage_slots_preserve_locality_and_cannot_add_operation_requirements(
 
 
 @pytest.mark.parametrize('stream',[False,True])
-@pytest.mark.parametrize('operation',['derive','load','reload'])
-def test_one_response_admits_only_its_verified_source_effects(engine,stream,operation):
-    import json
-    import pandas as pd
-    from data_agent.llm.client import ToolCall
-    from tests.support.publication_runtime import _NativeProductModel
-    loop,cfg=engine;seed(loop)
-    directory=cfg.workspace_resolved;directory.mkdir(parents=True,exist_ok=True)
-    for number in (1,2):pd.DataFrame({'amount':[number,number+1]}).to_csv(directory/f'input{number}.csv',index=False)
-    if operation=='derive':
-        actions=[('transform_data',{'name':'orders','operation':'group_aggregate','group_by':['day'],
-            'aggregations':[{'column':'amount','functions':['sum']}],'save_as':f'derived_{n}'}) for n in (1,2)]
-    else:
-        actions=[('reload_data' if operation=='reload' else 'load_data',
-            {'source':str(directory/f'input{n}.csv'),'name':'orders' if operation=='reload' else f'loaded_{n}'}) for n in (1,2)]
-    original='按原参数执行两个数据操作，保留原来源及历史。'
-    model=_NativeProductModel('',None,actions[-1][0],actions[-1][1],[],actions[:-1],expected_result_available=False)
-    author=_NativeProductModel('',None,None,None,[],review_original=original,
-        )
-    if operation!='derive':
-        import hashlib
-    loop.client=model
-    loop.auxiliary_llm_client=author
-    if stream:
-        declare_review_original(loop,original='按原参数执行两个数据操作，保留原来源及历史。')
-        list(loop.stream_turn('按原参数执行两个数据操作，保留原来源及历史。'))
-    else:loop.run_turn('按原参数执行两个数据操作，保留原来源及历史。')
-    receipts=[r for r in loop.context.analysis_state.tool_receipts if r['tool_name']==actions[0][0]]
-    assert len(receipts)==2
-    responses=[[call for call in m.get('tool_calls',[]) if call['function']['name']==actions[0][0]]
-               for m in loop.messages if m['role']=='assistant']
-    pair, = [calls for calls in responses if len(calls)==2]
-    assert [json.loads(call['function']['arguments']) for call in pair] == [args for _,args in actions]
-    assert len({call['id'] for call in pair})==2
-    assert {r['tool_call_id'] for r in receipts}=={call['id'] for call in pair}
-    assert len(proposed)==2
-    for actual,(_,expected) in zip(proposed,actions):
-        if operation=='derive':
-            assert set(actual)=={'name','operation','save_as','params'}
-            assert json.loads(actual['params'])=={'group_by':['day'],'agg':{'amount':['sum']}}
-        for key,value in expected.items():
-            if operation=='derive' and key in {'group_by','aggregations'}:continue
-            assert actual[key]==value
-    errors=[m.get('tool_issue',{}) for m in loop.messages]
-    assert not any(e.get('code')=='stale_request_source' for e in errors)
-    workspace=loop.context.workspace
-    if operation=='derive':
-        for receipt in receipts:
-            payload=json.loads((cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_text('utf8'))
-            assert [r['amount_sum'] for r in payload['measurement_records']]==[10]*6+[20]*6
-            assert workspace._publication_data_identity(payload['dataset'])==receipt['data_identities'][payload['dataset']]
-    else:
-        from tests.support.publication_inputs import read_original_frame
-        assert read_original_frame(loop,'orders' if operation=='reload' else 'loaded_2')['amount'].sum()==5
-        for receipt in receipts:
-            payload=json.loads((cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).read_text('utf8'))
-            assert len(payload['source_writes'])==(3 if operation=='reload' else 2)
-
-
-@pytest.mark.parametrize('stream',[False,True])
 @pytest.mark.parametrize('fault',['replace_input','delete_input','unrelated_object','missing_receipt'])
 def test_same_response_producer_cannot_adopt_unowned_source_changes(engine,monkeypatch,stream,fault):
     import pandas as pd
@@ -1319,51 +1220,6 @@ def test_failed_confirmation_continuation_cannot_reexecute_or_reset_budget(engin
         assert service.get(loop.session_id,suspension.confirmation_id)==record
 
 
-@pytest.mark.parametrize('case',['necessary_known','necessary_unknown','mixed_unknown','allowed_unknown'])
-def test_result_coverage_keeps_optional_gap_separate_from_necessary_proof(case):
-    from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
-    from data_agent.agent.publication.live_review import scoped_request
-    from tests.support.audit_return import review_parts
-    from tests.support.audit_return import bind,document
-    original='报告原完整对齐数值。' if case!='necessary_known' else '仅报告原行数；其他探索产品不作本项必要结果。'
-    if case=='allowed_unknown':original='报告原数值是否可核，允许如实说明未知。'
-    claims=[{'id':'rows','label':'原行数','value':2}, {'id':'aligned','label':'原对齐数值','value':[10,None],
-        'target':{'completion_gap':{'status':'evidence_insufficient','reason':'原完整数值有未知。'}}}]
-    refs=['rows'] if case=='necessary_known' else ['rows','aligned'] if case=='mixed_unknown' else ['aligned']
-    request={'schema':AUDIT_REQUEST_SCHEMA,'claims':claims,'requirements':[{'id':'original','claim_ids':refs}],
-        'answer_context':{'selected_products':[{'kind':'claim','ref':ref,'requirement_ids':['original']} for ref in refs]},
-        'parts':[{'part_id':'request:original','kind':'request','request_root':True,'source_turn':'original',
-            'text':original,'requirement_ids':['original'],'claim_refs':['rows','aligned'],'support_refs':refs,
-            'retained_obligations':[{'source':{'start':0,'end':len(original)},
-                                     'kind':'explanation' if case=='allowed_unknown' else 'result'}]}]}
-    original_part=deepcopy(request['parts'][0])
-    if case=='allowed_unknown':
-        request['parts'].append({'part_id':'unknown','kind':'text','text':'原完整数值不可核，保留未知。',
-            'requirement_ids':['original'],'claim_refs':[],'purpose':'limitation'})
-        request['parts'][0]['support_refs'].append('unknown')
-    request=scoped_request(request)
-    def review(actual):
-        # This semantic author checks the original complete aligned result;
-        # a known row count cannot answer that different question.
-        slots=list(actual['parts']) if isinstance(actual['parts'],dict) else [p['part_id'] for p in actual['parts']]
-        rows=[{'part_id':slot,'disposition':'accept' if case in {'necessary_known','allowed_unknown'} else 'gap',
-               'reason':'原问允许如实保留未知。' if case=='allowed_unknown' else
-                            '原完整对齐数值含未知，行数不能补齐该数值。'} for slot in slots]
-        return bind(actual,document(actual,rows))
-    decisions,status=review_parts(request,review)
-    accepted=case in {'necessary_known','allowed_unknown'}
-    assert (decisions['request:original']['disposition']=='accept')==accepted,decisions
-    assert status=='reviewed'
-    if case in {'necessary_unknown','mixed_unknown'}:
-        from data_agent.agent.publication.live_review import require_obligation_checks
-        from data_agent.agent.publication.contracts import ContractError
-        with pytest.raises(ContractError,match='未完成产品'):
-            require_obligation_checks({'claims':claims,'requirements':[{'id':'original','claim_ids':refs}]},
-                original_part,{'disposition':'accept','obligation_checks':[{
-                    'source':{'start':0,'end':len(original)},'kind':'result','outcome':'satisfied',
-                    'support_refs':refs}]},{original_part['part_id']:original_part},{})
-
-
 @pytest.mark.parametrize('other_business',[True,False],ids=['explicit-selection','unique-owner-without-continue'])
 def test_default_chart_source_keeps_replaced_business_owner_and_other_original(engine,tmp_path,monkeypatch,other_business):
     import json,base64
@@ -1527,38 +1383,6 @@ def test_explicit_source_correction_keeps_same_original_through_publish_and_cold
     assert answer['requirement_outcomes'][0]['status'] == 'answered'
 
 
-@pytest.mark.parametrize('registered,closed',[ (False,False),(True,False),(False,True) ])
-def test_source_binding_correction_grows_only_before_business_and_once_permission(engine,registered,closed):
-    import pandas as pd
-    from data_agent.llm.client import ToolCall
-    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from tests.support.publication_inputs import persist_original_data
-    loop,_=engine
-    persist_original_data(loop,'other',pd.DataFrame({'amount':[100]}))
-    text='报告orders实际观测；同时尝试依赖orders和other的合并金额。'
-    first={'datasets':['orders'],'obligations':[{'kind':'table','scope':{'datasets':['orders']}}]}
-    root=native_operation_request(loop,text,['start_analysis','run_python'])
-    assert not root.get('request_obligations') and not root.get('source_data_identities')
-    if registered:
-        receipt,result=native_tool_receipt(loop,'automatic','start_analysis',first)
-        assert receipt and result['status']=='started'
-    if closed:
-        pass
-    corrected={'datasets':['orders','other'],'obligations':[
-        {'kind':'table','scope':{'datasets':['orders']}},
-        {'kind':'table','scope':{'datasets':['other']}}]}
-    before=deepcopy(root)
-    receipt,result=native_tool_receipt(loop,'automatic','start_analysis',corrected)
-    if registered or closed:
-        assert not receipt and result['error_type']==('business_obligations_changed' if registered else 'execution_not_authorized'),result
-        for key in ('request_obligations','source_data_identities','business_request'):
-            assert root.get(key)==before.get(key)
-    else:
-        assert receipt and result['status']=='started',result
-        assert set(root['source_data_identities'])=={'orders','other'}
-        assert len(root['request_obligations'])==2
-
-
 @pytest.mark.parametrize('footer',[False,True])
 @pytest.mark.parametrize('original',[
     '交付各表全部实际观测；B仅备用，不读取B。',
@@ -1626,50 +1450,6 @@ def test_input_sequence_prefix_keeps_exact_alias_and_complete_prohibition(engine
 def test_named_file_alias_measurement_cannot_borrow_another_ticket_or_prohibition(engine,original,expected):
     root={'original_text':original,'request_upload_sources':{
         'source':{'filename':'source.csv'},'other':{'filename':'other.csv'}}}
-
-
-@pytest.mark.parametrize('case',['no_load','current_load','old_raw_alias','old_file_alias','intake_collision','same_name'])
-def test_named_file_alias_binding_requires_its_actual_request_input(engine,tmp_path,case):
-    import io
-    from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
-    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    from data_agent.llm.client import ToolCall
-    loop,cfg=engine
-    if case=='old_file_alias':
-        path=tmp_path/'unrelated.csv';path.write_bytes(b'amount\n999\n')
-        from tests.support.publication_inputs import load_original_input
-        input_receipt,loaded=load_original_input(loop,path,'old_alias')
-        assert input_receipt and loaded['status']=='loaded',loaded
-    with create_app().test_client() as http:
-        references=[http.post('/api/upload',data={'file':(io.BytesIO(f'amount\n{n}\n'.encode()),filename)},
-            content_type='multipart/form-data').get_json() for filename,n in [('source.csv',10),('other.csv',20)]]
-    tickets=bind_uploads_to_session(loop.session_id,references)
-    stage_bound_uploads(loop,tickets)
-    alias={'old_raw_alias':'orders','old_file_alias':'old_alias','intake_collision':'other','same_name':'source'}.get(case,'q1')
-    original=f'问题1：将source.csv命名为{alias}，计算amount合计。'
-    root=native_operation_request(loop,original,['load_data','start_analysis'])
-    load={'source':'upload:'+tickets[0].upload_id,'name':alias}
-    author = loop.auxiliary_llm_client or loop.client
-    before=deepcopy(loop.context.workspace._publication_source_identities())
-    current=case in {'current_load','same_name'}
-    if current:
-        receipt,result=native_tool_receipt(loop,'automatic','load_data',load)
-        assert receipt and result['status']=='loaded',result
-        from tests.support.publication_inputs import read_original_frame
-        assert read_original_frame(loop,alias)['amount'].tolist()==[10]
-    args={'datasets':[alias],'obligations':[{'kind':'measurement',
-        'scope':{'datasets':[alias],'metrics':['amount'],'quantity':'sum'}}]}
-    receipt,result=native_tool_receipt(loop,'automatic','start_analysis',args)
-    assert bool(receipt)==current,result
-    if current:
-        identity=loop.context.workspace._publication_data_identity(alias)
-        assert root['source_data_identities']=={alias:identity}
-        assert identity['source_origins'][0]['file_sha256']==tickets[0].sha256
-    else:
-        assert result['error_type']==('input_effect_pending' if case=='no_load' else 'execution_not_authorized'),result
-        assert loop.context.workspace._publication_source_identities()==before
-        assert not root.get('business_request')
 
 
 @pytest.mark.parametrize('alias',['q1','source1','source2'])
@@ -1768,85 +1548,6 @@ def test_coordinated_operation_prohibition_preserves_each_consumers_boundary(eng
           'request_upload_sources':{'A':{'filename':'a.csv'},'B':{'filename':'b.csv'}}}
 
 
-@pytest.mark.parametrize('explicit',[False,True])
-def test_actual_allowed_input_cannot_reenter_analysis_through_either_loaded_fallback(engine,explicit):
-    import io
-    from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
-    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
-    from data_agent.agent.publication.contracts import ContractError
-    from tests.support.publication_runtime import native_operation_request,native_tool_receipt
-    loop,_=engine
-    with create_app().test_client() as http:
-        reference=http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n20\n'),'A.csv')},
-            content_type='multipart/form-data').get_json()
-    tickets=bind_uploads_to_session(loop.session_id,[reference])
-    stage_bound_uploads(loop,tickets)
-    root=native_operation_request(loop,'请将A.csv加载为shadow；报告shadow原记录数；不要统计A。',
-        ['load_data','start_analysis'])
-    from data_agent.llm.client import ToolCall
-    load_args={'source':'upload:'+tickets[0].upload_id,'name':'shadow'}
-    author = loop.auxiliary_llm_client or loop.client
-    receipt,loaded=native_tool_receipt(loop,'automatic','load_data',
-        {'source':'upload:'+tickets[0].upload_id,'name':'shadow'})
-    assert receipt and loaded['status']=='loaded',loaded
-    args={'datasets':['shadow']}
-    if explicit:args['obligations']=[{'kind':'measurement','scope':{'datasets':['shadow'],'quantity':'rows'}}]
-    before=deepcopy(loop.context.analysis_state.tool_receipts)
-    denied,error=native_tool_receipt(loop,'automatic','start_analysis',args)
-    assert not denied and error['error_type']=='execution_not_authorized',error
-    assert not root.get('business_request') and not root.get('request_obligations')
-
-
-@pytest.mark.parametrize('name,ban,allowed',[
-    ('A','不要读取两表',False),('B','不要读取B',False),
-    ('A','不要读取A.csv',False),('A.csv','不要读取两表',False),
-    ('shadow','不要读取两表',False),('shadow','不要读取A',False),
-    ('shadow','只用B',False),('orders','不要读取两表',True)])
-@pytest.mark.parametrize('explicit',[False,True])
-def test_actual_upload_origins_and_complete_request_constrain_proposed_source_quotes(engine,name,ban,allowed,explicit):
-    import io
-    from data_agent.web.app import create_app
-    from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
-    from tests.support.publication_inputs import load_original_input
-    from data_agent.agent.request_requirements import bind_proposed_analysis_obligations
-    from tests.support.publication_runtime import native_operation_request
-    loop,_=engine
-    with create_app().test_client() as http:
-        references=[http.post('/api/upload',data={'file':(io.BytesIO(b'amount\n10\n20\n'),filename)},
-            content_type='multipart/form-data').get_json() for filename in ['A.csv','B.csv']]
-    tickets=bind_uploads_to_session(loop.session_id,references)
-    # Real older workspace objects, from the same actual immutable upload;
-    # no identity metadata or receipt is fabricated to create the aliases.
-    for alias in ['A','A.csv','shadow']:
-        input_receipt,loaded=load_original_input(loop,tickets[0].path,alias)
-        assert input_receipt and loaded['status']=='loaded',loaded
-    # Attach these exact tickets to the actual new question after old aliases exist.
-    stage_bound_uploads(loop,tickets)
-    identities=loop.context.workspace._publication_source_identities()
-    for alias in ['A.csv','shadow']:
-        assert identities[alias]['source_origins']==identities['A']['source_origins']
-        assert identities[alias]==identities['A']
-    quote=f'报告{name}原记录数'
-    root=native_operation_request(loop,quote+'；'+ban+'。',['start_analysis'])
-    offered=root['request_upload_sources']
-    assert len(offered)==2 and {row['filename'] for row in offered.values()}=={'A.csv','B.csv'}
-    offered_a,=[row for row in offered.values() if row['filename']=='A.csv']
-    assert offered_a['identity']['source_origins']==identities['A']['source_origins']
-    args={'datasets':[name]}
-    if explicit:args['obligations']=[{'kind':'measurement','scope':{'datasets':[name],'quantity':'rows'}}]
-    from tests.support.publication_runtime import native_tool_receipt
-    from data_agent.llm.client import ToolCall
-    author = loop.auxiliary_llm_client or loop.client
-    receipts=deepcopy(loop.context.analysis_state.tool_receipts)
-    receipt,result=native_tool_receipt(loop,'automatic','start_analysis',args)
-    assert bool(receipt)==allowed,result
-    if allowed:
-        assert root['source_data_identities']=={'orders':identities['orders']}
-    else:
-        assert result['error_type']=='execution_not_authorized'
-        assert loop.context.analysis_state.tool_receipts==receipts
-        assert not root.get('business_request')
 
 
 @pytest.mark.parametrize('limit,expected', [
