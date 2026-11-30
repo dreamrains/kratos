@@ -52,7 +52,8 @@ def test_original_year_window_keeps_all_current_curve_observations(engine):
     assert len(points)==365 and [c['value'] for c in points]==[p['y'] for p in result['points']]
     assert points[-1]['value']==round(.5*365**(-.4),4)
     assert len(host.as_dict()['requirements'][0]['claim_ids'])==365>128
-    answer=compose_component(PublicationService(host),sections=[]).as_dict()
+    answer=compose_component(PublicationService(host),
+        selected={('claim', cid): [requirement['id']] for cid in scalar_ids}).as_dict()
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']
     assert {t['ref'] for t in answer['render_trace'] if t['kind']=='claim'}==set(host.as_dict()['requirements'][0]['claim_ids'])
     assert answer['source_snapshot']['claims']==host.as_dict()['claims']

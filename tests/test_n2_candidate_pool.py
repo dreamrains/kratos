@@ -22,14 +22,14 @@ def _available(*claims, artifacts=(), effects=()):
             'effect': {e['id']: e for e in effects}}
 
 
-def test_pool_unions_required_declared_direct_and_prior():
-    claims = [_claim('c_req'), _claim('c_decl'), _claim('c_direct'), _claim('c_prior')]
+def test_pool_unions_required_declared_and_prior():
+    # direct_product_refs exited with the default product role (722dd122).
+    claims = [_claim('c_req'), _claim('c_decl'), _claim('c_prior')]
     requirements = [_req(claim_ids=['c_req'], product_claim_ids=['c_decl'],
-                         direct_product_refs=['c_direct'],
                          prior_deliveries=[{'answer_id': 'a1', 'products': {
                              'claim': ['c_prior'], 'artifact': [], 'effect': []}}])]
     pool = candidate_products(requirements, _available(*claims))
-    assert {ref for kind, ref in pool if kind == 'claim'} == {'c_req', 'c_decl', 'c_direct', 'c_prior'}
+    assert {ref for kind, ref in pool if kind == 'claim'} == {'c_req', 'c_decl', 'c_prior'}
 
 
 def test_pool_keeps_any_requirement_claim_semantics():

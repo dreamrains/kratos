@@ -108,7 +108,8 @@ def test_actual_describe_and_compare_are_combined_without_builder_precedence(eng
         "open_purposes":[],"artifact_ids":[],"gap":None,"withdrawn":False}
     snap=freeze_host_snapshot(session_id=loop.session_id,turn_id="t1",history_revision=1,requirement_revision=1,mode="analysis",
         requirements=[req],claims=facts,artifacts=[],data_identities={"orders":loop.context.workspace.get_data_identity("orders")})
-    answer=compose_component(PublicationService(snap), sections=_component_json.loads('{}').get('sections', [])).as_dict()
+    # The author selects every measured claim of the request; no product enters by a default role.
+    answer=compose_component(PublicationService(snap), selected={('claim', c['id']): ['r1'] for c in facts}).as_dict()
     assert answer["requirement_outcomes"][0]["status"]=="answered"
     assert {r["ref"] for r in answer["render_trace"] if r["kind"]=="claim"}=={c["id"] for c in facts}
 

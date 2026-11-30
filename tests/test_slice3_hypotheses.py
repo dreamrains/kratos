@@ -1147,9 +1147,8 @@ def qualify_hypothesis_receipt_boundaries(loop,answer,reviewer,monkeypatch):
     return dict(phases=phases,original_dispatch=dispatch,original_answer=reference,Provider=0)
 
 
-@pytest.mark.parametrize('selection', ['omitted', 'empty'])
 @pytest.mark.parametrize('case', ['permitted_unknown', 'proof_unresolved', 'refuted', 'audit_unavailable'])
-def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exact_cold_answer(engine, tmp_path, case, selection):
+def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exact_cold_answer(engine, tmp_path, case):
     statement = 'sales的两期amount合计相等。' if case=='refuted' else '渠道构成导致sales的amount变化。'
     question = ('检验两期合计相等的命题，允许有据反驳。' if case=='refuted' else
                 '证明渠道构成导致变化，未决时必须保留未完成。' if case=='proof_unresolved' else
@@ -1159,16 +1158,10 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
     declaration = dict(kind='hypothesis', scope=dict(datasets=['sales'], metrics=['amount']))
     actions = [('start_analysis',dict(datasets=['sales'],obligations=[dict(declaration,source_ref='$original_message')])),('propose_hypotheses', dict(data='sales', candidates=[dict(statement=statement,
         claim_type='descriptive' if case=='refuted' else 'causal', target_metrics=['amount'])]))]
-    class Author(_NativeOriginalModel):
-        def chat(self, messages, system='', **kwargs):
-            returned = super().chat(messages, system=system, **kwargs)
-            if returned.tool_calls and returned.tool_calls[0].name == 'submit_answer':
-                terminal = returned.tool_calls[0].arguments
-                assert terminal['products'] == []
-                if selection == 'omitted':
-                    del terminal['products']
-            return returned
-    author = Author(content, 'sales', 'compare_periods', args, [declaration], actions)
+    # A relation names its measured evidence in claim_refs but renders no product by itself:
+    # the author selects the measured product in every case; the once review decides the relation.
+    author = _NativeOriginalModel(content, 'sales', 'compare_periods', args, [declaration], actions,
+        product_filters=[{'kind': 'claim', 'tool': 'compare_periods'}])
     class Review(_HOriginalPublicReview):
         def chat(self, messages, system='', tools=None, **kwargs):
             from data_agent.agent.publication.live_review import INSTRUCTIONS
@@ -1194,10 +1187,11 @@ def test_current_hypothesis_mode_formal_delivery_keeps_original_strength_and_exa
         assert outcome['status']=='answered'
         assert relation['disposition']=='accepted' and relation['semantic_reviewed'] is True
         assert relation['relation']==('refuted' if case=='refuted' else 'unresolved')
-        assert relation['delivery_ids']
+        # The delivery ledger exited (P1-01); an accepted relation carries its reviewed evidence.
+        assert relation['evidence_refs'] and measurement['id'] in relation['claim_refs']
     else:
         assert outcome['status']!='answered' and relation['disposition']!='accepted'
-        assert not relation.get('delivery_ids')
+        assert relation.get('semantic_reviewed') is not True
     assert [name for name in author.calls if name not in {'tool_search','load_data'}]==['start_analysis','propose_hypotheses','compare_periods']
     assert not any(claim.get('derivation',{}).get('operator')=='hypothesis_relation' for claim in answer['source_snapshot']['claims'])
     cold = _h_original_cold_answer(loop, answer, [statement] if case in {'permitted_unknown','refuted'} else [])

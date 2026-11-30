@@ -80,7 +80,8 @@ def test_coverage_cannot_depend_on_rejected_missing_background_or_cyclic_support
 def test_only_required_action_removed_still_fails_without_clearing_correct_facts():
     req = dict(requirement(claims=['total'], purposes=['conditional_action']), source_request='交付总额及条件行动')
     host = snapshot(requirements=[req], claims=[claim()])
-    answer = compose_component(PublicationService(host, auditor=fixed_review([], ['reject'], coverage='reject')), sections=_component_json.loads(draft(host,[text_part('这段是唯一必要行动。','conditional_action',['total'])])).get('sections', [])).as_dict()
+    answer = compose_component(PublicationService(host, auditor=fixed_review([], ['reject'], coverage='reject')), sections=_component_json.loads(draft(host,[{'kind':'claim','ref':'total'},
+        text_part('这段是唯一必要行动。','conditional_action',['total'])])).get('sections', [])).as_dict()
     assert outcomes(answer)['r1']['status']=='partial'
     assert '120' in answer['body'] and '这段是唯一必要行动。' not in answer['body']
 
