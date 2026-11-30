@@ -123,7 +123,11 @@ def test_normal_modes_user_chain_s3_chart_modes(detached_engine, monkeypatch, ca
             return r
     if case not in _S3_MODES_REFUSE:
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=case not in _S3_MODES_REFUSE and case != 'heat_finite', preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case not in _S3_MODES_REFUSE else (), batch_actions=False)
+    # The author names the chart and, when it binds the source count as evidence, that count too.
+    specs = ([{'kind': 'chart', 'scope': {'datasets': ['experiment']}}] if case in _S3_MODES_REFUSE else [
+        {'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}},
+        {'kind': 'chart', 'scope': {'datasets': ['experiment']}}])
+    model = Model(content, 'experiment', 'create_chart', p, specs, expected_result_available=case not in _S3_MODES_REFUSE and case != 'heat_finite', preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case not in _S3_MODES_REFUSE else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
@@ -235,7 +239,11 @@ def test_normal_finite_chart_user_chain_s3_chart_finite(detached_engine, monkeyp
             return r
     if case != 'exact_noagg':
         p.update(purpose='evidence', evidence_ids='$source_count')
-    model = Model(content, 'experiment', 'create_chart', p, [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}], expected_result_available=not case.endswith('nonfinite'), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case != 'exact_noagg' else (), batch_actions=False)
+    # The author names the chart and the source count it used as evidence (no product enters by a default role).
+    specs = [{'kind': 'chart', 'scope': {'datasets': ['experiment']}}] if case == 'exact_noagg' else [
+        {'kind': 'measurement', 'scope': {'datasets': ['experiment'], 'quantity': 'rows'}},
+        {'kind': 'chart', 'scope': {'datasets': ['experiment']}}]
+    model = Model(content, 'experiment', 'create_chart', p, specs, expected_result_available=not case.endswith('nonfinite'), preparatory_calls=[('describe_dataset', {'name': 'experiment', 'record_count': True, 'sum_columns': []})] if case != 'exact_noagg' else (), batch_actions=False)
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = create_app()
     app.config['agent_manager'] = manager
