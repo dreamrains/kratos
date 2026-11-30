@@ -71,9 +71,14 @@ def _guidance(loop, *, purposes=('conditional_action',)):
     with use_agent_context(loop.context):
         current=snapshot_for_turn(loop,_save=False)
         read=loop.context.publication_read
-        rows=_independent_reviewed_text(answer,current.as_dict(),read.default_owners,
+        # The owners of the answer's own published products (no product enters by a default role).
+        from data_agent.agent.publication.deliveries import formal_product_owners
+        from data_agent.agent.publication.renderer import accepted_render_rows
+        accepted={}
+        for trace in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True):
+            accepted.setdefault((trace['kind'], trace['ref']), set()).update(trace['requirement_ids'])
+        rows=_independent_reviewed_text(answer,current.as_dict(),formal_product_owners(read.admissions, retained=accepted),
             state=loop.context.analysis_state,execution_texts=read.execution_texts,
-            current_disclosure=read.review_context.get('current_disclosure'),
             quantity_refs=read.quantity_refs,product_detail_paths=read.product_detail_paths)
     return build_view(answer,'turn')[0],[row for row in rows if row.get('purpose') in purposes]
 

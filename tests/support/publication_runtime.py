@@ -358,6 +358,8 @@ class _NativeProductModel:
         self.review_execution_data=set()
         self.terminal_content=deepcopy(terminal_content)
         self.product_filters=deepcopy(product_filters)
+        # Products the fixed author selected by its own specs; read by witnesses after a turn.
+        self.spec_selected=[]
         self.necessary_scope_proposal=deepcopy(necessary_scope_proposal)
         self.batch_actions=batch_actions
         self.coalesce_tools=frozenset()

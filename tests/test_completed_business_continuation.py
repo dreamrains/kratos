@@ -429,11 +429,13 @@ class ExactContinuationRewrite(_NativeProductModel):
         text = self.paragraph
         self.submitted_text = text
         start = text.index('180')
-        return Response(tool_calls=[ToolCall('rewrite_exact_continuation','submit_answer',{
-            'source_answer':slots[0], 'scope':'turn', 'audience':'plain',
-            'content':[{'purpose':'interpretation','text':text,
-                        'literal_references':[{'start':start,'end':start+3,'value':{'ref':ref}}]}]
-        })])
+        # The frozen entry is ordinary Markdown: the source is carried by the products the
+        # complete read made bindable, and the number by the exact scalar reference.
+        kept=[slot for slot,row in view.get('product_slots',{}).items()
+              if row.get('read_source') and self.answer['answer_id'] in row.get('accepted_answer_ids',())]
+        from tests.support.markdown_emitter import markdown_from_typed
+        return Response(text=markdown_from_typed({'products': kept, 'content': [
+            {'purpose':'interpretation','text': text[:start] + '[[value:%s]]' % ref + text[start+3:]}]}))
 
 
 def test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor(engine, monkeypatch):
