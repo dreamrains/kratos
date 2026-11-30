@@ -797,7 +797,7 @@ from data_agent.agent.publication.source_archives import verify_publication_sour
 from data_agent.agent.publication import products as product_owner
 from data_agent.agent.publication.products import _product_identities, _product_maps, _product_subject, _restrict_catalogue
 from data_agent.agent.publication import answer_source
-from data_agent.agent.publication.answer_source import _answer_origins, _baseline_expected_views, _baseline_product_views, _completed_source_change_requests, _review_context, _rewrite_candidates, source_lookups
+from data_agent.agent.publication.answer_source import _answer_origins, _baseline_expected_views, _baseline_product_views, _completed_source_change_requests, _review_context, _rewrite_candidates, build_view, source_lookups
 from data_agent.agent.publication.answer_source import current_rewrite_selection, selected_rewrite_basis
 
 class _PublicationRead(NamedTuple):
@@ -825,6 +825,7 @@ class _PublicationRead(NamedTuple):
     product_detail_paths: dict
     quantity_refs: tuple
     answer_reads: dict
+    read_products: dict
 
 @contextmanager
 def _publication_phase(loop, phase, *, draft_digest='', inclusive=False):
@@ -1225,6 +1226,24 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         loop, complete, canonical_products['claim'], read_relevant, rewrite=rewrite_selection,
         baseline_views=(_baseline_expected_views, _baseline_product_views),metadata_selection=metadata_selection,
         detail_paths=inherited_detail_paths, answer_reads=answer_reads)
+    # A complete read also makes that answer's published products bindable as
+    # its exact products. Currentness is settled here like any rewrite
+    # product; a read whose answer no longer re-qualifies stays context only.
+    read_products = {}
+    for row in read_sources:
+        if row.get('authorization') == 'rewrite_selection' or row['answer_id'] in read_products:
+            continue
+        try:
+            views = qualify(row['answer_ref'])
+        except ContractError as error:
+            if error.code != 'stale_answer_baseline':
+                raise
+            continue
+        published = {(product['kind'], product['ref']) for product in build_view(
+            read_relevant(row['answer_ref']), 'turn' if row['scope'] == 'raw' else row['scope'],
+            reads=answer_reads)[0]['products']}
+        read_products[row['answer_id']] = {kind: {ref: view for ref, view in rows.items() if (kind, ref) in published}
+                                           for kind, rows in views.items()}
     if any(row not in read_sources for row in verify_read_sources):
         raise ContractError('stale_answer_baseline', '准确原答的完整读取或原数量已经变化。')
     for row in verify_read_sources:
@@ -1283,7 +1302,8 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
         tuple(loop.context.turn_receipt_ids), tuple(r['id'] for r in state.tool_receipts),
         admissions, selected_products, native_checks,
         encode([req for req in state.answer_requirements if req.get('lifecycle_status') == 'active']),
-        None if archive_errors else tuple(archive_digests),metadata_selection,history_coverage,execution_texts,detail_paths,quantity_refs,answer_reads)
+        None if archive_errors else tuple(archive_digests),metadata_selection,history_coverage,execution_texts,detail_paths,quantity_refs,answer_reads,
+        read_products)
     return (snapshot, [baselines.get(aid) or candidates[aid] for aid in offered
                        if aid in baselines or aid in candidates]) if with_baselines else snapshot
 

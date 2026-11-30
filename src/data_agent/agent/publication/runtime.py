@@ -39,7 +39,7 @@ def _publication_prompt(loop, snapshot, baselines, base_prompt, *, rebind_repair
 登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。
 完成计算后不再调用工具，直接输出普通Markdown作为终稿；解释、限制及建议都写在正文里，下一步分析与条件性业务行动保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行。终稿经同一次审核、保存后成为正式答案；工具轮中的散文不会进入审核、保存或正式答案。
 终稿可选用三种写法：独立成段的[[product:产品槽名]]选择并插入该项准确产品；行内[[value:标量槽名]]引用answer_references中的标量或本次声明的派生值；正文第一个顶层围栏若为calculations，其内容是[{id,op,inputs}]数组，op限difference、ratio、percent_change、percentage_point_change、sum、product，输入只用真实标量名，声明须先于依赖它的引用。行内代码、代码围栏、引用和反斜杠转义中的标记保持字面。未解析的标记所在块保留诊断并交同一次审核，宿主不猜换对象。
-product_slots列出本轮已提供的产品，都不会自动进入答复，用产品标记选择才加入。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。改写旧答时直接写新正文，用产品与标量引用保留原答的实际结果，宿主据此确定所改写的原答且不重算；确有多个影响结果的候选时先用提问工具向用户确认。
+product_slots列出本轮已提供的产品，都不会自动进入答复，用产品标记选择才加入。类型、指标、窗口、单位与来源由宿主从回执绑定。必需结果未取得仍保留缺口。改写旧答时先按answer_details用read_file读完全文，读完后该答已发布且仍有效的产品列入product_slots（带read_source）；再直接写新正文，用产品与标量引用保留原答的实际结果，宿主据此确定所改写的原答且不重算，本轮另有新证据时读取的原答产品不能带入；确有多个影响结果的候选时先用提问工具向用户确认。
 展示选择不改变原请求义务、必要效果或完成标准。解释和条件建议沿原一次审核；保持单位、范围和证据强度，建议不表示已经执行。无需生成内部ID、SHA或revision。
 </accepted_answer_contract>
 """
@@ -102,7 +102,8 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
         'answer_materials是历史语境；body_in_history指本次messages（不计单独主system参数）的零基位置，同一原答正文只供一份。'
         '引用后宿主核当前来源、方法和正式成员，未引用的旧值不授当前事实。'
         '确有多个影响结果的候选时先用提问工具向用户确认，再引用所选原答。'
-        '用户明确查阅详情才按 answer_details 使用 read_file，普通改写不要求prepare、重选或强制分页。')
+        '要改写或重述某个旧答，先按 answer_details 用 read_file（view=accepted_answer，source_answer选该答槽）读完全文；'
+        '读完后该答已发布且仍有效的产品列入product_slots并标read_source，未读取的旧答只供语境，不能作为改写对象。')
     if read.rewrite_material is not None:
         context['rewrite_material'] = read.rewrite_material
     if carried:
@@ -141,18 +142,19 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
     context['product_slots'] = {}
     from data_agent.agent.publication.products import complete_product_groups
     complete_groups = complete_product_groups(available['claim'].values())
+    def slot_metadata(kind, ref):
+        p = available[kind][ref]
+        metadata = {k:deepcopy(p[k]) for k in ('label','scope','unit','target','limitations') if k in p}
+        if kind=='claim':
+            from .renderer import product_label
+            metadata['label']=product_label(p,allowed_paths=read.product_detail_paths.get(ref,[]))
+        if kind == 'claim' and 'target' in metadata:
+            metadata['target'] = _model_target(metadata['target'])
+        return metadata
     for kind in eligible:
         for ref in sorted(eligible[kind]):
-            p = available[kind][ref]
-            metadata = {k:deepcopy(p[k]) for k in ('label','scope','unit','target','limitations') if k in p}
-            if kind=='claim':
-                from .renderer import product_label
-                metadata['label']=product_label(p,allowed_paths=read.product_detail_paths.get(ref,[]))
-            if kind == 'claim' and 'target' in metadata:
-                metadata['target'] = _model_target(metadata['target'])
             context['product_slots']['product_'+str(len(context['product_slots']))] = {
-                'kind':kind, 'ref':ref,
-                **metadata}
+                'kind':kind, 'ref':ref, **slot_metadata(kind, ref)}
             origins = [record['answer_id'] for req in host['requirements'] for record in prior_delivery_records(req)
                        if ref in record['products'][kind]]
             if origins:
@@ -160,6 +162,25 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
             members = complete_groups.get(ref) if kind == 'claim' else None
             if members and set(members) <= eligible['claim']:
                 context['product_slots']['product_'+str(len(context['product_slots'])-1)]['members'] = members
+    # A complete read offers that exact old answer's published products as its
+    # own (read_source): the author binds them to re-express that answer; they
+    # never become this request's evidence. A product this request already
+    # offers keeps its own slot.
+    added = {'claims': [], 'artifacts': [], 'effects': []}
+    for aid, products in sorted(read.read_products.items()):
+        for kind, rows in products.items():
+            name = {'claim': 'claims', 'artifact': 'artifacts', 'effect': 'effects'}[kind]
+            for ref in sorted(rows):
+                if ref in eligible[kind]:
+                    continue
+                available[kind].setdefault(ref, rows[ref])
+                if ref not in {row['id'] for row in host[name]}:
+                    added[name].append(rows[ref])
+                context['product_slots']['product_'+str(len(context['product_slots']))] = {
+                    'kind':kind, 'ref':ref, **slot_metadata(kind, ref),
+                    'accepted_answer_ids':[aid], 'read_source':True}
+    offered_host = ({**host, **{name: [*host[name], *rows] for name, rows in added.items()}}
+                    if any(added.values()) else host)
     from data_agent.agent.publication.renderer import presentation_slots
     if current_request and current_request.get('business_request', {}).get('arguments', {}).get('readback'):
         context['readback_product_policy'] = ('readback.product_refs所指成员与同业务其他准确原答的获准正式成员都列在product_slots，'
@@ -278,7 +299,7 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
     qualified_quantities=set(read.quantity_refs)
     reference_catalog={key:row for key,row in reference_catalog.items()
         if row['kind'] not in {'quantity','coordinate','window_record'} or key in qualified_quantities}
-    positions = presentation_slots(host, context['product_slots'], identity=snapshot.digest,
+    positions = presentation_slots(offered_host, context['product_slots'], identity=snapshot.digest,
         product_detail_paths=read.product_detail_paths,
         include_execution_data=False,method_members=snapshot._method_members,
         reference_members=[{key:deepcopy(row[key]) for key in ('kind','claim_id','path')}

@@ -542,11 +542,11 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
     return binding
 
 
-def _bound_rewrite(loop, frame, view, bound, products):
+def _bound_rewrite(loop, frame, view, bound):
     """The one exact answer a Markdown draft re-expresses, or None.
 
-    The author names no source answer. A product that this request offers only
-    through an answer read this turn is reachable by binding it alone; in a
+    The author names no source answer. A product offered only through an
+    answer read this turn (read_source) is reachable by binding it alone; in a
     turn that produced no evidence, a draft binding such products of exactly
     one answer re-expresses it. A scalar citation renders through the public
     reference catalogue and carries no identity: an explanation of an old
@@ -561,7 +561,7 @@ def _bound_rewrite(loop, frame, view, bound, products):
         if item['kind'] != 'product':
             continue
         row = view.get('product_slots', {}).get(item['slot'], {})
-        if row.get('ref') not in products.get(row.get('kind'), {}):
+        if row.get('read_source'):
             origins.update(row.get('accepted_answer_ids', ()))
     if len(origins) != 1 or not origins <= read:
         return None
@@ -577,7 +577,7 @@ def _stage_rewrite(loop, frame, selection, view, products):
     ``selection`` is the host's own identification of the rewritten answer: its
     offered slot, the read scope and the presentation preference in force.
     """
-    _, original, baseline = frame._read_baseline(loop, selection['source_answer'])
+    ref, original, baseline = frame._read_baseline(loop, selection['source_answer'])
     material = view.get('rewrite_material') or view.get('answer_materials', {}).get(selection['source_answer'], {})
     material_matches = (material.get('answer_id') == baseline['answer_id']
         and (material.get('context_only') is True or all(material.get(key) == selection[key] for key in ('scope', 'audience')))
@@ -607,7 +607,7 @@ def _stage_rewrite(loop, frame, selection, view, products):
     loop.context.requirement_revision = state.requirement_revision
     loop._terminal_rewrite_staged = True
     loop._prompt_cache_dirty = True
-    return selection
+    return ref, original, baseline
 
 
 @contextmanager
@@ -616,11 +616,20 @@ def terminal_state_transaction(loop):
     state = loop.context.analysis_state
     before={key:deepcopy(getattr(state,key)) for key in
         ('answer_requirements','requirement_revision','updated_at')}
+    context_before = {key: deepcopy(getattr(loop.context, key)) for key in
+                      ('turn_requirement_ids', 'requirement_revision')}
+    # A staged rewrite advances the root and adds its style requirement; the
+    # frame is still validated against, and the revision decided from, this origin.
+    loop._terminal_rewrite_staged = False
+    loop._terminal_origin_state = before
     try:
         yield
     except BaseException:
         for key,value in before.items():setattr(state,key,deepcopy(value))
-        loop.context.requirement_revision=state.requirement_revision
+        for key, value in context_before.items():
+            setattr(loop.context, key, value)
+        loop._prompt_cache_dirty = True
+        loop._terminal_rewrite_staged = False
         state.save(touch=False)
         raise
 
@@ -703,6 +712,7 @@ def _prepare_terminal_draft(loop, response):
     offered_slots = {slot: offered[slot]['ref'] for slot in expand_reference_tables(view)}
     reference_catalog = {row['ref']: row['operand'] for slot, row in offered.items()
                          if slot in offered_slots}
+    rewrite = view.get('rewrite_material') or _bound_rewrite(loop, frame, view, bound)
     inline_content = {}
     for index,item in enumerate(raw['content']):
         if index in local_errors:
@@ -710,6 +720,10 @@ def _prepare_terminal_draft(loop, response):
         try:
             if 'product' in item and item['product'] not in slots:
                 raise ContractError('request_product_slot', '展示产品未在本次实际请求提供。', path=['product'])
+            if 'product' in item and slots[item['product']].get('read_source') and not (
+                    rewrite and rewrite['answer_id'] in slots[item['product']].get('accepted_answer_ids', ())):
+                # A read answer's product is kept only as that exact answer's rewrite.
+                raise ContractError('request_product_owner', '读取的原答产品只能随该原答的改写保留，不属于本次原请求的有效来源与业务。', path=['product'])
             compiled = None
             if 'runs' in item:
                 compiled = compile_runs([resolve_run_slots(run, offered_slots) for run in item['runs']],
@@ -733,7 +747,6 @@ def _prepare_terminal_draft(loop, response):
             local_errors[index] = exc
             local_diagnostics.append({'code': exc.code, 'reason': str(exc),
                 'path': ['content', index] + exc.path, 'part_id': f'content:{index}'})
-    rewrite = view.get('rewrite_material') or _bound_rewrite(loop, frame, view, bound, frozen_products)
     if not rewrite:
         from data_agent.agent.publication.answer_source import current_rewrite_selection
         root = _owned_request_context.current_request_root(loop.context.analysis_state, loop.messages)
@@ -751,7 +764,9 @@ def _prepare_terminal_draft(loop, response):
         rewrite_source = None
     # A rewrite shows the products of its source answer that the author
     # marked, like any other draft; nothing old is republished unmarked.
-    selections = list(raw.get('products', []))
+    held = {item['product'] for index,item in enumerate(raw['content'])
+            if index in local_errors and 'product' in item}
+    selections = [slot for slot in raw.get('products', []) if slot not in held]
     selections.extend(item['product'] for index,item in enumerate(raw['content'])
                       if index not in local_errors and 'product' in item)
     for slot in selections:
