@@ -15,6 +15,7 @@ from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHE
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 class TestUnitPollutionIsReceiptBound:
@@ -83,7 +84,7 @@ class TestUnitPollutionIsReceiptBound:
         before=snapshot.as_dict()['claims']
         if extra:
             bad={'content':[],**extra}
-            response=Response(tool_calls=[ToolCall('unit-override','submit_answer',bad)])
+            response=Response(text=markdown_from_typed(bad))
             response.request_frame=frame
             with pytest.raises(ContractError) as rejected:turns.prepare_terminal_draft(loop,response)
             assert rejected.value.code=='typed_terminal_schema' and rejected.value.path==[next(iter(extra))]
@@ -97,7 +98,7 @@ class TestUnitPollutionIsReceiptBound:
         prefix,suffix=text.split('120')
         content=[{'purpose':'interpretation','runs':[{'text':prefix},{'ref':slot},{'text':suffix}]}]
         products=[key for key,row in model_product_slots(view).items() if row['kind']=='claim' and row['ref']==claim['id']]
-        response=Response(tool_calls=[ToolCall('unit-terminal','submit_answer',{'content':content,'products':products})])
+        response=Response(text=markdown_from_typed({'content':content,'products':products}))
         response.request_frame=frame
         prepared=turns.prepare_terminal_draft(loop,response)
         calls=[]

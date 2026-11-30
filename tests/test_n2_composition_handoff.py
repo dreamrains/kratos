@@ -13,6 +13,7 @@ from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison_registration, sealed_file, run_original, ACTION
 from tests.test_n2_request_delivery import RemainingReview
 from tests.support.publication_runtime import published_refs
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 @pytest.mark.parametrize('excluded_issue', [False, True])
@@ -189,7 +190,7 @@ def test_original_illegal_replacements_first_feedback_then_one_legal_submission(
                 self.sent.append(deepcopy(messages))
                 args={'content':deepcopy(self.terminal_content),'products':[slot for slot,row in model_product_slots(view).items() if self.choose(row)]}
                 self.submissions.append(deepcopy(args))
-                return Response(tool_calls=[ToolCall('legal_full_recovery','submit_answer',args)])
+                return Response(text=markdown_from_typed(args))
             response=super().chat(messages,system=system,**kw)
             self.sent.append(deepcopy(messages))
             for call in response.tool_calls:

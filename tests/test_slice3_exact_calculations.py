@@ -31,6 +31,7 @@ from tests.support.slice3_publication import _joint_http_answer, _p1_original_ca
 from tests.test_trusted_publication_semantics import engine, execute
 from tests.support.publication_runtime import native_tool_receipt
 from tests.support.publication_inputs import persist_original_data
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 @pytest.mark.parametrize('route',['direct','registry'])
@@ -315,7 +316,7 @@ def test_original_p4_normal_exact_groups_and_single_review_joint_boundary(engine
             if case=='three_faults':items += [dict(purpose='interpretation',text=bad,value=99999),dict(purpose='interpretation',text=bad,claim_refs=['foreign_metric_scope'])]
             args={'content':items,'products':list(model_product_slots(view))}
             self.drafts.append(json.dumps(args));assert len(self.drafts)==2
-            return Response(tool_calls=[ToolCall('bounded_original_terminal','submit_answer',args)])
+            return Response(text=markdown_from_typed(args))
     model=Model();loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_p4_'+case)
     assert len(model.drafts)==2 and len(model.audits)==1 and loop._turn_finalization_recovery_used
     assert all(s not in answer['body'] for s in ['answer_bindings','FAKE_USER_PROTOCOL','FAKE_TOOL_PROTOCOL','snapshot_digest','99999']) and answer['requirement_outcomes'][0]['status']=='partial'
@@ -443,7 +444,7 @@ def test_original_cp22_23_24_26_normal_numbers_quotes_revision_same_saved_answer
                 # One authored correction of the malformed terminal JSON,
                 # using the new request frame and no second semantic review.
                 arguments=self.corrected_terminal;self.corrected_terminal=None;self.candidates+=1
-                return Response(tool_calls=[ToolCall('numeric_corrected_terminal','submit_answer',arguments)])
+                return Response(text=markdown_from_typed(arguments))
             response=super().chat(messages,system=system,**kw)
             if response.tool_calls and response.tool_calls[0].name=='submit_answer':
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])

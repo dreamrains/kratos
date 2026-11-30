@@ -74,7 +74,7 @@ class ContentOnlyContinuation(_NativeProductModel):
                           'replacements': [{'part_id': 'content:0',
                                             'content': {'purpose': 'interpretation', 'text': UNSUPPORTED_METHOD}}]}
                 self.repairs.append(deepcopy(repair))
-                return Response(tool_calls=[ToolCall('repair_continuation', 'submit_answer', repair)])
+                return Response(text=markdown_from_typed(repair))
         if '</accepted_answer_contract>\n' in system and not self.actions and any(value in self.terminal_content[0]['text'] for value in ('180','999')):
             view=self.main_views[-1]
             slot = original_completion_slot(view)

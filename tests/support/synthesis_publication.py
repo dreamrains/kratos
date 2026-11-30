@@ -12,6 +12,7 @@ from data_agent.agent.publication.service import PublicationService
 from tests.support.component_drafts import compose_component
 from tests.test_trusted_publication_runtime import draft as _v2_draft, request as _v2_request
 from tests.test_trusted_publication_semantics import execute as _v2_execute
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 def _v2_compare_args():
@@ -36,7 +37,7 @@ def _claim_override(loop,host,**fields):
     runtime.publication_prompt(loop)
     frame=RequestFrame.capture(loop,tools=loop._tools_for_current_round());loop._active_request_frame=frame
     proposal={'content':[],'products':[],**fields}
-    response=Response(tool_calls=[ToolCall('forbidden_fact_override','submit_answer',proposal)]);response.request_frame=frame
+    response=Response(text=markdown_from_typed(proposal));response.request_frame=frame
     with pytest.raises(ContractError) as rejected:prepare_terminal_draft(loop,response)
     assert rejected.value.code=='typed_terminal_schema' and rejected.value.path==[next(iter(fields))]
     assert response.tool_calls[0].arguments==proposal

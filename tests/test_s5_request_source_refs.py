@@ -10,6 +10,7 @@ import pytest
 
 from tests.test_trusted_publication_semantics import engine
 from tests.test_s5_method_parameters import _prepare, _actual_frame
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 def _admit(loop, frame, proposal, interface):
@@ -22,7 +23,7 @@ def _admit(loop, frame, proposal, interface):
         return result.data.get('code') if result.data.get('error') else None
     try:
         from data_agent.llm.client import Response, ToolCall
-        response=Response(tool_calls=[ToolCall('terminal','submit_answer',{'turn_proposal':proposal,'content':[]})])
+        response=Response(text=markdown_from_typed({'turn_proposal':proposal,'content':[]}))
         response.request_frame=frame
         prepare_terminal_draft(loop,response)
     except ContractError as exc:

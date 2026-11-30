@@ -16,6 +16,7 @@ from tests.test_trusted_publication_semantics import engine
 from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_n2_request_delivery import DirectMain
 from tests.support.publication_runtime import published_refs
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 class CurrentWindowAuthor(DirectMain):
@@ -118,7 +119,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(htt
                     and row.get('target',{}).get('dataset')==self.dataset
                     and row['target'].get('statistic') in {'rows','sum'}]
             self.proposals.append(deepcopy(args))
-            return Response(tool_calls=[ToolCall('inline_terminal','submit_answer',args)])
+            return Response(text=markdown_from_typed(args))
 
     class Reviewer(_NativeProductModel):
         def chat(self,messages,system='',tools=None,**kwargs):

@@ -17,6 +17,7 @@ import pytest
 from tests.support.publication_runtime import _NativeProductModel, draft, request, native_tool_receipt, native_operation_request, native_method_result, native_method_call
 from tests.support.publication_inputs import persist_original_data, read_original_frame
 from tests.support.source_units import external_source_write
+from tests.support.markdown_emitter import markdown_from_typed
 
 def _forbidden_inspection(loop,tool,phase):
     """A real successful producer first; then the exact public admission fault."""
@@ -1399,7 +1400,7 @@ def test_exact_python_output_uses_original_input_upper_bound_and_once_readonly_r
         positions = presentation_slots(host, {'selected': {'kind': 'effect', 'ref': effect['id']}}, identity=read.snapshot.digest, product_detail_paths=read.product_detail_paths)
         position, = [row for row in positions if row.get('readonly')]
         raw['presentation'] = [{'slot': position['slot'], 'text': '{"report":{"sum":999}}'}]
-    response = Response(tool_calls=[ToolCall('exact_output_only', 'submit_answer', raw)])
+    response = Response(text=markdown_from_typed(raw))
     response.request_frame = frame
     prepared = prepare_terminal_draft(loop, response)
     if case == 'forged_slot':
@@ -1557,7 +1558,7 @@ def test_python_from_daily_child_uses_original_source_instants_not_bucket_midnig
     reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration], expected_result_available=allowed)
     reviewer.review_execution_data = {encode({'total': 30.0})}
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('exact_child_output', 'submit_answer', {'products': selected, 'content': []})])
+    response = Response(text=markdown_from_typed({'products': selected, 'content': []}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and ('Python程序输出：' in body) is allowed

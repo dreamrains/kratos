@@ -27,6 +27,7 @@ from tests.support.native_method_cases import (
 from tests.support.native_publication_cases import _s1_register, _save_native_case_observation, declared_product_ids
 from tests.support.rendered_text import has_number, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 def test_original_year_window_keeps_all_current_curve_observations(engine):
@@ -1045,7 +1046,7 @@ def test_forecast_disclosure_uses_future_holdout_and_source_as_distinct_members_
     assert 'Alice' not in renderer.body
     reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('publish_forecast', 'submit_answer', {'products': [selected], 'content': []})])
+    response = Response(text=markdown_from_typed({'products': [selected], 'content': []}))
     response.request_frame = offered
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and '未校准' in body and ('Alice' not in body)
@@ -1166,7 +1167,7 @@ def test_forecast_single_future_operand_uses_its_actual_timestamp_without_refitt
     reviewer.review_presentations = {encode({key: heading[key] for key in ('owner', 'path', 'role')} | {'text': heading_text})}
     loop.auxiliary_llm_client = reviewer
     content = {'purpose': 'interpretation', 'runs': [{'text': 'Second future point: '}, {'ref': slot, 'decimals': 0}, {'text': '. The original prediction band remains uncalibrated; this is not an observed value.'}]}
-    response = Response(tool_calls=[ToolCall('only_actual_future_member', 'submit_answer', {'products': [], 'content': [content], 'presentation': [{'slot': heading['slot'], 'text': heading_text}]})])
+    response = Response(text=markdown_from_typed({'products': [], 'content': [content], 'presentation': [{'slot': heading['slot'], 'text': heading_text}]}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     if retain:
@@ -1409,7 +1410,7 @@ def test_actual_time_series_and_factor_method_roles_preserve_results_without_pri
     if inline:
         reviewer.review_texts = {'The actual finite sample count is 8.'}
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('formal_time_or_factor', 'submit_answer', {'products': selected, 'content': content})])
+    response = Response(text=markdown_from_typed({'products': selected, 'content': content}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and marker not in body

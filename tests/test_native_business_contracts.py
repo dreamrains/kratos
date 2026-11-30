@@ -36,6 +36,7 @@ assert published['transform_data']=={'version':'native_business_product.v1',
     'effect_adapter':'data_agent.agent.operation_effects.resolve_operation_effect',
     'kinds':['operation','measurement','table']}
 from data_agent.agent.publication import native
+from tests.support.markdown_emitter import markdown_from_typed
 assert MINIMAL_PRODUCT_CONTRACTS==original
 assert all(registry.capability_for(name)['output_contract']==value for name,value in published.items())
 print(json.dumps({'actual_tools':['run_python','transform_data'],'adapter_mutations':False}))
@@ -1661,14 +1662,14 @@ def test_original_total_survives_once_review_recovery_with_retired_document_requ
             if self.terminals == 1:
                 if recovery == 'shell_B':
                     return Response(text='{"schema":"forged","schema":"duplicate"}')
-                return Response(tool_calls=[ToolCall('bad_report_fragment', 'submit_answer', {'products': selected, 'content': [{'purpose': 'interpretation', 'runs': [{'ref': 'foreign_quantity'}]}]})])
+                return Response(text=markdown_from_typed({'products': selected, 'content': [{'purpose': 'interpretation', 'runs': [{'ref': 'foreign_quantity'}]}]}))
             content = {'purpose': 'interpretation', 'text': method}
             if recovery == 'part_repair':
                 tool = next((row.get('function', row) for row in kwargs['tools'] if row.get('function', row)['name'] == 'submit_answer'))
                 payload = {'repair_of': tool['parameters']['properties']['repair_of']['const'], 'replacements': [{'part_id': 'content:0', 'content': content}]}
             else:
                 payload = {'products': selected, 'content': [content]}
-            return Response(tool_calls=[ToolCall('recover_original_report', 'submit_answer', payload)])
+            return Response(text=markdown_from_typed(payload))
     author = Author()
     loop.client = loop.auxiliary_llm_client = author
     events = list(loop.stream_turn(QUESTION))

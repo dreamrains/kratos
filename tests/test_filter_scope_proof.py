@@ -24,6 +24,7 @@ import pandas as pd
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 CONDITION = "day >= '2026-09-07' and day <= '2026-09-12'"
@@ -634,7 +635,7 @@ class _LiteralProductViewMain:
             if wanted:
                 selected.append(slot)
         assert len(selected) == 1, ('One exact public product is required', selected, model_product_slots(view))
-        return Response(tool_calls=[ToolCall('view-normal-submit', 'submit_answer', {'content': [], 'products': selected})])
+        return Response(text=markdown_from_typed({'content': [], 'products': selected}))
 
 
 class _LiteralMeanViewReview:

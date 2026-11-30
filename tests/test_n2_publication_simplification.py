@@ -24,6 +24,7 @@ from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.test_shared_contract_normal_chains import engine as detached_engine
 from tests.support.publication_runtime import _NativeProductModel, published_refs
 from tests.test_n2_request_delivery import RemainingReview
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 SEALED = Path('artifacts/n2-natural-20261109-r1')
@@ -762,7 +763,7 @@ def test_original_six_required_charts_survive_missing_model_selections_and_one_r
             assert 'products' in tools[0]['parameters']['properties']
             repaired = {'content':deepcopy(author.terminal_content), 'products':[]}
             repairs.append({'feedback':feedback, 'arguments':deepcopy(repaired)})
-            return Response(tool_calls=[ToolCall('original_scope_repair', 'submit_answer', repaired)])
+            return Response(text=markdown_from_typed(repaired))
         response = original_chat(author, messages, system=system, tools=tools, **kwargs)
         for call in response.tool_calls:
             if call.name != 'submit_answer':

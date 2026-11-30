@@ -13,6 +13,7 @@ from tests.support.synthesis_publication import (
 )
 from tests.test_trusted_publication_runtime import request as _v2_request
 from tests.test_trusted_publication_semantics import engine, execute as _v2_execute
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 def test_constant_sample_does_not_license_data_origin_or_population_claims(engine):
@@ -340,7 +341,7 @@ def test_synthesis_keeps_each_sources_raw_contributions_fields_and_structural_un
     assert all((marker not in renderer.body for marker in ('PRIVATE_POPULATION_Alice', 'PRIVATE_GRAIN_Alice', 'PRIVATE_PARAMETER_Alice', 'PRIVATE_OTHER_Alice')))
     reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('publish_alignment', 'submit_answer', {'products': [selected], 'content': []})])
+    response = Response(text=markdown_from_typed({'products': [selected], 'content': []}))
     response.request_frame = offered
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and 'Alice' not in body and ('日标签' in body)

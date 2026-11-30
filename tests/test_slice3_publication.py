@@ -39,6 +39,7 @@ from tests.support.slice3_original_inputs import _n_audit_response
 from tests.support.slice3_publication import _joint_http_answer, _p1_original_call
 from tests.test_trusted_publication_semantics import engine
 from tests.test_shared_contract_normal_chains import engine as http_engine
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 @pytest.mark.parametrize('route', ['direct', 'registry', 'automatic'])
@@ -560,7 +561,7 @@ def test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_ex
             text='复购率未完成。'+('付费ARPU缺少全体有效用户分母，证据不足。' if case=='budget_missing' else '原请求保留；产品存在不代表正文已经交付。')
             args={'content':[{'purpose':'limitation','text':text}],'products':selected}
             self.drafts.append(args);assert len(self.drafts)==1
-            return Response(tool_calls=[ToolCall('p5_selected_terminal','submit_answer',args)])
+            return Response(text=markdown_from_typed(args))
     model=Model();model.content=content;frame=pd.DataFrame({'user':['a','a','b','c','c'],'amount':[10,20,30,15,25]});loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],sid);body=answer['body'];statuses=[v['status'] for v in answer['requirement_outcomes']]
     assert statuses==['partial']
     assert len(model.drafts)==1 and ('5' if case=='invalid_detail' else '100') in body
@@ -703,7 +704,7 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
         before_state = deepcopy(current_loop.context.analysis_state.__dict__)
         before_history = load_session(sid)
         for invalid_scope in ('project', 'global', '', None, 7):
-            invalid = Response(tool_calls=[ToolCall('invalid_scope', 'submit_answer', dict(source_answer='answer_0', audience='plain', scope=invalid_scope, content=[]))])
+            invalid = Response(text=markdown_from_typed(dict(source_answer='answer_0', audience='plain', scope=invalid_scope, content=[])))
             invalid.request_frame = frame
             with pytest.raises(ContractError) as rejected:
                 _authorize_terminal_source(current_loop, invalid)

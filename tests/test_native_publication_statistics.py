@@ -22,6 +22,7 @@ from tests.support.native_method_cases import (
 from tests.support.native_publication_cases import _s1_register, _save_native_case_observation, declared_product_ids
 from tests.support.rendered_text import has_matrix_cell, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 
@@ -884,7 +885,7 @@ def test_ab_original_group_order_and_unit_footer_follow_actual_output_roles_publ
     reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
     reviewer.review_texts = {'The exact second-minus-first difference is -16.'}
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('formal_ab_difference', 'submit_answer', {'products': [], 'content': [{'purpose': 'interpretation', 'runs': [{'text': 'The exact second-minus-first difference is '}, {'ref': slot, 'display': {'style': 'raw', 'decimals': 0}}, {'text': '.'}]}]})])
+    response = Response(text=markdown_from_typed({'products': [], 'content': [{'purpose': 'interpretation', 'runs': [{'text': 'The exact second-minus-first difference is '}, {'ref': slot, 'display': {'style': 'raw', 'decimals': 0}}, {'text': '.'}]}]}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and 'The exact second-minus-first difference is -16.' in body

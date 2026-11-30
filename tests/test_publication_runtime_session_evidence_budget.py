@@ -25,6 +25,7 @@ from tests.support.publication_runtime import (
 from tests.test_trusted_publication_semantics import engine, execute
 from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.support.publication_inputs import load_original_input
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 def _s3_budget_evidence(cfg):
@@ -383,7 +384,7 @@ def test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_m
     if behavior=='tool_again':return Response(tool_calls=[ToolCall('closed_attempt','top_n',self.args)])
     from tests.support.publication_runtime import public_product_slots
     view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
-    return Response(tool_calls=[ToolCall('budget_terminal','submit_answer',{'content':[],'products':public_product_slots(view,[{'kind':'claim','tool':'describe_dataset','statistic':'rows'}])})])
+    return Response(text=markdown_from_typed({'content':[],'products':public_product_slots(view,[{'kind':'claim','tool':'describe_dataset','statistic':'rows'}])}))
    return super().chat(messages,system=system,tools=tools,**kw)
  if behavior=='savefail':
   import data_agent.session.history as store

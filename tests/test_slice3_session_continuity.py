@@ -27,6 +27,7 @@ from tests.support.rendered_text import visible_text
 from tests.support.slice3_publication import _joint_http_answer
 from tests.test_trusted_publication_semantics import engine
 from tests.test_shared_contract_normal_chains import engine as http_engine
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 @pytest.mark.parametrize('response', ['skipped', 'cancelled'])
@@ -117,7 +118,7 @@ def test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_an
             if not self.attempted:
                 from data_agent.llm.client import ToolCall
                 self.attempted=True
-                response=Response(tool_calls=[ToolCall('foreign_answer_probe','submit_answer',{'source_answer': foreign_id, 'audience': 'analyst', 'scope': 'turn', 'content': []})])
+                response=Response(text=markdown_from_typed({'source_answer': foreign_id, 'audience': 'analyst', 'scope': 'turn', 'content': []}))
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 call=response.tool_calls[0]
                 self.probe_observation={'request_source':deepcopy(view['request_source']),

@@ -21,6 +21,7 @@ from tests.support.rendered_text import has_number, has_numeric_literal
 from tests.support.synthesis_publication import _host_answer, _v2_compare_args
 from tests.test_trusted_publication_runtime import draft as _v2_draft, request as _v2_request
 from tests.test_trusted_publication_semantics import engine, execute as _v2_execute
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 def test_terminal_publication_prepares_the_packet_and_rejects_unbound_comparison(engine):
@@ -235,7 +236,7 @@ def _v2_presentation_with_unit_rejection(engine, monkeypatch, text, check_stale=
             view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
             slots = view.get('answer_slots', {})
             if not slots:
-                return Response(tool_calls=[ToolCall('stale_unit_baseline', 'submit_answer', {'content': [{'purpose': 'limitation', 'text': '原接受答案来源版本已变化，不能复用原事实。'}]})])
+                return Response(text=markdown_from_typed({'content': [{'purpose': 'limitation', 'text': '原接受答案来源版本已变化，不能复用原事实。'}]}))
             return rewrite_response(view, source_answer=next((k for k, v in slots.items() if v == original['answer_id'])), audience='plain', scope='turn', content=[{'purpose': 'interpretation', 'text': '订单合计180块钱。'}], call_id='exact_unit_rewrite')
     loop.client = FollowClient()
     loop.auxiliary_llm_client = loop.client

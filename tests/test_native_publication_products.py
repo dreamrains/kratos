@@ -21,6 +21,7 @@ from tests.support.native_publication_cases import _s1_register, _save_native_ca
 from tests.support.publication_runtime import native_operation_request, native_tool_receipt
 from tests.support.rendered_text import has_number, table_rows, visible_text
 from tests.test_trusted_publication_semantics import engine, execute
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 @pytest.mark.parametrize("tool,args,key",[
@@ -82,7 +83,7 @@ def test_registered_python_product_uses_original_operands_and_model_cannot_repla
     frame=turns.RequestFrame.capture(loop,tools=loop._tools_for_current_round())
     loop._active_request_frame=frame
     bad={'content':[],'value':11400 if rate==.051 else 3200}
-    response=Response(tool_calls=[ToolCall('numeric-value-override','submit_answer',bad)])
+    response=Response(text=markdown_from_typed(bad))
     response.request_frame=frame
     before=deepcopy(loop.context.analysis_state.tool_receipts)
     # The actual offered terminal accepts product slots, never model values.
@@ -674,7 +675,7 @@ def test_selected_total_qualifies_each_saved_date_observation_separately(core_en
     assert all((value not in isolated for value in ('PRIVATE_SCOPE_Alice', 'PRIVATE_GRAIN_Alice', 'PRIVATE_PARAMETER_Alice', 'PRIVATE_OTHER_Alice')))
     reviewer = _NativeProductModel('', None, None, None, [], review_original=original, review_proposals=[declaration])
     loop.auxiliary_llm_client = reviewer
-    response = Response(tool_calls=[ToolCall('publish_total', 'submit_answer', {'products': [selected], 'content': []})])
+    response = Response(text=markdown_from_typed({'products': [selected], 'content': []}))
     response.request_frame = offered
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and has_numeric_literal(body, 30) and ('采集截止：未知' in body)

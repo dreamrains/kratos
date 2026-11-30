@@ -16,6 +16,7 @@ from data_agent.agent.publication.service import PublicationService
 from tests.support.synthesis_publication import _claim_override, _curve_actual, _host_answer
 from tests.test_trusted_publication_runtime import draft as _v2_draft, request as _v2_request
 from tests.test_trusted_publication_semantics import engine, execute as _v2_execute
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 def test_three_point_limited_curve_does_not_require_m02_fit_binding(engine):
@@ -336,7 +337,7 @@ def test_weighted_curve_outputs_do_not_inherit_all_private_input_fields(core_eng
         reference, = [slot for slot, row in expand_reference_tables(view).items() if row.get('claim_id') == leaf['id'] and row.get('path') == [] and (row['kind'] == 'quantity')]
         reviewer.review_texts = {'Selected curve value: 0.1.'}
         terminal = {'products': [], 'content': [{'purpose': 'interpretation', 'runs': [{'text': 'Selected curve value: '}, {'ref': reference, 'display': {'style': 'raw', 'decimals': 1}}, {'text': '.'}]}]}
-    response = Response(tool_calls=[ToolCall('weighted_terminal', 'submit_answer', terminal)])
+    response = Response(text=markdown_from_typed(terminal))
     response.request_frame = offered
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and has_numeric_literal(body, 0.1) and ('按显式人数列加权' in body)
@@ -580,7 +581,7 @@ def test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_di
         assert coordinate is not None
     required_point_ids = {claim['id'] for claim in claims if claim['basis_refs'][0]['result_path'] == ['points', 6, 'y']}
     selected = [key for key, row in model_product_slots(view).items() if row['kind'] == 'claim' and row['ref'] in required_point_ids] if selection == 'coordinate' else []
-    response = Response(tool_calls=[ToolCall('curve_point_method', 'submit_answer', {'products': selected, 'content': [{'purpose': 'interpretation', 'runs': runs}]})])
+    response = Response(text=markdown_from_typed({'products': selected, 'content': [{'purpose': 'interpretation', 'runs': runs}]}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert '| 纳入坐标点数 |' not in body and '| 该点实际纳入观测数 | 2 |' in body
@@ -826,7 +827,7 @@ def test_derived_curve_members_bind_native_parent_positions_and_original_clock_p
     selected = last if gap else middle
     review = _NativeProductModel('', None, None, None, [], expected_result_available=not gap, review_original=original_question, review_proposals=[declaration])
     loop.auxiliary_llm_client = review
-    response = Response(tool_calls=[ToolCall('native_parent_member', 'submit_answer', {'products': [slots[selected['id']]], 'content': []})])
+    response = Response(text=markdown_from_typed({'products': [slots[selected['id']]], 'content': []}))
     response.request_frame = frame
     body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
     assert error is None and has_numeric_literal(body, 160 if gap else 40) and (len(fits) == 3)

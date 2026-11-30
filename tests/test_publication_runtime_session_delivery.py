@@ -30,6 +30,7 @@ from tests.support.session_publication import (
 from tests.test_trusted_publication_runtime import _s3_distribution_id_save
 from tests.test_trusted_publication_semantics import engine
 from tests.test_shared_contract_normal_chains import engine as http_engine
+from tests.support.markdown_emitter import markdown_from_typed
 
 
 class _S3OriginalScopeProxy:
@@ -54,7 +55,7 @@ class _S3OriginalScopeFollowup(NativeRewriteModel):
   view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
   slots=[slot for slot,answer in view['answer_slots'].items() if answer==self.answer]
   assert len(slots)==1,'Exact originally requested accepted answer must be offered.'
-  return Response(tool_calls=[ToolCall('exact_original','submit_answer',dict(source_answer=slots[0],audience='plain',scope='turn',content=[]))])
+  return Response(text=markdown_from_typed(dict(source_answer=slots[0],audience='plain',scope='turn',content=[])))
 
 
 def test_s3_original_e02_receipt_scope_preserved_across_five_plans_and_exact_export(http_engine, monkeypatch):
