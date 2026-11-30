@@ -131,7 +131,8 @@ def test_hot_auto_save_preserves_changed_durable_source_and_c14_stops_next_read(
     from tests.support.source_units import external_source_write
     from tests.support.publication_runtime import native_tool_receipt
     loop,_=core_engine
-    author=authorize(loop,scope(operations=('inspection',)))
+    from tests.support.publication_runtime import kernel_request_frame
+    kernel_request_frame(loop,['preview_data'])
     rid,result=native_tool_receipt(loop,'registry','preview_data',{'name':'orders','n':1})
     assert rid and result['observation']['source_rows']==12 and result['data'][0]['amount']==10
     directory=get_config().sessions_resolved/loop.session_id

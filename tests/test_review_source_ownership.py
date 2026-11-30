@@ -456,7 +456,8 @@ def test_changed_disclosure_material_invalidates_service_cache_without_reopening
     from data_agent.agent.publication.contracts import ContractError
     from tests.support.publication_runtime import native_terminal_draft
     loop,_=core_engine
-    author=authorize(loop,scope())
+    from tests.support.publication_runtime import kernel_request_frame
+    kernel_request_frame(loop,['describe_dataset'])
     rid,result=native_tool_receipt(loop,'registry','describe_dataset',{'name':'orders','sum_columns':['amount']})
     assert rid and next(row['stats']['sum'] for row in result['field_statistics'] if row['name']=='amount')==180
     prepared=native_terminal_draft(loop)
