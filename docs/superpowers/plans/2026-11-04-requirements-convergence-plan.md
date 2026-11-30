@@ -604,6 +604,50 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 **⑤ 首包闭合最终表（2026-12-01 02:36，冻结HEAD `f1ff4c05`，`tmp/r/p101-full-final-fair`，1小时31分）：** **9,293节点，2,203失败／7,047通过／35跳过／1 xfail／7错误**（基线：9,622节点，2,523失败／6,976通过／117跳过／2 xfail／4错误）。**逐节点转移（共同9,277）：通过→通过6,654、失败→失败2,060、失败→通过295、通过→失败131、跳过→通过80、跳过→失败12、失败→跳过10、错误→错误4、通过→错误2、失败→错误1、失败→xfail 1。** **新增失败145（含通过→错误2），按文件：** slice3_inference_limits 16、synthesis_observation_bounds 7、slice3_request_scope 6、synthesis_provenance 6、native_producer_admission 6、native_business_completion 6、request_business_owner 5、publication_runtime_semantics 5、bounded_delivery_admission 5、unified_source_admission 4、slice3_method_tools 4、statistics 4、n2_publication_simplification 4、confirmation_statistical_scope 4，余为1–3个文件。这些新增绝大多数是同根因的夹具判据（读已删账本名/账本投影、或经`_open_answer`/`run`夹具直接发送已退役`obligations=`与C14许可域），与after-2/3/4的表一致；已核对并非同一节点在相邻运行间抖动（after-3→after-4仅1个偶发）。**跳过从117降到35**：80个原跳过节点现为通过（此前标为解决后待重表的见证已被重表），12个跳过变失败、10失败变跳过均具名。**退役345（仅基线有）**为P1-01/P4-11等删减的具名退出（不计通过）。**证据：** `tmp/r/p101-fair-runs/{before,after1,after2,after3,after4}`与本次`tmp/r/p101-full-final-fair`；两个公平工作树已unlink并移除，主树`tmp/`与`artifacts/`未受影响。**结论边界：** 首包生产退出（①P1-01 ②P4-07 ③P4-11）与§8.5改写链已由本节证据支持；**阶段验收仍须用户裁决**，因为仍有145个新增失败与约140个既有失败（多为purpose/N-series与账本判据夹具）未闭合，且真实Provider与浏览器验收不在本节范围。
 
+### 7.8 剩余工作盘点与后续任务计划（2026-12-01，依据§5.1、§7.5、§7.7与最终表）
+
+**依据与范围。** 以产品PRD（PROD-I04等）、发布PRD（PUB-07／11／CTX-05）、上下文PRD（DLG-04／08／10）、两份改进设计（生成→发布简化；n2c核心交付）与VP／IC／CP原需求为准。§5.1规定首包（第1步）＝P1直授与历史来源供料、P4作者／数字门／义务账本退出，并贯通“真实工具→一次审核→可靠保存”及其全部实际消费者；第2步以后（证据／方法／假设／建议接线、草稿控制、四类显示、配置与外围）属后续包。**本盘点只对首包作出判断，不对P2—P5整包签收。**
+
+#### 7.8.1 首包范围内已闭合（有直接证据）
+
+| 项 | 证据 |
+| --- | --- |
+| P1-01 必要范围与义务账本机器退出 | 生产：`722dd122`、`f9a2fd9c`；§7.5 P1-01行、§7.7③④ |
+| P1-01 `"default"`产品角色退出 | `722dd122`；只读回成员由作者标记选择 |
+| P4-01子步骤1—3与Markdown入口切换 | `584e87e2`、`b18cb36a`、`6ebf7aa0`、`e7fcecfe`；typed通道、finalization／wrap-up退出 |
+| P4-02 结算翻转与purpose记账退出 | `965e501f`、`91ef249e`；`complete = 审核接受覆盖 ∧ 无宿主缺口` |
+| P4-04 数字硬门退出（局部） | 入口／组成／默认文字三处拒绝删除；未绑定数字交一次审核 |
+| P4-07 块级保留／删除／同次有限纠正 | `506481d0`，四个在位见证通过 |
+| P4-11 读取触发载体 | `2c8a9448`、`2b2ee10f`、`a2d6eb5e`、`35347ed1`；CONS-04与重述解除xfail，§8.5原四问改写链通过（`459708b2`） |
+| 可靠保存的发布期丢弃（规则5） | `da883fbb`：发布被拒／取消／持久化失败不留改写关系 |
+
+#### 7.8.2 首包范围内的剩余（按阻塞程度排序）
+
+1. **C14许可域夹具构造器缺失（239节点，最大单一块）。** `scope(...)`（`{'decision':'allow','datasets':…,'operations':…,'parameter_limits':…}`）随C14退出后无定义，13个文件45处调用；其中11个文件44处同时以`permission['output_limits']`写C14输出限制。**判定：** 这些测试的**判据本身**是C14许可、披露与输出粒度——按§7.2.8／§7.2.22属随C14退出的机制，应逐个**具名退出**（记录原判据），而非重建等价夹具。**保留例外：** 同一文件中不依赖该判据的断言（如产品值、原问完成）应在退出时逐条确认已由其它在位见证覆盖。
+2. **`disclosure_exclusions`导入（128节点）。** 同上，C14披露排除的判据；3个文件（curves、files、chart_source等）直接读该函数。→ 具名退出，保留其中“成员行而非源上限”等可用现有`presentation_scope`表达的正例。
+3. **账本字段读取（207节点）：** `necessary_deliveries` 128、`execution_binding_ref` 56、`pending_deliveries` 14、`obligations` 6、`business_changes` 3。前两项是必要范围与派发绑定账本字段，随P1-01退出→具名退出；`execution_binding_ref`需先核是否为C14派发件（`operation_effects`仍保存派发原件时应改为读该属主）。
+4. **`authorize_existing_request`／`main`／`_Main(filters)`／`AgentLoop`解包等夹具残留（约120节点）：** 多为C14授权入口与已改名辅助。→ 重表到现行`kernel_request_frame`＋`WorkspaceScopeSnapshot`，或具名退出。
+5. **`'scope' is not defined`之外的“通过转失败”131节点**（`classify_regressions.py`已出清单）：已分类为 C_turn失败95（`turn_start…`签名，多为固定作者未按新载体改写）、D_期望拒绝消失57（DID NOT RAISE，其中10个为确认卡、41个为合同拒绝——需逐个区分“机制退出”与“守卫失效”）。→ 按文件逐一处置；**D类必须先判是否安全守卫失效**，不得作为机制退出。
+6. **N-series与synthesis家族残余（本段已从13→1）：** `test_n01_legal_d30_paraphrases_publish`1节点、`curves`若干（`already-failing`，含`_PublicationRead.projection`4、`delivery_projection`1、`disclosure_exclusions`27）。
+7. **上传别名4、rbo 11、统计4、`native_business_contracts` 24：** 逐个按首偏离处置（前两者已定位为对象选择路径未挂起与账本读数）。
+
+#### 7.8.3 首包外（P2—P5后续包，本阶段不实施）
+
+`P1-03／04／05／13／14／15／16`、`P2-01／02／06／07／10／12／14`、`P3-01—05／07—22`、`P4-03／05／06／08／09／10／13／14／15`、`P5-02—06／08／10／11／14／18—28`。其中`P2-04／05／08／15`、`P5-01／05／06／09`为“存量已退·待核”，只需核对退役后无新请求裁决入口，不需新建。`P5-12`为文档项，随本轮同步。
+
+#### 7.8.4 后续任务顺序（建议执行顺序，每步单独可验证）
+
+1. **第1批（清机制残留）**：`scope()`与`disclosure_exclusions`具名退出（367节点，须逐文件记录原判据与被保留断言）；`necessary_deliveries`／`pending_deliveries`具名退出。
+2. **第2批（恢复守卫）**：D类57个`DID NOT RAISE`逐个判定；确认真正失效的守卫要在同包补回（这是安全项，优先于任何计入“通过”的动作）。
+3. **第3批（夹具重表）**：`execution_binding_ref`改读派发原件属主；`authorize_existing_request`／`main`／`_Main`重表到现行执行入口；C类95个固定作者按新载体改写（参照`459708b2`与`6534f24a`的成功模式）。
+4. **第4批（剩余小族）**：N-series 1、curves残余、上传别名4、rbo 11、统计4、`native_business_contracts` 24。
+5. **闭包验证**：在冻结候选上跑一次完整`full-offline`（由我决定是否跑、何时跑），对基线出“新增／修复／退役”表；任何新增须具名归因。之后按§7.2.21在同一会话做实际HTTP与浏览器验收（需用户授权启动服务）。
+6. **§7.2.20的七轮真实协议检验**：仍须用户单独授权（120次物理Provider调用／7200秒窗口）。
+
+#### 7.8.5 完成声明规则（沿用§7.7与AGENTS.md）
+
+局部通过≠整包；具名退出≠通过；测试数量与入口接通不证明业务完成。每个批次须记录：原判据、处置方式（修复／重表／具名退出）、证据目录、以及是否有在位见证替代。D类守卫失效若无法在当期补回，必须在计划中标为**未闭合**，不得计入退出。
+
 ## 附录 A 逐文件与原函数验证处置
 
 原7.2.17表的独有输入／oracle／历史处置原字节见改前归档。下表给每个原记录的当前落点；类型规则不是批量删除许可，具体故障必须到其目标边界。旧自然语言权限／逐数字／句级／自动作者／文档导出等保证按C02及外围裁决具名改变，其余业务见证保留。两列中的原文件／函数名是追溯，不要求恢复已删公开名。
