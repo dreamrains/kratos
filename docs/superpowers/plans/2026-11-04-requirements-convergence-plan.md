@@ -635,6 +635,14 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 `P1-03／04／05／13／14／15／16`、`P2-01／02／06／07／10／12／14`、`P3-01—05／07—22`、`P4-03／05／06／08／09／10／13／14／15`、`P5-02—06／08／10／11／14／18—28`。其中`P2-04／05／08／15`、`P5-01／05／06／09`为“存量已退·待核”，只需核对退役后无新请求裁决入口，不需新建。`P5-12`为文档项，随本轮同步。
 
+#### 7.8.3a 本段新核实的三个事实（2026-12-01，`test_scoped_workspace_dispatch`）
+
+1. **夹具失效（已修，测试侧）：** `tests/support/workspace_scope.py::authorize_scope` 原调用 `loop._grant_session_sources()`，而该属主把**本会话全部已加载数据集**写入允许集合；于是测试自行放入的 `secret` 数据集被一并授权，越权负例不再触发。在 P1-01 直授模型下这是夹具与属主职责不匹配。现改为直接 `bind_dispatch` 命名集合（与生产 `_grant_session_sources` 构造的是同一个 `WorkspaceScopeSnapshot`）。
+2. **探针越权（已修，测试侧）：** `tests/support/scope_probe.py::require_session_scope` 同样先调 `_grant_session_sources()`，等于“先扩大范围再核对范围”。现只读当前 `workspace_scope`，不授予任何来源。
+3. **能力域空洞（未修，生产事实，须用户裁决）：** 无 `capability`（`capability=None`）的自定义工具，守卫不推断其数据集参数（`dataset_arguments_for_tool` 只在 `capability_id` 以 `data.`／`analysis.` 开头时提取，或命中显式参数名表）。已用最小探针复现：`plain_unclassified` 工具在 `allowed_datasets={'bound'}` 的范围内读取 `secret` 并写入工具消息。**基线与最终候选行为一致**（既有缺陷，非本包引入）。内置工具均声明 `data.*`／`analysis.*` 能力域，因此正常入口不受影响；但任何“无能力域但能触达工作区”的工具都是旁路。**待定：** 是否改为“无能力域即拒绝访问工作区”或“未声明能力域必须显式声明数据集参数”——这属于生产安全策略变更，按 AGENTS.md 须先讨论。
+4. **相关测试状态：** `test_scoped_workspace_dispatch.py` 27失败／32通过在基线与候选**逐节点一致**（22个通过节点两边相同），本轮夹具修复未改变其通过数，说明这27个的判据仍依赖已退出的C14授权语义或上述空洞；逐项处置归§7.8.4第2—3批。
+
+
 #### 7.8.4 后续任务顺序（建议执行顺序，每步单独可验证）
 
 1. **第1批（清机制残留）**：`scope()`与`disclosure_exclusions`具名退出（367节点，须逐文件记录原判据与被保留断言）；`necessary_deliveries`／`pending_deliveries`具名退出。

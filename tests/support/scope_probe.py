@@ -13,7 +13,7 @@ def require_session_scope(loop, name, arguments):
     from data_agent.agent.publication.contracts import ContractError
     from data_agent.tools.registry import registry
 
-    loop._grant_session_sources()
+    # Probe only: a probe that grants sources would re-admit the very dataset under test.
     scope = loop.context.workspace_scope
     result = ensure_tool_allowed_for_scope(
         registry, scope, name, dict(arguments), frozenset(loop.context.workspace.list_datasets()))

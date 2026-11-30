@@ -22,10 +22,18 @@ def assert_probe_reached(monkeypatch):
 
 
 def authorize_scope(loop,datasets=('bound',)):
-    """Bind this session's sources for a kernel call: the host grant, no author."""
+    """Bind exactly the named sources for a kernel call: an explicit component scope input.
+
+    The host grants this session's datasets as a whole; a scope witness that plants an
+    ungranted dataset must not have it admitted by that blanket grant, so this binds the
+    named set directly (the same WorkspaceScopeSnapshot the production grant builds).
+    """
     from tests.support.publication_runtime import kernel_request_frame
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot
     kernel_request_frame(loop,['preview_data','ask_user_question'],'仅允许明确来源 '+', '.join(datasets)+' 及受控原生操作，不授其他来源。')
-    loop._grant_session_sources()
+    loop._AgentLoop__context_operation('bind_dispatch', WorkspaceScopeSnapshot(
+        phase='execution', session_id=loop.session_id,
+        project_name=loop.context.project_name or '', allowed_datasets=frozenset(datasets)))
 
 
 def _install_unclassified_reader(monkeypatch, name: str) -> None:
