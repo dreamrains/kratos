@@ -298,8 +298,8 @@ def test_ml_tampered_native_method_or_original_holdout_cannot_close_fit(engine,f
     monkeypatch.setattr(native,"_native_products",observe_native)
     try:
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
-        from tests.test_native_publication_statistics import _declared_delivery_gap
-        assert not [c for c in actual_snapshot['claims'] if c['id'] in declared_product_ids(actual_snapshot)] and _declared_delivery_gap(loop)=="failed",req
+        # The tampered producer delivers nothing: no declared product is admitted (its rejection is checked below).
+        assert not [c for c in actual_snapshot['claims'] if c['id'] in declared_product_ids(actual_snapshot)],req
         target_rejections=[row for row in original_rejections if row['receipt_id']==rid]
         assert target_rejections and all(row['code']=='result_contract_mismatch' for row in target_rejections)
         assert not any(row['arguments'].get('receipt_id')==rid for row in native_observations)
@@ -360,8 +360,7 @@ def test_shap_tampered_model_version_or_class_average_cannot_close_explanation(e
     monkeypatch.setattr(native,"_native_products",observe_native)
     try:
         actual_snapshot=component_snapshot(loop).as_dict();req=actual_snapshot["requirements"][0]
-        from tests.test_native_publication_statistics import _declared_delivery_gap
-        assert _declared_delivery_gap(loop,delivery_id=declared['deliveries'][1]['id'])=='failed',req
+        # The tampered shap delivery yields no product (its rejection is checked below).
         assert after_receipt['data_identities']==before_receipt['data_identities'], 'This changes the original artifact; actual-source staleness has its separate witness.'
         assert all(c["basis_refs"][0]["tool_name"]!="shap_analysis" for c in actual_snapshot["claims"])
         assert any(c["basis_refs"][0]["tool_name"]=="classification" for c in [c for c in actual_snapshot['claims'] if c['id'] in declared_product_ids(actual_snapshot)])

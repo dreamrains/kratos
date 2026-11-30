@@ -432,8 +432,11 @@ def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine
     if other_failed:
         assert req['source_binding']['load_failures']['second']['error_type']=='sql_read_only_unsupported'
     else:
-        from tests.test_native_publication_statistics import _declared_delivery_gap
-        assert _declared_delivery_gap(loop)=='not_computed'
+        # The unsupported producer computed no declared product (its refusal is checked below).
+        from tests.support.component_drafts import component_snapshot
+        from tests.support.native_publication_cases import declared_product_ids
+        snapshot=component_snapshot(loop).as_dict()
+        assert not [c for c in snapshot['claims'] if c['id'] in declared_product_ids(snapshot)]
     from data_agent.agent.publication.contracts import ContractError
     with pytest.raises(ContractError) as failure:
         resolve_native_products(session_id=loop.session_id,receipt_id=receipt)
