@@ -251,7 +251,7 @@ def parse_author_markdown(text: str) -> AuthorDraft:
     return draft
 
 
-SCALAR_KINDS = frozenset({'quantity', 'coordinate', 'date', 'identifier', 'version', 'rule', 'request_literal'})
+SCALAR_KINDS = frozenset({'quantity', 'coordinate', 'date', 'identifier', 'version', 'rule', 'request_literal', 'execution_text'})
 
 
 def _joined(runs):
@@ -275,7 +275,9 @@ def bind_author_draft(draft: AuthorDraft, view: dict) -> dict:
     entry can hold that block back with a diagnostic; nothing similar is
     chosen in its place.
     """
-    references = view.get('answer_references') or {}
+    # The same slots the terminal freezes: the catalogue with its shared tables expanded.
+    from data_agent.agent.publication.answer_references import expand_reference_tables
+    references = expand_reference_tables(view)
     products = view.get('product_slots') or {}
     declared = {row['id'] for row in draft.calculations or ()}
     diagnostics = list(draft.diagnostics)

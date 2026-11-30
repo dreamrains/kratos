@@ -977,6 +977,7 @@ class AgentLoop:
         self._publication_review_metrics=None
         self._terminal_rewrite_staged = False
         self._terminal_origin_state = None
+        self._terminal_origin_context = None
         self._accepted_answer=None
         self.context.turn_receipt_ids = []
         self.context.turn_requirement_ids = []
@@ -2382,7 +2383,7 @@ class AgentLoop:
                 ]
 
             if terminal_response:
-                from data_agent.agent.publication.turns import prepare_terminal_draft
+                from data_agent.agent.publication.turns import discard_staged_rewrite, prepare_terminal_draft
                 from data_agent.agent.publication.contracts import ContractError
                 try:
                     final_text = prepare_terminal_draft(self, response)
@@ -2398,9 +2399,11 @@ class AgentLoop:
                 try:
                     final_text, _ = publish(self, final_text)
                 except ContractError as exc:
+                    discard_staged_rewrite(self)
                     yield {"type": "error", "message": str(exc), "code": exc.code, "path": exc.path}
                     return
                 if self._interrupt_event.is_set():
+                    discard_staged_rewrite(self)
                     yield {"type": "error", "message": "本轮已停止。", "code": "cancelled"}
                     return
                 assistant_msg["content"] = final_text
@@ -2414,6 +2417,7 @@ class AgentLoop:
                     return
                 persistence_error = self._persist_accepted_answer(assistant_msg, final_text)
                 if persistence_error:
+                    discard_staged_rewrite(self)
                     yield {"type": "error", "message": persistence_error}
                     return
                 yield {"type": "text_delta", "text": self._accepted_answer["body"], "turn_id": None}

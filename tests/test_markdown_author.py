@@ -183,7 +183,8 @@ def test_unknown_names_stay_literal_with_a_local_diagnostic_and_nothing_is_guess
     # each affected item carries its first problem and keeps the marker as text
     assert bound['content'][0]['issue'] == {'code': 'value_reference_unknown', 'name': 'q000000000',
                                            'reason': '引用不存在或不可读，不替换成相似对象。'}
-    assert bound['content'][0]['runs'] == [{'text': '合计 [[value:q000000000]] 与 [[value:t5t5t5t5t5]]。'}]
+    # The offered execution text binds as the contract says ('可用[[value:标量槽名]]引用'); only the unknown name stays literal.
+    assert bound['content'][0]['runs'] == [{'text': '合计 [[value:q000000000]] 与 '}, {'ref': 't5t5t5t5t5'}, {'text': '。'}]
     assert bound['products'] == [] and bound['content'][1]['issue']['code'] == 'product_reference_unknown'
     assert bound['content'][1]['runs'] == [{'text': '[[product:product_9]]'}]
 

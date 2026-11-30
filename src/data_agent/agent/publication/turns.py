@@ -616,22 +616,35 @@ def terminal_state_transaction(loop):
     state = loop.context.analysis_state
     before={key:deepcopy(getattr(state,key)) for key in
         ('answer_requirements','requirement_revision','updated_at')}
-    context_before = {key: deepcopy(getattr(loop.context, key)) for key in
-                      ('turn_requirement_ids', 'requirement_revision')}
     # A staged rewrite advances the root and adds its style requirement; the
     # frame is still validated against, and the revision decided from, this origin.
+    loop._terminal_origin_context = {key: deepcopy(getattr(loop.context, key)) for key in
+                                     ('turn_requirement_ids', 'requirement_revision')}
     loop._terminal_rewrite_staged = False
     loop._terminal_origin_state = before
     try:
         yield
     except BaseException:
-        for key,value in before.items():setattr(state,key,deepcopy(value))
-        for key, value in context_before.items():
-            setattr(loop.context, key, value)
-        loop._prompt_cache_dirty = True
-        loop._terminal_rewrite_staged = False
-        state.save(touch=False)
+        restore_terminal_origin(loop)
         raise
+
+
+def restore_terminal_origin(loop):
+    """The state before terminal admission; nothing staged since then stays live or persisted."""
+    state = loop.context.analysis_state
+    for key,value in loop._terminal_origin_state.items():
+        setattr(state,key,deepcopy(value))
+    for key, value in loop._terminal_origin_context.items():
+        setattr(loop.context, key, value)
+    loop._prompt_cache_dirty = True
+    loop._terminal_rewrite_staged = False
+    state.save(touch=False)
+
+
+def discard_staged_rewrite(loop):
+    """A refused, cancelled or unpersisted publication leaves no rewrite relationship behind."""
+    if loop._terminal_rewrite_staged:
+        restore_terminal_origin(loop)
 
 
 def prepare_terminal_draft(loop, response):
