@@ -80,8 +80,10 @@ def outcomes(answer):
 
 @pytest.mark.parametrize("data", [{}, IDENTITY])
 def test_pure_consultation_delivers_examples_without_receipts_or_extra_audit(data):
+    # The once review owns completion through the request coverage part of a request root.
     snap = snapshot(mode="consultation", data_identities=data,
-                    requirements=[requirement(purposes=["knowledge"])])
+                    requirements=[dict(requirement(purposes=["knowledge"]), request_root=True,
+                                        source_request='举例说明转化率。')])
     calls=[]
     def audit(request):
         calls.append(request)
@@ -418,7 +420,8 @@ def test_separate_action_requirement_references_its_section_result(decision):
         response=decision_document(request)
         response["decisions"]["part_0"].update(disposition=decision,reason="未来双条件语义核对")
         return bind(request,response)
-    action=dict(requirement("action",purposes=["conditional_action"]),context_claim_ids=["total"])
+    action=dict(requirement("action",purposes=["conditional_action"]),context_claim_ids=["total"],
+                request_root=True,source_request='条件满足时给出行动建议。')
     snap=snapshot(claims=[claim()],requirements=[requirement("result",claims=["total"]),action])
     answer=publish(snap,draft(snap,[{"kind":"claim","ref":"total"},text_part("未来收入和利润同时达标才追加预算。","conditional_action",["total"])],refs=["result","action"]),auditor)
     # A part belongs to every requirement of its section; purpose-based ownership exited.
@@ -592,7 +595,9 @@ def test_gap_body_does_not_republish_rejected_numbers_or_internal_diagnostics():
     snap = snapshot(claims=[claim()], requirements=[requirement(claims=["total"], purposes=["conditional_action"],
         gap={"status":"not_computed", "reason":"host internal-key: not computed 88888"})])
     answer = publish(snap, draft(snap, [{"kind":"claim", "ref":"total"}, text_part("新增门槛 99999。", "conditional_action", ["total"])]), reviewer)
-    assert "120" in answer["body"] and "条件性建议未核" in answer["body"]
+    # Purpose-specific gap labels left with the purpose bookkeeping; the request gap note is generic now.
+    assert "120" in answer["body"] and outcomes(answer)["r1"]["status"]=="partial"
+    assert "未完成或未核的交付" in answer["body"]
     assert all(value not in answer["body"] for value in ["99999", "88888", "internal-key", "internal-selector"])
     assert "88888" in outcomes(answer)["r1"]["reason"]
     # The host no longer refuses the number itself: it names it for the review,
