@@ -69,3 +69,34 @@ def test_production_tools_are_all_admitted_under_a_bound_scope(engine):
         if not result.allowed and result.error_type == 'tool_capability_undeclared':
             refused.append(name)
     assert refused == [], refused
+
+
+def test_every_data_capable_production_tool_names_a_dataset_the_guard_can_check(engine):
+    """The refusal is only sufficient because no production tool declares a data capability bare.
+
+    A declared capability with no dataset argument would be admitted with nothing to validate,
+    which is the same hole in a different shape. This pins the inventory so a future tool that
+    declares ``data.*`` without naming its dataset fails here instead of silently reopening it.
+
+    ``list_data`` and ``list_skills`` are the deliberate exceptions: both are catalogue readers
+    whose job is to enumerate names, and ``list_data`` is special-cased in
+    ``dataset_arguments_for_tool`` to return the visible names rather than an argument.
+    """
+    from data_agent.agent.execution_scope import _LEGACY_DATASET_ARGUMENTS, _DATASET_ARGUMENT_NAMES
+    from data_agent.tools.registry import registry
+    # The engine fixture is what populates the registry with the real production tools.
+    catalogue_readers = {'list_data', 'list_skills'}
+    bare = []
+    for name, tool in sorted(registry._tools.items()):
+        capability = getattr(tool, 'capability', None)
+        capability_id = getattr(capability, 'capability_id', '') if capability else ''
+        if not capability_id.startswith(('data.', 'analysis.')):
+            continue
+        if name in catalogue_readers:
+            continue
+        properties = (getattr(tool, 'parameters', {}) or {}).get('properties') or {}
+        names = {key for key in properties if key in _DATASET_ARGUMENT_NAMES}
+        names |= set(_LEGACY_DATASET_ARGUMENTS.get(name, ()))
+        if not names:
+            bare.append((name, capability_id))
+    assert bare == [], bare

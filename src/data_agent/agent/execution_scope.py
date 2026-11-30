@@ -194,6 +194,15 @@ def _create_scope_guards(_text):
         states which arguments name datasets; a producer that declares deliveries states its
         outputs instead. A tool with none of these gives the guard nothing to validate, and the
         PRDs forbid reading workspace objects merely because the catalogue is visible.
+
+        Declaring a data capability is necessary but not sufficient on its own: the guard can only
+        check datasets a tool actually names in its arguments. Every production tool that declares
+        a data capability also names a dataset argument, except the two catalogue readers
+        (``list_data`` enumerates the visible names itself and is special-cased in
+        ``dataset_arguments_for_tool``; ``list_skills`` enumerates skills, not workspace objects).
+        A fixture tool that declares ``data.read`` with no dataset argument would still be
+        admitted, so capability-domain witnesses must also pass the dataset they want — see
+        ``tests/test_capability_domain_guard.py``.
         """
         tool = registry.get(tool_name)
         capability = getattr(tool, "capability", None)
