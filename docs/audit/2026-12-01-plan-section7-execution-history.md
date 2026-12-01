@@ -1003,3 +1003,27 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 ### 见证
 
 `test_calculation_declarations.py`（28 条，本项新增 8 条）：四类文本经一个围栏解析；五种非法输入各成诊断；真实渲染器里自定义标题替换默认文本且值/单位不变；完整作者路径（围栏→draft owner→绑定行→真实 owner ref）贯通；未提供产品成局部问题。既有 `markdown_author`／`emitter`／`answer_references`／`publication_contract` 共 122 条通过（1 条基线失败）。
+
+## 2026-12-02 Q28 实施记录：执行辅助的三入口与原生结果（B.1／T-01，承接 Q08）
+
+### 根因
+
+`tests/support/publication_runtime.py::native_tool_receipt` 在拿到回执后，用回执里的 `detail_ref` **重建** `ToolResult(summary=json.dumps(data), data=data)`。`artifacts` 与 `suggested_next` 不在持久 JSON 里，重建即丢失；`direct` 路由也没有真调注册函数，而是与 registry 共用 `_invoke_tool`。
+
+这与评审 §4.1 的描述一致：共同编排已迁移，但原生类型被替换，非 data 字段未从原结果恢复。
+
+### 实现
+
+- `loop._invoke_tool_prepared`：`tool_result` 事件附带 `native`——生产者自己的返回值。这是观测通道，不改变任何生产语义、不新增事件类型给模型。
+- 辅助 `native_tool_receipt`：`native`／`tool` 结果直接取该事件的原生对象并断言其为 `ToolResult`；不再从回执重建。
+- 新增 `direct` 路由：直接调用 `definition.func(**effective_arguments)`，与 Registry 的 hook／worker／timeout 边界分开；准入、输入事务、回执与事后范围刷新仍归同一属主。
+
+### 实测收益
+
+`test_artifact_publication_contracts.py` + `test_chart_contract.py`：**46 failed / 109 passed → 9 failed / 109 passed**，即该族 37 项由本项修复。
+
+剩余 9 项：8 项在参考批即失败；`test_current_comparison_evidence_keeps_saved_details_through_cold_http[M01]` 在参考批通过、当前失败，但**把 Q28 的两处改动全部还原到 HEAD 后仍失败**，故不归因本项（同 `b21c0683` 漂移类，待整库基线重立后重判）。
+
+### 事故
+
+为验证 M01 是否由我引入，再次用 `git checkout --` 还原文件，把刚做的 `loop.py` 改动一并丢弃；已按记录重做并复验。

@@ -2180,7 +2180,11 @@ class AgentLoop:
                 events.append({"type": "tool_issue", "tool_call_id": tc.id, "name": tc.name,
                                "issue": message["tool_issue"]})
             events.append({"type": "tool_result", "tool_call_id": tc.id, "name": tc.name,
-                "web": public_result, "duration_ms": int((time.monotonic() - started) * 1000)})
+                "web": public_result, "duration_ms": int((time.monotonic() - started) * 1000),
+                # The producer's own result, so an observer proves the real type
+                # and its artifacts/suggested_next instead of rebuilding it from
+                # the persisted receipt.
+                "native": result})
             if failed and data.get("recoverability", "stop") == "stop":
                 events.append({"type": "error", "code": data.get("code") or data.get("error_type"), "message": data.get("error", "工具执行未完成。")})
             if failed and data.get("recoverability") == "finalize" and not getattr(self, "_turn_budget_exhaustion", None):

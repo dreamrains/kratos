@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q28",
-      "serves": "B.1／T-01（承接Q08）",
-      "action": "三入口各走真实预期路径；原生 `str`／ToolResult／`artifacts`／`suggested_next` 精确保留",
-      "entry": "tests/support native_tool_receipt、kernel_*与native_*全部活消费者及真实注册函数／Registry／Loop入口",
-      "criterion": "direct真实调注册函数、Registry与Loop各走自身边界；原生str与ToolResult类型、data／artifacts／suggested_next及实际warning／partial位置按合同核保；辅助仅构造输入与观测真实回执，不手写第二套生产执行；不把图族失败数直接归因Q08",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q29",
       "serves": "B.2",
       "action": "快照与读取不隐式写全工作区；路径 getter 只返回路径",
@@ -272,6 +263,11 @@
       "id": "P4-03 四类显示",
       "what": "标题／列标签／行标签／说明四类经presentation围栏承载，解析到产品实际提供的显示位置（标题['scope']/caption、说明['limitations',0]、列行标签按字段名）；未知键／空文本／未提供产品各成局部问题；不改字段名、值、单位或位置身份；chart_text与独立文件说明保持",
       "evidence": "test_calculation_declarations 新增8条（解析、五种非法输入、真实渲染替换、完整作者路径）"
+    },
+    {
+      "id": "B.1 执行辅助",
+      "what": "native_tool_receipt三入口：direct真调注册函数、registry与loop各走自身边界；原生str与ToolResult类型、data／artifacts／suggested_next由tool_result事件的native字段精确取得，不再从回执重建",
+      "evidence": "test_artifact_publication_contracts＋test_chart_contract 由46失败降至9失败（37项修复），余9项经还原验证非本项"
     }
   ]
 }
