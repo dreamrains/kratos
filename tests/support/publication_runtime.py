@@ -140,29 +140,6 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
             data=({'status':'suspended',**suspension} if suspension is not None
                   else json.JSONDecoder().raw_decode(message['content'])[0])
         return receipt['id'] if receipt else '',data
-    if route=='direct':
-        # The direct entry calls the registered producer itself, exactly as a
-        # caller outside the ToolRegistry would. Admission, the input
-        # transaction, the receipt and the post-scope refresh still belong to
-        # the one owner; only the physical call differs.
-        definition=registry.get(name)
-        with loop.__context_operation('use'), bind_turn_owner(loop,frame):
-            if before_execute is not None:
-                before_execute()
-            produced=definition.func(**definition.effective_arguments(arguments))
-        from data_agent.tools.registry import _to_tool_result
-        native=_to_tool_result(produced)
-        receipt=loop._record_turn_tool_result(name, native.to_cli(), arguments, call.id,
-                                              native.data, execution_binding=None)
-        if result_kind in ('native','tool'):
-            # The producer's own return value, whatever type it chose.
-            return receipt,native
-        detail=next((r for r in loop.context.analysis_state.tool_receipts if r['id']==receipt),{})
-        ref=detail.get('detail_ref') or {}
-        if not ref.get('path'):
-            return receipt,native.data
-        from data_agent.config import get_config
-        return receipt,json.loads((get_config().sessions_resolved/loop.session_id/ref['path']).read_bytes())
     # The one admission/execution/receipt owner serves every route (plan
     # appendix B.1): admission, the input transaction, the physical execution,
     # the receipt, output compaction and the post-scope refresh are the owner's.

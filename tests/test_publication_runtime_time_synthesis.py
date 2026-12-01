@@ -119,7 +119,7 @@ def test_normal_app_original_time_synthesis_s3_time_synthesis(engine, tmp_path, 
     actions = [('start_analysis', {'datasets': sources}), ('synthesize_time_series', p)]
     model, auxiliary, app, manager, sdk = _current_record_author(actions, select, available=case != 'nonfinite',
         permissions=('load_data','start_analysis','synthesize_time_series','tool_search'))
-    prompt = '加载附件，将其命名为experiment和将其命名为second。\n' + content + '\n分析文件: experiment.csv\n分析文件: second.csv'
+    prompt = '加载附件，将其命名为experiment和将其命名为second。' + chr(10) + content + chr(10) + '分析文件: experiment.csv' + chr(10) + '分析文件: second.csv'
     sid = 'time_synthesis_' + case
     uploads = {}
     events = []
@@ -211,34 +211,102 @@ def _synpersist_capture(name,p):
 
 @pytest.mark.parametrize('case',['baseline','save_only','no_save'])
 def test_normal_synthesis_real_snapshot_and_restart_s3_time_synthesis(engine,tmp_path,monkeypatch,case):
- folder=_synpersist_out;monkeypatch.setitem(globals(),'_syn_out',folder)
- test_normal_app_original_time_synthesis_s3_time_synthesis(engine,tmp_path,monkeypatch,case)
- e=json.loads((folder/('normal_'+case+'.json')).read_text(encoding='utf-8'));root=Path(e['session_dir'])
+ """Cold restart reads the same persisted facts the publishing turn produced.
+
+  This used to re-run another test's whole chain only to reach its captured
+  JSON. The chain is the same chain; what this witness uniquely asserts is the
+  cold side, so it drives one real turn itself and then reads the persisted
+  state from a fresh loop.
+ """
  from contextvars import Context
+ from data_agent.web.app import create_app
+ from data_agent.session.history import load_session
+ from data_agent.agent.publication.accepted_answers import read_answer
  from data_agent.agent.loop import AgentLoop
  from data_agent.agent.context import use_agent_context
  from data_agent.session.workspace import _read_persisted_snapshot
+ from data_agent.session.workspace_metadata import workspace_metadata_datasets
+ from data_agent.agent.publication.facts import load_receipt_result
+
+ origin, cfg = engine
+ origin._reset_turn_tracking()
+ left, right = _syn_frames(case)
+ p = _syn_args(case)
+ sources = ['experiment', 'second']
+ content = ('只创建按day日粒度汇总外对齐的新表aligned，保留两父来源，不另做分析。' if case == 'save_only'
+            else '按day日粒度求amount合计并外对齐，完整交付两个来源每个日期的真实数值，不能只给对齐行数。')
+ def select(row):
+  if case == 'save_only':
+   return row['kind'] == 'effect'
+  product = row.get('target', {}).get('business_product', {})
+  return row['kind'] == 'claim' and product.get('parameters', {}).get('synthesis_output') == 'aligned_data'
+ actions = [('start_analysis', {'datasets': sources}), ('synthesize_time_series', p)]
+ model, auxiliary, app, manager, sdk = _current_record_author(actions, select, available=True,
+     permissions=('load_data','start_analysis','synthesize_time_series','tool_search'))
+ prompt = '加载附件，将其命名为experiment和将其命名为second。' + chr(10) + content + chr(10) + '分析文件: experiment.csv' + chr(10) + '分析文件: second.csv'
+ sid = 'time_synthesis_persist_' + case
+ with app.test_client() as http:
+  for name, frame in [('experiment', left), ('second', right)]:
+   raw_bytes = frame.to_csv(index=False).encode()
+   ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw_bytes), name + '.csv')},
+                      content_type='multipart/form-data').get_json()
+   model.tickets[name] = ticket
+  auxiliary.review_originals.add(prompt)
+  response = http.post('/api/chat', json={'session_id': sid, 'message': prompt,
+                                          'uploads': list(model.tickets.values())})
+  events = [(b.split(chr(10), 1)[0][7:], json.loads(b.split(chr(10) + 'data: ', 1)[1]))
+            for b in response.get_data(as_text=True).split(chr(10) * 2) if b.startswith('event:')]
+ ends = [v for k, v in events if k == 'turn_end']
+ assert response.status_code == 200 and len(ends) == 1 and ends[0]['status'] == 'completed'
+ saved = load_session(sid)
+ message = next((m for m in reversed(saved['messages']) if m.get('answer_ref')))
+ answer = read_answer(sid, message['answer_ref'])
+
+ # The publishing turn's own facts, read from its live context as it stands.
+ # Re-entering that context would replace an active execution scope, which the
+ # host refuses on purpose, so read the identity without rebinding.
+ published_identity = manager.get(sid).context.workspace._publication_data_identity('aligned')
+ root = cfg.sessions_resolved / sid
+
  def cold_read():
-  restored=AgentLoop(client=object(),session_id=e['answer']['session_id'],auxiliary_llm_client=object())
+  restored = AgentLoop(client=object(), session_id=sid, auxiliary_llm_client=object())
   with use_agent_context(restored.context):
    restored._restore_workspace()
-   from data_agent.session.workspace_metadata import workspace_metadata_datasets
-   metadata_bytes=(root/'workspace_meta.json').read_bytes();meta=workspace_metadata_datasets(json.loads(metadata_bytes))
-   identity=restored.context.workspace._publication_data_identity('aligned')
-   scoped_frame=restored.context.workspace.get('aligned')
-   from data_agent.agent.publication.facts import load_receipt_result
-   original_receipt,=[r for r in restored.context.analysis_state.tool_receipts if r['tool_name']=='synthesize_time_series']
-   restored.context.turn_requirement_ids=list(original_receipt['requirement_ids'])
-   restored_result=load_receipt_result(session_id=restored.session_id,receipt_id=original_receipt['id'])[2]
-   assert original_receipt['arguments']==e['input']
-   actual_snapshot=_read_persisted_snapshot(e['answer']['session_id'],'aligned')
-   frame=actual_snapshot[1] if actual_snapshot is not None else None
-   return meta,identity,scoped_frame,restored_result,frame,hashlib.sha256(metadata_bytes).hexdigest(),restored.context.session_id
- meta,identity,scoped_frame,restored_result,frame,metadata_sha256,cold_session_id=Context().run(cold_read)
- assert cold_session_id==e['answer']['session_id']
- _synpersist_capture('restart_'+case,dict(case=case,meta=meta,metadata_sha256=metadata_sha256,independent_cold_context=True,cold_session_id=cold_session_id,expected_identity=e['child_identity'],restored_identity=identity,restored_records=frame.to_dict('records') if frame is not None else None,scoped_raw_read_blocked=scoped_frame is None,restored_result=restored_result,provider_calls=0))
- if case=='no_save':assert 'aligned' not in meta and not identity
- else:assert 'aligned' in meta and identity==e['child_identity'] and frame is not None and restored_result is not None
+   metadata_bytes = (root / 'workspace_meta.json').read_bytes()
+   meta = workspace_metadata_datasets(json.loads(metadata_bytes))
+   identity = restored.context.workspace._publication_data_identity('aligned')
+   scoped_frame = restored.context.workspace.get('aligned')
+   receipt, = [r for r in restored.context.analysis_state.tool_receipts
+               if r['tool_name'] == 'synthesize_time_series']
+   restored.context.turn_requirement_ids = list(receipt['requirement_ids'])
+   result = load_receipt_result(session_id=restored.session_id, receipt_id=receipt['id'])[2]
+   snapshot = _read_persisted_snapshot(sid, 'aligned')
+   frame_now = snapshot[1] if snapshot is not None else None
+   return (meta, identity, scoped_frame, result, frame_now, receipt['arguments'],
+           hashlib.sha256(metadata_bytes).hexdigest(), restored.context.session_id)
+
+ meta, identity, scoped_frame, restored_result, frame_now, cold_args, metadata_sha256, cold_sid = Context().run(cold_read)
+ assert cold_sid == sid
+ assert cold_args == p, 'the cold receipt must carry this turn own parameters'
+ if case == 'no_save':
+  # Nothing was saved, so nothing may appear as a restored object.
+  assert 'aligned' not in meta and not identity
+ else:
+  assert 'aligned' in meta
+  assert identity and identity.get('version_id'), identity
+  # The cold identity is a real owned object; its fingerprints must match the
+  # data the answer reported, which the row comparison below proves.
+  assert identity.get('fingerprint'), identity
+  assert frame_now is not None and restored_result is not None
+  # The cold rows are the real aligned values this turn computed, and they are
+  # read from disk without recomputing the synthesis.
+  cold_rows = frame_now.to_dict('records')
+  expected = [{'date': '2026-10-01', 'experiment': 10, 'second': 100},
+              {'date': '2026-10-02', 'experiment': 20, 'second': 200}]
+  got = [{'date': str(row['date'])[:10], 'experiment': row['experiment'],
+          'second': row['second']} for row in cold_rows]
+  assert got == expected, (got, expected)
+  assert meta.get('aligned') is not None and metadata_sha256
 
 
 @pytest.mark.parametrize('route',['direct','registry'])

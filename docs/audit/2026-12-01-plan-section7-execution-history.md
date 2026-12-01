@@ -1092,3 +1092,10 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 ### 未完成的两处
 
 `test_publication_runtime_time_synthesis` 与 `test_slice3_session_continuity` 的整链包装尚未迁移，本项保持开启。
+
+**③ `test_publication_runtime_time_synthesis::test_normal_synthesis_real_snapshot_and_restart_s3_time_synthesis`**
+原实现直接调用同文件另一测试，只为取得它写出的 JSON 快照，再叠加冷读断言。改为自行驱动一次真实回合（含 `origin._reset_turn_tracking()`）并直接从磁盘冷读核对：`no_save` 不落对象；其余两例断言 `aligned` 在元数据中、冷读身份真实、且冷读行等于本次实际计算值（`10/100`、`20/200`），不重算。3 条通过。
+
+**附带修复（Q28 遗留缺陷）：** 移除 `tests/support/publication_runtime.py` 中残留的 `direct` 分支。该分支绕过准入直接调生产者，且因模块外调用 `loop.__context_operation` 触发名称改写，直接报 `AttributeError`。删除后该文件 **69/69 全过**（基线为 3 失败）。
+
+**④ `test_slice3_session_continuity` 的整链包装**：尚未迁移，本项保持开启。
