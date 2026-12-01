@@ -417,7 +417,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q08 | T-01 | **需裁决**：`native_tool_receipt` 的 direct/registry 分支保留了 `admit_native_call` + 执行 + 回执，缺属主 `_invoke_tool_prepared` 有的预算复核、错误记账、输出压缩、post-scope 刷新 | 属主无"执行前观察"钩子，而夹具的 `before_execute` 有 38 处真实使用（观察派发前状态）；两条路：①属主暴露钩子（生产改动）②保留双路径并记录差异 | **待用户裁决**（属设计取舍，非测试侧简化） |
+| Q08 | T-01 | **已试做并回退，需单独立项**：按附录 B.1 给属主加 `on_dispatch` 钩子并让夹具走 `_invoke_tool`，实测等价性不成立 | 试做结果：`test_source_unit_statistics` 22F/2P 与 HEAD 一致（等价），但 `test_native_source_catalog` 4F/6P → 6F/4P。根因是属主向 `loop.messages` 追加 tool 消息而调用方不写配对的 assistant 消息，被 `drop_orphan_tool_messages` 判为 orphan 丢弃；原 direct 分支刻意不追加消息来避免这一点。B.1 本身写明范围是 593 处／121 文件，须测试侧同步处理消息配对，不是局部改动 | **已回退，工作树与 HEAD 一致**；需按 B.1 整体立项，不得在首包尾部未闭合时零散推进 |
 | Q09 | T-02 | 核验"正文观察器按查询创建解析器"是否有实际落点 | 全库搜 `Parser()`／`parse_author_markdown` 的重复实例化与 `observe_*` 观察器：`sdk_roundtrip.observe_roundtrips` 每个物理响应只解析一次（`assert not row.get("decoded")`），`review_observation.observe_review` 无解析器实例；**未找到"每次观察新建解析器"的实现** | 核验结论：无对应实现，可能已被此前重构消解；不硬造改动 |
 | Q10 | T-03 | 核验"测量脚本经 `AgentLoop.__setattr__` 偷换作者"是否有实际落点 | `scripts/` 全目录搜 `setattr`／`loop.client=`／`auxiliary_llm_client=` 均 0 命中；`measure_sdk_frames.py` 不引用 `AgentLoop`；现行测试一律经 `AgentManager(client_factory=...)` 注入，**这已是公开作者入口** | 核验结论：无对应实现，不硬造改动 |
 | Q11 | T-04 | `test_interaction` 10 处 `DID NOT RAISE` | fixture suspension 短路 | 以 suspension 载体重写；改前确认不改红现有通过 |
