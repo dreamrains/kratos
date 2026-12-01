@@ -7,9 +7,9 @@
   {
    "id": "Q15",
    "serves": "P3-17",
-   "action": "清假设旧计划／brief／测试权威",
-   "entry": "`hypotheses`、测试作者",
-   "criterion": "无测试专用旧接口；H20／H30 有具名新落点",
+   "action": "**已核验，无需改动**：假设旧计划／brief／测试权威三项在现行代码中均不存在",
+   "entry": "`hypothesis_brief`／`plan_brief`／`hypothesis_plan` 各 0 命中；`brief` 的 32 处是 `build_user_data_brief` 数据理解摘要，与假设无关；无 test-only 接口；假设经 `propose_hypotheses` 工具走真实入口。**需求行里的 H20／H30 是编号错误**：验收矩阵只有 H01—H12（`2026-09-06-analysis-value-preservation-acceptance.md`），全文再无 H20／H30",
+   "criterion": "三项核验结论已记录；H20／H30 不再作为判据",
    "status": "open",
    "evidence": []
   },
