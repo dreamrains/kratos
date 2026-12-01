@@ -259,7 +259,7 @@ def test_multiple_frozen_confirmations_keep_distinct_resume_identities(tmp_path,
                 "suspended":{"allow_free_text":True,"confirmation_type":"metric_definition","confirmation_id":"c"+str(len(bodies)),"version":1}}
     monkeypatch.setattr(driver,"_chat",chat)
     monkeypatch.setattr(driver,"_snapshot",lambda *args:{})
-    monkeypatch.setattr(driver,"_check_turn_publication",lambda *args:None)
+    monkeypatch.setattr(driver,"_check_turn_publication",lambda *args,**kwargs:None)
     monkeypatch.setattr(driver,"_json",lambda *args,**kw:{"messages":[],"run_state":{"status":"completed"}})
     monkeypatch.setattr(driver,"_ledger_state",lambda *args, **kwargs:{"started":0})
     monkeypatch.setattr(sys,"argv",["driver","--base-url","http://127.0.0.1:1","--run-dir",str(tmp_path)])
@@ -283,7 +283,7 @@ def test_accounting_stop_marks_remaining_cases_without_sending_them(tmp_path, mo
         return {"session_id":"s1","terminal":"completed"}
     monkeypatch.setattr(driver,"_chat",chat)
     monkeypatch.setattr(driver,"_snapshot",lambda *args:{})
-    monkeypatch.setattr(driver,"_check_turn_publication",lambda *args:None)
+    monkeypatch.setattr(driver,"_check_turn_publication",lambda *args,**kwargs:None)
     monkeypatch.setattr(driver,"_json",lambda *args:{"messages":[]})
     def failed(*args, **kwargs): raise RuntimeError("Provider ledger failed")
     monkeypatch.setattr(driver,"_ledger_state",failed)

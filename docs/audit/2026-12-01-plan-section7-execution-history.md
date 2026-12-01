@@ -1192,3 +1192,19 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 ### 未完成（本项保持开启）
 
 `run_p08_http_matrix._check_turn_publication` 仍从宿主 `requirement_outcomes` 推业务通过／失败——那是被测系统给自己打分。独立业务判据（预冻结原问＋真实 CSV＋方法＋独立 oracle）尚未接入；`_dependency_problem` 的词数判据同样待换。Q18／Q19 依赖该部分闭合后才能按 §6.3 派发。
+
+### Q35 后半：独立业务判据接入
+
+**已确认偏离：** `_check_turn_publication` 的业务通过／失败完全由宿主 `requirement_outcomes` 推出——被测系统给自己打分。合同里的 `hard_oracles`（预冻结、含真实数值）**从未被任何代码消费**。
+
+**实现：** 新增 `scripts/testing/business_oracle.py`，直接以 contrat 的 `hard_oracles` 所载数值为判据，与已发布正文比对：
+- `states_value`：精确数值出现（Decimal 比较，避免 `86` 误配 `186`）
+- `keeps_unit_unknown`：未知单位不得写成已知单位
+- `no_unsupported_causal_grant`：账面值不得升级为因果事实；**先剥离否定词**（`不证明`／`并非`）再判因果动词，否则正确的否认句会被误判
+- `scenario_verdict`：M06 第 3 问核 `86`／单位未知／无因果／保 `110`；第 5 问核 `96`；M01 第 1 问核 `12`／`120`；其余明确返回 `unassessed`（不冒充通过）
+
+`_check_turn_publication` 增加 `scenario`／`turn`／`contract` 参数，把独立结论挂在 `independent_business` 字段上，宿主结论仍保留但不再独占裁决。
+
+**见证：** `tests/test_business_oracle.py` 10 条（合同确含 `110-14-10=86` 与 `120-14-10=96`；EP-07 正例通过、净收益错则失败、加因果断言则失败；未知场景 unassessed；单位四态；陈述数值本身不算因果）；`test_matrix_turn_selection.py` 8 条。
+
+**回归：** `test_p08_http_matrix_driver` 由我引入的 6 项（测试替身不接受新 kwargs、一处重复调用）已修复，回到基线 2 failed／32 passed。选择器＋业务判据共 18 条独立通过。

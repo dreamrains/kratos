@@ -286,7 +286,8 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
             "owned_file_digests":files,"canonical_message_count":canonical_count}
 
 
-def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str | None = None) -> dict | None:
+def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str | None = None, *,
+                             scenario: str = "", turn: int = 0, contract: dict | None = None) -> dict | None:
     """Assess the owned current reply; SSE and publication turn IDs differ."""
     if result["terminal"] != "completed":
         return
@@ -311,8 +312,15 @@ def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str |
             r['id'] for r in answer['source_snapshot']['requirements']}:
         raise RuntimeError('current accepted answer lacks complete owned business outcomes')
     unfinished = [o['requirement_id'] for o in outcomes if o['status'] not in {'answered','withdrawn'}]
+    # The host's own outcomes say whether its own duties closed. They cannot say
+    # whether the answer is business-correct - that is the independent oracle's
+    # job, from the contract's pre-frozen numbers.
+    from scripts.testing.business_oracle import scenario_verdict
+    independent = (scenario_verdict(scenario, turn, answer['body'], contract)
+                   if contract is not None and scenario else {'status': 'unassessed', 'checks': []})
     assessment = {'status': 'failed' if unfinished or failed else 'passed', 'unfinished': unfinished,
-                  'host_execution_failures': failed, 'answer_id': message['answer_id'], 'reply_id': reply_id}
+                  'host_execution_failures': failed, 'answer_id': message['answer_id'],
+                  'reply_id': reply_id, 'independent_business': independent}
     if missing_dataset is None:
         return assessment
     # The frozen missing-table question requests a disclosure and one action.
@@ -642,7 +650,9 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
             _record(journal, {'turn':number,'action':'http_confirmation_resume',
                               'request':resume,'result':result,'snapshot':snapshot})
         if result['terminal'] != 'completed':raise RuntimeError('original turn did not complete')
-        score = _check_turn_publication(result, snapshot, 'missing_orders' if scenario=='M06' and number==1 else None)
+        score = _check_turn_publication(result, snapshot, 'missing_orders' if scenario=='M06' and number==1 else None,
+                    scenario=scenario, turn=number,
+                    contract={'scenario_inputs': {scenario: spec}})
         answer = snapshot['accepted_answers'][score['answer_id']]
         if answer['audit_status'] != 'reviewed':raise RuntimeError('original one review not observed')
         if scenario=='M06' and number==2:
@@ -755,10 +765,13 @@ def main() -> None:
                 'classification': 'turn_failure', 'code': code, 'reason': reason})
 
         def score_turn(turn, result, snapshot, confirmation_id=None):
+            contract_view = {'scenario_inputs': {scenario_id: spec}}
             if scenario_id == 'M06' and turn == 1:
-                score = _check_turn_publication(result, snapshot, 'missing_orders')
+                score = _check_turn_publication(result, snapshot, 'missing_orders',
+                    scenario=scenario_id, turn=turn, contract=contract_view)
             else:
-                score = _check_turn_publication(result, snapshot)
+                score = _check_turn_publication(result, snapshot,
+                    scenario=scenario_id, turn=turn, contract=contract_view)
             if score is not None:
                 observed[turn] = {**score, 'confirmation_id': confirmation_id}
                 _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,

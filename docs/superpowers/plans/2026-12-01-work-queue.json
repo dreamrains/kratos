@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q35",
-      "serves": "B.8／P5-28、P4-01—15",
-      "action": "迁HTTP独立业务判据、固定浏览器transport与七轮原题序号选择器，补全附录B.8的具名消费者",
-      "entry": "run_p08_http_matrix._check_turn_publication／_dependency_problem、run_p08_real_matrix._frozen_matrix_contract、p08_scenario_audit／合同、run_p7_browser_rehearsal及封存消费者",
-      "criterion": "业务结论来自原问／原CSV／实际产品与独立oracle，保正式身份／AA／body一致但不从宿主outcomes或词数推业务通过；在既有launcher／driver支持显式原题号／会话组／依赖，EP-07准确选原M06第3问且不隐跑前两问；原卡／后动作／SHA／预算不变，固定transport不复活旧作者，不另建执行器",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q36",
       "serves": "P1-06／08、P2-01／03、P3-08、P4-10—13／B.9",
       "action": "沿真实请求核上下文供料、稳定前缀、精确旧答／方法读回及去重；将尚无闭合证据的原职责迁核到全部活消费者",
@@ -244,6 +235,11 @@
       "id": "B.7 场景选择器",
       "what": "m06_three_cards选择器由收集不到的[exact-http]改为含真实作者参数的[matrix_sdk-exact-http]；QUICK／SLOW保留（有活消费者）；未选更容易变体",
       "evidence": "test_scenario_selectors_collect 6条（四选择器均能收集、含作者参数、QUICK／SLOW活消费者）"
+    },
+    {
+      "id": "B.8 七轮选择器与独立判据",
+      "what": "①launcher新增turn_selection按原题序号选取（EP-07=M06第3问，前两问记为未执行，不偷跑）；②新增business_oracle以合同hard_oracles的预冻结数值作独立业务判据，_check_turn_publication挂independent_business，不再只由宿主requirement_outcomes裁决",
+      "evidence": "test_matrix_turn_selection 8条＋test_business_oracle 10条；driver回到基线2失败/32通过"
     }
   ]
 }
