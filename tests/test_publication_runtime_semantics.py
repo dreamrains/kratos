@@ -712,9 +712,11 @@ def _promotion_cost_author(frozen, wrong_metric=False, sealed_registration=False
                      'scope': {'datasets': [source], 'metrics': ['amount']}}],
                     'explicit_limit_refs': [source_ref]} for value, meaning in (
                     ('coupon_only', '仅扣除代金券成本'), (frozen['response'], '同时扣除代金券成本和渠道成本'))]
+                # Turn 2's frozen card is a free-text question, not a formula
+                # mapping: the source here is M01-sales, which carries no cost
+                # columns. The formula mapping belongs to the M06-promo turn.
                 question = ('ask_user_question', {'question': '净收益采用哪项成本口径？',
-                    'options': [{'value': item['value'], 'label': item['label']} for item in choices],
-                    'necessary_scope': json.dumps({'choices': choices}, ensure_ascii=False)})
+                    'options': [{'value': item['value'], 'label': item['label']} for item in choices]})
                 calls=[question,current_registration,total]
                 if not self.load_proposed:
                     self.load_proposed=True;calls.insert(0,load)
