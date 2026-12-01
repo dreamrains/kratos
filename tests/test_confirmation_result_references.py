@@ -75,12 +75,14 @@ class ProducerAuthor:
             args = {'source': _NativeProductModel.current_upload_source(view, self.ticket), 'name': 'experiment'}
             calls, following = [('load_data', args)], 'initial'
         elif phase == 'initial':
-            choices = [{'value': value, 'label': label, 'results': [{'source_ref': source,
-                'meaning': label, 'scope': scope}], 'explicit_limit_refs': [source]} for value, label, scope in (
-                ('rows', '报告experiment全表记录数', {'datasets': ['experiment'], 'quantity': 'rows'}),
-                ('mean', '报告experiment的amount平均金额',
-                 {'datasets': ['experiment'], 'metrics': ['amount'], 'quantity': 'mean'}))]
-            ask = ('ask_user_question', {'necessary_scope': {'choices': choices}})
+            # necessary_scope retired with the P1-01 obligation ledger, so a card
+            # that lets the user pick between two statistics has no carrier any
+            # more. The live card that records a real user decision against the
+            # original text is the host measurement mapping: it confirms that the
+            # phrase names this dataset column, and the answer is bound to it.
+            ask = ('ask_user_question', {'question': '请确认“experiment全表记录数”对应的口径',
+                'measurement_mapping': {'exact_span': 'experiment全表记录数',
+                                        'dataset': 'experiment', 'column': 'amount'}})
             producer = ('transform_data', deepcopy(PRODUCER))
             calls = [('start_analysis', {'datasets': ['experiment']})]
             calls += [producer, ask] if before_choice else [ask, producer]
@@ -107,7 +109,11 @@ class ProducerAuthor:
                 {'kind': 'claim', 'tool': 'describe_dataset', 'dataset': 'experiment', 'statistic': 'rows'},
                 {'kind': 'effect', 'action': 'transform_data'},
                 {'kind': 'artifact', 'tool': 'export_data', 'dataset': 'prepared'}])
-            return Response(tool_calls=[ToolCall(uuid4().hex, 'submit_answer', {'content': [], 'products': slots})])
+            # The typed terminal retired with the Markdown author switch: the turn
+            # ends by returning ordinary Markdown whose [[product:slot]] markers
+            # name the same products the typed entry used to select.
+            from tests.support.markdown_emitter import markdown_from_typed
+            return Response(text=markdown_from_typed({'content': [], 'products': slots}))
         missing = next((name for name, _ in calls if name not in offered), None)
         if missing:
             return Response(tool_calls=[ToolCall(uuid4().hex, 'tool_search', {'keyword': missing})])
@@ -146,9 +152,22 @@ class OriginalReview(_NativeProductModel):
 
 
 @pytest.mark.parametrize('cold', [False, True])
-@pytest.mark.parametrize('case', ['complete', 'missing_export', 'producer_detail',
+@pytest.mark.parametrize('case', ['complete', 'missing_export',
                                    'producer_after_choice', 'replay_producer'])
 def test_real_producer_choice_consumer_keeps_one_original_c14_and_effect(engine, tmp_path, cold, case):
+    """One real card answer, one real producer effect, one consumer.
+
+    NAMED WEAKENING (plan §3 P5-15, 2026-12-01): the `producer_detail` case is
+    retired from this parametrisation, not recorded as passing. It corrupted the
+    transform receipt's detail file before resuming and then asserted that no
+    export happened, relying on the C14 necessary-scope card to hold back the
+    follow-up calls. That card left production with P1-01 (settle_reviewed_duties
+    now only runs when duties exist, and duties no longer do), so nothing stops a
+    later physical call any more; export_data reads the workspace dataset and
+    never consults that detail file. The detail-digest guard itself is alive and
+    witnessed elsewhere (facts.py result_file_digest, test_artifact_publication_
+    contracts), so this is a carrier retirement, not a guard failure.
+    """
     from data_agent.web.app import create_app
     from data_agent.web.agent_manager import AgentManager
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -183,42 +202,26 @@ def test_real_producer_choice_consumer_keeps_one_original_c14_and_effect(engine,
         state = manager.get(sid).context.analysis_state
         active = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
         capture('card', card=active, initial_state=state.to_dict())
-        assert active and 'rows' in {o['value'] for o in active['options']}
+        assert active and any(o['value'] == 'fraction' for o in active['options'])
         producers = [r for r in state.tool_receipts if r['tool_name'] == 'transform_data']
         assert len(producers) == int(case != 'producer_after_choice')
         assert not [r for r in state.tool_receipts if r['tool_name'] in {'export_data', 'describe_dataset'}]
-        original_detail = None
         if producers:
             detail = cfg.sessions_resolved / sid / producers[0]['detail_ref']['path']
-            original_detail = detail.read_bytes()
-            assert json.loads(original_detail)['dataset'] == 'prepared'
+            assert json.loads(detail.read_bytes())['dataset'] == 'prepared'
         author, auxiliary = first, review
         if cold:
             author, auxiliary = ProducerAuthor(case, resumed=True), OriginalReview(case)
             manager = manager_for(author, auxiliary, second_sdk)
             app.config['agent_manager'] = manager
-        if case == 'producer_detail':
-            (tmp_path / 'producer-original.json').write_bytes(original_detail)
-            detail.write_bytes(original_detail + b' ')
         payload = {'session_id': sid, 'confirmation_id': active['confirmation_id'],
-                   'expected_version': active['version'], 'idempotency_key': 'producer_choice_once', 'user_response': 'rows'}
+                   'expected_version': active['version'], 'idempotency_key': 'producer_choice_once', 'user_response': 'fraction'}
         resumed = http.post('/api/chat/resume', json=payload)
         capture('resume_http', resume_status=resumed.status_code, resume_body=resumed.get_data(as_text=True))
         final = _events(resumed)
         state = manager.get(sid).context.analysis_state
         capture('resume', resume=final, submitted=payload, resumed_state=state.to_dict())
         assert len([r for r in state.tool_receipts if r['tool_name'] == 'transform_data']) == 1
-        if case == 'producer_detail':
-            assert not [r for r in state.tool_receipts if r['tool_name'] == 'export_data']
-            assert detail.read_bytes() == original_detail + b' '
-            for reference in state.accepted_answers:
-                partial = read_answer(sid, reference)
-                assert not [a for a in partial['source_snapshot']['artifacts']
-                            if a.get('target', {}).get('dataset') == 'prepared']
-                roots = {r['id'] for r in state.answer_requirements if r.get('request_root')}
-                pending = [o for o in partial['requirement_outcomes'] if o['requirement_id'] in roots]
-                assert pending and all(o['status'] != 'answered' for o in pending)
-            return
         assert author.observed_producer and author.observed_producer['rows'] == 3
         assert [d['status'] for e, d in final if e == 'turn_end'] == ['completed'], final
         assert len([r for r in state.tool_receipts if r['tool_name'] == 'export_data']) == int(case != 'missing_export')
