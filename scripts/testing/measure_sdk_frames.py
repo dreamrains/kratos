@@ -22,8 +22,12 @@ SCENARIOS = {
         'tests/test_unknown_first_answer_review.py::test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open',
     'm02_first_fit':
         'tests/test_n2_publication_simplification.py::test_original_products_reach_same_formal_object_and_cold_export[M02]',
+    # The real node builds one LLMClient over a fixed local transport, so the
+    # measurement sees actual SDK frames instead of a hand-written author that
+    # bypasses the client. The switch only observes; the scenario's own author,
+    # prompts and products are the ones this node already uses.
     'm05_exact_rewrite':
-        'tests/test_completed_business_continuation.py::test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor',
+        'tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]',
     # The real node is parametrised by (author, route); the bare [exact-http]
     # id no longer collects. This is the matrix SDK author on the exact HTTP
     # route, the same business variant the scenario is about.
@@ -40,7 +44,9 @@ def _rows(path):
 
 def _summarise(rows):
     if not rows:
-        return {'calls': 0}
+        # A run that produced no frame is not a valid measurement, whichever
+        # reason it had; the caller reports it as such rather than as zero cost.
+        return {'calls': 0, 'measurement': 'no_frames'}
     first = rows[0]
     return {
         'calls': len(rows),
@@ -61,6 +67,7 @@ def _summarise(rows):
         'paired_catalogue_frames': [row['paired_catalogue'] for row in rows if 'paired_catalogue' in row],
         'provider_usage': 'unavailable: fixed offline transport',
         'tool_names_sample': sorted(set(first.get('tool_names') or [])),
+        'measurement': 'valid',
     }
 
 
@@ -89,14 +96,23 @@ def main(argv=None):
              '--run-dir', run_dir],
             cwd=ROOT, capture_output=True, text=True)
         rows = _rows(frames)
+        measured = _summarise(rows)
+        # A scenario is only a valid measurement when the node ran and the SDK
+        # actually emitted frames. A failed node, a node that never reached the
+        # client, or a business failure each stay distinguishable.
+        if completed.returncode != 0:
+            measured['measurement'] = 'node_failed'
+        elif measured['measurement'] != 'valid':
+            measured['measurement'] = 'no_frames'
         summary['scenarios'][name] = {
             'node': node,
             'exit_code': completed.returncode,
             'run_dir': run_dir,
             'frames_file': str(frames.relative_to(ROOT)),
-            **_summarise(rows),
+            **measured,
         }
-        print(name, 'exit', completed.returncode, 'calls', len(rows))
+        print(name, 'exit', completed.returncode, 'calls', len(rows),
+              'measurement', measured['measurement'])
         if completed.returncode != 0:
             print((completed.stderr or completed.stdout or '')[-800:])
     (out / 'baseline.json').write_text(

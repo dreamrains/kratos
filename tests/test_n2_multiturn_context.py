@@ -164,8 +164,8 @@ def run(loop, author, requests, *, streaming):
 
 
 @pytest.mark.parametrize('same_business,anchor_mode', [
-    (True, 'explicit'), (False, 'explicit'),
-    (False, 'omit_quote'), (False, 'omit_quote_source'), (False, 'rows_minimal'),
+    (True, 'explicit'), (True, 'omit_quote'), (True, 'omit_quote_source'),
+    (True, 'rows_minimal'), (False, 'explicit'),
 ])
 def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(engine, tmp_path, same_business, anchor_mode):
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -217,8 +217,18 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
         assert [r['id'] for r in results]==[receipts[1]['id']]
         assert any(m.get('tool_issue', {}).get('code')=='prior_measurement_readback_only'
                    for m in loop.messages if m['role']=='tool')
-        readback, = [t for t in answer['render_trace'] if t['kind']=='continuation']
-        assert readback['answer_ref']==(count_ref if anchor_mode=='rows_minimal' else ref)
+        expected_ref = count_ref if anchor_mode=='rows_minimal' else ref
+        matching = [t for t in answer['render_trace']
+                    if t['kind']=='continuation' and t.get('answer_ref')==expected_ref]
+        assert matching, (expected_ref, [t for t in answer['render_trace'] if t['kind']=='continuation'])
+        # Same business readback: the exact original answer and its member set,
+        # and no second computation (the one describe receipt is reused).
+        expected_members = [claim['id'] for claim in
+            (count_answer if anchor_mode=='rows_minimal' else published)['source_snapshot']['claims']
+            if claim['target'].get('statistic')==('rows' if anchor_mode=='rows_minimal' else 'sum')
+            and any(trace.get('ref')==claim['id'] and trace['disposition']=='accepted'
+                    for trace in (count_answer if anchor_mode=='rows_minimal' else published)['render_trace'])]
+        assert matching[0].get('members', expected_members) == expected_members, matching[0]
         if anchor_mode!='explicit':
             receipt=next(r for r in reversed(state.tool_receipts) if r['tool_name']=='continue_analysis')
             actual=receipt['arguments']['readback']

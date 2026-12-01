@@ -384,10 +384,10 @@ Q18 先核所选完整路径及相应候选的整库对比，Q19 依长期授权
 | P1-03／P4-14 会话分支 | 页面和 REPL 已接分支服务，退休的截断／撤销接线已删，父会话与实际副作用保留，忙会话返回 409。`through_round` 改为继承轮数并允许 0：选首问得空前缀并回填首问，选第二问只保留首问并回填第二问。压缩后轮次未单独取证 | `test_session_branch_semantics` 的服务断言，另核页面、REPL 和 history 的消费者 |
 | P2-12 六源对齐 | 对齐产物、父源、缺值与跨会话拒绝已有局部见证；不代六源六图完整原问交付 | `test_six_source_alignment`及同候选完整链待核 |
 | P3-17 假设旧接口核验 | 旧计划／brief／测试权威接口生产零命中；验收编号为H01—H12。自由命题、换版与证据状态全链仍由Q17核 | 生产接口核验及`test_hypotheses`局部见证 |
-| P5-26 退休断言 | 退休 finalization／terminal_proof 和 Markdown 局部见证在位。尚欠的原生返回、业务断言、测量与七轮评分由 Q41 承接 | 退休符号与局部作者见证 |
+| P5-26 退休断言 | 退休 finalization／terminal_proof 和 Markdown 局部见证在位。原生返回已由三种入口区分：直调返回生产者原值、注册器返回适配结果、自动入口返回归档 detail。业务判定：独立判据失败或未评不再记通过。测量：四场景区分 valid／no_frames／node_failed（M01 valid，其余三场景 node_failed 但已采帧，基线同） | `test_tool_entry_boundaries`、`test_business_oracle` 与 `artifacts/q41-sdk-measure-20261202` |
 | P5-20／B.3 观察器（原 Q30） | 同一原文及 HTML 模式通过有界缓存复用解析。内容或模式改变时重新解析 | `tests/support/rendered_text.py` 的精确输入键和查询消费者 |
 | P5-19／B.6 历史图表（原 Q33） | 历史 writer 的源码执行及其缺件跳过已退出。当前 writer 的标题、路径、冲突与失败回滚见证保留 | `test_publication_runtime_chart_artifact_writes` 与原件差异 |
-| P5-28／B.7 节点选择（原 Q34） | M06 的测量选择器能定位真实参数化节点。四场景的 SDK 测量有效性仍归 Q41 | `test_scenario_selectors_collect` 和 `measure_sdk_frames.SCENARIOS` |
+| P5-28／B.7 节点选择（原 Q34） | M06 的测量选择器能定位真实参数化节点。`measure_sdk_frames` 新增 `measurement` 分类，零帧与节点失败可区分；M05 改走真实 `LLMClient`＋固定传输。七轮派发：`--turn-selection` 已接通 CLI | `test_scenario_selectors_collect`、`test_matrix_turn_selection` 和 `measure_sdk_frames.SCENARIOS` |
 
 **批准退出、仍须核活消费者的九项：** P2-04、P2-05、P2-08、P2-15、P5-01、P5-02、P5-05、P5-06、P5-09。由Q17逐项核“旧路径不能裁决新请求”与替代见证；不存在Q-B独立队列，退出不记通过。
 
@@ -406,7 +406,6 @@ Q18 先核所选完整路径及相应候选的整库对比，Q19 依长期授权
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q41 | B.1／B.2／B.4／B.5／B.7／B.8（原 Q28、Q29、Q31、Q32、Q35） | 区分原生／注册器／自动执行，迁移真正写者和旧答断言，修 SDK 测量、七轮派发及评分 | publication_runtime、snapshots、workspace、原多轮测试、measure_sdk_frames、P08 launcher／HTTP／浏览器／audit、business_oracle | 原生类型、实际写入数、三种同业务读回、四场景帧均可判。零远端派发核七问五组。独立业务判错或待评均不会记通过 |
 | Q42 | P1-06／08、P3-08、P4-07／10—14、B.2／B.9（原 Q36） | 补上下文、准确旧答／方法和部分交付的直接见证，复用已有双票据续问用例 | test_context_compaction_recovery、test_context_supply_audit、test_host_source_grant、answer_source、会话与文件读取 | 否定修订和工具对可恢复，实际请求前缀可比，旧答与版本准确，方法成员可定位，部分正式状态保留，冷读零重算 |
 | Q18 | P5-28 | 核七轮所选完整本地路径就绪并冻结；整理每次局部验证所附整库对比及必要HTTP／同会话浏览器证据 | 验收规程与统一验收§6.3、既有runner／launcher零调用预检、执行归档 | 原工具→一次审核→保存／冷读、真实SDK作者、选择器、确认及所选UI链有独立正反；本候选整库比较及已知失败逐项具名，不把局部成功签整包；七轮链的阻断缺陷先修，其余原需求未完保留，不以整库全绿作为七轮新增前置 |
 | Q19 | P5-28 | 依长期授权执行冻结七轮真实协议检验，保原输入、独立判据、卡／压缩／刷新及依赖边界 | 统一验收 §6.3 | 真实调用已长期授权，无需重复确认；满足就绪与宿主审批后按统一验收§6.3执行，总物理starts≤120／7200秒，不沿用旧800、不自动加额；失败／阻断／未派发分列，七轮不代180／77或CP-AC40 |

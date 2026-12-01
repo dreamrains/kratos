@@ -65,3 +65,80 @@ def test_unit_unknown_is_not_replaced_by_a_known_unit(body, ok):
 def test_stating_a_value_is_not_itself_a_causal_grant():
     assert no_unsupported_causal_grant('incremental_revenue 为 110，保持账面原值。')
     assert not no_unsupported_causal_grant('incremental 110 证明促销带来增长。')
+
+
+def _host_answer(scenario, turn, body, *, outcomes=("answered",)):
+    """A minimal accepted answer the matrix checker can read, host says passed."""
+    requirement = {"id": "rq_probe", "withdrawn": False,
+                   "gap": None, "request_root": True}
+    return {"body": body,
+            "source_snapshot": {"requirements": [requirement], "claims": [],
+                                "artifacts": [], "effects": []},
+            "requirement_outcomes": [{"requirement_id": "rq_probe", "status": s}
+                                     for s in outcomes]}
+
+
+def test_a_host_pass_cannot_survive_an_independent_business_failure():
+    """The host reports complete; the frozen numbers say the value is wrong.
+
+    This is the review counterexample: the system grading itself. The matrix
+    checker must let the independent verdict decide the status.
+    """
+    from scripts.testing.run_p08_http_matrix import _check_turn_publication
+
+    # Host outcome says answered, but the delivered net is 96 where the contract
+    # froze 86. A turn whose numbers are wrong cannot be "passed".
+    answer = _host_answer("M06", 3, "账面净收益为 96（单位未知）。")
+    result = {"terminal": "completed",
+              "terminal_payload": {"reply_id": "reply_probe", "reply_content": answer["body"]}}
+    snapshot = {"session": {"messages": [{"reply_id": "reply_probe",
+                                          "answer_id": "ans_probe"}]},
+                "accepted_answers": {"ans_probe": answer}}
+    score = _check_turn_publication(result, snapshot, scenario="M06", turn=3,
+                                    contract=CONTRACT)
+    assert score["independent_business"]["status"] == "failed", score
+    assert score["status"] == "failed", score
+    assert score["failure"] == "independent_business", score
+
+
+def test_a_consulting_answer_without_sales_numbers_is_judged_as_consulting():
+    """Correct advice with no sales figures is assessed, not failed for absence.
+
+    M06 turn 1 is the missing-dataset case: the host's own disclosure rule
+    decides it, and the independent oracle has no frozen number for that turn.
+    """
+    from scripts.testing.run_p08_http_matrix import _check_turn_publication
+
+    body = "尚未计算：缺少 missing_orders 数据。\n\n下一步：请上传 missing_orders。"
+    answer = _host_answer("M06", 1, body, outcomes=("partial",))
+    answer["source_snapshot"]["requirements"][0].update(gap_context={
+        "code": "dataset_missing", "datasets": ["missing_orders"],
+        "next_step": "upload_dataset"})
+    result = {"terminal": "completed",
+              "terminal_payload": {"reply_id": "reply_probe", "reply_content": body}}
+    snapshot = {"session": {"messages": [{"reply_id": "reply_probe",
+                                          "answer_id": "ans_probe"}]},
+                "accepted_answers": {"ans_probe": answer}}
+    score = _check_turn_publication(result, snapshot, "missing_orders",
+                                    scenario="M06", turn=1, contract=CONTRACT)
+    # The host's own disclosure criteria decide this turn; the oracle has no
+    # frozen number to contradict it, so the turn stays a verified disclosure.
+    assert score["independent_business"]["status"] == "unassessed", score
+    assert score["expected_gap"] == "verified", score
+    assert score["status"] == "passed", score
+
+
+def test_an_unassessed_turn_never_becomes_a_pass_by_default():
+    """A turn needing human judgement is recorded as pending, not passed."""
+    from scripts.testing.run_p08_http_matrix import _check_turn_publication
+
+    answer = _host_answer("M02", 2, "本轮的解读需要按业务口径人工判读。")
+    result = {"terminal": "completed",
+              "terminal_payload": {"reply_id": "reply_probe", "reply_content": answer["body"]}}
+    snapshot = {"session": {"messages": [{"reply_id": "reply_probe",
+                                          "answer_id": "ans_probe"}]},
+                "accepted_answers": {"ans_probe": answer}}
+    score = _check_turn_publication(result, snapshot, scenario="M02", turn=2,
+                                    contract=CONTRACT)
+    assert score["independent_business"]["status"] == "unassessed", score
+    assert score["status"] == "pending_independent", score

@@ -1397,3 +1397,60 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 - **压缩历史与含确认控件时的分支取值**：`conversation_rounds` 已把宿主确认控件归入其原问轮次，本轮未对压缩后的历史单独取一次边界。
 
 ### 本项不涉及真实 Provider 调用
+
+## 2026-12-02 Q41 实施记录：测试消费者、测量与七轮判定
+
+六项子任务。第 1、2、3、5、6 项落地并有见证；第 4 项实现“可区分”并取得四场景实际测量，其中三个场景的节点本身就是既有失败。
+
+### 首处偏离
+
+1. **三种入口无法区分（原 Q28）。** `native_tool_receipt` 的 `direct` 与 `registry` 都走 `loop._invoke_tool`，后者固定调用 `registry.execute`，于是两条路径观察到同一份注册器适配结果。评审据此判定“未区分生产者原生返回”。
+2. **路径 getter 有写副作用（原 Q29）。** `AgentConfig.global_dir` 是属性却在其中 `mkdir(parents=True, exist_ok=True)`。终稿快照重建处仍以 `_save=not introduced` 强制整库保存。
+3. **旧答测试避开同业务读回（原 Q31）。** `omit_quote`／`omit_quote_source`／`rows_minimal` 三种锚定形态被参数化为 `same_business=False`，跳过了原同业务断言。
+4. **M05 测量绕过真实客户端（原 Q32）。** `measure_sdk_frames` 的 M05 节点是 `test_completed_business_continuation.py` 里的手写 author，不经 `LLMClient`，而 SDK 帧钩子只挂在 `LLMClient` 上，因此该场景必然零帧。
+5. **EP-07 无法派发（原 Q35）。** `_frozen_matrix_contract` 早已实现 `turn_selection`（含连续性与未执行题记录），但 `_prepare` 与 CLI 都没有该参数，`--turn-selection` 不存在。
+6. **独立判据不裁结论（原 Q35）。** `_check_turn_publication` 把 `independent_business` 挂在旁侧，`status` 只由宿主的 `unfinished`/`failed` 决定。宿主报完成、业务值错时仍记 `passed`。
+
+### 实现
+
+- `loop._invoke_tool` / `_invoke_tool_prepared` 增加 `executor` 参数；准入、输入事务、回执与 post-scope 仍同属主，只有物理调用可替换。`native_tool_receipt` 的 `direct` 传入生产函数直调并保留其原返回值，`registry` 走适配器，`automatic` 走 Loop 正常派发。
+- `AgentConfig.global_dir` 改为纯读；目录创建归实际写设置者。终稿快照重建取消强制保存：草稿组合只读产品，本轮真实变更由各自的输入／派生事务保存，正式记录由答复提交拥有。
+- 旧答测试的三种省略锚定形态改为同业务（`same_business=True`），逐一断言所选原答身份、成员集合与单一回执复用（无二次计算），另保留一个独立业务对照。
+- `measure_sdk_frames` 的 M05 节点改指 `test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]`（该节点用 `LLMClient(transport=M05Transport(...))`）。测量结果新增 `measurement` 字段，区分 `valid`／`no_frames`／`node_failed`，不再把零帧当成零成本。
+- `run_p08_real_matrix` 补 `--turn-selection` 参数并接通 `_prepare` 与两处 `_frozen_matrix_contract` 调用。
+- `_check_turn_publication`：独立判据 `failed` 时强制 `status=failed` 且记 `failure=independent_business`；独立判据未评时通过与宿主状态并列时降为 `pending_independent`，永不记通过。缺表披露分支同样受此约束。矩阵主循环对 `pending_independent` 给出独立错误文案，与宿主未完成分开。
+
+### 见证
+
+- `tests/test_tool_entry_boundaries.py`（新增 3 条）：字符串生产者上 `direct` 返回 `str`、`registry` 返回 `ToolResult`（summary 与原生一致）、`automatic` 返回归档 detail；三种入口都不产生伪造回执；拒绝调用三入口均无回执。
+- `tests/test_business_oracle.py` 新增 3 条：宿主报 `answered` 但净收益 96（合同冻结 86）→ `status=failed`、`failure=independent_business`；缺表披露场景按宿主披露判据通过且独立判据为 `unassessed`；无可机械判据的轮次为 `pending_independent`，不记通过。
+- `tests/test_n2_multiturn_context.py`：三种省略形态转为同业务并通过（4 条），新增成员集合与单回执复用断言。
+- `tests/test_matrix_turn_selection.py` 8 条既有：`{"M06":[3]}` 只选 EP-07 原题、前缀模式选第 1 问、五种非法选择被拒。
+
+### 四场景测量（`artifacts/q41-sdk-measure-20261202/baseline.json`）
+
+| 场景 | 节点 exit | 采到帧 | measurement |
+| --- | --- | --- | --- |
+| m01_no_file_first_question | 0 | 6 | valid |
+| m02_first_fit | 1 | 4 | node_failed |
+| m05_exact_rewrite | 1 | 3 | node_failed |
+| m06_three_cards | 1 | 1 | node_failed |
+
+三个 `node_failed` 场景的节点在 detached `1057859a` 基线上同样失败（逐节点复跑确认），不是本轮引入。它们采到了帧这一点已被区分：本轮修订前 M05 因绕过 `LLMClient` 必然 0 帧，现在能看到 3 帧。
+
+### 整库对比（同候选，对照 detached `1057859a`）
+
+| 族 | 基线 | 本轮 |
+| --- | --- | --- |
+| `test_tool_entry_boundaries`（新增） | 不存在 | 3 passed |
+| `test_business_oracle` | 10 passed | 13 passed |
+| `test_business_oracle` + `test_matrix_turn_selection` + `test_n2_multiturn_context` + `test_session_branch_semantics` | 39 failed / 40 passed | 39 failed / 40 passed，**无新增失败**，修好 `[True-explicit]` |
+| `test_business_oracle` + `test_p08_http_matrix_driver` + `test_matrix_turn_selection` | 2 failed / 50 passed | 2 failed / 50 passed（既有） |
+
+### 具名未闭合（不并入本项，归 Q18／Q19）
+
+- **M02／M05／M06 三轮次的节点失败**：是七轮派发的真实阻断，须在 Q18 取得所选链就绪证据后按止损处理，不能用局部成功签整包。
+- **EP-03／EP-06 的依赖取值与 EP-07 的独立新会话**：派发参数已可用，实际派发属 Q19。
+- **真实 Provider 帧**：本轮全部为本地固定传输，`provider_usage` 如实记为不可用。
+
+### 本项不涉及真实 Provider 调用

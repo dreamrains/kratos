@@ -5,13 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q41",
-      "serves": "B.1／B.2／B.4／B.5／B.7／B.8（原 Q28、Q29、Q31、Q32、Q35）",
-      "action": "区分原生／注册器／自动执行，迁移真正写者和旧答断言，修 SDK 测量、七轮派发及评分",
-      "entry": "publication_runtime、snapshots、workspace、原多轮测试、measure_sdk_frames、P08 launcher／HTTP／浏览器／audit、business_oracle",
-      "criterion": "原生类型、实际写入数、三种同业务读回、四场景帧均可判。零远端派发核七问五组。独立业务判错或待评均不会记通过"
-    },
-    {
       "id": "Q42",
       "serves": "P1-06／08、P3-08、P4-07／10—14、B.2／B.9（原 Q36）",
       "action": "补上下文、准确旧答／方法和部分交付的直接见证，复用已有双票据续问用例",
@@ -150,8 +143,8 @@
     },
     {
       "id": "P5-26 退休断言",
-      "what": "退休 finalization／terminal_proof 和 Markdown 局部见证在位。尚欠的原生返回、业务断言、测量与七轮评分由 Q41 承接",
-      "evidence": "退休符号与局部作者见证"
+      "what": "退休 finalization／terminal_proof 和 Markdown 局部见证在位。原生返回已由三种入口区分：直调返回生产者原值、注册器返回适配结果、自动入口返回归档 detail。业务判定：独立判据失败或未评不再记通过。测量：四场景区分 valid／no_frames／node_failed（M01 valid，其余三场景 node_failed 但已采帧，基线同）",
+      "evidence": "`test_tool_entry_boundaries`、`test_business_oracle` 与 `artifacts/q41-sdk-measure-20261202`"
     },
     {
       "id": "P5-20／B.3 观察器（原 Q30）",
@@ -165,8 +158,8 @@
     },
     {
       "id": "P5-28／B.7 节点选择（原 Q34）",
-      "what": "M06 的测量选择器能定位真实参数化节点。四场景的 SDK 测量有效性仍归 Q41",
-      "evidence": "`test_scenario_selectors_collect` 和 `measure_sdk_frames.SCENARIOS`"
+      "what": "M06 的测量选择器能定位真实参数化节点。`measure_sdk_frames` 新增 `measurement` 分类，零帧与节点失败可区分；M05 改走真实 `LLMClient`＋固定传输。七轮派发：`--turn-selection` 已接通 CLI",
+      "evidence": "`test_scenario_selectors_collect`、`test_matrix_turn_selection` 和 `measure_sdk_frames.SCENARIOS`"
     }
   ]
 }

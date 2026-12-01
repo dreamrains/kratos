@@ -56,9 +56,12 @@ class AgentConfig(BaseSettings):
 
     @property
     def global_dir(self) -> Path:
-        p = Path.home() / ".data-agent"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+        """The user settings directory; resolving it performs no write.
+
+        Creating the directory belongs to whoever actually writes settings, so a
+        caller that only resolves a path never changes the filesystem.
+        """
+        return Path.home() / ".data-agent"
 
 
 

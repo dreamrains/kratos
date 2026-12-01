@@ -881,7 +881,11 @@ def _prepare_terminal_draft(loop, response):
     if fresh_snapshot is None:
         metadata = selected_baseline_metadata(loop, frame, baseline, rewrite_source[0]) if introduced else nullcontext()
         with metadata as selection_data:
-            fresh_snapshot = snapshot_for_turn(loop, _save=not introduced, verify_read_sources=source_views,
+            # Composing a draft reads the current products; it does not write the
+            # workspace. Whatever this turn really changed was already saved by
+            # its own input/derive transaction, and the answer commit owns the
+            # formal record.
+            fresh_snapshot = snapshot_for_turn(loop, verify_read_sources=source_views,
                                                previous_read=read, rewrite_source=rewrite_source,
                                                metadata_selection=selection_data)
     if introduced:

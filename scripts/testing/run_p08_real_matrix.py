@@ -408,7 +408,7 @@ def _tokenizer_baseline(cfg: Any) -> dict[str, Any]:
 
 def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
              prior_run: Path | None = None, diagnostic_turns=None, scenario_caps=None,
-             dispatch_window_seconds: int | None = None) -> dict[str, Any]:
+             dispatch_window_seconds: int | None = None, turn_selection=None) -> dict[str, Any]:
     if prior_run is not None:
         raise SystemExit("Current acceptance requires the complete M01-M06 matrix; historical supplements are read-only")
     if not 0 < call_cap <= DEFAULT_CALL_CAP:
@@ -460,7 +460,7 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
         "execution_scope": [s for s in MATRIX_IDS if s in diagnostic_turns] if diagnostic else MATRIX_IDS,
         "supplement_of": supplement,
         "fixtures": {path.name: _sha256(path) for path in sorted(fixtures.glob("*.csv"))},
-        **_frozen_matrix_contract(root, port, diagnostic_turns),
+        **_frozen_matrix_contract(root, port, diagnostic_turns, turn_selection),
         "workspace_dir": str(workspace.relative_to(root)),
         "sessions_dir": str(sessions.relative_to(root)),
         "provider_ledger": str((run_dir / "provider-calls.jsonl").relative_to(root)),
@@ -513,7 +513,7 @@ def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
         **({"scenario_call_caps": scenario_caps} if diagnostic else {}),
         "execution_scope": [s for s in MATRIX_IDS if s in diagnostic_turns] if diagnostic else MATRIX_IDS,
         "supplement_of": _supplement_identity(root, prior_run),
-        **_frozen_matrix_contract(root, port, diagnostic_turns),
+        **_frozen_matrix_contract(root, port, diagnostic_turns, turn_selection),
     }
     for key, value in expected.items():
         if manifest.get(key) != value:
@@ -919,6 +919,8 @@ def main() -> None:
     parser.add_argument("--authorized", action="store_true")
     parser.add_argument("--diagnostic-turns", type=json.loads,
                         help='original scenario prefixes, e.g. {"M01":2}; snapshot identity, never S5 acceptance')
+    parser.add_argument('--turn-selection', type=json.loads,
+                        help='original question numbers to run, e.g. {"M06":[3]}; every unselected question stays unexecuted')
     parser.add_argument('--scenario-call-caps', type=json.loads,
                         help='explicit physical call caps for exactly the diagnostic scenario selection')
     parser.add_argument("--supplement-of", type=Path,
@@ -932,7 +934,8 @@ def main() -> None:
     run_dir = args.run_dir.resolve()
     if args.preflight:
         manifest = _prepare(root, run_dir, args.call_cap, args.port, args.supplement_of,
-                            args.diagnostic_turns, args.scenario_call_caps, args.dispatch_window_seconds)
+                            args.diagnostic_turns, args.scenario_call_caps, args.dispatch_window_seconds,
+                            args.turn_selection)
         print(_stdout_manifest("passed", manifest))
         return
     if not args.authorized:

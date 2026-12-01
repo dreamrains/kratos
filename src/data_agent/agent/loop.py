@@ -1997,12 +1997,13 @@ class AgentLoop:
                     self._native_admission_state = None
 
     def _invoke_tool(self, tc, round_num, frame, *, _admission_error=None,
-                     _carried=False, on_dispatch=None):
+                     _carried=False, on_dispatch=None, executor=None):
         """The normal owner and kernel routes share one input cleanup scope."""
         before = len(self.messages)
         with self._input_preparation_transaction(frame, tc) as (retain, finish):
             events = self._invoke_tool_prepared(tc, round_num, frame, on_input_preparation=retain,
-                                                on_dispatch=on_dispatch, _admission_error=_admission_error)
+                                                on_dispatch=on_dispatch, _admission_error=_admission_error,
+                                                executor=executor)
             if not any(e['type'] in {'error','tool_issue','suspended'} for e in events):
                 finish()
         if _carried:
@@ -2015,7 +2016,7 @@ class AgentLoop:
         return events
 
     def _invoke_tool_prepared(self, tc, round_num, frame, *, on_input_preparation=None,
-                              on_dispatch=None, _admission_error=None):
+                              on_dispatch=None, _admission_error=None, executor=None):
         """One admission/execution/receipt owner, independent of scheduling."""
         from copy import deepcopy
         from data_agent.agent.publication.contracts import ContractError, encode
@@ -2056,7 +2057,11 @@ class AgentLoop:
             with self.__context_operation("use"), bind_turn_owner(self, frame):
                 if on_dispatch is not None:
                     on_dispatch()
-                result = registry.execute(tc.name, args)
+                # Admission, transaction, receipt and post-scope stay this
+                # owner's; only the physical invocation differs, so a caller can
+                # observe the producer's own function instead of the registry's
+                # adapted result.
+                result = (executor or registry.execute)(tc.name, args)
             with self._tool_lock:
                 post_scope = self.__context_operation("refresh")
                 if post_scope.phase == "error":

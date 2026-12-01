@@ -150,7 +150,25 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
     # invisible to later rounds.
     loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
         'function':{'name':name,'arguments':json.dumps(arguments,ensure_ascii=False)}}]})
-    events=loop._invoke_tool(call,0,frame,on_dispatch=before_execute)
+    # The three entries differ only in how the producer is invoked. ``direct``
+    # calls the producer's own function; ``registry`` goes through the
+    # registry's adapter; ``automatic`` is the loop's normal dispatch. Admission,
+    # the input transaction, the receipt and the post-scope are the same owner
+    # in all three.
+    executor = None
+    raw_result = {}
+    if route == 'direct':
+        definition = registry.get(name)
+        assert definition is not None, name
+        def executor(_name, params):
+            # The producer's own return, kept verbatim for the observer; the
+            # owning transaction still needs the normalized contract, so the
+            # adapter's result is what the owner receives.
+            produced = definition.func(**params)
+            raw_result['value'] = produced
+            from data_agent.tools.registry import _to_tool_result
+            return _to_tool_result(produced)
+    events=loop._invoke_tool(call,0,frame,on_dispatch=before_execute,executor=executor)
     receipt=next((r for r in loop.context.analysis_state.tool_receipts if r['id'] not in before),None)
     suspension=next((event for event in events if event['type']=='suspended'),None)
     if suspension is not None:
@@ -170,6 +188,9 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
                      if event.get('type')=='tool_result' and event.get('native') is not None), None)
         if result_kind in ('native','tool'):
             assert isinstance(native,ToolResult), 'the owner must expose its real producer result'
+            if route == 'direct' and 'value' in raw_result:
+                # ``direct`` observes the producer function's own return.
+                return receipt['id'], raw_result['value']
             return receipt['id'],native
         return receipt['id'],data
     # No receipt: the call was refused. Return the error the owner published,

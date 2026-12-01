@@ -321,6 +321,15 @@ def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str |
     assessment = {'status': 'failed' if unfinished or failed else 'passed', 'unfinished': unfinished,
                   'host_execution_failures': failed, 'answer_id': message['answer_id'],
                   'reply_id': reply_id, 'independent_business': independent}
+    # The host's own outcomes cannot award business correctness. A verdict that
+    # says the delivered numbers are wrong overrides a host "passed", and an
+    # unassessed turn never becomes a pass by default.
+    if independent['status'] == 'failed':
+        assessment.update(status='failed', failure='independent_business',
+                          failed_checks=list(independent.get('failed_checks') or ()))
+    elif independent['status'] != 'passed' and assessment['status'] == 'passed':
+        assessment.update(status='pending_independent',
+                          failure='independent_business_unassessed')
     if missing_dataset is None:
         return assessment
     # The frozen missing-table question requests a disclosure and one action.
@@ -339,6 +348,10 @@ def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str |
     )
     assessment.update(status='passed' if prescribed_gap else 'failed',
                       expected_gap='verified' if prescribed_gap else 'not_verified')
+    # A disclosed gap still cannot override an independent business failure.
+    if assessment['status'] == 'passed' and independent['status'] == 'failed':
+        assessment.update(status='failed', failure='independent_business',
+                          failed_checks=list(independent.get('failed_checks') or ()))
     return assessment
 
 
@@ -780,6 +793,11 @@ def main() -> None:
                     **score})
                 if score.get('expected_gap') == 'not_verified':
                     errors.append('turn ' + str(turn) + ': missing original dataset disclosure or unique next action')
+                elif score['status'] == 'pending_independent':
+                    # Not a host failure: the independent business judgement has
+                    # not been made, so this turn is recorded as unassessed and
+                    # never counts as a pass.
+                    errors.append('turn ' + str(turn) + ': independent business verdict not assessed')
                 elif score['status'] != 'passed':
                     errors.append('turn ' + str(turn) + ': unfinished original business outcomes: ' + ','.join(score['unfinished']))
         def action_allowed(action):
