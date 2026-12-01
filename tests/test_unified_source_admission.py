@@ -134,7 +134,8 @@ def test_sealed_m05_suffix_obligation_registers_and_reads_this_turns_object(tmp_
         root = _current_root(state, _last_request_id(loop))
         # The suffix quote binds the established order-summary duties.
         assert set(root['source_data_identities']) == {'M01-sales'}
-        measurements=[row['delivery']['scope'] for row in root['request_obligations']]
+        from tests.support.plan_inputs import declared_unit_deliveries
+        measurements=[d['scope'] for d in declared_unit_deliveries(loop,root['id'])]
         assert {(m['quantity'],tuple(m.get('metrics',[]))) for m in measurements}==({('rows',())} if omission=='execution' else {('rows',()),('sum',('amount',))})
         receipt, = _turn_receipts(state, root['id'], 'describe_dataset')
         assert receipt['arguments']['sum_columns'] == columns

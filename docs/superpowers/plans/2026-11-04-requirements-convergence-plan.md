@@ -357,10 +357,11 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | 项 | 值 |
 | --- | --- |
 | 分支 | `codex/core-convergence-20261122`（HEAD 见 `git log -1`，本文不复制 SHA） |
-| 冻结运行（最近一次全库实测） | `tmp/r/p101-full-final-fair`，冻结 HEAD `f1ff4c05`，9,293 节点／2,203 失败／7,047 通过／35 跳过／1 xfail／7 错误 |
-| 公平基线（改动前） | `tmp/r/p101-fair-runs/before`，基线 `6ffa20f3`，9,622 节点／2,523 失败／6,976 通过／117 跳过 |
-| 逐节点比对结果 | 失败→通过 295、通过→失败 131（含 2 个转错误）、跳过→通过 80、跳过→失败 12、失败→跳过 10、345 个仅基线有（具名退役） |
-| 当前会话改动 | 5 个提交（`cf43065c`、`8ff2b32d`、`ce2ab768`、`be2693cf`、`c245bff4`）；落在测试侧，逐族新增失败 0 |
+| **最新整库（2026-12-01，HEAD 含测试尾部前 7 提交）** | `tmp/r/p101-after6-full`，9,283 节点／2,025 失败／7,218 通过／35 跳过／1 xfail／4 错误，1 小时 32 分 |
+| 对上一次冻结（`f1ff4c05`）逐节点 | 9,266 可比：**修复 169、新增 5**，其余同态 |
+| 那 5 个新增的归因 | 4 个是同一个根因：测试夹具仍在读已退的 `request_obligations`（`test_r3_aggregate_host_claims` 3、`test_native_publication_products` 1）；1 个是既有的执行顺序依赖（`test_n2c_local_input_handoff` 内，单跑与整库顺序不同，HEAD 原状同样如此）。已按 §7.6 修前者 |
+| 公平基线（更早的改动前） | `tmp/r/p101-fair-runs/before`，基线 `6ffa20f3`，9,622 节点／2,523 失败／6,976 通过／117 跳过 |
+| 冻结运行 `f1ff4c05` | `tmp/r/p101-full-final-fair`，9,293 节点／2,203 失败／7,047 通过／35 跳过／1 xfail／7 错误 |
 
 **不复制 SHA 与节点计数的理由：** 它们每天都在变，写进计划就会立刻过期。需要时查 `git log`、`tmp/r/*/result.json`、`tmp/r/*/events.jsonl`。
 

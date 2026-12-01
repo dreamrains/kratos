@@ -460,7 +460,11 @@ def test_model_written_copy_is_exploratory_and_cannot_impersonate_uploaded_sourc
     assert total['value']==30 and any('会话生成文件' in limit for limit in total['limitations'])
     from data_agent.agent.publication.deliveries import catalogue,matches
     row=next(r for r in catalogue(claims) if r['id']==total['id'])
-    assert not matches(goal['request_obligations'][0]['delivery'],row,goal['source_data_identities'],explicit=True)
+    # request_obligations left production with P1-01; this fixture's own
+    # declarations live in the fixture register.
+    from tests.support.plan_inputs import declared_unit_deliveries
+    declared=declared_unit_deliveries(loop,goal['id'])
+    assert declared and not matches(declared[0],row,goal['source_data_identities'],explicit=True)
     assert total['basis_refs'][0]['data_identities']['copy']['source_origins']==copied['source_origins']
     assert original_goal==goal
     from data_agent.session.workspace_metadata import workspace_metadata_datasets

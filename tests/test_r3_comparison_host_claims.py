@@ -158,7 +158,8 @@ def test_result_links_require_current_requirement_receipt_fields_and_version(eng
     reqs={r["text"]:r["id"] for r in current.as_dict()["requirements"]}
     outcomes={o["requirement_id"]:o["status"] for o in loop._accepted_answer["requirement_outcomes"]}
     original=next(r for r in loop.context.analysis_state.answer_requirements if r['id']==reqs['F-SALES 原值合计'])
-    duty,=original['request_obligations']
+    from tests.support.plan_inputs import declared_unit_deliveries
+    duty,=declared_unit_deliveries(loop,original['id'])
     assert projection[duty['delivery']['id']]['gap']['status']=='evidence_insufficient'
     assert outcomes[reqs['F-SALES 原值合计']]=='failed'
     # The same request already used its one audit. Its source facts survive;

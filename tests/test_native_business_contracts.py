@@ -1161,7 +1161,9 @@ def test_same_question_total_is_not_narrowed_by_the_export_clause(engine):
     reference = loop.context.analysis_state.accepted_answers[-1]
     answer = read_answer(loop.session_id, reference)
     assert '180' in answer['body'], answer['body']
-    obligations = [origin['delivery'] for root in loop.context.analysis_state.answer_requirements for origin in root.get('request_obligations', ())]
+    from tests.support.plan_inputs import declared_unit_deliveries
+    obligations = [d for root in loop.context.analysis_state.answer_requirements
+                   for d in declared_unit_deliveries(loop, root['id'])]
     assert any((delivery['scope'] == {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'} for delivery in obligations))
     assert all((not delivery['scope'].get('parameters') for delivery in obligations))
     assert model is not None and cfg is not None

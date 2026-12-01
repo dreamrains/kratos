@@ -1,4 +1,5 @@
 from tests.support.source_units import external_source_write
+from tests.support.plan_inputs import declared_unit_deliveries
 from tests.support.publication_inputs import persist_original_data
 import data_agent.agent.publication.answer_source as _owner_data_agent_agent_publication_answer_source
 import data_agent.agent.publication.snapshots as _owner_data_agent_agent_publication_snapshots
@@ -487,7 +488,7 @@ def _grouped(engine, *, dated=False):
     # Both subject and necessary delivery are canonical before any transform.
     # The output's actual identity can only be captured after it exists.
     delivery=next(d for r in loop.context.analysis_state.answer_requirements if r['id']==requirement_id
-        for origin in r['request_obligations'] for d in [origin['delivery']] if d['kind']=='measurement' and d['scope']==derived_scope)
+        for d in declared_unit_deliveries(loop,r['id']) if d['kind']=='measurement' and d['scope']==derived_scope)
     rid,result=execute(loop,"transform_data",{
         "name":"sales","save_as":"by_channel","operation":"group_aggregate","group_by":["channel"],
         "aggregations":[{"column":"amount","functions":["sum","count","size"]},{"column":"order_id","functions":["nunique"]}],
@@ -499,7 +500,7 @@ def _grouped(engine, *, dated=False):
     from data_agent.session.history import load_canonical_history
     declare_goal_deliveries(loop,[])
     retained=next(d for r in loop.context.analysis_state.answer_requirements if r['id']==requirement_id
-        for origin in r['request_obligations'] for d in [origin['delivery']] if d['id']==delivery['id'])
+        for d in declared_unit_deliveries(loop,r['id']) if d['id']==delivery['id'])
     assert retained==delivery and retained['scope']==derived_scope
     claims=resolve_native_products(session_id=loop.session_id,receipt_id=rid)[0]
     row=next(c for c in claims if c['basis_refs'][0]['result_path']==['rows'])

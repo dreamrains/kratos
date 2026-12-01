@@ -155,13 +155,16 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
                 result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
             from data_agent.tools.registry import ToolResult
             native_result=result
-            result=ToolResult.from_str(result) if isinstance(result,str) else result
-            data=result.data
+            # The receipt owner parses the tool's own return value. Doing that
+            # parsing here duplicated the owner's job and could disagree with it,
+            # so the fixture hands over exactly what the producer returned.
+            parsed=result if isinstance(result,ToolResult) else ToolResult.from_str(result)
+            data=parsed.data
             if data is None:
-                try:data=json.loads(result.summary)
+                try:data=json.loads(parsed.summary)
                 except json.JSONDecodeError:data=None
-            summary=result.to_cli()
-            rid=loop._record_turn_tool_result(name,summary,arguments,call.id,data,execution_binding=binding)
+            rid=loop._record_turn_tool_result(name,parsed.to_cli(),arguments,call.id,parsed.data,
+                                              execution_binding=binding)
             if rid:
                 finish(rid)
             return rid,(native_result if result_kind=="native" else result if result_kind=="tool" else data)
