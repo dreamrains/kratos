@@ -7,9 +7,9 @@
   {
    "id": "Q08",
    "serves": "T-01",
-   "action": "**试点成功，可铺开**：属主加 `on_dispatch` 钩子；`native_tool_receipt` 的 direct／registry 分支改走 `_invoke_tool`，并先写配对的 assistant 消息（与 automatic 路由一致）",
-   "entry": "**关键更正**：前两次试做的 44 个回归全部是**错误形态丢失**（夹具自造 `{'error':...}` 缺 `error_type`／`phase`／`fault_scope`／`path`），不是可见性语义——我从事件里取属主发布的完整 tool error 后归零。试点 187 节点：**修复 2、新增 0**（`test_native_business_contracts` 63/63、`test_source_unit_statistics` 21F→改善）",
-   "criterion": "剩余 121 文件按族铺开，每批须 0 新增",
+   "action": "**试点结论撤回**：评审确认 `route=direct` 仍最终调 Registry，生产者返回 `str` 时辅助按回执**重建** `ToolResult`，原生类型与 `artifacts`／`suggested_next` 未保留",
+   "entry": "我此前的\"187 节点 2 修复 0 新增\"只证明该批族不受影响，不证明三入口各自真实经过预期路径。实测反证：`test_artifact_publication_contracts` 图族 10 项因 `artifacts=None` 变红",
+   "criterion": "并入 Q28 一起做，本行不再单独推进",
    "status": "open",
    "evidence": []
   },
@@ -19,6 +19,141 @@
    "action": "**已核验：56 项全部有见证族，0 项无见证**",
    "entry": "用内容搜索（非文件名）把每项映射到提及它符号的测试文件，再取整库结果：最少 2 文件／16 节点（P1-13），最多 204 文件／6,983 节点（P4-10）；映射表在 `tmp/r/q17-e-mapping.txt`。**这说明 E 类的\"未核验\"不是缺测试，而是缺逐项的独立判据核对**——这些族里通过率 55%–95% 不等，不能从\"有族\"推出\"该项成立\"",
    "criterion": "按族逐项判\"通过／具名未闭合\"，随 Q18 的整库表一起记",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q20",
+   "serves": "P1-07／11／12、P2-11（D1）",
+   "action": "未授予文件经绝对路径／搜索路径／SQL 文件连接一律在读取前拒绝，与 `read_file` 同一边界",
+   "entry": "`data_io._resolve_source`／`_load_data`／`load_sql`；票据分支须保留",
+   "criterion": "三种路径各一条负例（拒绝且无数据／回执），合法票据正例仍成功；修 `test_host_source_grant` 中\"工作区数据库存在即授权\"的预期",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q21",
+   "serves": "P5-11（D2）",
+   "action": "空值真正清空、`unsupported` 冷加载可用、非法值不污染内存或磁盘",
+   "entry": "`AgentConfig`、`update_runtime_config`、`persist_config_to_env`、GET/POST `/api/config`",
+   "criterion": "设 `high`→清空→**冷加载**读回为空且请求不带；`unsupported` 冷加载可用且不发给 Provider；保原五条测试并补顺序条件，不用同进程 GET 代冷加载",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q22",
+   "serves": "P1-03／P4-14（D3）",
+   "action": "页面 `_doRewind` 改走分支；仅为旧倒回服务的 undo／快照按无活用途退出",
+   "entry": "`app.js` 回退入口、`history.rewind_session`、REPL `/rewind`／`undo`",
+   "criterion": "从实际页面回退入口走 A→继续→选边界→分支→B；父会话不变；忙会话拒绝；保现有八条见证",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q23",
+   "serves": "P4-01／04（D4）",
+   "action": "声明经既有算术属主求值后成为本草稿可绑定标量，内部标记不进旧编译 schema",
+   "entry": "`turns._prepare_terminal_draft`、`answer_expressions`、`answer_references`",
+   "criterion": "六种运算均从正常 Markdown 入口到正式保存；`sum(12,12)`＝24；重复输入、ID 冲突、未知输入、前向引用、冷读不重算",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q24",
+   "serves": "P4-01／07、P3-08（D5）",
+   "action": "原文围栏原样保留；产品按作者顺序插入，不集中到正文中间",
+   "entry": "`markdown_author`、`turns`（三处转换／重组）、Renderer",
+   "criterion": "无标记代码示例、calculations 示例、分隔符与引用保护；两产品与三段解释交错、反向选品；待审全文／正式／保存／刷新／冷读",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q25",
+   "serves": "P4-01／02／07（D6）",
+   "action": "完全无可交付内容不得仅凭审核 accept 完成",
+   "entry": "`turns` 终稿准入、`service` 结算",
+   "criterion": "空串／空白／坏引用扣留后空稿，审核全 accept 仍不完成；有显式选品的合法路径不误拒",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q26",
+   "serves": "P4-09、B.9（D7）",
+   "action": "正文草稿增量可见；运行中输入默认排队、明确转向在安全边界生效",
+   "entry": "`LLMClient` 增量、Loop、chat SSE、前端输入",
+   "criterion": "分片拆在标记／声明内部；草稿／正式／重试／取消／失败可区分；执行中输入真排队；迟到不覆盖新请求",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q27",
+   "serves": "P4-03、B.9（D8）",
+   "action": "四类显示配置的同次承载（属尚需落实的设计，先具名讨论再定语法）",
+   "entry": "作者／产品显示承载、Renderer、表格、`chart_text`",
+   "criterion": "有配置／缺省／被拒的回退；表头行标签含真实信息不丢；纯显示变更不重跑分析",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q28",
+   "serves": "B.1／Q08（B1）",
+   "action": "三入口各走真实预期路径；原生 `str`／ToolResult／`artifacts`／`suggested_next` 精确保留",
+   "entry": "`native_tool_receipt`、`kernel_*`、各 `native_*` 辅助",
+   "criterion": "先纠正试点合同（`direct` 真调注册函数而非 Registry），再按受影响族验证",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q29",
+   "serves": "B.2",
+   "action": "快照与读取不隐式写全工作区；路径 getter 只返回路径",
+   "entry": "`snapshot_for_turn(_save)`、`loop._auto_save`、`workspace.persist_*`、`config` getter",
+   "criterion": "同一不可变来源重复读不重写数据文件；真实新写仍保存一次并可冷恢复",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q30",
+   "serves": "B.3／T-02",
+   "action": "同一答案／跨度解析一次，七个查询函数消费同一对象",
+   "entry": "`tests/support/rendered_text.py`",
+   "criterion": "核解析次数与结果一致；保 `span_text` 与各查询的数值／精度／日期语义",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q31",
+   "serves": "B.4",
+   "action": "四处整链包装按独有输入／断言迁移",
+   "entry": "四个测试文件的具体行",
+   "criterion": "不重命名后继续重复整链；保各自独有反例",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q32",
+   "serves": "B.5／T-03",
+   "action": "删 `ADAPT_AUTHORS` 开关与 `__setattr__` 注入；改为向 `LLMClient` 显式注入 transport",
+   "entry": "`tests/conftest.py`、`measure_sdk_frames.py`",
+   "criterion": "启用／不启用测量时作者与输入一致；指标来自真实 SDK 装配",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q33",
+   "serves": "B.6",
+   "action": "删历史图表执行分支；当前 writer 的安全反例继续在位",
+   "entry": "`test_publication_runtime_chart_artifact_writes`",
+   "criterion": "不以缺件 skip 冒退休完成",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q34",
+   "serves": "B.7",
+   "action": "同步 `m06_three_cards` 选择器到含作者参数的真实节点",
+   "entry": "`measure_sdk_frames.SCENARIOS`",
+   "criterion": "不选更容易的变体替代业务条件",
    "status": "open",
    "evidence": []
   },
