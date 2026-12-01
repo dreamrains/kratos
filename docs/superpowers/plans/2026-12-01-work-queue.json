@@ -5,33 +5,6 @@
  "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
  "queue": [
   {
-   "id": "Q08",
-   "serves": "T-01",
-   "action": "**已试做并回退，需单独立项**：按附录 B.1 给属主加 `on_dispatch` 钩子并让夹具走 `_invoke_tool`，实测等价性不成立",
-   "entry": "试做结果：`test_source_unit_statistics` 22F/2P 与 HEAD 一致（等价），但 `test_native_source_catalog` 4F/6P → 6F/4P。根因是属主向 `loop.messages` 追加 tool 消息而调用方不写配对的 assistant 消息，被 `drop_orphan_tool_messages` 判为 orphan 丢弃；原 direct 分支刻意不追加消息来避免这一点。B.1 本身写明范围是 593 处／121 文件，须测试侧同步处理消息配对，不是局部改动",
-   "criterion": "**已回退，工作树与 HEAD 一致**；需按 B.1 整体立项，不得在首包尾部未闭合时零散推进",
-   "status": "open",
-   "evidence": []
-  },
-  {
-   "id": "Q09",
-   "serves": "T-02",
-   "action": "核验\"正文观察器按查询创建解析器\"是否有实际落点",
-   "entry": "全库搜 `Parser()`／`parse_author_markdown` 的重复实例化与 `observe_*` 观察器：`sdk_roundtrip.observe_roundtrips` 每个物理响应只解析一次（`assert not row.get(\"decoded\")`），`review_observation.observe_review` 无解析器实例；**未找到\"每次观察新建解析器\"的实现**",
-   "criterion": "核验结论：无对应实现，可能已被此前重构消解；不硬造改动",
-   "status": "open",
-   "evidence": []
-  },
-  {
-   "id": "Q10",
-   "serves": "T-03",
-   "action": "核验\"测量脚本经 `AgentLoop.__setattr__` 偷换作者\"是否有实际落点",
-   "entry": "`scripts/` 全目录搜 `setattr`／`loop.client=`／`auxiliary_llm_client=` 均 0 命中；`measure_sdk_frames.py` 不引用 `AgentLoop`；现行测试一律经 `AgentManager(client_factory=...)` 注入，**这已是公开作者入口**",
-   "criterion": "核验结论：无对应实现，不硬造改动",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q12",
    "serves": "P5-11",
    "action": "C04 推理强度：配置→保存→重开→请求消费",
@@ -100,6 +73,15 @@
    "action": "七轮真实协议检验",
    "entry": "统一验收 §6.3",
    "criterion": "**须用户单独授权**（120 次／7200 秒）",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q08",
+   "serves": "T-01",
+   "action": "**已试做并回退，需单独立项**：按附录 B.1 给属主加 `on_dispatch` 钩子并让夹具走 `_invoke_tool`，实测等价性不成立",
+   "entry": "试做结果：`test_source_unit_statistics` 22F/2P 与 HEAD 一致（等价），但 `test_native_source_catalog` 4F/6P → 6F/4P。根因是属主向 `loop.messages` 追加 tool 消息而调用方不写配对的 assistant 消息，被 `drop_orphan_tool_messages` 判为 orphan 丢弃；原 direct 分支刻意不追加消息来避免这一点。B.1 本身写明范围是 593 处／121 文件，须测试侧同步处理消息配对，不是局部改动",
+   "criterion": "**已回退，工作树与 HEAD 一致**；需按 B.1 整体立项，不得在首包尾部未闭合时零散推进",
    "status": "open",
    "evidence": []
   }
@@ -194,6 +176,11 @@
    "id": "T-04／test_interaction",
    "what": "10 处 `DID NOT RAISE` 查明是测试传 JSON 字符串而 schema 要求数组；删除工具内不可达的宽松解析分支；3 个测该分支的用例具名退出",
    "evidence": "42P/10F → **49P/0F**；连带族 0 新增"
+  },
+  {
+   "id": "T-02／T-03 核验",
+   "what": "正文观察器\"按查询创建解析器\"与测量脚本\"经 `__setattr__` 偷换作者\"两项，全库核验**均无对应实现**（`observe_roundtrips` 每响应只解析一次；`scripts/` 无 setattr／`client=`；测试一律经 `AgentManager(client_factory=...)`）",
+   "evidence": "无需改动"
   }
  ]
 }
