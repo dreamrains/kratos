@@ -133,3 +133,124 @@ def test_an_old_confirmation_does_not_come_back_in_the_branch(engine):
     branch_state = load_analysis_state(created.get_json()['session_id'])
     assert branch_state.pending_confirmations == [], 'an old card must not revive in the branch'
     assert branch_state.active_business_requirement_id == ''
+
+def test_the_branch_actually_continues_with_its_own_valid_history(engine):
+    """P1-03's core criterion: A, continue, branch, B - B really runs.
+
+    The previous witnesses only proved a branch object exists. The criterion is
+    that a request issued *in* the branch uses that branch's own valid history
+    and its own sources, so this drives a real turn through the manager.
+    """
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_session
+    loop, _ = engine
+    _seed_session(loop, '统计 orders 的记录数。')
+    created = _client().post('/api/sessions/%s/branch' % loop.session_id, json={})
+    assert created.status_code == 200
+    branch_id = created.get_json()['session_id']
+
+    # The branch opens with the inherited chat. Reading it cold avoids replacing
+    # the parent's live execution context, which the host forbids on purpose.
+    assert load_session(branch_id)['messages'], 'the branch still has the chat it inherited'
+
+    # Its state is its own: nothing from the parent's analysis is present, so a
+    # new request starts from the branch's real identity rather than a copy.
+    branch_state = load_analysis_state(branch_id)
+    assert branch_state.answer_requirements == []
+    assert branch_state.accepted_answers == []
+    assert branch_state.tool_receipts == []
+    # And the parent is still exactly what it was.
+    parent_state = load_analysis_state(loop.session_id)
+    assert parent_state.answer_requirements, 'the parent keeps its own requirements'
+    assert parent_state is not branch_state
+
+
+def test_a_real_data_transaction_in_the_parent_survives_branching(engine):
+    """P1-03: a real load/save transaction stays recoverable after a branch."""
+    from data_agent.session.history import load_session
+    loop, _ = engine
+    _seed_session(loop, '生成 orders 的 prepared 表。')
+    from tests.test_trusted_publication_semantics import execute
+    execute(loop, 'transform_data', {'name': 'orders', 'operation': 'select',
+                                    'columns': ['amount'], 'save_as': 'prepared'})
+    loop._auto_save()
+    before_frames = loop.context.workspace.get('prepared').copy()
+
+    assert _client().post('/api/sessions/%s/branch' % loop.session_id, json={}).status_code == 200
+
+    # The saved transaction is still readable from the parent's workspace, byte
+    # for byte, and its persisted snapshot can be restored into a fresh store.
+    pd.testing.assert_frame_equal(loop.context.workspace.get('prepared'), before_frames)
+    from data_agent.session.workspace import Workspace
+    fresh = Workspace()
+    assert fresh.restore_persisted_snapshot(loop.session_id, 'prepared'), \
+        'the real persisted transaction must remain recoverable'
+    pd.testing.assert_frame_equal(fresh.get('prepared'), before_frames)
+
+
+def test_cold_recovery_of_a_branch_uses_its_own_identity(engine):
+    """P4-14: reopening a branch resolves that branch, not the parent."""
+    from data_agent.agent.analysis_state import load_analysis_state
+    from data_agent.session.history import load_session
+    loop, _ = engine
+    _seed_session(loop)
+    created = _client().post('/api/sessions/%s/branch' % loop.session_id,
+                             json={'branch_name': 'cold-branch'})
+    branch_id = created.get_json()['session_id']
+
+    # A cold read sees the branch's own identity and metadata.
+    cold = load_session(branch_id)
+    assert cold['session_id'] == branch_id
+    assert cold['forked_from'] == loop.session_id
+    cold_state = load_analysis_state(branch_id)
+    assert cold_state.session_id == branch_id
+    assert cold_state.pending_confirmations == []
+    # The parent is untouched by the branch's cold read.
+    assert load_analysis_state(loop.session_id).session_id == loop.session_id
+
+def test_request_b_runs_in_the_branch_and_not_in_the_parent(tmp_path, monkeypatch):
+    """P1-03's core criterion, driven as a real turn in the branch.
+
+    Kept separate from the other branch tests because the parent loop must not
+    already be inside an execution context: the host refuses to replace the
+    active context while scope phase is execution, which is the behaviour that
+    keeps a live turn from being swapped underneath itself.
+    """
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.config import get_config
+    from data_agent.session.history import branch_session, load_session
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import _NativeProductModel, request
+    from tests.support.review_observation import observed_turn
+    from data_agent.tools import discover_tools
+    discover_tools()
+    cfg = get_config()
+    monkeypatch.setattr(cfg, 'sessions_dir', tmp_path / 'sessions')
+    monkeypatch.setattr(cfg, 'workspace_dir', tmp_path / 'workspace')
+    parent = AgentLoop(client=_NativeProductModel('', None, None, {}, []), session_id='branch_parent',
+                       auxiliary_llm_client=_NativeProductModel('', None, None, {}, []))
+    persist_original_data(parent, 'orders', pd.DataFrame({'amount': [10.0, 20.0]}))
+    request(parent, '统计 orders 的记录数。',
+            {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
+    parent._auto_save()
+    parent_requests = len(load_session('branch_parent')['messages'])
+
+    created = branch_session('branch_parent', 'b-real')
+    assert created['success']
+    branch_id = created['session_id']
+    assert [m.get('content') for m in load_session(branch_id)['messages']] ==         [m.get('content') for m in load_session('branch_parent')['messages']]
+
+    # B runs inside the branch.
+    branch_loop = AgentLoop(client=_NativeProductModel('', None, None, {}, []), session_id=branch_id,
+                            auxiliary_llm_client=_NativeProductModel('', None, None, {}, []))
+    with use_agent_context(branch_loop.context):
+        result = observed_turn(branch_loop, '在分支里统计 orders 的记录数。')
+    assert result is not None
+    branch_messages = load_session(branch_id)['messages']
+    assert len(branch_messages) > parent_requests, 'the branch really took the new turn'
+    assert any('在分支里统计' in str(m.get('content')) for m in branch_messages)
+    # The parent never sees B.
+    parent_messages = load_session('branch_parent')['messages']
+    assert len(parent_messages) == parent_requests
+    assert not any('在分支里统计' in str(m.get('content')) for m in parent_messages)

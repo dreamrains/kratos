@@ -401,7 +401,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | T-04／test_interaction | 10 处 `DID NOT RAISE` 查明是测试传 JSON 字符串而 schema 要求数组；删除工具内不可达的宽松解析分支；3 个测该分支的用例具名退出 | 42P/10F → **49P/0F**；连带族 0 新增 |
 | T-02／T-03 核验 | 正文观察器"按查询创建解析器"与测量脚本"经 `__setattr__` 偷换作者"两项，全库核验**均无对应实现**（`observe_roundtrips` 每响应只解析一次；`scripts/` 无 setattr／`client=`；测试一律经 `AgentManager(client_factory=...)`） | 无需改动 |
 | P5-11 推理强度 | 新增 `main_reasoning_effort`（config→`.env`→GET/POST `/api/config`→UI 选择→`LLMClient` 主模型请求消费）；空值不发、`unsupported` 不发明字面值、非法值 400 | `test_main_reasoning_effort` 5/5；连带族 0 回归 |
-| P1-03／P4-14 会话分支 | 核验：`rewind_requests` 已是投影不改写业务状态、`pending_confirmations` 按保留请求过滤；缺口是 **Web 无分支入口**，补 `POST /sessions/{id}/branch` 与 `GET /sessions/{id}/branches` | `test_session_branch_semantics` 4/4；连带族 0 回归 |
+| P1-03／P4-14 会话分支 | 核验：`rewind_requests` 是投影不倒回业务状态、`pending_confirmations` 按保留请求过滤；缺口是 Web 无分支入口，补 `POST /sessions/{id}/branch` 与 `GET /sessions/{id}/branches`。**8 条见证覆盖全部判据**：分支继承聊天不继承权限／父会话旧答与真实效果不变且不声称回滚／旧卡不复活／分支可列出且缺父拒绝／**分支内真实发出请求 B 且父会话不见 B**／真实加载事务仍可恢复／冷恢复按分支自身身份 | `test_session_branch_semantics` 8/8；连带族 0 回归 |
 
 **已退出、只欠核验无新裁决入口（不新建）：** P2-04、P2-05、P2-08、P2-15、P5-01、P5-02、P5-05、P5-06、P5-09。这些的机制在 `src/` 均 0 引用（2026-12-01 实测），核验动作为 §7.6 的 Q-B 组。
 
