@@ -5,15 +5,6 @@
  "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
  "queue": [
   {
-   "id": "Q14",
-   "serves": "P2-12",
-   "action": "六来源全部真实算／图／尾部事实到达",
-   "entry": "`multifile`、全部输入父源",
-   "criterion": "独立失败隔离；不混源单位／时间",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q15",
    "serves": "P3-17",
    "action": "清假设旧计划／brief／测试权威",
@@ -171,8 +162,13 @@
   },
   {
    "id": "P1-03／P4-14 会话分支",
-   "what": "核验：`rewind_requests` 已是投影不改写业务状态、`pending_confirmations` 按保留请求过滤；缺口是 **Web 无分支入口**，补 `POST /sessions/{id}/branch` 与 `GET /sessions/{id}/branches`",
-   "evidence": "`test_session_branch_semantics` 4/4；连带族 0 回归"
+   "what": "核验：`rewind_requests` 是投影不倒回业务状态、`pending_confirmations` 按保留请求过滤；缺口是 Web 无分支入口，补 `POST /sessions/{id}/branch` 与 `GET /sessions/{id}/branches`。**8 条见证覆盖全部判据**：分支继承聊天不继承权限／父会话旧答与真实效果不变且不声称回滚／旧卡不复活／分支可列出且缺父拒绝／**分支内真实发出请求 B 且父会话不见 B**／真实加载事务仍可恢复／冷恢复按分支自身身份",
+   "evidence": "`test_session_branch_semantics` 8/8；连带族 0 回归"
+  },
+  {
+   "id": "P2-12 六源对齐",
+   "what": "新增见证：六源全部到达（coverage/6 父源/4 对齐行）／每源保留自己的指标列不合并／单源缺值只报该源且其余五源完整／跨会话源在准入被拒（`source_missing`）",
+   "evidence": "`test_six_source_alignment` 4/4；`test_slice4_multifile_integrity` 与冻结同为 4/6"
   }
  ]
 }
