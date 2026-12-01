@@ -368,9 +368,9 @@ Q18 先核所选完整路径及相应候选的整库对比，Q19 依长期授权
 | P1-08 同会话票据 | 已有见证上传并绑定两张票据，首轮只加载 A，短续问看到未加载的 B，按 B 票据加载并取得第二份正式答复。Q42 复用该见证并附同候选结果 | `test_later_turn_sees_unloaded_historical_tickets_and_loads_one_without_uploading_again` 核目录、摘要、实际加载及两份正式答复 |
 | P3-06 | A05逐成员披露证明的生产机制退出；完整产品披露语义仍按一次审核及整包证据核 | 生产删除与调用链核验 |
 | P4-01 Markdown 入口 | 主作者可用 Markdown 结束，专用 typed 作者和强制收尾提示已退出。内部 purpose／runs 可用于块与引用。缩进、水平线及改写顺序归 Q40 | 生产入口、普通围栏与解析见证 |
-| P4-02 显式选品 | 选中真实产品的路径保留。空白或引用全部失效后能否报已答由 Q39 核实际保留内容 | `test_answer_publication_contract` 与发布结算代码 |
-| P4-04 可选标量和派生 | 自由数字交一次审核，六种声明与算术函数已有实现。公开短名到正式标量的两处断点归 Q39 | `test_calculation_declarations`、`answer_references`、`answer_expressions` |
-| P4-07 块级审核 | 同次审核可以保留、删除及有限纠正内部块。Q39 核空稿，Q40 核正式顺序 | 块级在位正反见证与发布消费路径 |
+| P4-02 显式选品 | 选中真实产品的路径保留。空白草稿与引用全扣不再报已答；只选真实产品、无正文的草案仍可正式发布。结算改看本次草稿实际提交的交付，不读用户原问文本 | `test_declared_derivations`、`test_answer_publication_contract` 与发布结算代码 |
+| P4-04 可选标量和派生 | 自由数字交一次审核。公开短名已接到声明输入解析；声明求值结果注册为下游可读的标量行（同 `kind`/`value`/`unit`/`claim_id`，证据回原 claim），待审草稿带真实值。跨单位混算被拒 | `test_declared_derivations`、`test_calculation_declarations`、`answer_references`、`answer_expressions` |
+| P4-07 块级审核 | 同次审核可以保留、删除及有限纠正内部块。空稿结算已闭合：审核接受不使空白草稿成为已答。正式顺序由 Q40 核 | 块级在位正反见证与发布消费路径 |
 | P4-09 草稿 | 正文有带请求／轮次信息的草稿事件，页面有草稿标记。输入归属、控制声明和重试替换归 Q40 | 草稿 SSE、页面消费与 `test_answer_draft_stream` |
 | P4-11 准确旧答 | 已有按旧答读取的载体、分页入口及局部改写路径。多答选择、换版、方法成员与无重算的直接观察归 Q42 | `answer_source`、`test_answer_source_handoff` |
 | P1-14 真实操作身份 | 退休的 `_close_ledger_for_published_turn` 消费者已清除。确认使用 Loop 回执及动作身份，已有三条件见证 | 退休调用核验、`test_prior_effect_ownership` |
@@ -406,7 +406,6 @@ Q18 先核所选完整路径及相应候选的整库对比，Q19 依长期授权
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q39 | P4-01／02／04／07（原 Q23、Q25） | 接通公开标量短名、六种派生与正式渲染，按实际保留内容结算空稿 | answer_references、answer_expressions、turns、live_review、service | 六种运算从真实作者引用到审核、保存和冷读。空白及引用全部失效不报已答，合法纯产品可正式发布 |
 | Q40 | P1-03、P4-01／03／07／09／14、B.9（原 Q22、Q24、Q26、Q27） | 修分支回填、Markdown 与改写顺序、运行中输入和草稿归属，接通四类显示 | history、sessions、repl、app.js、Loop／SSE、markdown_author、turns、service、renderer | 首问与后续问回填正确，审核到冷读保序。两会话排队及重试不串稿，四类显示生效并保必要说明回退 |
 | Q41 | B.1／B.2／B.4／B.5／B.7／B.8（原 Q28、Q29、Q31、Q32、Q35） | 区分原生／注册器／自动执行，迁移真正写者和旧答断言，修 SDK 测量、七轮派发及评分 | publication_runtime、snapshots、workspace、原多轮测试、measure_sdk_frames、P08 launcher／HTTP／浏览器／audit、business_oracle | 原生类型、实际写入数、三种同业务读回、四场景帧均可判。零远端派发核七问五组。独立业务判错或待评均不会记通过 |
 | Q42 | P1-06／08、P3-08、P4-07／10—14、B.2／B.9（原 Q36） | 补上下文、准确旧答／方法和部分交付的直接见证，复用已有双票据续问用例 | test_context_compaction_recovery、test_context_supply_audit、test_host_source_grant、answer_source、会话与文件读取 | 否定修订和工具对可恢复，实际请求前缀可比，旧答与版本准确，方法成员可定位，部分正式状态保留，冷读零重算 |

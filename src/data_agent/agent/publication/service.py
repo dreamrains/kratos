@@ -646,12 +646,17 @@ class PublicationService:
                              for rid in part['requirement_ids']}
         # An accepted review cannot by itself complete a draft that carried
         # nothing to deliver. Review judges whether what the author wrote is
-        # right; it never manufactures content. The test is the submitted
-        # candidate's own text, not the renderer's body: rendered output is
-        # assembled from accepted parts and is legitimately empty before the
-        # review decides anything. A request the author selected valid products
-        # for still completes through the mechanical path below.
-        if not any(str(part.get('text') or '').strip() for part in request_parts):
+        # right; it never manufactures content. The test is the content this
+        # draft actually submitted, not the original request text, which is
+        # always present and proves nothing about what the author wrote. Any real
+        # delivery - open prose, a selected product, a chart, a hypothesis or a
+        # reviewed constraint - still completes through the paths below.
+        submitted_text = [part for part in open_parts
+                          if str(part.get('text') or '').strip()]
+        has_delivery = bool(submitted_text or product_owners or hypothesis_parts
+                            or chart_parts or constraint_parts or style_parts
+                            or scale_parts)
+        if not has_delivery:
             semantic_coverage = set()
         for part in request_parts:
             decision = decisions[part['part_id']]

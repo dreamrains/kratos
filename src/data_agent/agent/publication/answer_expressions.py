@@ -68,19 +68,25 @@ def _decimal(value):
 
 
 def verified_scale(row):
-    claim = row['_claim']
-    target = claim.get('target', {})
-    if (target.get('tool')=='curve_fitting'
-            and target.get('business_product',{}).get('kind')=='fit'
-            and len(row.get('path',[]))==2 and row['path'][1]=='r_squared'
-            and row.get('producer_role',{}).get('kind')=='fit_statistic'):
+    """The scale this row itself proves, without reading a private claim.
+
+    The public catalogue deliberately carries no complete claim; it carries the
+    row's own unit, path and producer role. A scale is therefore only what those
+    fields can prove: a fit R² is a mathematical proportion, an explicit
+    curve/source-unit proof on the row, or a percent/proportion unit.
+    """
+    claim = row.get('_claim') or {}
+    target = claim.get('target', {}) if isinstance(claim, dict) else {}
+    role = row.get('producer_role') or {}
+    if (role.get('kind') == 'fit_statistic'
+            and len(row.get('path', [])) == 2 and row['path'][1] == 'r_squared'):
         # Native R² is defined as 1-SSE/SST: a mathematical ratio, independent
         # of the observed y scale. This grants no scale to y or fit parameters.
         return 'proportion'
-    scale = target.get('curve_scale_binding', {}).get('unit')
-    if not scale and target.get('source_unit_proof', {}).get('verified') is True:
-        scale = claim.get('unit')
-    if not row.get('curve_operand') and target.get('tool') != 'curve_fitting' and row.get('unit') in {'percent', 'proportion'}:
+    scale = target.get('curve_scale_binding', {}).get('unit') if isinstance(target, dict) else None
+    if not scale and row.get('curve_scale_unit') in {'proportion', 'percent'}:
+        scale = row['curve_scale_unit']
+    if not row.get('curve_operand') and row.get('unit') in {'percent', 'proportion'}:
         scale = row['unit']
     return scale if scale in {'proportion', 'percent'} else None
 
@@ -108,7 +114,7 @@ def _leaf(row, ref):
     group = row.get('arithmetic_group')
     # Public unit=None is an unknown unit, not a dimensionless assertion.
     dimension = ('known', row['unit']) if row.get('unit') is not None else ('unknown', group or ref)
-    claim = row['_claim']
+    claim = row.get('_claim') or {}
     return {'value': value, 'low': value, 'high': value, 'unit': 'raw',
             'dimension': dimension, 'group': group, 'scale': verified_scale(row),
             'dimensionless': row.get('unit') in {'dimensionless', 'ratio', 'proportion'},
@@ -117,7 +123,7 @@ def _leaf(row, ref):
             'refs': [ref], 'roles': [role], 'bindings': [{
                 'claim_id': row['claim_id'], 'value_path': deepcopy(row['path']), 'value': row['value'],
                 'coordinate': None, 'scope': deepcopy(row.get('scope', {})),
-                'public_claim_sha256': row['claim_sha256'], 'producer_role': role,
+                'public_claim_sha256': row.get('claim_sha256'), 'producer_role': role,
                 'method_limits': deepcopy(claim.get('limitations', []))}],
             'original_value': value, 'source_unit': row.get('unit'), 'derived': False}
 
@@ -347,6 +353,51 @@ def evaluate(expression, catalog, *, asserted_as='factual', scale_binding='curre
                   exact_value=result['value'],
                   actual_scale_verified=all(verified_scale(catalog[ref]) is not None for ref in result['refs']))
     return result
+
+
+def declared_scalar_row(declaration_id, evaluated):
+    """Register one declared result as a catalogue row the renderer reads.
+
+    The renderer and every downstream scalar consumer read catalogue rows
+    carrying ``kind``/``value``/``unit``/``claim_id``. A declared result is a
+    real quantity of this draft - not a claim and not a re-measurement - so it
+    keeps the same row shape in its own identity, rather than the evaluator's
+    intermediate dict that has no ``kind``. No second evaluation happens here.
+    """
+    numeric = _bounded(evaluated['value'])
+    # Catalogue rows carry a plain finite number: every consumer (renderer,
+    # snapshots, cold read) reads it as one. The exact decimal stays beside it.
+    if type(numeric) is not float:
+        numeric = float(numeric)
+    if numeric != numeric or numeric in (float('inf'), float('-inf')):
+        _fail('arithmetic_bounds', '派生结果超出可渲染的确定数值范围。')
+    unit = evaluated.get('unit')
+    # The result is this draft's own arithmetic over real claims. Its evidence
+    # is exactly the original claims it consumed; the declaration name is not a
+    # new claim and must never be presented as one.
+    sources = list(dict.fromkeys(
+        binding['claim_id'] for binding in evaluated.get('bindings') or ()
+        if isinstance(binding, dict) and binding.get('claim_id')))
+    row = {
+        'kind': 'quantity',
+        'claim_id': declaration_id,
+        'source_claim_refs': sources,
+        'path': [],
+        'value': numeric,
+        'unit': None if unit in {None, 'raw', 'ratio'} else unit,
+        'coordinate': None,
+        'curve_operand': False,
+        'product_slots': [],
+        'producer_role': {'kind': 'declared_arithmetic_result'},
+        'arithmetic_group': None,
+        'declared_expression': deepcopy(evaluated.get('expression')),
+        'declared_references': list(evaluated.get('refs') or ()),
+        'declared_scale_verified': bool(evaluated.get('actual_scale_verified')),
+        'declared_exact_value': str(evaluated['exact_value']),
+    }
+    if evaluated.get('source_unit') is not None:
+        row['source_unit'] = evaluated['source_unit']
+    return row
 
 
 def _display_interval(evaluated, interval, unit):

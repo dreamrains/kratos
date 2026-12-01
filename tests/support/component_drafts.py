@@ -224,9 +224,12 @@ def component_candidate(loop, *, snapshot, sections=(), selected=None, issues=()
     service=getattr(loop,'_publication_service',None)
     read=getattr(loop,'_publication_runtime',None)
     current_read=read if read is not None and read.snapshot.digest==snapshot.digest else None
-    disclosure=current_read.review_context.get('current_disclosure') if current_read is not None else None
+    # The service keeps the review context it was built from. A separate
+    # ``current_disclosure`` field never existed on it; comparing the context the
+    # producer actually passes is the same freshness check, with one owner.
+    prior_context=current_read.review_context if current_read is not None else None
     quantities=current_read.quantity_refs if current_read is not None else None
-    if (service is None or service.snapshot.digest!=snapshot.digest or service.current_disclosure!=disclosure
+    if (service is None or service.snapshot.digest!=snapshot.digest or service.prior_context!=prior_context
             or service.quantity_refs!=quantities):
         service=PublicationService(snapshot,auditor=lambda request:_review_once(loop,request),
             prior_context=current_read.review_context if current_read is not None else None,

@@ -750,14 +750,16 @@ def _prepare_terminal_draft(loop, response):
     reference_catalog = {row['ref']: row['operand'] for slot, row in offered.items()
                          if slot in offered_slots}
     # A leading calculations fence declares one-layer arithmetic over operands
-    # this request already offers. The existing arithmetic owner evaluates each
-    # declaration; its result becomes a scalar this draft can bind, so a later
-    # [[value:<declared id>]] resolves instead of falling to an unknown name.
+    # this request already offers. The author names the short wire slots the
+    # public catalogue showed (``q…``/``x…``); the arithmetic owner evaluates
+    # stable references, and the result is registered as a scalar row this
+    # draft can then cite through [[value:<declared id>]].
     declaration_issues = []
     declared_catalog = {}
     calculations = bound.get('calculations') or ()
     if calculations:
         from data_agent.agent.publication.answer_expressions import evaluate as _evaluate_expression
+        from data_agent.agent.publication.answer_expressions import declared_scalar_row as _declared_row
         from data_agent.agent.publication.contracts import ContractError as _ContractError
         for declaration in calculations:
             if declaration['id'] in offered_slots or declaration['id'] in reference_catalog:
@@ -766,8 +768,19 @@ def _prepare_terminal_draft(loop, response):
                     'path': ['calculations', declaration['id']]})
                 continue
             try:
-                expression = {'op': declaration['op'],
-                              'inputs': [{'ref': name} for name in declaration['inputs']]}
+                # The wire name is a slot, not a stable reference. Resolve it in
+                # the catalogue this frame actually offered; a name the host did
+                # not offer stays foreign rather than being guessed.
+                inputs = []
+                for name in declaration['inputs']:
+                    if name in offered_slots:
+                        inputs.append({'ref': offered_slots[name]})
+                    elif name in reference_catalog:
+                        inputs.append({'ref': name})
+                    else:
+                        raise _ContractError('answer_reference_foreign',
+                            f"计算声明引用的 '{name}' 不在本次目录。")
+                expression = {'op': declaration['op'], 'inputs': inputs}
                 evaluated = _evaluate_expression(expression, reference_catalog)
             except _ContractError as exc:
                 declaration_issues.append({'code': exc.code,
@@ -776,10 +789,14 @@ def _prepare_terminal_draft(loop, response):
                 continue
             declared_catalog[declaration['id']] = evaluated
         for name, evaluated in declared_catalog.items():
-            # The declared name resolves to its own result identity; the
-            # internal declaration marker never enters the compiled schema.
-            reference_catalog[name] = evaluated
+            # The declared name resolves to its own scalar row; the internal
+            # declaration marker never enters the compiled schema. The row is
+            # also offered as a terminal reference so a later compile of the
+            # same draft (review, composition) resolves the same name.
+            row = _declared_row(name, evaluated)
+            reference_catalog[name] = row
             offered_slots[name] = name
+            offered[name] = {'ref': name, 'operand': deepcopy(row)}
     for issue in declaration_issues:
         local_issues.append({**issue, 'part_id': None,
                              'submitted_part': {k: v for k, v in issue.items() if k != 'reason'}})

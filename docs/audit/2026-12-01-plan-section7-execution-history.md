@@ -1301,3 +1301,58 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 - 闭合：四条未授权入口对候选文件零字节读取（含目录枚举不打开候选）；有效上传票据、宿主记名本地来源、配置数据根与已载入来源仍可用；准确旧版、内容漂移与显式换版可区分；跨会话拒绝保留。
 - 未闭合（留在 Q38 行外，按原归属）：发布结算（Q39）、分支回填与四类显示（Q40）、测试消费者与七轮判定（Q41）。
 - 本项不涉及真实 Provider 调用。
+
+## 2026-12-02 Q39 实施记录：派生链与空稿结算
+
+### 首处偏离
+
+第三轮评审称「公开标量名与求值目录的键不同，成功求值的数据形状也不能直接给下游标量消费者」。逐处核对成立，且实际断点比评审描述的多一层：
+
+1. **短名与稳定引用混用（turns.py 声明块）。** 宿主给作者的是 `reference_slots` 产出的短名（`q…`），`calculations.inputs` 里作者写的就是这些短名。原实现把每个 input 直接当稳定引用 `{'ref': name}` 去 `reference_catalog` 查，声明一律落进 `calculation_issues`。
+2. **声明结果没有目录行形状（`answer_expressions`）。** 原实现把求值器返回的中间结构（含 `refs`/`bindings`/`roles`/`exact_value`，无 `kind`/`unit`/`claim_id`）直接塞进 `reference_catalog`。下游 `_compile_run` 的 ref 分支要 `row['kind']`、`row['path']`、`row['value']`，因此即便求值成功也无法渲染。
+3. **求值器依赖私有 claim 字段。** `_leaf`/`verified_scale` 读 `row['_claim']`，而 `public_reference_catalog` 刻意不向作者暴露完整 claim。真实视图里这两处直接 `KeyError`。
+4. **声明的证据归属错误（turns.py `supported` 校验）。** 声明名 `c1` 不是 claim，`compiled['claim_refs']` 含它时被 `unbound_text_claim` 拒绝。
+5. **空稿结算读原问文本（service.py）。** `if not any(str(part.get('text') or '').strip() for part in request_parts)` 检查的是 `req['source_request']`，即用户原问，永远非空。空白草稿经审核接受后仍记 `answered`。
+
+### 实现
+
+- `answer_expressions.declared_scalar_row(declaration_id, evaluated)`：新属主，把一次声明求值的结果转成下游消费者读的标量行（`kind=quantity`、`value`（有限 float）、`unit`、`claim_id`、`source_claim_refs`（本次运算实际消费的原 claim）、`producer_role.kind='declared_arithmetic_result'`、`declared_expression`、`declared_exact_value`）。不做二次求值。
+- `_leaf` / `verified_scale`：不再要求 `_claim`。尺度只由行自身能证明的字段给出（fit R² 的数学比例、行的 `curve_scale_unit`、percent/proportion 单位）。`public_reference_catalog` 保留 `curve_operand`、`curve_scale_unit` 两个字段，两处字段白名单同步。
+- `turns.py` 声明块：input 先按宿主实际提供的短名解析（`offered_slots`），未提供的名字报 `answer_reference_foreign` 而不是猜测；求值结果用新属主注册。
+- `answer_references._compile_run`：`producer_role.kind == 'declared_arithmetic_result'` 的行走独立分支，用 `_render_evaluated_from_row`（读 `declared_exact_value`，不重算）渲染，证据回原 claim。
+- `validate_host_bindings`：声明的 run 用 proof 携带的 `declared_expression` 在当前 catalog 上重算并比对 `declared_exact_value` 与字面，不依赖声明行是否在这份更窄的视图里。
+- `service.py` 空稿判定：改看本次草稿**实际提交的交付**（`open_parts` 正文、选中产品、图、假设、约束、缩放声明、样式）。全空时清空 `semantic_coverage`，审核接受本身不能把空白草稿变成已答。
+- `tests/support/component_drafts.py`：`PublicationService` 从未有 `current_disclosure`；比较服务实际持有的 `prior_context`，同一职责不建第二个属主。
+
+### 见证（`tests/test_declared_derivations.py`，11 条，同候选）
+
+真实入口：上传票据 → `load_data` → `describe_dataset` → 宿主 `publication_prompt` 给出的实际目录。
+
+- `test_the_host_offers_a_short_quantity_slot_for_a_real_row_count`：真实目录的数量槽是 9 字符短名（`q…`），且与 `claim_id` 不同。
+- `test_a_declaration_using_the_offered_short_slot_evaluates_to_the_real_sum`：用该短名的 `sum(q,q)` 得 24（12＋12）。
+- `test_variadic_operations_repeat_one_offered_slot`：`sum`=24、`product`=144。
+- `test_two_quantities_of_different_units_are_refused_not_mixed`：条数与无单位金额合计混算被 `answer_reference_operand` 拒绝，不发明单位。
+- `test_a_declared_result_is_a_quantity_row_the_renderer_reads`：声明结果具备 `kind/value/claim_id/path/producer_role/source_claim_refs`，可被渲染器直接格式化。
+- `test_a_declaration_naming_an_unoffered_slot_stays_a_named_issue`：未提供的名字报 foreign，不猜。
+- `test_a_declared_sum_reaches_the_prepared_draft_with_the_real_value`：`prepare_terminal_draft` 的待审草稿含真实值 24。
+- `test_an_empty_draft_is_not_recorded_as_answered`：空 sections 的草案不得 `answered`。
+- `test_a_pure_product_answer_still_publishes`：只选真实产品、无正文的草案仍 `answered` 且正文含原值。
+- `test_a_draft_whose_references_all_fail_is_not_answered`：全部坏引用被扣后不得 `answered`。
+
+### 整库对比（同候选逐族，对照 detached `1057859a` worktree `D:/Project/Daily/q38base`）
+
+| 族 | 基线 | 本轮 | 失败节点集 |
+| --- | --- | --- | --- |
+| `test_declared_derivations`（新增） | 不存在 | 11 passed | — |
+| `test_calculation_declarations` + `test_answer_publication_contract` | 1 failed / 43 passed | 0 failed / 52 passed | 修好 `ac04_..._idempotent_...` |
+| 上两族 + `test_trusted_publication_runtime` + `test_trusted_publication_semantics` | 42 failed / 111 passed | 42 failed / 111 passed | 一致（`comm` 双向空，除修好的 ac04） |
+| `test_publication_runtime_semantics` + `..._files` + `..._chart_modes` | 160 failed / 240 passed / 1 skipped | 157 failed / 243 passed / 1 skipped | 无新增失败；修好 3 项 `multi_input_python_field...` |
+
+基线 worktree 的 `tmp/s3-chart-*/evidence` 由本轮补建（该测试在模块导入时 `mkdir`，worktree 无未跟踪目录）；补建后两批命令与节点集可比。
+
+### 未闭合（保留原归属，不并入本项）
+
+- 声明结果的**冷读**：本轮证到待审草稿与结算，正式答案的冷读由 Q42 的准确旧答与部分交付证据一并核。
+- Q39 行的 `service` 侧「空白／引用全扣／纯产品」三态已闭合；`live_review` 的块级空稿不再单列。
+
+### 本项不涉及真实 Provider 调用

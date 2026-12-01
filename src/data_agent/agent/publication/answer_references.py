@@ -150,6 +150,12 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
                 if isinstance(v, dict) and v.get('kind') == 'claim' and v.get('ref') == claim['id'])}
         catalog[key]['producer_role'] = _producer_role(claim, path, coordinate, curve)
         catalog[key]['arithmetic_group'] = _curve_value_group(claim) if curve else None
+        # The row carries the scale it can prove on its own: a curve's declared
+        # binding unit. The public catalogue keeps this field so the arithmetic
+        # owner never needs the private claim to decide an actual scale.
+        curve_scale = (claim.get('target') or {}).get('curve_scale_binding') or {}
+        if isinstance(curve_scale, dict) and curve_scale.get('unit') in {'proportion', 'percent'}:
+            catalog[key]['curve_scale_unit'] = curve_scale['unit']
         if coordinate is not None and type(coordinate.get('x')) in (int, float):
             _owned_numeric_literals._number(coordinate['x'])
             xkey = _handle('coordinate', [claim['id'], path, sha])
@@ -265,7 +271,7 @@ def public_reference_catalog(catalog):
     """Do not repeat complete claims, basis or source proofs in model input."""
     keys = {'kind', 'claim_id', 'path', 'value', 'unit', 'coordinate', 'text', 'product_slots',
             'producer_role', 'requirement_id', 'source_turn', 'scope_sha256', 'rule_id', 'authority', 'source',
-            'source_claim_refs'}
+            'source_claim_refs', 'curve_operand', 'curve_scale_unit'}
     result = {key: {k: deepcopy(v) for k, v in row.items() if k in keys}
               for key, row in catalog.items()}
     for key, row in catalog.items():
@@ -346,7 +352,11 @@ def resolve_run_slots(run, slots):
         if not isinstance(key, str) or (key not in slots and not declared):
             _fail('foreign', '引用不在本次允许的宿主目录。')
         resolved = slots.get(key, key) if declared else slots[key]
-        return {'ref': resolved} if declared else {**run, 'ref': resolved}
+        # ``declared`` marks this draft's own one-layer arithmetic result. It is
+        # carried through so the compiler can attribute the value to the claims
+        # it consumed instead of looking for a catalogue row that may have been
+        # rebuilt for a later compile of the same draft.
+        return {'ref': resolved, 'declared': True} if declared else {**run, 'ref': resolved}
     if 'expression' in run:
         return {**run, 'expression': resolve_run_slots(run['expression'], slots)}
     if 'inputs' in run:
@@ -446,7 +456,8 @@ def expand_reference_tables(context):
     seen = set()
     allowed = {'kind', 'unit', 'coordinate', 'text', 'product_slots', 'producer_role',
         'requirement_id', 'source_turn', 'scope_sha256', 'rule_id', 'authority', 'source',
-        'source_claim_refs', 'display_styles', 'expression_operations', 'hypothetical_scales', 'role_ref'}
+        'source_claim_refs', 'display_styles', 'expression_operations', 'hypothetical_scales', 'role_ref',
+        'curve_operand', 'curve_scale_unit'}
     for family in tables:
         if (not isinstance(family, dict)
                 or not {'claim_id', 'path', 'columns', 'row_slots'} <= set(family)
@@ -653,6 +664,7 @@ def run_schema():
         {'type': 'object', 'additionalProperties': False, 'required': ['ref'],
          'description':'数值ref可用decimals指定raw显示精度；不改变原值、单位或证明，且不与display并用。',
          'properties': {'ref': ref, 'display': display,
+                        'declared': {'const': True},
                         'decimals':{'type':'integer','minimum':0,'maximum':8}},
          'not':{'required':['display','decimals']}},
         {'type': 'object', 'additionalProperties': False, 'required': ['expression', 'display'],
@@ -719,6 +731,35 @@ def _expression_proof(run, evaluated, assertion):
             if any(role.get('kind') == 'scenario_value' for role in evaluated['roles']) else None}
 
 
+def _exact_decimals(exact):
+    """The shortest exact decimal precision of a saved declared value."""
+    from decimal import Decimal, InvalidOperation
+    try:
+        value = Decimal(str(exact))
+    except (InvalidOperation, ValueError, TypeError):
+        return 0
+    if value.is_zero():
+        return 0
+    exponent = value.normalize().as_tuple().exponent
+    return max(0, -exponent) if isinstance(exponent, int) else 0
+
+
+def _render_evaluated_from_row(row, style, decimals):
+    """Format a declared result row with the bounded numeric literal owner.
+
+    The row keeps the exact decimal beside its plain number, so rendering is a
+    read of the saved value - no second evaluation.
+    """
+    from decimal import Decimal
+    exact = row.get('declared_exact_value')
+    try:
+        value = Decimal(str(exact)) if exact is not None else _owned_numeric_literals._number(row['value'])
+    except (ArithmeticError, ValueError, TypeError):
+        _fail('number', '派生结果的准确值不可读。')
+    literal, _ = _owned_numeric_literals._format(value, decimals, style)
+    return literal, None
+
+
 def _render_evaluated(evaluated, style, decimals):
     value = evaluated['exact_value']
     if style == 'percent' and evaluated['unit'] == 'ratio':
@@ -753,6 +794,20 @@ def _compile_run(run, catalog):
         literal, assertion = _render_evaluated(evaluated, style, decimals)
         return literal, 'expression', _expression_proof(run, evaluated, assertion), [r['claim_id'] for r in evaluated['bindings']], []
     row = _lookup(catalog, run['ref'])
+    if row.get('kind') == 'quantity' and (row.get('producer_role') or {}).get('kind') == 'declared_arithmetic_result':
+        # A declared result is this draft's own one-layer arithmetic over real
+        # claims. Its evidence is those claims, never the declaration name.
+        display = {'style':'raw','decimals':run['decimals']} if 'decimals' in run else run.get('display')
+        style, decimals = _display(display, 'raw')
+        if decimals is None:
+            # The result carries its own exact value; its displayed precision is
+            # the shortest exact decimal, never an invented rounding.
+            decimals = _exact_decimals(row.get('declared_exact_value'))
+        literal, _assertion = _render_evaluated_from_row(row, style, decimals)
+        proof = {k: deepcopy(v) for k, v in row.items() if k != '_claim'}
+        proof['coordinate'] = None
+        proof['authority'] = 'declared_arithmetic_only'
+        return literal, 'quantity', proof, list(row.get('source_claim_refs') or ()), []
     display = {'style':'raw','decimals':run['decimals']} if 'decimals' in run else run.get('display')
     style, decimals = _display(display, 'label' if row['kind'] in {'identifier', 'date', 'version'} else 'raw')
     if row['kind'] == 'execution_text':
@@ -806,6 +861,14 @@ def _compile_run(run, catalog):
         proof = {k: deepcopy(v) for k, v in row.items() if k != '_claim'}
         proof['coordinate'] = None
         proof['authority'] = 'original_producer_value_only'
+    if (row.get('producer_role') or {}).get('kind') == 'declared_arithmetic_result':
+        # A declared result is this draft's own one-layer arithmetic. Its
+        # evidence is the original claims it consumed, never the declaration
+        # name; that name is a local handle, not a new claim.
+        proof = {k: deepcopy(v) for k, v in row.items() if k != '_claim'}
+        proof['coordinate'] = None
+        proof['authority'] = 'declared_arithmetic_only'
+        return literal, 'quantity', proof, list(row.get('source_claim_refs') or ()), []
     selected = [row['claim_id']] if row['path'] == [] and proof.get('authority') == 'original_producer_value_only' else []
     return literal, 'quantity', proof, [row['claim_id']], selected
 
@@ -914,7 +977,32 @@ def validate_host_bindings(request, part):
         if text[span['start']:span['end']] != binding['literal'] or binding['text_sha256'] != digest(text):
             _fail('identity', '宿主绑定不是当前完整原文。')
         run = binding['run']
-        if 'expression' in run or 'ref' in run and _lookup(catalog, run['ref'])['kind'] in {'quantity', 'coordinate'}:
+        proof = binding.get('proof') or {}
+        if (proof.get('authority') == 'declared_arithmetic_only'
+                and isinstance(proof.get('declared_expression'), dict)
+                and isinstance(proof.get('declared_exact_value'), str)):
+            # A declared result is this draft's own one-layer arithmetic. The
+            # exact expression and its exact value travel with the proof, so the
+            # audit recomputes the same arithmetic over the current claims
+            # instead of looking for a declaration row in this narrower view.
+            from .answer_expressions import evaluate as _evaluate_expression
+            evaluated = _evaluate_expression(deepcopy(proof['declared_expression']), catalog)
+            if str(evaluated['exact_value']) != proof['declared_exact_value']:
+                _fail('identity', '声明的派生值与其原表达式不一致。')
+            literals = set()
+            for decimals in range(0, 9):
+                try:
+                    literals.add(_render_evaluated_from_row(
+                        {'declared_exact_value': proof['declared_exact_value']},
+                        'raw', decimals)[0])
+                except Exception:
+                    break
+            if binding['literal'] not in literals:
+                _fail('identity', '声明的派生值未按准确值显示。')
+            expected = {'kind': 'quantity', 'literal': binding['literal'],
+                        'run': deepcopy(run), 'proof': deepcopy(proof),
+                        'source': deepcopy(span), 'text_sha256': digest(text)}
+        elif 'expression' in run or 'ref' in run and _lookup(catalog, run['ref'])['kind'] in {'quantity', 'coordinate'}:
             # A free-text quantity has the same numeric authority while retaining
             # its original Unicode/decimal spelling.  Recheck that spelling with
             # the shared numeric/unit/precision contract, never a model flag.

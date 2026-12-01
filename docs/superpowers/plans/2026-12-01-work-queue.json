@@ -5,13 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q39",
-      "serves": "P4-01／02／04／07（原 Q23、Q25）",
-      "action": "接通公开标量短名、六种派生与正式渲染，按实际保留内容结算空稿",
-      "entry": "answer_references、answer_expressions、turns、live_review、service",
-      "criterion": "六种运算从真实作者引用到审核、保存和冷读。空白及引用全部失效不报已答，合法纯产品可正式发布"
-    },
-    {
       "id": "Q40",
       "serves": "P1-03、P4-01／03／07／09／14、B.9（原 Q22、Q24、Q26、Q27）",
       "action": "修分支回填、Markdown 与改写顺序、运行中输入和草稿归属，接通四类显示",
@@ -84,17 +77,17 @@
     },
     {
       "id": "P4-02 显式选品",
-      "what": "选中真实产品的路径保留。空白或引用全部失效后能否报已答由 Q39 核实际保留内容",
-      "evidence": "`test_answer_publication_contract` 与发布结算代码"
+      "what": "选中真实产品的路径保留。空白草稿与引用全扣不再报已答；只选真实产品、无正文的草案仍可正式发布。结算改看本次草稿实际提交的交付，不读用户原问文本",
+      "evidence": "`test_declared_derivations`、`test_answer_publication_contract` 与发布结算代码"
     },
     {
       "id": "P4-04 可选标量和派生",
-      "what": "自由数字交一次审核，六种声明与算术函数已有实现。公开短名到正式标量的两处断点归 Q39",
-      "evidence": "`test_calculation_declarations`、`answer_references`、`answer_expressions`"
+      "what": "自由数字交一次审核。公开短名已接到声明输入解析；声明求值结果注册为下游可读的标量行（同 `kind`/`value`/`unit`/`claim_id`，证据回原 claim），待审草稿带真实值。跨单位混算被拒",
+      "evidence": "`test_declared_derivations`、`test_calculation_declarations`、`answer_references`、`answer_expressions`"
     },
     {
       "id": "P4-07 块级审核",
-      "what": "同次审核可以保留、删除及有限纠正内部块。Q39 核空稿，Q40 核正式顺序",
+      "what": "同次审核可以保留、删除及有限纠正内部块。空稿结算已闭合：审核接受不使空白草稿成为已答。正式顺序由 Q40 核",
       "evidence": "块级在位正反见证与发布消费路径"
     },
     {
