@@ -487,7 +487,8 @@ class LLMClient:
             kwargs["api_key"] = self.api_key
         if self.temperature is not None:
             kwargs["temperature"] = self.temperature
-        if (_request_purpose.get() == 'publication_review'
+        purpose = _request_purpose.get()
+        if (purpose == 'publication_review'
                 and self.model_id.rsplit('/',1)[-1].casefold() == 'glm-5.3'):
             # GLM accepts these fields even when LiteLLM's OpenAI adapter
             # does not recognize reasoning_effort for this model.
@@ -495,6 +496,20 @@ class LLMClient:
                 'thinking': {'type': 'enabled'},
                 'reasoning_effort': self._budget_config.publication_review_reasoning_effort,
             }
+        elif purpose != 'publication_review':
+            # C04/P5-11: the user's filled-in effort applies to the main model's
+            # own requests. An empty value means the user did not set one, so the
+            # provider default stands and nothing is sent: this must never be
+            # read as a downgrade, and no tier is inferred on the user's behalf.
+            effort = getattr(self._budget_config, 'main_reasoning_effort', '')
+            # 'unsupported' is the user's explicit answer that this model rejects
+            # the parameter, so nothing is sent for it. Sending the word itself
+            # would be a tier the provider does not define.
+            if effort and effort != 'unsupported':
+                if self.model_id.rsplit('/',1)[-1].casefold() == 'glm-5.3':
+                    kwargs['extra_body'] = {'reasoning_effort': effort}
+                else:
+                    kwargs['reasoning_effort'] = effort
         if system:
             kwargs["messages"] = [{"role": "system", "content": system}] + list(messages)
         if tools:

@@ -678,6 +678,22 @@
                            :placeholder="configModal.has_key ? configModal.key_masked : '输入 API 密钥'"
                            class="w-full px-3 py-2 text-sm rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-brand-500/50 font-mono">
                 </div>
+                <div>
+                    <!-- C04: the user fills this in. The empty option is a real
+                         choice ("not set") and is never replaced by a default
+                         tier; "unsupported" is the explicit answer for a model
+                         that rejects the parameter. -->
+                    <label class="text-xs font-medium text-stone-500 mb-1 block">推理强度</label>
+                    <select x-model="configModal.main_reasoning_effort"
+                            class="w-full px-3 py-2 text-sm rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-800 text-stone-900 dark:text-stone-100 focus:outline-none focus:ring-2 focus:ring-brand-500/50">
+                        <option value="">未设置（沿用服务端默认）</option>
+                        <option value="low">low</option>
+                        <option value="high">high</option>
+                        <option value="max">max</option>
+                        <option value="unsupported">不允许该参数的模型</option>
+                    </select>
+                    <p class="mt-1 text-[10px] text-stone-400">未设置不会降档；不支持的模型请选最后一项，宿主据此不再发送该参数。</p>
+                </div>
             </div>
             <div class="px-5 py-3 border-t border-stone-200 dark:border-stone-800 flex justify-end gap-2">
                 <button @click="configModal.show = false" class="px-4 py-1.5 text-sm text-stone-500 hover:text-stone-700 dark:hover:text-stone-300 rounded-lg hover:bg-stone-100 dark:hover:bg-stone-800">取消</button>

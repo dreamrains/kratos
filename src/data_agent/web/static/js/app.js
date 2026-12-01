@@ -35,7 +35,7 @@ function chatApp() {
         activePopover: null,
 
         // Config modal
-        configModal: { show: false, model_id: '', api_base: '', api_key: '', has_key: false, saving: false },
+        configModal: { show: false, model_id: '', api_base: '', api_key: '', has_key: false, main_reasoning_effort: '', saving: false },
         methodMaterials: [],
         managementCenter: { show: false, loading: false },
 
@@ -307,6 +307,7 @@ function chatApp() {
                     api_key: '',
                     has_key: data.has_key,
                     key_masked: data.api_key_masked || '',
+                    main_reasoning_effort: data.main_reasoning_effort ?? '',
                     saving: false,
                 };
             } catch {
@@ -322,6 +323,9 @@ function chatApp() {
                 if (this.configModal.model_id) body.model_id = this.configModal.model_id;
                 if (this.configModal.api_base !== undefined) body.api_base = this.configModal.api_base;
                 if (this.configModal.api_key) body.api_key = this.configModal.api_key;
+                // An empty value is a real choice ("not set"), so it is sent as
+                // an empty string rather than omitted or replaced by a tier.
+                body.main_reasoning_effort = this.configModal.main_reasoning_effort || '';
                 await fetch('/api/config', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },

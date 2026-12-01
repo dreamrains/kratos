@@ -433,6 +433,10 @@ def get_config_info():
         "api_base": cfg.api_base or "",
         "api_key_masked": masked,
         "has_key": bool(key),
+        # C04/P5-11: the user's filled-in main-model effort. Empty means the
+        # user set none, which must not be shown or stored as a default tier.
+        "main_reasoning_effort": getattr(cfg, "main_reasoning_effort", ""),
+        "reasoning_effort_values": ["low", "high", "max", "unsupported"],
     })
 
 
@@ -441,7 +445,11 @@ def update_config_info():
     """Update LLM config at runtime and persist to .env."""
     data = request.get_json(force=True)
     from data_agent.config import update_runtime_config, persist_config_to_env
-    filtered = {k: v for k, v in data.items() if k in ("model_id", "api_base", "api_key")}
+    allowed = ("model_id", "api_base", "api_key", "main_reasoning_effort")
+    filtered = {k: v for k, v in data.items() if k in allowed}
+    effort = filtered.get("main_reasoning_effort")
+    if effort is not None and effort not in ("", "low", "high", "max", "unsupported"):
+        return jsonify({"error": "推理强度只接受 low／high／max／unsupported，或留空表示未设置。"}), 400
     changed = update_runtime_config(filtered)
     if changed:
         persist_config_to_env(changed)

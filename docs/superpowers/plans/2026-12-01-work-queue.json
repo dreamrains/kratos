@@ -5,15 +5,6 @@
  "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
  "queue": [
   {
-   "id": "Q12",
-   "serves": "P5-11",
-   "action": "C04 推理强度：配置→保存→重开→请求消费",
-   "entry": "`config`、GET/POST、`LLMClient`",
-   "criterion": "全链见证；未填／不支持明确，不默认降档",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q13",
    "serves": "P1-03＋P4-14",
    "action": "回退改为会话分支；冷恢复按当前真实身份",
@@ -181,6 +172,11 @@
    "id": "T-02／T-03 核验",
    "what": "正文观察器\"按查询创建解析器\"与测量脚本\"经 `__setattr__` 偷换作者\"两项，全库核验**均无对应实现**（`observe_roundtrips` 每响应只解析一次；`scripts/` 无 setattr／`client=`；测试一律经 `AgentManager(client_factory=...)`）",
    "evidence": "无需改动"
+  },
+  {
+   "id": "P5-11 推理强度",
+   "what": "新增 `main_reasoning_effort`（config→`.env`→GET/POST `/api/config`→UI 选择→`LLMClient` 主模型请求消费）；空值不发、`unsupported` 不发明字面值、非法值 400",
+   "evidence": "`test_main_reasoning_effort` 5/5；连带族 0 回归"
   }
  ]
 }

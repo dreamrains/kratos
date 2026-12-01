@@ -28,6 +28,11 @@ class AgentConfig(BaseSettings):
     publication_soft_tokens: int = Field(alias="PUBLICATION_SOFT_TOKENS", default=65536, gt=0)
     publication_review_max_tokens: int = Field(alias="PUBLICATION_REVIEW_MAX_TOKENS", default=16384, gt=0, le=65536)
     publication_review_reasoning_effort: Literal['low','high','max'] = Field(alias="PUBLICATION_REVIEW_REASONING_EFFORT", default='low')
+    # C04: the user fills the main model's reasoning effort (plan P5-11).
+    # Empty means "not set" and must not be read as a downgrade; 'unsupported'
+    # is an explicit answer for a model that rejects the parameter, not a
+    # default. Only these three tiers are meaningful to the provider.
+    main_reasoning_effort: Literal['', 'low', 'high', 'max'] = Field(alias="MAIN_REASONING_EFFORT", default='')
     input_cost_per_million: Optional[float] = Field(alias="INPUT_COST_PER_MILLION", default=None, ge=0, allow_inf_nan=False)
     cached_input_cost_per_million: Optional[float] = Field(alias="CACHED_INPUT_COST_PER_MILLION", default=None, ge=0, allow_inf_nan=False)
     output_cost_per_million: Optional[float] = Field(alias="OUTPUT_COST_PER_MILLION", default=None, ge=0, allow_inf_nan=False)
@@ -138,6 +143,7 @@ ENV_KEY_MAP = {
     "model_id": "MODEL_ID",
     "api_base": "API_BASE",
     "api_key": "API_KEY",
+    "main_reasoning_effort": "MAIN_REASONING_EFFORT",
 }
 
 
