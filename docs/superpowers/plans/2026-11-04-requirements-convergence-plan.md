@@ -741,14 +741,19 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | 第3批 `execution_binding_ref` | **完成** | `7b7d1cac`；47 节点 |
 | 第3批 `authorize_existing_request` | **完成** | `2e9111a1`；15 节点 |
 | 能力域边界盘点钉住 | **完成** | `33c83bc5` |
+| 待办二 `_PublicationRead.projection` | **完成** | `cf43065c`；4 节点，改读 `gaps` 与 `completion_gap` |
+| typed 通道 `_terminal_tool` 残留 | **完成** | `cf43065c`；5 文件，见证改到 renderer 守卫 |
+| 待办一 `necessary_deliveries` 登记表 | **完成** | `8ff2b32d`；四文件 9 修复／0 新增 |
+| wrap-up／finalization 见证具名退出 | **完成（不记通过）** | `ce2ab768`；8 节点退出，310 轮守卫列为未闭合 |
+| `normal_chains` 漏修的 `execution_binding_ref` | **完成** | `be2693cf`；3/21→11/21 |
 
 **剩余，按建议顺序：**
 
-1. **`necessary_deliveries` 支撑改造（须先设计，勿机械替换）。** 试验已回退，原因见 §7.8.3e：请求字段承载的不止本次调用写入的声明，"追加交付不改变已有交付"的语义会在本地载体下丢失。要先定测试声明清单与生产 `execution_deliveries` 的累积对应关系。
-2. **`_PublicationRead.projection`（4 节点）**：改读 `read_products`／`read_sources`。
-3. **`main`／`_Main(filters)` 等剩余夹具残留**：重表到现行执行入口。
+1. ~~`necessary_deliveries` 支撑改造~~ **完成（2026-12-01，`8ff2b32d`）。** 设计定案：两个字段在生产 0 处引用（现行载体是回执的 `execution_deliveries`，由工具自己的 `declare` 在真正执行时写入），测试侧声明改放**夹具自有登记表**（挂在 loop 上、按 session 镜像，供只拿到 snapshot 的辅助读回），保留产品原有累积语义（同 id 不重复、后追加不替换先前）。三个要点：`authored_products`／`selected_product_ids` 必须解析该登记表，否则固定作者选不出产品、草稿无 parts；root 与非 root 共用一张表，否则请求根丢声明（上一轮试验的 2 个新增即此）；`declared_product_ids` 同样要穿 `loop`。逐节点对公平基线：四文件 215 可比节点，**修复 9、新增 0**（56 通过，原 47）。
+2. ~~`_PublicationRead.projection`（4 节点）~~ **完成（2026-12-01，`cf43065c`）。交接里"改读 `read_products`／`read_sources`"的写法不适用**：这 4 个节点是三种不同事实，分别落在 `_PublicationRead.gaps`（回执级失败码）与 claim 的 `target.completion_gap` 上，已按各自载体迁移，4 节点全部转通过。
+3. **`main`／`_Main(filters)` 等剩余夹具残留**：重表到现行执行入口。部分已修：`test_shared_contract_normal_chains` 漏修一处的 `execution_binding_ref`（`be2693cf`，3/21→11/21，0 新增）。
 4. **C 类固定作者（`turn_start…` 签名）**：按新载体改写，参照 `459708b2`／`6534f24a`。
-5. **小族收尾**：N-series 1、curves 残余（`projection` 4、`delivery_projection` 1）、rbo 11、统计 4、`native_business_contracts` 24。
+5. **小族收尾**：N-series 1、curves 残余（`projection` 4 已随第 2 项完成；`delivery_projection` 1 仍在）、rbo 11、统计 4、`native_business_contracts` 24。
 6. **测试系统简化（§7.8.1a）**：`native_tool_receipt` 归还回执属主 → 正文观察器 → 测量脚本；三项都属"夹具复制生产职责"，改完须重跑受影响的成对见证。
 7. **`test_interaction` 的 10 处 `DID NOT RAISE`**：HEAD 既有缺陷（fixture 的 suspension 短路），须以 suspension 载体重写，改前先确认不会把现有通过用例改红。
 8. **闭包验证**：在冻结候选上跑一次完整 `full-offline`，对基线出"新增／修复／退役"表；任何新增须具名归因。之后按 §7.2.21 在同一会话做实际 HTTP 与浏览器验收（需用户授权启动服务）。
