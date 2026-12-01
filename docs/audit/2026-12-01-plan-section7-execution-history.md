@@ -1208,3 +1208,26 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 **见证：** `tests/test_business_oracle.py` 10 条（合同确含 `110-14-10=86` 与 `120-14-10=96`；EP-07 正例通过、净收益错则失败、加因果断言则失败；未知场景 unassessed；单位四态；陈述数值本身不算因果）；`test_matrix_turn_selection.py` 8 条。
 
 **回归：** `test_p08_http_matrix_driver` 由我引入的 6 项（测试替身不接受新 kwargs、一处重复调用）已修复，回到基线 2 failed／32 passed。选择器＋业务判据共 18 条独立通过。
+
+## 2026-12-02 Q36 实施记录：上下文供料、稳定前缀与读回（核验型）
+
+本项按计划要求以**核验**为主，「已有正确实现只核，不另建缓存服务、主范围或策略账本」。以下区分已直接核实与未核。
+
+### 已直接核实（新增 `tests/test_context_supply_audit.py` 4 条）
+
+1. **常用工具直接可达、专用按需**：真实轮次提供的工具集含 `describe_dataset`／`preview_data`／`ask_user_question`／`record_evidence_record`／`start_analysis`／`tool_search`；`correlation_analysis` 不在其中（按需经 `tool_search`）。
+2. **同状态稳定前缀的基础成立**：同状态下工具集完全相同，请求源 `text_sha256` 一致。
+3. **读回不重算**：同一回执读两次结果完全相等，且原始 `shape.rows=2` 保留（不是重算产物）。
+4. **partial 不改名冒 complete**：未发布答复的请求根不被记为 answered；`service` 的 `complete` 判据要求无 gap。
+
+### 已直接核实的既有证据
+
+- `test_answer_source_handoff` **44 passed / 1 xfailed**：精确旧答来源、跨度、方法成员、私有执行参数不公开、跨会话拒绝。
+- `test_trusted_publication_runtime` 中旧答读回与冷恢复相关条目在基线范围内。
+
+### 未核实（具名保留，不签通过）
+
+- **实际压缩后的恢复**：本轮未对真实长历史执行一次压缩—恢复链并独立核对原话／否定修订／工具对连续性。
+- **未加载票据与同会话目录的续问可达性**：M03 六票据形态由 Q19 真实调用核，本轮未跑。
+- **组表全部作用成员的方法路径**：`method_members` 机制存在且 `test_answer_source_handoff::test_method_membership_is_not_inferred_from_an_inline_value_span` 覆盖其一，但「组表每个作用成员都有方法路径」未逐成员核。
+- **多旧答／通用卡／换版篡改／刷新下载**的具名正反：分散在不同测试族，未在本项集中核。

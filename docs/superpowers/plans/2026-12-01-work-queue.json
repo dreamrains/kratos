@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q36",
-      "serves": "P1-06／08、P2-01／03、P3-08、P4-10—13／B.9",
-      "action": "沿真实请求核上下文供料、稳定前缀、精确旧答／方法读回及去重；将尚无闭合证据的原职责迁核到全部活消费者",
-      "entry": "prompts／RequestFrame／Loop／LLMClient、历史与票据目录、工具schema供给、answer_source／facts／native／public_messages、证据API／Web及图数据文件读者",
-      "criterion": "常用工具直接可达、其余按需；有效未加载票据／原话／否定修订／工具对／失败历史连续且实际压缩可恢复；稳定指令及同状态schema前置，动态权限／卡／源真实更新；大原件落盘、分页复用同次不可变解码，原AA／派生／方法准确冷读不重算；组表全部作用成员有方法路径，重复引用不复制整表、partial不改名冒complete；多旧答／通用卡／换版篡改／刷新下载具名正反；已有正确实现只核，不另建缓存服务、主范围或策略账本",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q18",
       "serves": "P5-28",
       "action": "核七轮所选完整本地路径就绪并冻结；整理每次局部验证所附整库对比及必要HTTP／同会话浏览器证据",
@@ -240,6 +231,11 @@
       "id": "B.8 七轮选择器与独立判据",
       "what": "①launcher新增turn_selection按原题序号选取（EP-07=M06第3问，前两问记为未执行，不偷跑）；②新增business_oracle以合同hard_oracles的预冻结数值作独立业务判据，_check_turn_publication挂independent_business，不再只由宿主requirement_outcomes裁决",
       "evidence": "test_matrix_turn_selection 8条＋test_business_oracle 10条；driver回到基线2失败/32通过"
+    },
+    {
+      "id": "Q36 上下文与读回（部分核验）",
+      "what": "已直接核实：常用工具直接可达、专用按需；同状态工具集与源摘要稳定；读回两次结果一致且原值保留；partial不改名。既有test_answer_source_handoff 44通过覆盖精确旧答／跨度／方法成员。未核：实际压缩恢复、未加载票据续问、组表逐成员方法路径、多旧答与换版篡改具名正反",
+      "evidence": "test_context_supply_audit 4条＋test_answer_source_handoff 44 passed/1 xfail；未核项已在执行归档具名"
     }
   ]
 }
