@@ -632,21 +632,27 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 三项均属“测试系统仍在复制生产职责”，只靠继续迁移断言无法消除；按§7.8.5不得计入任何通过。
 
-#### 7.8.2 首包范围内的剩余（按阻塞程度排序）
+#### 7.8.2 首包范围内的剩余（2026-12-01 状态）
 
-1. **C14许可域夹具构造器缺失（239节点，最大单一块）。** `scope(...)`（`{'decision':'allow','datasets':…,'operations':…,'parameter_limits':…}`）随C14退出后无定义，13个文件45处调用；其中11个文件44处同时以`permission['output_limits']`写C14输出限制。**判定：** 这些测试的**判据本身**是C14许可、披露与输出粒度——按§7.2.8／§7.2.22属随C14退出的机制，应逐个**具名退出**（记录原判据），而非重建等价夹具。**保留例外：** 同一文件中不依赖该判据的断言（如产品值、原问完成）应在退出时逐条确认已由其它在位见证覆盖。
-2. **`disclosure_exclusions`导入（128节点）。** 同上，C14披露排除的判据；3个文件（curves、files、chart_source等）直接读该函数。→ 具名退出，保留其中“成员行而非源上限”等可用现有`presentation_scope`表达的正例。
-3. **账本字段读取（207节点）：** `necessary_deliveries` 128、`execution_binding_ref` 56、`pending_deliveries` 14、`obligations` 6、`business_changes` 3。前两项是必要范围与派发绑定账本字段，随P1-01退出→具名退出；`execution_binding_ref`需先核是否为C14派发件（`operation_effects`仍保存派发原件时应改为读该属主）。
-4. **`authorize_existing_request`／`main`／`_Main(filters)`／`AgentLoop`解包等夹具残留（约120节点）：** 多为C14授权入口与已改名辅助。→ 重表到现行`kernel_request_frame`＋`WorkspaceScopeSnapshot`，或具名退出。
-5. **`'scope' is not defined`之外的“通过转失败”131节点**（`classify_regressions.py`已出清单）：已分类为 C_turn失败95（`turn_start…`签名，多为固定作者未按新载体改写）、D_期望拒绝消失57（DID NOT RAISE，其中10个为确认卡、41个为合同拒绝——需逐个区分“机制退出”与“守卫失效”）。→ 按文件逐一处置；**D类必须先判是否安全守卫失效**，不得作为机制退出。
-6. **N-series与synthesis家族残余（本段已从13→1）：** `test_n01_legal_d30_paraphrases_publish`1节点、`curves`若干（`already-failing`，含`_PublicationRead.projection`4、`delivery_projection`1、`disclosure_exclusions`27）。
-7. **上传别名4、rbo 11、统计4、`native_business_contracts` 24：** 逐个按首偏离处置（前两者已定位为对象选择路径未挂起与账本读数）。
+本条原先按冻结运行 `f1ff4c05` 的失败签名盘点（`NameError: scope` 239、`disclosure_exclusions` 128、账本字段 207、夹具残留约 120、通过转失败 131、小族若干）。**该盘点已随本会话的执行过期**，现状如下：
+
+| 原项 | 现状 |
+| --- | --- |
+| C14 许可域构造器 `scope(...)`（原 239 节点） | **已退出**，`df4d697f`／`4f48788a`／`dde7f3e4`；全库 0 引用 |
+| `disclosure_exclusions`（原 128 节点） | **已退出**，同上；全库 0 引用 |
+| `execution_binding_ref`（原 56 节点） | **已修**，`7b7d1cac`；断言改为读回执上的引用 |
+| `authorize_existing_request`（原 58 节点） | **已删**，`2e9111a1`；死调用 |
+| `DID NOT RAISE`（原 57 节点） | **已判定**，`395d3c35`；守卫有效，是探针时点错位。`test_interaction` 的 10 处另列为基线缺陷 |
+| `necessary_deliveries`（原 128 节点） | **待设计**，见 §7.8.3e：请求字段承载的不止本次调用的声明，试验回退 |
+| `_PublicationRead.projection`、`main`／`_Main`、C 类固定作者、小族 | **待办**，见 §7.8.4 |
+
+**改动面的实测**（33 个文件，逐节点）：冻结失败 710 → 现 556，**修复 155、真实新增 0**。未改动文件的状态沿用冻结运行的表；这不是整库结论。
 
 #### 7.8.3 首包外（P2—P5后续包，本阶段不实施）
 
 `P1-03／04／05／13／14／15／16`、`P2-01／02／06／07／10／12／14`、`P3-01—05／07—22`、`P4-03／05／06／08／09／10／13／14／15`、`P5-02—06／08／10／11／14／18—28`。其中`P2-04／05／08／15`、`P5-01／05／06／09`为“存量已退·待核”，只需核对退役后无新请求裁决入口，不需新建。`P5-12`为文档项，随本轮同步。
 
-#### 7.8.3a 本段新核实的三个事实（2026-12-01，`test_scoped_workspace_dispatch`）
+#### 7.8.3a 本段新核实的四个事实（2026-12-01，`test_scoped_workspace_dispatch`）
 
 1. **夹具失效（已修，测试侧）：** `tests/support/workspace_scope.py::authorize_scope` 原调用 `loop._grant_session_sources()`，而该属主把**本会话全部已加载数据集**写入允许集合；于是测试自行放入的 `secret` 数据集被一并授权，越权负例不再触发。在 P1-01 直授模型下这是夹具与属主职责不匹配。现改为直接 `bind_dispatch` 命名集合（与生产 `_grant_session_sources` 构造的是同一个 `WorkspaceScopeSnapshot`）。
 2. **探针越权（已修，测试侧）：** `tests/support/scope_probe.py::require_session_scope` 同样先调 `_grant_session_sources()`，等于“先扩大范围再核对范围”。现只读当前 `workspace_scope`，不授予任何来源。
@@ -667,7 +673,30 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 **另需记录：** 块级保留／删除／同次有限纠正（P4-07）已于`506481d0`落地并有四个在位见证通过（§7.8.1第7行），不属于待办。
 
-#### 7.8.3e 第3批执行结果（2026-12-01，进行中）
+#### 7.8.3c 第1批执行结果：C14 披露脚手架退出（2026-12-01）
+
+**取证（先于处置）。** `scope(...)`、`disclosure_exclusions`、`receipt_output_scope`、`publication_output_scope`、`current_disclosure`、`authorization_scope` 均已不在生产（随 `da293c28` 的宿主会话直授退出）。AST 核查证明 `permission` 只被写入、从未被读回，也从未作为参数传给任何生产调用——删除它是删脚手架，不是删证据。`tests/support/native_publication_cases.py` 的两个构造器同时返回 `window`／`expected_input` 等**仍在用**的值，故一并保留。
+
+**两步处置（`df4d697f`、`4f48788a`、`dde7f3e4`）：**
+1. 删死构造：`permission = scope(...)`、`permission[...]` 写入、`allow_derived` 循环；空块头一并清理。
+2. 只退**消费已删符号的行**及其专属局部变量。其余断言（图表标题与数值、403 拒绝、SHA 校验、`render_trace`、原问完成）全部保留。
+3. 判据整体属该链的测试经`tests_p101_lib.retire`具名退出并记入`p101-retired-tests.json`（`test_disclosure_review_material_keeps_no_record_empty_limits_and_nonpermission_distinct` 6 个参数化）。
+
+**实测（对冻结运行逐节点）：** 18 个文件共 **99 个节点转为通过**，0 个真实新增；唯一"新增"`test_original_year_window_keeps_all_current_curve_observations` 是既有的 `DATA_AGENT_S3_ASK_EVIDENCE` 环境依赖（该族须走`run_regression.py`），HEAD 原文即如此。全库已无上述任一符号的引用。
+
+**保留的例外与理由：** 未整测退出的那些测试仍验证真实发布行为——例如 `test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_diagnostics` 的曲线取值与权重、`test_restricted_chart_open_text_is_private_until_the_original_once_review_and_saved_aa` 的 403 与 SHA。退出只限于披露上限断言本身。
+
+#### 7.8.3d 第2批执行结果：`DID NOT RAISE` 的安全判定（2026-12-01）
+
+**先把安全项查清再动手。** 对 `test_scoped_workspace_dispatch` 的 38 处 `DID NOT RAISE` 做了独立探针：在隔离环境下对同一工具名与同一越界数据集调用 `require_session_scope`，守卫**仍然拒绝**（`dataset_outside_request_scope`），对已授权数据集**正常放行**。因此这不是守卫失效。
+
+**真实原因（时点错位）：** 这三个见证把探针放在 `_process_tool_calls` **之后**。按 P1-01 直授模型，一次成功调用会让宿主把**本会话全部数据集**写入 `allowed_datasets`，于是探针问的是"宿主刚授予的数据能不能读"——答案是可以，而工具输出里其实已经带了 `dataset_outside_request_scope`。同一语义在 §7.8.3a 第4条已记录一次。
+
+**处置（`395d3c35`）：** 探针移到批次**之前**，输出断言保留，于是"该调用被拒 ∧ 循环从未见到秘密"在时点前后都被检查。同时把期望拒绝码从已退出的 `execution_not_authorized`（生产 0 处）改为 `dataset_outside_request_scope`。改名映射后对冻结运行：**同 27 个失败节点，0 新增**，38 处 `DID NOT RAISE` 消失。
+
+**未处置并说明理由：** `test_interaction` 的 10 处 `DID NOT RAISE`（期望 `UserConfirmationRequired`）是**基线既有行为**——`tests/support/publication_runtime.py` 的 `native_tool_receipt` 在 `admit_native_call` 返回 `SuspendedForConfirmation` 时提前返回，工具根本未执行，该短路在 HEAD 即存在。生产工具本身仍无条件抛出（`interaction.py:483`），Loop 也仍正确转成 suspension。改这批测试会连带把原本通过的用例改红（实测新增 3 个），故**回退改动并留作基线缺陷**，归后续以 suspension 载体重写的批次。
+
+#### 7.8.3e 第3批执行结果（2026-12-01，部分完成）
 
 **本会话改动面的整体核对（2026-12-01）：** 本会话自冻结运行 `f1ff4c05` 起共改动 33 个测试文件（含 4 个支撑模块）。对这 33 个文件统一实跑并与冻结运行逐文件对比：
 
@@ -701,40 +730,31 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 **已试并回退（2026-12-01）：** 把支撑改为"返回声明、测试从 `declared_deliveries` 读"的局部载体。结果四族中三族持平、`test_source_unit_transform` **新增 2 个失败**——因为原字段在某些用例里由别处写入、内容多于本次调用，本地载体取到空列表，丢了"追加交付不改变已有交付"这条语义。**结论：这不是机械替换能解决的问题**，需要先设计测试侧的声明清单与生产 `execution_deliveries` 的对应关系（尤其"同一请求多次申报"的累积语义）。回退后工作树与冻结状态一致。
 
-#### 7.8.4 后续任务顺序（建议执行顺序，每步单独可验证）
+#### 7.8.4 后续任务顺序（2026-12-01 状态更新）
 
-#### 7.8.3c 第1批执行结果：C14 披露脚手架退出（2026-12-01）
+**已完成，不必重做（证据见 §7.8.3b／3c／3d／3e 与对应提交）：**
 
-**取证（先于处置）。** `scope(...)`、`disclosure_exclusions`、`receipt_output_scope`、`publication_output_scope`、`current_disclosure`、`authorization_scope` 均已不在生产（随 `da293c28` 的宿主会话直授退出）。AST 核查证明 `permission` 只被写入、从未被读回，也从未作为参数传给任何生产调用——删除它是删脚手架，不是删证据。`tests/support/native_publication_cases.py` 的两个构造器同时返回 `window`／`expected_input` 等**仍在用**的值，故一并保留。
+| 原批次 | 状态 | 证据 |
+| --- | --- | --- |
+| 第1批 `scope()`／`disclosure_exclusions` 具名退出 | **完成** | `df4d697f`、`4f48788a`、`dde7f3e4`；99 节点 |
+| 第2批 `DID NOT RAISE` 判定 | **完成**（`test_interaction` 10 处另列） | `395d3c35`；守卫有效，探针时点错位 |
+| 第3批 `execution_binding_ref` | **完成** | `7b7d1cac`；47 节点 |
+| 第3批 `authorize_existing_request` | **完成** | `2e9111a1`；15 节点 |
+| 能力域边界盘点钉住 | **完成** | `33c83bc5` |
 
-**两步处置（`df4d697f`、`4f48788a`、`dde7f3e4`）：**
-1. 删死构造：`permission = scope(...)`、`permission[...]` 写入、`allow_derived` 循环；空块头一并清理。
-2. 只退**消费已删符号的行**及其专属局部变量。其余断言（图表标题与数值、403 拒绝、SHA 校验、`render_trace`、原问完成）全部保留。
-3. 判据整体属该链的测试经`tests_p101_lib.retire`具名退出并记入`p101-retired-tests.json`（`test_disclosure_review_material_keeps_no_record_empty_limits_and_nonpermission_distinct` 6 个参数化）。
+**剩余，按建议顺序：**
 
-**实测（对冻结运行逐节点）：** 18 个文件共 **99 个节点转为通过**，0 个真实新增；唯一"新增"`test_original_year_window_keeps_all_current_curve_observations` 是既有的 `DATA_AGENT_S3_ASK_EVIDENCE` 环境依赖（该族须走`run_regression.py`），HEAD 原文即如此。全库已无上述任一符号的引用。
+1. **`necessary_deliveries` 支撑改造（须先设计，勿机械替换）。** 试验已回退，原因见 §7.8.3e：请求字段承载的不止本次调用写入的声明，"追加交付不改变已有交付"的语义会在本地载体下丢失。要先定测试声明清单与生产 `execution_deliveries` 的累积对应关系。
+2. **`_PublicationRead.projection`（4 节点）**：改读 `read_products`／`read_sources`。
+3. **`main`／`_Main(filters)` 等剩余夹具残留**：重表到现行执行入口。
+4. **C 类固定作者（`turn_start…` 签名）**：按新载体改写，参照 `459708b2`／`6534f24a`。
+5. **小族收尾**：N-series 1、curves 残余（`projection` 4、`delivery_projection` 1）、rbo 11、统计 4、`native_business_contracts` 24。
+6. **测试系统简化（§7.8.1a）**：`native_tool_receipt` 归还回执属主 → 正文观察器 → 测量脚本；三项都属"夹具复制生产职责"，改完须重跑受影响的成对见证。
+7. **`test_interaction` 的 10 处 `DID NOT RAISE`**：HEAD 既有缺陷（fixture 的 suspension 短路），须以 suspension 载体重写，改前先确认不会把现有通过用例改红。
+8. **闭包验证**：在冻结候选上跑一次完整 `full-offline`，对基线出"新增／修复／退役"表；任何新增须具名归因。之后按 §7.2.21 在同一会话做实际 HTTP 与浏览器验收（需用户授权启动服务）。
+9. **§7.2.20 的七轮真实协议检验**：仍须用户单独授权（120 次物理 Provider 调用／7200 秒窗口）。
 
-**保留的例外与理由：** 未整测退出的那些测试仍验证真实发布行为——例如 `test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_diagnostics` 的曲线取值与权重、`test_restricted_chart_open_text_is_private_until_the_original_once_review_and_saved_aa` 的 403 与 SHA。退出只限于披露上限断言本身。
-
-#### 7.8.3d 第2批执行结果：`DID NOT RAISE` 的安全判定（2026-12-01）
-
-**先把安全项查清再动手。** 对 `test_scoped_workspace_dispatch` 的 38 处 `DID NOT RAISE` 做了独立探针：在隔离环境下对同一工具名与同一越界数据集调用 `require_session_scope`，守卫**仍然拒绝**（`dataset_outside_request_scope`），对已授权数据集**正常放行**。因此这不是守卫失效。
-
-**真实原因（时点错位）：** 这三个见证把探针放在 `_process_tool_calls` **之后**。按 P1-01 直授模型，一次成功调用会让宿主把**本会话全部数据集**写入 `allowed_datasets`，于是探针问的是"宿主刚授予的数据能不能读"——答案是可以，而工具输出里其实已经带了 `dataset_outside_request_scope`。同一语义在 §7.8.3a 第4条已记录一次。
-
-**处置（`395d3c35`）：** 探针移到批次**之前**，输出断言保留，于是"该调用被拒 ∧ 循环从未见到秘密"在时点前后都被检查。同时把期望拒绝码从已退出的 `execution_not_authorized`（生产 0 处）改为 `dataset_outside_request_scope`。改名映射后对冻结运行：**同 27 个失败节点，0 新增**，38 处 `DID NOT RAISE` 消失。
-
-**未处置并说明理由：** `test_interaction` 的 10 处 `DID NOT RAISE`（期望 `UserConfirmationRequired`）是**基线既有行为**——`tests/support/publication_runtime.py` 的 `native_tool_receipt` 在 `admit_native_call` 返回 `SuspendedForConfirmation` 时提前返回，工具根本未执行，该短路在 HEAD 即存在。生产工具本身仍无条件抛出（`interaction.py:483`），Loop 也仍正确转成 suspension。改这批测试会连带把原本通过的用例改红（实测新增 3 个），故**回退改动并留作基线缺陷**，归后续以 suspension 载体重写的批次。
-
-1. **第1批（清机制残留）**：`scope()`与`disclosure_exclusions`具名退出（367节点，须逐文件记录原判据与被保留断言）；`necessary_deliveries`／`pending_deliveries`具名退出。
-2. **第2批（恢复守卫）**：D类57个`DID NOT RAISE`逐个判定；确认真正失效的守卫要在同包补回（这是安全项，优先于任何计入“通过”的动作）。
-3. **第3批（夹具重表）**：`execution_binding_ref`改读派发原件属主；`authorize_existing_request`／`main`／`_Main`重表到现行执行入口；C类95个固定作者按新载体改写（参照`459708b2`与`6534f24a`的成功模式）。
-4. **第4批（剩余小族）**：N-series 1、curves残余、上传别名4、rbo 11、统计4、`native_business_contracts` 24。
-5. **第4.5批（测试系统简化，§7.8.1a）：** 与第3批同源——先做`native_tool_receipt`归还回执属主，再做正文观察器与测量脚本；三项都改的是夹具复制生产职责，改完须重跑受影响的成对见证。
-6. **闭包验证**：在冻结候选上跑一次完整`full-offline`（由我决定是否跑、何时跑），对基线出“新增／修复／退役”表；任何新增须具名归因。之后按§7.2.21在同一会话做实际HTTP与浏览器验收（需用户授权启动服务）。
-7. **§7.2.20的七轮真实协议检验**：仍须用户单独授权（120次物理Provider调用／7200秒窗口）。
-
-**交接文案：** 新会话从上文§7.8接手，另见[首包后续推进交接](../plans/2026-12-01-first-package-handoff.md)（环境约束、已落地事实、六批剩余工作、判定规则与已知陷阱）。
+**交接文案：** 新会话从上文§7.8接手，另见[首包后续推进交接](../plans/2026-12-01-first-package-handoff.md)。
 
 #### 7.8.5 完成声明规则（沿用§7.7与AGENTS.md）
 

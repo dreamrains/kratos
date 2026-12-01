@@ -1,8 +1,12 @@
-# Data Agent 首包后续推进 — 新会话交接（2026-12-01，A方案落地后修订）
+# Data Agent 首包后续推进 — 新会话交接（2026-12-01，三批测试侧工作完成后）
 
 ## 0. 一句话状态
 
-P1-01（义务账本机器＋`"default"`产品角色）、P4-07（块级保留／删除／有限替换）、P4-11（读取触发旧答载体）的**生产退出已完成并有直接证据**；能力域空洞已按 **A 方案**修复并提交（`baa8a82b`），三项生产残留已全部处置（`baa8a82b`／`339d514f`／`610f10b4`）。首包（计划§5.1第1步）**仍未闭合**——剩余全部在**测试消费者与遗留夹具**上。**任何整包或阶段完成声明都还没有签，也不应签。**
+P1-01（义务账本机器＋`"default"`产品角色）、P4-07（块级保留／删除／有限替换）、P4-11（读取触发旧答载体）的**生产退出已完成并有直接证据**；能力域空洞已按 **A 方案**修复（`baa8a82b`），三项生产残留已处置（`baa8a82b`／`339d514f`／`610f10b4`）。
+
+测试侧已完成三批：C14 披露脚手架退出（99 节点）、`DID NOT RAISE` 安全判定、`execution_binding_ref`／`authorize_existing_request`（62 节点）。改动面逐节点核对：**修复 155、真实新增 0**。
+
+首包（计划§5.1第1步）**仍未闭合**——剩余在测试消费者的账本读数、少量夹具、通过转失败批次与验收。**任何整包或阶段完成声明都还没有签，也不应签。**
 
 ## 1. 环境与硬约束
 
@@ -22,6 +26,7 @@ P1-01（义务账本机器＋`"default"`产品角色）、P4-07（块级保留�
 | 基线（`6ffa20f3`）与 after1–4 运行证据 | `tmp/r/p101-fair-runs/{before,after1,after2,after3,after4}`（逐字节校验过） |
 | 对比工具 | `tmp/impl-20261128-baseline/`：`classify_new2.py`、`cmp_two_runs.py`、`sig_all.py`、`classify_regressions.py`、`slow_nodes2.py`、`junit_summary.py`、`file_outcomes.py`（**单文件节点级对比，本会话主力**）、`map_failures.py`（新写：把每节点映射到首条断言） |
 | 补丁工具 | 同目录：`p101_lib.Doc`（字节安全编辑）、`tests_p101_lib.retire/mark`、`deleted_name_tests.py`、`stale_decorators.py` |
+| 本会话新写的工具 | `map_failures.py`（失败映射到首条断言）、`probe_retired_chain.py`（逐测试判“脚手架失败/自身失败”）、`inventory_c14_disclosure.py`（查出涉及已退符号的测试）、`drop_scope_construction2.py`（删死构造，处理多行与空块）、`retire_disclosure_assertions.py`（只退消费已删符号的行）、`drop_authorize_existing_request.py`、`find_did_not_raise.py` |
 
 **整库表（`f1ff4c05`）**：9,293 节点，2,203 失败／7,047 通过／35 跳过／1 xfail／7 错误；基线 9,622／2,523失败／6,976通过／117跳过。逐节点：失败→通过 295、**通过→失败 131（含 2 个转错误）**、跳过→通过 80、跳过→失败 12、失败→跳过 10、345 个仅基线有（具名退役）。
 
@@ -52,10 +57,14 @@ P1-01（义务账本机器＋`"default"`产品角色）、P4-07（块级保留�
 ### 待办二：`_PublicationRead.projection`（4 节点）
 改读 `read_products`／`read_sources`。
 
-### 待办三：第4批——通过转失败节点
-`classify_regressions.py tmp/r/p101-full-final-fair tmp/r/p101-fair-runs/before` 复现清单。C 类（`turn_start…`）多为固定作者未按新载体改写——照 `459708b2`／`6534f24a` 模式修。
+### 待办三：`main`／`_Main(filters)` 等剩余夹具残留
+重表到现行执行入口。
 
-### 待办四：小族收尾
+### 待办四：C 类固定作者（`turn_start…` 签名）
+按新载体改写，参照 `459708b2`／`6534f24a`。清单用
+`classify_regressions.py tmp/r/p101-full-final-fair tmp/r/p101-fair-runs/before` 复现。
+
+### 待办五：小族收尾
 N-series 余 1；`curves` 残余（`projection` 4、`delivery_projection` 1）；rbo 11；统计 4；`native_business_contracts` 24。
 
 ### 已知但不属本包（留作基线缺陷）
@@ -84,6 +93,9 @@ N-series 余 1；`curves` 残余（`projection` 4、`delivery_projection` 1）�
 - 声称“职责已迁移”必须看真实调用链与实际拟派发请求；声称“旧路径已退出”必须核对正常、回退、兼容入口是否仍能对新请求裁决。
 - 先找能推翻结论的证据；任何一项必需条件被反证，就不签完成。
 - **“攻击体未到达”不是通过**：`assert_probe_reached` 报未达时必须改载体或具名退出，绝不能删断言。
+- **`DID NOT RAISE` 先判“守卫失效”还是“见证错位”**：用隔离探针直接调守卫，确认它对新址仍在拒绝，再动断言。本会话三处是探针放在了直授扩大范围之后。
+- **断言指错层 ≠ 机制退出**：`dispatch['execution_binding_ref']` 一例说明了这点——字段在回执上，binding 是它的内容；修正后 47 个节点转通过。删断言会白丢覆盖。
+- **支撑在写已退字段时，先查谁读它**：`necessary_deliveries` 的试验证明“写的人”和“读的人”可能是同一批夹具，改动会连带丢掉累积语义。先设计再动手。
 - 每个批次结束：更新计划 §7.5 对应行、§7.7／§7.8 进度记，必要时更新记忆日志 `slice1-c14-retirement-2026-11-28.md`（只追加）。
 
 ## 5. 常见坑（已踩过）
