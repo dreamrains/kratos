@@ -1027,3 +1027,15 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 ### 事故
 
 为验证 M01 是否由我引入，再次用 `git checkout --` 还原文件，把刚做的 `loop.py` 改动一并丢弃；已按记录重做并复验。
+
+## 2026-12-02 Q25 回归修正：判据从「渲染后 body」改为「候选自身文字」
+
+**定位过程：** `test_trusted_publication_runtime.py` 由 7 failed 升至 18 failed。先误判为 config `mkdir` 移除（还原后仍 18，排除），再误判为 Q28 `native`（还原后仍 18，排除）。最终按提交逐个 bisect：`ec369b25`／`6fd19fea`／`4907ed0e`／`fa2973eb`／`21842ebd` 均 7 failed，`66192867`（Q25）起为 18 failed —— 回归确由 Q25 引入。
+
+**根因：** Q25 把判据写成 `if not str(renderer.body or '').strip(): semantic_coverage = set()`。`renderer.body` 在审核**之前**求值，此时正文尚未由接受块组装，对合法草稿同样为空，于是把它们的 `semantic_coverage` 一并清空，导致本应 answered 的请求降为 partial。
+
+**修正：** 判据改为审核候选自身有无文字——`any(str(part.get('text') or '').strip() for part in request_parts)`。候选携带作者真实提交的文字，与渲染时点无关。
+
+**结果：** 该文件回到 7 failed（基线水平）；Q25 两条见证（空稿三形态不完成、有选品合法完成）仍通过；`test_answer_publication_contract`／`test_calculation_declarations`／`test_session_branch_semantics` 共 52 通过。
+
+**教训：** 环境或基线漂移导致大量失败时，先用「逐提交 bisect」定位，不要凭相邻改动猜因；两次误判各消耗一轮全族测试。
