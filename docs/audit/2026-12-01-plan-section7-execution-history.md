@@ -1,0 +1,617 @@
+# 唯一计划 §7.4—§7.9 执行过程归档（2026-12-01 移出）
+
+本文件是[唯一实施计划](../superpowers/plans/2026-11-04-requirements-convergence-plan.md)原 §7.4—§7.9 的完整原文，
+于 2026-12-01 按用户裁决移出计划：计划只保留当前任务与结论，过程叙述、逐批运行记录、逐节点状态表归本归档。
+
+**计划中保留的内容：** 当前候选与证据边界（指向 Git 与 `tmp/r/`）、已闭合项（一行一 ID）、唯一任务队列。
+**本归档保留的内容：** 每一批的执行过程、失败签名、逐节点对比、具名退出的依据，以及当时的判断。
+
+引用时以本文件为历史依据；判断“现在还剩什么”必须回到计划的当前任务队列，不能从本归档推断。
+
+---
+
+### 7.4 本轮实施实际状态（2026-11-28实施起）
+
+用户已下实施指令。**已完成的是首包第1切片的一部分，不是首包，更不是P1—P5。**
+
+**已落地（生产，均已编译并通过所在定向族）：**
+
+- 独立执行授权退出（P1-09／10）：`execution_authorization.py`（1,601行）与`authorization_contracts.py`（338行）两个生产模块共1,939行删除，另删测试辅助`tests/support/execution_authorization.py`（190行）；源码中`submit_authorization`／`request_execution_authorization`／`authorize_once`／`execution_authorization`／`parameter_limits`／`output_limits`／`execution_boundary`均0命中。
+- 宿主同会话直授（P1-07／08）：`AgentLoop._grant_session_sources()`以会话数据身份＋本请求票据＋本次写入目标绑定执行范围；`session_upload_tickets()`列举本会话全部票据（含未加载）；字面文件名历史回补（N15）退出。
+- A05披露证明退出（P3-06）：`presentation_scope.py` 1,067→428行，`disclosure_exclusions`／`current_disclosure`／`file_delivery_*`及其读者删除。
+- 改写身份改由当前root＋style承载（`answer_source.current_rewrite_selection`），确认记录只服务多候选卡窗口。
+- Registry承接`tool_contract_fingerprints`与`canonical_action_arguments`。
+- **2026-11-28审计补回的三项真实边界**（删C14时未迁、本次核对才发现）：
+  1. `read_file`原始读取：位置不再授读取权。`file_ops.require_readable_source`只认本会话已认领票据（字节须与票据一致）、本会话回执记录的工具原件、`list_skills`回执点名的方法材料；其余（含工作区内未直授文件、他会话产物）`file_not_granted`，`fault_scope=call`、零回执。单一入口在`_read_file_page`，正常派发在准入捕获处即拒，直接调用同边界。
+  2. 文件型SQLite：数据库路径交给`load_data`同一属主`_resolve_source`（他会话产物、系统路径拒；内存库放行）；路径不存在时拒，不再因连接新建空库。
+  3. `admit_native_call`逐次核读入数据集的来源版本与本帧起始一致（装载类工具及本帧自写来源除外）。
+  4. 同一请求只绑定一个历史业务，改选须经确认卡（整库实测暴露的第三处漏迁）：属主为请求root的`business_requirement_id`（`analysis_flow._business_owner`），显式选择须落在本次候选内，唯一候选只在无选择时作默认；见证`tests/test_request_business_binding.py`2/2。
+
+**已核证据（本地离线，`run_regression`＋`.venv`）：**
+
+- 直授族`tests/test_host_source_grant.py` **10/10**（`tmp/r/impl-grant-20`）：首轮零授权调用、后续轮加载历史票据、模型别名、按可用性给工具面、跨会话票据拒、坏字节拒、仅变化时重绑、票据原文可读、未直授文件拒读、他会话／缺失数据库拒读。
+- 文件边界补回**之前**：`test_publication_runtime_statistics`76/76、`test_scripted_current_review`42/42、`test_publication_runtime_modes`＋scripted 8F均为基线既有；statistics＋confirmation＋trusted语义合计38F/323P对基线72F（`tmp/r/impl-core-09`，0新增失败、修复34）；业务边界10/10、指纹3/3、套件卫生7/7；整库经harness收集9,602节点0错误。
+- 文件边界补回**之后**（`tmp/r/impl-core-10`，9文件480节点）：46F／434P对基线87F，**0新增失败、修复41**——`test_publication_runtime_statistics`76/76、`test_scripted_current_review`42/42、业务边界／指纹／套件卫生全过、trusted语义36F（基线37）、modes 8F与confirmation 2F均为基线既有。直授族10/10（`tmp/r/impl-grant-22`，含票据字节被改时报`upload_object_ticket`）。
+- **“0新增失败”只对上一条所列族成立。** 另测涉及`read_file`的23文件（`tmp/r/impl-readfile-01`，1,602节点）：379F对基线112F，**新增308、修复41**。新增中34个来自新文件边界（全部在`test_publication_runtime_files.py`：11个期待旧`execution_not_authorized`、约14个用“仅凭位置可读”的`read.txt`夹具）；其余是首包第1切片后尚未迁移的测试消费者，按文件：`test_publication_runtime_files`120、`test_request_business_owner`45、`test_n2_multiturn_context`30、`test_native_business_contracts`19、`test_publication_runtime_evidence_records`18、`test_answer_source_handoff`18、`test_publication_runtime_extensions`15、`test_native_publication_transforms`13、`test_publication_runtime_session_evidence_budget`11、`test_artifact_publication_contracts`6、`test_native_source_catalog`3、`test_n2_current_evidence`3、`test_n2_request_delivery`2、`test_web_overhaul`2、`test_completed_business_continuation`／`test_global_capabilities`／`test_s5_native_entry`各1。**整库实测**（`tmp/r/impl-full-01`，提交`866e5a34`，1小时57分）：9,604节点，2,074F／7,501P／25S／4E；对基线（9,915节点，1,681F／8,111P／119S／4E）**新增失败864个、分布在74个文件**（基线通过→现在失败），另有11个节点基线因副本缺真实数据而跳过、在主树本来就失败（6文件，如`test_phase_comprehensive`的并行读取与六文件解释），不计为新增；修复475，退役节点324，新增节点13。按根因的近似分布（依junit归类，总数略有出入）：C14残留约344（`scope()`253、`authorize_existing_request`52、其他未定义名称39）；A05残留约178（`disclosure_exclusions`导入140、披露期望34、其他4）；期待旧`execution_not_authorized`拒绝码36；**本切片的迁移缺陷**（`require_session_scope`替换后未导入41、构造参数错位12、解包错误10、`permission_identity`6、残留变量与`PermissionClient`各4）；新文件边界34；多候选业务续问卡行为变化约35（27处弹卡、8处未弹）；私有操作数不再由宿主隐藏（待P4-01作者入口，见下）；finalization专用工具面8（随§7.2.2退出）；义务账本期望约20；“原请求：未完成”11尚未逐个定性；`AnalysisStateRestoreError`2与CLI“未弹确认卡”8经复跑确认均为基线既有失败。拆分清单：`tmp/impl-20261128-baseline/full-01-new-split.json`。
+- **测量后的处理（均已提交）：** 第三处漏迁（同一请求只绑定一个历史业务）已补回并有见证；行尾损伤已恢复；`test_coded_mathematical_dimension_proof`与`test_fixed_binary_dimension_proof`里被插进docstring的导入已移出（41个新增失败→0，其余66节点通过）。`interpret_original_frames`夹具曾试改为“移除未提供数据集”，因使持久化命名空间元数据不一致而撤回，相关4个节点待按“宿主直授整个会话、同伴即会话其他数据集”重定期望。
+- 尚未复跑：`test_native_publication_transforms.py`（本轮多处迁移后）。
+- **2026-11-29入口切换后：** statistics族由48F（固定模型仍发已不提供的`submit_answer`而逐轮悬挂）经`584e87e2`、`b18cb36a`、`6ebf7aa0`降到4F；本轮改写身份与提示迁移后**74P／2xf**（`tmp/r/impl-sw-21`、`-24`、`-25`）。同组scripted 42/42、analysis_entry 3/3、prompt_system全过、markdown_author 24、markdown_emitter 8、rewrite_identity 6，合计**174P／2xf**（`tmp/r/impl-sw-25`，7文件）。HEAD`6ebf7aa0`工作树（`.worktrees/impl-head-20261129`，`tmp/r/head-20261129-a`）同组3F，均为切换遗留并已迁移：scripted下载场景（固定作者的产品选择器挂在已删的`submit_answer`调用上，终稿为空致审核unavailable）、analysis_entry的typed改写调用断言、C14退役后遗留的`with pytest.raises(AssertionError): pass`。**两处xfail为导航态旧答改写**（见§7.6未闭合a），不计通过。
+- 行尾复核：`eol_audit2.py 2a9b2bb9`对279个变更文件报3项，逐项核为误报——两项是文件末尾空元素与基线内部空行的对齐歧义，一项是混合行尾文件因删除行而主导行尾改变（逐行行尾未变）。
+- **18个改写与续问消费族的前后对比（`e7fcecfe`对`6ebf7aa0`）：** 主树`tmp/r/impl-sw-26-after`357F／513P，HEAD工作树`impl-sw-26-before`385F／485P，可比870节点：**新增失败0、修复28**（`tmp/impl-20261128-baseline/delta.py`，只比两边都收集到的节点）。
+- **P4-04数量硬门退出（2026-11-29）：** 按冻结稿“数量硬门的完整退出”实施——删`turns._prepare_terminal_draft`正文数量拒绝与死typed presentation块（含其数量检查）、`service._compose`正文拒绝与默认文字拒绝、`audit._admit_segment`对审核接受的否决（`audit_numeric_coverage`）、`live_review.prepare_decision`对缺口说明的检查、目的标签豁免`unmeasured_knowledge_candidate`；审核纠偏改为与目的无关的“不得新增既未绑定又不在原块的数字”（`audit_correction_quantity`保留）。替代职责：审核请求的文本行带`unbound_quantities`（宿主未绑定的数字，剔除`D7`、`M03-source-1`一类名称片段），审核提示要求对照事实核对。保留：`analyze_literals`证据与trace（`professional_status`区分`bound_checks`／`semantic_only`）、宿主渲染真值、可选标量、六种派生、纠偏不得增删产品。
+- **P4-04证据：** 核心9文件**187P／2xf**（`tmp/r/impl-p404-09`）；18个数量门消费文件对`e7fcecfe`工作树（`impl-head-e7fcecfe`，`tmp/r/p404-tail-before`164F／324P）：现125F／363P，可比472节点**新增失败0、修复37**（`tmp/r/impl-p404-08`）。改写的见证：statistics B02与scripted程序输出负控制（宿主列出未绑定数字、审核拒绝错误天数、程序输出仍不成业务结果）、`test_inline_reference_review`6、`test_single_review_v8`5、`test_n2_review_authors`、`test_n2_failure_diagnostics`、`test_review_source_ownership`、`test_review_v11_boundaries`、`test_trusted_publication_pipeline`、`test_publication_synthesis_*`（`_open_answer`的`expect_error='unbound_text_quantity'`改为`unbound=True`：文字进入审核、数字被点名、审核裁决决定是否发布）、`test_n2_consultation_review_boundary`（固定作者改产出Markdown：1P／30F→29P／2F）。**接受的代价（不计通过）：** 接受一切的审核会把手写错数发布出去，答案trace只标`semantic_only`／无`host_bound`证明；缺口说明保留原文字时同样不再被宿主拒绝。
+- **P4-04尚未处理：** `test_n2_audit_purpose_budget`／`test_n2_responsibility_repair`的B修复轮见证（`RepairMain`依赖`repair_of`工具，属P4-07消费尾部）；上述18文件中剩余125F为C14／A05／typed发射器残留。
+- **对比方法更正（2026-11-29）：** 前两条的“修复37”“修复28”与卡退出初测的“修复13／17”是对**缺少未入库输入**的对照工作树算出的：基线一侧因缺`artifacts/`（31项）、`tmp/`（约780项）输入与工作树路径过长而失败，这些不是修复；更严重的是同一节点两侧都失败会**掩盖**真实的 behaviour 变化（`test_n2_source_user_replay.py`5个数量门见证即被这样掩盖，已迁，10/10）。之后改用短路径工作树`D:/Project/Daily/wta`加目录联接补齐输入（`tmp/impl-20261128-baseline/fair_worktree.py`），以`delta.py`（只比两边都收集的节点）加`masked.py`（只在改后出现的错误签名）复核。**公平基线结果：** 卡退出12族可比416节点，新增失败0；数量门18文件可比468节点，新增失败0；P4-07见证退出2文件新增失败0（`D:/Project/Daily/wta/tmp/r/*-before-fair`对主树`tmp/r/impl-*`）。
+- **具名退出（P4-07／§7.2.2，2026-11-29，不记通过）：** `test_n2_responsibility_repair.py`的`test_local_parts_share_one_feedback_and_preserve_good_content`（3）、`test_consumed_recovery_survives_cold_tracking_reset_without_new_allowance`、`test_feedback_capacity_retains_facts_only_when_pre_dispatch_and_current`（3）、`test_feedback_aggregates_all_parts_and_never_refreshes_allowance_or_fences`（4）及`RepairMain`夹具，`test_n2_audit_purpose_budget.py::test_host_numeric_issue_uses_original_B_before_narrow_actual_audit`——均为B修复轮、finalization恢复、修复请求容量拒绝的见证，机制已随§7.2.2与P4-07删除（冻结稿：取消专用B、数字repair与容量作者模式）。**保留保证的在位见证：** 局部无效块被扣留、其余内容经一次审核发布且无作者修复轮（`test_publication_runtime_statistics.py::test_existing_rehearsal_emits_only_current_draft_and_bounded_audit[B01-ACTION-MULTI-NEG…]`）；审核不可用或容量不足时保已核事实而不完成原问（`test_n2_responsibility_repair.py::test_unavailable_review_keeps_verified_facts_but_never_completes_natural_original`——**2026-11-30核实现为失败，见§7.7②**——与同文件`test_capacity_fallback_keeps_actual_effect_values_when_claim_sharing_is_unavailable`）；审核请求预算（`test_n2_audit_purpose_budget.py::test_long_legal_return_capacity_is_reserved_before_dispatch_without_raising_original_cap`）。
+- **对照工作树：** `.worktrees/impl-head-20261129`、`.worktrees/impl-head-e7fcecfe`已回收（用户裁决3授权；回收前先解除全部目录联接）；`D:/Project/Daily/wta`为当前对照工作树，用完后以`fair_worktree.py unlink`解除联接再`git worktree remove`。
+- 尚未复跑：整库比对；`test_native_publication_transforms.py`。
+
+**具名退出（不记通过）：** C14派发门及窄权限参数（A01，含`wrong_permission`／`tampered_requirement`模式）；纯咨询“宿主拒绝未请求执行”4节点退为一次审核语义（P1-05）；`test_wrong_m05_original_cannot_authorize_a_second_answer`2节点（纯改写无独立许可，正向见证为`test_selected_python_field_rewording_retains_exact_original_receipt`）。
+
+**对上一轮记录的更正：**
+
+- 上轮把测试残留记为“14文件`FixedAuthorizationClient`”，漏记了A05退出造成的披露类残留。实测残留见下表。
+- 上轮未发现`read_file`与SQLite两项边界缺口，已在本次补回。
+- 原17项WIP：`test_confirmation_runtime.py`的5行新增中，`assert author.requests[0]['current_request']['text']==content`所观察的C14请求已不存在，迁为`current['original_text']==content`（同一保证：本次出现的新请求原文即content）；其余4行在位。
+- 行尾：首包批量迁移脚本把95个文件的行尾整体改写（多为LF→CRLF）并在5个源码文件末尾留下孤立`\r`，此前的两次检查都没发现。已按改前提交`2a9b2bb9`逐行恢复（提交`5f6da1ad`，去行尾内容逐字节一致，审计脚本`eol_audit2.py`归零）。`da293c28`／`6fde0cd6`／`76019357`中这些文件因此显示为整文件改写，阅读时用`--ignore-cr-at-eol`。
+
+**验证消费者残留（静态扫描`tests/`与`scripts/`：使用了已退名称且模块内无定义，或导入的名称在源码中已不存在；共33文件，91处未定义使用、26处已失导入）：**
+
+| 类别 | 文件 | 处置归属 |
+| --- | --- | --- |
+| C14辅助未定义使用（运行即`NameError`，18文件） | `test_publication_runtime_files`、`test_upload_object_binding`（`authorize_existing_request`9）、`test_n2_multiturn_context`（`c14`4、`FixedAuthorizationClient`、`authorize_proposed_actions`）、`test_review_source_ownership`、`test_native_publication_time_series`（`scope`8）、`test_publication_runtime_tabular_exports`（`scope`4）、`test_publication_runtime_chart_source`（`scope`3）、`test_publication_synthesis_curves`（`scope`3）、`test_answer_source_handoff`、`test_artifact_publication_contracts`、`test_atomic_receipt_replacement`、`test_necessary_scope_amendment`、`test_n2c_local_input_handoff`、`test_n2_responsibility_repair`、`test_publication_runtime_evidence_records`、`test_publication_synthesis_observation_bounds`、`test_web_overhaul`（`business_scope`）、`tests/support/native_publication_cases.py`（`scope`3） | 删C14作者块与`scope()`政策对象；访问事实改用直授、`scope_probe.require_session_scope`、真实回执与请求root |
+| A05披露符号（未定义或导入已失，12文件，与上行重叠5文件） | `test_publication_synthesis_curves`（`receipt_output_scope`9）、`test_native_publication_grouped_analysis`（`publication_output_scope`5）、`test_review_source_ownership`、`test_native_publication_time_series`、`test_publication_runtime_chart_source`、`test_publication_runtime_files`、`test_publication_runtime_tabular_exports`、`test_publication_synthesis_provenance`、`test_native_publication_products`、`test_native_publication_statistics`、`test_artifact_publication_contracts`、`test_publication_synthesis_observation_bounds` | A05已退；宿主“已提供”路径改无条件，已发表期望仍由脚本审核决定 |
+| 非C14／A05的已失导入（需逐个判定是基线既有还是迁移所致，12文件） | `_upload`：`test_m02_bounded_semantics`、`test_r4_contract_handoffs`、`test_r4_professional_checks`、`test_r4_ratio_selection`、`test_review_return_contract`（另`M05_PROMPT`）；`isolated_storage`：`test_bounded_delivery_admission`、`test_n2c_m04_split_admission`（另`M04_PROMPT`）、`test_unified_source_admission`；`BudgetAuthor`：`test_rootless_confirmation_budget_compatibility`；`_S3_WRITE_PNG`：`test_artifact_publication_contracts`；`scenario_ledger`：`scripts/testing/p08_scenario_audit.py`、`scripts/testing/run_p08_http_matrix.py` | 先对照基线运行结果：基线已失败者记为既有，基线通过者属本切片须迁 |
+| 本切片造成的迁移缺陷 | 已处理66个（提交`61d7d988`、`1c98ca45`、`30677bf1`）：修复45（docstring内导入37、`permission_identity`6、`PermissionClient`与已删测试模块里的`install`／`accepted`2）；具名退出15（已撤许可不得复用证明4、自然语言来源否决10、冗余用途参数1）；改写后因该文件基线即不可运行而未验4（`proposal`改读真实回执）。仍在：`test_upload_object_binding`6与`test_n2_multiturn_context`4的解包错误（位于整片残留文件内，随残留迁）；`interpret`期望4（`test_phase4`的`dataset_reads`按“同伴即会话其他数据集”重定期望待做） | 已闭合大部分，余项具名 |
+| 结构化作者`purpose`／`runs` | 166文件／74文件 | 不在本切片处理，随P4-01 Markdown入口整体迁移 |
+
+### 7.5 P1—P5逐项实施台账（2026-11-28实施起，只记实测）
+
+**本表只记实测状态，不记任务安排；要做什么见 §7.9。** 表内 74/96 行没有可执行内容（43 行只有“—”或“未做”，31 行只有短标记），2026-12-01 起不再把本表当工作清单使用。
+
+状态含义：**已实施**＝本轮落地并在所列范围本地核验；**部分**＝该职责只完成具名的一部分；**未开始**＝计划内退出或实现尚未动；**存量·未动**＝改前已有实现，本轮未触碰，仍待按计划核验；**存量已退·待核**＝定义在源码中已0命中，接线与行为未验。“已实施”均指局部范围，不构成整项通过。
+
+| ID | 状态 | 已核证据／缺口 |
+| --- | --- | --- |
+| P1-01 | 部分（生产退出已落地，测试尾部未闭合） | **结算侧义务账本已随P4-02退出；必要范围与typed义务账本的生产与消费已按§7.7 R1—R9退出（生产`b443f496`；测试系统与一处提交期调用修正`87dd8eed`、`5722af1b`、`0ca59fdd`）。** 已删：`host_necessary_scope.v1`卡及其登记、具名变更、`confirmed_necessary_scope`→`necessary_deliveries`／`required_delivery_contracts`、`start_analysis`／`continue_analysis`的`obligations`与`request_obligations`、`mechanical_settlements`、`carried_checks`、`require_obligation_checks`、必要用途视图写入、`pending_deliveries`、按确认范围限定的缺口与主体视图；26个源码文件净减约2,690行。保留：通用卡、口径卡、业务选择卡、附件对象卡及其绑定失效／恢复一次／skip不授权；`require_business_effects`；只读回的"default"角色；`verified_limits`经`gap.requirement_ids`发布；源单位经原生`execution_deliveries`核定。**证据边界：** 整库收集9,491节点0错误；`test_host_source_grant`10/10；核心族statistics 63P／11F／2xf、scripted 30P／12F、confirmation_runtime 193P／4F、trusted_runtime 34P／9F、trusted_semantics 32P／34F（`tmp/r/impl-p101-13`），其中新增失败尚未对公平基线分类。**具名退出（不记通过）：** 三个必要范围专属文件（40个测试）及27个只观察账本的测试，清单在`tmp/impl-20261128-baseline/p101-retired-tests.json`；其中6个（`test_confirmation_session_api`2、`test_request_business_owner`2、`test_session_restore_boundaries`2）只是以范围卡为载体见证会话倒回／撤销／冷恢复，须改经通用卡重表。**未做：** 约100个测试文件的尾部分类与迁移（`obligations`／`necessary_scope`夹具残留、账本断言）；整库前后对比（基线`D:/Project/Daily/wta`＠`6ffa20f3`、after-0＠`5722af1b`在`D:/Project/Daily/wtb`，两份整库运行在2026-11-30仍在进行；完成须再在最终提交上跑一次after）；持久状态中`request_obligations`等惰性字段的读取核验；BusinessSpec子范围撤回恒拒的见证；独立续用不再要求义务提议的见证 |
+| P1-02 | 部分 | `admit_native_call`已不要求start／plan；多候选业务导航“未经确认卡不得改绑”规则已迁到请求root（见证2/2）；脚本作者未传`task_id`导致的约35个弹卡／未弹差异待迁；完整正常链待验 |
+| P1-03 | 未开始 | `branch_session`存在；`REQUEST_REWIND_FIELDS`等请求倒回仍在；A→继续→分支→B正链未做 |
+| P1-04 | 存量·未动 | 原话／角色／来源身份与连续原文不误拒待消费者核验 |
+| P1-05 | 存量·未动 | 主循环无意图路由；无文件咨询2节点由基线失败转通过；混合／换题返回完整链未验 |
+| P1-06 | 部分 | C14提示／回显副本随模块删除；稳定前缀、组件用量记录、缓存（N17）未做 |
+| P1-07 | 已实施 | 直授10/10；“上传后无隐式计算”仅静态核（`session/uploads`无解析调用），HTTP上传路由未逐行核 |
+| P1-08 | 部分 | 全票据目录、后续轮可见可加载、跨会话／坏字节拒已证；同名错版不替换、冷恢复后目录、派生稳定目录未验 |
+| P1-09 | 部分 | 两模块及策略形状已退（源码0命中）；§7.2.2所列wrap-up／finalization退出未做；测试残留见§7.4 |
+| P1-10 | 部分 | 改写选择迁root＋style；预算承载（Budget／RunStates）与卡未因删授权丢失待核 |
+| P1-11 | 部分 | 本轮补回read_file、SQLite路径、逐次来源版本三项；错版／非法参数／方法前提／资源既有守卫未逐项复核 |
+| P1-12 | 部分 | `local_analysis_permission`367→130行保单位／来源／公式检查；Workspace／Python边界存量待核 |
+| P1-13 | 存量·未动 | 无当前调用属主即拒已见证；冷恢复不自动执行旧动作未核 |
+| P1-14 | 存量·未动 | — |
+| P1-15 | 存量·未动 | 确认族195P／2F（均基线既有）；M06三卡正链未验 |
+| P1-16 | 存量·未动 | — |
+| P2-01 | 存量·未动 | — |
+| P2-02 | 存量·未动 | — |
+| P2-03 | 部分 | C14业务范围策略形状源码0命中；结果字段／单位／来源存量 |
+| P2-04 | 存量已退·待核 | `formal_plan_required`0命中 |
+| P2-05 | 存量已退·待核 | `workflow_projection`／`commit_plan`／`load_execution_plan`0命中 |
+| P2-06 | 存量·未动 | — |
+| P2-07 | 存量·未动 | — |
+| P2-08 | 存量已退·待核 | `task_complete`／`reconcile`／`_close_ledger`0命中 |
+| P2-09 | 部分 | 跨会话／越界读拒已证（直授族）；读取快照不触发全量保存待核 |
+| P2-10 | 存量·未动 | — |
+| P2-11 | 部分 | 只读与后端保护在工具内；本轮补回数据库路径边界；“无当前上传可发现合法SQL”供料未迁 |
+| P2-12 | 未开始 | 六来源正链未到达 |
+| P2-13 | 存量·迁移中 | 算法不改；`test_native_publication_transforms`迁移后待整文件复跑，3项私有方法字段不发布属P4-01 |
+| P2-14 | 存量·未动 | — |
+| P2-15 | 存量已退·待核 | 旧计划schema／序列化定义0命中；持久读者未核 |
+| P3-01 | 存量·未动 | — |
+| P3-02 | 存量·未动 | — |
+| P3-03 | 存量·未动 | — |
+| P3-04 | 存量·未动 | — |
+| P3-05 | 存量·未动 | — |
+| P3-06 | 已实施 | A05逐成员披露证明退出（生产）；测试残留约25文件见§7.4 |
+| P3-07 | 存量·未动 | — |
+| P3-08 | 存量·未动 | — |
+| P3-09 | 存量·未动 | — |
+| P3-10 | 存量·未动 | — |
+| P3-11 | 存量·未动 | — |
+| P3-12 | 存量·未动 | — |
+| P3-13 | 存量·未动 | — |
+| P3-14 | 存量·未动 | — |
+| P3-15 | 存量·未动 | — |
+| P3-16 | 存量·未动 | — |
+| P3-17 | 未开始 | 假设旧计划／brief／测试权威未清 |
+| P3-18 | 存量·未动 | 无文件咨询局部正证 |
+| P3-19 | 存量·未动 | — |
+| P3-20 | 存量·未动 | — |
+| P3-21 | 存量·未动 | — |
+| P3-22 | 存量·未动 | — |
+| P4-01 | 部分（入口已切换） | 解析器与绑定单测24/24（`68278f63`、`7968f0b0`）、测试发射器（`8bd0a74d`）；**入口切换已提交**：`turns.is_terminal_response`把无工具调用的响应当作终稿，`_prepare_terminal_draft`以解析器输出建稿（`584e87e2`），typed通道、finalization／wrap-up、`wrap_up_round`删除，`submit_answer`提示全部迁为Markdown合同；空草稿发布未完成答并选默认产品（`b18cb36a`，默认产品账本随P4-02退出）；purpose在service侧改为可选（`6ebf7aa0`）；改写身份按旧答产品绑定判定（见§7.6）。statistics 74P／2xf、scripted 42/42、analysis_entry 3/3（`tmp/r/impl-sw-25`）。**未做：** service目的账本退出（P4-02）、块级替换与`repair_of`（P4-07）、测试尾部（`purpose`约166文件／`runs`约74文件）、导航态旧答改写载体（P4-11）、草稿流式（N14） |
+| P4-02 | 部分（结算已翻转） | **目的准入已退出（`965e501f`）**：`supported_open_goals`删除、`unrequested_purpose`拒绝与conditional_action缺口特判删除；入口空稿默认产品选择删除。**结算翻转已落地（本轮提交）**：`business_obligation`提案槽、`bound_obligations`输入、gap投影中的义务咨询、宿主产品展示核对、purpose记账（`delivered_purposes`／`gap_guidance`／`open_reasons`／`unreviewed_purposes`／`missing_purposes`）与`missing_claims`等结算项全部删除；`complete = 审核接受覆盖段 ∧ 无宿主缺口`；**纯产品交付**（无开放文字、不进审核）由宿主机械事实结算：原问声明的全部产品均已交付且无缺口；`_obligations`回退为空（仅已确认`necessary_scope`的`unsettled_ranges`保留逐项duty），`settle_reviewed_duties`仅在duties存在时做义务核对。**新增一条机械一致性规则**（非账本）：同一份审核接受了原问覆盖、却拒绝了该覆盖的全部成员且无任何保留支撑 ⇒ `audit_unit_composition`——这是宿主固定组成（`_request_units`）内的自相矛盾，与冻结稿N05“审核须判断保留组合成立”一致；审核者保留部分成员或只排除可选段时仍由其自行裁决。**接受的变化（不计通过）**：审核者接受覆盖并把一段文字留作缺口说明（gap+fixed_text）时，原问现在可为answered——旧账本靠purpose记账否决，该否决已退出；程序输出是否支撑覆盖改由审核判断，宿主只保`completion_gap=evidence_insufficient`。证据：16族对`0c4171d7`公平基线537可比节点**新增失败0**（`tmp/r/impl-p101-06`对`p101-before-fair`，`masked.py`仅余id变体签名）；见证迁移：程序输出负控制20例（审核者按用例期望表自行投gap）、`test_descriptive_total[None]`（组件流注入gap审核者，期望failed＋理由）、B05两例（`obligation_checks`读取改为核覆盖裁决）、M02拒绝见证（code改`audit_unit_composition`）。**未做：** `necessary_scope`机器与`"default"`交付角色（已确认必要范围的交付，随P1-01退出）；`require_obligation_checks`在confirmed-scope路径仍在；约166文件purpose测试尾部 |
+| P4-03 | 存量·未动 | C01四类显示承载待落实 |
+| P4-04 | 已实施（局部） | `sum`／`product`已在唯一算术属主（`7e438b70`）；**数量硬门已退出**：入口／组成／默认文字三处拒绝、审核接受否决、缺口说明检查、目的标签豁免均删，未绑定数字以`unbound_quantities`交一次审核，审核纠偏不得新增未绑定数字。核心187P／2xf；18个消费文件对`e7fcecfe`新增失败0、修复37（§7.4）。**未做：** B修复轮见证随P4-07；整库比对；真实模型下“报告正文误接受” |
+| P4-05 | 存量·未动 | — |
+| P4-06 | 存量·未动 | 一次审核保留；数字／方法／完整性／披露迁核未做 |
+| P4-07 | 部分 | `_request_part_repair`／`_assemble_part_repair`／`terminal_recovery_checkpoint`及修复额度已随入口切换删除；数量门及其修复轮随P4-04退出；修复轮在运行时的残留（无调用方的`_commit_retained_repair`、`_publish_fallback`的容量拒绝钩子、`loop.py`／`compact.py`里已无生产者的`terminal_feedback`过滤）已删，源码`repair_of`0命中；压缩相关5族89节点前后无变化（`tmp/r/impl-p407-02`对工作树`p407-before`）；审核不可用时保留草稿与计算原件未核；`RepairMain`类B修复轮见证11节点已具名退出（§7.4），其保留保证另有在位见证 |
+| P4-08 | 存量·未动 | — |
+| P4-09 | 存量·未动 | 草稿可见与执行中输入接线待核 |
+| P4-10 | 存量·未动 | — |
+| P4-11 | 部分 | 改写读取原答材料随`current_rewrite_selection`恢复；改写身份由宿主按“本轮无证据工具成功＋绑定仅经已读旧答可达的产品”判定（`turns._bound_rewrite`，`tests/test_rewrite_identity.py`6/6），改写只重发作者标记的旧产品。**已落地（2026-11-30，读取触发载体；`2c8a9448`／`2b2ee10f`／`a2d6eb5e`）：** 作者经`read_file view=accepted_answer`完整读取旧答后，快照用既有`qualify`重核其已发布产品（`_PublicationRead.read_products`），视图列为带`accepted_answer_ids`与`read_source`的产品槽；`_bound_rewrite`改以`read_source`判定身份；本轮另有新证据时绑定的读取载体产品按块扣留并带诊断，不整稿拒绝。CONS-04与重述两节点解除xfail并通过，`tests/test_rewrite_carrier.py`三个见证通过（导航态旧答改写、读后纯文字终稿、混合轮扣留）。**具名未做：** 无产品的旧答无法识别为改写（裁决1，s5 skip保留）；多候选经通用卡确认的替代见证待建；`test_answer_source_handoff.py`的23个已登记改写见证在基线、after-1与现候选失败集一致（另有原因，归测试尾部）；多候选改写卡已退出（2026-11-29裁决2） |
+| P4-12 | 部分 | 字面文件名预选已退；历史目录／分页／准确ID存量待核 |
+| P4-13 | 存量·未动 | — |
+| P4-14 | 未开始 | 分支／冷恢复按当前真实身份（与P1-03同包） |
+| P4-15 | 存量·未动 | 浏览器作者三格式下载1节点由基线失败转通过；完整消费者未验 |
+| P5-01 | 存量已退·待核 | Task CRUD 0命中 |
+| P5-02 | 存量已退·待核 | MCP 0命中 |
+| P5-03 | 存量·未动 | 静态方法材料（`skills_binding`）保留 |
+| P5-04 | 存量·未动 | — |
+| P5-05 | 存量已退·待核 | `search_knowledge`0命中 |
+| P5-06 | 存量已退·待核 | EvidenceStore 0命中 |
+| P5-07 | 部分 | 通用写／编辑0命中；读取边界本轮补回 |
+| P5-08 | 存量·未动 | `export_output`别名3文件5处待核 |
+| P5-09 | 存量已退·待核 | 重命名／删除／搬迁0命中 |
+| P5-10 | 存量·未动 | — |
+| P5-11 | 未开始 | C04推理强度配置未实现 |
+| P5-12 | 文档 | 三PRD、设计、计划已按冻结合同同步；本节为实施状态回填 |
+| P5-13 | 部分 | 已净减：C14 1,939行、`presentation_scope`−639、`local_analysis_permission`−237；整包净减未完 |
+| P5-14 | 存量·未动 | 算法oracle不改 |
+| P5-15 | 部分 | C14专属测试族已删；真实守卫与直授正反已迁正常入口（直授10/10、业务边界10/10、指纹3/3）；**整库实测相对基线新增失败864个（74文件）**，其后已处理66个（修复45、具名退出15、改写后未验4）；余项分类见§7.4 |
+| P5-16 | 部分 | 跨会话票据、坏字节、未直授文件、他会话数据库负例已入直授族；其余scoped_workspace族存量 |
+| P5-17 | 存量·已迁 | `test_stage3c0b_plan_contracts`25/25（六图见证改核`obligation_origins`） |
+| P5-18 | 存量·未动 | — |
+| P5-19 | 存量·未动 | — |
+| P5-20 | 存量·未动 | — |
+| P5-21 | 存量·未动 | — |
+| P5-22 | 存量·未动 | — |
+| P5-23 | 存量·未动 | — |
+| P5-24 | 存量·未动 | — |
+| P5-25 | 存量·未动 | — |
+| P5-26 | 未开始 | 随P4-01迁移 |
+| P5-27 | 存量·未动 | — |
+| P5-28 | 存量·未动 | — |
+
+附录C的169项历史失败尚未按本台账逐项复核；其根因多数落在上表“未开始”项（数量门、义务账本、typed作者）与首包消费者残留，待对应生产退出落地后逐项处置。
+
+### 7.6 P4-01 Markdown作者入口的落点与子步骤（2026-11-28梳理；2026-11-29子步骤1、3的生产者已落地）
+
+**进度（2026-11-29）：** 子步骤1解析器、3名称绑定与**2入口切换已接入回合并提交**（`584e87e2`入口、`b18cb36a`空草稿、`6ebf7aa0`目的空值及其后的改写身份提交）：`turns.is_terminal_response`把无工具调用的响应当作终稿，`_prepare_terminal_draft`以`bind_author_draft(parse_author_markdown(text), view)`建稿；typed通道、finalization／wrap-up、`wrap_up_round`与全部`submit_answer`提示（`prompts.py`角色、`<accepted_answer_contract>`、`reusable_answer_policy`、`model_view_instruction`、`read_file`描述）均已迁为Markdown合同。子步骤4只在service侧把purpose改为可选，`supported_open_goals`等账本退出未做。子步骤6已落地一半：`turns._bound_rewrite`在“本轮无证据工具成功”的回合里，按草稿绑定的**仅经已读旧答可达的产品**（`accepted_answer_ids`）确定唯一原答，`_stage_rewrite`改收宿主判定，改写只重发作者标记的旧产品。命名决定不变：标记里的NAME就是宿主已在模型视图中提供的槽名——`[[product:product_N]]`用`product_slots`的键，`[[value:q…]]`用`answer_references`的标量槽，声明id不得与之重名。
+
+**现状（源码取证）：** `turns.is_terminal_response`已把“无工具调用”的响应视为终止；但`_terminal_submission`随即以`typed_terminal_required`拒绝普通文本并进入finalization恢复轮（`_turn_finalization_mode`下只提供`submit_answer`）。因此§7.2.2的退出与P4-01是同一处改动的两面：普通Markdown必须直接成为终稿。现数据流：`submit_answer`参数（`content`项含`purpose`／`runs`／`literal_references`／`text_units`／`product`，另有`products`／`presentation`／`source_answer(s)`／`audience`／`scope`／`repair_of`）→`_prepare_terminal_draft`校验schema并`compile_runs`→`PreparedDraft`→`runtime.publish`（一次审核＋组成）→`commit`。
+
+**冻结合同要点（审计稿§终稿的最小作者合同）：** 普通Markdown可直接结束；`[[product:名]]`独立成段＝整项选择＋插入位置；`[[value:名]]`可选行内标量；第一个顶层```calculations围栏（允许前有开场白）为`[{id,op,inputs}]`声明，须先于依赖引用；行内代码／围栏／引用／转义中的标记保持字面；不填purpose、旧runs、literal_references、text_units、presentation、repair_of、replacements、lang；仅剩普通文字不构成错误；同响应带真实工具调用时正文只作草稿。
+
+**已有可复用属主：** `answer_expressions.evaluate`（唯一算术属主，六种一层派生已在`OPERATIONS`）；行内`{ref:槽}`及`display`／`decimals`显示格式；`product_slots`与`expand_reference_tables`；块级审核`settle_reviewed_duties`。
+
+**子步骤（同包交付，每步一个检查点）：**
+
+1. **解析器（新增生产者，纯函数）** 复用已声明依赖`mistune>=3.0`的行内语法识别代码跨度与转义；块到源位置的映射需行级切分（mistune AST不提供源范围）。顶层块切分（段落／列表／表格／围栏代码／引用），识别`[[product:]]`与`[[value:]]`及calculations围栏；输出内部内容项（文本块→runs，产品段→选择＋位置，声明→交`answer_expressions`求值），未知引用／坏声明给局部诊断。独立单测，不接消费者。
+2. **入口切换＋§7.2.2退出** `is_terminal_response`、删`_terminal_submission`／`typed_terminal_required`／`_turn_finalization_mode`／仅供应`terminal_tool_definitions`／`closed_tool_response`／`_WRAP_UP_GUARD_MESSAGE`／`_FINALIZATION_*`／`_PUBLICATION_RECOVERY_MESSAGE`／`_maybe_inject_wrap_up`／`wrap_up_round`；`_prepare_terminal_draft`改以解析器输出建`PreparedDraft`。300轮强制总结提示删除，310兜底保留。
+3. **标量与产品字面名（N03）** 宿主在公开视图提供稳定短名并内部绑定答复／产品／回执／结果位置／版本；草稿内不得静默改绑；不强制全量数量目录常驻。
+4. **purpose退出（与P4-02同包）** service的`supported_open_goals`、`open_purposes`、按目的准入与“默认必答产品”改由主模型选择＋一次审核对照完整原问；审核无标签也核数字／方法／完整性／披露。
+5. **块级保留／删除／有限替换（P4-07）** 退`repair_of`／`replacements`／`_request_part_repair`／`_assemble_part_repair`；审核按块给决定，宿主只核引用与产品未被改写。
+6. **旧答改写** 不再有`source_answer(s)`／`audience`／`scope`字段：准确原答身份由旧答读取与产品／标量绑定承担；多候选经现有确认卡；`_stage_rewrite`／`build_rewrite_choice`随之改签名或退出。
+7. **消费者** 提示与工具目录（去`submit_answer`）、草稿流式（N14：声明不转发、产品用受控占位）、SSE／前端、SDK／CLI固定作者（`ScriptedClient`、`_NativeProductModel`、`M05Transport`改产出Markdown）、测试（`purpose`166文件／`runs`74文件随此迁移）、选择器与驱动。
+
+**子步骤6的未闭合项（2026-11-29，均不计通过）：**
+
+- (a) **导航态旧答没有可绑定载体。** “换成给业务同事看的说明”“只保留金额原值重述”这类回合里，旧答只以摘要和正文进入上下文（`answer_materials`仅`context_only`），`product_slots`为空、标量未授予，作者无从用产品／标量绑定表达改写，宿主无法识别。`test_rehearsal_consultation…[CONS-04-True]`与`test_selected_python_field_rewording_retains_exact_original_receipt`因此`xfail(strict=True)`，同根因另见`test_n2_consultation_review_boundary.py::test_exact_selected_long_answer_reaches_main_and_same_single_review`（2节点，`prior_context.accepted_answers`里没有旧答）。属P4-11载体供料（调试原件`tmp/impl-20261128-baseline/debug_cons2.json`、`debug_reword.json`）。设计路径是作者经现有读取能力（`read_file view=accepted_answer`）读取原答后，宿主提供其产品引用与标量；读取后的视图是否提供可绑定的产品槽待核（`test_completed_business_continuation`显示读取后旧标量进入`answer_references`）。另一条做法是在提示构建时为全部候选打开原答并发布其产品槽，这与`_rewrite_candidates`“不打开未选原答”的成本边界冲突，不采用。**已闭合（2026-11-30）：** 载体按读取触发落地（§7.5 P4-11行、§7.7③）。`workspace_scope_guard_error`的真实原因不是文件边界：`turns._validate_baseline_metadata_origin`末尾一行孤立的`return not response…`（基线即有）引发`NameError`，被`loop.py`准入的通用`except Exception`统一换成该错误；已删。
+- (b) **标量引用不单独承载改写身份。** 冻结条文写“产品／标量绑定”；若仅引用旧答标量也判为改写，“解释刚才的结果”这类无工具续问会被登记展示要求并把旧需求重新纳入本轮范围，偏离原行为。本实现只让“仅经旧答可达的产品”承载身份，标量按既有引用目录渲染。这是实现取舍，**2026-11-29用户裁决：按上述分析执行，判定为否。**
+- (c) **多候选改写卡已退出（2026-11-29；用户指令“先核价值，有价值则重建、无价值则退出”，核对后判定退出）。** **依据核对：** 产品PRD PROD-I04与“纯改写准确读原AA…不要求作者再填rewrite_of”、发布PRD PUB-11及“准确旧答读取带原答ID、源版、当前读权与必要标量”、上下文PRD DLG-08／PUB-CTX-05都只要求纯改写读准确原答、不重算、身份不由作者字段给出；上下文PRD DLG-04“真实多解才确认，不靠latest或字面排名”与DLG-10“真实卡按身份回复一次”是对确认行为的要求，不规定由宿主从作者字段生成选项；改进设计§旧答改写与冻结稿同句“多个候选确实影响结果时，主模型通过现有确认卡询问”；IC保“真实业务歧义确认”同理。**判定：** 该模块只剩一项独有作用——以卡记录而非绑定确定改写对象，这正是冻结合同与规则6（身份由绑定承担；用户裁决1同向）替换掉的第二身份来源；其触发是已退休的typed `source_answers`，重建则须新增作者面（违反“不扩作者协议”），故无独立价值。**已删：** `answer_source`的`REWRITE_CHOICE`／`_rewrite_choice_rows`／`_rewrite_options`／`build_rewrite_choice`／`rewrite_choice_is_current`／`selected_rewrite_is_current`、`current_rewrite_selection`的确认记录分支（只留root＋style身份）与`records`参数、确认运行时两处钩子、确认模型一处归属分支，源码0命中。**行为归属：** 真实多解时由主模型用`ask_user_question`（通用卡，带稳定选项值与一次恢复语义）确认，再绑定所选原答的产品。**具名退出（不记通过）：** `test_n2_current_evidence.py::test_same_title_rewrite_restores_exact_card_and_only_reads_selected_answer`（2节点，原已因C14退出失败）；替代见证“同题两答→经通用卡确认→只改写所选原答、另一答原字节不变”依赖P4-11载体，待建。证据：12族公平基线对比可比416节点，新增失败0（§7.4）。
+- (d) **读取路径在该夹具不通。** 设计写“准确原答应通过现有读取能力进入上下文”，但statistics引擎夹具内`read_file view=accepted_answer`被`workspace_scope_guard_error`拒绝（调试实测），归P1-01文件边界残留一并核。
+- (e) **空终稿。** 现实现把无正文、无默认产品的终稿发布为空答；冻结合同“空终稿”行要求说明本轮未完成、保原件、不以空内容签完成，随P4-02／P4-07核定。
+- (f) **对照工作树。** `.worktrees/impl-head-20261129`（`6ebf7aa0`）与`.worktrees/impl-head-e7fcecfe`（现指向最近一次提交，用于改前对照）：**2026-11-29用户授权：后续不再使用时由实施者判断并回收。**
+
+**替换规则（2026-11-29源码取证；子步骤2＋4＋5与P1-01／P4-02／§7.2.2为同一块改动，按此实施）：**
+
+1. `turns._prepare_terminal_draft`：入口改为无工具调用的响应文本（删`_terminal_submission`／`_terminal_arguments`／typed schema校验／修复额度`terminal_recovery_checkpoint`／`_request_part_repair`／`_assemble_part_repair`／presentation槽／`literal_references`／`text_units`）；内容由`bind_author_draft(parse_author_markdown(response.text), view)`给出，声明值经`answer_expressions.evaluate`求值后作为标量操作数（须先补`sum`／`product`）；段落按文档顺序——文本块一段（无purpose）、`[[product:]]`一段，仅显式选中的产品进入`owners`，默认必答产品退出；删`unbound_text_quantity`（turns.py两处、service.py一处）。
+2. `service._compose`：文本段不再按purpose准入（删`supported_open_goals`对文本的`unrequested_purpose`、`conditional_action`特判、`gap_guidance`、`delivered_purposes`／`unreviewed_purposes`／`open_reasons`）；结果结算改为`complete = 审核接受该请求覆盖段 and 无coverage_gaps`，删`missing_purposes`、`missing_claims／artifacts／effects`、`pending_deliveries`／`obligation_origins`／`projected_gap`；`require_business_effects`保留（实际产出由回执证明）；`add_remaining`只补显式选中而未显示的产品。宿主自有块（`request_coverage`／`constraint`／`style`／`chart_presentation`／`product_presentation`／`source_scale_declaration`）是宿主块类型而非作者purpose，保留。
+3. `live_review`：审核请求的文本块不带purpose，按purpose的分支退出；块级保留／删除／有限替换保留。
+4. `loop.py`／`config.py`：删typed终稿恢复分支、`_turn_finalization_mode`、`terminal_tool_definitions`、`closed_tool_response`、wrap-up四条消息、`_maybe_inject_wrap_up`与`wrap_up_round`；工具投影不再含`submit_answer`。
+5. 持久记录：`render_trace[].purpose`、`open_purposes`等字段随生产者退出；旧答作为数据保留，读者须同时接受有无这些字段的历史记录。
+6. 测试侧：共享固定模型经`tests/support/markdown_emitter.py`（已落地，提交`8bd0a74d`）产出Markdown；断言purpose的测试改为断言内容与审核决定。
+
+**下一步：** (1) 子步骤5块级替换（P4-07，连同`RepairMain`见证）与子步骤4的service账本退出（P4-02）；(2) P4-11载体——导航态旧答已发布产品作为可绑定引用（绑定时才做`_read_baseline`的精确资格核定），解除CONS-04与重述两处xfail；(3) 测试尾部（`purpose`约166文件／`runs`约74文件）；(4) 首包其余消费者。P4-04已落地（§7.5）。
+
+**不在本入口内：** C01四类显示配置的同次承载（P4-03，“另行明确”）；数量硬门退出（P4-04，独立子步骤）。
+
+### 7.7 P1-01 必要范围与义务账本退出的落点与替换规则（2026-11-29取证；2026-11-30生产退出已落地，测试尾部进行中）
+
+**边界取证（冻结原文）：** 冻结稿§491—506：退出“宿主规范化业务目标、必要范围、按目的登记、义务覆盖和由此自动判定answered”，保留的机械记录是“确认卡身份、具体选择、依赖参数／版本及消费状态”（确认真实选择、只恢复一次、拒绝过期确认）；并明文规定“记录的唯一作用若仍是让宿主决定一项业务是否必须完成、能否撤回或已覆盖，仍属退出职责”。产品PRD PROD-C01与计划§7.2.6保留真实确认（原问明确时不强制登记；真正成本／分母／字段意义未定才卡；同版复用、相关变化重核、skip不授权、恢复一次）。
+
+**取证分类结论（源码通读，逐处判定）：**
+
+1. **`host_necessary_scope.v1`卡本身是账本登记入口，不是须保留的真实确认。** 卡文即“确认本次原请求的完整必要范围…只有确认此完整范围，才能据此判断提前问题是否涉及原请求的必要结果”；其决议记录（`resolution_params.necessary_scope`／`necessary_scope_binding`）的唯一消费方是`confirmed_scope_requirements`。确认运行时50处引用全部属于该卡的构造、绑定失效检查、冷恢复对象或其消费（`build_necessary_scope_candidate`、`build_scope_amendment_candidate`、`scope_amendment_is_current`、`confirmation_binding_is_current`两分支、`historical_confirmation_payloads`的绑定对象、`time_window`不阻塞的账本分支、`_full_table_count_requirements`、`suspend_confirmation`分支），无一属于通用卡／口径卡／业务选择卡的记录。
+2. **`necessary_deliveries`只由已确认范围写入**（`confirmed_scope_requirements`与具名变更投影），没有其他生产者。故随账本退出的还有：`necessary_delivery_refs`、`required_delivery_contracts／refs`、`confirmed_delivery`、`mechanical_settlements`、`carried_checks`、`unsettled_ranges`、confirmed-scope路径的`require_obligation_checks`、必要用途视图`current_use_views`的写入、`pending_deliveries`、`shared_rewrite_needs`、被确认范围限定的过滤主体视图。
+3. **M06三张真实卡走独立生产者`host_measurement_mapping.v1`**（口径确认`metric_definition`，`decision_key`由会话／原句／数据集／列／数据版本播种，天然“同版复用／新版重核”），与必要范围机器无关。通用卡`ask_user_question`的同版复用由`_matching_resolution`（稳定决定键＋`data_version`＝`_host_confirmation_binding`的来源身份版本）承担，数据换版即不再复用。二者均保留。
+4. **typed业务目标同属账本：** `start_analysis`／`continue_analysis`的`obligations`写入`request_obligations`，经`project_deliveries`、`obligation_origins`、`retained_obligations`进入同一套机械缺口与义务核对。首个数据工具调用已自动绑定请求root的来源身份（`admit_native_call`），`start_analysis`不再承担登记前置。
+5. **`"default"`交付角色有两个来源：** 账本匹配的`direct_product_refs`（退出）与只读回`readback.product_refs`（`snapshots`只读回分支，保留——“把刚才的结果再给我看”）。角色与`direct_product_refs`字段保留，只删账本供料。
+6. **必须迁移的守护：** (a) `verified_limits`的源单位限制已由`gap.requirement_ids`独立发布（原生`execution_deliveries`声明），账本循环只是重复匹配；`hypothesis_pending`限制只在“必要假设交付”下发布，随账本退出（具名）。(b) 源单位核定（`source_units`）经回执的原生`execution_deliveries`继续成立，删除`necessary_deliveries`声明源即可。(c) 业务事务效果仍由`require_business_effects`核对。(d) 旧答读取只核摘要、身份与正文摘要，不校验账本字段；读者对旧记录中的`current_use_views`、`pending_deliveries`、`host_obligation_checks`等按存储事实读取，不重跑退休证明。
+
+**替换规则（按属主，同包交付）：**
+
+- R1 `request_requirements.py`：删必要范围schema／提议／choices／replacement／`confirmed_scope_requirements`／`confirmed_delivery`／`load_confirmed_scope_requirements`／`request_revision_references`（已无调用方）／`_project_request_obligations`／`validate_confirmed_necessary_scope`／整套具名变更／typed义务提议（`_declared_business_obligations`、`business_obligation_origins`、`business_delivery_proposals`、`bind_proposed_analysis_obligations`、`qualify_continued_obligations`）；`confirmation_ids_for_request`去`host_necessary_scope.v1`分支；`target_datasets`只读`business_scope.datasets`；`independent_continuation`去`proposed`。保留：`register_rewrite_style`、`resolve_confirmation`、`selected_business_task`、回执归属与来源现行性、`require_business_effects`、`_host_confirmation_binding`、请求槽位。
+- R2 确认运行时与合同：删三函数与上述分支；`UserConfirmationRequired.necessary_scope`、`ask_user_question(necessary_scope=…)`及其schema、`loop`对该字段的注入、`execution_scope`的结构化校验键、`local_analysis_permission.necessary_scope_binding`一并删除；`host_nonblocking_reason`失去唯一生产者，连同策略分支删除；`confirmation_policy.is_obsolete_confirmation_record`把`host_necessary_scope.v1`／`host_necessary_scope_amendment.v1`列为退休生产者（旧记录保为数据，不可续接）。
+- R3 `analysis_flow`：`start_analysis`／`continue_analysis`去`obligations`参数、schema与纯操作分支；`continue_analysis`的独立续用不再要求typed义务（接受的变化）；`turns.bind_start_obligations`删除；`_withdrawal`去按已确认范围解析子范围的分支，BusinessSpec子范围撤回恒拒`business_scope_ambiguous`，整业务与`source_request`两种撤回不变（撤回事务本体归P1-03）。
+- R4 `service._compose`：请求段一律进一次审核（`review_requests=request_parts`）；删机械结算、沿用核对、`host_checks`、`unsettled_ranges`、`obligation_checks`、`host_obligation_checks`、假设“正式交付”登记；`complete`仍为“审核接受覆盖∧无宿主缺口”，纯产品交付仍由宿主机械事实结算；`semantic_coverage`不再以沿用核对为条件。
+- R5 `live_review`：`settle_reviewed_duties`只保单元身份、`audit_missing_decision`与`audit_unit_composition`；删`_obligations`、`require_obligation_checks`、`bound／retained_obligations`、审核视图里的`necessary_scope／business_obligation`。
+- R6 `requirements.py`／`presentation_scope.py`／`deliveries.py`：删`required_delivery_contracts／refs`、`necessary_scope`投影、`project_current_uses`、`mechanical_settlements`及两个确认范围伴随规则；`presentation_products`只投影请求属主的已核产品，`direct`恒空；`project_deliveries`、`hypothesis_delivery_members`、`projected_gap`的账本调用删除；`catalogue`、`product_admissions`、`formal_product_owners`、`matches`、`delivery_candidates`保留。
+- R7 `snapshots.py`：有效需求即状态中的需求（不再投影已确认范围）；删账本供料（`shared_rewrite_needs`、`current_deliveries`、主体视图按必要范围重选、`pending_deliveries`、`current_use_views`构造与校验、`answer_baseline.obligation_origins`）；`current_use_views`作为存储格式字段恒写空表（旧答读者仍读）；`direct_product_refs`只由只读回分支产生。
+- R8 旧答读取（`answer_source.py`／`continuation_view.py`／`contracts.py`）：删`obligation_origins`、`published_checks`、`_published_obligation_checks`、`_verify_carried_checks`、`_host_settlement_current`、`remaining_request_ranges`及`deferred_completed_refs`的账本分支；原请求段是否成立读存储的`disposition`；续答身份去账本字段。
+- R9 其余读者：`audit.source_gap_products`去确认范围过滤；`answer_references`去`confirmed_scope`标量；`renderer`去`pending_deliveries`与`uncovered_request_spans`（后者本无生产者）；`source_units`去`necessary_deliveries`声明源；`operation_effects`去撤回的必要交付交集核对；`runtime`去`delivery_projection`与机械结算上下文；`continuation_requirement_identity`去账本键。
+- R10 测试：账本见证具名退出（必要范围／具名变更／替换／机械结算／沿用核对／必要用途／typed义务）；确认见证改经通用卡或口径卡保留；其余随迁移。
+
+**接受的变化（不计通过）：** 已确认必要范围不再使请求免审或自动answered；跨轮续答不再沿用旧答的逐段义务核对，每轮原问段整体交一次审核；`start_analysis`／`continue_analysis`不再登记typed结果义务，独立续用无须义务提议；BusinessSpec子范围撤回不可用；`continue_analysis`未带新义务时的旧产品沿用规则现适用于全部续用；`time_window`提问不再因登记的必要范围被宿主改为不阻塞；必要假设交付不再有正式片段登记。整库公平基线：`D:/Project/Daily/wta`＠`6ffa20f3`，`tmp/r/p101-full-before-fair`。
+
+**进度（2026-11-30）：** R1—R9生产侧已落地（见§7.5 P1-01行）。实施中纠正的三处：提交复核仍向`current_confirmation_refs`传已删关键字（每份答复提交即TypeError，`0ca59fdd`修正）；测试系统的脚本作者改为自行选择全部已提供产品（原“默认必答”由账本提供），范围提议改经通用卡（相同选项）；组件夹具把固定作者的产品选择经公开`bindings`输入记入快照，宿主不再登记任何义务。**下一步：** (1) 两份整库运行完成后以`delta.py`＋`masked.py`得到新增失败全表，按文件分为夹具残留／账本断言／真实回归；(2) 逐文件迁移或具名退出；(3) 六个倒回／冷恢复见证改经通用卡重表；(4) 在最终提交上重跑整库after并更新本节。
+
+**测试耗时与无效测试（2026-11-30，用户指示）：** 用户问及两份整库为何变慢并指示：是否整库由实施者决定，但须解决已存在的无效、低效测试，不让开发大量时间花在等待测试结果上。实测（`tmp/impl-20261128-baseline/timing_cmp.py`，对照`impl-full-01`的1小时56分）：典型节点没有变慢（逐节点耗时比中位数：基线1.00、after-0 0.97），两个整库并发没有可见影响；多出的时间集中在空转测试——基线跑到63%用128分钟（前次同位置79分钟），其中`test_n2c_m04_split_admission.py`的13个节点占39.3分钟（前次0.4分钟）：它们断言已退出的一次授权（`c14`轮次、授权计数、`execution_not_authorized`、授权参数上限），Markdown入口切换后其脚本作者等不到该调用而跑到约310轮兜底，且改前改后都失败。同类空转（改前1秒、现在数十到数百秒、均失败）：`test_publication_runtime_session_evidence_budget.py::test_s3_original_e10_…`四个参数各约80秒，`test_publication_runtime_semantics.py::test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveries`180秒。**已处理：** `test_n2c_m04_split_admission.py`整文件具名退出（6个测试／13个节点，`496d1a86`；依据A01与P1-09／10／11；替代见证为直授族与业务边界族；“咨询性提问不能代替实际假设检验”这一条可能是独有保证，列为待建替代见证），`measure_sdk_frames.py`去掉对应场景项。**尾部规模（静态分诊，`triage_tail.py`，提及不等于判决）：** 148个文件里444个测试函数直接提到已退出机制——账本205（93文件）、C14 86（42文件）、A05 66（25文件）、typed终稿153（77文件），清单在`tmp/impl-20261128-baseline/p101-triage.tsv`。**整库取舍（用户同日澄清）：** 是否跑整库完全由实施者按需要决定，不依据用户以往的做法，仅在用户明确声明停止或不执行时受约束。**当前做法（实施者自定，非用户规则）：** 定向族按单元跑，整库按取证需要后台跑，且不作为任何实施步骤的前置；每类先处理空转与纯机制见证，再处理需在当前合同上重表的保证。**后续提交（同日）：** `fa71f85d`把两个仍在讲已退出的typed终稿轮、跑到轮次兜底的见证改为具名skip（`test_publication_runtime_session_evidence_budget.py::test_s3_original_e10_normal_app_tool_budget_preserves_independent_fact_and_missing_goal`四个参数、`test_publication_runtime_semantics.py::test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveries`；二者各带仍需要的保证——预算耗尽保独立事实与缺口、加载后全部交付保留——待在Markdown终稿上重表，不计通过）；`0ff4974f`在效果与变换两族只删“宿主对已声明交付算出缺口”的断言（该判断已归一次审核），对基线已完成部分比对：186节点中28个两边都失败、13个新增失败、0个修复；`0c64a19b`恢复`freeze_host_snapshot`对存储字段`current_use_views`的回读（恒空，非空拒绝），修正`b443f496`删掉关键字后`freeze_host_snapshot(**host)`回环失败的缺陷。**当前未闭合的夹具缺陷：** 上述13个新增失败都期望操作效果出现在`declared_product_ids(host,'effect')`。组件夹具路径已可经`bindings`记入固定作者的选择，但走生产快照（`snapshot_for_turn`）的测试无法注入——这类断言原本见证“typed义务变成宿主选定的产品”，现须逐个改表为“产品已提供给作者”（`product_effect_ids`等）或经草稿选择；`authored_products()`对操作效果的匹配也待核。**逐文件分类不必等整库：** `cmp_baseline.py <定向运行目录> <文件…>`用基线已完成部分给出新增／修复／两边都失败三张清单。
+
+**after-0整库完成（2026-11-30 02:07，`D:/Project/Daily/wtb/tmp/r/p101-full-after0-fair`，候选`5722af1b`，2小时14分）：** 9,491节点，3,827失败／5,469通过／117跳过／2xfail／76错误。该候选早于`0ca59fdd`与`0c64a19b`两处修正，数字只是上界；基线（`wta`）仍在运行，完整新增失败表待其完成后以`delta.py`＋`masked.py`给出。**完整空转清单（前次整库里很快、现在≥30秒的节点），已处理：** `8b0bfd75`退出`test_r4_contract_handoffs.py::test_pure_rewrite_retains_sealed_obligation_origin_and_still_checks_current_support`（只观察已退出的原义务出处，3节点）；**`4a968eae`恢复M01封存主路径见证**——`test_unknown_first_answer_review.py`的`test_ordinary_consultation_and_retired_override_through_original_entry`与`test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open`在`866e5a34`通过，入口切换后固定作者仍调用已退出的`submit_answer`而每个节点空转65—93秒并失败；作者改为直接以普通Markdown作答、原“终稿工具已提供”断言改为“未提供”，**5个节点通过（`tmp/r/impl-p101-17`，5.9秒）**；其`tool_call`用例只见证已退出的一次授权，具名退出。`fd42a770`将`test_s5_abc_handoffs.py::test_productless_real_rewrite_binds_only_its_retained_body_and_original_owners`（4节点，`866e5a34`通过）具名skip：首个终稿仍是typed，且无产品的原答没有可绑定产品（§7.6 a的P4-11载体），不计通过。**仍未处理的空转（约3.6分钟／次）：** `test_slice3_publication.py::test_original_p5_normal_same_answer_and_distinct_gaps_survive_refresh_all_exports[budget_missing]`（70秒）、`test_p08_http_matrix_driver.py::test_owned_projection_failure_still_executes_next_actual_app_scenario`（60秒）、`test_comprehensive_analysis_flow.py::TestConversationFlow::test_streaming_without_guard_buffers_final_text_until_completion`（39秒，`866e5a34`通过）、`test_host_source_grant.py`两个通过但各需40—49秒的拒绝测试。`test_unknown_first_answer_review.py`的`_FixedFirstAnswer`仍是typed作者，待转。
+
+**基线完成与typed作者转换（2026-11-30 02:30）：** 基线整库（`wta`＠`6ffa20f3`）9,622节点，2,523失败／6,976通过／117跳过／2xfail／4错误，2小时55分。`delta.py`对after-0：9,491个可比节点新增失败1,386，该候选早于测试系统T2迁移（925个节点仍因导入`project_deliveries`失败、282个因已修的提交复核TypeError失败），只作粗分诊：新增最多的是statistics 60、native_business_contracts 55、evidence_records 55、request_business_owner 49、native_publication_statistics 43、audience_adaptation 36。**实施者决定在`bfd7c156`上重跑整库取准确现状**（`D:/Project/Daily/wtb`＠该提交，`tmp/r/p101-full-after1-fair`，02:20启动，后台），完成后以`delta.py`＋`masked.py`对基线出准确表。**已恢复的见证：** `69c22fb4`把`_FixedFirstAnswer`改为Markdown作答后，`test_unknown_first_answer_review.py`**32个节点全部通过（`tmp/r/impl-p101-18`），而公平基线里同样32个全部失败**——首答经一次审核（知识说明、诚实缺口、错数、空稿、审核不可用，直连与SDK、流式与非流式）、正式交付前纠正开放文字、新请求不借用旧审核，重新有在位见证。**typed作者转换：** `convert_typed.py`只改写单行形态`Response(tool_calls=[ToolCall(id,'submit_answer',payload)])`→`Response(text=markdown_from_typed(payload))`。`fcd4ec7e`变换族8处：150通过／22失败（此前137／35），对基线修复9、两边都失败19、新增3；`423c029f`分组分析与答源交接两族11处，结果不变（两边都失败78、新增9）。清单`p101-typed-emitters.tsv`：40个文件74处仍在发已退出的终稿工具，尚余约37个文件55处（多行形态、按名查工具等需手工）。**native-*尾部（statistics、grouped_analysis、products、time_series等约150个节点）的共同阻塞已定位：** 这些测试登记typed规格、执行工具后取生产快照（`component_snapshot`在有活动请求根时直接走`snapshot_for_turn`），断言`declared_product_ids(host)`等于规格对应的产品，再由`draft(host)`选入——改前该结果由账本提供，现在没有任何属主填写。组件路径可经`bindings`注入，生产快照路径不能。拟采用的解法：规格完全留在测试系统，由固定作者选择——测试侧规格写入者同时登记（会话、需求）→交付，`draft`与`declared_product_ids`按快照的会话与需求取回规格，用原匹配规则在快照自己的产品上选出；不把`declared_product_ids`放宽为全部已提供产品。未实施。
+
+**准确前后对比（2026-11-30 03:56，候选`bfd7c156`对基线`6ffa20f3`，同一联接环境）：** after-1（`D:/Project/Daily/wtb/tmp/r/p101-full-after1-fair`）9,491节点，2,822失败／6,456通过／126跳过／57错误／2xfail，1小时35分（基线2小时55分；空转清理与单独运行所致）。`classify_new2.py`：可比9,463节点，**新增失败599、修复182、退役不再收集159、新增收集0**。新增失败按失败签名：直接发已退出的`obligations=`参数62；使用已删账本名称或辅助110（`declared_delivery_gaps`57、已删名称53）；固定作者选择为空（native-*阻塞）12；其余415里按内容同属账本尾部的有`KeyError: request_obligations`7、`KeyError: obligations`5、`KeyError: necessary_scope_binding`8、空列表类断言（`len([])`、`assert []`、解包得到0个）约90、正文为空导致的产品或文字断言约16、审核回包含已退字段4；另有67个无E行的错误（夹具或setup阶段）。清单：`tmp/impl-20261128-baseline/p101-after1.new.txt`、`.fixed.txt`、`.gone.txt`。**结论边界：** 这是测试尾部在`bfd7c156`的准确规模（599个节点、约109个文件），不是生产缺陷计数；其中每一类都须逐个判定为迁移、重表或具名退出。修复182个是基线失败而现通过的节点，其来源（账本退出、测试系统迁移、见证退出）尚未逐类核对，不记为通过。
+
+**按开工顺序对照五项（2026-11-30，用户指出顺序未落实后核实）：** ① P1-01生产：账本机器、机械结算、沿用核对、义务核对、必需交付合同已删；**`"default"`角色此前未退**——账本供料已断，但只读回成员仍让产品不经作者选择进入答复。已按§7.6规则1退出（`722dd122`）：角色、`direct_product_refs`、`formal_product_owners`的无选择模式、模型视图`included_by_default`与两句提示全部删除；只读回成员与其他产品一样由作者用标记选择。**计划内未完成依赖：** 执行中产品预览原以默认产品为数据源，现改读本轮草稿里作者已选的产品（`loop._inflight_product_owners`），草稿流式（N14）落地前没有来源。测试侧：固定脚本作者改为按自己的规格选择已提供的产品并记入`spec_selected`（`6b03cf1c`）；statistics族63通过不变。**同时修复一处自引入的生产缺陷（`722dd122`）：** `b443f496`删义务核对校验时连带删掉了旧文字片段校验循环前的`parts`赋值，使快照带历史交付的答复（续问、只读回）在冻结时抛`UnboundLocalError`；此前的定向族都未走到这条路径。已恢复原默认值，并删掉记录构造里重复的`text_parts`项；见证`test_n2c_c06_readback.py::test_explicit_cumulative_request_keeps_both_precise_members`恢复通过。② P4-07：块级保留、纠偏、审核预算的15个在位见证通过；**“审核不可用时保留已核事实”未闭合**——`test_n2_responsibility_repair.py::test_unavailable_review_keeps_verified_facts_but_never_completes_natural_original`在基线与现候选都失败于第306行（已发表事实为空，应为12与180）。已定位：基线靠默认产品经`_publish_fallback`发布，默认角色退出后该路径没有任何产品来源；下一步是在审核不可用路径发布**草稿里作者已选的产品**（不出正文、不完成原问），同根因的另两个见证在`test_n2_publication_simplification.py`（`test_unavailable_single_review_retains_only_chosen_products_with_visible_gap[M01]`、`test_unavailable_review_preserves_explicit_inline_product_without_open_text`）。③ P4-11未动。④ 测试尾部进行中（见上）。⑤ 未做。
+
+**② P4-07 更正与结果（`506481d0`）：** 上一段把“审核不可用时已核事实为空”记成生产缺口，核对后是夹具残留——`ProjectionMain`靠改写`submit_answer`调用来选行数／合计产品，该调用已不存在，作者从未在Markdown终稿里命名产品。改为经产品筛选在终稿选择后，**无需改生产**：作者选中的产品由宿主在审核不可用时照常发布，开放文字不发布、原问不计完成。`test_n2_responsibility_repair.py`对公平基线（`tmp/r/impl-p407-w04`）：`test_unavailable_review_keeps_verified_facts_but_never_completes_natural_original`、`test_capacity_fallback_keeps_actual_effect_values_when_claim_sharing_is_unavailable`、`test_response_projection_cannot_shrink_original_and_rejected_display_keeps_other_facts`、`test_root_vote_covers_products_without_optional_positive_scope_rows`四个在位见证通过（其中三个此前两边都失败）。同文件其余15个两边都失败为既有残留。`test_n2_publication_simplification.py`的两个审核不可用见证仍新增失败，且该文件整文件运行与按节点运行结果不同（顺序依赖），待单独处理。**③ P4-11 载体（未动，落点已核）：** 导航态旧答在视图里只有摘要与正文（`answer_materials`，`context_only`），`product_slots`为空；`reusable_answers`来自已打开的基线（`answer_baselines`，含`published_products`），而`_rewrite_candidates`只按消息头排序、不打开未选原答（成本边界）。拟采用的最小载体：对进入候选的少数旧答读取其正式答复，把其已发布产品作为可绑定产品槽提供（带`accepted_answer_ids`），精确资格核定仍在绑定时由`_read_baseline`完成。这会改变“不打开未选原答”的成本边界，属设计取舍，实施前须与用户确认。
+
+**③ P4-11 结果（2026-11-30；`2c8a9448`、`2b2ee10f`、`a2d6eb5e`）：** 用户批准读取触发载体（“同意，同时你不用考虑旧会话的兼容问题，不要有历史负担”）。**第1步根因：** `read_file view=accepted_answer`被`workspace_scope_guard_error`拒绝，不是`context.operate_scope('refresh_authoritative')`，而是`loop.py`准入的通用`except Exception`把真实异常统一换成了该错误；真实异常是`turns._validate_baseline_metadata_origin`末尾一行孤立的`return not response.tool_calls…`（别处旧函数体残留，基线`6ffa20f3`即有）引发的`NameError`——凡带产品的旧答读取（`with_products=True`）从未通过。**同链另两处死点（均由`584e87e2` Markdown入口切换留下、消费者仍在）：** `terminal_state_transaction`丢了`loop._terminal_origin_state`的生产者与失败时对`turn_requirement_ids`的还原；`_stage_rewrite`返回选择字典，而其唯一调用方与新快照取的是`_read_baseline`的三元组——自那以后经Markdown终稿的改写暂存必崩。**载体：** 完整读取且来源仍有效的旧答（已在`read_sources`）由快照用既有`qualify`全量重核，取其已发布产品记入`_PublicationRead.read_products`（重核不通过则只留历史语境）；视图把这些产品列为`product_slots`，带`accepted_answer_ids`与`read_source=True`，本轮已提供的产品不重复；提示词改为先读完全文再改写（与11-08设计§8.3用户确认的选择D一致：部分页不授完整读取权；原“普通改写不要求……强制分页”是载体缺失时的过渡表述）。**身份：** `_bound_rewrite`改以`read_source`判定——带数量的旧claim本就经读取的标量语境进入冻结产品，原`ref not in products`判据对统计类产品恒不成立。**混合轮：** 本轮另有新证据、或改写对象是另一答时，绑定的读取载体产品按块扣留并带`request_product_owner`诊断（记入答复`issues`），其余终稿正常交付。**见证：** `tests/test_rewrite_carrier.py`（导航态旧答改写：旧产品原样重发、`basis_refs`一致、只多一次读取回执、原答字节不变；读后纯文字终稿为本轮答复；混合轮扣留）；`tests/test_rewrite_identity.py`按`read_source`重表6/6；CONS-04与重述解除xfail通过（演练13个咨询用例全过）。测试侧同步：固定改写作者与演练`ScriptedClient`先读后绑；`rewrite_response`原以槽名比对答案id、从不绑定；演练审核对CONS-04的风格断言改为宿主合同（受众取已登记展示偏好，无登记即`plain`，`loop.py`“without a terminology-based proficiency verdict”）。**范围上限：** 以上是本地组件与固定作者证据。`test_answer_source_handoff.py`在载体补丁前后及全部修复后失败集均与after-1逐节点一致（23，无新增、无复活）；发布相关文件的定向回归`tmp/r/impl-p411-targeted`结果待记。无产品旧答的改写仍不可识别（裁决1）。
+
+**④ 测试尾部与定向回归（2026-11-30；`da883fbb`、`22cfdc96`、`a8d22f36`、`e0c305d6`、`f02a0944`）：** **定向回归**（a2d6eb5e，136个发布相关文件经入口整文件运行，`tmp/r/impl-p411-targeted`）对after-1：共同5,189节点，**转好209、新增28、同样失败1,660、同样通过3,292**。转好209的归因：140个落在有测试尾部提交的文件（69c22fb4 27、0e8f5cc0 69、fcd4ec7e 16、c2a24d05 11、113991ca 8、7eef8ea0 4、506481d0 3、a2d6eb5e 2）；69个所在文件没有测试改动，可核实的签名是“答复混入作者未选的产品”，对应默认角色退出（如tabular_sources 10、confirmation_continuation 2），其余未逐一归因，不计通过。**新增28逐个单跑全部复现**（非子集顺序效应），分三类并全部处理：(A) 4个`spec_selected`无默认值——固定作者的状态，测试辅助自身的回归（`22cfdc96`）；(B) 4个图表用户链——基线的`partial`来自默认角色交付的行数claim（带缺口的图表产物基线与现在都不进准入），作者现在点名它用作图表证据的行数与图表（`f02a0944`）；(C) 20个默认角色退出后的夹具残留——流水线草稿补产品部件并按冻结结算规则改期望（`a8d22f36`，该文件29→4），组件见证传入作者选择、候选池去掉已退出的`direct_product_refs`、假设交付见证选择测量产品并以`evidence_refs`取代已退出账本的`delivery_ids`（`e0c305d6`）。**生产缺陷两处（`da883fbb`）：** (1) 暂存并保存改写关系后，发布被拒、取消或持久化失败时，内存与磁盘都留下改写关系——违反§8.4规则5，该路径随载体落地才可达；`restore_terminal_origin`成为唯一还原点，循环在发布／中断／持久化失败路径丢弃已暂存改写；迟到拒绝见证扩为终稿准入期与发布期两段并核内存与磁盘。(2) Markdown绑定器只查`answer_references`，压缩表（数量行槽、执行文本槽）里的全部槽被判为未知引用，而终稿冻结的恰是展开后的槽；且`SCALAR_KINDS`漏了`execution_text`（模型合同明文允许`[[value:]]`引用）。绑定器改用与终稿相同的`expand_reference_tables`；精确执行文本见证（11节点）与原始程序输出见证通过。**`test_answer_source_handoff.py` 23失败→0**（45节点＋1具名xfail）：27页批量读取改走会话票据（原始读取需会话授证内的属主，而非工作区位置）；改写族先读后写并为固定审核器声明全部被覆盖原问；具名退出5个参数（part_repair×2、aggregate_only、终稿恢复轮×2，随各自机制退出，不记通过）；会话范围（多目标）改写身份标为具名xfail——产品PRD L255的独立保留样本门，不在单个准确旧答的载体内。**其余：** `test_trusted_publication_pipeline.py` 29→4（余4属purpose尾部：纯文字需求的完成现在需要被接受的请求覆盖段）；类型化`submit_answer`参数校验见证4个随通道退出；手工构造图表产物的见证标为具名skip（待在真实create_chart链上重表，组合阶段读取生产者元数据文件）。**范围上限：** 以上均为本地组件与固定作者证据。after-2整库（`f02a0944`，`D:/Project/Daily/wtb/tmp/r/p101-full-after2-fair`）运行中，完成后出对基线与after-1的准确表，再按授权unlink并移除两个工作树。④余项：purpose尾部（约166文件）、modes余6、default角色具名见证、typed作者约55处、已删名称约110处。
+
+**④ 续（2026-11-30；`63066cfb`、`35347ed1`、`5e8ac262`、`459708b2`）：** **modes：** `project_deliveries`已不存在，6处读取分别改为目录、请求裁决与回执属主；账本投影见证`test_current_explanation_permission_cannot_complete_a_missing_goal`（3节点）随账本具名退出；对齐见证（全部参数）、曲线零值策略（两个参数）、六源无图变体、探索回执见证通过；六源带图变体在基线即失败（图表未绑定证据、不进准入），保留为具名尾部项。**产品缺陷（`35347ed1`）：** Markdown终稿把所有未带类型化`position`属性的文字一律排在产品之后，而普通Markdown无法表达该属性——作者写在产品标记之前的引言被发布在产品之后；合同写的是用标记“插入该项准确产品”，顺序应为字面顺序。现在第一个标记之前的文字位于产品之前、标记之后的文字在后（标记之间的文字仍排在产品后：三段式section没有交错）。见证`test_selected_host_products_honor_the_authored_position`两种位置通过；statistics、首答审核、handoff、transform四族对此无新增失败。**具名退出：** `included_by_default`标志见证（默认产品角色）；`test_unparsed_*_accepts_the_original_confirmed_scope`两个及其辅助（必要范围确认卡）；`test_request_business_owner.py`中7个判据为已删账本函数（义务绑定、义务核对、必要证明）或直接发送`obligations=`的见证（43节点）。**设计§8.5“原四问完整链”通过（`459708b2`）：** `test_real_completion_then_repeated_exact_rewrite_does_not_revive_partial_ancestor`——真实完成、续问、连续两次精确改写全部answered，原答字节不变，只多两次完整读取；`test_same_turn_completion_and_rewording_requires_the_original_missing_measurement`四个参数通过，其合并作者原发送类型化`submit_answer`被重试到310轮安全阀（308秒→17秒）。`test_n2_current_evidence.DirectMain`的选择原写在已退役的`submit_answer`调用上（死代码），现经公开产品筛选。**范围上限：** 本地组件与固定作者证据；after-2整库运行中（`f02a0944`，不含上述四提交）。
+
+**④ 续二（2026-11-30 晚；`63066cfb`…`f99d93a1`）：** **after-2完成**（`f02a0944`，`D:/Project/Daily/wtb/tmp/r/p101-full-after2-fair`，1小时59分）：9,445节点，2,462失败／6,848通过／127跳过／1 xfail／7错误。对after-1（共同9,431）：**新增13、转好396**；对基线：**新增293、转好267、具名退役191**。**新增13已全部解决**（组件判据用`claim_ids`——账本时代的宿主强制交付，结算翻转后恒为空；改为`selected_product_ids`，5个节点的空集合签名、3个答案覆盖见证、3个判据迁移、共享责任改写族、冷启动原生产品）。**其余批次：** modes文件迁移`project_deliveries`读取（`63066cfb`）；**Markdown终稿字面顺序缺陷**（`35347ed1`：无类型化`position`属性的文字一律排在产品之后，作者写在前面的引言被发布在后面；现在第一个产品标记之前的文字在前）；7个账本判据见证具名退出（`5e8ac262`）；§8.5“原四问完整链”通过（`459708b2`，连续两次精确改写、原答字节不变，308秒→17秒）；33+3处类型化`submit_answer`发送转Markdown（`a4ff9e75`、`920f9c4e`）；上传别名家族空转修复（`773a21b9`，10–14分钟→26秒，5节点中1个端到端通过）；流水线文件68通过/1具名skip（`e04ab91d`，after-1时29失败）；组件判据迁移13节点（`b78906bf`）；内容覆盖见证3节点（`95796851`）；固定改写作者翻页读且抗压缩（`6534f24a`：逐页读到`next_offset`为空，完整性以宿主`read_answer_sources`为准，保留原答材料的已发布引用；62个改写见证通过）；交付缺口读数15节点（`bc5fe322`）；21个账本判据见证具名退出+6个链见证去掉中途账本读数（`d98832d7`）；证据记录判据28节点（`e4d7b5d4`）；直接派发辅助去退役`obligations=`（`faa5a737`）；三个C14/账本线字段见证具名退出（`f99d93a1`，该文件11失败/258通过，晚间起点33失败）。**after-3已启动**（`6534f24a`，`D:/Project/Daily/wtb/tmp/r/p101-full-after3-fair`），完成后出对基线与after-2的准确表。**具名剩余：** 约110处“已删名称”类测试尾部（多数判据为账本函数本身，按文件逐个具名退出或重表）；`purpose`尾部（纯文字需求完成需根需求的请求覆盖段——已用“根需求+请求覆盖段”验证路径）；会话范围（多目标）改写身份（产品PRD L255独立样本门）；多候选通用卡确认替代见证；手工图表产物与六源带图见证；上传别名余4节点；本文件余11。**范围上限：** 以上为本地组件与固定作者证据；阶段验收仍需after-3完整表与用户裁决。
+
+**⑤ after-3完整表（`6534f24a`，`D:/Project/Daily/wtb/tmp/r/p101-full-after3-fair`，1小时27分46秒）：** 9,395节点，**2,354失败／6,906通过／127跳过／1 xfail／7错误**。**对after-2（`f02a0944`，共同9,393）：新增0、转好58、同样失败2,489、同样通过6,846**——晚间全部提交无回归且有净改进。**对基线（`wta`）：可比9,379，新增242、转好297、仅基线有（具名退役）243、仅候选有16。** 新增242的分类：已删名称类15（另有`_declared_delivery_gap`导入14——`bc5fe322`已修）、`obligations=`直接发送7（`faa5a737`/`c3524d05`已覆盖部分）、空选择`len([])`类33、`ask_user_question`16、无E行7，余为各夹具判据。**注意：after-3不含`bc5fe322`、`d98832d7`、`e4d7b5d4`、`faa5a737`、`f99d93a1`、`e3efdb66`、`89f22138`、`c3524d05`八个提交**，故其新增242中至少约57个（交付缺口15、证据记录28、账本判据退出21等）在最终提交上应消失。**after-4已启动**（`c3524d05`，最终提交，`D:/Project/Daily/wtb/tmp/r/p101-full-after4-fair`），完成后以它作为首包闭合的准确表；本次不改动主树代码。**范围上限：** 以上为本地离线证据。after-4的准确表与用户对剩余尾部（purpose／N-series、会话范围改写身份、多候选通用卡见证、手工图表产物等）的裁决仍是阶段验收前提。继续阅读：§7.5 P1-01行、§7.6规则1／6、§7.7④。
+
+**④ 续三（2026-12-01 凌晨）：** after-3的242个新增中，晚间后续提交继续消减：证据记录判据28（`e4d7b5d4`）、交付缺口读数15（`bc5fe322`）、`host_necessary_scope`卡恢复族16（`27a12a2b`，卡随P1-01退出）、`scripted_current_review` 11（`7ece57ff`：程序单独交付不得由一次审核接受而完成；`effect_only`按N05机械一致性规则记`audit_unit_composition`；锚点测试6节点随账本退出，文件36/0）、统计族判据3处改读固定作者选择（`4070a997`，文件72通过/4失败：导出artifact_ids为空3、账本结果身份1，均具名保留）、`test_native_publication_models` 137/0（交付缺口修复后全过）。**剩余尾部（具名，不计通过）：** purpose／N-series 13（`_open_answer`的run引用越出该需求的允许目录，需按新判据重写夹具）；`native_business_contracts` 24（M04两提示、引号测量字段、联合限制等）；统计族4；rbo 11；上传别名4；会话范围（多目标）改写身份（产品PRD L255独立样本门）；多候选通用卡确认替代见证；手工图表产物与六源带图见证。**after-4（`c3524d05`）已完成。**
+
+**⑤ 首包闭合最终表（2026-12-01 02:36，冻结HEAD `f1ff4c05`，`tmp/r/p101-full-final-fair`，1小时31分）：** **9,293节点，2,203失败／7,047通过／35跳过／1 xfail／7错误**（基线：9,622节点，2,523失败／6,976通过／117跳过／2 xfail／4错误）。**逐节点转移（共同9,277）：通过→通过6,654、失败→失败2,060、失败→通过295、通过→失败131、跳过→通过80、跳过→失败12、失败→跳过10、错误→错误4、通过→错误2、失败→错误1、失败→xfail 1。** **新增失败145（含通过→错误2），按文件：** slice3_inference_limits 16、synthesis_observation_bounds 7、slice3_request_scope 6、synthesis_provenance 6、native_producer_admission 6、native_business_completion 6、request_business_owner 5、publication_runtime_semantics 5、bounded_delivery_admission 5、unified_source_admission 4、slice3_method_tools 4、statistics 4、n2_publication_simplification 4、confirmation_statistical_scope 4，余为1–3个文件。这些新增绝大多数是同根因的夹具判据（读已删账本名/账本投影、或经`_open_answer`/`run`夹具直接发送已退役`obligations=`与C14许可域），与after-2/3/4的表一致；已核对并非同一节点在相邻运行间抖动（after-3→after-4仅1个偶发）。**跳过从117降到35**：80个原跳过节点现为通过（此前标为解决后待重表的见证已被重表），12个跳过变失败、10失败变跳过均具名。**退役345（仅基线有）**为P1-01/P4-11等删减的具名退出（不计通过）。**证据：** `tmp/r/p101-fair-runs/{before,after1,after2,after3,after4}`与本次`tmp/r/p101-full-final-fair`；两个公平工作树已unlink并移除，主树`tmp/`与`artifacts/`未受影响。**结论边界：** 首包生产退出（①P1-01 ②P4-07 ③P4-11）与§8.5改写链已由本节证据支持；**阶段验收仍须用户裁决**，因为仍有145个新增失败与约140个既有失败（多为purpose/N-series与账本判据夹具）未闭合，且真实Provider与浏览器验收不在本节范围。
+
+### 7.8 剩余工作盘点与后续任务计划（2026-12-01，依据§5.1、§7.5、§7.7与最终表）
+
+**依据与范围。** 以产品PRD（PROD-I04等）、发布PRD（PUB-07／11／CTX-05）、上下文PRD（DLG-04／08／10）、两份改进设计（生成→发布简化；n2c核心交付）与VP／IC／CP原需求为准。§5.1规定首包（第1步）＝P1直授与历史来源供料、P4作者／数字门／义务账本退出，并贯通“真实工具→一次审核→可靠保存”及其全部实际消费者；第2步以后（证据／方法／假设／建议接线、草稿控制、四类显示、配置与外围）属后续包。**本盘点只对首包作出判断，不对P2—P5整包签收。**
+
+#### 7.8.1 首包范围内已闭合（有直接证据）
+
+| 项 | 证据 |
+| --- | --- |
+| P1-01 必要范围与义务账本机器退出 | 生产：`722dd122`、`f9a2fd9c`；§7.5 P1-01行、§7.7③④ |
+| P1-01 `"default"`产品角色退出 | `722dd122`；只读回成员由作者标记选择 |
+| P4-01子步骤1—3与Markdown入口切换 | `584e87e2`、`b18cb36a`、`6ebf7aa0`、`e7fcecfe`；typed通道、finalization／wrap-up退出 |
+| P4-02 结算翻转与purpose记账退出 | `965e501f`、`91ef249e`；`complete = 审核接受覆盖 ∧ 无宿主缺口` |
+| P4-04 数字硬门退出（局部） | 入口／组成／默认文字三处拒绝删除；未绑定数字交一次审核 |
+| P4-07 块级保留／删除／同次有限纠正 | `506481d0`，四个在位见证通过 |
+| P4-11 读取触发载体 | `2c8a9448`、`2b2ee10f`、`a2d6eb5e`、`35347ed1`；CONS-04与重述解除xfail，§8.5原四问改写链通过（`459708b2`） |
+| 可靠保存的发布期丢弃（规则5） | `da883fbb`：发布被拒／取消／持久化失败不留改写关系 |
+| 能力域空洞（§7.8.3a A方案） | `baa8a82b`：未声明数据面的工具拒绝访问工作区；生产工具零误伤 |
+| 300轮强制总结提示退出（§7.2.2） | `baa8a82b` |
+| 在途产品归属签名对齐 | `610f10b4`：7处两参调用改为显式`None` |
+
+#### 7.8.1a 测试系统简化（附录B未完成项，2026-12-01核实）
+
+1. **`native_tool_receipt`仍复制输入事务与回执编排。** 该支撑自行重建了生产`_record_turn_tool_result`的输入事务与回执写入，使夹具可以绕开真实回执属主；它掩盖了“回执由谁产生”这一被判事项。**处置方向：** 改为调用真实回执属主；若某些断言需要定制回执，应显式在其测试内构造并注明理由。**状态：未开始。**
+2. **正文观察器按查询创建解析器。** 每次观察都新建解析器实例，导致同一正文在不同调用间不可比，且无法证明观察的是同一载体。**处置方向：** 解析器随载体生命周期创建一次。**状态：未开始。**
+3. **测量脚本通过`AgentLoop.__setattr__`偷换作者。** 测量用脚本直接改写`AgentLoop`实例属性以替换作者，绕过冻结的作者入口，使测量结果不能证明真实入口行为。**处置方向：** 经公开作者入口注入。**状态：未开始。**
+
+三项均属“测试系统仍在复制生产职责”，只靠继续迁移断言无法消除；按§7.8.5不得计入任何通过。
+
+#### 7.8.2 首包范围内的剩余（2026-12-01 状态）
+
+**⚠ 本节表格已于 2026-12-01 过期，逐项任务以 §7.9 为准。** 下表保留为当时的失败签名记录，其中 C14 许可域构造器、`disclosure_exclusions`、`execution_binding_ref`、`authorize_existing_request`、`necessary_deliveries`、`_PublicationRead.projection` 六项均已关闭；`test_interaction` 的 10 处 `DID NOT RAISE` 仍为基线缺陷。下面是本会话改动前的原记，不再更新。
+
+本条原先按冻结运行 `f1ff4c05` 的失败签名盘点（`NameError: scope` 239、`disclosure_exclusions` 128、账本字段 207、夹具残留约 120、通过转失败 131、小族若干）。**该盘点已随本会话的执行过期**，现状如下：
+
+| 原项 | 现状 |
+| --- | --- |
+| C14 许可域构造器 `scope(...)`（原 239 节点） | **已退出**，`df4d697f`／`4f48788a`／`dde7f3e4`；全库 0 引用 |
+| `disclosure_exclusions`（原 128 节点） | **已退出**，同上；全库 0 引用 |
+| `execution_binding_ref`（原 56 节点） | **已修**，`7b7d1cac`；断言改为读回执上的引用 |
+| `authorize_existing_request`（原 58 节点） | **已删**，`2e9111a1`；死调用 |
+| `DID NOT RAISE`（原 57 节点） | **已判定**，`395d3c35`；守卫有效，是探针时点错位。`test_interaction` 的 10 处另列为基线缺陷 |
+| `necessary_deliveries`（原 128 节点） | **待设计**，见 §7.8.3e：请求字段承载的不止本次调用的声明，试验回退 |
+| `_PublicationRead.projection`、`main`／`_Main`、C 类固定作者、小族 | **待办**，见 §7.8.4 |
+
+**改动面的实测**（33 个文件，逐节点）：冻结失败 710 → 现 556，**修复 155、真实新增 0**。未改动文件的状态沿用冻结运行的表；这不是整库结论。
+
+#### 7.8.3 首包外（P2—P5后续包，本阶段不实施）
+
+`P1-03／04／05／13／14／15／16`、`P2-01／02／06／07／10／12／14`、`P3-01—05／07—22`、`P4-03／05／06／08／09／10／13／14／15`、`P5-02—06／08／10／11／14／18—28`。其中`P2-04／05／08／15`、`P5-01／05／06／09`为“存量已退·待核”，只需核对退役后无新请求裁决入口，不需新建。`P5-12`为文档项，随本轮同步。
+
+#### 7.8.3a 本段新核实的四个事实（2026-12-01，`test_scoped_workspace_dispatch`）
+
+1. **夹具失效（已修，测试侧）：** `tests/support/workspace_scope.py::authorize_scope` 原调用 `loop._grant_session_sources()`，而该属主把**本会话全部已加载数据集**写入允许集合；于是测试自行放入的 `secret` 数据集被一并授权，越权负例不再触发。在 P1-01 直授模型下这是夹具与属主职责不匹配。现改为直接 `bind_dispatch` 命名集合（与生产 `_grant_session_sources` 构造的是同一个 `WorkspaceScopeSnapshot`）。
+2. **探针越权（已修，测试侧）：** `tests/support/scope_probe.py::require_session_scope` 同样先调 `_grant_session_sources()`，等于“先扩大范围再核对范围”。现只读当前 `workspace_scope`，不授予任何来源。
+3. **能力域空洞（2026-12-01 已按A方案修复，生产`baa8a82b`）：** 无`capability`的自定义工具，守卫不推断其数据集参数（`dataset_arguments_for_tool`只在`capability_id`以`data.`／`analysis.`开头时提取，或命中显式参数名表）。已用最小探针复现：`plain_unclassified`工具在`allowed_datasets={'bound'}`的范围内读取`secret`并写入工具消息，**基线与候选行为一致**（既有缺陷）。**A方案＝生产者显式声明＋保守默认拒绝：** 新增`undeclared_workspace_access()`，对既无数据能力域、又不含显式数据集参数表、又不产生声明交付的工具返回`tool_capability_undeclared`；`tool_search`／`get_analysis_summary`为控制面豁免。全registry扫描证明**无生产工具在绑定范围内被拒**。见证`tests/test_capability_domain_guard.py`成对：未声明工具读未授权数据集被拒／同一工具声明数据面后按数据集名逐项校验；第三例断言生产工具无一被新规则误伤。
+
+**A方案的准确边界（2026-12-01补核）：** "声明数据能力域"本身**不足以**完成校验——守卫只能核对工具在参数里**真正点名的数据集**。全registry盘点：除两个目录读取器外，所有声明`data.*`／`analysis.*`的工具都带可校验的数据集参数。两个例外是`list_data`（在`dataset_arguments_for_tool`里被特判为返回可见名单，参数无数据集名）与`list_skills`（枚举技能而非工作区对象）。第四例见证`test_every_data_capable_production_tool_names_a_dataset_the_guard_can_check`把这份盘点钉住：将来若有工具只声明能力域而不点名数据集，会在此失败而不是静默重开同一空洞。
+4. **同族见证的连带修正（`339d514f`）：** 新拒绝使27个以“未分类工具”为载体的见证攻击体不再执行，`assert_probe_reached`如实报“attack body was not reached”。**处置＝改载体而非删断言**：载体统一声明`data.read`**并显式命名所读数据集**（仅声明能力域而无数据集参数仍无可校验项，等于把空洞换个位置），名称由`unclassified`改为`admitted`，拒绝本身只在`test_capability_domain_guard.py`见证一次。两处顺带证实的真实语义：(a) 同批次前一次成功调用后宿主按P1-01把**本会话全部数据集**写入范围，故“同会话secret不可读”属已退出的C14单次授权前提，两个变异见证改为尝试**跨上下文**取数（外来store）才保留原命题；(b) `kernel_request_frame`首次持久化须带loop的项目身份，否则后续真实保存被判为改项目而拒绝。对after4净值：agent-loop 5F→2F（修复3），dispatch 27F→27F，**两家族新增失败为0**。
+5. **相关测试状态：** `test_scoped_workspace_dispatch.py`在基线与候选**逐节点一致**的27个失败，其判据仍依赖已退出的C14授权语义，逐项处置归§7.8.4第2—3批。
+
+
+#### 7.8.3b 三项生产残留的处置结果（2026-12-01）
+
+| 残留 | 判定 | 落点 |
+| --- | --- | --- |
+| 300轮强制总结提示仍在`loop.py` | **真实残留**：计划§7.2.2已令其随定轮协议删除，却在`_run_events`里对300轮注入未审核的系统提醒 | 已删`baa8a82b`；310轮通用阀与既有预算提示保留 |
+| `host_necessary_scope.v1`仍在卡白名单 | **Codex误判，不删**：`confirmation_policy.py`中该串是**对历史已退役记录的识别**，无生产者会再生成；删除会使老会话的卡无法被正确识别为退役记录 | 不改动 |
+| web在途产品归属`current_request_products` | **真实缺陷（测试侧）**：生产签名`(context, request, selected)`的`selected`为必填；7处测试调用仍传两参，在模型请求路径内抛`TypeError`并被记为`provider_request_failed` | 已修`610f10b4`（一律显式传`None`＝无在途草稿）；五文件新增失败0、修复1 |
+
+**另需记录：** 块级保留／删除／同次有限纠正（P4-07）已于`506481d0`落地并有四个在位见证通过（§7.8.1第7行），不属于待办。
+
+#### 7.8.3c 第1批执行结果：C14 披露脚手架退出（2026-12-01）
+
+**取证（先于处置）。** `scope(...)`、`disclosure_exclusions`、`receipt_output_scope`、`publication_output_scope`、`current_disclosure`、`authorization_scope` 均已不在生产（随 `da293c28` 的宿主会话直授退出）。AST 核查证明 `permission` 只被写入、从未被读回，也从未作为参数传给任何生产调用——删除它是删脚手架，不是删证据。`tests/support/native_publication_cases.py` 的两个构造器同时返回 `window`／`expected_input` 等**仍在用**的值，故一并保留。
+
+**两步处置（`df4d697f`、`4f48788a`、`dde7f3e4`）：**
+1. 删死构造：`permission = scope(...)`、`permission[...]` 写入、`allow_derived` 循环；空块头一并清理。
+2. 只退**消费已删符号的行**及其专属局部变量。其余断言（图表标题与数值、403 拒绝、SHA 校验、`render_trace`、原问完成）全部保留。
+3. 判据整体属该链的测试经`tests_p101_lib.retire`具名退出并记入`p101-retired-tests.json`（`test_disclosure_review_material_keeps_no_record_empty_limits_and_nonpermission_distinct` 6 个参数化）。
+
+**实测（对冻结运行逐节点）：** 18 个文件共 **99 个节点转为通过**，0 个真实新增；唯一"新增"`test_original_year_window_keeps_all_current_curve_observations` 是既有的 `DATA_AGENT_S3_ASK_EVIDENCE` 环境依赖（该族须走`run_regression.py`），HEAD 原文即如此。全库已无上述任一符号的引用。
+
+**保留的例外与理由：** 未整测退出的那些测试仍验证真实发布行为——例如 `test_curve_leaf_method_keeps_point_sample_separate_from_curve_and_private_diagnostics` 的曲线取值与权重、`test_restricted_chart_open_text_is_private_until_the_original_once_review_and_saved_aa` 的 403 与 SHA。退出只限于披露上限断言本身。
+
+#### 7.8.3d 第2批执行结果：`DID NOT RAISE` 的安全判定（2026-12-01）
+
+**先把安全项查清再动手。** 对 `test_scoped_workspace_dispatch` 的 38 处 `DID NOT RAISE` 做了独立探针：在隔离环境下对同一工具名与同一越界数据集调用 `require_session_scope`，守卫**仍然拒绝**（`dataset_outside_request_scope`），对已授权数据集**正常放行**。因此这不是守卫失效。
+
+**真实原因（时点错位）：** 这三个见证把探针放在 `_process_tool_calls` **之后**。按 P1-01 直授模型，一次成功调用会让宿主把**本会话全部数据集**写入 `allowed_datasets`，于是探针问的是"宿主刚授予的数据能不能读"——答案是可以，而工具输出里其实已经带了 `dataset_outside_request_scope`。同一语义在 §7.8.3a 第4条已记录一次。
+
+**处置（`395d3c35`）：** 探针移到批次**之前**，输出断言保留，于是"该调用被拒 ∧ 循环从未见到秘密"在时点前后都被检查。同时把期望拒绝码从已退出的 `execution_not_authorized`（生产 0 处）改为 `dataset_outside_request_scope`。改名映射后对冻结运行：**同 27 个失败节点，0 新增**，38 处 `DID NOT RAISE` 消失。
+
+**未处置并说明理由：** `test_interaction` 的 10 处 `DID NOT RAISE`（期望 `UserConfirmationRequired`）是**基线既有行为**——`tests/support/publication_runtime.py` 的 `native_tool_receipt` 在 `admit_native_call` 返回 `SuspendedForConfirmation` 时提前返回，工具根本未执行，该短路在 HEAD 即存在。生产工具本身仍无条件抛出（`interaction.py:483`），Loop 也仍正确转成 suspension。改这批测试会连带把原本通过的用例改红（实测新增 3 个），故**回退改动并留作基线缺陷**，归后续以 suspension 载体重写的批次。
+
+#### 7.8.3e 第3批执行结果（2026-12-01，部分完成）
+
+**本会话改动面的整体核对（2026-12-01）：** 本会话自冻结运行 `f1ff4c05` 起共改动 33 个测试文件（含 4 个支撑模块）。对这 33 个文件统一实跑并与冻结运行逐文件对比：
+
+| | 失败节点 |
+| --- | --- |
+| 冻结运行（同一文件集） | 710 |
+| 当前树 | 556 |
+
+**净修复 154 个节点**，且每个文件都已单独核对为"新增 0"（逐文件明细见各提交说明与 §7.8.3c／§7.8.3d，以及 `7b7d1cac`、`2e9111a1`）。这不是整库结论——未改动文件的状态沿用冻结运行的表。
+
+**逐节点复核（2026-12-01，补测）：** 对同一 33 个文件做了完整节点级比对（不是只比计数）：
+
+| | 节点数 |
+| --- | --- |
+| 冻结运行失败节点（同一文件集） | 710 |
+| 当前失败节点 | 556 |
+| 修复 | **155** |
+| 新增 | **1** |
+
+那唯一一项是 `test_native_publication_time_series.py::test_original_year_window_keeps_all_current_curve_observations`，原因为 `KeyError: 'DATA_AGENT_S3_ASK_EVIDENCE'`。按其冻结运行自己的 `evidence-env.json` 提供该变量后**该节点通过**，所以它是**测量口径差异**（`run_regression.py` 会注入这批 `DATA_AGENT_S3_*` 证据路径，裸 pytest 不会），不是代码回归。**改动面的真实新增为 0。**
+
+已落地并实测：
+
+| 项 | 处置 | 实测 |
+| --- | --- | --- |
+| `dispatch['execution_binding_ref']`（10 处） | 该字段在**回执**上，`verified_dispatch_original` 返回的是 binding 内容，断言指错了层 | `7b7d1cac`：47 节点转通过（`tabular_time_series` 22→0），0 新增 |
+| `authorize_existing_request`（9 处） | 生产已删、返回值从未被读取、各测试随后都改走 `kernel_request_frame` | `2e9111a1`：15 节点转通过（44F→29F），0 新增 |
+| 能力域边界的两个目录读取器例外 | 用见证钉住盘点 | `33c83bc5` |
+
+**待处置（需先定做法）：** `necessary_deliveries`（23 文件）不是单纯的死引用——`tests/support/plan_inputs.py::install_declared_deliveries` 仍在**写入**该字段（root 请求走 `request_obligations`，非 root 走 `necessary_deliveries`），`tests/support/source_units.py` 与 `test_source_unit_*` 再从 `q['necessary_deliveries']` 取用。已核实：**`necessary_deliveries` 与 `request_obligations` 在生产均为 0 处**，现行载体是**回执上的 `execution_deliveries`**（由派发提议产生，`turns.py:516`、`operation_effects.py:306`）。因此该支撑函数目前是空转记账：写进去的字段没有任何生产消费者，测试却依赖它。
+
+**已试并回退（2026-12-01）：** 把支撑改为"返回声明、测试从 `declared_deliveries` 读"的局部载体。结果四族中三族持平、`test_source_unit_transform` **新增 2 个失败**——因为原字段在某些用例里由别处写入、内容多于本次调用，本地载体取到空列表，丢了"追加交付不改变已有交付"这条语义。**结论：这不是机械替换能解决的问题**，需要先设计测试侧的声明清单与生产 `execution_deliveries` 的对应关系（尤其"同一请求多次申报"的累积语义）。回退后工作树与冻结状态一致。
+
+#### 7.8.4 后续任务顺序（2026-12-01 状态更新）
+
+**已完成，不必重做（证据见 §7.8.3b／3c／3d／3e 与对应提交）：**
+
+| 原批次 | 状态 | 证据 |
+| --- | --- | --- |
+| 第1批 `scope()`／`disclosure_exclusions` 具名退出 | **完成** | `df4d697f`、`4f48788a`、`dde7f3e4`；99 节点 |
+| 第2批 `DID NOT RAISE` 判定 | **完成**（`test_interaction` 10 处另列） | `395d3c35`；守卫有效，探针时点错位 |
+| 第3批 `execution_binding_ref` | **完成** | `7b7d1cac`；47 节点 |
+| 第3批 `authorize_existing_request` | **完成** | `2e9111a1`；15 节点 |
+| 能力域边界盘点钉住 | **完成** | `33c83bc5` |
+| 待办二 `_PublicationRead.projection` | **完成** | `cf43065c`；4 节点，改读 `gaps` 与 `completion_gap` |
+| typed 通道 `_terminal_tool` 残留 | **完成** | `cf43065c`；5 文件，见证改到 renderer 守卫 |
+| 待办一 `necessary_deliveries` 登记表 | **完成** | `8ff2b32d`；四文件 9 修复／0 新增 |
+| wrap-up／finalization 见证具名退出 | **完成（不记通过）** | `ce2ab768`；8 节点退出，310 轮守卫列为未闭合 |
+| `normal_chains` 漏修的 `execution_binding_ref` | **完成** | `be2693cf`；3/21→11/21 |
+
+**剩余，按建议顺序：**
+
+1. ~~`necessary_deliveries` 支撑改造~~ **完成（2026-12-01，`8ff2b32d`）。** 设计定案：两个字段在生产 0 处引用（现行载体是回执的 `execution_deliveries`，由工具自己的 `declare` 在真正执行时写入），测试侧声明改放**夹具自有登记表**（挂在 loop 上、按 session 镜像，供只拿到 snapshot 的辅助读回），保留产品原有累积语义（同 id 不重复、后追加不替换先前）。三个要点：`authored_products`／`selected_product_ids` 必须解析该登记表，否则固定作者选不出产品、草稿无 parts；root 与非 root 共用一张表，否则请求根丢声明（上一轮试验的 2 个新增即此）；`declared_product_ids` 同样要穿 `loop`。逐节点对公平基线：四文件 215 可比节点，**修复 9、新增 0**（56 通过，原 47）。
+2. ~~`_PublicationRead.projection`（4 节点）~~ **完成（2026-12-01，`cf43065c`）。交接里"改读 `read_products`／`read_sources`"的写法不适用**：这 4 个节点是三种不同事实，分别落在 `_PublicationRead.gaps`（回执级失败码）与 claim 的 `target.completion_gap` 上，已按各自载体迁移，4 节点全部转通过。
+3. **`main`／`_Main(filters)` 等剩余夹具残留**：重表到现行执行入口。部分已修：`test_shared_contract_normal_chains` 漏修一处的 `execution_binding_ref`（`be2693cf`，3/21→11/21，0 新增）。
+4. **C 类固定作者（`turn_start…` 签名）**：按新载体改写，参照 `459708b2`／`6534f24a`。
+5. **小族收尾**：N-series 1、curves 残余（`projection` 4 已随第 2 项完成；`delivery_projection` 1 仍在）、rbo 11、统计 4、`native_business_contracts` 24。
+6. **测试系统简化（§7.8.1a）**：`native_tool_receipt` 归还回执属主 → 正文观察器 → 测量脚本；三项都属"夹具复制生产职责"，改完须重跑受影响的成对见证。
+7. **`test_interaction` 的 10 处 `DID NOT RAISE`**：HEAD 既有缺陷（fixture 的 suspension 短路），须以 suspension 载体重写，改前先确认不会把现有通过用例改红。
+8. **闭包验证**：在冻结候选上跑一次完整 `full-offline`，对基线出"新增／修复／退役"表；任何新增须具名归因。之后按 §7.2.21 在同一会话做实际 HTTP 与浏览器验收（需用户授权启动服务）。
+9. **§7.2.20 的七轮真实协议检验**：仍须用户单独授权（120 次物理 Provider 调用／7200 秒窗口）。
+
+**交接文案：** 新会话从上文§7.8接手，另见[首包后续推进交接](../plans/2026-12-01-first-package-handoff.md)。
+
+#### 7.8.5 完成声明规则（沿用§7.7与AGENTS.md）
+
+局部通过≠整包；具名退出≠通过；测试数量与入口接通不证明业务完成。每个批次须记录：原判据、处置方式（修复／重表／具名退出）、证据目录、以及是否有在位见证替代。D类守卫失效若无法在当期补回，必须在计划中标为**未闭合**，不得计入退出。
+
+### 7.9 未闭合项逐项任务表（2026-12-01建立，替代按状态词的模糊盘点）
+
+**为什么有这一节。** §7.5 只记实测状态，96 行里 74 行没有可执行内容（43 行只有“—”或“未做”，31 行只有一句短标记）。按那种写法读不出“下一步做什么、怎样算做完”，实际执行时就会漏项。本节把同一批 96 项改成**任务表**：每行写清要做什么、入口在哪里、完成判据是什么、归哪个批次、当前卡在哪。
+
+**读法。** `批次` 指 §7.9.7 的执行顺序（B0 最优先）；`缺口` 是本项离开“完成”还差的具体动作，不写“未做”。一个条目可以出现在多个批次里（先做入口、后做核验），以行内拆分为准。
+
+**证据底数。** 冻结运行 `f1ff4c05`（`tmp/r/p101-full-final-fair`）：9,293 节点，2,203 失败／7,047 通过／35 跳过／1 xfail／7 错误；基线 `6ffa20f3`：2,523 失败／6,976 通过。两者按节点比对见 §7.7。本节所有“实测”均指该冻结表，或本节标注的单文件运行。
+
+#### 7.9.1 分类总表（96 项，按剩余工作性质）
+
+| 类 | 数量 | 含义 | 判定依据 |
+| --- | --- | --- | --- |
+| A 已落地，只欠闭包证据 | 3 | 生产与见证在位，缺整库表／HTTP／浏览器证据 | §7.8.1 |
+| B 已退出，只欠核验无新裁决入口 | 9 | `src/` 里 0 引用，缺“旧路径不能裁决新请求”的直接核验 | 本节 7.9.3 |
+| C 生产已落地，测试消费者未闭合 | 22 | 生产退出有证据，测试仍读旧载体或旧口径 | §7.5 行内“未做”＋§7.8.3c／3d／3e |
+| D 完全未开始 | 6 | 生产与测试都还没有 | 本节 7.9.5 |
+| E 存量实现，未按新协议核验 | 56 | 生产有属主，未见按当前合同的端到端核验 | 本节 7.9.6 |
+
+合计 3＋9＋22＋6＋56＝96（P1-14 由 E 上移 C，因其无生产属主）。**D 与 E 是此前完全没有安排的 62 项**；C 的 22 项原只安排了测试尾部、没有逐项判据。
+
+#### 7.9.2 A 类：已落地，只欠闭包证据（3 项）
+
+| ID | 已完成的事 | 还差什么 | 批次 |
+| --- | --- | --- | --- |
+| P1-07 | 宿主同会话直授；`test_host_source_grant` 10/10 | 整库表里本族的稳定性；“上传后无隐式计算”只有静态核 | B1 |
+| P3-06 | A05 逐成员披露证明退出（生产） | 测试残留约 25 文件（§7.4 表） | B1 |
+| P4-04 | 数量硬门三处拒绝删除；未绑定数字交一次审核 | 真实模型下“报告正文误接受”未测（接受的代价已在 §7.4 具名） | B4 |
+
+#### 7.9.3 B 类：已退出，只欠核验（9 项，不新建）
+
+判定：`formal_plan_required`／`workflow_projection`／`task_complete`／`plan_schema`／`search_knowledge`／`EvidenceStore`／`rename_dataset`／`mcp`／Task CRUD 在 `src/` 均 0 引用（2026-12-01 实测）。
+
+| ID | 已退的东西 | 要核什么（不是重建） | 批次 |
+| --- | --- | --- | --- |
+| P2-04 | DAG／结构配额／`formal_plan_required` | 无计划普通统计真实可执行；1—16 多源上限仍在 | B2 |
+| P2-05 | `workflow_projection`／commit plan | 无任务投影前置；真实结果驱动后续 | B2 |
+| P2-08 | `task_complete`／reconcile／清任务副作用 | 运行 completed 与原问完成分开 | B2 |
+| P2-15 | 旧计划 schema／序列化／缓存 | 新请求无退休运行字段；历史可只读 | B2 |
+| P5-01 | 通用 Task CRUD | 无新请求路径；真实运行／证据／AA 未误删 | B2 |
+| P5-02 | MCP 管理／目录／动态注册 | 无禁用壳；本地方法与 SQL 保留 | B2 |
+| P5-05 | 知识／规则服务、检索索引 | 真实证据与准确历史仍可得 | B2 |
+| P5-06 | 自动长期记忆链／EvidenceStore 管理 | 无候选晋升／自动注入；原件未整体删除 | B2 |
+| P5-09 | 空间重命名／删除／搬迁管理 | namespace 与血缘保；历史归属不被改写 | B2 |
+
+#### 7.9.4 C 类：生产已落地，测试消费者未闭合（22 项；含从 E 上移的 P1-14）
+
+这一类的共同形态：生产退出有提交与见证，但测试仍在读已删字段、旧拒绝码或旧口径。处置顺序是**先读旧载体 → 判“守卫失效”还是“见证错位” → 改载体或具名退出**，不得删断言。
+
+| ID | 生产已落地的部分 | 测试侧缺口（具体动作） | 批次 |
+| --- | --- | --- | --- |
+| P1-01 | 必要范围与义务账本、`"default"`角色退出（`722dd122`｜`f9a2fd9c`） | 约 100 文件尾部：`obligations`／`necessary_scope` 夹具、账本断言。**本会话已做**：`necessary_deliveries`／`request_obligations` 迁到夹具登记表（`8ff2b32d`，9 修复／0 新增）；余下按失败图逐族清 | B3 |
+| P1-02 | 取消 start／continue 前置 | 测试仍要求登记才能执行的分支 | B3 |
+| P1-06 | 提示去重复（部分） | 稳定前缀／组件用量／缓存（N17）**未做**，属 D 类工作 | B5 |
+| P1-08 | 票据目录与历史来源 | 同名错版／后续轮可发现的负例 | B3 |
+| P1-09 | C14 退出（生产） | `§7.2.2` 的 wrap-up／finalization 测试**已具名退出**（`ce2ab768`）；余为夹具残留 | B3 |
+| P1-10 | C14 历史／改写承载迁移 | 预算与卡未因删授权丢失的见证 | B3 |
+| P1-11 | 逐次来源版本、SQL、文件三项边界 | 错版／非法参数零效果的负例 | B3 |
+| P1-12 | `local_analysis_permission` 367→130 行 | 同轮“不要读 B”一类旧语义硬拒的处置 | B3 |
+| P2-03 | `business_scope` 策略退出 | 结果字段／单位／来源不依赖账本重建 | B3 |
+| P2-09 | Workspace 隔离 | “读取快照不触发全量保存”待核 | B3 |
+| P2-11 | SQL 只读与连接身份 | 无当前上传可发现合法 SQL 的见证 | B3 |
+| P2-13 | 清洗／变换算法不变 | `test_native_publication_transforms` 迁移后待整文件复跑（3 项） | B3 |
+| P4-01 | Markdown 入口切换（`584e87e2` 等） | `purpose` 约 166 文件、`runs` 约 74 文件的尾部；`_terminal_tool` **本会话已清**（`cf43065c`） | B3／B6 |
+| P4-02 | 结算翻转（`965e501f`） | `require_obligation_checks` 在 confirmed-scope 路径仍在（需核是否还有生产者） | B3 |
+| P4-07 | 块级保留／删除／有限纠正（`506481d0`） | B 修复轮见证随机制删除，需在位替代 | B3 |
+| P4-11 | 读取触发载体（`2c8a9448` 等） | 无产品旧答无法识别（裁决 1，s5 skip 保留）；多候选经通用卡确认的替代见证未建 | B4 |
+| P4-12 | 历史目录／分页（部分） | 长距定位与“必要材料未齐”的区分 | B3 |
+| P5-07 | 通用写／编辑退出 | 读限合法来源与分页空集合的正负例 | B3 |
+| P5-13 | 重复 scope／旧字段清理（部分） | 退休读写与无用 helper 的净减 | B3 |
+| P5-15 | C14 专属测试退役（部分） | 真实越界的在位见证 | B3 |
+| P5-16 | 原读域独有反例（部分） | 真计算正例与边界负例成对 | B3 |
+| **P1-14** | **无生产实现**：§7.5 标“存量·未动”，但 `prior_effect`／`operation_state` 在 `src/` 均 0 命中 | **新增操作状态属主**，使“真实前序和一次效果”不只由回执一侧证明；同名同值不能代前序，独立动作不被旧缺口吞掉，失败加载保原数据 | **B3（首项，真缺口）** |
+
+#### 7.9.5 D 类：完全未开始（6 项，这是此前最严重的缺口）
+
+这 6 项在生产与测试里都没有实现。前 3 项在 §7.8.3 被一句“首包外，本阶段不实施”整体带过，**P2-12 与 P3-17 除需求表那一行外全文无安排**。
+
+| ID | 要做什么（原要求） | 入口 | 完成判据 | 批次 |
+| --- | --- | --- | --- | --- |
+| P1-03 | 把历史回退从“事务倒回”改为**会话分支**；退出业务目标／义务的历史事务倒回 | `history`、`session`、确认与来源读取、Web 重发 | A→继续→分支→B 只用有效历史，旧答不变；外部效果不声称回滚；真正加载／保存事务仍可恢复 | B6 |
+| P4-14 | 回退／冷恢复按分支和**当前真实身份**，不执行旧协议 | `history`、`session`、确认、数据读取 | 有效历史正确、旧卡不复活，真实数据事务保；不保业务状态事务倒回 | B6 |
+| P2-12 | 1—16 独立源与 synthesis 只消费证据不变 | `multifile`、全部输入父源、图与产品 | 六来源全部真实算／图／尾部事实到达；独立失败隔离；不混源单位／时间 | B5 |
+| P3-17 | 清假设旧计划／brief／测试权威，保必要事实与状态 | `hypotheses`、测试作者、持久数据 | 无测试专用旧接口；原 H20／H30 与数值独有反例有具名新落点 | B5 |
+| P5-11 | C04：沿现有模型设置加**可填写推理强度**及真实持久／请求消费 | `config`、GET/POST config、弹窗、`LLMClient`／创建者 | 输入→保存→重开→实际参数全链；未填／不支持明确、不默认降档；不增加时延对照 | B5 |
+| P5-26 | 退休分类／作者／公开工具专属断言退出，业务独有输入转主循环 | 旧 `intent`／终稿 proof／兼容测试族 | Markdown、字面示例、无文件数字、混合目标仍可完成；不增“被引用才消费”条件 | B5 |
+
+注：P1-03 与 P4-14 是同一对（分支语义），必须一起做，否则回退与冷恢复会分叉。
+
+#### 7.9.6 E 类：存量实现，未按当前合同核验（56 行；P1-14 已上移 B3）
+
+这一类的判定：`src/` 里有生产属主（符号实测见下），但**没有一次按当前合同的端到端核验**。它不是“没写代码”，而是“不知道还能不能用”。处置方式：为每项补一条**独立判据**的端到端见证，然后按 §7.8.5 记“通过”或具名“未闭合”。
+
+**E 类的两个子型，处置方式不同：**
+
+- **E1「存量·未动」（55 行，其中 P1-14 已上移 B3）：** 改前已有，本轮未触碰。需要**先判当前是否仍成立**——多数会通过（算法未改），个别已被本轮退出波及。
+- **E2「存量·迁移中」（1 项，P2-13，列在 §7.9.4 C 类）：** 迁移到一半，需整文件复跑。
+
+**逐项（`属主` 列＝实测命中的生产符号）：**
+
+| ID | 要核的完成判据 | 属主（`src/` 命中） | 批次 |
+| --- | --- | --- | --- |
+| P1-04 | 连续原文不因分句／标点误拒；坏 ID／SHA 可拒 | `original_text`=68、`continuation_refs`=8 | B4 |
+| P1-05 | 无文件专业回答、有文件不强制计算、混合均被考虑 | `intent`=22（无 `mode_router`，符合“无意图路由”） | B4 |
+| P1-13 | 缺失／伪造执行身份无真实效果；冷恢复可读原件不自动执行 | `require_current_call`=3 | B4 |
+| P1-15 | M06 三卡原公式及同版复用／新版重核到达 | `confirmation_checkpoint`=4、`host_measurement_mapping`=5 | B4 |
+| P1-16 | 实际调用与时间可核；耗尽停止且已发生／未执行分开 | `BudgetExceeded`=14、`execution_control`=6 | B4 |
+| P2-01 | 九类交付各有真实生产与消费 | `business_product`=79 | B5 |
+| P2-02 | 原类型／枚举／默认／finite 边界不减 | `method_parameters`=102、`argument_errors`=6 | B5 |
+| P2-06 | 冷热实例同实际域，旧规划字段不授访问 | `workspace_scope`=69、`active_scope`=33 | B4 |
+| P2-07 | 无 plan 仍可核原结果；缺真实回执仍失败 | `execution_binding`=54、`load_execution_binding`=21 | B4 |
+| P2-10 | 原 inputs／outputs 与有限 JSON／超时保 | `run_python`=51、`sandbox`=53 | B5 |
+| P2-14 | 普通计算不被全量 profile 强制阻塞 | `profile`=65 | B5 |
+| P3-01 | 无 `record_evidence` 也有完整原结果 | `evidence_record`=52、`collect_products`=11 | B5 |
+| P3-02 | 原方法具体条件完整可核 | `method_members`=112、`limitations`=181 | B5 |
+| P3-03 | 坏 SHA／缺原件可检出；重复真实 call 一次记录 | `atomic`=79、`tool_receipts`=89 | B5 |
+| P3-04 | 大结果与最后来源可读回，预览不冒完整读取 | `preview`=91、`page`=73 | B5 |
+| P3-05 | 注解／方向／相似度不授事实 | `annotation`=128、`confidence`=62 | B5 |
+| P3-07 | v1 原件保留，v2 不冒旧证据 | `source_data_identities`=69、`version_id`=86 | B5 |
+| P3-08 | M05 所有作用成员方法详情准确，partial 不掩盖 | `product_detail_paths`=59、`renderer`=130 | B4 |
+| P3-09 | 独立合格结果保留；系统故障不写成缺数据 | `completion_gap`=92 | B4 |
+| P3-10 | 至少两假设要求不漏；简单合计不套强制流程 | `hypothesis`=275 | B5 |
+| P3-11 | 不缩成方向标签；账本删除不删假设身份 | `hypothesis_sets`=23 | B5 |
+| P3-12 | 建议与实际执行分开；缺数据可说明不可检验 | `ab_test`=29 | B5 |
+| P3-13 | 双方向反例与完整原命题核 | `hypothesis_relation`=2（**仅 2 处，需确认是否仍完整**） | B5 |
+| P3-14 | 支持与反证并存保争议；候选不当事实 | `review`=322、`audit`=285 | B5 |
+| P3-15 | 不以内部 JSON 存在签可见 | `hypothesis`=275 | B4 |
+| P3-16 | 先真实 v1 再 v2 完成正链 | `hypothesis_sets`=23、`source_data_identities`=69 | B5 |
+| P3-18 | 无需上传／业务登记即可给专业方案 | `consultation`=8、`knowledge`=16 | B4 |
+| P3-19 | 已就绪／缺源／待确认分明；推荐不冒执行 | `recommend`=34 | B4 |
+| P3-20 | M01 原规则两条件不丢 | `conditional`=13、`scenario`=116 | B4 |
+| P3-21 | D30 情景不升验证预测 | `verified_limits`=10、`professional_status`=3 | B4 |
+| P3-22 | 两类建议正式内容到达，保存／刷新同版本 | `recommendation`=14 | B4 |
+| P4-03 | 四类显示配置与独立图／数据文件消费 | `chart_text`=42、`presentation`=226 | B5 |
+| P4-05 | 受众真变化，M05 不能无据排除同价交易 | `audience`=21 | B5 |
+| P4-06 | 悬空标签／条件前提／M05 升级能被独立判据发现 | `review_parts`=3、`live_review`=6 | B4 |
+| P4-08 | 同草稿幂等、保存失败不报完成 | `idempotency`=34、`commit`=112 | B5 |
+| P4-09 | 草稿可见、重试不重复、迟到不覆盖 | `text_delta`=10、`stream`=137 | B4 |
+| P4-10 | 共享组方法／正文只显示一份 | `accepted_answer`=124、`read_answer`=28 | B4 |
+| P4-13 | 活动历史缩短、旧 AA 原件不变 | `compaction`=25、`compact`=167 | B4 |
+| P4-15 | 图／数据下载来自同 AA | `reply_artifact`=9、`download`=21 | B4 |
+| P5-03 | 无 loaded／enabled 运行状态兼容 | `skill`=81 | B4 |
+| P5-04 | 不再要求计划／C14／数字证明前置 | `skill`=81 | B4 |
+| P5-08 | `export_data` 原值与下载保；退出项不标通过 | `export_data`=13、`export_output_scope` 仍在（`data_io.py:992`） | B5 |
+| P5-10 | 无 MCP／动态 Skills 占位；无上传仍可发现 SQL／旧源 | `catalogue`=69、`list_data`=50 | B4 |
+| P5-12 | 旧 C14／B／数量门／工作台／会话导出不再是当前指令 | 文档项，随本轮同步 | B0 |
+| P5-14 | A/B／DID／SHAP／预测／六特征算法不改 | `golden`=23、`oracle`=30 | B5 |
+| P5-17 | DAG 环／步骤配额退出；六图仍真验 | `workflow`=15（`plan_contract`=0，符合退出） | B4 |
+| P5-18 | 旧结构不恢复，错误依赖能被新链检出 | `workflow`=15 | B4 |
+| P5-19 | task complete 不冒用户完成 | `task`=175 | B4 |
+| P5-20 | 坏 SHA／跨域／错版真正到边界 | `task`=175 | B4 |
+| P5-21 | 完整命题、两顺序反例、旧 AA 不变 | `hypothesis`=275 | B5 |
+| P5-22 | 后轮合法检验可执行 | `hypothesis`=275 | B5 |
+| P5-23 | 研究备注不授真值；原件安全断言与退休管理断言分开 | `evidence`=399 | B5 |
+| P5-24 | M05 语义升级能失败；M06 卡与计算分开 | `http`=125、`sse`=388 | B4 |
+| P5-25 | 完整 AND／停止、真实方法状态与分组 | `recommendation`=14、`conditional`=13 | B4 |
+| P5-27 | 未知原件具名 unassessed；不为删测试保退休实现 | `retire`=41、`unassessed`=44 | B5 |
+| P5-28 | 标准 passed 不漏 M05 升级；原 180／77 见证在位 | `judge`=36、`criterion`=4 | B5 |
+
+#### 7.9.7 批次与出口（按此顺序执行）
+
+| 批次 | 内容 | 入口／方法 | 出口判据 |
+| --- | --- | --- | --- |
+| **B0** | 文档同步：本节与 §7.5／§7.8 对齐；§7.8.2 的过期表标注作废 | 直接改文档 | 计划内无“已过期仍以现状呈现”的表 |
+| **B1** | A 类 3 项收口：整库稳定性、A05 测试残留、P4-04 真实模型代价 | 整库 + 定向 | 3 项各具名证据 |
+| **B2** | B 类 9 项核验：只核“旧路径不能裁决新请求” | 定向探针 + 正常入口 | 9 项各一条直接证据 |
+| **B3** | C 类 22 项测试尾部；**先 P1-14（无生产属主，需新实现）** | 失败图逐族 | 每族“修复／具名退出”，新增 0 |
+| **B4** | E 类 B4 子集（29 项，多为可见性／历史／建议） | 端到端见证 | 每项独立判据 |
+| **B5** | E 类 B5 子集（26 项，多为方法／证据／算法）＋ D 类 P2-12／P3-17／P5-11／P5-26 | 端到端见证 + 新实现 | 每项独立判据；D 类需新生产 |
+| **B6** | D 类 P1-03＋P4-14（分支语义，成对做） | 生产改造 | 两问正链＋旧答不变 |
+| **B7** | 闭包：冻结候选 → 完整 `full-offline` → 分类表 → HTTP＋浏览器（需授权） | §7.2.20／§7.2.21 | 任何新增具名归因 |
+
+**B0 之前不做任何实现**：先让计划本身准确，否则批次执行会继续按过期盘点走。
+
+#### 7.9.8 本节建立时发现的两个新事实
+
+1. **P1-14 没有生产属主。** `prior_effect`／`operation_state` 在 `src/` 均 0 命中；“真实前序和一次效果由回执与操作状态证明”这条需求目前只有回执一侧，没有操作状态一侧。它不属于“存量·未动”，而是一个**真缺口**，已列为 B3 首项。这也说明 §7.5 的“存量·未动”标签会掩盖真实缺口。
+2. **P3-13 的生产属主只剩 2 处**（`hypothesis_relation`）。原要求是“实际检验关联支持／反证／冲突／未决原结果”，2 处是否仍支撑四种关系需要核；若不足，按 §7.8.5 记“未闭合”而不是“通过”。
+
+#### 7.9.9 完成声明规则（沿用，不因本节放宽）
+
+本节只提供任务组织，不改变 §7.7／§7.8.5 的完成判据：局部通过≠整包；具名退出≠通过；测试数量与入口接通不证明业务完成。每项完成后须回填 §7.5 对应行并与本节批次出口对齐；两者不一致时以**本节批次出口**为准，因为它是按“要做什么”写的。
+

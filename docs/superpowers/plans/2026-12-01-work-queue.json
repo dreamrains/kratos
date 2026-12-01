@@ -1,0 +1,226 @@
+{
+ "schema": "work_queue.v1",
+ "updated": "2026-12-01",
+ "authority": "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md §7.6",
+ "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
+ "queue": [
+  {
+   "id": "Q01",
+   "serves": "P1-01／T-06",
+   "action": "把 `test_n2c_local_input_handoff` 的 8 个参数化节点从 `FixedAuthorizationClient` 迁走",
+   "entry": "该文件第 471 行起；父级 `state_updates` 已无活守卫，按 obsolete-record 载体重写",
+   "criterion": "8 节点不再 `NameError`；改载体或具名退出，新增失败 0",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q02",
+   "serves": "P1-01／T-07",
+   "action": "逐条判定 `test_confirmation_result_references` 的 10 个节点",
+   "entry": "`turn_end=failed` 需先定位首个偏离",
+   "criterion": "每条归因“fixture／生产／基线既有”，新增失败 0",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q03",
+   "serves": "P1-14",
+   "action": "补真实前序与一次效果的操作状态属主",
+   "entry": "`prior_effect`／`operation_state` 在 `src/` 均 0 命中",
+   "criterion": "同名同值不能代前序、独立动作不被旧缺口吞掉的成对见证",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q04",
+   "serves": "P4-01",
+   "action": "清测试侧 `purpose`／`runs` 尾部",
+   "entry": "约 166 文件含 `purpose`、74 含 `runs`",
+   "criterion": "按失败图逐族，新增失败 0",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q05",
+   "serves": "P5-15／P5-16",
+   "action": "真实越界与读域的成对正负见证",
+   "entry": "现有边界属主",
+   "criterion": "正例通过、负例在边界被拒",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q06",
+   "serves": "P2-13",
+   "action": "`test_native_publication_transforms` 整文件复跑",
+   "entry": "迁移后待复跑（3 项）",
+   "criterion": "整族结果记录，新增失败 0",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q07",
+   "serves": "T-05",
+   "action": "为 310 轮通用停止补在位见证",
+   "entry": "`loop.py` 通用停止分支",
+   "criterion": "一条见证证明到 310 停止",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q08",
+   "serves": "T-01",
+   "action": "`native_tool_receipt` 归还回执属主",
+   "entry": "`tests/support/publication_runtime.py`",
+   "criterion": "不再复制输入事务与回执编排",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q09",
+   "serves": "T-02",
+   "action": "正文观察器解析器随载体创建一次",
+   "entry": "观察器实现",
+   "criterion": "同一正文跨调用可比",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q10",
+   "serves": "T-03",
+   "action": "测量脚本经公开作者入口注入",
+   "entry": "`AgentLoop.__setattr__` 处",
+   "criterion": "无属性偷换",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q11",
+   "serves": "T-04",
+   "action": "`test_interaction` 10 处 `DID NOT RAISE`",
+   "entry": "fixture suspension 短路",
+   "criterion": "以 suspension 载体重写；改前确认不改红现有通过",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q12",
+   "serves": "P5-11",
+   "action": "C04 推理强度：配置→保存→重开→请求消费",
+   "entry": "`config`、GET/POST、`LLMClient`",
+   "criterion": "全链见证；未填／不支持明确，不默认降档",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q13",
+   "serves": "P1-03＋P4-14",
+   "action": "回退改为会话分支；冷恢复按当前真实身份",
+   "entry": "`history`、`session`、确认",
+   "criterion": "A→继续→分支→B 只用有效历史；旧卡不复活",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q14",
+   "serves": "P2-12",
+   "action": "六来源全部真实算／图／尾部事实到达",
+   "entry": "`multifile`、全部输入父源",
+   "criterion": "独立失败隔离；不混源单位／时间",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q15",
+   "serves": "P3-17",
+   "action": "清假设旧计划／brief／测试权威",
+   "entry": "`hypotheses`、测试作者",
+   "criterion": "无测试专用旧接口；H20／H30 有具名新落点",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q16",
+   "serves": "P5-26",
+   "action": "退休分类／作者／公开工具专属断言退出",
+   "entry": "旧 `intent`／终稿 proof 族",
+   "criterion": "Markdown、字面示例、混合目标仍可完成",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q17",
+   "serves": "E 类 56 项",
+   "action": "逐项补端到端独立判据",
+   "entry": "见 §7.6.4",
+   "criterion": "每项“通过”或具名“未闭合”",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q18",
+   "serves": "P5-28",
+   "action": "闭包：冻结候选→`full-offline`→分类表→HTTP＋浏览器",
+   "entry": "验收规程 §7／§8",
+   "criterion": "任何新增具名归因；HTTP／浏览器需授权",
+   "status": "open",
+   "evidence": []
+  },
+  {
+   "id": "Q19",
+   "serves": "P5-28",
+   "action": "七轮真实协议检验",
+   "entry": "统一验收 §6.3",
+   "criterion": "**须用户单独授权**（120 次／7200 秒）",
+   "status": "open",
+   "evidence": []
+  }
+ ],
+ "closed": [
+  {
+   "id": "P1-07",
+   "what": "宿主同会话直授；票据、跨会话、坏字节、未直授文件均拒",
+   "evidence": "见证 `test_host_source_grant` 10/10"
+  },
+  {
+   "id": "P3-06",
+   "what": "A05 逐成员披露证明退出（生产）",
+   "evidence": "生产退出，`presentation_scope` 1,067→428 行"
+  },
+  {
+   "id": "P4-01",
+   "what": "Markdown 入口切换；typed 通道／finalization／wrap-up 退出",
+   "evidence": "生产切换 + 入口族通过"
+  },
+  {
+   "id": "P4-02",
+   "what": "结算翻转：`complete = 审核接受覆盖 ∧ 无宿主缺口`",
+   "evidence": "生产替换"
+  },
+  {
+   "id": "P4-04",
+   "what": "数量硬门三处拒绝删除；未绑定数字交一次审核",
+   "evidence": "生产退出 + 核心族 187P／2xf"
+  },
+  {
+   "id": "P4-07",
+   "what": "块级保留／删除／同次有限纠正",
+   "evidence": "四个在位见证通过"
+  },
+  {
+   "id": "P4-11",
+   "what": "读取触发旧答载体",
+   "evidence": "载体落地 + 改写链通过"
+  },
+  {
+   "id": "能力域空洞",
+   "what": "未声明数据面的工具拒访工作区",
+   "evidence": "全 registry 扫描 + 成对见证"
+  },
+  {
+   "id": "300 轮提示",
+   "what": "强制总结提示删除，310 轮通用阀保留",
+   "evidence": "生产删除"
+  }
+ ]
+}
