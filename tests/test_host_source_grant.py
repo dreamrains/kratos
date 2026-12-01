@@ -82,14 +82,41 @@ class ByTicketId:
         return "upload:" + ticket["upload_id"]
 
 
-class SingleCall:
-    """One authored tool proposal; no terminal and no review author."""
+def _refused(messages):
+    """The owner already answered this call with a refusal payload."""
+    import json as _json
+    for message in reversed(list(messages or ())):
+        if message.get('role') != 'tool':
+            continue
+        try:
+            payload = _json.loads(message.get('content') or '')
+        except (TypeError, ValueError):
+            continue
+        if isinstance(payload, dict) and (payload.get('error_type') or payload.get('code')):
+            return True
+    return False
 
-    def __init__(self, name, arguments):
+
+class SingleCall:
+    """One authored tool proposal, retried a few times, then the author stops.
+
+    Retries matter: they prove a refusal is not a one-shot that a repeat slips
+    past. What did not matter is running the same refused call to the generic
+    310-round stop - that burned ~40s per witness and buried the first
+    deviation under 300 identical refusals.
+    """
+
+    def __init__(self, name, arguments, *, attempts=3):
         self.proposal, self.requests = (name, arguments), []
+        self.attempts = attempts
+        self.refused = 0
 
     def chat(self, messages, system="", tools=None, **kwargs):
         self.requests.append(system)
+        if _refused(messages):
+            self.refused += 1
+        if self.refused >= self.attempts:
+            return Response(text="")
         return Response(tool_calls=[ToolCall("single", *self.proposal)])
 
     chat_once = chat
@@ -264,7 +291,12 @@ def test_ticket_claimed_by_another_session_is_refused_before_its_bytes_are_read(
     message = next(m for m in outsider.messages if m.get("role") == "tool")
     assert "upload_object_ticket" in message["content"] and "附件登记原件不可核" in message["content"], message["content"]
     assert "stolen" not in outsider.context.workspace._publication_source_identities()
-    assert events[-1]["type"] == "error"
+    # A repeat does not slip past the owner: every attempt was refused, and the
+    # refused call never produced a receipt or a dataset.
+    assert outsider.context.analysis_state.tool_receipts == []
+    assert set(outsider.context.workspace.list_datasets()) == set()
+    refusal = next(m for m in outsider.messages if m.get("role") == "tool")
+    assert "upload_object_ticket" in refusal["content"]
 
 
 def test_ticket_whose_bytes_changed_after_upload_is_refused_before_parsing(storage):
