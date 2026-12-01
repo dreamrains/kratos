@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q33",
-      "serves": "B.6",
-      "action": "删历史图表执行分支；当前 writer 的安全反例继续在位",
-      "entry": "`test_publication_runtime_chart_artifact_writes`",
-      "criterion": "original_preimage历史writer执行分支与缺件skip退出当前collection，当前writer恶意标题／路径／manifest／并发失败反例保；独立sealed指纹oracle按实际职责核，不因出现exec批量删除",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q34",
       "serves": "B.7",
       "action": "同步 `m06_three_cards` 选择器到含作者参数的真实节点",
@@ -252,6 +243,11 @@
       "id": "B.5 测量不换作者",
       "what": "删除conftest的ADAPT_AUTHORS分支与AgentLoop.__setattr__钩子，删除measure_sdk_frames的环境开关；测量只挂真实LLMClient.transport记录，作者仍是测试自己构造的对象",
       "evidence": "test_sdk_metrics_no_author_swap 3条；实测无开关仍记录6帧main/publication_review交替"
+    },
+    {
+      "id": "B.6 历史图表分支",
+      "what": "删除original_preimage历史writer执行分支与缺件skip；当前writer的恶意标题／路径／无遗留文件反例保（两种入口×五种标题）。附带修Q28引入的拒绝路径类型回归",
+      "evidence": "该文件23/23全过；artifact+chart两文件由9失败降至7失败"
     }
   ]
 }

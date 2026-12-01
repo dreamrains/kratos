@@ -170,17 +170,14 @@ def test_chart_concurrent_publications_keep_successful_manifests_after_failure_s
 
 @pytest.mark.parametrize('route',['direct','registry'])
 @pytest.mark.parametrize('title',['../escape','..\\escape','C:\\outside','GMV/订单数','普通标题'])
-@pytest.mark.parametrize('writer',['original_preimage','current'])
-def test_chart_display_title_never_becomes_file_path_s3_chart_write(engine,monkeypatch,route,title,writer):
- import ast
+def test_chart_display_title_never_becomes_file_path_s3_chart_write(engine,monkeypatch,route,title):
+ # The historical preimage branch re-executed an old writer loaded from tmp/
+ # and skipped when that file was absent: it probed a writer that no longer
+ # exists and could not fail. The current writer's safety is what must hold.
  import plotly.graph_objects as go
  import data_agent.tools.visualization as v
  import data_agent.utils.atomic_files as atomic
  loop,cfg=engine;persist_original_data(loop,'chart_input',pd.DataFrame({'group':['A','B'],'amount':[10,20]}));chosen=v._save_chart
- if writer=='original_preimage':
-  original=Path('tmp/s3-chart-modes-20261014-r2/preimages/src/data_agent/tools/visualization.py')
-  if not original.is_file():pytest.skip('Original chart writer preimage missing: '+str(original))
-  raw=original.read_bytes();node=next(n for n in ast.parse(raw).body if isinstance(n,ast.FunctionDef) and n.name=='_save_chart');ns={};exec(compile(ast.Module(body=[node],type_ignores=[]),'original_writer_preimage','exec'),v.__dict__,ns);chosen=ns['_save_chart']
  targets=[];display=[];write_atomic=atomic.write_text_atomic
  def observe(fig,caption,metadata):display.append(fig.layout.title.text);return chosen(fig,caption,metadata)
  def stop_html(fig,file,*a,**kw):targets.append(str(file));raise OSError('safe interception before output write')
@@ -189,5 +186,5 @@ def test_chart_display_title_never_becomes_file_path_s3_chart_write(engine,monke
   # The current normal kernel persists request/dispatch JSON before drawing.
   assert path.resolve().is_relative_to((cfg.sessions_resolved/loop.session_id).resolve()) and path.suffix=='.json'
   return write_atomic(path,text)
- monkeypatch.setattr(v,'_save_chart',observe);monkeypatch.setattr(go.Figure,'write_html',stop_html);monkeypatch.setattr(atomic,'write_text_atomic',stop_atomic);p={'chart_type':'bar','data':'chart_input','x_col':'group','y_col':'amount','title':title};_,result=native_tool_receipt(loop,route,'create_chart',p,result_kind="tool");assert len(targets)==1 and display==[title];charts=(cfg.sessions_resolved/loop.session_id/'charts').resolve();bounded=Path(targets[0]).resolve().parent==charts;assert bounded==(writer=='current' or title=='普通标题');assert not list(charts.glob('*.html'))
- _save_chart_write_probe('title_'+writer+'_'+str(['../escape','..\\escape','C:\\outside','GMV/订单数','普通标题'].index(title))+'_'+route+'.json',{'input':p,'writer':writer,'target':targets[0],'display_title':display[0],'direct_owned_chart_child':bounded,'actual_writes':0,'result':str(result),'provider_calls':0,'original_probe_scope':'isolated original writer AST replay under current caller;not whole original source matrix'})
+ monkeypatch.setattr(v,'_save_chart',observe);monkeypatch.setattr(go.Figure,'write_html',stop_html);monkeypatch.setattr(atomic,'write_text_atomic',stop_atomic);p={'chart_type':'bar','data':'chart_input','x_col':'group','y_col':'amount','title':title};_,result=native_tool_receipt(loop,route,'create_chart',p,result_kind="tool");assert len(targets)==1 and display==[title];charts=(cfg.sessions_resolved/loop.session_id/'charts').resolve();bounded=Path(targets[0]).resolve().parent==charts;assert bounded;assert not list(charts.glob('*.html'))
+ _save_chart_write_probe('title_'+str(['../escape','..' + chr(92) + 'escape','C:' + chr(92) + 'outside','GMV/订单数','普通标题'].index(title))+'_'+route+'.json',{'input':p,'target':targets[0],'display_title':display[0],'direct_owned_chart_child':bounded,'actual_writes':0,'result':str(result),'provider_calls':0})

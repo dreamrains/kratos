@@ -182,6 +182,12 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
         payload=None
     if isinstance(payload,dict):
         if 'error_type' in payload or 'code' in payload:
+            if result_kind in ('native','tool'):
+                # A refused call still carries the producer's error result;
+                # the caller asked for a ToolResult, so give it that type.
+                from data_agent.tools.registry import ToolResult
+                return '', ToolResult(summary=json.dumps(payload, ensure_ascii=False), data=payload)
+            return '',payload
             return '',payload
         issue=(message or {}).get('tool_issue')
         if issue is not None:

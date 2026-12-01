@@ -1121,3 +1121,26 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 - 新增 `tests/test_sdk_metrics_no_author_swap.py` 三条：全仓（src／tests／scripts）无该开关字符串、conftest 无 `__setattr__` 钩子；指标在无替换下正常写出；给 `loop.client` 赋一个固定作者后读回仍是同一对象。
 - 实测：不设该开关、仅设 `DATA_AGENT_SDK_METRICS` 跑 m01 场景，仍记录 **6 帧**，用途序列 `main`／`publication_review` 交替，含 `system_bytes`／`request_bytes`／`request_tokens_estimate` 等字段——证明指标来自真实 SDK 装配。
 - `test_unknown_first_answer_review` 32 条保持通过。
+
+## 2026-12-02 Q33 实施记录：删除历史图表执行分支（B.6）
+
+### 已确认偏离
+
+`test_publication_runtime_chart_artifact_writes::test_chart_display_title_never_becomes_file_path_s3_chart_write` 的参数化含 `writer='original_preimage'`：它从 `tmp/s3-chart-modes-20261014-r2/preimages/...` 用 `ast` 取出旧 `_save_chart` 并 `exec` 执行；该原件缺失时 `pytest.skip`。这既测的是一个**已不存在的 writer**，又因缺件无法失败，属「缺件 skip 冒退休完成」。
+
+### 实现
+
+删除 `writer` 参数化与整个 `original_preimage` 分支（11 行），保留当前 writer 的安全反例：恶意标题（`../escape`、`..\escape`、`C:\outside`、含 `/` 的业务名、普通标题）× 两种入口（direct／registry），断言展示标题不被当作文件路径、写入落在本会话 `charts/` 内且无遗留 `.html`。
+
+### 附带修复（Q28 引入的真实回归）
+
+`native_tool_receipt` 在**调用被拒**时返回字典，即使调用方要求 `result_kind='tool'`／`native`。这使 `assert r.is_error` 崩溃（`'dict' object has no attribute 'is_error'`）。已让拒绝路径同样按 `result_kind` 返回 `ToolResult`。
+
+### 测定
+
+- `test_publication_runtime_chart_artifact_writes`：**23/23 全过**（含原 uuid_collision 两条基线通过项，修复前因上述回归失败）。
+- `test_artifact_publication_contracts`＋`test_chart_contract`：由 9 failed／109 passed 改善为 **7 failed／111 passed**。
+
+### 保留
+
+独立 sealed 指纹 oracle 按实际职责另行核验，未因其出现 `exec` 就批量删除。
