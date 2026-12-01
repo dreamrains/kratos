@@ -278,15 +278,17 @@ def test_the_page_rewind_entry_forks_the_chat_instead_of_truncating_it(engine):
     parent_two = load_session(first)
     assert len(parent_two['messages']) > len(parent_before['messages'])
 
-    # The page's rewind entry now posts /branch with the selected boundary.
-    # through_round=1 means "keep only the first round".
+    # The page's rewind entry posts /branch with the selected boundary.
+    # through_round=1 means "keep only the first round" and pre-fill the second.
     response = _client().post('/api/sessions/%s/branch' % first,
                               json={'branch_name': '回退至 Round 2', 'through_round': 1})
     assert response.status_code == 200, response.get_json()
     created = response.get_json()
     branch_id = created['session_id']
     assert branch_id != first
-    assert created['user_message'] == '统计 orders 的记录数。', created
+    # Selecting the second question keeps the first and pre-fills the second;
+    # the branch edits that turn instead of retyping it.
+    assert created['user_message'] == '再统计 orders 的记录数。', created
 
     branch = load_session(branch_id)
     assert len(branch['messages']) < len(parent_two['messages']), 'the branch keeps only the boundary prefix'
@@ -321,3 +323,33 @@ def test_a_boundary_beyond_the_history_is_refused(rw_branch_engine=None):
         assert not result.get('success') and result.get('error_type') == 'branch_boundary', result
     finally:
         config_module._config = saved
+
+
+def test_selecting_the_first_question_yields_an_empty_prefix_and_prefills_it(engine):
+    """Q40: the first question is a real boundary, not a refused zero.
+
+    Selecting question A must produce a branch with no inherited rounds and
+    pre-fill A itself; selecting B keeps A and pre-fills B. The page sends
+    ``through_round = index - 1`` for exactly this reason.
+    """
+    from data_agent.session.history import load_session
+
+    loop, _ = engine
+    _seed_session(loop, '统计 orders 的记录数。')
+    parent_id = loop.session_id
+
+    response = _client().post('/api/sessions/%s/branch' % parent_id,
+                              json={'branch_name': '回退至 Round 1', 'through_round': 0})
+    assert response.status_code == 200, response.get_json()
+    created = response.get_json()
+    assert created['user_message'] == '统计 orders 的记录数。', created
+    branch = load_session(created['session_id'])
+    # No inherited original question: the empty prefix is a real boundary.
+    assert not [m for m in branch['messages'] if m.get('role') == 'user'], branch['messages']
+    # The parent is untouched.
+    assert [m for m in load_session(parent_id)['messages'] if m.get('role') == 'user']
+
+    # A negative boundary stays refused; it is not another way to say "zero".
+    refused = _client().post('/api/sessions/%s/branch' % parent_id,
+                             json={'branch_name': 'x', 'through_round': -1})
+    assert refused.status_code == 400, refused.get_json()

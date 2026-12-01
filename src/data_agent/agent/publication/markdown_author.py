@@ -112,6 +112,10 @@ def _split(lines):
             index += 1
             continue
         if _BREAK.match(line.lstrip(' ')):
+            # A horizontal rule is the author's own text, not a paragraph break
+            # to drop: the published answer keeps it where it was written.
+            blocks.append({'kind': 'text', 'style': 'rule', 'line': index + 1,
+                           'text': line.lstrip(' ')})
             index += 1
             continue
         if _LIST_ITEM.match(line):

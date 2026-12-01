@@ -535,24 +535,34 @@ def read_canonical_prefix(session_id: str, reference: dict, marker: dict, *,
 def branch_session(parent_id: str, branch_name: str = "", *, through_round: int | None = None) -> dict:
     """Inherit chat only; analysis authority belongs to the new session.
 
-    ``through_round`` limits the inherited history to the first N original-question
-    rounds, which is what a user selecting an earlier boundary asks for. The
-    parent keeps its complete history and answers either way; the branch simply
-    starts from a shorter prefix of them.
+    ``through_round`` is the number of original-question rounds inherited. The
+    branch keeps that prefix and pre-fills the question the user branches *at* -
+    the round right after the inherited prefix. Selecting the first question
+    therefore yields an empty prefix and pre-fills that first question; selecting
+    the second keeps only the first and pre-fills the second. The parent keeps
+    its complete history and answers either way.
     """
     from copy import deepcopy
     parent_data = load_session(parent_id)
     if parent_data is None:
         return {"success": False, "message": f"Session {parent_id} not found"}
     conv = deepcopy(parent_data["messages"])
+    boundary_question = ""
     if through_round is not None:
-        if type(through_round) is not int or through_round < 1:
+        if type(through_round) is not int or through_round < 0:
             return {"success": False, "error_type": "branch_boundary",
-                    "message": "分支边界须为正整数轮次。"}
+                    "message": "分支边界须为非负整数轮次。"}
         rounds = conversation_rounds(conv)
         if through_round > len(rounds):
             return {"success": False, "error_type": "branch_boundary",
-                    "message": f"会话只有 {len(rounds)} 轮，无法从第 {through_round} 轮分支。"}
+                    "message": f"会话只有 {len(rounds)} 轮，无法从第 {through_round + 1} 轮分支。"}
+        # The question branched at is the first original question of the round
+        # just after the inherited prefix; it is pre-filled, not inherited.
+        if through_round < len(rounds):
+            for message in rounds[through_round]:
+                if message.get("role") == "user" and isinstance(message.get("content"), str):
+                    boundary_question = message["content"]
+                    break
         conv = [message for rnd in rounds[:through_round] for message in rnd]
     from data_agent.agent.publication.contracts import SCHEMA
     current = parent_data.get("publication_schema") == SCHEMA
@@ -593,18 +603,10 @@ def branch_session(parent_id: str, branch_name: str = "", *, through_round: int 
             get_project_manager().register_session(parent_data["project_name"], new_id)
         except Exception:
             logger.debug("Branch project binding unavailable", exc_info=True)
-    # The boundary round's original question pre-fills the new branch's input,
-    # so the user edits that turn instead of retyping it. The parent keeps the
-    # complete conversation either way.
-    user_message = ""
-    if through_round is not None:
-        kept = conversation_rounds(conv)
-        if kept:
-            for message in kept[-1]:
-                if message.get("role") == "user":
-                    content = message.get("content")
-                    user_message = content if isinstance(content, str) else ""
-                    break
+    # The question the user branched at pre-fills the new branch's input, so the
+    # user edits that turn instead of retyping it. The parent keeps the complete
+    # conversation either way.
+    user_message = boundary_question
     return {"success": True, "session_id": new_id, "parent_id": parent_id,
             "message_count": len(conv), "user_message": user_message}
 

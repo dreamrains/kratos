@@ -141,8 +141,8 @@ def create_branch(session_id: str):
     if not isinstance(name, str):
         return jsonify({"error": "branch_name 须为字符串。"}), 400
     through_round = data.get("through_round")
-    if through_round is not None and (type(through_round) is not int or through_round < 1):
-        return jsonify({"error": "through_round 须为正整数轮次。"}), 400
+    if through_round is not None and (type(through_round) is not int or through_round < 0):
+        return jsonify({"error": "through_round 须为非负整数轮次。"}), 400
     runs = getattr(current_app.config["agent_manager"], "runs", None)
     if runs is not None:
         run = runs.snapshot(session_id)

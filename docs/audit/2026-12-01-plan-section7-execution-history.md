@@ -1356,3 +1356,44 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 - Q39 行的 `service` 侧「空白／引用全扣／纯产品」三态已闭合；`live_review` 的块级空稿不再单列。
 
 ### 本项不涉及真实 Provider 调用
+
+## 2026-12-02 Q40 实施记录：会话操作与正式内容
+
+四个子项。前三项就地修复并留见证；第四项修了 `slot` 与 `claim_refs` 两处真实断点。
+
+### 首处偏离
+
+1. **分支边界与回填（原 Q22）。** 页面与 REPL 都传 `through_round = 选中轮次 - 1`，而 `branch_session` 要求 `>= 1`，所以选中第一问必然被拒。`user_message` 取自**保留前缀的末问**，选中第二问回填的却是第一问。既有 `test_the_page_rewind_entry_forks_the_chat_instead_of_truncating_it` 把错误的回填当作期望。
+2. **水平线被丢弃（原 Q24）。** `_split` 对 `_BREAK` 只做 `index += 1; continue`，作者的 `---` 不进任何块，正式正文里消失。
+3. **改写把产品移到正文后（原 Q24）。** `sections = ([interleaved] if not rewrite else [ordered] + sections)`：普通新答按位置交错，改写却把所有文字排前面、产品全部排后面。
+4. **排队项丢会话与附件（原 Q26）。** 页面 `queuedInput.push(text)` 只存字符串；排空后 `inputText = queued` 再 `sendMessage()`，附件票据与所属会话都丢失。
+5. **四类显示读缺失字段（原 Q27）。** `turns` 产出的展示行是 `{owner, path, role, text}`，`service` 却读 `row['slot']` 构造 `presentation_parts` 与默认位置匹配，并在同一处读 `row['claim_refs']`。两者都直接 `KeyError`，有配置的合法草稿无法发布。
+
+### 实现
+
+- `history.branch_session`：`through_round` 语义改为“继承的轮数”，允许 0；回填值是**被选中那一轮的**首个用户原问（`rounds[through_round]`），不是前缀末问。`sessions.py` 路由校验放宽为 `>= 0`。REPL 传参不变（本就 `-1`），语义随之正确。
+- `markdown_author._split`：水平线保留为 `{kind: 'text', style: 'rule', text: <原行>}`，位置不变。
+- `turns._prepare_terminal_draft`：取消改写的顺序特判，两种终稿都按作者位置交错（产品位置来自 `product_order`）。
+- `app.js`：排队项改为 `{sessionId, text, uploads}`；`_nextQueuedInput(sessionId)` 只取当前会话的项，其余保留；排空时恢复当时暂存的附件再发送。
+- `turns` 展示行补 `slot`（作者点的产品槽名），`service` 对 `claim_refs` 用 `setdefault([])`：展示选择不携带新 claim 引用，证据是位置属主。
+
+### 见证
+
+- `tests/test_session_branch_semantics.py::test_selecting_the_first_question_yields_an_empty_prefix_and_prefills_it`（新增）：`through_round=0` 得空前缀并回填首问；父会话不动；负值仍 400。
+- 同文件既有 `test_the_page_rewind_entry_...`：按新语义改为断言选中第二问回填第二问（原期望与计划判据相反）。
+- `tests/test_session_operations_and_display.py`（新增 5 条）：作者块顺序（引言→产品→解释→缩进代码→水平线→结尾）在待审草稿里保持；缩进代码保留自身文本、水平线不被丢弃；改写同样按位置；四类显示（标题／列标签／行标签／说明）都绑定到 `product_0` 的真实位置且带 `slot`；未提供产品的展示配置报 `presentation_product`；审核扣留开放文字时真实数值与产品自身必要说明仍在正式正文，冷读一致。
+- `tests/test_answer_draft_stream.py` 既有 5 条：草稿分片带标签、控制段不外泄、半写引用等待闭合、忙会话拒绝。
+
+### 整库对比（同候选，对照 detached `1057859a`）
+
+| 族 | 基线 | 本轮 |
+| --- | --- | --- |
+| `test_session_branch_semantics` + `test_session_operations_and_display` + `test_answer_draft_stream` + `test_calculation_declarations` | — | 56 passed |
+| `test_publication_runtime_semantics` + `_files` + `test_trusted_publication_runtime` + `test_trusted_publication_semantics` | 197 failed / 203 passed / 1 skipped | 194 failed / 206 passed / 1 skipped，**无新增失败** |
+
+### 具名未核（不并入本项）
+
+- **真实浏览器内的排队与草稿可见性**：本轮只核页面代码路径与 SSE 契约，未启动实际浏览器点击。计划要求的“走实际浏览器验证、保留早期草稿可见与正式版本先审后存”归 Q18 的浏览器证据链。
+- **压缩历史与含确认控件时的分支取值**：`conversation_rounds` 已把宿主确认控件归入其原问轮次，本轮未对压缩后的历史单独取一次边界。
+
+### 本项不涉及真实 Provider 调用

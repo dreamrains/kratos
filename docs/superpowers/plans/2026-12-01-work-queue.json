@@ -5,13 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q40",
-      "serves": "P1-03、P4-01／03／07／09／14、B.9（原 Q22、Q24、Q26、Q27）",
-      "action": "修分支回填、Markdown 与改写顺序、运行中输入和草稿归属，接通四类显示",
-      "entry": "history、sessions、repl、app.js、Loop／SSE、markdown_author、turns、service、renderer",
-      "criterion": "首问与后续问回填正确，审核到冷读保序。两会话排队及重试不串稿，四类显示生效并保必要说明回退"
-    },
-    {
       "id": "Q41",
       "serves": "B.1／B.2／B.4／B.5／B.7／B.8（原 Q28、Q29、Q31、Q32、Q35）",
       "action": "区分原生／注册器／自动执行，迁移真正写者和旧答断言，修 SDK 测量、七轮派发及评分",
@@ -72,8 +65,8 @@
     },
     {
       "id": "P4-01 Markdown 入口",
-      "what": "主作者可用 Markdown 结束，专用 typed 作者和强制收尾提示已退出。内部 purpose／runs 可用于块与引用。缩进、水平线及改写顺序归 Q40",
-      "evidence": "生产入口、普通围栏与解析见证"
+      "what": "主作者可用 Markdown 结束，专用 typed 作者和强制收尾提示已退出。内部 purpose／runs 可用于块与引用。缩进代码保留自身文本，水平线不再丢弃，普通新答与改写都按作者位置交错",
+      "evidence": "`test_session_operations_and_display`、生产入口与解析见证"
     },
     {
       "id": "P4-02 显式选品",
@@ -87,13 +80,13 @@
     },
     {
       "id": "P4-07 块级审核",
-      "what": "同次审核可以保留、删除及有限纠正内部块。空稿结算已闭合：审核接受不使空白草稿成为已答。正式顺序由 Q40 核",
-      "evidence": "块级在位正反见证与发布消费路径"
+      "what": "同次审核可以保留、删除及有限纠正内部块。空稿结算已闭合：审核接受不使空白草稿成为已答。正式顺序已闭合：审核到冷读按作者位置保序，扣留开放文字时真实值与必要说明仍在",
+      "evidence": "块级在位正反见证、`test_session_operations_and_display` 与发布消费路径"
     },
     {
       "id": "P4-09 草稿",
-      "what": "正文有带请求／轮次信息的草稿事件，页面有草稿标记。输入归属、控制声明和重试替换归 Q40",
-      "evidence": "草稿 SSE、页面消费与 `test_answer_draft_stream`"
+      "what": "正文有带请求／轮次信息的草稿事件，页面有草稿标记并隐藏控制声明。排队项固定当时文本、附件与所属会话，排空时只取本会话项并恢复附件。真实浏览器内的可见性归 Q18",
+      "evidence": "草稿 SSE、`test_answer_draft_stream` 与页面消费路径"
     },
     {
       "id": "P4-11 准确旧答",
@@ -142,7 +135,7 @@
     },
     {
       "id": "P1-03／P4-14 会话分支",
-      "what": "页面和 REPL 已接分支服务，退休的截断／撤销接线已删，父会话与实际副作用保留，忙会话返回 409。选择首问及后续轮的回填、压缩后轮次尚欠 Q40",
+      "what": "页面和 REPL 已接分支服务，退休的截断／撤销接线已删，父会话与实际副作用保留，忙会话返回 409。`through_round` 改为继承轮数并允许 0：选首问得空前缀并回填首问，选第二问只保留首问并回填第二问。压缩后轮次未单独取证",
       "evidence": "`test_session_branch_semantics` 的服务断言，另核页面、REPL 和 history 的消费者"
     },
     {

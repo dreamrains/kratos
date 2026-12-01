@@ -1035,8 +1035,9 @@ def _prepare_terminal_draft(loop, response):
             **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]}))
     interleaved = sorted([(position, section) for position, section in product_sections]
                          + ordered, key=lambda row: row[0])
-    # A rewrite keeps its single-product ordering contract.
-    sections = ([row for _, row in interleaved] if not rewrite else [row for _, row in ordered] + sections)
+    # Both a new answer and a rewrite of a named answer keep the author's own
+    # order: a product marker between two explanations stays between them.
+    sections = [row for _, row in interleaved]
     # The four approved display kinds, resolved onto positions this product
     # actually offers. A friendly title or label changes only the shown text;
     # it never renames a field, moves a value or invents a new position.
@@ -1052,17 +1053,20 @@ def _prepare_terminal_draft(loop, response):
             continue
         row = slots[slot]
         owner = {'kind': row['kind'], 'ref': row['ref']}
+        # The publisher identifies each display row by the product slot the
+        # author named; without it the owner/path/text row cannot be matched to
+        # a position it was written for.
         if 'title' in entry:
             # The product's own primary caption position ('来源与口径' / the
             # leading label the host prints for this claim).
-            presentation.append({'owner': owner, 'path': ['scope'], 'role': 'caption',
+            presentation.append({'slot': slot, 'owner': owner, 'path': ['scope'], 'role': 'caption',
                                  'text': entry['title']})
         if 'note' in entry:
-            presentation.append({'owner': owner, 'path': ['limitations', 0],
+            presentation.append({'slot': slot, 'owner': owner, 'path': ['limitations', 0],
                                  'role': 'limitation', 'text': entry['note']})
         for key, role in (('columns', 'column_label'), ('rows', 'row_label')):
             for field, text in (entry.get(key) or {}).items():
-                presentation.append({'owner': owner, 'path': [field], 'role': role,
+                presentation.append({'slot': slot, 'owner': owner, 'path': [field], 'role': role,
                                      'text': text})
     for issue in display_issues:
         local_issues.append(issue)

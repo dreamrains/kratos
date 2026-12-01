@@ -467,6 +467,10 @@ class PublicationService:
             if not owners:
                 continue
             row = dict(deepcopy(row), requirement_ids=list(owners))
+            # An author's display choice names a product and a position; it does
+            # not carry a new claim reference of its own. The position's owner
+            # is the evidence, so an absent list is empty rather than a key error.
+            row.setdefault('claim_refs', [])
             presentation_rows.append(row)
             spans = (text_unit_spans(row['text'],row['text_units']) if 'text_units' in row else
                      [{'start':0,'end':len(row['text'])}])

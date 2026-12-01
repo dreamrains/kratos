@@ -760,9 +760,14 @@ function chatApp() {
         // --- Chat ---
 
         queuedInput: [],
-        _nextQueuedInput() {
+        _nextQueuedInput(sessionId) {
+            // A queued item belongs to the session it was written in and to the
+            // attachments staged at that moment. An item from another session
+            // stays queued; it is never sent into the wrong conversation.
             this.queuedInput = this.queuedInput || [];
-            return this.queuedInput.length ? this.queuedInput.shift() : '';
+            const index = this.queuedInput.findIndex(item => item.sessionId === sessionId);
+            if (index < 0) return null;
+            return this.queuedInput.splice(index, 1)[0];
         },
 
         async sendMessage() {
@@ -771,7 +776,18 @@ function chatApp() {
             // A message written while a turn runs is queued, not refused and not
             // executed mid-turn. It starts as its own turn at the safe boundary.
             if (this.isLoading) {
-                this.queuedInput = [...(this.queuedInput || []), text];
+                // Queue the text and the attachments staged right now, together
+                // with the session it belongs to. A later queue entry from a
+                // different session can never consume this one's ticket.
+                const staged = this.uploadedFiles.map(file => ({
+                    upload_id: file.upload_id,
+                    filename: file.filename,
+                }));
+                this.queuedInput = [...(this.queuedInput || []), {
+                    sessionId: this.currentSessionId,
+                    text,
+                    uploads: staged,
+                }];
                 this.inputText = '';
                 this.showToast('已排队，本轮结束后自动发送');
                 return;
@@ -898,9 +914,16 @@ function chatApp() {
                 // A message queued during the run starts now, at the boundary
                 // where the previous turn has actually finished.
                 if (completedSessionId === this.currentSessionId) {
-                    const queued = this._nextQueuedInput();
+                    const queued = this._nextQueuedInput(completedSessionId);
                     if (queued) {
-                        this.inputText = queued;
+                        // Restore the staged attachments with the text they were
+                        // queued with; only the text alone would drop the ticket.
+                        this.uploadedFiles = (queued.uploads || []).map(file => ({
+                            upload_id: file.upload_id,
+                            filename: file.filename,
+                            status: 'done',
+                        }));
+                        this.inputText = queued.text || '';
                         this.sendMessage();
                     }
                 }
