@@ -5,15 +5,6 @@
  "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
  "queue": [
   {
-   "id": "Q01",
-   "serves": "P1-01／T-06",
-   "action": "把 `test_n2c_local_input_handoff` 的 8 个参数化节点从 `FixedAuthorizationClient` 迁走",
-   "entry": "该文件第 471 行起；父级 `state_updates` 已无活守卫，按 obsolete-record 载体重写",
-   "criterion": "8 节点不再 `NameError`；改载体或具名退出，新增失败 0",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q02",
    "serves": "P1-01／T-07",
    "action": "逐条判定 `test_confirmation_result_references` 的 10 个节点",
@@ -213,6 +204,11 @@
    "evidence": "载体落地 + 改写链通过"
   },
   {
+   "id": "P1-14 前半",
+   "what": "`_close_ledger_for_published_turn` 等退休消费者清除",
+   "evidence": "`src/` 0 引用"
+  },
+  {
    "id": "能力域空洞",
    "what": "未声明数据面的工具拒访工作区",
    "evidence": "全 registry 扫描 + 成对见证"
@@ -221,6 +217,11 @@
    "id": "300 轮提示",
    "what": "强制总结提示删除，310 轮通用阀保留",
    "evidence": "生产删除"
+  },
+  {
+   "id": "T-06／P1-01",
+   "what": "澄清卡见证改用真实工具 schema 与 scope 守卫；`parent_state` 按 P5-15 具名退出",
+   "evidence": "文件内 55F/88P→47F/95P"
   }
  ]
 }

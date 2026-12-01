@@ -466,9 +466,21 @@ def test_explicit_open_method_quote_requires_exact_uploaded_filename(engine, pre
         assert identity['source_origins'][0]['file_sha256']==ticket.sha256
 
 
-@pytest.mark.parametrize('fault', ['plain', 'group', 'parent_state', 'child_state',
+@pytest.mark.parametrize('fault', ['plain', 'group', 'child_state',
     'child_state_json', 'parent_mapping', 'child_mapping', 'child_upload_binding'])
 def test_local_ordinary_clarification_records_answers_without_state_or_data_authority(engine, fault):
+    """A clarification card records an answer; it grants no state or data authority.
+
+    NAMED WEAKENING (plan §3 P5-15, 2026-12-01): the former `parent_state` case is
+    retired from this parametrisation, not recorded as passing. It asserted that a
+    parent-level `state_updates` was refused with `execution_not_authorized`; that
+    refusal came from the C14 `parameter_limits` whitelist, which left production
+    with the authorization channel. `state_updates` remains a legitimate
+    `ask_user_question` field that the confirmation owner merges into the session
+    state after the user answers (runtime.py `apply_state_updates`), so no live
+    guard refuses it at dispatch and this file must not pretend one does. The
+    child-level cases below still witness that nested cards are stripped.
+    """
     import json
     from data_agent.agent.context import use_agent_context
     from data_agent.llm.client import ToolCall
@@ -489,31 +501,30 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
         if fault == 'child_upload_binding':child['upload_object_binding'] = {'dataset':'orders'}
         arguments = {'questions':json.dumps([child], ensure_ascii=False), 'confirmation_type':'file_scope'}
     frame = kernel_request_frame(loop, ['ask_user_question'], '分析 orders 的 amount 合计；请先让我确认来源，未确认前不要计算。')
-    permission={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':['confirmation'],'fields':None,'row_scope':None,'allow_derived':False} for _source_name in []],
-        'operations':['confirmation'],
-        'parameter_limits':[{'tool':'ask_user_question','parameter':key,'values':['']}
-            for key in ('state_updates','measurement_mapping')],
-        'files':[],
-        'method_limits':[],
-        'answer_refs':[],
-        'output_limits':[]}
-    author=FixedAuthorizationClient(permitted='all',business_scope=permission)
-    loop.auxiliary_llm_client=author
+    # The C14 authorization client and its parameter_limits whitelist retired with
+    # the authorization channel. The guard that replaced them for a parent-level
+    # state_updates or measurement_mapping is the tool's own argument schema, and
+    # the live boundary for a read is the session scope guard; both are probed
+    # below instead of asking an authorization model.
+    from data_agent.tools.registry import registry
+    import data_agent.tools.interaction  # noqa: F401  registers ask_user_question
+    tool = registry.get('ask_user_question')
+    assert tool is not None
     loop._grant_session_sources()
     frame=kernel_request_frame(loop,['ask_user_question'])
     state = loop.context.analysis_state
     before = deepcopy(state.to_dict())
     sources = loop.context.workspace._publication_source_identities()
-    allowed = fault not in {'parent_state', 'parent_mapping'}
+    schema_rejects = [e['path'] for e in tool.argument_errors(arguments)]
+    allowed = not schema_rejects
     with use_agent_context(loop.context):
         if allowed:
             require_session_scope(loop, 'ask_user_question', arguments)
         else:
-            with pytest.raises(ContractError) as rejected:
-                require_session_scope(loop, 'ask_user_question', arguments)
-            assert rejected.value.code == ('invalid_tool_arguments' if fault=='parent_mapping' else 'execution_not_authorized')
+            # A parent-level field never reaches dispatch: the schema names it.
+            expected = {'parent_state': ['state_updates'],
+                        'parent_mapping': ['measurement_mapping']}[fault]
+            assert schema_rejects[0] == expected, schema_rejects
         events = loop._invoke_tool(ToolCall('ordinary_' + fault, 'ask_user_question', arguments), 1, frame)
     assert loop.context.workspace._publication_source_identities() == sources
     assert state.stage == before['stage'] and state.active_scope == before['active_scope']
@@ -529,7 +540,7 @@ def test_local_ordinary_clarification_records_answers_without_state_or_data_auth
             assert not child_params.get('measurement_mapping') and not child_params.get('upload_object_binding')
     else:
         issues = [message['tool_issue'] for message in loop.messages if message.get('tool_issue')]
-        assert issues and (fault == 'parent_mapping' or issues[-1]['code'] == 'execution_not_authorized'), events
+        assert issues and issues[-1]['code'] == 'invalid_tool_arguments', events
         assert confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id) is None
 
 

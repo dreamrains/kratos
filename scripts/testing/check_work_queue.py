@@ -71,9 +71,12 @@ def _plan_closed(plan: str) -> list[dict]:
     section = plan.split('### 7.5 ')[1].split('### 7.6 ')[0]
     rows = []
     for line in section.split('\n'):
-        m = re.match(r'^\| (P[\w\-]+|能力域空洞|300 轮提示) \| ([^|]+) \| ([^|]+) \|$', line)
-        if m:
-            rows.append({'id': m.group(1), 'what': m.group(2).strip(), 'evidence': m.group(3).strip()})
+        m = re.match(r'^\| ([^|]+) \| ([^|]+) \| ([^|]+) \|$', line)
+        if not m:
+            continue
+        ident = m.group(1).strip()
+        if ident.startswith(('P', 'T', '能力', '300')):
+            rows.append({'id': ident, 'what': m.group(2).strip(), 'evidence': m.group(3).strip()})
     return rows
 
 

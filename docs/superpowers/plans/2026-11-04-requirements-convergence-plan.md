@@ -390,6 +390,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P1-14 前半 | `_close_ledger_for_published_turn` 等退休消费者清除 | `src/` 0 引用 |
 | 能力域空洞 | 未声明数据面的工具拒访工作区 | 全 registry 扫描 + 成对见证 |
 | 300 轮提示 | 强制总结提示删除，310 轮通用阀保留 | 生产删除 |
+| T-06／P1-01 | 澄清卡见证改用真实工具 schema 与 scope 守卫；`parent_state` 按 P5-15 具名退出 | 文件内 55F/88P→47F/95P |
 
 **已退出、只欠核验无新裁决入口（不新建）：** P2-04、P2-05、P2-08、P2-15、P5-01、P5-02、P5-05、P5-06、P5-09。这些的机制在 `src/` 均 0 引用（2026-12-01 实测），核验动作为 §7.6 的 Q-B 组。
 
@@ -409,7 +410,6 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q01 | P1-01／T-06 | 把 `test_n2c_local_input_handoff` 的 8 个参数化节点从 `FixedAuthorizationClient` 迁走 | 该文件第 471 行起；父级 `state_updates` 已无活守卫，按 obsolete-record 载体重写 | 8 节点不再 `NameError`；改载体或具名退出，新增失败 0 |
 | Q02 | P1-01／T-07 | 逐条判定 `test_confirmation_result_references` 的 10 个节点 | `turn_end=failed` 需先定位首个偏离 | 每条归因“fixture／生产／基线既有”，新增失败 0 |
 | Q03 | P1-14 | 补真实前序与一次效果的操作状态属主 | `prior_effect`／`operation_state` 在 `src/` 均 0 命中 | 同名同值不能代前序、独立动作不被旧缺口吞掉的成对见证 |
 | Q04 | P4-01 | 清测试侧 `purpose`／`runs` 尾部 | 约 166 文件含 `purpose`、74 含 `runs` | 按失败图逐族，新增失败 0 |
