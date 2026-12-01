@@ -468,16 +468,16 @@ def ask_user_question(
     # ── 解析单问题选项 ──
     parsed_options = []
     if options:
-        if isinstance(options, list):
-            parsed_options = [
-                opt if isinstance(opt, dict) else {"label": str(opt), "description": ""}
-                for opt in options
-            ]
-        else:
-            try:
-                parsed_options = json.loads(options)
-            except json.JSONDecodeError:
-                parsed_options = [{"label": opt.strip(), "description": ""} for opt in options.split(",")]
+        # The public schema requires an array, so the former "JSON string or
+        # comma separated list" fallbacks were unreachable through the real
+        # entry. They stayed as a second, looser parser behind the contract; it
+        # is removed rather than kept as a compatibility branch.
+        if not isinstance(options, list):
+            raise ContractError('invalid_tool_arguments', 'options 须为数组。', path=['options'])
+        parsed_options = [
+            opt if isinstance(opt, dict) else {"label": str(opt), "description": ""}
+            for opt in options
+        ]
 
     # 统一使用 suspension 模式（CLI 和 Web）
     raise UserConfirmationRequired(

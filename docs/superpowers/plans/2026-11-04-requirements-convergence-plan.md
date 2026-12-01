@@ -398,6 +398,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P5-15／P5-16 读域正负见证 | 核验：`test_host_source_grant` 10 条 + `test_capability_domain_guard` 4 条已构成成对正负见证（合法读取／跨会话拒／坏字节拒／未直授拒／未声明数据面拒／声明后按数据集校验） | 14/14 通过 |
 | P2-13 transforms 复跑 | 整文件 18F／153P；对冻结 171 可比节点**修复 0、新增 0**（完全一致），对公平基线修复 9、新增 0 | `tmp/r/q06` |
 | T-05／310 轮守卫 | 新增在位见证：永不终止的回合必须在第 310 轮被通用停止，报错而非 completed | `test_generic_round_stop` 1/1 |
+| T-04／test_interaction | 10 处 `DID NOT RAISE` 查明是测试传 JSON 字符串而 schema 要求数组；删除工具内不可达的宽松解析分支；3 个测该分支的用例具名退出 | 42P/10F → **49P/0F**；连带族 0 新增 |
 
 **已退出、只欠核验无新裁决入口（不新建）：** P2-04、P2-05、P2-08、P2-15、P5-01、P5-02、P5-05、P5-06、P5-09。这些的机制在 `src/` 均 0 引用（2026-12-01 实测），核验动作为 §7.6 的 Q-B 组。
 
@@ -420,7 +421,6 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | Q08 | T-01 | **已试做并回退，需单独立项**：按附录 B.1 给属主加 `on_dispatch` 钩子并让夹具走 `_invoke_tool`，实测等价性不成立 | 试做结果：`test_source_unit_statistics` 22F/2P 与 HEAD 一致（等价），但 `test_native_source_catalog` 4F/6P → 6F/4P。根因是属主向 `loop.messages` 追加 tool 消息而调用方不写配对的 assistant 消息，被 `drop_orphan_tool_messages` 判为 orphan 丢弃；原 direct 分支刻意不追加消息来避免这一点。B.1 本身写明范围是 593 处／121 文件，须测试侧同步处理消息配对，不是局部改动 | **已回退，工作树与 HEAD 一致**；需按 B.1 整体立项，不得在首包尾部未闭合时零散推进 |
 | Q09 | T-02 | 核验"正文观察器按查询创建解析器"是否有实际落点 | 全库搜 `Parser()`／`parse_author_markdown` 的重复实例化与 `observe_*` 观察器：`sdk_roundtrip.observe_roundtrips` 每个物理响应只解析一次（`assert not row.get("decoded")`），`review_observation.observe_review` 无解析器实例；**未找到"每次观察新建解析器"的实现** | 核验结论：无对应实现，可能已被此前重构消解；不硬造改动 |
 | Q10 | T-03 | 核验"测量脚本经 `AgentLoop.__setattr__` 偷换作者"是否有实际落点 | `scripts/` 全目录搜 `setattr`／`loop.client=`／`auxiliary_llm_client=` 均 0 命中；`measure_sdk_frames.py` 不引用 `AgentLoop`；现行测试一律经 `AgentManager(client_factory=...)` 注入，**这已是公开作者入口** | 核验结论：无对应实现，不硬造改动 |
-| Q11 | T-04 | `test_interaction` 10 处 `DID NOT RAISE` | fixture suspension 短路 | 以 suspension 载体重写；改前确认不改红现有通过 |
 | Q12 | P5-11 | C04 推理强度：配置→保存→重开→请求消费 | `config`、GET/POST、`LLMClient` | 全链见证；未填／不支持明确，不默认降档 |
 | Q13 | P1-03＋P4-14 | 回退改为会话分支；冷恢复按当前真实身份 | `history`、`session`、确认 | A→继续→分支→B 只用有效历史；旧卡不复活 |
 | Q14 | P2-12 | 六来源全部真实算／图／尾部事实到达 | `multifile`、全部输入父源 | 独立失败隔离；不混源单位／时间 |

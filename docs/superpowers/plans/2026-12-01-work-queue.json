@@ -32,15 +32,6 @@
    "evidence": []
   },
   {
-   "id": "Q11",
-   "serves": "T-04",
-   "action": "`test_interaction` 10 处 `DID NOT RAISE`",
-   "entry": "fixture suspension 短路",
-   "criterion": "以 suspension 载体重写；改前确认不改红现有通过",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q12",
    "serves": "P5-11",
    "action": "C04 推理强度：配置→保存→重开→请求消费",
@@ -198,6 +189,11 @@
    "id": "T-05／310 轮守卫",
    "what": "新增在位见证：永不终止的回合必须在第 310 轮被通用停止，报错而非 completed",
    "evidence": "`test_generic_round_stop` 1/1"
+  },
+  {
+   "id": "T-04／test_interaction",
+   "what": "10 处 `DID NOT RAISE` 查明是测试传 JSON 字符串而 schema 要求数组；删除工具内不可达的宽松解析分支；3 个测该分支的用例具名退出",
+   "evidence": "42P/10F → **49P/0F**；连带族 0 新增"
   }
  ]
 }
