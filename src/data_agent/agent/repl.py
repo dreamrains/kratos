@@ -751,7 +751,7 @@ def run_repl() -> None:
     CMD.register("project",cmd_project,"空间新建、列表；select 在所选空间新建会话")
 
     def cmd_rewind(args: str):
-        from data_agent.session.history import rewind_session,load_canonical_history,conversation_rounds
+        from data_agent.session.history import load_canonical_history,conversation_rounds
         from data_agent.session.public_messages import _expanded_public_history
         from data_agent.web.run_state import RunStates,ACTIVE
         runs=RunStates()
@@ -763,14 +763,6 @@ def run_repl() -> None:
             return None
         if status in ACTIVE | {'unknown'}:
             console.print('[red]会话仍在执行、停止中或运行状态未确定，未回退或恢复。[/red]')
-            return None
-        if args.strip().lower() == 'undo':
-            try:
-                rewind_session(loop.session_id,loop=loop,undo=True,runs=runs)
-            except (OSError,ValueError) as error:
-                console.print(f'[red]未恢复：{error}[/red]')
-            else:
-                console.print('[green]已恢复准确的回退前对话与业务状态[/green]')
             return None
         snapshot=load_canonical_history(loop.session_id)
         messages=_expanded_public_history(snapshot.messages,loop.session_id,strict=True)
@@ -833,26 +825,23 @@ def run_repl() -> None:
             console.print("[dim]已取消[/dim]")
             return None
 
-        try:
-            result=rewind_session(loop.session_id,round_num,loop,runs=runs,
-                expected_history_revision=snapshot.revision,expected_history_sha256=snapshot.sha256)
-        except (OSError,ValueError,LookupError) as error:
-            console.print(f'[red]未回退：{error}[/red]')
+        # Going back forks the conversation. The current session keeps its
+        # messages, accepted answers and real effects; the branch inherits only
+        # the still-valid prefix and continues there.
+        result=branch_session(loop.session_id,f'回退至 Round {round_num}',
+                              through_round=round_num-1)
+        if not result.get('success'):
+            console.print(f"[red]未回退：{result.get('message','')}[/red]")
             return None
         user_msg_text=result['user_message']
-        console.print(f"[green]已回退到 Round {round_num} 之前，删除了 {result['removed']} 条消息[/green]")
-        console.print('[dim]完整快照已保存；若历史、来源和确认未变，可用 /rewind undo 恢复[/dim]')
+        console.print(f"[green]已从 Round {round_num} 创建分支 {result['session_id']}，原会话保留[/green]")
+        console.print(f"[dim]使用 /resume {result['session_id']} 切换到该分支继续[/dim]")
 
-        # Return the user message as chat input for re-editing
+        # The boundary question is shown so the user can edit it in the branch.
+        # Sending it here would append to the parent, which stays unchanged.
         if user_msg_text:
-            console.print(f"\n[cyan]原始消息：[/cyan]{user_msg_text[:200]}")
-            console.print("[dim]修改后发送；留空返回命令行[/dim]")
-            try:
-                edited = _repl_input("data-agent >> ").strip()
-            except (EOFError, KeyboardInterrupt):
-                return None
-            if edited:
-                return edited
+            console.print('该轮原始消息：' + user_msg_text[:200])
+            console.print("[dim]切到分支后修改并发送；本会话保持不变。[/dim]")
         return None
 
     # Register all commands
@@ -869,7 +858,7 @@ def run_repl() -> None:
     CMD.register("history", cmd_history, "查看历史分析记录")
     CMD.register("artifacts", cmd_artifacts, "列出或删除会话输出物")
     CMD.register("skill", cmd_skill, "查看静态方法材料")
-    CMD.register("rewind", cmd_rewind, "回退对话到之前的状态")
+    CMD.register("rewind", cmd_rewind, "从历史某轮创建分支并继续")
 
     def cmd_branch(args: str):
         result = branch_session(loop.session_id, args.strip())

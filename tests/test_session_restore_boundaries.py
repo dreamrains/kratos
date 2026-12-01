@@ -138,14 +138,25 @@ def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(eng
     rounds=conversation_rounds(loop.messages)
     assert len(rounds)==2 and '原问题A' in repl._format_round_for_rewind(1,rounds[0])
     assert '内部控制回复' not in repl._format_round_for_rewind(1,rounds[0])
-    commands=iter(['/rewind','2','y','','exit'])
+    commands=iter(['/rewind','2','y','exit'])
     monkeypatch.setattr(repl,'AgentLoop',lambda **kw:loop)
     monkeypatch.setattr(repl,'list_sessions',lambda:[])
     monkeypatch.setattr(repl,'_repl_input',lambda *a,**kw:next(commands))
     repl.run_repl()
-    actual=load_canonical_history(loop.session_id).messages
-    assert actual==rounds[0] and loop.messages==actual
+    # CLI /rewind forks instead of truncating: the original session keeps both
+    # rounds, and the branch carries the same one-round prefix (the confirmation
+    # control still belongs to its original question).
+    parent=load_canonical_history(loop.session_id).messages
+    assert len(conversation_rounds(parent))==2, 'the parent must not be truncated'
+    from data_agent.session.history import list_branches,load_session
+    branches=list_branches(loop.session_id)
+    assert len(branches)==1, branches
+    actual=load_session(branches[0]['session_id'])['messages']
     assert len(conversation_rounds(actual))==1
+    first_round=conversation_rounds(actual)[0]
+    controls=[m for m in first_round if m.get('confirmation_request_id')]
+    assert len(controls)==1 and controls[0]['confirmation_request_id']=='original_a'
+    assert any(m.get('content')=='原问题A' for m in first_round)
 
 
 @pytest.mark.parametrize('status',['running','cancelling','unknown'])

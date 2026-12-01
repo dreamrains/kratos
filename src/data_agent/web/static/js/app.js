@@ -444,21 +444,26 @@ function chatApp() {
 
         async _doRewind(roundIndex) {
             try {
-                const res = await fetch(`/api/sessions/${this.currentSessionId}/rewind`, {
+                // Going back forks the conversation at that boundary: the parent
+                // keeps its messages and accepted answers, and the branch
+                // inherits only the still-valid prefix. No data, receipt,
+                // confirmation or authority is copied or rolled back.
+                const res = await fetch(`/api/sessions/${this.currentSessionId}/branch`, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ round: roundIndex }),
+                    body: JSON.stringify({ branch_name: `回退至 Round ${roundIndex}`, through_round: roundIndex - 1 }),
                 });
                 const data = await res.json();
                 if (res.ok) {
-                    const sid = this.currentSessionId;
-                    delete this._sessionStates[sid];
+                    const parentId = this.currentSessionId;
+                    const newId = data.session_id || parentId;
+                    delete this._sessionStates[parentId];
                     this.currentSessionId = null;
-                    await this.switchSession(sid);
+                    await this.switchSession(newId);
                     if (data.user_message) {
                         this.inputText = data.user_message;
                     }
-                    this.showToast(`已回滚到 Round ${roundIndex}`);
+                    this.showToast(`已从 Round ${roundIndex} 创建分支，原会话保留`);
                 } else {
                     alert(data.message || data.error || '回退失败');
                 }

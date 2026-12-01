@@ -141,13 +141,16 @@ def create_branch(session_id: str):
     name = data.get("branch_name") or ""
     if not isinstance(name, str):
         return jsonify({"error": "branch_name 须为字符串。"}), 400
+    through_round = data.get("through_round")
+    if through_round is not None and (type(through_round) is not int or through_round < 1):
+        return jsonify({"error": "through_round 须为正整数轮次。"}), 400
     runs = getattr(current_app.config["agent_manager"], "runs", None)
     if runs is not None:
         run = runs.snapshot(session_id)
         if run.get("status") in {"running", "cancelling", "unknown"}:
             return jsonify({"error": "session_busy", "run_state": run,
                             "message": "会话仍在执行、停止中或运行状态未确定，未创建分支。"}), 409
-    result = branch_session(session_id, name)
+    result = branch_session(session_id, name, through_round=through_round)
     if not result.get("success"):
         return jsonify(result), 400
     return jsonify(result)

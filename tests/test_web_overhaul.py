@@ -359,7 +359,9 @@ class TestRewindUI:
 
     def test_show_toast_after_rewind(self, js):
         assert "showToast" in js
-        assert "已回滚到 Round" in js
+        # Q22: going back forks; the toast says so and the parent is preserved.
+        assert "已从 Round" in js and "原会话保留" in js
+        assert "已回滚到 Round" not in js
 
 
     def test_live_user_turn_round_index_is_one_based(self, js):

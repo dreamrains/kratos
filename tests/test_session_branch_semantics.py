@@ -254,3 +254,70 @@ def test_request_b_runs_in_the_branch_and_not_in_the_parent(tmp_path, monkeypatc
     parent_messages = load_session('branch_parent')['messages']
     assert len(parent_messages) == parent_requests
     assert not any('在分支里统计' in str(m.get('content')) for m in parent_messages)
+
+
+def test_the_page_rewind_entry_forks_the_chat_instead_of_truncating_it(engine):
+    """Q22: the actual page button must reach the branch path, not /rewind.
+
+    A→continue→select an earlier boundary→B: the branch keeps only the history
+    up to that boundary, the parent keeps everything, its accepted answer and
+    its real effects, and B writes into the branch alone.
+    """
+    from data_agent.session.history import load_session
+    loop, _ = engine
+    _seed_session(loop, '统计 orders 的记录数。')
+    first = loop.session_id
+    parent_before = load_session(first)
+
+    # Continue the parent with a second real turn.
+    from tests.test_trusted_publication_semantics import execute
+    from tests.support.publication_runtime import request
+    request(loop, '再统计 orders 的记录数。', {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
+    execute(loop, 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': []})
+    loop._auto_save()
+    parent_two = load_session(first)
+    assert len(parent_two['messages']) > len(parent_before['messages'])
+
+    # The page's rewind entry now posts /branch with the selected boundary.
+    # through_round=1 means "keep only the first round".
+    response = _client().post('/api/sessions/%s/branch' % first,
+                              json={'branch_name': '回退至 Round 2', 'through_round': 1})
+    assert response.status_code == 200, response.get_json()
+    created = response.get_json()
+    branch_id = created['session_id']
+    assert branch_id != first
+    assert created['user_message'] == '统计 orders 的记录数。', created
+
+    branch = load_session(branch_id)
+    assert len(branch['messages']) < len(parent_two['messages']), 'the branch keeps only the boundary prefix'
+    # The parent is untouched: byte-identical messages and the same real effect.
+    parent_after = load_session(first)
+    assert parent_after['messages'] == parent_two['messages']
+    # The branch inherits the chat prefix but no authority of its own.
+    assert loop.context.workspace.get('orders') is not None
+
+    # The branch's own analysis state is empty: it inherits chat, not authority.
+    # Reading it cold avoids replacing the parent's live execution context,
+    # which the host refuses on purpose.
+    from data_agent.agent.analysis_state import load_analysis_state
+    branch_state = load_analysis_state(branch_id)
+    assert branch_state.tool_receipts == [] and branch_state.accepted_answers == []
+
+
+def test_a_boundary_beyond_the_history_is_refused(rw_branch_engine=None):
+    """Q22: an impossible boundary is a refusal, not a silent full copy."""
+    from data_agent.session.history import branch_session
+    import tempfile, pathlib
+    from data_agent import config as config_module
+    from data_agent.config import AgentConfig
+    from data_agent.session.history import save_session
+    saved = config_module._config
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    config_module._config = AgentConfig(PROJECT_DIR=tmp / 'p', SESSIONS_DIR=tmp / 's')
+    try:
+        save_session([{'role': 'user', 'content': 'only one question'},
+                      {'role': 'assistant', 'content': 'answer'}], 'boundary_parent')
+        result = branch_session('boundary_parent', 'x', through_round=5)
+        assert not result.get('success') and result.get('error_type') == 'branch_boundary', result
+    finally:
+        config_module._config = saved
