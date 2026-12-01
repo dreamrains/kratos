@@ -51,26 +51,63 @@ def declare_goal_deliveries(loop, specs):
 
 
 def install_declared_deliveries(loop,declarations):
-    from data_agent.agent.delivery_contracts import OPEN_KINDS
+    """Register this test's own declared deliveries; write no retired product field.
+
+    The obligation ledger that once carried ``request_obligations`` and
+    ``necessary_deliveries`` left production with P1-01 (0 references remain),
+    and the live carrier is the receipt's ``execution_deliveries``, written by
+    each producer's own ``declare`` callable when the tool actually runs.
+    A test that declares an independent business oracle therefore needs its own
+    register, kept on the fixture's loop, with the same accumulation the
+    product used to have: a declaration is appended once and never replaces an
+    earlier one, and re-declaring an existing id keeps that delivery unchanged.
+    Readers take the accumulated list from :func:`declared_unit_deliveries`.
+    """
     from data_agent.agent.request_requirements import target_datasets
     state=loop.context.analysis_state
+    register=declared_deliveries(loop)
     for req in state.answer_requirements:
         owned=[d for d in declarations if d['requirement_id']==req['id']]
         if owned:
-            if req.get('request_root'):
-                current=req.setdefault('request_obligations',[])
-                for delivery in owned:
-                    origin={'delivery':deepcopy(delivery),'source':{'start':0,'end':len(req['original_text'])},
-                        'kind':'operation' if delivery['kind']=='operation' else 'explanation' if delivery['kind'] in OPEN_KINDS else 'result'}
-                    if origin not in current:current.append(origin)
-            else:
-                current=req.setdefault('necessary_deliveries',[])
-                current.extend(d for d in owned if d not in current)
+            current=register.setdefault(req['id'],[])
+            for delivery in owned:
+                if delivery['id'] not in {d['id'] for d in current}:
+                    current.append(deepcopy(delivery))
         expected=req.setdefault('source_data_identities',{})
         for name in sorted(set(target_datasets(req))|{n for d in owned for n in d['scope'].get('datasets',())}):
             identity=loop.context.workspace._publication_data_identity(name)
             if identity and name not in expected:expected[name]=identity
     state.save()
+
+
+def declared_deliveries(loop):
+    """The fixture's accumulated declared deliveries, one list per requirement.
+
+    Kept on the loop and mirrored by session id so support helpers that only
+    receive a snapshot can read the same register. Nothing here enters product
+    state or a saved file.
+    """
+    register=getattr(loop,'_declared_deliveries',None)
+    if register is None:
+        register={}
+        loop._declared_deliveries=register
+    session_id=getattr(loop,'session_id',None)
+    if session_id:
+        _SESSION_REGISTERS[session_id]=register
+    return register
+
+
+_SESSION_REGISTERS={}
+
+
+def declared_unit_deliveries(loop,requirement_id):
+    """Every delivery this fixture declared for one requirement, in order."""
+    return list(declared_deliveries(loop).get(requirement_id, ()))
+
+
+def declared_unit_deliveries_for_session(session_id,requirement_id):
+    """The same accumulation, read by session for snapshot-only support helpers."""
+    return list((_SESSION_REGISTERS.get(session_id) or {}).get(requirement_id, ()))
 
 
 def comparison_goal_deliveries(dataset, metrics, period_a, period_b):

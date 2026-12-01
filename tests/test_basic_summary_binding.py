@@ -82,7 +82,7 @@ def test_described_table_renders_only_packet_bound_observations(engine):
     answer=compose_component(PublicationService(snapshot), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
     # The accepted claims are the products the fixed draft selected (no host-mandatory claim_ids).
     from tests.support.component_drafts import selected_product_ids
-    chosen=selected_product_ids(snapshot.as_dict())
+    chosen=selected_product_ids(snapshot.as_dict(),loop=loop)
     assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={c["id"] for c in snapshot.as_dict()["claims"] if c["id"] in chosen["claim"]}
     # The terminal's numeric display field retired with the typed channel. The
     # same guarantee now holds where it matters: the host binds the current

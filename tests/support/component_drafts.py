@@ -106,7 +106,7 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
                 product_gaps=gaps,catalogue_rows=rows)
             # The fixed author names the products its authored specs describe. The
             # choice enters through the public binding input; the host registers no duty.
-            for rid,chosen in authored_products(state,rows).items():
+            for rid,chosen in authored_products(state,rows,loop).items():
                 binding=bindings.setdefault(rid,{})
                 for kind,key in (('claim','claim_ids'),('artifact','artifact_ids'),('effect','effect_ids')):
                     binding[key]=list(dict.fromkeys([*binding.get(key,()),*chosen[kind]]))
@@ -124,20 +124,24 @@ def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_ref
         confirmation_refs=list(confirmation_refs))
 
 
-def authored_products(state, rows):
+def authored_products(state, rows, loop=None):
     """Products matching the specs the fixed author wrote (test-side only).
 
-    The authored specs stay in the analysis state as inert fixture data. The
-    host reads no duty from them; this helper only names what the author shows.
+    The authored deliveries live in the fixture's own register, not in product
+    state (the obligation ledger that once carried them left production with
+    P1-01). Without a loop the same register is read by session id.
     """
     from data_agent.agent.delivery_contracts import OPEN_KINDS
     from data_agent.agent.publication.deliveries import matches
     from data_agent.agent.request_requirements import admitted_business_receipts
+    from tests.support.plan_inputs import declared_unit_deliveries, declared_unit_deliveries_for_session
     result = {}
+    session_id=getattr(state,'session_id',None)
     for req in state.answer_requirements:
         if req.get('lifecycle_status') != 'active':
             continue
-        proposals = [origin['delivery'] for origin in req.get('request_obligations', ())]
+        proposals=(declared_unit_deliveries(loop, req['id']) if loop is not None
+                   else declared_unit_deliveries_for_session(session_id, req['id']))
         if not proposals:
             continue
         business = req.get('business_requirement_id', req['id'])
@@ -170,7 +174,7 @@ def _live_state(session_id):
         return None
 
 
-def authored_selection(host, state=None):
+def authored_selection(host, state=None, loop=None):
     """The fixed author's choice for one snapshot: its specs matched on the snapshot.
 
     The specs stay in the analysis state as inert fixture data; the host reads no
@@ -182,12 +186,12 @@ def authored_selection(host, state=None):
     if state is None:
         return {}
     rows = catalogue(host['claims'], host['artifacts'], host.get('effects', []), state=state)
-    return authored_products(state, rows)
+    return authored_products(state, rows, loop)
 
 
-def selected_product_ids(host, state=None):
+def selected_product_ids(host, state=None, loop=None):
     """{kind: refs} the fixed author names for a snapshot: bound ids plus its own matches."""
-    selection = authored_selection(host, state)
+    selection = authored_selection(host, state, loop)
     chosen = {'claim': set(), 'artifact': set(), 'effect': set()}
     for requirement in host['requirements']:
         for kind in chosen:

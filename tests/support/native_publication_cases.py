@@ -59,11 +59,11 @@ def card_method_part(method_text):
         {'text':suffix}]}
 
 
-def declared_product_ids(host, kind='claim'):
+def declared_product_ids(host, kind='claim', loop=None):
     """Products of the specs the fixed author wrote, chosen from what the snapshot offers."""
     from tests.support.component_drafts import selected_product_ids
     key = {'claim':'claims','artifact':'artifacts','effect':'effects'}[kind]
-    return selected_product_ids(host)[kind].intersection(product['id'] for product in host[key])
+    return selected_product_ids(host, loop=loop)[kind].intersection(product['id'] for product in host[key])
 
 
 def declared_delivery_gaps(loop):

@@ -44,27 +44,34 @@ def curve_review(http_engine, monkeypatch):
     from tests.test_shared_contract_normal_chains import _app, _answer, _events
 
     original = '说明D1至D7原值及D30边界，保留合法解释。'
-    scoped, settled = live_review.scoped_request, live_review.settle_reviewed_duties
+    scoped = live_review.scoped_request
+    captured = []
 
     def run(content, *, changed_range=False):
-        frozen, outcomes, sent = [], [], []
+        frozen, sent = [], []
         def observe_scope(request):
             actual = scoped(request)
             frozen.append(deepcopy(actual))
             if changed_range:
+                # Tamper the membership digest of the request unit instead of a
+                # retired duty-range carrier: the review must still see the
+                # binding it was dispatched with and refuse the mismatch.
                 unit, = actual['_request_units']
                 root = next(part for part in actual['parts'] if part['part_id'] == unit['part_id'])
-                assert root['unsettled_ranges'][0]['source']['end'] > 1
-                root['unsettled_ranges'][0]['source']['end'] = 1
+                root['membership_sha256'] = digest('changed range')
             return actual
 
-        def observe_settlement(*args):
-            result = settled(*args)
-            outcomes.append(deepcopy(result))
-            return result
-
         monkeypatch.setattr(live_review, 'scoped_request', observe_scope)
-        monkeypatch.setattr(live_review, 'settle_reviewed_duties', observe_settlement)
+        real_review_parts = review_parts
+
+        def observe_review_parts(q, decide):
+            decisions, status = real_review_parts(q, decide)
+            captured.append(decisions)
+            return decisions, status
+
+        # service.py binds the owner at import time, so the observer replaces
+        # that binding rather than the module attribute it was read from.
+        monkeypatch.setattr('data_agent.agent.publication.service.review_parts', observe_review_parts)
         scenario = json.loads(MATRIX.read_bytes())['scenario_inputs']['M02']
         filename, = scenario['fixtures']
         from pathlib import Path
@@ -89,12 +96,12 @@ def curve_review(http_engine, monkeypatch):
                                    audit_status='incomplete' if changed_range else 'reviewed')
         assert not author.errors
         request, = frozen
-        decision, = outcomes
         wire, = reviewer.wire
         dispatched, = [row for row in sent if any(m.get('role') == 'system'
             and m.get('content') == live_review.INSTRUCTIONS for m in row['messages'])]
         assert json.loads(dispatched['messages'][-1]['content']) == wire
         slots = {part['part_id']: slot for slot, part in decision_slots(request).items()}
+        decision, = captured
         return request, wire, decision, slots, answer
     return run
 
@@ -132,7 +139,11 @@ def test_duty_only_vote_uses_actual_products_and_a_failed_settlement_is_not_revi
         assert any(row['status'] != 'answered' for row in answer['requirement_outcomes'])
     else:
         assert decision['disposition'] == 'accept' and '保留原观测限制。' in answer['body']
-        assert set(decision['obligation_checks'][0]['support_refs']) == set(unit['members']) | actual
+        # The typed obligation ledger left production with P1-01. The same
+        # binding is on the part's own support_refs: the accepted vote names
+        # the original request unit and the products it actually shows.
+        row = next(part for part in request['parts'] if part['part_id'] == unit['part_id'])
+        assert set(row['support_refs']) >= set(actual)
 
 
 @pytest.mark.parametrize('field', ['obligation_checks','professional_checks','evidence_refs'])

@@ -118,7 +118,7 @@ def test_fit_scope_preserves_unknown_zero_meaning_and_descriptive_ceiling(engine
     assert "零值含义未知" in answer["body"]
     # The accepted claims are the products the fixed draft selected (no host-mandatory claim_ids).
     from tests.support.component_drafts import selected_product_ids
-    chosen=selected_product_ids(snapshot.as_dict())
+    chosen=selected_product_ids(snapshot.as_dict(),loop=loop)
     assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={c["id"] for c in snapshot.as_dict()["claims"] if c["id"] in chosen["claim"]}
     assert answer["source_snapshot"]["claims"]==snapshot.as_dict()["claims"]
 

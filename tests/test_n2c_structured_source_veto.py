@@ -64,8 +64,9 @@ def _run(engine,monkeypatch,form,wire,*,prohibited):
         transport=_sdk_transport(review),request_policy=ONE_SHOT)
     app,manager=_app(main_client,auxiliary)
     sid='structured_veto';constructors=[]
-    for owner,name in ((declared_measurements,'build_measurement_mapping_candidate'),
-                       (runtime,'build_necessary_scope_candidate'),(runtime,'build_scope_amendment_candidate')):
+    # Only the mapping constructor still exists: the necessary-scope card and
+    # its amendment retired with P1-01, so there is nothing there to observe.
+    for owner,name in ((declared_measurements,'build_measurement_mapping_candidate'),):
         original=getattr(owner,name)
         def observed(*a,_original=original,_name=name,**kw):
             constructors.append(_name)

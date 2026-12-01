@@ -191,13 +191,13 @@ def test_ac25_append_keeps_original_unit_proof_without_granting_new_delivery(eng
     scope=dict(datasets=['sales'],metrics=['amount'],quantity='sum',parameters=dict(source_unit_columns={'amount':'currency'}))
     declare_unit_deliveries(loop,[dict(requirement_id=rid,kind='measurement',label='Original sum',scope=scope)])
     old_id,_,_=_p1_original_call(loop,route,'describe_dataset',dict(name='sales',sum_columns=['amount'],source_unit_columns={'amount':'currency'}));before=resolve_native_products(session_id=loop.session_id,receipt_id=old_id)[0]
-    old=state.answer_requirements[0]['necessary_deliveries'][0];old_copy=json.loads(json.dumps(old));deliveries=[{'id':old['id']},dict(requirement_id=rid,kind='measurement',label='Appended bounded mean',scope=dict(scope,quantity='mean',parameters=dict(source_unit_columns={'amount':'currency'},start_date='2026-09-01',end_date='2026-09-02')))]
+    old=declared_unit_deliveries(loop,state.answer_requirements[0]['id'])[0];old_copy=json.loads(json.dumps(old));deliveries=[{'id':old['id']},dict(requirement_id=rid,kind='measurement',label='Appended bounded mean',scope=dict(scope,quantity='mean',parameters=dict(source_unit_columns={'amount':'currency'},start_date='2026-09-01',end_date='2026-09-02')))]
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
     declare_unit_deliveries(loop,deliveries)
     snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     after=resolve_native_products(session_id=loop.session_id,receipt_id=old_id)[0]
     (tmp_path/'unit-append-before-compute.json').write_text(json.dumps(dict(route=route,before=before,after=after,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
-    assert error is None and all(p.read_bytes()==raw for p,raw in originals.items()) and old_copy in state.answer_requirements[0]['necessary_deliveries']
+    assert error is None and all(p.read_bytes()==raw for p,raw in originals.items()) and old_copy in declared_unit_deliveries(loop,state.answer_requirements[0]['id'])
     assert any(c.get('target',{}).get('statistic')=='sum' and c['value']==30 and c['unit']=='CNY' for c in after)
     accepted={x['ref'] for x in answer['render_trace'] if x['kind']=='claim' and x['disposition']=='accepted'}
     assert any(c['id'] in accepted and c.get('target',{}).get('statistic')=='sum' and c['value']==30 for c in answer['source_snapshot']['claims'])
@@ -216,7 +216,7 @@ def test_ac25_multisource_units_preserve_each_original_delivery(engine,tmp_path,
     declare_unit_deliveries(loop,deliveries)
     receipts=[_p1_original_call(loop,route,'describe_dataset',dict(name=name,sum_columns=['amount'],source_unit_columns={'amount':'currency' if name=='sales_a' else col}))[0] for name in ['sales_a','sales_b']]
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
-    declare_unit_deliveries(loop,[{'id':d['id']} for d in state.answer_requirements[0]['necessary_deliveries']])
+    declare_unit_deliveries(loop,[{'id':d['id']} for d in declared_unit_deliveries(loop,state.answer_requirements[0]['id'])])
     snap=component_snapshot(loop);body,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'unit-multisource.json').write_text(json.dumps(dict(route=route,case=case,receipts=receipts,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items())
@@ -344,7 +344,7 @@ def test_ac25_compare_multisource_windows_replan_keeps_exact_original_proofs(eng
     receipts=[_p1_original_call(loop,route,'compare_periods',dict(a,source_unit_columns=spec['scope']['parameters']['source_unit_columns']))[0] for a,spec in zip(args,[next(spec for spec in specs if spec['scope']['datasets']==[a['name']]) for a in args])]
     snap=component_snapshot(loop);_,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));assert error is None;first=json.loads(json.dumps(loop._accepted_answer))
     originals={p:p.read_bytes() for p in (cfg.sessions_resolved/loop.session_id).rglob('*.json') if p.parent.name in {'analysis_flow','tool_outputs'}}
-    declare_unit_deliveries(loop,[{'id':d['id']} for d in state.answer_requirements[0]['necessary_deliveries']])
+    declare_unit_deliveries(loop,[{'id':d['id']} for d in declared_unit_deliveries(loop,state.answer_requirements[0]['id'])])
     snap=component_snapshot(loop);_,error=component_candidate(loop,snapshot=snap,sections=_component_json.loads(draft(snap)).get('sections', []));answer=loop._accepted_answer
     (tmp_path/'compare-multisource-original.json').write_text(json.dumps(dict(route=route,case=case,receipts=receipts,first=first,answer=answer,Provider=0),ensure_ascii=False,indent=2),encoding='utf-8')
     assert error is None and all(p.read_bytes()==raw for p,raw in originals.items())

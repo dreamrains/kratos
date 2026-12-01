@@ -90,15 +90,16 @@ def unit_request(loop,content,delivery=None):
 
 
 def declare_unit_deliveries(loop,deliveries):
-    """Independent original unit duties, never an executable plan or grant."""
+    """Independent original unit duties, never an executable plan or grant.
+
+    A bare ``{'id': ...}`` refers to an already declared delivery, which is
+    resolved from this fixture's own register, not from retired product state.
+    """
     from copy import deepcopy
     from data_agent.agent.delivery_contracts import normalize_delivery
-    from data_agent.agent.request_requirements import target_datasets
-    state=loop.context.analysis_state
-    existing={d['id']:d for r in state.answer_requirements
-        for d in [*r.get('necessary_deliveries',()),*[o['delivery'] for o in r.get('request_obligations',())]]}
+    from tests.support.plan_inputs import declared_deliveries, install_declared_deliveries
+    existing={d['id']:d for entries in declared_deliveries(loop).values() for d in entries}
     declared=[deepcopy(existing[d['id']]) if set(d)=={'id'} else normalize_delivery(d) for d in deliveries]
-    from tests.support.plan_inputs import install_declared_deliveries
     install_declared_deliveries(loop,declared)
     return declared
 
