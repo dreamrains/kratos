@@ -157,3 +157,36 @@ def test_an_unapproved_operation_is_refused_by_the_arithmetic_owner():
     catalog = {"r1": _operand()}
     with pytest.raises(ContractError):
         evaluate({"op": "power", "inputs": [{"ref": "r1"}, {"ref": "r1"}]}, catalog)
+
+def test_a_fenced_example_publishes_with_its_markers_intact(engine):
+    """Q24: a code fence is published exactly as written, not as bare code."""
+    from data_agent.agent.publication.markdown_author import parse_author_markdown
+    text = '说明如下：\n\n```python\nprint("literal example")\n```\n\n以上是示例。'
+    draft = parse_author_markdown(text)
+    fences = [b for b in draft.blocks if b['kind'] == 'fence']
+    assert len(fences) == 1, draft.blocks
+    assert fences[0]['raw'] == '```python\nprint("literal example")\n```', fences[0]['raw']
+    assert fences[0]['text'] == 'print("literal example")'
+
+
+def test_an_indented_example_keeps_its_own_text(engine):
+    """An indented code block is preserved with its indentation removed once."""
+    from data_agent.agent.publication.markdown_author import parse_author_markdown
+    text = '示例：\n\n    value = 1\n    total = value + 1\n\n结束。'
+    draft = parse_author_markdown(text)
+    codes = [b for b in draft.blocks if b['kind'] == 'code']
+    assert len(codes) == 1, draft.blocks
+    assert codes[0]['text'] == 'value = 1\ntotal = value + 1', codes[0]['text']
+
+
+def test_a_product_marker_keeps_its_position_between_explanations(engine):
+    """Q24: two products with explanations between them stay interleaved."""
+    from data_agent.agent.publication.markdown_author import parse_author_markdown
+    text = ('引言\n\n[[product:product_0]]\n\n解释 A\n\n'
+            '[[product:product_1]]\n\n解释 B')
+    draft = parse_author_markdown(text)
+    order = [b['kind'] if b['kind'] == 'product' else 'text' for b in draft.blocks]
+    # intro, product, explanation, product, explanation - never all products first.
+    assert order == ['text', 'product', 'text', 'product', 'text'], order
+    products = [b['name'] for b in draft.blocks if b['kind'] == 'product']
+    assert products == ['product_0', 'product_1'], products

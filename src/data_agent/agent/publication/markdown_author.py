@@ -76,14 +76,25 @@ def _split(lines):
                 index += 1
             blocks.append({'kind': 'fence', 'style': 'fence', 'info': info, 'closed': closed,
                            'text': '\n'.join(lines[start + 1:index - 1 if closed else index]),
+                           # The whole fence exactly as the author wrote it: the
+                           # body is what the parser reasons about, but the
+                           # published answer keeps the markers and info string.
+                           'raw': '\n'.join(lines[start:index]),
                            'line': start + 1})
             continue
         if indent >= 4:
             start = index
             while index < total and (not lines[index].strip() or _indented(lines[index]) >= 4):
                 index += 1
-            blocks.append({'kind': 'code', 'style': 'code', 'line': start + 1,
-                           'text': '\n'.join(item[4:] for item in lines[start:index])})
+            # The blank line that ends the block belongs to the block break, not
+            # to the code itself; keeping it would add a phantom final newline.
+            end = index
+            while end > start and not lines[end - 1].strip():
+                end -= 1
+            block = {'kind': 'code', 'style': 'code', 'line': start + 1,
+                     'text': '\n'.join(item[4:] for item in lines[start:end]),
+                     'raw': '\n'.join(item[4:] for item in lines[start:end])}
+            blocks.append(block)
             continue
         if line.lstrip(' ').startswith('>'):
             start = index
@@ -297,7 +308,11 @@ def bind_author_draft(draft: AuthorDraft, view: dict) -> dict:
                      'reason': '引用的产品不存在或不可读。'}
             runs = [{'text': '[[product:%s]]' % block['name']}]
         elif block['kind'] != 'text':
-            content.append({'kind': block['kind'], 'text': block['text'], 'line': block['line']})
+            item = {'kind': block['kind'], 'text': block['text'], 'line': block['line']}
+            if block.get('raw') is not None:
+                # Fenced and indented code publish exactly as written.
+                item['raw'] = block['raw']
+            content.append(item)
             continue
         else:
             runs = []

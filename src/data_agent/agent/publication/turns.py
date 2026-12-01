@@ -729,7 +729,7 @@ def _prepare_terminal_draft(loop, response):
             raw['content'].append(row)
         # code and quote blocks are shown exactly as written
         elif item['kind'] in {'fence', 'code', 'quote'}:
-            raw['content'].append({'text': item['text']})
+            raw['content'].append({'text': item.get('raw', item['text'])})
     for row in bound['diagnostics']:
         if row['code'] in {'product_reference_unknown', 'value_reference_unknown'}:
             continue  # the held block below carries this diagnostic with its authored text
@@ -908,12 +908,26 @@ def _prepare_terminal_draft(loop, response):
         verified.add((kind, ref))
     sections = []
     by_id = {req['id']: req for req in requirements}
+    # Product position follows the author's order. A product marker sits at a
+    # content index, so two products with three explanations between them stay
+    # interleaved instead of collapsing into one central block.
+    product_order = {}
+    for index, item in enumerate(raw['content']):
+        if 'product' in item:
+            product_order.setdefault(item['product'], index)
+    grouped = []
     for (kind, ref), rids in owners.items():
         retained = [rid for rid in rids if rid in selections.get((kind, ref), ())
                     or ref not in prior_delivery_products(by_id[rid]).get(kind, ())]
         if retained:
             require_product(kind, ref)
-            sections.append({'requirement_ids': retained, 'parts': [{'kind': kind, 'ref': ref}]})
+            slot = next((name for name, row in slots.items()
+                         if row.get('kind') == kind and row.get('ref') == ref), None)
+            grouped.append((product_order.get(slot, len(raw['content'])),
+                            {'requirement_ids': retained, 'parts': [{'kind': kind, 'ref': ref}]}))
+    grouped.sort(key=lambda row: row[0])
+    product_sections = grouped
+    sections = [row for _, row in grouped]
     owner = answer_owner(requirements, frame.request_id)
     offered_owner = answer_owner(previous, frame.request_id)
     # Historical answer materials can carry completed claims without offering
@@ -948,7 +962,7 @@ def _prepare_terminal_draft(loop, response):
     execution_texts = [{key:deepcopy(row[key]) for key in ('text','origin')}
                        for row in reference_catalog.values() if row['kind']=='execution_text']
     issues = []
-    preceding, following = [], []
+    ordered = []
     first_product = next((index for index, item in enumerate(raw['content']) if 'product' in item), None)
     literal_evidence = {}
     for index, item in enumerate(raw['content']):
@@ -991,16 +1005,18 @@ def _prepare_terminal_draft(loop, response):
                 issue['name'] = item['issue']['name']
             issues.append(issue)
             continue
-        # Plain Markdown has no position attribute: text the author wrote before the first product
-        # marker precedes the products; text after a marker follows them.
-        before = (item.get('position') == 'before_products'
-                  or first_product is not None and index < first_product)
-        target = preceding if before else following
-        target.append({'requirement_ids': ids, 'parts': [{'kind': 'text',
+        # Text and products keep the order the author wrote them in. Each text
+        # block records the content index it came from, so a product marker
+        # between two explanations stays between them instead of being moved
+        # to a single central block.
+        ordered.append((index, {'requirement_ids': ids, 'parts': [{'kind': 'text',
             'purpose': item.get('purpose'), 'text': rendered_text, 'claim_refs': refs,
             'host_bindings':numeric_part['host_bindings'],
-            **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]})
-    sections = preceding + sections + following
+            **({'text_units':deepcopy(item['text_units'])} if 'text_units' in item else {})}]}))
+    interleaved = sorted([(position, section) for position, section in product_sections]
+                         + ordered, key=lambda row: row[0])
+    # A rewrite keeps its single-product ordering contract.
+    sections = ([row for _, row in interleaved] if not rewrite else [row for _, row in ordered] + sections)
     presentation = []
     if sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'] if p.get('kind')=='text')>256:
         raise ContractError('parts_size','展开原文单元后仍须遵守原256节点上限。')

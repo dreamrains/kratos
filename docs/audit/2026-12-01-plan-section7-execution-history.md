@@ -892,3 +892,23 @@
 ### 边界
 
 本项只核宿主派生合同的贯通与约束，不代原 M05 的 12／120 业务原件；自然作者不使用可选引用／派生不判失败。
+
+## 2026-12-02 Q24 实施记录：原文围栏与作者顺序（P4-01／07、P3-08）
+
+### 已确认反例
+
+Python 围栏发布后只剩内部代码（`` ``` `` 标记与 info 字符串丢失）；`引言→产品A→解释A→产品B→解释B` 被重组为 `引言→全部产品→解释A→解释B`。
+
+### 实现
+
+- `markdown_author.parse_author_markdown`：围栏块新增 `raw`（含标记与 info 的原文），缩进代码块同样保留 `raw`；缩进块尾随空行不再计入代码正文（原先会多出一个幻影换行）。`bind_author_draft` 把 `raw` 传给内容项。
+- `turns._prepare_terminal_draft`：`fence`／`code`／`quote` 使用 `item['raw']` 而非仅正文。
+- `turns`：产品 section 与文本块各记录其在原文中的内容序号，按序号合并输出，不再 `preceding + sections + following` 把产品集中到中间。改写路径（`rewrite`）保留原有的单产品排序合同。
+
+### 见证
+
+`tests/test_calculation_declarations.py` 新增三条（共 19 条）：围栏 `raw` 与正文均精确；缩进代码块正文无多余换行；`引言／产品0／解释A／产品1／解释B` 的块顺序与产品顺序原样保留，不集中。既有 `test_markdown_author`／`test_markdown_emitter` 32 条与 `test_answer_references` 60 条保持通过。
+
+### 基线漂移（再次确认）
+
+`test_n2c_m03_comparison_charts.py` 出现 3 个相对参考批新增的失败。用 `git checkout --` 把 Q20 与 Q24 的四个生产文件**全部还原到 HEAD** 后重跑，该测试**仍然失败**，证明与本次改动无关；另有一条同文件测试引用从未定义的局部变量 `names`（`NameError`），属既有缺陷。参考批 `p101-after6-full` 早于 `b21c0683`，继续不作为有效分母。

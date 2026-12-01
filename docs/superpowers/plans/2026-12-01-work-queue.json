@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q24",
-      "serves": "P4-01／07、P3-08（D5）",
-      "action": "原文围栏原样保留；产品按作者顺序插入，不集中到正文中间",
-      "entry": "markdown_author、turns三处转换／重组、Renderer、待审全文与AA／SSE／读取消费者",
-      "criterion": "无标记围栏／缩进、声明示例、分隔符／转义／引用保护；两产品与三段解释交错及反向选品的原顺序，在待审全文／正式／保存／刷新／冷读一致，不新增作者协议",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q25",
       "serves": "P4-01／02／07（D6）",
       "action": "完全无可交付内容不得仅凭审核 accept 完成",
@@ -288,6 +279,11 @@
       "id": "P4-01／P4-04 派生",
       "what": "六种一层派生从正常Markdown贯通到正式保存：声明由既有算术属主求值后注册为本稿可绑定标量，内部标记不进旧编译schema；sum／product允许显式重复同一身份（12得24），二元运算须两个不同操作数；未知操作数／不支持的op／ID冲突均拒",
       "evidence": "test_calculation_declarations 14条＋test_answer_references 原60条不变"
+    },
+    {
+      "id": "P4-01／07 原文与顺序",
+      "what": "围栏与缩进代码按作者原文发布（保留标记、info与正文，尾随空行不计入）；产品 section 与文本块按原文内容序号合并，交错与反向选品保持作者顺序，不集中到正文中间；改写路径保原单产品排序",
+      "evidence": "test_calculation_declarations 新增三条（围栏raw／缩进无幻影换行／交错顺序）；markdown_author与emitter 32条、answer_references 60条不变"
     }
   ]
 }
