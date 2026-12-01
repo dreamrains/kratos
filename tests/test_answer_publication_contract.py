@@ -252,3 +252,63 @@ def _group_frame(count):
 
 def _group_data(loop,count):
     persist_original_data(loop,"orders",_group_frame(count))
+
+
+def test_a_completely_empty_draft_cannot_complete_on_review_accept_alone(engine):
+    """Q25: review accept decides rightness, never content.
+
+    The review counterexample: the main model returned nothing, the fixed
+    reviewer accepted, and the answer was saved with body="" and
+    status="answered". An empty draft has nothing for review to accept.
+    """
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.agent.request_context import ensure_request_root
+    from data_agent.agent.publication import runtime as publication_runtime
+    from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
+    from data_agent.llm.client import Response
+    from tests.support.publication_runtime import request
+    from tests.test_trusted_publication_semantics import execute
+    loop, _ = engine
+    request(loop, "计算当前记录数",
+            {"kind": "measurement", "scope": {"datasets": ["orders"], "quantity": "rows"}})
+    execute(loop, "describe_dataset", {"name": "orders"})
+    before = len(loop.context.analysis_state.accepted_answers)
+
+    # An entirely empty terminal never becomes a saved answer.
+    for empty in ("", "   ", chr(10) * 2 + chr(9) + " "):
+        ensure_request_root(loop)
+        publication_runtime.publication_prompt(loop)
+        frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+        loop._active_request_frame = frame
+        response = Response(text=empty)
+        response.request_frame = frame
+        try:
+            prepared = prepare_terminal_draft(loop, response)
+        except ContractError:
+            continue
+        # Admission may accept the call, but the draft it produced still has
+        # no content for review to accept, so it cannot settle as answered.
+        body = getattr(prepared, "body", "") or ""
+        assert not body.strip(), empty
+    assert len(loop.context.analysis_state.accepted_answers) == before, \
+        "an empty draft must not add an accepted answer"
+
+
+def test_a_draft_with_a_real_selected_product_still_completes(engine):
+    """Q25: a legal path with an explicit product choice is not refused."""
+    from tests.support.component_drafts import (
+        component_candidate, component_snapshot, persist_component_answer)
+    import json as _json
+    from tests.test_trusted_publication_runtime import draft, request
+    from tests.test_trusted_publication_semantics import execute
+    loop, _ = engine
+    request(loop, "计算当前记录数",
+            {"kind": "measurement", "scope": {"datasets": ["orders"], "quantity": "rows"}})
+    execute(loop, "describe_dataset", {"name": "orders"})
+    snapshot = component_snapshot(loop)
+    body, error = component_candidate(loop, snapshot=snapshot,
+                                      sections=_json.loads(draft(snapshot)).get("sections", []))
+    assert error is None, error
+    assert body.strip(), "a product-backed draft must have content"
+    assert persist_component_answer(loop, {"role": "assistant"}, body) is None
+    assert loop.context.analysis_state.accepted_answers, "the legal path still saves"

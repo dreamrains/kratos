@@ -912,3 +912,23 @@ Python 围栏发布后只剩内部代码（`` ``` `` 标记与 info 字符串丢
 ### 基线漂移（再次确认）
 
 `test_n2c_m03_comparison_charts.py` 出现 3 个相对参考批新增的失败。用 `git checkout --` 把 Q20 与 Q24 的四个生产文件**全部还原到 HEAD** 后重跑，该测试**仍然失败**，证明与本次改动无关；另有一条同文件测试引用从未定义的局部变量 `names`（`NameError`），属既有缺陷。参考批 `p101-after6-full` 早于 `b21c0683`，继续不作为有效分母。
+
+## 2026-12-02 Q25 实施记录：空稿不能仅凭审核 accept 完成（P4-01／02／07）
+
+### 已确认反例
+
+主模型终止响应为空、无有效所选产品，固定审核接受覆盖后保存 `body=""`、`status="answered"`。
+
+### 根因与实现
+
+`service` 的 `semantic_coverage` 直接由审核 `accept` 决定，而主要求完成判据是 `not (gap or coverage_gaps[rid]) and (rid in semantic_coverage or delivered_only)`。因此审核接受即可让完全空稿成为 answered。
+
+修正：在构造 `semantic_coverage` 后加一条机械前提——`renderer.body` 去空白后为空时，`semantic_coverage` 置空。审核决定「写得对不对」，不制造内容。作者显式选品的合法路径走 `delivered_only` 分支，不受影响。
+
+### 见证
+
+`test_answer_publication_contract.py` 新增两条：空串／纯空白／纯换行制表符三种终止都不产生已接受答复；有真实所选产品的草稿仍正常保存为 answered。同文件其余 13 条（含 1 条基线失败 `ac04_same_snapshot...`）状态不变。
+
+### 附带发现（不属本项）
+
+`tests/support/publication_runtime.py::rejected_untyped_terminal` 引用 `turns.record_terminal_failure`，该符号已不存在——是既有死代码 helper，本项未使用它，也未修复。

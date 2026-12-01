@@ -644,6 +644,12 @@ class PublicationService:
         renderer.bind_reviewed_source_scales(accepted_scales)
         semantic_coverage = {rid for part in request_parts if decisions[part['part_id']]['disposition'] == 'accept'
                              for rid in part['requirement_ids']}
+        # An accepted review cannot by itself complete a draft that has nothing
+        # to deliver. Review judges whether what the author wrote is right; it
+        # never manufactures content. A request the author selected valid
+        # products for still completes through the mechanical path below.
+        if not str(renderer.body or '').strip():
+            semantic_coverage = set()
         for part in request_parts:
             decision = decisions[part['part_id']]
             if decision['disposition'] != 'accept':

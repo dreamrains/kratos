@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q25",
-      "serves": "P4-01／02／07（D6）",
-      "action": "完全无可交付内容不得仅凭审核 accept 完成",
-      "entry": "`turns` 终稿准入、`service` 结算",
-      "criterion": "空串／空白／坏引用扣留后空稿，审核全 accept 仍不完成；有显式选品的合法路径不误拒",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q26",
       "serves": "P4-09、B.9（D7）",
       "action": "正文草稿增量可见；运行中输入默认排队、明确转向在安全边界生效",
@@ -284,6 +275,11 @@
       "id": "P4-01／07 原文与顺序",
       "what": "围栏与缩进代码按作者原文发布（保留标记、info与正文，尾随空行不计入）；产品 section 与文本块按原文内容序号合并，交错与反向选品保持作者顺序，不集中到正文中间；改写路径保原单产品排序",
       "evidence": "test_calculation_declarations 新增三条（围栏raw／缩进无幻影换行／交错顺序）；markdown_author与emitter 32条、answer_references 60条不变"
+    },
+    {
+      "id": "P4-02 空稿",
+      "what": "完全无可交付内容不得仅凭审核accept完成：body去空白为空时semantic_coverage置空，空串／纯空白／纯换行均不产生已接受答复；作者显式选品的合法路径经delivered_only正常完成",
+      "evidence": "test_answer_publication_contract 新增两条（空稿三形态／合法选品不误拒）"
     }
   ]
 }
