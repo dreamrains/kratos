@@ -96,7 +96,6 @@ class AgentConfig(BaseSettings):
             p = self.project_dir
         if not p.is_absolute():
             p = Path.cwd() / p
-        p.mkdir(parents=True, exist_ok=True)
         return p
 
     @property
@@ -106,21 +105,15 @@ class AgentConfig(BaseSettings):
 
     @property
     def data_dir(self) -> Path:
-        p = self.workspace_resolved / "data"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+        return self.workspace_resolved / "data"
 
     @property
     def inbox_dir(self) -> Path:
-        p = self.workspace_resolved / "inbox"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+        return self.workspace_resolved / "inbox"
 
     @property
     def projects_dir(self) -> Path:
-        p = self.workspace_resolved / "projects"
-        p.mkdir(parents=True, exist_ok=True)
-        return p
+        return self.workspace_resolved / "projects"
 
 
     @property
@@ -128,7 +121,6 @@ class AgentConfig(BaseSettings):
         p = self.sessions_dir
         if not p.is_absolute():
             p = Path.cwd() / p
-        p.mkdir(parents=True, exist_ok=True)
         return p
 
 
