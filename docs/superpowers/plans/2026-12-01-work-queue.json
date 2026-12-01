@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q29",
-      "serves": "B.2",
-      "action": "快照与读取不隐式写全工作区；路径 getter 只返回路径",
-      "entry": "`snapshot_for_turn(_save)`、`loop._auto_save`、`workspace.persist_*`、`config` getter",
-      "criterion": "同一不可变来源重复读不重写数据文件；真实新写仍保存一次并可冷恢复",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q30",
       "serves": "B.3／T-02",
       "action": "同一答案／跨度解析一次，七个查询函数消费同一对象",
@@ -268,6 +259,11 @@
       "id": "B.1 执行辅助",
       "what": "native_tool_receipt三入口：direct真调注册函数、registry与loop各走自身边界；原生str与ToolResult类型、data／artifacts／suggested_next由tool_result事件的native字段精确取得，不再从回执重建",
       "evidence": "test_artifact_publication_contracts＋test_chart_contract 由46失败降至9失败（37项修复），余9项经还原验证非本项"
+    },
+    {
+      "id": "B.2 读写解耦",
+      "what": "路径 getter 只返回路径（global_dir 除外）；snapshot_for_turn 的 _save 默认 False，读快照不隐式写全工作区；三处生产调用点经实测均无需隐式保存",
+      "evidence": "新增快照读不重写＋真实新写仍持久化见证；四文件改动前后同为13失败/59通过"
     }
   ]
 }

@@ -310,3 +310,40 @@ def test_a_display_fence_reaches_the_renderer_through_the_real_draft(engine):
     assert all(row["owner"]["kind"] == "claim" and row["owner"]["ref"] in offered
                for row in rows), rows
     assert claim["value"] == 12
+
+
+def test_a_snapshot_read_does_not_rewrite_the_data_files(engine):
+    """Q29: reading a snapshot is a read; a real new write still persists."""
+    import pandas as pd
+    from tests.support.publication_inputs import persist_original_data
+    from tests.support.publication_runtime import request
+    from tests.test_trusted_publication_semantics import execute
+    from data_agent.agent.publication.snapshots import snapshot_for_turn
+    from data_agent.session.workspace import _read_persisted_snapshot
+    from data_agent.tools.data_understand import derived_field_output_name
+
+    loop, cfg = engine
+    persist_original_data(loop, "snap_orders", pd.DataFrame({"amount": [10.0, 20.0]}))
+    request(loop, "计算 snap_orders 的记录数。",
+            {"kind": "measurement", "scope": {"datasets": ["snap_orders"], "quantity": "rows"}})
+    execute(loop, "describe_dataset", {"name": "snap_orders", "record_count": True, "sum_columns": []})
+    loop._auto_save()
+
+    data_dir = cfg.sessions_resolved / loop.session_id / "data"
+
+    def stamps():
+        return {p.name: (p.stat().st_mtime_ns, p.stat().st_size)
+                for p in data_dir.glob("*") if p.is_file()}
+
+    before = stamps()
+    assert before, "the real write must have produced data files"
+    for _ in range(3):
+        snapshot_for_turn(loop)
+    assert stamps() == before, "a default snapshot read rewrote the data files"
+
+    execute(loop, "derive_field", {"name": "snap_orders", "field_name": "twice",
+                                  "expression": "amount * 2"})
+    loop._auto_save()
+    target = derived_field_output_name("snap_orders", "twice")
+    assert _read_persisted_snapshot(loop.session_id, target) is not None, \
+        "a real new write must still persist and cold-recover"

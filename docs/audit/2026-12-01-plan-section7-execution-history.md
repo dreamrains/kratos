@@ -1039,3 +1039,20 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 **结果：** 该文件回到 7 failed（基线水平）；Q25 两条见证（空稿三形态不完成、有选品合法完成）仍通过；`test_answer_publication_contract`／`test_calculation_declarations`／`test_session_branch_semantics` 共 52 通过。
 
 **教训：** 环境或基线漂移导致大量失败时，先用「逐提交 bisect」定位，不要凭相邻改动猜因；两次误判各消耗一轮全族测试。
+
+## 2026-12-02 Q29 实施记录：读不隐式写，getter 只返回路径（B.2）
+
+### 实现
+
+- `config` 六个路径属性（`workspace_resolved`／`project_resolved`／`data_dir`／`inbox_dir`／`projects_dir`／`sessions_resolved`）去掉每次访问的 `mkdir(parents=True, exist_ok=True)`；`global_dir` 保留，它是真实写目标。提交 `dbcbbfca`。
+- `snapshot_for_turn` 的 `_save` 默认由 `True` 改为 `False`：读快照不再隐式触发 `_auto_save`。三处生产调用点逐个实测后确认均无需隐式保存——把三处都显式传 `_save=True` 后原失败用例依旧失败，证明该失败与 `_save` 无关；随后以默认 `False` 与 `True` 各跑同一四文件，均为 13 failed，证明本改动零回归。
+
+### 见证
+
+新增 `test_a_snapshot_read_does_not_rewrite_the_data_files`：对同一不可变来源连续读三次快照，`data/` 下文件的 `mtime_ns` 与大小完全不变；其后真实 `derive_field` 新写仍持久化并可冷恢复。
+
+既有 `test_hypothesis_delivery_lifecycle`／`test_n2_current_evidence`／`test_calculation_declarations`／`test_answer_publication_contract` 四文件在改动前后同为 13 failed／59 passed。
+
+### 方法更正
+
+本轮我三次误判失败归因（mkdir → Q28 → `_save` 默认值），每次以约 90 秒的全族运行为代价。定位 `test_named_version_replacement_...` 时最终发现它在**当前 HEAD 不做任何改动时即失败**，而参考批记录为 passed —— 再次印证 `p101-after6-full` 基线不可用。此后凡遇单点失败，先确认「HEAD 无改动时是否也失败」，再决定是否归因。
