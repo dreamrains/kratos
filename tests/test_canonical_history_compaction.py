@@ -417,43 +417,6 @@ def test_all_compaction_entrypoints_keep_real_session_physical_owner(tmp_path, m
     assert get_current_context() is None
 
 
-@pytest.mark.parametrize("publication_schema", ["", "answer_bindings.v2"])
-def test_rewind_uses_canonical_snapshot_and_advances_identity(tmp_path, monkeypatch, publication_schema):
-    _use_session_root(monkeypatch, tmp_path)
-    messages = [
-        {"role": "user", "content": "first"},
-        {"role": "assistant", "content": "first answer"},
-        {"role": "user", "content": "second"},
-        {"role": "assistant", "content": "second answer"},
-    ]
-    history.save_session(messages, "rewind", extra_meta={"publication_schema": publication_schema})
-    before = history.load_canonical_history("rewind")
-    own = history._session_dir('rewind')
-    raw_originals = {name:(own/name).read_bytes() for name in
-                     ('conversation.json','conversation.jsonl','meta.json') if (own/name).exists()}
-    loop = _loop([{"role": "user", "content": "stale cache"}], MagicMock(), session_id='rewind')
-
-    response = _sessions_app(loop).test_client().post(
-        "/api/sessions/rewind/rewind",
-        json={"round": 2},
-    )
-
-    assert response.status_code == 200
-    written = history.load_canonical_history("rewind")
-    assert written.revision > before.revision
-    assert history.load_session("rewind")["publication_schema"] == publication_schema
-    assert [item["content"] for item in written.messages] == ["first", "first answer"]
-    assert loop.messages == written.messages
-    assert loop._last_jsonl_idx == 2
-    loop.invalidate_prompt_cache.assert_called_once()
-    import hashlib
-    manifests = [json.loads(path.read_bytes()) for path in (own/'rewind_snapshots').glob('*.json')]
-    manifest, = [data for data in manifests if isinstance(data,dict) and 'history_originals' in data]
-    assert set(manifest['history_originals'])==set(raw_originals)
-    for name,raw in raw_originals.items():
-        reference = manifest['history_originals'][name]
-        assert (own/reference['path']).read_bytes()==raw
-        assert reference['sha256']=='sha256:'+hashlib.sha256(raw).hexdigest()
 
 
 def test_long_complete_analysis_then_short_followup_is_actually_compacted(tmp_path, monkeypatch):
@@ -583,54 +546,10 @@ def test_archive_prefix_requires_verified_codec_and_complete_range(tmp_path, mon
     assert [m.get("request_id") for m in public if m.get("request_id")] == ["last"]
 
 
-@pytest.mark.parametrize('fault', ['conflict','state_write','after_state_write','cold_read','warm_cache'])
-def test_rewind_state_transaction_keeps_every_original_on_conflict_or_storage_failure(tmp_path, monkeypatch, fault):
-    from data_agent.agent import analysis_state as state_owner
-    sessions = _use_session_root(monkeypatch, tmp_path)
-    messages = [{'role':'user','content':'保留A','request_id':'kept_a'},
-                {'role':'assistant','content':'A原答'},
-                {'role':'user','content':'删除继续轮','request_id':'removed_followup'}]
-    history.save_session(messages, 'rewind_atomic')
-    state = state_owner.load_analysis_state('rewind_atomic')
-    state.answer_requirements = [{'id':'a','source_message_ref':'kept_a','request_root':True,
-                                  'lifecycle_status':'active','original_text':'保留A'}]
-    state.save()
-    own = sessions / 'rewind_atomic'
-    originals = {path.relative_to(own):path.read_bytes() for path in own.rglob('*') if path.is_file()}
-    loop = _loop(messages, MagicMock(), session_id='rewind_atomic')
-    loop.context.analysis_state = state
-    before_context = loop.context.analysis_state
-    if fault == 'conflict':
-        def conflict(*args, **kwargs):
-            raise history.CanonicalHistoryConflict('new canonical identity')
-        monkeypatch.setattr(history, 'save_session', conflict)
-    elif fault in {'state_write','after_state_write'}:
-        original_save = state_owner.AnalysisSessionState.save
-        def fail_save(self, **kwargs):
-            if fault == 'after_state_write':
-                original_save(self, **kwargs)
-            raise OSError('original state storage unavailable')
-        monkeypatch.setattr(state_owner.AnalysisSessionState, 'save', fail_save)
-    elif fault == 'cold_read':
-        original_load = state_owner.load_analysis_state
-        calls = []
-        def fail_cold(*args, **kwargs):
-            calls.append(args)
-            if len(calls) == 2:
-                raise OSError('cold readback unavailable')
-            return original_load(*args, **kwargs)
-        monkeypatch.setattr(state_owner, 'load_analysis_state', fail_cold)
-    else:
-        loop.invalidate_prompt_cache.side_effect = OSError('cache replacement unavailable')
-    response = _sessions_app(loop).test_client().post('/api/sessions/rewind_atomic/rewind', json={'round':2})
-    assert response.status_code == 409
-    assert {path.relative_to(own):path.read_bytes() for path in own.rglob('*') if path.is_file()} == originals
-    assert loop.messages == messages and loop.context.analysis_state is before_context
-    assert loop._last_jsonl_idx == len(messages)
 
 
 @pytest.mark.parametrize('status', ['running','cancelling','unknown'])
-def test_rewind_never_truncates_an_active_or_unknown_run(tmp_path, monkeypatch, status):
+def test_branch_never_forks_an_active_or_unknown_run(tmp_path, monkeypatch, status):
     from data_agent.web.run_state import RunStates
     sessions = _use_session_root(monkeypatch, tmp_path)
     messages = [{'role':'user','content':'保留原请求','request_id':'original'}]
@@ -646,121 +565,19 @@ def test_rewind_never_truncates_an_active_or_unknown_run(tmp_path, monkeypatch, 
     originals = {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}
     app = _sessions_app(None)
     app.config['agent_manager'].runs = runs
-    response = app.test_client().post('/api/sessions/busy_rewind/rewind', json={'round':1})
+    response = app.test_client().post('/api/sessions/busy_rewind/branch', json={'through_round':1})
     assert response.status_code == 409 and response.json['error'] == 'session_busy'
     assert {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()} == originals
     assert history.load_canonical_history('busy_rewind').messages == messages
 
 
-def test_rewind_groups_host_confirmation_controls_with_their_original_question(tmp_path, monkeypatch):
-    _use_session_root(monkeypatch,tmp_path)
-    messages = [
-        {'role':'user','request_id':'original_a','content':'原问题A'},
-        {'role':'assistant','content':'请选择口径'},
-        {'role':'user','confirmation_request_id':'original_a',
-         'confirmation_display':{'question':'范围','answer':'全表'},
-         'content':'<confirmation_response confirmation_id="scope">\nUser answered: all\n</confirmation_response>'},
-        {'role':'assistant','content':'保留A原答'},
-        {'role':'user','request_id':'original_b','content':'独立问题B'},
-        {'role':'assistant','content':'B原答'},
-    ]
-    history.save_session(messages,'control_rounds')
-    http = _sessions_app(None).test_client()
-    information = http.get('/api/sessions/control_rounds/rewind-info').json
-    assert len(information['rounds'])==2
-    assert [r['user_text'] for r in information['rounds']]==['原问题A','独立问题B']
-    response = http.post('/api/sessions/control_rounds/rewind',json={'round':2})
-    assert response.status_code==200 and response.json['user_message']=='独立问题B'
-    assert history.load_canonical_history('control_rounds').messages==messages[:4]
-    response = http.post('/api/sessions/control_rounds/rewind',json={'round':1})
-    assert response.status_code==200 and response.json['user_message']=='原问题A'
-    assert not history.load_canonical_history('control_rounds').messages
-
-
-@pytest.mark.parametrize('change',['history','state','source','card','old_message_snapshot','archive'])
-def test_rewind_undo_refuses_changed_or_incomplete_boundary_without_touching_originals(tmp_path,monkeypatch,change):
-    from data_agent.agent.analysis_state import load_analysis_state
-    sessions=_use_session_root(monkeypatch,tmp_path)
-    sid='undo_refusal_'+change
-    messages=[{'role':'user','request_id':'original_a','content':'A'},
-              {'role':'user','request_id':'original_b','content':'B'}]
-    history.save_session(messages,sid)
-    load_analysis_state(sid).save()
-    history.rewind_session(sid,2)
-    own=sessions/sid
-    if change=='history':history.save_session([*history.load_canonical_history(sid).messages,{'role':'user','request_id':'new','content':'新题'}],sid,merge_protect=False)
-    if change=='state':
-        state=load_analysis_state(sid);state.goal='真实后续变化';state.save()
-    if change=='source':(own/'workspace_meta.json').write_bytes(b'changed source original')
-    if change=='card':
-        path=own/'confirmations'/'events.jsonl';path.parent.mkdir(exist_ok=True);path.write_bytes(b'new original card event')
-    if change=='old_message_snapshot':
-        (own/'rewind_snapshots'/'rewind_99991231_235959.json').write_text(json.dumps({'messages':messages}),encoding='utf-8')
-    if change=='archive':
-        snapshot=json.loads(next(p for p in (own/'rewind_snapshots').glob('rewind_*.json') if '-conversation.' not in p.name and '-meta.' not in p.name).read_bytes())
-        (own/snapshot['history_originals']['conversation.json']['path']).write_bytes(b'corrupted archive')
-    original={p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}
-    with pytest.raises(ValueError if change=='archive' else history.CanonicalHistoryConflict):
-        history.rewind_session(sid,undo=True)
-    assert {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}==original
-
-
-@pytest.mark.parametrize('fault',['state_after_write','warm_cache'])
-def test_rewind_undo_storage_or_cache_failure_rolls_back_exact_boundary(tmp_path,monkeypatch,fault):
-    from data_agent.agent import analysis_state as owner
-    sessions=_use_session_root(monkeypatch,tmp_path)
-    sid='undo_atomic_'+fault
-    messages=[{'role':'user','request_id':'a','content':'A'},{'role':'user','request_id':'b','content':'B'}]
-    history.save_session(messages,sid)
-    owner.load_analysis_state(sid).save()
-    history.rewind_session(sid,2)
-    loop=_loop(history.load_canonical_history(sid).messages,MagicMock(),session_id=sid)
-    loop.context.analysis_state=owner.load_analysis_state(sid)
-    before_context=loop.context.analysis_state
-    from copy import deepcopy
-    before_messages=deepcopy(loop.messages)
-    own=sessions/sid
-    original={p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}
-    if fault=='warm_cache':loop.invalidate_prompt_cache.side_effect=OSError('undo cache failed')
-    else:
-        save=owner.AnalysisSessionState.save
-        def fail(self,**kw):save(self,**kw);raise OSError('undo state failed after write')
-        monkeypatch.setattr(owner.AnalysisSessionState,'save',fail)
-    with pytest.raises(OSError):history.rewind_session(sid,loop=loop,undo=True)
-    assert {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}==original
-    assert loop.context.analysis_state is before_context and loop.messages==before_messages
 
 
 
-def test_new_web_turn_cannot_cross_the_shared_cli_history_transaction(tmp_path,monkeypatch):
-    import threading
-    from data_agent.agent.analysis_state import load_analysis_state
-    from data_agent.web.run_state import RunStates
-    _use_session_root(monkeypatch,tmp_path)
-    sid='rewind_begin_lock'
-    messages=[{'role':'user','request_id':'a','content':'A'},{'role':'user','request_id':'b','content':'B'}]
-    history.save_session(messages,sid)
-    load_analysis_state(sid).save()
-    runs=RunStates();attempted=threading.Event();completed=threading.Event();threads=[];errors=[]
-    original=history._rewind_side_effect_identity
-    def identity(session_id):
-        result=original(session_id)
-        if not threads:
-            def begin():
-                attempted.set()
-                try:runs.begin(sid,'new_actual_turn')
-                except BaseException as error:errors.append(error)
-                finally:completed.set()
-            thread=threading.Thread(target=begin);threads.append(thread);thread.start()
-            assert attempted.wait(1)
-            assert not completed.wait(.1),'A physical begin crossed the still-open history transaction'
-        return result
-    monkeypatch.setattr(history,'_rewind_side_effect_identity',identity)
-    history.rewind_session(sid,2)
-    threads[0].join(2)
-    assert completed.is_set() and not errors
-    assert runs.snapshot(sid)['status']=='running'
-    assert [m['content'] for m in history.load_canonical_history(sid).messages]==['A']
+
+
+
+
 
 
 from tests.test_trusted_publication_semantics import engine

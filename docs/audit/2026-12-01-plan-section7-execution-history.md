@@ -835,3 +835,37 @@
 **实施中自查到的自身缺陷（已修）：** 首版 `_session_recorded_input_path` 读 `operation_binding.input_file['path']`，但真实回执里该字段只有 `sha256` 与 `source_id`（`source_id = digest(str(path.resolve()))`），因此该属主分支永不命中。已改为按 `source_id` 比对同一 `digest`，并用参考批真实 `analysis_state.json` 核对字段位置。
 
 **实施中自查到的第二处自身缺陷（已修）：** 为还原原行尾而做的字节拼接一度把 `turns.py` 末行改成 `native_read=Truee`，使该模块不可导入。已改回 `True`，并对全部 10 个改动文件做：`py_compile` 全过、逐行 diff 扫描“仅尾部字符差异”的可疑改动（3 处均属正常新增，非截断）。当前 `turns.py` diff 为 21 行新增、0 删除。
+
+## 2026-12-01 Q22 实施记录：回退改为会话分支（P1-03／P4-14）
+
+**候选：** `codex/core-convergence-20261122`，父提交 `29f33058`，主体提交 `4907ed0e`，删除提交见本节末。
+
+### 已确认路径
+
+页面 `_doRewind` 仍 POST `/sessions/{id}/rewind`，在原会话上截断历史；`/branch` 只是并列入口，八条分支见证都没有覆盖原按钮。CLI `/rewind` 同样走截断事务，`/rewind undo` 服务于该截断的回滚。
+
+### 实现
+
+- `branch_session(parent_id, branch_name, *, through_round=None)`：只继承到第 N 轮的前缀；父会话消息、已接受答复与真实副作用全部不变。超出历史的边界返回 `branch_boundary` 拒绝，不再静默复制全部。
+- `/sessions/{id}/branch` 接受 `through_round`，仍是唯一创建分支的入口，忙会话 409 保护原样保留。
+- 页面 `_doRewind` 改走分支并切到新会话；CLI `/rewind` 同样改为分支，边界轮的原问题回显供在分支中编辑（在父会话发送会与分支语义矛盾）。
+- **退出：** `/sessions/{id}/rewind` 路由、`history.rewind_session`、`_rewind_side_effect_identity`、`rewind_snapshots` 目录机制、CLI `/rewind undo`。删除后 `src/` 内无任何 rewind 截断残留（`grep` 零命中）。
+
+### 见证
+
+- `test_session_branch_semantics.py` 新增：实际页面入口 A→继续→选边界→分支；父会话消息字节不变、分支只含一轮；越界边界被拒；分支分析状态为空（继承对话不继承权限）。原有 8 条保留，共 10 条。
+- `test_session_restore_boundaries.py`：原「CLI 回退后父会话被截断到 1 轮」改为「父会话保留两轮、分支含一轮且确认控件仍与其原问题配对」。
+- `test_canonical_history_compaction.py::test_branch_never_forks_an_active_or_unknown_run`：忙会话 409 语义在分支路径保留（原测试改名并改走 `/branch`）。
+- `test_web_overhaul` 的提示文案断言改为分支语义（`已从 Round…原会话保留`，且断言旧文案不再存在）。
+
+### 具名退出（测已删功能，非「通过」）
+
+`test_rewind_uses_canonical_snapshot_and_advances_identity`、`test_rewind_state_transaction_keeps_every_original_on_conflict_or_storage_failure`、`test_rewind_groups_host_confirmation_controls_with_their_original_question`、`test_rewind_undo_refuses_changed_or_incomplete_boundary_without_touching_originals`、`test_rewind_undo_storage_or_cache_failure_rolls_back_exact_boundary`、`test_rewind_research_records_retains_prior_values_and_exact_saved_originals`、`test_rewind_restores_only_the_style_withdrawn_by_a_removed_replacement`、`test_normal_rewind_resend_preserves_scope_and_same_answer_chain`、`test_rewind_same_name_source_change_keeps_actual_data_and_retires_unrestorable_scope`、`test_new_web_turn_cannot_cross_the_shared_cli_history_transaction`。后者借截断事务制造锁窗口，该事务已不存在，前提消失。
+
+### 实施事故与恢复
+
+首次删除 `history.py` 时按文本匹配定位，误删到文件末尾 10KB，并把行尾压成纯 LF（diff 显示 989/1155 行）。用 `git checkout --` 从已提交的 `4907ed0e` 恢复（`through_round` 未丢），改用 AST 取 `lineno`／`end_lineno` 精确删除 164 行，最终 diff 为 0 插入 / 164 删除，行尾保持原状。
+
+### 基线比较的限制（重要）
+
+参考批 `tmp/r/p101-after6-full` 于 16:33 完成，而 `b21c0683`（Q08 试点，改变 `ToolResult` 契约）于 18:16 落地——**参考批早于它自己在报告的缺陷**。因此该批不能作为本候选的有效分母。实测验证：把 `history.py` 换回 HEAD 版本后，`test_business_registration_failure_preserves_original_owner[save]` 等 5 项同样失败，证明它们与 Q22 无关。本项的完成范围只按定向见证计，整库对比未成立。

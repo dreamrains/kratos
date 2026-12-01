@@ -728,13 +728,20 @@ def test_original_a08_normal_agentloop_temporary_audience_cold_restore_same_orig
     from data_agent.session.history import load_canonical_history, conversation_rounds
     target = len(conversation_rounds(load_canonical_history(sid).messages))
     with app.test_client() as http:
-        response = http.post(f'/api/sessions/{sid}/rewind', json={'round': target})
+        # Going back forks: the original keeps every answer, and the branch
+        # continues from the selected boundary.
+        response = http.post(f'/api/sessions/{sid}/branch',
+                             json={'through_round': target - 1})
         assert response.status_code == 200, response.json
         assert response.json['user_message'] == '以后改为专业技术表达。'
+        sid = response.json['session_id']
         warm = http.get(f'/api/sessions/{sid}').json
     retained, removed = later
+    # The branch keeps the answer of the round at the boundary and everything
+    # before it; the round that was selected for editing is not inherited.
     assert any((m.get('answer_ref') == retained[0]['answer_ref'] for m in warm['messages']))
     assert all((m.get('answer_ref') != removed[0]['answer_ref'] for m in warm['messages']))
+
     from data_agent.agent.analysis_state import load_analysis_state
     assert current_presentation_style(load_analysis_state(sid).answer_requirements, 'new_original') == 'plain'
     cold_manager = AgentManager(client_factory=lambda **kw: object(), auxiliary_client_factory=lambda: object())

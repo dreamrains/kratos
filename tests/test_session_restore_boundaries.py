@@ -169,7 +169,7 @@ def test_cli_rewind_does_not_change_a_durable_inflight_owner(engine,monkeypatch,
     run=RunStates();run._write(loop.session_id,{'turn_id':'actual_owner','status':status})
     own=cfg.sessions_resolved/loop.session_id
     before={p:p.read_bytes() for p in own.rglob('*') if p.is_file()}
-    commands=['/rewind','/rewind undo','exit']
+    commands=['/rewind','exit']
     def read(*a,**kw):
         value=commands.pop(0)
         if value=='exit':assert {p:p.read_bytes() for p in own.rglob('*') if p.is_file()}==before

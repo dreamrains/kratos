@@ -14,7 +14,6 @@ from data_agent.session.history import (
     load_session,
     load_canonical_history,
     conversation_rounds,
-    rewind_session as rewind_history,
     delete_session,
     _session_dir,
 )
@@ -197,43 +196,6 @@ def rewind_info(session_id: str):
         })
 
     return jsonify({"rounds": result, "total_messages": len(messages)})
-
-
-@sessions_bp.post("/sessions/<session_id>/rewind")
-def rewind_session(session_id: str):
-    """Rewind session to the state before a specific round.
-
-    Removes the selected round and all subsequent rounds, returning
-    the user message from that round so the caller can populate an
-    input for re-editing (ChatGPT/Claude style).
-    """
-    from contextlib import nullcontext
-    from data_agent.web.run_state import ACTIVE
-    data = request.get_json(force=True)
-    round_num = data.get('round')
-    if type(round_num) is not int or round_num < 1:
-        return jsonify({'error':'Invalid round number'}), 400
-    manager = current_app.config['agent_manager']
-    runs = getattr(manager,'runs',None)
-    with (runs._lock if runs is not None else nullcontext()):
-        if runs is not None:
-            run = runs.snapshot(session_id)
-            if run.get('status') in ACTIVE | {'unknown'}:
-                return jsonify({'error':'session_busy','run_state':run,
-                    'message':'会话仍在执行、停止中或运行状态未确定，未回退。'}), 409
-        try:
-            return jsonify(rewind_history(session_id,round_num,manager.get(session_id),runs=runs))
-        except IndexError as error:
-            return jsonify({'error':str(error)}), 400
-        except LookupError as error:
-            return jsonify({'error':str(error)}), 404
-        except CanonicalHistoryConflict:
-            return jsonify({'error':'canonical_history_conflict',
-                'message':'回退期间会话已有新消息，已保留最新历史。'}), 409
-        except (OSError,ValueError):
-            current_app.logger.exception('Rewind transaction failed for %s',session_id)
-            return jsonify({'error':'rewind_state_transaction',
-                'message':'回退未完成，已保留回退前的历史与业务状态。'}), 409
 
 
 

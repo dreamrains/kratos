@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q22",
-      "serves": "P1-03／P4-14（D3）",
-      "action": "页面 `_doRewind` 改走分支；仅为旧倒回服务的 undo／快照按无活用途退出",
-      "entry": "app.js._doRewind、Web rewind／branch API、history、REPL /rewind及undo、帮助／快照／旧答消费者",
-      "criterion": "实际页面A→继续→选边界→分支→B，父会话／旧答／真实副作用不变；REPL与编辑重发迁核、忙会话拒绝、分支无继承访问权、冷恢复正确；仅为原会话截断服务的undo／快照／入口无活消费者即同包删除",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q23",
       "serves": "P4-01／04（D4）",
       "action": "声明经既有算术属主求值后成为本草稿可绑定标量，内部标记不进旧编译 schema",
@@ -296,6 +287,11 @@
       "id": "P5-11",
       "what": "推理强度空值真正清空、unsupported可冷加载、非法值不污染内存／磁盘；high→清空→冷加载为空且请求不带该参数，unsupported冷加载成功且绝不发给Provider",
       "evidence": "test_main_reasoning_effort新增空值冷加载、unsupported冷加载与非法值不污染三见证，原五条正例保"
+    },
+    {
+      "id": "P1-03／P4-14",
+      "what": "页面与 CLI 回退均改走会话分支：from 边界只继承前缀，父会话消息／已接受答复／真实副作用不变；/rewind 路由、rewind_session、rewind_snapshots 机制与 /rewind undo 无活消费者即同包删除；忙会话在分支路径仍 409",
+      "evidence": "分支语义10条＋CLI确认控件配对改测＋忙会话改测；10项测已删截断功能者具名退出（见执行归档）"
     }
   ]
 }

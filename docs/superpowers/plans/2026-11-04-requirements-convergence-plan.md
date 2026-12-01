@@ -399,7 +399,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | T-05／310 轮守卫 | 永不终止的回合受310轮通用停止，不报completed；不代全部预算／必要卡／取消恢复验证 | `test_generic_round_stop` |
 | T-04／test_interaction | 卡答案数组schema见证已迁；工具不可达的JSON字符串宽松解析及专属用例具名退出 | `test_interaction`受影响见证与退出原件 |
 | P5-11 推理强度 | `main_reasoning_effort` 五态（low／high／max／unsupported／空）均可冷加载；空为真正未设置、`unsupported` 为用户对该模型的明确答复，两者都不发往 Provider；非法值 400 且不改内存与 `.env`；独立审核配置不受主模型该字段影响 | `test_main_reasoning_effort` 8条：原五条正例＋清空冷加载、unsupported 冷加载、非法值不污染 |
-| P1-03／P4-14 会话分支 | 独立branch API、父会话保护及局部分支请求已有；原页面与REPL回退入口未迁，见Q22 | `test_session_branch_semantics`局部见证；正常按钮反例见汇总评审§3.3 |
+| P1-03／P4-14 会话分支 | 页面与 CLI 回退均改走分支，`through_round` 只继承到边界前缀；父会话消息、已接受答复与真实副作用不变；`/rewind` 路由、`rewind_session`、`rewind_snapshots` 与 `/rewind undo` 已随截断职责删除；忙会话在分支路径仍 409 | `test_session_branch_semantics` 10条（含实际页面入口与越界拒绝）、CLI 确认控件配对改测分支、忙会话改测 `/branch`；10 项测已删功能者具名退出 |
 | P2-12 六源对齐 | 对齐产物、父源、缺值与跨会话拒绝已有局部见证；不代六源六图完整原问交付 | `test_six_source_alignment`及同候选完整链待核 |
 | P3-17 假设旧接口核验 | 旧计划／brief／测试权威接口生产零命中；验收编号为H01—H12。自由命题、换版与证据状态全链仍由Q17核 | 生产接口核验及`test_hypotheses`局部见证 |
 | P5-26 退休断言核验 | finalization／terminal_proof退休及Markdown等在位见证已有；未完消费者见Q28—Q35，不从源码名字消失推整项完成 | 退休符号与局部作者见证 |
@@ -422,7 +422,6 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q22 | P1-03／P4-14（D3） | 页面 `_doRewind` 改走分支；仅为旧倒回服务的 undo／快照按无活用途退出 | app.js._doRewind、Web rewind／branch API、history、REPL /rewind及undo、帮助／快照／旧答消费者 | 实际页面A→继续→选边界→分支→B，父会话／旧答／真实副作用不变；REPL与编辑重发迁核、忙会话拒绝、分支无继承访问权、冷恢复正确；仅为原会话截断服务的undo／快照／入口无活消费者即同包删除 |
 | Q23 | P4-01／04（D4） | 声明经既有算术属主求值后成为本草稿可绑定标量，内部标记不进旧编译 schema | `turns._prepare_terminal_draft`、`answer_expressions`、`answer_references` | 六种一层运算从正常Markdown→一次审核→正式保存；同一真实12条输入重复sum得24；二元恰两输入、sum／product至少一、已知比例尺度和正基数等原约束保；ID冲突／未知／前向引用／示例保护反例及冷读不重算，不扩表达式或强制模型使用派生 |
 | Q24 | P4-01／07、P3-08（D5） | 原文围栏原样保留；产品按作者顺序插入，不集中到正文中间 | markdown_author、turns三处转换／重组、Renderer、待审全文与AA／SSE／读取消费者 | 无标记围栏／缩进、声明示例、分隔符／转义／引用保护；两产品与三段解释交错及反向选品的原顺序，在待审全文／正式／保存／刷新／冷读一致，不新增作者协议 |
 | Q25 | P4-01／02／07（D6） | 完全无可交付内容不得仅凭审核 accept 完成 | `turns` 终稿准入、`service` 结算 | 空串／空白／坏引用扣留后空稿，审核全 accept 仍不完成；有显式选品的合法路径不误拒 |
