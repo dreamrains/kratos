@@ -140,36 +140,47 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
             data=({'status':'suspended',**suspension} if suspension is not None
                   else json.JSONDecoder().raw_decode(message['content'])[0])
         return receipt['id'] if receipt else '',data
-    with loop._input_preparation_transaction(frame, call) as (retain, finish):
-        executing=False
-        try:
-            admission=admit_native_call(loop,frame,call,registry.get(name),arguments,
-                on_input_preparation=retain)
-            from data_agent.agent.confirmation.models import SuspendedForConfirmation
-            if isinstance(admission,SuspendedForConfirmation):
-                return '',{'status':'suspended',**loop._suspended_event(admission)}
-            binding=admission
-            with loop._AgentLoop__context_operation('use'), bind_turn_owner(loop,frame):
-                if before_execute is not None:before_execute()
-                executing=True
-                result=(registry.get(name).func(**arguments) if route=='direct' else registry.execute(name,arguments))
-            from data_agent.tools.registry import ToolResult
-            native_result=result
-            # The receipt owner parses the tool's own return value. Doing that
-            # parsing here duplicated the owner's job and could disagree with it,
-            # so the fixture hands over exactly what the producer returned.
-            parsed=result if isinstance(result,ToolResult) else ToolResult.from_str(result)
-            data=parsed.data
-            if data is None:
-                try:data=json.loads(parsed.summary)
-                except json.JSONDecodeError:data=None
-            rid=loop._record_turn_tool_result(name,parsed.to_cli(),arguments,call.id,parsed.data,
-                                              execution_binding=binding)
-            if rid:
-                finish(rid)
-            return rid,(native_result if result_kind=="native" else result if result_kind=="tool" else data)
-        except ContractError as error:
-            return '',error.as_tool_error(phase='execution' if executing else 'admission')
+    # The one admission/execution/receipt owner serves every route (plan
+    # appendix B.1): admission, the input transaction, the physical execution,
+    # the receipt, output compaction and the post-scope refresh are the owner's.
+    #
+    # The assistant message goes first, exactly as the automatic route does. The
+    # owner records a tool result against that call id; a result without its
+    # call is an orphan the provider copy drops, which would make the call
+    # invisible to later rounds.
+    loop.messages.append({'role':'assistant','content':'','tool_calls':[{'id':call.id,'type':'function',
+        'function':{'name':name,'arguments':json.dumps(arguments,ensure_ascii=False)}}]})
+    events=loop._invoke_tool(call,0,frame,on_dispatch=before_execute)
+    receipt=next((r for r in loop.context.analysis_state.tool_receipts if r['id'] not in before),None)
+    suspension=next((event for event in events if event['type']=='suspended'),None)
+    if suspension is not None:
+        return '',{'status':'suspended',**suspension}
+    if receipt is not None:
+        from data_agent.config import get_config
+        import hashlib
+        from data_agent.tools.registry import ToolResult
+        path=get_config().sessions_resolved/loop.session_id/receipt['detail_ref']['path']
+        raw=path.read_bytes()
+        assert 'sha256:'+hashlib.sha256(raw).hexdigest()==receipt['detail_ref']['sha256']
+        data=json.loads(raw)
+        native=ToolResult(summary=json.dumps(data,ensure_ascii=False,default=str),data=data)
+        return receipt['id'],(native if result_kind in ('native','tool') else data)
+    # No receipt: the call was refused. Return the error the owner published,
+    # with its full shape (error_type / phase / fault_scope / recoverability /
+    # path), taken from the tool message the owner wrote for this call id.
+    message=next((m for m in reversed(loop.messages) if m.get('tool_call_id')==call.id),None)
+    try:
+        payload=json.JSONDecoder().raw_decode((message or {}).get('content') or '')[0]
+    except (ValueError,TypeError,KeyError,json.JSONDecodeError):
+        payload=None
+    if isinstance(payload,dict):
+        if 'error_type' in payload or 'code' in payload:
+            return '',payload
+        issue=(message or {}).get('tool_issue')
+        if issue is not None:
+            return '',issue
+    failure=next((event for event in events if event['type'] in {'error','tool_issue'}),None)
+    return '',(failure or {'error':'no receipt','error_type':'no_receipt'})
 
 
 def native_method_result(loop, name, arguments, *, route='registry'):
