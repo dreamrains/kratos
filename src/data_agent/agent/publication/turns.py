@@ -1017,7 +1017,35 @@ def _prepare_terminal_draft(loop, response):
                          + ordered, key=lambda row: row[0])
     # A rewrite keeps its single-product ordering contract.
     sections = ([row for _, row in interleaved] if not rewrite else [row for _, row in ordered] + sections)
+    # The four approved display kinds, resolved onto positions this product
+    # actually offers. A friendly title or label changes only the shown text;
+    # it never renames a field, moves a value or invents a new position.
     presentation = []
+    display_issues = []
+    for entry in bound.get('presentation') or ():
+        slot = entry['product']
+        if slot not in slots:
+            display_issues.append({'code': 'presentation_product',
+                'reason': f"展示配置引用了本次未提供的产品 {slot}。",
+                'path': ['presentation', slot], 'part_id': None,
+                'submitted_part': {k: v for k, v in entry.items() if k != 'reason'}})
+            continue
+        row = slots[slot]
+        owner = {'kind': row['kind'], 'ref': row['ref']}
+        if 'title' in entry:
+            # The product's own primary caption position ('来源与口径' / the
+            # leading label the host prints for this claim).
+            presentation.append({'owner': owner, 'path': ['scope'], 'role': 'caption',
+                                 'text': entry['title']})
+        if 'note' in entry:
+            presentation.append({'owner': owner, 'path': ['limitations', 0],
+                                 'role': 'limitation', 'text': entry['note']})
+        for key, role in (('columns', 'column_label'), ('rows', 'row_label')):
+            for field, text in (entry.get(key) or {}).items():
+                presentation.append({'owner': owner, 'path': [field], 'role': role,
+                                     'text': text})
+    for issue in display_issues:
+        local_issues.append(issue)
     if sum(len(p.get('text_units',[None])) for sec in sections for p in sec['parts'] if p.get('kind')=='text')>256:
         raise ContractError('parts_size','展开原文单元后仍须遵守原256节点上限。')
     from data_agent.agent.publication.contracts import PreparedDraft

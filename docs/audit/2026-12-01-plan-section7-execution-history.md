@@ -981,3 +981,25 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 ### 未做
 
 未新增作者字段、未改 `runtime` 的视图指令、未改渲染器、未写测试。`presentation` 在 `turns` 中仍为空列表。
+
+## 2026-12-02 Q27 实施记录：四类显示配置（P4-03、B.9）
+
+### 先更正我此前的判断
+
+我先前把 Q27 记为「需先讨论才能实施」，这是错的。C01 乙已批准四类显示，且[最终综合分析](../2026-11-28-final-diagnostic-and-frozen-contract-review.md)明写「具体四类显示配置如何在原同次输出承载仍是**落实细节**」——承载方式属实现范围，只有会缩减已冻结能力时才需回讨论。AGENTS.md 禁止的是扩第五类配置，不是禁止实现这四类。
+
+### 已核实的承载
+
+- `renderer._present(path, default, role)` + `_presenting(labels=...)` 是既有的显示文字机制，按 `(owner, path, role)` 定位，生产在用。
+- `service` 已能消费 `draft['presentation']`（`service.py:417` 读取、`:424` 校验 readonly 执行数据、`:514` 绑定），`turns` 此前恒写空列表。
+- 真实位置经探针核实：主标题是 `['scope']`/`caption`（渲染 `来源与口径`），说明是 `['limitations',0]`/`limitation`。不是自造的 `['label']`。
+
+### 实现
+
+- `markdown_author`：新增 `presentation` 围栏（与 `calculations` 同一「仅首个顶层围栏」规则）。只接受 `product`／`title`／`columns`／`rows`／`note` 五个键，未知键、空文本、非对象映射各成局部诊断，不静默丢弃也不新增类型。
+- `turns`：把作者的展示项解析到该产品**实际提供**的位置上（标题→`['scope']`、说明→`['limitations',0]`、列/行标签→按字段名的 `column_label`／`row_label`）；引用本次未提供的产品记 `presentation_product` 局部问题。
+- 未新增作者字段之外的类型，未改字段名、值、单位或位置身份。
+
+### 见证
+
+`test_calculation_declarations.py`（28 条，本项新增 8 条）：四类文本经一个围栏解析；五种非法输入各成诊断；真实渲染器里自定义标题替换默认文本且值/单位不变；完整作者路径（围栏→draft owner→绑定行→真实 owner ref）贯通；未提供产品成局部问题。既有 `markdown_author`／`emitter`／`answer_references`／`publication_contract` 共 122 条通过（1 条基线失败）。

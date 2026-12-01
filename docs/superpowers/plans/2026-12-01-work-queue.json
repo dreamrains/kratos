@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q27",
-      "serves": "P4-03、B.9（D8）",
-      "action": "落实已批准的标题／列标签／行标签／说明四类显示配置及必要回退，贯通同次生产消费",
-      "entry": "冻结Markdown合同与现有产品显示承载、Renderer／表格／chart_text、持久读者和独立文件说明",
-      "criterion": "有配置／缺省／拒绝均有正确回退；真实表头／行标签信息和独立文件自身说明保留，显示变化不重跑分析；工程承载先核现有合同，不自行扩作者协议；确需改变冻结语法／政策才先讨论，不将所有实现选择另设审批",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q28",
       "serves": "B.1／T-01（承接Q08）",
       "action": "三入口各走真实预期路径；原生 `str`／ToolResult／`artifacts`／`suggested_next` 精确保留",
@@ -276,6 +267,11 @@
       "id": "P4-09 草稿与运行中输入",
       "what": "正文分片以draft_delta发出并明确标注未审核，控制段（calculations围栏／未闭合引用标记／半写围栏）在任意分片长度下均不泄露；正式text_delta到达时替换草稿；运行中输入不再禁用而进入队列，在本轮真正结束后作为下一轮发送；服务端忙拒绝保持",
       "evidence": "test_answer_draft_stream 11条（七种分片长度、真实stream_turn、忙会话409）"
+    },
+    {
+      "id": "P4-03 四类显示",
+      "what": "标题／列标签／行标签／说明四类经presentation围栏承载，解析到产品实际提供的显示位置（标题['scope']/caption、说明['limitations',0]、列行标签按字段名）；未知键／空文本／未提供产品各成局部问题；不改字段名、值、单位或位置身份；chart_text与独立文件说明保持",
+      "evidence": "test_calculation_declarations 新增8条（解析、五种非法输入、真实渲染替换、完整作者路径）"
     }
   ]
 }

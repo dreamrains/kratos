@@ -19,6 +19,9 @@ import json
 import re
 
 CALCULATIONS = 'calculations'
+PRESENTATION = 'presentation'
+# The four approved display kinds; no fifth.
+PRESENTATION_KEYS = frozenset({'product', 'title', 'columns', 'rows', 'note'})
 BINARY_OPERATIONS = ('difference', 'ratio', 'percent_change', 'percentage_point_change')
 VARIADIC_OPERATIONS = ('sum', 'product')
 DECLARED_OPERATIONS = BINARY_OPERATIONS + VARIADIC_OPERATIONS
@@ -39,6 +42,7 @@ class AuthorDraft:
 
     blocks: list = field(default_factory=list)
     calculations: list | None = None
+    presentation: list | None = None
     diagnostics: list = field(default_factory=list)
     indivisible: bool = False  # a declaration fence did not close; the rest cannot be told apart
 
@@ -230,16 +234,84 @@ def _declaration(fence):
     return rows, diagnostics
 
 
+def _presentation(fence):
+    """Read a presentation fence: the four approved display texts per product slot.
+
+    Only the approved kinds exist here - a product title, column labels, row
+    labels and one note. Anything else is a local diagnostic, never a silent
+    widening of the author contract.
+    """
+    if not fence['closed']:
+        return None, [{'code': 'presentation_unclosed', 'line': fence['line'],
+                       'reason': '展示配置围栏未闭合，其后内容无法可靠区分。'}]
+    try:
+        parsed = json.loads(fence['text'])
+    except ValueError:
+        return None, [{'code': 'presentation_json', 'line': fence['line'],
+                       'reason': '展示配置不是合法JSON。'}]
+    if not isinstance(parsed, list) or not parsed:
+        return None, [{'code': 'presentation_shape', 'line': fence['line'],
+                       'reason': '展示配置须为非空数组。'}]
+    rows, diagnostics = [], []
+    for item in parsed:
+        if not isinstance(item, dict) or set(item) != {'product', 'title'} and set(item) - PRESENTATION_KEYS:
+            diagnostics.append({'code': 'presentation_entry', 'line': fence['line'],
+                                'reason': '每项须含product，并只能有title／columns／rows／note。'})
+            continue
+        product = item.get('product')
+        if not isinstance(product, str) or not re.fullmatch(_NAME, product):
+            diagnostics.append({'code': 'presentation_entry', 'line': fence['line'],
+                                'reason': 'product须为产品槽名。'})
+            continue
+        row = {'product': product}
+        for key in ('title', 'note'):
+            if key in item:
+                text = item[key]
+                if not isinstance(text, str) or not text.strip() or len(text) > 12000:
+                    diagnostics.append({'code': 'presentation_text', 'line': fence['line'],
+                                        'reason': f'{key}须为非空文本，至多12000字符。'})
+                    continue
+                row[key] = text
+        for key, role in (('columns', 'column_label'), ('rows', 'row_label')):
+            if key not in item:
+                continue
+            mapping = item[key]
+            if (not isinstance(mapping, dict) or not mapping
+                    or any(not isinstance(k, str) or not k for k in mapping)
+                    or any(not isinstance(v, str) or not v.strip() or len(v) > 12000
+                           for v in mapping.values())):
+                diagnostics.append({'code': 'presentation_text', 'line': fence['line'],
+                                    'reason': f'{key}须为字段名到非空文本的对象。'})
+                continue
+            row[key] = dict(mapping)
+        rows.append(row)
+    return rows, diagnostics
+
+
 def parse_author_markdown(text: str) -> AuthorDraft:
     """Read the author's Markdown into internal blocks; never guess or repair it."""
     lines = str(text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')
     split = _split(lines)
     draft = AuthorDraft()
     fences = [block for block in split if block['kind'] == 'fence']
-    declared = fences[0] if fences and fences[0]['info'].split(' ')[0] == CALCULATIONS else None
+    # Declarations keep their original rule: only the first top-level fence can
+    # be one. The display fence follows the same rule, so nothing later in the
+    # document can silently become a control section.
+    first = fences[0] if fences else None
+    first_kind = first['info'].split(' ')[0] if first is not None else ''
+    declared = first if first_kind == CALCULATIONS else None
     if declared is not None:
         draft.calculations, draft.diagnostics = _declaration(declared)
         draft.indivisible = any(row.get('indivisible') for row in draft.diagnostics)
+    shown = None
+    if declared is not None:
+        later = [b for b in fences[1:] if b['info'].split(' ')[0] == PRESENTATION]
+        shown = later[0] if later else None
+    elif first_kind == PRESENTATION:
+        shown = first
+    if shown is not None:
+        draft.presentation, rows = _presentation(shown)
+        draft.diagnostics.extend(rows)
     identities = {row['id'] for row in draft.calculations or ()}
     for block in split:
         if block is declared:
@@ -338,4 +410,5 @@ def bind_author_draft(draft: AuthorDraft, view: dict) -> dict:
             item['issue'] = issue
         content.append(item)
     return {'content': content, 'products': selected, 'calculations': draft.calculations,
+            'presentation': draft.presentation,
             'diagnostics': diagnostics, 'indivisible': draft.indivisible}

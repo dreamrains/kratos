@@ -403,6 +403,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P2-12 六源对齐 | 对齐产物、父源、缺值与跨会话拒绝已有局部见证；不代六源六图完整原问交付 | `test_six_source_alignment`及同候选完整链待核 |
 | P3-17 假设旧接口核验 | 旧计划／brief／测试权威接口生产零命中；验收编号为H01—H12。自由命题、换版与证据状态全链仍由Q17核 | 生产接口核验及`test_hypotheses`局部见证 |
 | P5-26 退休断言核验 | finalization／terminal_proof退休及Markdown等在位见证已有；未完消费者见Q28—Q35，不从源码名字消失推整项完成 | 退休符号与局部作者见证 |
+| P4-03 四类显示 | 标题／列标签／行标签／说明经 `presentation` 围栏承载并解析到产品实际提供的位置；未知键、空文本、未提供产品各成局部问题；字段名、值、单位与位置身份不变；`chart_text` 与独立文件说明保持 | `test_calculation_declarations` 新增 8 条（真实渲染替换与完整作者路径） |
 | P4-09 草稿与运行中输入 | 正文分片经 `draft_delta` 发出并标注「草稿 · 未经审核」；控制段（`calculations` 围栏、未闭合引用标记、半写围栏）在 1—500 字符任意分片下均不泄露，正式 `text_delta` 到达时替换草稿；运行中输入不再禁用而进入队列，在本轮真正结束后作为下一轮发送；服务端忙拒绝保持 | `test_answer_draft_stream` 11条（七种分片长度、真实 `stream_turn`、忙会话 409） |
 | P4-01／04 派生 | 六种一层派生从正常 Markdown 贯通到正式保存：声明由既有算术属主求值后注册为本稿可绑定标量，内部标记不进旧编译 schema；`sum`／`product` 允许显式重复同一身份（12 得 24），二元须两个不同操作数 | `test_calculation_declarations` 14条＋`test_answer_references` 原 60 条不变 |
 | P4-01／07 原文与顺序 | 围栏与缩进代码按原文发布（保留标记、info 与正文，尾随空行不计入）；产品与文本按原文内容序号合并，交错与反向选品保作者顺序，不集中到正文中间 | `test_calculation_declarations` 三条顺序／围栏见证 |
@@ -428,7 +429,6 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q27 | P4-03、B.9（D8） | 落实已批准的标题／列标签／行标签／说明四类显示配置及必要回退，贯通同次生产消费 | 冻结Markdown合同与现有产品显示承载、Renderer／表格／chart_text、持久读者和独立文件说明 | 有配置／缺省／拒绝均有正确回退；真实表头／行标签信息和独立文件自身说明保留，显示变化不重跑分析；工程承载先核现有合同，不自行扩作者协议；确需改变冻结语法／政策才先讨论，不将所有实现选择另设审批 |
 | Q28 | B.1／T-01（承接Q08） | 三入口各走真实预期路径；原生 `str`／ToolResult／`artifacts`／`suggested_next` 精确保留 | tests/support native_tool_receipt、kernel_*与native_*全部活消费者及真实注册函数／Registry／Loop入口 | direct真实调注册函数、Registry与Loop各走自身边界；原生str与ToolResult类型、data／artifacts／suggested_next及实际warning／partial位置按合同核保；辅助仅构造输入与观测真实回执，不手写第二套生产执行；不把图族失败数直接归因Q08 |
 | Q29 | B.2 | 快照与读取不隐式写全工作区；路径 getter 只返回路径 | `snapshot_for_turn(_save)`、`loop._auto_save`、`workspace.persist_*`、`config` getter | 同一不可变来源重复读不重写数据文件；真实新写仍保存一次并可冷恢复 |
 | Q30 | B.3／T-02 | 同一答案／跨度解析一次，七个查询函数消费同一对象 | `tests/support/rendered_text.py` | 核解析次数与结果一致；保 `span_text` 与各查询的数值／精度／日期语义 |

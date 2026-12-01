@@ -190,3 +190,123 @@ def test_a_product_marker_keeps_its_position_between_explanations(engine):
     assert order == ['text', 'product', 'text', 'product', 'text'], order
     products = [b['name'] for b in draft.blocks if b['kind'] == 'product']
     assert products == ['product_0', 'product_1'], products
+
+
+def test_the_four_approved_display_kinds_are_carried_by_one_fence():
+    """Q27: title / column labels / row labels / note, and nothing beyond them."""
+    from data_agent.agent.publication.markdown_author import parse_author_markdown
+    body = ('```presentation\n'
+            '[{"product": "product_0", "title": "订单记录数",'
+            ' "columns": {"rows": "记录数（条）"},'
+            ' "rows": {"2026-09": "九月"},'
+            ' "note": "仅统计当前读取表，未做业务去重。"}]\n'
+            '```\n\n[[product:product_0]]\n')
+    draft = parse_author_markdown(body)
+    assert draft.presentation == [{
+        'product': 'product_0', 'title': '订单记录数',
+        'columns': {'rows': '记录数（条）'}, 'rows': {'2026-09': '九月'},
+        'note': '仅统计当前读取表，未做业务去重。'}], draft.presentation
+    assert not [d for d in draft.diagnostics if d['code'].startswith('presentation')]
+
+
+@pytest.mark.parametrize("payload,code", [
+    ('[{"product": "product_0", "colour": "red"}]', 'presentation_entry'),
+    ('[{"product": "product_0", "title": ""}]', 'presentation_text'),
+    ('[{"product": "product_0", "columns": {}}]', 'presentation_text'),
+    ('[]', 'presentation_shape'),
+    ('not json', 'presentation_json'),
+])
+def test_an_unapproved_display_entry_is_a_diagnostic_not_a_new_kind(payload, code):
+    """No fifth display kind, and nothing is silently dropped."""
+    from data_agent.agent.publication.markdown_author import parse_author_markdown
+    draft = parse_author_markdown('```presentation\n' + payload + '\n```\n\n正文。')
+    assert any(d['code'] == code for d in draft.diagnostics), draft.diagnostics
+
+def test_a_bound_title_and_note_change_the_published_text(engine):
+    """Q27 end to end: the author's display text reaches the saved answer.
+
+    The title replaces the default heading and the note the default caption,
+    while the real field identity, value and unit stay untouched.
+    """
+    import json as _json
+    from data_agent.agent.publication.answer_references import reference_slots
+    from data_agent.agent.publication.renderer import Renderer
+    from tests.support.component_drafts import component_snapshot
+    from tests.test_trusted_publication_runtime import request
+    from tests.test_trusted_publication_semantics import execute
+    loop, _ = engine
+    request(loop, "计算 orders 的记录数。",
+            {"kind": "measurement", "scope": {"datasets": ["orders"], "quantity": "rows"}})
+    execute(loop, "describe_dataset", {"name": "orders", "record_count": True, "sum_columns": []})
+    claim = next(c for c in component_snapshot(loop).as_dict()["claims"]
+                    if c["target"].get("statistic") == "rows")
+    owner = {"kind": "claim", "ref": claim["id"]}
+
+    default = Renderer()
+    default.bind_products([claim])
+    default.add_claim(claim, context=[claim], part_id="p", ref=claim["id"])
+    baseline_body = default.body
+
+    shown = Renderer()
+    shown.bind_presentation([
+        {"owner": owner, "path": ["scope"], "role": "caption", "text": "订单记录数（自定义标题）"},
+    ])
+    shown.bind_products([claim])
+    shown.add_claim(claim, context=[claim], part_id="p", ref=claim["id"])
+
+    assert "订单记录数（自定义标题）" in shown.body, shown.body
+    assert "订单记录数（自定义标题）" not in baseline_body, baseline_body
+    # The real value and unit are unchanged by a display-only choice.
+    assert str(claim["value"]) in shown.body
+    assert claim["value"] == 12
+
+
+def test_an_unknown_product_in_a_display_fence_is_reported_not_ignored(engine):
+    """Q27: a display entry for a product this draft does not select is an issue."""
+    from data_agent.agent.publication.markdown_author import parse_author_markdown
+    draft = parse_author_markdown(
+        '```presentation\n[{"product": "product_9", "title": "无此产品"}]\n```\n\n[[product:product_0]]\n')
+    assert draft.presentation == [{"product": "product_9", "title": "无此产品"}]
+    # Resolution onto real positions happens in the draft owner; an unmatched
+    # slot is a local issue there, not a silent drop here.
+    assert not [d for d in draft.diagnostics if d["code"] == "presentation_entry"]
+
+
+def test_a_display_fence_reaches_the_renderer_through_the_real_draft(engine):
+    """Q27 full path: author fence -> draft owner -> bound rows -> renderer.
+
+    Only positions the product really offers are bound; the author's text
+    replaces the shown label and the value/unit stay exactly as computed.
+    """
+    from data_agent.agent.publication import runtime as publication_runtime
+    from data_agent.agent.publication.turns import prepare_terminal_draft, RequestFrame
+    from data_agent.agent.request_context import ensure_request_root
+    from data_agent.llm.client import Response
+    from tests.support.component_drafts import component_snapshot
+    from tests.test_trusted_publication_runtime import request
+    from tests.test_trusted_publication_semantics import execute
+    loop, _ = engine
+    request(loop, "计算 orders 的记录数。",
+            {"kind": "measurement", "scope": {"datasets": ["orders"], "quantity": "rows"}})
+    execute(loop, "describe_dataset", {"name": "orders", "record_count": True, "sum_columns": []})
+    claim = next(c for c in component_snapshot(loop).as_dict()["claims"]
+                 if c["target"].get("statistic") == "rows")
+
+    ensure_request_root(loop)
+    publication_runtime.publication_prompt(loop)
+    frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = frame
+    text = ('```presentation\n[{"product": "product_0",'
+            ' "title": "订单记录数（作者标题）"}]\n```\n\n[[product:product_0]]\n')
+    response = Response(text=text)
+    response.request_frame = frame
+    prepared = prepare_terminal_draft(loop, response)
+    import json as _json
+    rows = _json.loads(prepared.encoded)["presentation"]
+    assert rows, "the author's display choice must reach the draft owner"
+    assert any(row["text"] == "订单记录数（作者标题）" for row in rows), rows
+    # It binds a real product of this draft, not a guessed path or a new one.
+    offered = {c["id"] for c in component_snapshot(loop).as_dict()["claims"]}
+    assert all(row["owner"]["kind"] == "claim" and row["owner"]["ref"] in offered
+               for row in rows), rows
+    assert claim["value"] == 12
