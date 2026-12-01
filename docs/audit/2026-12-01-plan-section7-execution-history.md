@@ -1099,3 +1099,8 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 **附带修复（Q28 遗留缺陷）：** 移除 `tests/support/publication_runtime.py` 中残留的 `direct` 分支。该分支绕过准入直接调生产者，且因模块外调用 `loop.__context_operation` 触发名称改写，直接报 `AttributeError`。删除后该文件 **69/69 全过**（基线为 3 失败）。
 
 **④ `test_slice3_session_continuity` 的整链包装**：尚未迁移，本项保持开启。
+
+**④ `test_slice3_session_continuity::test_original_b05_named_portable_f5_is_readonly_and_new_skip_keeps_original`**
+原实现中途调用同文件 `test_original_s06_normal_unresolved_choice_preserves_independent_original`，并在其后按**硬编码 session id `original_s06_skipped`** 读取该会话的确认记录，形成执行顺序依赖。已删除该跨会话读取及借来的记录形态断言（记录形态与来源本就属于产生它的测试）；保留本测试真正拥有的只读断言（两次 GET 与两次写入均 409、全部字节不变）。
+
+该文件基线为 **13 failed / 15 nodes**，迁移后同为 13 failed——硬编码耦合已消除但通过率未变，剩余失败源于同文件另一测试的顺序依赖，属既有缺陷。
