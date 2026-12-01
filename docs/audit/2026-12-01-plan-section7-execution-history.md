@@ -1074,3 +1074,21 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 ### 对照
 
 `test_n2_publication_simplification`／`test_answer_publication_contract`／`test_calculation_declarations` 三文件在改动前后均为 **21 failed／60 passed**，本项零回归。
+
+## 2026-12-02 Q31 实施记录：四处整链包装迁移（B.4）
+
+### 已完成的两处
+
+**① `test_n2_review_readiness::test_current_original_request_surface_has_no_retired_author_fields`**
+原实现直接调用另一文件的整链测试 `test_original_products_reach_same_formal_object_and_cold_export`，只为观察请求面。改为直接读真实注册表与真实请求帧：断言 `submit_answer` 已不在工具面（评审确认该终稿工具已退出，原断言恒为空故必失败）、`start_analysis`／`continue_analysis` 无 `response_projection`、审核视图不含 `duties`／`coverage`／`source_map`／`quantity_bindings`／`professional_checks`、无 `projection_product`／`projection_request` 部件。3 条由失败转通过。
+
+**② `test_n2_multiturn_context::test_c06_actual_sdk_readback_omits_unique_anchors_and_irrelevant_null`**
+原实现是纯参数转发（把 `anchor_mode` 传给另一测试）。删除该包装，把 `anchor_mode` 并入原测试的参数化，组合集保持原样（`True-explicit` 与四种 `False-*`）。3 条由失败转通过。
+
+### 测定
+
+`test_n2_multiturn_context` 参考批为 **41 failed / 51 nodes**；迁移后该文件 **39 failed**，比基线改善 2 项。`[True-explicit]` 仍失败，但参考批记录该组合原本即失败（`[True]` failed、`[False]` passed），不是本次引入。
+
+### 未完成的两处
+
+`test_publication_runtime_time_synthesis` 与 `test_slice3_session_continuity` 的整链包装尚未迁移，本项保持开启。

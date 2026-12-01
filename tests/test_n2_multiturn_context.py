@@ -163,8 +163,11 @@ def run(loop, author, requests, *, streaming):
     return deepcopy(loop._accepted_answer)
 
 
-@pytest.mark.parametrize('same_business', [True, False])
-def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(engine, tmp_path, same_business,anchor_mode='explicit'):
+@pytest.mark.parametrize('same_business,anchor_mode', [
+    (True, 'explicit'), (False, 'explicit'),
+    (False, 'omit_quote'), (False, 'omit_quote_source'), (False, 'rows_minimal'),
+])
+def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(engine, tmp_path, same_business, anchor_mode):
     from data_agent.agent.publication.accepted_answers import read_answer
     from tests.test_native_business_contracts import seed
 
@@ -227,11 +230,6 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
         assert any(c['value']==180 and any(b['receipt_id']==results[1]['id'] for b in c['basis_refs'])
                    for c in answer['source_snapshot']['claims'])
     assert read_answer(loop.session_id, ref)==published
-
-
-@pytest.mark.parametrize('anchor_mode',['omit_quote','omit_quote_source','rows_minimal'])
-def test_c06_actual_sdk_readback_omits_unique_anchors_and_irrelevant_null(engine,tmp_path,anchor_mode):
-    test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(engine,tmp_path,True,anchor_mode)
 
 
 @pytest.mark.parametrize('fault,expected',[

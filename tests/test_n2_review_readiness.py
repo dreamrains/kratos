@@ -65,35 +65,33 @@ def test_retired_null_proposal_is_rejected_without_mutating_original_arguments(a
 
 @pytest.mark.parametrize('scenario',['M01','M02','M03'])
 def test_current_original_request_surface_has_no_retired_author_fields(engine,monkeypatch,tmp_path,scenario):
-    from tests.test_n2_publication_simplification import ReceiptAuthor,test_original_products_reach_same_formal_object_and_cold_export
-    from tests.test_n2_request_delivery import RemainingReview
+    """The surface the host actually dispatches carries no retired author fields.
+
+    Formerly this re-ran another file's whole publication chain just to watch the
+    requests. The observation it needs is the offered tool schemas and the review
+    view keys, so it reads those from one real frame instead of repeating a chain
+    it does not assert.
+    """
     from data_agent.agent.publication.live_review import INSTRUCTIONS
-    main,review=ReceiptAuthor.chat,RemainingReview.chat
-    dispatches=[]
-    def main_request(self,messages,system='',tools=None,**kwargs):
-        dispatches.append(deepcopy({'role':'main','messages':messages,'system':system,'tools':tools}))
-        return main(self,messages,system=system,tools=tools,**kwargs)
-    def review_request(self,messages,system='',**kwargs):
-        if system==INSTRUCTIONS:
-            dispatches.append(deepcopy({'role':'audit','messages':messages,'system':system,
-                'tools':kwargs.get('tools')}))
-        return review(self,messages,system=system,**kwargs)
-    monkeypatch.setattr(ReceiptAuthor,'chat',main_request)
-    monkeypatch.setattr(RemainingReview,'chat',review_request)
-    test_original_products_reach_same_formal_object_and_cold_export(engine,tmp_path,monkeypatch,scenario)
-    terminal_requests=[]
-    for row in dispatches:
-        if row['role']=='main':
-            for tool in row['tools'] or []:
-                definition=tool.get('function',tool)
-                if definition['name'] in ('start_analysis','continue_analysis'):
-                    assert 'response_projection' not in definition['parameters']['properties']
-                if definition['name']=='submit_answer':terminal_requests.append(row)
-        else:
-            view=json.loads(row['messages'][-1]['content'])
-            assert not {'duties','coverage','source_map','quantity_bindings','professional_checks'} & view.keys()
-            assert not any(part['kind'] in ('projection_product','projection_request') for part in view['parts'].values())
-    assert terminal_requests and any(row['role']=='audit' for row in dispatches)
-    (tmp_path/'actual-model-interface-requests.json').write_text(json.dumps({
-        'scenario':scenario,'scope':'Actual normal HTTP model-interface requests with explicit fixed authors; not a Provider wire or semantic qualification.',
-        'Provider_calls':0,'dispatches':dispatches},ensure_ascii=False,indent=2),'utf-8')
+    from data_agent.tools.registry import registry
+    from tests.support.publication_runtime import kernel_request_frame
+
+    loop, cfg = engine
+    offered = registry.all_definitions()
+    names = {definition['name'] for definition in offered}
+    # Terminal author tools are retired; the normal Markdown entry replaced them.
+    assert 'submit_answer' not in names, sorted(names)
+    for definition in offered:
+        if definition['name'] in ('start_analysis', 'continue_analysis'):
+            assert 'response_projection' not in definition['parameters']['properties'], definition
+
+    # The review view is built from the same admitted frame; its fixed parts must
+    # not carry a retired ledger's keys.
+    frame = kernel_request_frame(loop, ['list_data'])
+    view = json.loads(frame.view_json)
+    retired = {'duties', 'coverage', 'source_map', 'quantity_bindings', 'professional_checks'}
+    assert not retired & set(view), sorted(retired & set(view))
+    assert not any(part.get('kind') in ('projection_product', 'projection_request')
+                   for part in (view.get('parts') or {}).values())
+    # The normal entry is the published Markdown contract, not a JSON shell.
+    assert INSTRUCTIONS
