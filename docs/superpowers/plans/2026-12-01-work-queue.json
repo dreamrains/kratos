@@ -5,15 +5,6 @@
  "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
  "queue": [
   {
-   "id": "Q07",
-   "serves": "T-05",
-   "action": "为 310 轮通用停止补在位见证",
-   "entry": "`loop.py` 通用停止分支",
-   "criterion": "一条见证证明到 310 停止",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q08",
    "serves": "T-01",
    "action": "`native_tool_receipt` 归还回执属主",
@@ -202,6 +193,11 @@
    "id": "P2-13 transforms 复跑",
    "what": "整文件 18F／153P；对冻结 171 可比节点**修复 0、新增 0**（完全一致），对公平基线修复 9、新增 0",
    "evidence": "`tmp/r/q06`"
+  },
+  {
+   "id": "T-05／310 轮守卫",
+   "what": "新增在位见证：永不终止的回合必须在第 310 轮被通用停止，报错而非 completed",
+   "evidence": "`test_generic_round_stop` 1/1"
   }
  ]
 }
