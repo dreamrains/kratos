@@ -119,16 +119,21 @@ def load_original_input(loop,path,name, action='load_data',original=None,fmt='',
 
     The test author chooses the original file and alias, independently of a
     main response. This is not an SDK fallback or a new production permission.
+    The request text names that exact file, which is the same host-named local
+    source rule production ``/data`` uses; the model never widens it.
     """
     from pathlib import Path
     import hashlib
     from data_agent.llm.client import ToolCall
+    from data_agent.agent.request_context import ensure_request_root, stage_local_sources
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
     source=Path(path).resolve();raw=source.read_bytes()
     args={'source':str(source),'name':name}
     if fmt:args['fmt']=fmt
     if context:args['context']=context
+    stage_local_sources(loop,[str(source)])
     native_operation_request(loop,original or f'载入原测试文件 {source.name}，保存为 {name}。',[action])
+    ensure_request_root(loop)
     author = loop.auxiliary_llm_client or loop.client
     rid,result=native_tool_receipt(loop,'registry',action,args)
     assert source.read_bytes()==raw
@@ -161,21 +166,31 @@ def interpret_original_frames(loop, frames, target):
 
 
 def input_original_result(loop,tool,arguments, before_execute=None):
-    """Original controlled input proposal through one C14 and actual dispatch."""
+    """Original controlled input proposal through one C14 and actual dispatch.
+
+    The request text names this exact file/database, which is the same
+    host-named local source rule production ``/data`` uses. The model cannot
+    widen it, and a path the request does not name is not granted here.
+    """
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
     import hashlib
     import json
     from pathlib import Path
     from data_agent.llm.client import ToolCall
+    from data_agent.agent.request_context import ensure_request_root,stage_local_sources
     from data_agent.tools.registry import registry,ToolResult
-    native_operation_request(loop,'按当前给定来源与参数执行'+tool+'，保留既有对象、原值及失败原子性。',[tool])
-    options={}
+    named=[]
     if tool=='load_sql':
-        options['sql_connections']=[arguments['connection_string']]
-    else:
+        import sqlalchemy
+        url=sqlalchemy.engine.make_url(str(arguments.get('connection_string','')))
+        if url.get_backend_name()=='sqlite' and url.database not in (None,'',':memory:'):
+            named=[url.database]
+    elif isinstance(arguments.get('source'),str) and not arguments['source'].startswith('upload:'):
         path=Path(arguments['source']).resolve()
-        if path.is_file():options['files']=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
-    author = loop.auxiliary_llm_client or loop.client
+        if path.is_file():named=[str(path)]
+    if named:stage_local_sources(loop,named)
+    native_operation_request(loop,'按当前给定来源与参数执行'+tool+'，保留既有对象、原值及失败原子性。',[tool])
+    ensure_request_root(loop)
     route='automatic' if registry.get(tool).argument_errors(arguments) else 'registry'
     _,result=native_tool_receipt(loop,route,tool,arguments,result_kind='tool',before_execute=before_execute)
     return result if isinstance(result,ToolResult) else ToolResult(summary=json.dumps(result,ensure_ascii=False),data=result)

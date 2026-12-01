@@ -506,6 +506,18 @@ def run_repl() -> None:
         if not parsed.paths:
             console.print("[yellow]Usage: /data <文件路径>[/yellow]")
             return None
+        # The host names these exact files for the request it is about to send;
+        # the model cannot widen this binding to another workspace path.
+        from data_agent.agent.request_context import stage_local_sources
+        from data_agent.agent.publication.contracts import ContractError
+        try:
+            staged = stage_local_sources(loop, parsed.paths)
+        except ContractError as exc:
+            console.print(f"[red]{exc}[/red]")
+            return None
+        if not staged:
+            console.print("[yellow]Usage: /data <文件路径>[/yellow]")
+            return None
         loop._last_data_file = parsed.data_file
         return _format_data_command_prompt(parsed)
 

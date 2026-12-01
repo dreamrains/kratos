@@ -180,11 +180,17 @@ def ensure_request_root(loop):
             pending_uploads['request_id'] = message['request_id']
         bound_uploads = pending_uploads if pending_uploads is not None else uploads
         data_context = bool(bound_uploads.get('uploads')) and bound_uploads.get('request_id') == message['request_id']
+        local_sources = getattr(loop, '_current_local_sources', None)
         existing = dict(id=rid, original_text=message['content'], semantic_kind='request',
             lifecycle_status='active', origin=ORIGIN, business_scope={}, request_root=True,
             uses_data=False,
             source_message_ref=message['request_id'], source_start=0, source_end=len(message['content']),
             source_history_revision=history.revision, source_history_digest=history.sha256)
+        if isinstance(local_sources, dict) and local_sources and getattr(loop, '_current_local_sources_request_id', None) is None:
+            # Same claim rule as upload staging: only the real new root takes
+            # the host-named files waiting for it; retries and resume never
+            # rebind them, and a stale set is never carried into a new root.
+            existing['request_local_sources'] = deepcopy(local_sources)
         if data_context:
             from data_agent.session.uploads import verified_upload_sources
             identities = verified_upload_sources(loop, bound_uploads['uploads'])
@@ -216,6 +222,14 @@ def ensure_request_root(loop):
             raise
         if pending_uploads is not None:
             loop._current_uploads = pending_uploads
+        if existing.get('request_local_sources'):
+            # The host-named files are now this root's grant; a later request
+            # in the same session must name its own sources.
+            loop._current_local_sources = {}
+            try:
+                loop._current_local_sources_request_id = message['request_id']
+            except AttributeError:
+                pass
     elif (current_request_root(state, history.messages) is not existing
             or existing.get('consultation_only', False)):
         raise ContractError('request_origin', '原请求已变化、撤回或执行绑定已退出，请重新发起请求。')
@@ -249,6 +263,45 @@ def current_request_message(session_id, messages):
         if request_id := message_request_id(message):
             return message if message.get('request_id') else canonical_request_message(session_id, messages, request_id)
     return {}
+
+def stage_local_sources(loop, references) -> dict:
+    """The host names the exact local files this request may read.
+
+    ``/data`` and any other host entry that starts a request from local files
+    binds those exact bytes here. The model can neither add to nor re-point the
+    binding; a changed file is refused by its recorded digest.
+    """
+    import hashlib
+    from pathlib import Path
+    recorded = {}
+    for reference in references or ():
+        if not isinstance(reference, str) or not reference.strip():
+            raise ContractError('local_source_reference', '本地来源须是本请求明确给出的文件路径。')
+        raw_reference = reference.strip()
+        if raw_reference.startswith('upload:'):
+            raise ContractError('local_source_reference', '上传票据不是本地文件来源。')
+        path = Path(raw_reference).expanduser()
+        if not path.is_absolute():
+            try:
+                from data_agent.tools.data_io import _resolve_source
+                path = _resolve_source(raw_reference)
+            except (OSError, ValueError):
+                path = Path.cwd() / path
+        try:
+            resolved = path.resolve()
+            raw = resolved.read_bytes() if resolved.is_file() else None
+        except OSError as exc:
+            raise ContractError('local_source_missing', f'本请求给出的本地来源不可读：{reference}') from exc
+        if raw is None:
+            raise ContractError('local_source_missing', f'本请求给出的本地来源不是文件：{reference}')
+        recorded[str(resolved)] = 'sha256:' + hashlib.sha256(raw).hexdigest()
+    loop._current_local_sources = recorded
+    try:
+        loop._current_local_sources_request_id = None
+    except AttributeError:
+        pass
+    return recorded
+
 
 def current_request_root(state, messages):
     """Pure canonical ownership, also used by cold session projections."""

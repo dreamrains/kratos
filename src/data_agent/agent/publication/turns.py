@@ -422,6 +422,27 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
             if tool.name in INPUT_OPERATIONS:
                 if not callable(on_input_preparation):
                     raise ContractError('input_transaction_owner','Input preparation needs this invocation rollback owner.')
+                # The same source owner that bounds read_file decides this read,
+                # before the input transaction opens and before any bytes are read.
+                user_args=deepcopy(arguments)
+                if tool.name in {'load_data','reload_data'} and isinstance(user_args.get('source'),str):
+                    from data_agent.tools.data_io import _resolve_source
+                    from data_agent.tools.file_ops import require_readable_source
+                    candidate=_resolve_source(user_args['source']) if not user_args['source'].startswith('upload:') else None
+                    if candidate is not None:
+                        require_readable_source(candidate,user_args['source'])
+                elif tool.name=='load_sql' and isinstance(user_args.get('connection_string'),str):
+                    import sqlalchemy
+                    url=sqlalchemy.engine.make_url(user_args['connection_string'])
+                    if url.get_backend_name()=='sqlite' and url.database not in (None,'',':memory:'):
+                        from pathlib import Path as _Path
+                        from data_agent.tools.file_ops import require_readable_source
+                        database=_Path(url.database).resolve()
+                        if not database.is_file():
+                            raise ContractError('sql_connection_not_granted',f'File not found: {database}',
+                                fault_scope='call',recoverability='correct_proposal')
+                        require_readable_source(database,str(database),
+                            message='数据库文件不属于本会话已直授的数据来源。',code='sql_connection_not_granted')
                 sources=frame.admitted_sources(loop)
                 input_retirement=loop.prepare_for_bound_upload()
                 on_input_preparation(input_retirement,sources)

@@ -8,6 +8,8 @@
 
 引用时以本文件为历史依据；判断“现在还剩什么”必须回到计划的当前任务队列，不能从本归档推断。
 
+**2026-12-01核对说明：** 下文旧“下一步／以本节为准”及“P1-14无生产属主”等当时判断保留为原文，不是当前指令；冲突与撤回见文末核对记录。用户已重申真实Provider长期授权、无需重复确认，并要求每次局部验证附整库对比；旧审核稿或旧阶段的授权／验证建议不覆盖该要求。
+
 ---
 
 ### 7.4 本轮实施实际状态（2026-11-28实施起）
@@ -615,3 +617,221 @@
 
 本节只提供任务组织，不改变 §7.7／§7.8.5 的完成判据：局部通过≠整包；具名退出≠通过；测试数量与入口接通不证明业务完成。每项完成后须回填 §7.5 对应行并与本节批次出口对齐；两者不一致时以**本节批次出口**为准，因为它是按“要做什么”写的。
 
+## 2026-12-01 计划核对与交叉评审承接更正
+
+### 当前核对结论（不签代码修复完成）
+
+此次仅修正文档与队列镜像，未修生产／测试实现、未启动软件测试或Provider调用。核对前文件原字节与摘要见[快照清单](../../artifacts/plan-review-corrections-20261201/before-manifest.json)；历史SHA与运行原件继续保原身份。
+
+1. 用户重申两项当前要求：真实Provider已长期授权，可在就绪、冻结、既定预算／止损及宿主审批满足后自行发起，无需重复确认；每次局部验证必须附相应候选整库对比。保七轮120物理starts／7200秒，不把该额度或旧默认800套给最终完整矩阵；默认离线禁Provider、远端MCP禁用与凭据保护仍保。
+2. Q08已合并Q28却仍排队首，移除占位；T-02／T-03“无对应实现”的判断撤回，改由Q30／Q32承接。解析器重复创建能证明重复工作，不证明跨查询结果必然不可比。图族失败数不足以归因Q08；旧交接同时记过c245bff4权限语义退出，辅助层偏离按真实路由／原生返回探针判断。
+3. P1-07／P5-15／16的完成范围限于已核实票据／能力域分支；绝对／搜索／文件SQL来源缺口归Q20，不能称全部未直授读取已拒。P5-11配置清空与unsupported冷加载、P1-03／P4-14实际按钮／REPL回退仍开；四列表格恢复为三列，镜像不再悄悄保旧“全部通过”。
+4. P2-13整文件复跑仍有失败，只证明所跑候选的比较，不列为整项闭合；方法／全部声明模式／数值及其原反例由Q17核。E类反例应为P4-03／09，六种派生P4-01／04原属C类；保建队3／9／22／6／56，但旧标签不冒当前完成率。
+5. 补入Q35 HTTP独立业务判据、固定浏览器消费者及七轮原题选择器；Q36上下文／稳定前缀／工具供料／准确旧答方法与组表去重；Q17扩明A106、C169、九项退休及全96／180／77的逐项证据职责；Q37明确同候选最终完整离线／HTTP／浏览器与两次完整自然矩阵。只补原目标遗漏，不另建计划或扩作者合同。
+6. 当前队列行序统一：生产反例→测试／HTTP／上下文消费者→所选链本地就绪→更早七轮→全部原职责与附录核对→最终整包；发现新的确定缺口先改同一队列。每次局部所附整库对比不等于七轮须等整库全绿。四类显示工程承载沿冻结合同实施；只有改变冻结语法／政策才先讨论。
+7. 执行记录移至本归档；当前计划不复制逐批SHA／计数或第二份状态表。修正计划到归档／汇总评审的相对链接；当前范围按用户最新要求与计划，不让历史归档旧指令覆盖。交接只导航，不另列待办表或把在途进度写成永久现场。
+
+### 核对前计划§7.4.1运行汇总（历史快照）
+
+以下为本次移出前原表，数值／候选身份只证明当时记录；“最新”不表示当前最新。未核实的根因归类不因转存变成新证据。
+
+| 项 | 值 |
+| --- | --- |
+| 分支 | `codex/core-convergence-20261122`（HEAD 见 `git log -1`，本文不复制 SHA） |
+| **最新整库（2026-12-01，HEAD 含测试尾部前 7 提交）** | `tmp/r/p101-after6-full`，9,283 节点／2,025 失败／7,218 通过／35 跳过／1 xfail／4 错误，1 小时 32 分 |
+| 对上一次冻结（`f1ff4c05`）逐节点 | 9,266 可比：**修复 169、新增 5**，其余同态 |
+| 那 5 个新增的归因 | 4 个是同一个根因：测试夹具仍在读已退的 `request_obligations`（`test_r3_aggregate_host_claims` 3、`test_native_publication_products` 1）；1 个是既有的执行顺序依赖（`test_n2c_local_input_handoff` 内，单跑与整库顺序不同，HEAD 原状同样如此）。已按 §7.6 修前者 |
+| 公平基线（更早的改动前） | `tmp/r/p101-fair-runs/before`，基线 `6ffa20f3`，9,622 节点／2,523 失败／6,976 通过／117 跳过 |
+| 冻结运行 `f1ff4c05` | `tmp/r/p101-full-final-fair`，9,293 节点／2,203 失败／7,047 通过／35 跳过／1 xfail／7 错误 |
+
+**不复制 SHA 与节点计数的理由：** 它们每天都在变，写进计划就会立刻过期。需要时查 `git log`、`tmp/r/*/result.json`、`tmp/r/*/events.jsonl`。
+
+
+### 核对前计划§7.5局部闭合记录（含已撤回判断）
+
+下列原表保留当时措辞；其中T-02／T-03、全部路径拒绝、配置清空、正常回退全迁等宽泛结论已由上述核对更正。原畸形四列及数值作为历史原文保留，不供当前队列校验读取。
+
+已闭合项（一行一 ID，过程见归档）
+
+只列**有直接证据**的闭合项。证据类型：生产退出（`src/` 0 引用或行为已换）／在位见证通过／整库节点转通过。细节按 ID 查归档与 `git log`。
+
+| ID | 闭合内容 | 证据类型 |
+| --- | --- | --- |
+| P1-07 | 宿主同会话直授；票据、跨会话、坏字节、未直授文件均拒 | 见证 `test_host_source_grant` 10/10 |
+| P3-06 | A05 逐成员披露证明退出（生产） | 生产退出，`presentation_scope` 1,067→428 行 |
+| P4-01 | Markdown 入口切换；typed 通道／finalization／wrap-up 退出 | 生产切换 + 入口族通过 |
+| P4-02 | 结算翻转：`complete = 审核接受覆盖 ∧ 无宿主缺口` | 生产替换 |
+| P4-04 | 数量硬门三处拒绝删除；未绑定数字交一次审核 | 生产退出 + 核心族 187P／2xf |
+| P4-07 | 块级保留／删除／同次有限纠正 | 四个在位见证通过 |
+| P4-11 | 读取触发旧答载体 | 载体落地 + 改写链通过 |
+| P1-14 前半 | `_close_ledger_for_published_turn` 等退休消费者清除 | `src/` 0 引用 |
+| 能力域空洞 | 未声明数据面的工具拒访工作区 | 全 registry 扫描 + 成对见证 |
+| 300 轮提示 | 强制总结提示删除，310 轮通用阀保留 | 生产删除 |
+| T-06／P1-01 | 澄清卡见证改用真实工具 schema 与 scope 守卫；`parent_state` 按 P5-15 具名退出 | 文件内 55F/88P→47F/95P |
+| T-07／P1-01 | 卡选择见证改用现行为 `measurement_mapping` 卡 + Markdown 终稿；`producer_detail` 按 P5-15 具名退出 | 文件 0/10 → 8 通过 + 2 具名退出 |
+| P1-14 | 核验确认属主是 `loop.py` 的回执身份集合（`receipt_identities` + `_action_identity`），不缺生产；补三条件严格见证 | `test_prior_effect_ownership` 3/3 |
+| P4-01 purpose／runs 核验 | 核验结论：两者在现行均为合法载体（purpose＝宿主内部块标记 17 处；runs＝Markdown 作者引用运行），作者的 purpose 已随 P4-01 退出；测侧已无残留可清 | 无需改动 |
+| P5-15／P5-16 读域正负见证 | 核验：`test_host_source_grant` 10 条 + `test_capability_domain_guard` 4 条已构成成对正负见证（合法读取／跨会话拒／坏字节拒／未直授拒／未声明数据面拒／声明后按数据集校验） | 14/14 通过 |
+| P2-13 transforms 复跑 | 整文件 18F／153P；对冻结 171 可比节点**修复 0、新增 0**（完全一致），对公平基线修复 9、新增 0 | `tmp/r/q06` |
+| T-05／310 轮守卫 | 新增在位见证：永不终止的回合必须在第 310 轮被通用停止，报错而非 completed | `test_generic_round_stop` 1/1 |
+| T-04／test_interaction | 10 处 `DID NOT RAISE` 查明是测试传 JSON 字符串而 schema 要求数组；删除工具内不可达的宽松解析分支；3 个测该分支的用例具名退出 | 42P/10F → **49P/0F**；连带族 0 新增 |
+| T-02／T-03 核验 | 正文观察器"按查询创建解析器"与测量脚本"经 `__setattr__` 偷换作者"两项，全库核验**均无对应实现**（`observe_roundtrips` 每响应只解析一次；`scripts/` 无 setattr／`client=`；测试一律经 `AgentManager(client_factory=...)`） | 无需改动 |
+| P5-11 推理强度 | 新增 `main_reasoning_effort`（config→`.env`→GET/POST `/api/config`→UI 选择→`LLMClient` 主模型请求消费）；空值不发、`unsupported` 不发明字面值、非法值 400 | `test_main_reasoning_effort` 5/5；连带族 0 回归 | **2026-12-01 评审撤回：** `update_runtime_config` 对空串 `continue`，清空无效；`unsupported` 冷加载报 `ValidationError`。见 §7.8.1 D2／Q21。
+| P1-03／P4-14 会话分支 | 核验：`rewind_requests` 是投影不倒回业务状态、`pending_confirmations` 按保留请求过滤；缺口是 Web 无分支入口，补 `POST /sessions/{id}/branch` 与 `GET /sessions/{id}/branches`。**8 条见证覆盖全部判据**：分支继承聊天不继承权限／父会话旧答与真实效果不变且不声称回滚／旧卡不复活／分支可列出且缺父拒绝／**分支内真实发出请求 B 且父会话不见 B**／真实加载事务仍可恢复／冷恢复按分支自身身份 | `test_session_branch_semantics` 8/8；连带族 0 回归 | **2026-12-01 评审撤回：** 页面 `_doRewind` 仍 POST `/rewind`，branch 只是并列入口；八条见证未覆盖原按钮迁移。见 §7.8.1 D3／Q22。
+| P2-12 六源对齐 | 新增见证：六源全部到达（coverage/6 父源/4 对齐行）／每源保留自己的指标列不合并／单源缺值只报该源且其余五源完整／跨会话源在准入被拒（`source_missing`） | `test_six_source_alignment` 4/4；`test_slice4_multifile_integrity` 与冻结同为 4/6 |
+| P3-17 假设旧接口核验 | 三类旧接口（旧计划／brief／测试权威）在生产中均 0 命中；**需求行的 H20／H30 是编号错误**，验收矩阵只有 H01—H12（已在 §3 修正） | `test_hypotheses` 17/17；可比的 36 节点 0 新增 |
+| P5-26 退休断言核验 | `finalization`／`terminal_proof` 0 命中；`intent` 只剩参数名；四类判据均有在位见证（Markdown 24/24、无文件示例、混合目标 29/31 与冻结同） | 无需改动 |
+
+**已退出、只欠核验无新裁决入口（不新建）：** P2-04、P2-05、P2-08、P2-15、P5-01、P5-02、P5-05、P5-06、P5-09。这些的机制在 `src/` 均 0 引用（2026-12-01 实测），核验动作为 §7.6 的 Q-B 组。
+
+
+### 核对前计划§7.8交叉评审承接记录（历史快照）
+
+以下反例及讨论过程保留追溯；它不是当前状态／顺序或新的待办来源。当前任务只见计划§7.6；上方更正优先于本快照。
+
+交叉评审确认的缺陷与承接（2026-12-01，Codex 两轮 + DeepSeek 二轮合并）
+
+来源：[汇总评审](../../artifacts/glm-cross-review-20261128/2026-12-01-consolidated-code-review-and-implementation-handoff.md)。该稿是审查交接依据，不是第二份计划；本节只把它确认的事实承接进队列。
+
+**评审推翻本会话四处判断，逐条核实后确认成立：**
+
+| 本会话曾判 | 评审反例 | 复核 |
+| --- | --- | --- |
+| T-02「无对应实现」 | `tests/support/rendered_text.py:39` 的 `_read` 每次 `mistune.create_markdown` | **成立**：每次调用新建解析器，同一正文跨查询不可比 |
+| T-03「全库无对应实现」 | `tests/conftest.py:58` 有 `DATA_AGENT_SDK_METRICS_ADAPT_AUTHORS` 与 `AgentLoop.__setattr__` 钩子 | **成立**：我只搜了 `scripts/`，未搜 `tests/conftest.py` |
+| Q12「空值不发」 | `config.update_runtime_config` 对空串直接 `continue` | **成立**：空值存不进去，`high` 清空后读回仍是 `high` |
+| Q13「回退已改分支」 | `app.js:445` 的 `_doRewind` 仍 POST `/rewind` | **成立**：branch 只是并列入口，正常按钮未迁 |
+
+#### 7.8.1 生产缺陷（须修，不是测试问题）
+
+| # | 归属 | 已确认反例 | 须替换 | 须保留 | 队列 |
+| --- | --- | --- | --- | --- | --- |
+| D1 | P1-07／11／12、P2-11 | 同一未授予 CSV：`read_file` 返回 `file_not_granted`，`load_data` 却成功加载并产回执 | 仅凭路径存在／形状合法／工作区位置即可读取的捷径；绝对路径与搜索路径分支须与票据分支同一边界 | 合法票据、同会话历史输入与派生、内存 SQL、只读 SQL、换源与失败恢复 | Q20 |
+| D2 | P5-11 | 设 `high` 后 POST 空串返 200 但读回仍 `high`；`unsupported` 冷加载报 `ValidationError` | 更新函数对所有字段忽略空串；API 允许值与冷加载类型不一致 | 空值＝未设置；`unsupported` 表示不发送；非法值拒；不覆盖审核配置 | Q21 |
+| D3 | P1-03／P4-14 | 页面 `_doRewind` 仍在原会话截断历史 | 用户回退意图的正常入口改走分支；undo／快照等仅为旧倒回服务的消费者按无活用途退出 | 原会话与旧答不变；编辑重发可用；分支不继承访问权 | Q22 |
+| D4 | P4-01／04 | 真实「12 条」声明 `sum(q,q)`，派生 ID 报 `answer_reference_foreign`，结果段被扣留 | 声明未进入本草稿可绑定标量；内部标记进了旧编译 schema | 六种派生（二元恰两输入、sum／product 至少一）、真实操作数、已保存派生准确读回 | Q23 |
+| D5 | P4-01／07、P3-08 | Python 围栏发布后只剩内部代码；`引言→A→解释A→B→解释B` 被重排为 `引言→全部产品→解释` | 用代码内部文字代替原块；把全部产品集中到正文中间的旧组成规则 | 原文顺序、分隔符、围栏／缩进、转义、产品标记为整项选择 | Q24 |
+| D6 | P4-01／02／07 | 空终稿＋审核 accept ⇒ 保存 `body=""`、`status="answered"` | 完全无可交付内容仍凭覆盖 accept 完成的分支 | 原件与计算结果照常保存；有显式选品的合法路径不误拒 | Q25 |
+| D7 | P4-09、B.9 | Loop 丢弃正文增量；页面运行中禁用输入 | 把进度当草稿；忙状态一律 409 | 草稿增量、受控占位、排队／转向、迟到归原请求、一次恢复 | Q26 |
+| D8 | P4-03、B.9 | 作者视图不接显示文字，终稿 `presentation=[]` | 缺同次承载（属本项尚需落实的设计） | 只做标题／列标签／行标签／说明四类；别名不改字段身份与证据状态 | Q27 |
+
+#### 7.8.2 测试系统与配套消费者（附录 B 未完成项）
+
+| # | 归属 | 已确认偏离 | 要点 | 队列 |
+| --- | --- | --- | --- | --- |
+| B1 | B.1／Q08 | `route=direct` 最终调 Registry；生产者返回 `str`，辅助按回执重建 `ToolResult` | 三入口各走预期路径；原生 `str`／ToolResult／`artifacts`／`suggested_next` 精确保留；先纠正试点合同再铺开 | Q28 |
+| B2 | B.2 | `snapshot_for_turn(_save=True)` 默认触发 `_auto_save`（遍历全部数据集序列化）；路径 getter 建目录 | 快照与读取不隐式写全工作区；真实写入归 ingestion／派生／提交；不机械删全部 `_auto_save` | Q29 |
+| B3 | B.3／T-02 | `rendered_text._read` 每查询新建解析器 | 同一答案／跨度解析一次，七个查询函数消费同一对象；保 `span_text` 与各查询的数值／精度语义 | Q30 |
+| B4 | B.4 | 四处整链包装仍在（`test_n2_review_readiness:83`、`test_n2_multiturn_context:234`、`test_publication_runtime_time_synthesis:215`、`test_slice3_session_continuity:767`） | 按独有输入／断言／故障位置迁移，不是重命名后继续重复整链 | Q31 |
+| B5 | B.5／T-03 | `conftest.py:58` 仍替换 `AgentLoop.__setattr__` 并从另一测试注入 transport | 显式向 `LLMClient`／`client_factory` 注入固定 transport；删 ADAPT 开关与注入钩子 | Q32 |
+| B6 | B.6 | `test_publication_runtime_chart_artifact_writes` 的 `original_preimage` 仍执行旧 writer；10 项因缺原件 skip | 删该历史执行分支；当前 writer 的安全反例继续在位 | Q33 |
+| B7 | B.7 | `measure_sdk_frames.SCENARIOS['m06_three_cards']` 选旧 `[exact-http]`，实际节点已含作者参数 | 同步真实选择器；核 QUICK／SLOW 等存活用途 | Q34 |
+
+#### 7.8.3 评审明确**不**作为修复项扩大的判断
+
+以下不在本包实施，避免修复过程引入通用槽、第二审核或平行台账：
+
+- 审核根结构仍 `{command, decisions}`——P4-06 继续验证，不预设改根形状
+- Web 读取 Loop 私有属性——维护性观察；所引调用已有第三参数
+- 固定作者内部 typed 意图——转换后实际请求已是 Markdown
+- C14 旧卡名称仍出现——过期／历史数据的判定可保留，只有仍为新请求裁决才算残留
+- 回执重建"可能丢 warning／partial"——按实际字段位置核，不扩大损失声明
+- 「84 项未逐行入队」——队列可聚合；只补确认未完成且无具名承接的职责
+
+#### 7.8.4 计划状态计数更正（评审 §5.5）
+
+§7.5 现有记录按首列去重得 18 个 P-ID，与 C 类 22 项相交 9 项。**这个集合结果不能替代逐项职责判断**：不能说"13 项完全未做"，也不能说"13 项都有代码反证"。
+
+分类表保持 `3／9／22／6／56` 的原始数量，"D 类完全未开始"等标签属历史分类，当前行动以本节与 §7.6.2 为准。
+
+#### 7.8.5 评审提出的验证口径（补充到 §7.4.2）
+
+- `固定审核器 accept 的探针` 只证明宿主转换／状态行为，**不证明自然语义正确**
+- `Q17 有见证族` 不证明 E 类目标已具备——D4／D7 的代码已直接反证"只欠端到端验证"
+- `0 新增` 不能长期替代"目标内既有失败"的处置；2,025 失败不能全当生产问题或全当夹具
+- 原 169 失败与 106 条附录 A 记录须在执行归档逐条关联"存活职责／独立见证／批准退出"，不凭 ID 出现率增行
+
+#### 7.8.6 本会话新增队列（Q20—Q34）
+
+**新会话交接：** [交叉评审后的实施接手](../superpowers/plans/2026-12-01-post-review-handoff.md)。
+
+见 §7.6.2。顺序按依赖与影响：先修生产缺陷（D1→D8），再做测试系统迁移（B1→B7），最后闭包与真实协议。D1 与 D2 可直接复现，优先。
+
+---
+
+## 附：`q08-full` 终态表（2026-12-01 20:30，本会话最后一次整库）
+
+**运行：** `tmp/r/q08-full`，9,298 节点，7,068 通过／2,190 失败／35 跳过／1 xfail／4 错误，111 分钟。
+**对照：** 冻结运行 `tmp/r/p101-full-final-fair`（HEAD `f1ff4c05`），9,293 节点。
+
+| 项 | 数量 |
+| --- | --- |
+| 可比节点 | 9,260 |
+| 修复（冻结失败→现在通过） | **205** |
+| 新增（冻结通过→现在失败） | **208** |
+| 同态失败 | 1,979 |
+| 仅冻结有（具名退役） | 33 |
+| 仅本次有（新增节点） | 38 |
+
+**新增 208 的前十族**（完整表在 `tmp/r/q18-final-table.txt`）：
+
+| 数量 | 文件 |
+| --- | --- |
+| 71 | `tests/test_confirmation_runtime.py` |
+| 31 | `tests/test_native_publication_grouped_analysis.py` |
+| 29 | `tests/test_chart_contract.py` |
+| 10 | `tests/test_slice3_savings_card.py` |
+| 10 | `tests/test_artifact_publication_contracts.py` |
+| 9 | `tests/test_chart_semantics.py` |
+| 7 | `tests/test_native_publication_models.py` |
+| 6 | `tests/test_publication_runtime_request_lifecycle.py` |
+| 5 | `tests/test_publication_synthesis_packets.py` |
+| 4 | `tests/test_publication_runtime_chart_artifact_writes.py` |
+
+**已归因的两族：**
+
+- `test_confirmation_runtime` 71 项：根因是 `native_tool_receipt` 走属主后，`ask_user_question` 被属主转成 suspension 返回值，而测试期待抛出 `UserConfirmationRequired`（`original direct question signal missing`）。属 Q28 的范畴。
+- `test_artifact_publication_contracts` 10 项：`ToolResult.artifacts` 在按回执重建时丢失。同属 Q28。
+
+**未归因：** 其余 21 族共 127 项需逐族核首偏离。**不得把 208 整体当生产缺陷或整体当夹具。**
+
+**证据边界：** 这是本会话候选的终态，不等同于评审后的 HEAD；新增 208 与修复 205 数量相当，**不能据此签净改善**。
+
+## 2026-12-01 Q20 实施记录：文件来源边界（P1-07／11／12、P2-11）
+
+**候选：** 工作树 `codex/core-convergence-20261122`，父提交 `29f33058`。本节只记执行过程与本批观察；范围、判据与下一出口以唯一计划为准。
+
+### 已确认反例（本批修复对象）
+
+同一未上传、未授予的 CSV：`read_file` 返回 `file_not_granted` 且无回执，`load_data` 成功加载并产生真实回执（原件 `tmp/r/review-20261201-r2-probes-3140c0/results.json` 的 `read_file`／`load_data` 两项）。根因是 `_load_data` 与文件型 `load_sql` 只按路径存在与形状授权，`read_file` 则要求真实来源属主。
+
+### 实现（同一职责包）
+
+- `tools/file_ops.py`：`require_readable_source` 成为唯一读取前边界，属主为①本会话已认领票据／已记录工具原件／`list_skills` 命名的静态方法材料；②本请求自身记名的本地来源（`request_local_sources`，仅新建请求根时认领且按 SHA 绑定）；③本会话登记的产物；④本会话已加载来源；⑤本会话既有输入回执绑定的路径；⑥宿主配置的数据根（`inbox`、`data`、对象 data 目录）。工作区根下任意文件、跨会话路径、任意绝对路径仍拒。
+- `tools/data_io.py`：`_load_data` 在解析文件名后、读字节前调用同一守卫；文件型 `load_sql` 在建立连接前核同一属主，缺失库不再因连接动作被创建。
+- `agent/publication/turns.py`：在输入事务开启前对 `load_data`／`reload_data`／`load_sql` 做同一拒绝，故负例落在 admission、无回执。
+- `agent/request_context.py`：新增 `stage_local_sources` 与 `request_local_sources` 认领规则（与上传票据同语义：仅真实新根认领，重试与续接不重绑）。
+- `agent/repl.py`：CLI `/data` 作为宿主入口按路径记名，用户的文件进入该请求的来源范围。
+- 夹具：`tests/support/publication_inputs.py` 的 `load_original_input`／`input_original_result` 与 `tests/test_filter_scope_proof.py::_run_filter_actions`、`tests/test_native_producer_admission.py` 改为由夹具宿主显式记名（等同 `/data`），不再依赖“工作区存在即授权”。
+
+### 反例与正链见证
+
+`tests/test_host_source_grant.py` 新增两项：
+
+- `test_load_data_refuses_an_ungranted_file_by_every_input_path`：绝对路径、搜索路径、会话 `output/` 路径与文件型 SQL 四条绕过各得拒绝，且无新回执、无新数据集；`read_file` 与加载入口对同一授予关系一致。
+- `test_named_local_source_and_session_history_stay_loadable`：宿主记名的本地文件、其后续同名加载、已认领票据仍可加载；同一会话内未记名的另一文件仍被拒。
+- 既有 `test_file_backed_sql_reads_only_a_database_this_session_may_read` 按 Q20 要求改为：先证“工作区存在”不是授权（得 `sql_connection_not_granted`），再由宿主记名后验证合法文件库正链，内存库与只读保护照旧。
+
+### 本批已知失败归因（不混入 Q20）
+
+- `tests/support/publication_runtime.py::native_tool_receipt` 自 `b21c0683`（Q08 试点）起按回执重建 `ToolResult`，`artifacts` 为 `None`；`tests/test_artifact_publication_contracts.py` 10 项与 `test_slice2_workspace_versions.py` 4 项因此失败，属 Q28 范围，非 Q20 回归。
+- `test_business_omission_and_explicit_none_*`（6 项）与 `test_file_parse_failure_*[missing-*]`（2 项）在参考批 `tmp/r/p101-after6-full` 已失败，属既有失败。
+- 参考批为本会话更早候选；本批逐族比较均以该批为分母，仅对同名节点判新增。
+
+### 现场事故与恢复
+
+实施中一次 `git stash push` 失败后 `git stash pop` 应用了仓库里 2026-08-09 的无关旧 stash，导致 7 个无关文件与索引出现未合并项。已核实这 7 个文件与旧 stash 字节一致后删除，源码与文档编辑未丢；未使用 reset／clean，旧 stash 条目仍在。随后 `data_io.py` 被本会话的换行归一误改为全 CRLF，已按 HEAD 原混合换行模式逐行还原，diff 回到 18 行新增／5 行删除。
+
+**实施中自查到的自身缺陷（已修）：** 首版 `_session_recorded_input_path` 读 `operation_binding.input_file['path']`，但真实回执里该字段只有 `sha256` 与 `source_id`（`source_id = digest(str(path.resolve()))`），因此该属主分支永不命中。已改为按 `source_id` 比对同一 `digest`，并用参考批真实 `analysis_state.json` 核对字段位置。
+
+**实施中自查到的第二处自身缺陷（已修）：** 为还原原行尾而做的字节拼接一度把 `turns.py` 末行改成 `native_read=Truee`，使该模块不可导入。已改回 `True`，并对全部 10 个改动文件做：`py_compile` 全过、逐行 diff 扫描“仅尾部字符差异”的可疑改动（3 处均属正常新增，非截断）。当前 `turns.py` diff 为 21 行新增、0 删除。

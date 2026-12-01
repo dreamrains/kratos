@@ -129,6 +129,8 @@ def test_load_is_basic_and_actual_interpretation_owns_rich_metadata(core_engine,
     source = tmp_path/'requested.csv'
     source.write_text('date,amount,channel\n2026-01-01,10,a\n2026-01-02,20,b\n2026-01-03,30,a\n2026-01-04,40,b\n', encoding='utf-8')
     original = '加载 requested.csv 为 selected，再按需要解释它的字段和可用分析方法。'
+    from tests.support.publication_runtime import host_name_local_sources
+    host_name_local_sources(loop, {'source': str(source), 'name': 'selected'})
     kernel_request_frame(loop, ['load_data','interpret_dataset'], original)
     from data_agent.llm.client import ToolCall
     from data_agent.tools.registry import EXECUTION_DOMAINS

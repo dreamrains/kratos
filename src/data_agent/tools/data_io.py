@@ -433,6 +433,12 @@ def _load_data(
         if workspace.exists(name) and not replace_existing:
             raise ValueError(f"数据集 '{name}' 已存在；请指定新的数据集名称以避免覆盖已有分析版本。")
         path = _resolve_source(source)
+        # A file path is a data-source read with the same owner as read_file:
+        # a ticket, a recorded original, this request's own named source, a
+        # registered artifact or a path this session already loaded. Location
+        # alone (workspace, inbox, project root, absolute path) never grants.
+        from data_agent.tools.file_ops import require_readable_source
+        require_readable_source(path, source)
         from data_agent.agent.publication.accepted_answers import is_answer_original
         if is_answer_original(path):
             raise ValueError('Private answer originals are not data inputs; use the exact accepted-answer source view.')
@@ -712,15 +718,22 @@ def load_sql(connection_string: str, query: str, name: str = "main") -> str:
         url = sqlalchemy.engine.make_url(connection_string)
         if url.get_backend_name() != "sqlite":
             return json.dumps({"error": "当前未支持此数据库后端的只读执行保护；仅支持已核验的SQLite。", "error_type": "sql_read_only_unsupported"}, ensure_ascii=False)
-        # A file-backed database is a data source read: the owner that bounds
-        # load_data decides whether this session may open the file. A missing
-        # file is refused here, so connecting never creates an empty database.
+        # A file-backed database is a data source read: the same owner that
+        # bounds load_data decides whether this session may open the file. A
+        # missing file is refused here, so connecting never creates an empty
+        # database, and an ungranted file is refused before any connection.
         if url.database not in (None, "", ":memory:"):
             from pathlib import Path as _Path
             try:
-                _resolve_source(str(_Path(url.database).resolve()))
+                database_path = _Path(url.database).resolve()
+                if not database_path.is_file():
+                    raise FileNotFoundError(f"File not found: {database_path}")
+                from data_agent.tools.file_ops import require_readable_source
+                require_readable_source(database_path, str(database_path))
             except (ValueError, OSError) as exc:
-                return json.dumps({"error": f"数据库文件不属于本会话可读的数据来源：{exc}", "error_type": "sql_connection_not_granted"}, ensure_ascii=False)
+                return json.dumps({"error": f"数据库文件不属于本会话可读的数据来源：{exc}", "error_type": "sql_connection_not_granted",
+                                   "code": "sql_connection_not_granted", "phase": "execution",
+                                   "fault_scope": "call", "recoverability": "correct_proposal"}, ensure_ascii=False)
         engine = sqlalchemy.create_engine(url)
         try:
             with engine.connect() as connection:

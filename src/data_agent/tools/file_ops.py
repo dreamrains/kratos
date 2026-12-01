@@ -27,6 +27,121 @@ def _safe_path(p: str) -> Path:
 
 
 
+def _request_local_sources(context, path):
+    """A path this session's own request named is one of its sources."""
+    import hashlib
+    from data_agent.agent.request_context import current_request_root
+    from data_agent.session.history import load_canonical_history
+    state = getattr(context, 'analysis_state', None)
+    if state is None:
+        return False
+    try:
+        history = load_canonical_history(context.session_id)
+        root = current_request_root(state, history.messages)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    recorded = (root or {}).get('request_local_sources')
+    if not isinstance(recorded, dict):
+        return False
+    try:
+        actual = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return any(Path(reference).resolve() == path and digest == actual
+               for reference, digest in recorded.items() if isinstance(reference, str))
+
+
+def _registered_session_artifact(context, path):
+    """A file this session registered as its own artifact carries its bytes."""
+    import hashlib
+    from data_agent.session.history import list_artifacts
+    try:
+        rows = list_artifacts(context.session_id)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get('path'), str):
+            continue
+        try:
+            if _safe_path(row['path']).resolve() != path:
+                continue
+        except (ValueError, OSError):
+            continue
+        expected = str(row.get('sha256') or '')
+        if expected and expected == 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest():
+            return True
+    return False
+
+
+def _session_loaded_source(context, path):
+    """A path this session already loaded stays a source of that session."""
+    workspace = getattr(context, 'workspace', None)
+    if workspace is None:
+        return False
+    for name in workspace.list_datasets():
+        recorded = workspace.get_metadata(name, '_source_path')
+        if isinstance(recorded, str) and recorded:
+            try:
+                if Path(recorded).resolve() == path:
+                    return True
+            except (OSError, ValueError):
+                continue
+    return False
+
+
+def _session_recorded_input_path(context, path):
+    """A file an earlier real input receipt of this session bound is a source.
+
+    Later requests of the same session continue their own loaded sources; a path
+    the session never bound stays unreadable even inside the workspace.
+    """
+    state = getattr(context, 'analysis_state', None)
+    if state is None:
+        return False
+    from data_agent.agent.publication.contracts import digest
+    try:
+        identity = digest(str(path))
+    except (TypeError, ValueError):
+        return False
+    for receipt in getattr(state, 'tool_receipts', None) or ():
+        if not isinstance(receipt, dict):
+            continue
+        binding = receipt.get('operation_binding') or {}
+        recorded = binding.get('input_file') if isinstance(binding, dict) else None
+        if isinstance(recorded, dict) and recorded.get('source_id') == identity:
+            return True
+    return False
+
+
+def _configured_data_root(context, path):
+    """A file inside this host's configured data roots is a recognized source.
+
+    ``inbox`` and ``data`` are where the product itself tells users to place
+    local data; the object data directory is the configured project's. They are
+    host configuration, not a location the model can pick: a workspace-root file
+    or an arbitrary absolute path outside them is still not a source.
+    """
+    from data_agent.config import get_config
+    cfg = get_config()
+    roots = [cfg.inbox_dir, cfg.data_dir]
+    project_name = getattr(context, 'project_name', None)
+    if project_name:
+        try:
+            from data_agent.project_manager import get_project_manager
+            data_dir = get_project_manager().get_data_dir(project_name)
+        except (ImportError, OSError, ValueError):
+            data_dir = None
+        if data_dir:
+            roots.append(Path(data_dir))
+    for root in roots:
+        try:
+            if path.is_relative_to(Path(root).resolve()):
+                return True
+        except (OSError, ValueError):
+            continue
+    return False
+
+
 def _owned_raw_source(context, path, reference):
     """The owners of one raw read inside this session's host grant."""
     import re
@@ -87,19 +202,28 @@ def _owned_raw_source(context, path, reference):
     return False
 
 
-def require_readable_source(fp: Path, reference: str) -> None:
+def require_readable_source(fp: Path, reference: str, *, message: str | None = None,
+                            code: str = 'file_not_granted') -> None:
     """A raw read needs an owner in this session's grant, not only a location.
 
     The file must be a ticket this session claimed, a real tool original that
-    one of its receipts recorded, or static method material a list_skills
-    receipt named. Other workspace files exist but are not readable sources.
+    one of its receipts recorded, static method material a list_skills receipt
+    named, a path this session's own request named, or an artifact/output this
+    session registered or already loaded. Other workspace files exist but are
+    not readable sources.
     """
     from data_agent.agent.context import get_current_context
     context = get_current_context()
-    if (context is not None and context.session_id
-            and _owned_raw_source(context, fp.resolve(), reference)):
-        return
-    raise ContractError('file_not_granted', '文件不属于本会话已直授的票据、工具原件或方法材料。',
+    if context is not None and context.session_id:
+        resolved = fp.resolve()
+        if (_owned_raw_source(context, resolved, reference)
+                or _request_local_sources(context, resolved)
+                or _registered_session_artifact(context, resolved)
+                or _session_loaded_source(context, resolved)
+                or _session_recorded_input_path(context, resolved)
+                or _configured_data_root(context, resolved)):
+            return
+    raise ContractError(code, message or '文件不属于本会话已直授的票据、工具原件或方法材料。',
                         fault_scope='call', recoverability='correct_proposal')
 
 

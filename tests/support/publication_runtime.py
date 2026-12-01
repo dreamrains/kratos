@@ -48,7 +48,7 @@ def kernel_request_frame(loop, tool_names, content='执行当前明确的测试�
     """
     from data_agent.agent.analysis_state import AnalysisSessionState
     from data_agent.agent.publication.turns import RequestFrame
-    from data_agent.agent.request_context import ensure_request_root, request_source_view, public_request_source
+    from data_agent.agent.request_context import ensure_request_root, request_source_view, public_request_source, stage_local_sources
     from data_agent.session.history import save_session
     from data_agent.tools.registry import tool_search
     import json
@@ -230,6 +230,44 @@ def native_operation_request(loop, content, tool_names, *, proposed=()):
     if type(loop.client) is object:
         loop.client=_NativeProductModel('',None,None,{},[],expected_root_kind='operation')
     return ensure_request_root(loop)
+
+
+def host_name_local_sources(loop, arguments):
+    """The fixture host names the exact files an explicit local input will read.
+
+    This is the same rule production ``/data`` follows: the host that starts the
+    request states which local files this request may read. It is not a model
+    grant; a path the host never named stays refused.
+    """
+    from pathlib import Path
+    from data_agent.agent.request_context import stage_local_sources
+    from data_agent.tools.data_io import _resolve_source
+    named=[]
+    tools=arguments if isinstance(arguments,(list,tuple)) else [arguments]
+    for arguments in tools:
+        if not isinstance(arguments,dict):
+            continue
+        connection=arguments.get('connection_string')
+        source=arguments.get('source')
+        if isinstance(source,str) and source and not source.startswith('upload:'):
+            try:
+                path=Path(source).resolve()
+                if not path.is_file():
+                    path=_resolve_source(source).resolve()
+            except (OSError,ValueError):
+                continue
+            if path.is_file():named.append(str(path))
+        elif isinstance(connection,str) and connection:
+            import sqlalchemy
+            try:
+                url=sqlalchemy.engine.make_url(connection)
+            except (ValueError,TypeError):
+                continue
+            if url.get_backend_name()=='sqlite' and url.database not in (None,'',':memory:'):
+                path=Path(url.database).resolve()
+                if path.is_file():named.append(str(path))
+    if named:
+        stage_local_sources(loop,named)
 
 
 def request(loop,content,delivery=None,kind="result",purposes=None):

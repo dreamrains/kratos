@@ -318,6 +318,95 @@ def test_session_ticket_original_is_readable_by_its_ticket_reference(storage):
     assert page["content"] == SALES.decode("utf-8") and page["sha256"] == hashlib.sha256(SALES).hexdigest(), page
 
 
+def test_load_data_refuses_an_ungranted_file_by_every_input_path(storage):
+    """The exact review counterexample: read_file refused, load_data must too (Q20).
+
+    Absolute path, workspace search path and a session output path are all just
+    locations. None of them is a source; only a real owner is (a claimed ticket,
+    this request's own named file, a recorded original, or a loaded source).
+    """
+    import sqlite3
+    from data_agent.agent.context import use_agent_context
+    from data_agent.web.app import create_app
+    from tests.support.publication_runtime import native_tool_receipt
+
+    with create_app().test_client() as http:
+        ticket = _upload(http, "sales.csv", SALES)
+    loop = _loop(Recorder(None), "grant-load-boundary")
+    bind_uploads_to_session(loop.session_id, [ticket])
+    loop._grant_session_sources()
+    with use_agent_context(loop.context):
+        project_file = storage.workspace_resolved / "not-granted.csv"
+        project_file.parent.mkdir(parents=True, exist_ok=True)
+        project_file.write_bytes(OTHER)
+        planted = storage.sessions_resolved / loop.session_id / "output" / "planted.csv"
+        planted.parent.mkdir(parents=True, exist_ok=True)
+        planted.write_bytes(OTHER)
+        database = storage.workspace_resolved / "ungranted.sqlite"
+        with sqlite3.connect(database) as db:
+            db.execute("create table t(amount integer)")
+            db.execute("insert into t values (5)")
+
+        references = {
+            "absolute": str(project_file),
+            "search": "not-granted.csv",
+            "session_output": "output/planted.csv",
+        }
+        before = {r["id"] for r in loop.context.analysis_state.tool_receipts}
+        for label, reference in references.items():
+            receipt_id, refused = native_tool_receipt(loop, "registry", "load_data",
+                {"source": reference, "name": "stolen_" + label})
+            assert not receipt_id, (label, refused)
+            assert refused["code"] == "file_not_granted", (label, refused)
+            assert refused["phase"] == "admission" and refused["fault_scope"] == "call", (label, refused)
+            assert "day,amount" not in json.dumps(refused), (label, refused)
+            assert "stolen_" + label not in loop.context.workspace.list_datasets(), label
+        _, refused_sql = native_tool_receipt(loop, "registry", "load_sql",
+            {"connection_string": f"sqlite:///{database.as_posix()}",
+             "query": "SELECT sum(amount) AS total FROM t", "name": "stolen_sql"})
+        assert refused_sql["error_type"] == "sql_connection_not_granted", refused_sql
+        assert "stolen_sql" not in loop.context.workspace.list_datasets()
+        # No receipt, namespace object or persisted dataset came from any refusal.
+        assert {r["id"] for r in loop.context.analysis_state.tool_receipts} == before
+        assert sorted(loop.context.workspace.list_datasets()) == sorted([])
+
+
+def test_named_local_source_and_session_history_stay_loadable(storage):
+    """The same owner keeps the legitimate chains: a named file, ticket, and its history."""
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.request_context import ensure_request_root, stage_local_sources
+    from data_agent.web.app import create_app
+    from tests.support.publication_runtime import kernel_request_frame, native_tool_receipt
+
+    with create_app().test_client() as http:
+        ticket = _upload(http, "sales.csv", SALES)
+    loop = _loop(Recorder(None), "grant-named-local")
+    bind_uploads_to_session(loop.session_id, [ticket])
+    named = storage.workspace_resolved / "named.csv"
+    named.parent.mkdir(parents=True, exist_ok=True)
+    named.write_bytes(OTHER)
+    with use_agent_context(loop.context):
+        # 1) A host-named local file loads, and its session history keeps it loadable.
+        stage_local_sources(loop, [str(named)])
+        kernel_request_frame(loop, ["load_data"])
+        receipt_id, loaded = native_tool_receipt(loop, "registry", "load_data",
+            {"source": str(named), "name": "named"})
+        assert receipt_id and loaded["status"] == "loaded", loaded
+        receipt_id, again = native_tool_receipt(loop, "registry", "load_data",
+            {"source": "named.csv", "name": "named_copy"})
+        assert receipt_id and again["status"] == "loaded", again
+        # 2) A claimed ticket still loads, and a derived dataset stays readable.
+        receipt_id, ticketed = native_tool_receipt(loop, "registry", "load_data",
+            {"source": "upload:" + ticket["upload_id"], "name": "sales"})
+        assert receipt_id and ticketed["status"] == "loaded", ticketed
+        # 3) A different, unnamed workspace file is still refused in the same session.
+        other = storage.workspace_resolved / "later-unseen.csv"
+        other.write_bytes(OTHER)
+        _, refused = native_tool_receipt(loop, "registry", "load_data",
+            {"source": str(other), "name": "unseen"})
+        assert refused["code"] == "file_not_granted", refused
+
+
 def test_raw_file_read_needs_an_owned_ticket_or_a_recorded_tool_original(storage):
     """Location inside the workspace never grants a raw read (P1-11/12, P5-07)."""
     from data_agent.agent.context import use_agent_context
@@ -378,8 +467,9 @@ def test_file_backed_sql_reads_only_a_database_this_session_may_read(storage):
     """A connection string is a data source read with the same owner as load_data (P1-11/12, P2-11)."""
     import sqlite3
     from data_agent.agent.context import use_agent_context
+    from data_agent.agent.request_context import stage_local_sources
     from data_agent.web.app import create_app
-    from tests.support.publication_runtime import native_tool_receipt
+    from tests.support.publication_runtime import kernel_request_frame, native_tool_receipt
 
     database = storage.workspace_resolved / "sales.sqlite"
     database.parent.mkdir(parents=True, exist_ok=True)
@@ -390,12 +480,27 @@ def test_file_backed_sql_reads_only_a_database_this_session_may_read(storage):
     loop = _loop(Recorder(None), "grant-sql")
     loop._grant_session_sources()
     with use_agent_context(loop.context):
+        # Existence in the workspace is not a grant: the host must name the
+        # database for this request (`/data`-style local source) before it reads.
+        _, ungranted = native_tool_receipt(loop, "registry", "load_sql",
+            {"connection_string": f"sqlite:///{database.as_posix()}", "query": "SELECT sum(amount) AS total FROM sales", "name": "ungranted"})
+        assert ungranted["error_type"] == "sql_connection_not_granted", ungranted
+        assert "ungranted" not in loop.context.workspace.list_datasets()
+
+        # A new request names the database as its local source before its root
+        # is created; the grant belongs to that request, not to the path.
+        from uuid import uuid4
+        loop.messages.append({'role': 'user', 'request_id': 'msg_' + uuid4().hex,
+                              'content': '用本请求给出的 SQLite 数据库核对 sales 合计。'})
+        stage_local_sources(loop, [str(database)])
+        kernel_request_frame(loop, ["load_sql"])
         _, memory = native_tool_receipt(loop, "registry", "load_sql",
             {"connection_string": "sqlite://", "query": "SELECT 7 AS amount", "name": "memory"})
         assert "error" not in memory, memory
         _, granted = native_tool_receipt(loop, "registry", "load_sql",
             {"connection_string": f"sqlite:///{database.as_posix()}", "query": "SELECT sum(amount) AS total FROM sales", "name": "workspace_db"})
         assert "error" not in granted, granted
+        assert loop.context.workspace.list_datasets()["workspace_db"]["rows"] == 1
 
         foreign = storage.sessions_resolved / "another-session" / "output" / "secret.sqlite"
         foreign.parent.mkdir(parents=True, exist_ok=True)

@@ -168,10 +168,13 @@ def _run_filter_actions(loop, prompt, actions):
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.llm.client import Response, ToolCall, bind_request_frame
     from data_agent.session.uploads import current_request_uploads
-    from tests.support.publication_runtime import native_operation_request, kernel_request_frame
+    from tests.support.publication_runtime import native_operation_request, kernel_request_frame, host_name_local_sources
     from uuid import uuid4
 
     names = [name for name, _ in actions]
+    # The fixture host names the exact local files this request reads, the same
+    # host rule production /data uses; the model cannot widen it.
+    host_name_local_sources(loop, [arguments for _, arguments in actions])
     root = native_operation_request(loop, prompt, names)
     if uploads := current_request_uploads(loop, root['source_message_ref']):
         loop._publication_request_view['current_uploads'] = uploads
