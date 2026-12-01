@@ -1,43 +1,43 @@
 {
   "schema": "work_queue.v1",
-  "updated": "2026-12-01",
+  "updated": "2026-12-02",
   "authority": "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md §7.6",
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
       "id": "Q38",
-      "serves": "P1-07（评审§3）",
-      "action": "来源检查先判对象身份再读字节；历史本地来源核版本摘要而非仅路径",
-      "entry": "file_ops 三处来源函数",
-      "criterion": "拒绝时零物理读取可观察；准确旧版与新换版分别验证；票据与宿主数据根正链保留"
+      "serves": "P1-07／08／11、P5-15／16（原 Q20）",
+      "action": "先核文件对象读权，再核获准对象的版本，修历史来源按路径放行",
+      "entry": "file_ops.require_readable_source、data_io、turns、operation_effects",
+      "criterion": "四条未授权入口对候选文件零字节读取。有效上传与数据根可用，准确旧版、内容漂移与显式换版可区分"
     },
     {
       "id": "Q39",
-      "serves": "P4-01／04、P4-02",
-      "action": "派生两端类型贯通（短名解析／标量行产出）；空稿按保留内容判定",
-      "entry": "turns._prepare_terminal_draft、answer_expressions、service",
-      "criterion": "六种运算经实际引用发布到正文／保存／冷读；空白／坏引用／合法纯产品各走真实发布保存"
+      "serves": "P4-01／02／04／07（原 Q23、Q25）",
+      "action": "接通公开标量短名、六种派生与正式渲染，按实际保留内容结算空稿",
+      "entry": "answer_references、answer_expressions、turns、live_review、service",
+      "criterion": "六种运算从真实作者引用到审核、保存和冷读。空白及引用全部失效不报已答，合法纯产品可正式发布"
     },
     {
       "id": "Q40",
-      "serves": "P4-03、P4-09、P4-01／07、P1-03／P4-14",
-      "action": "显示配置接通发布；草稿按会话轮次归属、控制标记隐藏；缩进分隔线与改写顺序；分支取选中原问",
-      "entry": "service／app.js／markdown_author／turns／history.branch_session",
-      "criterion": "三种回退、两会话晚到、首轮与后续轮回填、交错顺序正式与冷读一致"
+      "serves": "P1-03、P4-01／03／07／09／14、B.9（原 Q22、Q24、Q26、Q27）",
+      "action": "修分支回填、Markdown 与改写顺序、运行中输入和草稿归属，接通四类显示",
+      "entry": "history、sessions、repl、app.js、Loop／SSE、markdown_author、turns、service、renderer",
+      "criterion": "首问与后续问回填正确，审核到冷读保序。两会话排队及重试不串稿，四类显示生效并保必要说明回退"
     },
     {
       "id": "Q41",
-      "serves": "B.1、B.2、B.5、B.8",
-      "action": "direct 真调原生；快照退出 _save／persist_workspace 并核写入次数；M05 走真实 SDK；七轮命令行接原题号不重编号；独立判据决定通过",
-      "entry": "publication_runtime／snapshots／measure_sdk_frames／p08 三脚本／business_oracle",
-      "criterion": "三入口原生类型可辨；写入次数可核；零帧不静默通过；EP-07 按原题号与原卡；咨询题 unassessed"
+      "serves": "B.1／B.2／B.4／B.5／B.7／B.8（原 Q28、Q29、Q31、Q32、Q35）",
+      "action": "区分原生／注册器／自动执行，迁移真正写者和旧答断言，修 SDK 测量、七轮派发及评分",
+      "entry": "publication_runtime、snapshots、workspace、原多轮测试、measure_sdk_frames、P08 launcher／HTTP／浏览器／audit、business_oracle",
+      "criterion": "原生类型、实际写入数、三种同业务读回、四场景帧均可判。零远端派发核七问五组。独立业务判错或待评均不会记通过"
     },
     {
       "id": "Q42",
-      "serves": "Q36 证据补全",
-      "action": "为压缩后否定修订、两份正式旧答、换版拒绝、组表方法成员、同会话票据续问建可失败见证",
-      "entry": "对应测试族与 answer_source 分页",
-      "criterion": "每个承诺可被破坏即失败；归档不超断言"
+      "serves": "P1-06／08、P3-08、P4-07／10—14、B.2／B.9（原 Q36）",
+      "action": "补上下文、准确旧答／方法和部分交付的直接见证，复用已有双票据续问用例",
+      "entry": "test_context_compaction_recovery、test_context_supply_audit、test_host_source_grant、answer_source、会话与文件读取",
+      "criterion": "否定修订和工具对可恢复，实际请求前缀可比，旧答与版本准确，方法成员可定位，部分正式状态保留，冷读零重算"
     },
     {
       "id": "Q18",
@@ -55,10 +55,10 @@
     },
     {
       "id": "Q17",
-      "serves": "原96项／180行为／77能力、附录A／C与B退休职责",
-      "action": "逐项核目标、真实消费者、独立见证与当前结果，补齐附录A106／C169逐条处置及九项批准退出核验",
-      "entry": "§3、§7.6.4历史分类、附录A／B／C、原VP／IC／CP与77能力追溯；既有q17-e-mapping只定位，详细对应入执行归档",
-      "criterion": "每项具名当前通过／未闭合／批准退出及能力或保证变化；A106原记录、C169原失败各关联存活职责／独立输入与oracle／结果或批准替代，不把函数消失／未收集当通过；九项退休机制核正常／回退无新裁决；EVD／HYP／REC、原方法／声明模式／数值／权限、六源六图和多轮链全核，发现未完先补入本队列再实施，不凭族数或仅0新增签完成"
+      "serves": "原 96 项、180 行为、77 能力、附录 A／B／C 与九项批准退出",
+      "action": "逐项核目标、实际消费者、独有见证及当前结果，逐条处置 A 的 106 条与 C 的 169 条，核附录 B 活消费者及九项批准退出",
+      "entry": "§3、统一验收的 VP／IC／CP 与能力追溯、附录 A／B／C、执行归档",
+      "criterion": "每个原项可定位当前通过、未闭合或批准退出及保证变化。保 EVD／HYP／REC、声明模式、数值、权限、六源六图及多轮链。新发现的缺口先登记回本队列，在 Q37 前落实"
     },
     {
       "id": "Q37",
@@ -70,9 +70,14 @@
   ],
   "closed": [
     {
-      "id": "P1-07",
-      "what": "已核实票据直授（跨会话／坏字节拒绝）与未授予文件在四条路径上被拒；**但评审指出拒绝可能发生在字节读取之后**，见 Q38。本行范围收窄为「拒绝结果已达成」，读取边界待 Q38 修",
-      "evidence": "`test_host_source_grant` 四条绕过负例；读取顺序反例见评审 §3"
+      "id": "P1-07 来源直授",
+      "what": "有效票据可加载，跨会话／坏字节拒绝。未获准文件经四类入口被拒。读取顺序与同路径历史版本留在 Q38",
+      "evidence": "`test_host_source_grant`、`data_io` 与 `file_ops` 的实际检查"
+    },
+    {
+      "id": "P1-08 同会话票据",
+      "what": "已有见证上传并绑定两张票据，首轮只加载 A，短续问看到未加载的 B，按 B 票据加载并取得第二份正式答复。Q42 复用该见证并附同候选结果",
+      "evidence": "`test_later_turn_sees_unloaded_historical_tickets_and_loads_one_without_uploading_again` 核目录、摘要、实际加载及两份正式答复"
     },
     {
       "id": "P3-06",
@@ -80,34 +85,44 @@
       "evidence": "生产删除与调用链核验"
     },
     {
-      "id": "P4-01",
-      "what": "Markdown入口切换；typed作者通道／专用finalization与wrap-up提示退出；派生、原文顺序及空稿另见Q23—Q25",
-      "evidence": "生产切换与入口族局部见证"
+      "id": "P4-01 Markdown 入口",
+      "what": "主作者可用 Markdown 结束，专用 typed 作者和强制收尾提示已退出。内部 purpose／runs 可用于块与引用。缩进、水平线及改写顺序归 Q40",
+      "evidence": "生产入口、普通围栏与解析见证"
     },
     {
-      "id": "P4-07",
-      "what": "内部块保留／删除／同次有限纠正已有在位见证；原文围栏与作者顺序已贯通（见 P4-01／07 行），空稿见Q25",
-      "evidence": "块级在位正反见证＋原文顺序见证"
+      "id": "P4-02 显式选品",
+      "what": "选中真实产品的路径保留。空白或引用全部失效后能否报已答由 Q39 核实际保留内容",
+      "evidence": "`test_answer_publication_contract` 与发布结算代码"
     },
     {
-      "id": "P4-11",
-      "what": "读取触发旧答载体与局部改写链已有实现；多旧答、压缩、分页和方法读回另由Q36核",
-      "evidence": "旧答载体与改写链局部见证"
+      "id": "P4-04 可选标量和派生",
+      "what": "自由数字交一次审核，六种声明与算术函数已有实现。公开短名到正式标量的两处断点归 Q39",
+      "evidence": "`test_calculation_declarations`、`answer_references`、`answer_expressions`"
     },
     {
-      "id": "P1-14 前半",
-      "what": "`_close_ledger_for_published_turn`等退休消费者已清除，不因历史归档称无属主而重建",
-      "evidence": "生产退休符号核验"
+      "id": "P4-07 块级审核",
+      "what": "同次审核可以保留、删除及有限纠正内部块。Q39 核空稿，Q40 核正式顺序",
+      "evidence": "块级在位正反见证与发布消费路径"
+    },
+    {
+      "id": "P4-09 草稿",
+      "what": "正文有带请求／轮次信息的草稿事件，页面有草稿标记。输入归属、控制声明和重试替换归 Q40",
+      "evidence": "草稿 SSE、页面消费与 `test_answer_draft_stream`"
+    },
+    {
+      "id": "P4-11 准确旧答",
+      "what": "已有按旧答读取的载体、分页入口及局部改写路径。多答选择、换版、方法成员与无重算的直接观察归 Q42",
+      "evidence": "`answer_source`、`test_answer_source_handoff`"
+    },
+    {
+      "id": "P1-14 真实操作身份",
+      "what": "退休的 `_close_ledger_for_published_turn` 消费者已清除。确认使用 Loop 回执及动作身份，已有三条件见证",
+      "evidence": "退休调用核验、`test_prior_effect_ownership`"
     },
     {
       "id": "能力域空洞",
-      "what": "未声明数据面的工具拒访工作区；不外推为所有文件路径准入已完成，Q20仍开",
-      "evidence": "registry与能力域成对见证"
-    },
-    {
-      "id": "300 轮提示",
-      "what": "专用强制总结提示删除，310轮通用安全阀保留",
-      "evidence": "生产删除；通用停止见证"
+      "what": "未声明数据面的工具拒访工作区。文件对象准入先后由 Q38 核实",
+      "evidence": "Registry 与能力域成对见证"
     },
     {
       "id": "T-06／P1-01",
@@ -120,24 +135,14 @@
       "evidence": "卡选择局部见证及具名退出记录"
     },
     {
-      "id": "P1-14",
-      "what": "确认属主是Loop回执身份集合及动作身份，不缺第二套生产实现；三条件严格见证已有",
-      "evidence": "`test_prior_effect_ownership`"
-    },
-    {
-      "id": "P4-01 purpose／runs 核验",
-      "what": "purpose可作宿主内部块标记，runs可作Markdown引用内部载体；作者目的分类已退出。不能据此称全部固定作者与测量消费者已迁完，见Q32",
-      "evidence": "内部用途与实际作者入口核验"
-    },
-    {
-      "id": "P5-15／P5-16 读域正负见证",
-      "what": "合法上传／跨会话／坏字节及能力域见证已有；未直授的任意文件路径与SQL文件仍欠Q20",
-      "evidence": "`test_host_source_grant`与`test_capability_domain_guard`局部证据"
+      "id": "P5-15／P5-16 文件读域",
+      "what": "上传、跨会话、坏票据、能力域和文件 SQL 的局部正反保留。Q38 核未获准对象的零字节读取与旧内容版本",
+      "evidence": "`test_host_source_grant`、`test_capability_domain_guard`"
     },
     {
       "id": "T-05／310 轮守卫",
-      "what": "永不终止的回合受310轮通用停止，不报completed；不代全部预算／必要卡／取消恢复验证",
-      "evidence": "`test_generic_round_stop`"
+      "what": "300 轮专用强制总结提示已删除，310 轮通用安全兜底保留。必要卡、取消、预算与恢复按各自边界核验",
+      "evidence": "`test_generic_round_stop` 及退休提示核验"
     },
     {
       "id": "T-04／test_interaction",
@@ -145,14 +150,14 @@
       "evidence": "`test_interaction`受影响见证与退出原件"
     },
     {
-      "id": "P5-11 推理强度",
-      "what": "`main_reasoning_effort` 五态（low／high／max／unsupported／空）均可冷加载；空为真正未设置、`unsupported` 为用户对该模型的明确答复，两者都不发往 Provider；非法值 400 且不改内存与 `.env`；独立审核配置不受主模型该字段影响",
-      "evidence": "`test_main_reasoning_effort` 8条：原五条正例＋清空冷加载、unsupported 冷加载、非法值不污染"
+      "id": "P5-11 推理强度（原 Q21）",
+      "what": "low／high／max／unsupported／空可冷加载。空和 unsupported 在主请求中省略，非法值 400 且不污染内存或持久配置。独立审核配置照原值",
+      "evidence": "`test_main_reasoning_effort` 的配置、清空、重开与请求装配见证"
     },
     {
       "id": "P1-03／P4-14 会话分支",
-      "what": "页面与 CLI 回退均改走分支，`through_round` 只继承到边界前缀；父会话消息、已接受答复与真实副作用不变；`/rewind` 路由、`rewind_session`、`rewind_snapshots` 与 `/rewind undo` 已随截断职责删除；忙会话在分支路径仍 409",
-      "evidence": "`test_session_branch_semantics` 10条（含实际页面入口与越界拒绝）、CLI 确认控件配对改测分支、忙会话改测 `/branch`；10 项测已删功能者具名退出"
+      "what": "页面和 REPL 已接分支服务，退休的截断／撤销接线已删，父会话与实际副作用保留，忙会话返回 409。选择首问及后续轮的回填、压缩后轮次尚欠 Q40",
+      "evidence": "`test_session_branch_semantics` 的服务断言，另核页面、REPL 和 history 的消费者"
     },
     {
       "id": "P2-12 六源对齐",
@@ -165,19 +170,24 @@
       "evidence": "生产接口核验及`test_hypotheses`局部见证"
     },
     {
-      "id": "P5-26 退休断言核验",
-      "what": "finalization／terminal_proof退休及Markdown等在位见证已有；未完消费者见Q28—Q35，不从源码名字消失推整项完成",
+      "id": "P5-26 退休断言",
+      "what": "退休 finalization／terminal_proof 和 Markdown 局部见证在位。尚欠的原生返回、业务断言、测量与七轮评分由 Q41 承接",
       "evidence": "退休符号与局部作者见证"
     },
     {
-      "id": "P1-03／P4-14 会话分支",
-      "what": "页面与 CLI 回退均改走分支，`through_round` 只继承边界前缀；父会话消息、已答复与真实副作用不变；截断 rewind 全套已删除；忙会话仍 409",
-      "evidence": "`test_session_branch_semantics` 10条等"
+      "id": "P5-20／B.3 观察器（原 Q30）",
+      "what": "同一原文及 HTML 模式通过有界缓存复用解析。内容或模式改变时重新解析",
+      "evidence": "`tests/support/rendered_text.py` 的精确输入键和查询消费者"
     },
     {
-      "id": "P5-11 推理强度",
-      "what": "五态可冷加载；空为真正未设置、`unsupported` 为用户答复，两者都不发往 Provider；非法值 400 不污染内存与磁盘",
-      "evidence": "`test_main_reasoning_effort` 8条"
+      "id": "P5-19／B.6 历史图表（原 Q33）",
+      "what": "历史 writer 的源码执行及其缺件跳过已退出。当前 writer 的标题、路径、冲突与失败回滚见证保留",
+      "evidence": "`test_publication_runtime_chart_artifact_writes` 与原件差异"
+    },
+    {
+      "id": "P5-28／B.7 节点选择（原 Q34）",
+      "what": "M06 的测量选择器能定位真实参数化节点。四场景的 SDK 测量有效性仍归 Q41",
+      "evidence": "`test_scenario_selectors_collect` 和 `measure_sdk_frames.SCENARIOS`"
     }
   ]
 }
