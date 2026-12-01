@@ -403,6 +403,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P2-12 六源对齐 | 对齐产物、父源、缺值与跨会话拒绝已有局部见证；不代六源六图完整原问交付 | `test_six_source_alignment`及同候选完整链待核 |
 | P3-17 假设旧接口核验 | 旧计划／brief／测试权威接口生产零命中；验收编号为H01—H12。自由命题、换版与证据状态全链仍由Q17核 | 生产接口核验及`test_hypotheses`局部见证 |
 | P5-26 退休断言核验 | finalization／terminal_proof退休及Markdown等在位见证已有；未完消费者见Q28—Q35，不从源码名字消失推整项完成 | 退休符号与局部作者见证 |
+| B.3 一次解析 | `rendered_text` 按 `(原文, html)` 缓存一次解析，七个查询消费同一对象；缓存键为精确文本，不同答案各自成条目；`span_text` 保精确跨度 | `test_rendered_text_once` 4 条；三文件改动前后同为 21 失败／60 通过 |
 | B.2 读写解耦 | 六个路径 getter 不再 `mkdir`（`global_dir` 除外）；`snapshot_for_turn` 的 `_save` 默认 `False`，读快照不隐式写全工作区；真实新写仍保存一次并冷恢复 | 新增「读三次不改 mtime／新写仍持久」见证；四文件改动前后同为 13 失败／59 通过 |
 | B.1 执行辅助 | `native_tool_receipt` 三入口各走自身边界（direct 真调注册函数）；原生 `str`／`ToolResult`、`data`／`artifacts`／`suggested_next` 由 `tool_result` 事件的 `native` 字段取得，不再从回执重建。该族 46 失败降至 9，余项经还原验证非本项 | `test_artifact_publication_contracts`＋`test_chart_contract` 109 通过 |
 | P4-03 四类显示 | 标题／列标签／行标签／说明经 `presentation` 围栏承载并解析到产品实际提供的位置；未知键、空文本、未提供产品各成局部问题；字段名、值、单位与位置身份不变；`chart_text` 与独立文件说明保持 | `test_calculation_declarations` 新增 8 条（真实渲染替换与完整作者路径） |
@@ -431,7 +432,6 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q30 | B.3／T-02 | 同一答案／跨度解析一次，七个查询函数消费同一对象 | `tests/support/rendered_text.py` | 核解析次数与结果一致；保 `span_text` 与各查询的数值／精度／日期语义 |
 | Q31 | B.4 | 四处整链包装按独有输入／断言迁移 | test_n2_review_readiness、test_n2_multiturn_context、test_publication_runtime_time_synthesis、test_slice3_session_continuity的四处整链包装 | 按四处独有输入／断言／故障边界迁入真实属主，不重命名后继续重复整链；已移除第五处不重做；保独有反例和必要接线 |
 | Q32 | B.5／T-03 | 删 `ADAPT_AUTHORS` 开关与 `__setattr__` 注入；改为向 `LLMClient` 显式注入 transport | `tests/conftest.py`、`measure_sdk_frames.py` | 启用／不启用测量时作者与输入一致；指标来自真实 SDK 装配 |
 | Q33 | B.6 | 删历史图表执行分支；当前 writer 的安全反例继续在位 | `test_publication_runtime_chart_artifact_writes` | original_preimage历史writer执行分支与缺件skip退出当前collection，当前writer恶意标题／路径／manifest／并发失败反例保；独立sealed指纹oracle按实际职责核，不因出现exec批量删除 |

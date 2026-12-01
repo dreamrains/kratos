@@ -1,6 +1,7 @@
 """Read visible Markdown text/tables for presentation assertions only."""
 from html.parser import HTMLParser
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 
 
 def span_text(answer, row):
@@ -37,14 +38,31 @@ class _Visible(HTMLParser):
         elif tag=='table':self.table=None
 
 def _read(markdown,*,html=False):
-    # Independent Markdown parsing checks structure and fixed literal oracles.
-    # Actual browser rendering is verified through the browser route.
+    # One parse per distinct input. Seven query functions assert on the same
+    # saved body, and re-parsing it for each one repeated identical work; the
+    # cache is keyed by the exact text and mode, so a changed answer is a
+    # different entry rather than a stale result.
+    return _parsed(markdown, bool(html))
+
+
+@lru_cache(maxsize=64)
+def _parsed(text, html):
     import mistune
     parser=mistune.create_markdown(escape=False,plugins=['table','strikethrough'])
-    result=_Visible();result.feed(markdown if html else parser(markdown));return result
+    result=_Visible();result.feed(text if html else parser(text))
+    # Rows and tables stay lists: the query helpers compare them with list
+    # literals, and the shape is part of what they assert.
+    return (tuple(result.parts), tuple([list(row) for row in table]
+                                      for table in result.tables))
 
-def visible_text(markdown,*,html=False):return ''.join(_read(markdown,html=html).parts)
-def table_rows(markdown,*,html=False):return _read(markdown,html=html).tables
+
+def _view(markdown,*,html=False):
+    parts, tables = _parsed(markdown, bool(html))
+    return parts, tables
+
+
+def visible_text(markdown,*,html=False):return ''.join(_view(markdown,html=html)[0])
+def table_rows(markdown,*,html=False):return _view(markdown,html=html)[1]
 
 def has_pair(markdown,label,value):
     return any(row==[label,value] for table in table_rows(markdown) for row in table)
@@ -69,7 +87,7 @@ def has_number(markdown,label,value):
 def has_numeric_literal(markdown, value,*,html=False):
     """Find a visible numeric value without treating opaque IDs as numbers."""
     import re
-    text = ' '.join(_read(markdown,html=html).parts)
+    text = ' '.join(_view(markdown,html=html)[0])
     pattern = (r'(?<![A-Za-z0-9_.])'
                r'[+-]?(?:\d{1,3}(?:,\d{3})+(?:\.\d*)?|\d+(?:\.\d*)?|\.\d+)'
                r'(?:[eE][+-]?\d+)?(?![A-Za-z0-9_]|\.(?!$|\s|[)\]}]))')

@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q30",
-      "serves": "B.3／T-02",
-      "action": "同一答案／跨度解析一次，七个查询函数消费同一对象",
-      "entry": "`tests/support/rendered_text.py`",
-      "criterion": "核解析次数与结果一致；保 `span_text` 与各查询的数值／精度／日期语义",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q31",
       "serves": "B.4",
       "action": "四处整链包装按独有输入／断言迁移",
@@ -264,6 +255,11 @@
       "id": "B.2 读写解耦",
       "what": "路径 getter 只返回路径（global_dir 除外）；snapshot_for_turn 的 _save 默认 False，读快照不隐式写全工作区；三处生产调用点经实测均无需隐式保存",
       "evidence": "新增快照读不重写＋真实新写仍持久化见证；四文件改动前后同为13失败/59通过"
+    },
+    {
+      "id": "B.3 一次解析",
+      "what": "rendered_text 按(原文,html模式)缓存一次解析，七个查询消费同一对象；缓存键为精确文本，不同答案各自成条目；span_text保精确跨度",
+      "evidence": "test_rendered_text_once 4条（解析次数、不串扰、语义不变、span）；三文件改动前后同为21失败/60通过"
     }
   ]
 }

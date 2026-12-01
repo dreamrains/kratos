@@ -1056,3 +1056,21 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 ### 方法更正
 
 本轮我三次误判失败归因（mkdir → Q28 → `_save` 默认值），每次以约 90 秒的全族运行为代价。定位 `test_named_version_replacement_...` 时最终发现它在**当前 HEAD 不做任何改动时即失败**，而参考批记录为 passed —— 再次印证 `p101-after6-full` 基线不可用。此后凡遇单点失败，先确认「HEAD 无改动时是否也失败」，再决定是否归因。
+
+## 2026-12-02 Q30 实施记录：正文观察器一次解析（B.3／T-02）
+
+### 现状与实现
+
+`tests/support/rendered_text.py::_read` 每次调用都 `mistune.create_markdown(...)` 新建解析器，七个查询函数（`visible_text`／`table_rows`／`has_pair`／`has_number`／`has_numeric_literal`／`has_record`／`has_matrix_cell`）各自触发一次完整解析。
+
+改为按 `(原文, html 模式)` 缓存一次解析结果（`lru_cache(maxsize=64)`），查询函数消费同一对象。缓存键是精确文本，不同答案各自成条目，不会串结果。
+
+**踩到的坑：** 首版把表格行转成 `tuple`，而 `has_pair` 用 list 字面量比较（`row==[label,value]`），导致恒为 False。已改回 list —— 行/表的形状本身是被断言的一部分。
+
+### 见证
+
+新增 `tests/test_rendered_text_once.py` 四条：七次查询只触发一次 `create_markdown`；不同正文分别解析且互不串扰；数值／精度／配对语义不变；`span_text` 仍读精确字符跨度。
+
+### 对照
+
+`test_n2_publication_simplification`／`test_answer_publication_contract`／`test_calculation_declarations` 三文件在改动前后均为 **21 failed／60 passed**，本项零回归。
