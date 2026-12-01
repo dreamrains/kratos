@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q21",
-      "serves": "P5-11（D2）",
-      "action": "空值真正清空、`unsupported` 冷加载可用、非法值不污染内存或磁盘",
-      "entry": "`AgentConfig`、`update_runtime_config`、`persist_config_to_env`、GET/POST `/api/config`",
-      "criterion": "设high→清空→冷加载为空且请求不带；unsupported保存／冷加载成功且不发给Provider；非法值拒绝并不污染内存／磁盘；保原正例及审核配置，不以同进程GET代冷加载",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q22",
       "serves": "P1-03／P4-14（D3）",
       "action": "页面 `_doRewind` 改走分支；仅为旧倒回服务的 undo／快照按无活用途退出",
@@ -300,6 +291,11 @@
       "id": "P1-07",
       "what": "未授予文件经绝对路径／搜索路径／会话output／SQL文件连接均在读取前拒绝且无回执；合法票据、宿主记名本地来源、同会话已加载来源、内存及只读SQL正链保留；“工作区DB存在即授权”的预期已改",
       "evidence": "test_host_source_grant新增四条绕过负例与记名正链；文件型SQL先拒未记名下正链"
+    },
+    {
+      "id": "P5-11",
+      "what": "推理强度空值真正清空、unsupported可冷加载、非法值不污染内存／磁盘；high→清空→冷加载为空且请求不带该参数，unsupported冷加载成功且绝不发给Provider",
+      "evidence": "test_main_reasoning_effort新增空值冷加载、unsupported冷加载与非法值不污染三见证，原五条正例保"
     }
   ]
 }

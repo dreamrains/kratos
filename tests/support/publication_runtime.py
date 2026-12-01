@@ -203,7 +203,12 @@ def native_method_result(loop, name, arguments, *, route='registry'):
 
 
 def native_method_call(loop, tool_name, *args, **kwargs):
-    """Preserve the original positional/default contract at the direct entry."""
+    """The direct entry's public JSON result, as every caller of this helper expects.
+
+    Callers parse this text (125 sites). A rich ToolResult, with its native
+    ``artifacts``/``data``, belongs to ``native_method_result``; mixing the two
+    contracts here made a success look like a type error.
+    """
     import inspect,json
     from data_agent.tools.registry import registry,ToolResult
     definition=registry.get(tool_name)
@@ -212,9 +217,9 @@ def native_method_call(loop, tool_name, *args, **kwargs):
     if definition.argument_errors(arguments):
         return native_method_result(loop,tool_name,arguments,route='automatic').summary
     _,result=native_tool_receipt(loop,'direct',tool_name,arguments,result_kind='native')
-    # The actual producer owns whether its public result is text or a rich
-    # ToolResult. Preserve that type, including artifacts and typed .data.
-    return result if isinstance(result,(str,ToolResult)) else json.dumps(result,ensure_ascii=False)
+    if isinstance(result,ToolResult):
+        return result.summary
+    return result if isinstance(result,str) else json.dumps(result,ensure_ascii=False)
 
 
 def native_operation_request(loop, content, tool_names, *, proposed=()):
@@ -258,16 +263,26 @@ def host_name_local_sources(loop, arguments):
                 continue
             if path.is_file():named.append(str(path))
         elif isinstance(connection,str) and connection:
-            import sqlalchemy
-            try:
-                url=sqlalchemy.engine.make_url(connection)
-            except (ValueError,TypeError):
-                continue
-            if url.get_backend_name()=='sqlite' and url.database not in (None,'',':memory:'):
-                path=Path(url.database).resolve()
-                if path.is_file():named.append(str(path))
+            named.extend(_sqlite_database_paths(connection))
     if named:
         stage_local_sources(loop,named)
+
+
+def _sqlite_database_paths(connection):
+    """The real file behind a SQLite connection string, if it has one."""
+    from pathlib import Path
+    import sqlalchemy
+    try:
+        url=sqlalchemy.engine.make_url(connection)
+    except (ValueError,TypeError):
+        return []
+    if url.get_backend_name()!='sqlite' or url.database in (None,'',':memory:'):
+        return []
+    try:
+        path=Path(url.database).resolve()
+    except (OSError,ValueError):
+        return []
+    return [str(path)] if path.is_file() else []
 
 
 def request(loop,content,delivery=None,kind="result",purposes=None):
@@ -951,6 +966,36 @@ def audit_execution_codes(messages, tool):
         if m.get('tool_issue',{}).get('tool_name')==tool]
 
 
+def host_name_files_in_text(loop, content):
+    """Name the files this request text itself refers to (the /data rule).
+
+    A user who writes "reload m06_promo from input-persistence.csv" has named
+    that file for this request; the host binds it by its actual bytes. A path the
+    text never mentions is still not granted, so the model cannot widen scope.
+    """
+    import re
+    from pathlib import Path
+    from data_agent.config import get_config
+    from data_agent.file_formats import DATA_EXTENSION_TO_FORMAT
+    from data_agent.agent.request_context import stage_local_sources
+    roots=[get_config().workspace_resolved,get_config().sessions_resolved,Path.cwd()]
+    suffixes=set(DATA_EXTENSION_TO_FORMAT)|{'.sqlite','.sqlite3','.db'}
+    named=[]
+    for token in re.findall(r'[^\s，,。；;：:、（）()【】\[\]"\']+', content or ''):
+        relative=Path(token)
+        if relative.suffix.lower() not in suffixes:
+            continue
+        for candidate in [relative]+[root/relative for root in roots if not relative.is_absolute()]:
+            try:
+                resolved=candidate.resolve()
+            except (OSError,ValueError):
+                continue
+            if resolved.is_file():
+                named.append(str(resolved)); break
+    if named:
+        stage_local_sources(loop,named)
+
+
 def prepare_original_request(loop,content):
     """Exercise real host preparation with a canonical original user message.
 
@@ -959,6 +1004,7 @@ def prepare_original_request(loop,content):
     loop._reset_turn_tracking()
     request_id='original_entry_'+str(len(loop.messages))
     loop.messages.append({'role':'user','content':content,'request_id':request_id})
+    host_name_files_in_text(loop,content)
     loop._prepare_analysis_turn(content)
     return next(r for r in loop.context.analysis_state.answer_requirements
         if r.get('request_root') and r.get('source_message_ref')==request_id)

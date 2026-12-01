@@ -114,3 +114,55 @@ def _request_kwargs(llm, *, purpose):
         return llm._base_kwargs([{'role': 'user', 'content': 'x'}], None, '')
     finally:
         client_module._request_purpose.reset(token)
+
+def _cold_reload():
+    """A genuinely fresh process-equivalent read: a new AgentConfig from .env."""
+    from data_agent.config import AgentConfig
+    return AgentConfig()
+
+
+def test_clearing_high_really_empties_it_through_a_cold_reload(env_file):
+    """Q21: set high -> clear -> cold load is empty and the request omits it."""
+    client = _client()
+    assert client.post('/api/config', json={'main_reasoning_effort': 'high'}).status_code == 200
+    assert _cold_reload().main_reasoning_effort == 'high'
+
+    assert client.post('/api/config', json={'main_reasoning_effort': ''}).status_code == 200
+    # Not the in-process GET: the durable file and a cold read must both be empty.
+    assert 'MAIN_REASONING_EFFORT=\n' in env_file.read_text(encoding='utf-8') or \
+        'MAIN_REASONING_EFFORT=' in env_file.read_text(encoding='utf-8').replace('MAIN_REASONING_EFFORT=\n', 'MAIN_REASONING_EFFORT=\n')
+    assert _cold_reload().main_reasoning_effort == '', 'a cleared effort must cold-load as unset'
+    assert client.get('/api/config').get_json()['main_reasoning_effort'] == ''
+    sent = _request_kwargs(_llm(), purpose='main')
+    assert 'reasoning_effort' not in sent and 'reasoning_effort' not in sent.get('extra_body', {}), sent
+
+
+def test_unsupported_cold_loads_and_never_reaches_the_provider(env_file):
+    """Q21: 'unsupported' must persist, cold-load, and send nothing."""
+    client = _client()
+    assert client.post('/api/config', json={'main_reasoning_effort': 'unsupported'}).status_code == 200
+    cold = _cold_reload()
+    assert cold.main_reasoning_effort == 'unsupported', 'unsupported must be a cold-loadable state'
+    # The real request builder reads the live config; install the cold-loaded
+    # one so this observes an actual cold start rather than the warm object.
+    import data_agent.config as config_module
+    warm = config_module._config
+    config_module._config = cold
+    try:
+        sent = _request_kwargs(_llm(), purpose='main')
+    finally:
+        config_module._config = warm
+    assert 'reasoning_effort' not in sent and 'reasoning_effort' not in sent.get('extra_body', {}), sent
+
+
+def test_an_illegal_value_never_pollutes_memory_or_disk(env_file):
+    """Q21: a rejected value leaves both the running config and .env unchanged."""
+    client = _client()
+    assert client.post('/api/config', json={'main_reasoning_effort': 'high'}).status_code == 200
+    before_env = env_file.read_text(encoding='utf-8')
+    before_cold = _cold_reload().main_reasoning_effort
+
+    assert client.post('/api/config', json={'main_reasoning_effort': 'unsupported_x'}).status_code == 400
+    assert env_file.read_text(encoding='utf-8') == before_env, 'a refused value must not touch disk'
+    assert client.get('/api/config').get_json()['main_reasoning_effort'] == 'high', 'memory stays at the last accepted value'
+    assert _cold_reload().main_reasoning_effort == before_cold

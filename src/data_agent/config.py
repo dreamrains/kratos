@@ -31,8 +31,9 @@ class AgentConfig(BaseSettings):
     # C04: the user fills the main model's reasoning effort (plan P5-11).
     # Empty means "not set" and must not be read as a downgrade; 'unsupported'
     # is an explicit answer for a model that rejects the parameter, not a
-    # default. Only these three tiers are meaningful to the provider.
-    main_reasoning_effort: Literal['', 'low', 'high', 'max'] = Field(alias="MAIN_REASONING_EFFORT", default='')
+    # default. All four values persist and cold-load; only '' is omitted from
+    # the provider request.
+    main_reasoning_effort: Literal['', 'low', 'high', 'max', 'unsupported'] = Field(alias="MAIN_REASONING_EFFORT", default='')
     input_cost_per_million: Optional[float] = Field(alias="INPUT_COST_PER_MILLION", default=None, ge=0, allow_inf_nan=False)
     cached_input_cost_per_million: Optional[float] = Field(alias="CACHED_INPUT_COST_PER_MILLION", default=None, ge=0, allow_inf_nan=False)
     output_cost_per_million: Optional[float] = Field(alias="OUTPUT_COST_PER_MILLION", default=None, ge=0, allow_inf_nan=False)
@@ -184,6 +185,9 @@ def persist_config_to_env(updates: dict) -> None:
 
 _config: Optional[AgentConfig] = None
 
+# Fields where "" is a real state the user can choose, not an omitted value.
+_CLEARABLE_FIELDS = frozenset({"main_reasoning_effort"})
+
 
 def get_config() -> AgentConfig:
     global _config
@@ -196,7 +200,15 @@ def update_runtime_config(updates: dict) -> dict:
     cfg = get_config()
     changed = {}
     for key, value in updates.items():
-        if value is None or (isinstance(value, str) and not value.strip()):
+        if value is None:
+            continue
+        if isinstance(value, str) and not value.strip():
+            # An empty string is the user clearing a scalar, not a missing
+            # value. Only fields whose empty state is meaningful accept it.
+            if key in _CLEARABLE_FIELDS:
+                if getattr(cfg, key, None) != "":
+                    setattr(cfg, key, "")
+                    changed[key] = ""
             continue
         if hasattr(cfg, key):
             old = getattr(cfg, key)
