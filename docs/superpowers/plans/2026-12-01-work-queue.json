@@ -5,15 +5,6 @@
  "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
  "queue": [
   {
-   "id": "Q05",
-   "serves": "P5-15／P5-16",
-   "action": "真实越界与读域的成对正负见证",
-   "entry": "现有边界属主",
-   "criterion": "正例通过、负例在边界被拒",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q06",
    "serves": "P2-13",
    "action": "`test_native_publication_transforms` 整文件复跑",
@@ -210,6 +201,11 @@
    "id": "P4-01 purpose／runs 核验",
    "what": "核验结论：两者在现行均为合法载体（purpose＝宿主内部块标记 17 处；runs＝Markdown 作者引用运行），作者的 purpose 已随 P4-01 退出；测侧已无残留可清",
    "evidence": "无需改动"
+  },
+  {
+   "id": "P5-15／P5-16 读域正负见证",
+   "what": "核验：`test_host_source_grant` 10 条 + `test_capability_domain_guard` 4 条已构成成对正负见证（合法读取／跨会话拒／坏字节拒／未直授拒／未声明数据面拒／声明后按数据集校验）",
+   "evidence": "14/14 通过"
   }
  ]
 }
