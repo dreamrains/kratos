@@ -168,7 +168,10 @@ def test_m02_host_claims_require_real_unit_confirmation_and_current_binding(engi
     from data_agent.agent.publication.facts import load_receipt_result
     with pytest.raises(ValueError) as original_guard:load_receipt_result(session_id=loop.session_id,receipt_id=rid)
     assert original_guard.value.code=='execution_parameter_binding'
-    assert loop._publication_runtime.projection and all(row['gap'] is not None for row in loop._publication_runtime.projection.values())
+    # The whole curve of this request is gone: the host reports the receipt-level
+    # execution-parameter failure and binds no product to the requirement.
+    assert [g['code'] for g in loop._publication_runtime.gaps]==['execution_parameter_binding']
+    assert changed['requirements'][0]['claim_ids']==[]
 
 
 def test_m02_host_claims_keep_independent_curve_when_other_source_is_incomplete(engine):

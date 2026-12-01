@@ -214,10 +214,12 @@ def test_original_d1_d7_weighted_definitions_and_maximum_difference_are_delivere
     body,error=component_candidate(loop,snapshot=host,sections=json.loads(draft(host))['sections']);assert error is None
     answer=loop._accepted_answer
     assert len(answer['requirement_outcomes'])==1 and answer['requirement_outcomes'][0]['status']!='answered'
-    assert len(loop._publication_runtime.projection)==3
-    assert all(row['gap']['status']=='evidence_insufficient' for row in loop._publication_runtime.projection.values())
-    claims=host.as_dict()['claims'];bound=[c for c in claims if c['basis_refs'][0]['result_path'] in [['result_data',f] for f in ('D1','D7','maximum_difference')]]
-    assert len(bound)==3 and all(c['basis_refs'][0]['receipt_id']==rid for c in bound)
+    # Each of the three declared python outputs keeps its own host gap: a custom
+    # program has no independent method proof, and none of them answers the request.
+    bound=[c for c in host.as_dict()['claims'] if c['basis_refs'][0]['result_path'] in [['result_data',f] for f in ('D1','D7','maximum_difference')]]
+    assert len(bound)==3
+    assert all(c['target']['completion_gap']['status']=='evidence_insufficient' for c in bound)
+    assert all(c['basis_refs'][0]['receipt_id']==rid for c in bound)
     assert all(c['value']==result['result_data'][c['basis_refs'][0]['result_path'][-1]] for c in bound)
     assert {t['ref'] for t in answer['render_trace'] if t['kind']=='claim'} >= {c['id'] for c in bound}
     assert 'equal cohort weights' in visible_text(answer['body']) and 'cohort_size weights' in visible_text(answer['body'])

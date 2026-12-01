@@ -204,9 +204,12 @@ def test_original_p4_open_and_joint_faults_keep_actual_independent_values(engine
     issues=[]
     if case=='three_faults_exhausted':
         foreign=next(c for c in host['claims'] if c['scope']['dataset']=='other');assert foreign['id'] not in ids
-        from tests.test_trusted_publication_pipeline import _terminal_tool
-        errors=_terminal_tool().argument_errors({'content':[{'product':'product_0','value':99999}]});assert errors
-        issues=[dict(code='invalid_terminal_field',reason=str(errors),requirement_ids=[req['id']])]
+        # A third fault of this case: the retired terminal's extra field is now
+        # refused where a draft field with no owner is refused, before the review.
+        with pytest.raises(ContractError) as refused:
+            _publication_owner.publish(loop,'broken publication candidate')
+        assert refused.value.code=='request_terminal_draft'
+        issues=[dict(code='invalid_terminal_field',reason=str(refused.value),requirement_ids=[req['id']])]
         parts += [dict(kind='claim',ref=ids[0]),dict(kind='claim',ref=foreign['id'])]
     raw=json.dumps(dict(schema=_CURRENT_ANSWER_SCHEMA,sections=[dict(requirement_ids=[req['id']],parts=parts)]));body,error=component_candidate(loop,snapshot=snap,sections=json.loads(raw)['sections'],issues=issues);assert error is None;first=loop._accepted_answer
     if case=='three_faults_exhausted':
@@ -332,8 +335,6 @@ def test_original_cp22_23_24_26_actual_arithmetic_and_open_boundary_across_inter
     req['context_claim_ids']=[cid]
     snapshot=freeze_host_snapshot(**host)
     corrupted=json.loads(draft(snapshot));corrupted['sections'][0]['parts'][0]['value']=bad
-    from tests.test_trusted_publication_pipeline import _terminal_tool
-    assert _terminal_tool().argument_errors({'content':[{'product':'product_0','value':bad}]})
     closed=compose_component(PublicationService(snapshot), sections=json.loads(draft(snapshot))['sections']).as_dict()
     assert closed['source_snapshot']==host and bad not in closed['body']
     audits=[]

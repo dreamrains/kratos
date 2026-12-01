@@ -54,10 +54,7 @@ def test_basic_summary_rejects_wrong_sum_stale_version_and_tampered_binding(engi
     execute(loop,"describe_dataset",{"name":"orders"})
     snapshot=component_snapshot(loop)
     if fault=="wrong_model_sum":
-        from tests.test_trusted_publication_pipeline import _terminal_tool
         claim=next(c for c in snapshot.as_dict()['claims'] if c['label']=='amount：sum')
-        errors=_terminal_tool().argument_errors({'content':[],'products':[{'ref':claim['id'],'value':31}]})
-        assert errors and errors[0]['path']==['products',0]
         answer=compose_component(PublicationService(snapshot),sections=json.loads(draft(snapshot))['sections'],
             selected={('claim',claim['id']):[snapshot.as_dict()['requirements'][0]['id']]}).as_dict()
         assert _values(snapshot)['amount：sum']==30
@@ -69,8 +66,10 @@ def test_basic_summary_rejects_wrong_sum_stale_version_and_tampered_binding(engi
             (cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]).write_text("tampered",encoding="utf-8")
         current=component_snapshot(loop)
         assert current.as_dict()["claims"]==[]
-        delivery=root['request_obligations'][0]['delivery']
-        assert loop._publication_runtime.projection[delivery['id']]['gap']
+        # The unverifiable product leaves no delivery: the host gap is the
+        # receipt-level failure that removed it from the current catalogue.
+        assert current.as_dict()['requirements'][0]['claim_ids']==[]
+        assert [g['code'] for g in loop._publication_runtime.gaps]==['result_file_digest' if fault=='tampered_result' else 'receipt_unavailable']
 
 
 def test_described_table_renders_only_packet_bound_observations(engine):
@@ -85,10 +84,10 @@ def test_described_table_renders_only_packet_bound_observations(engine):
     from tests.support.component_drafts import selected_product_ids
     chosen=selected_product_ids(snapshot.as_dict())
     assert {t["ref"] for t in answer["render_trace"] if t["kind"]=="claim" and t["disposition"]=="accepted"}=={c["id"] for c in snapshot.as_dict()["claims"] if c["id"] in chosen["claim"]}
-    from tests.test_trusted_publication_pipeline import _terminal_tool
+    # The terminal's numeric display field retired with the typed channel. The
+    # same guarantee now holds where it matters: the host binds the current
+    # value, and any hand-written 181 stays an unbound number for the one review.
     claim=next(c for c in snapshot.as_dict()['claims'] if c['label']=='amount：sum')
-    errors=_terminal_tool().argument_errors({'content':[],'products':[{'ref':claim['id'],'value':181}]})
-    assert errors and errors[0]['path']==['products',0]
     assert claim['value']==180
     selected=compose_component(PublicationService(snapshot),sections=json.loads(draft(snapshot))['sections'],
         selected={('claim',claim['id']):[snapshot.as_dict()['requirements'][0]['id']]}).as_dict()
@@ -103,8 +102,10 @@ def test_described_table_rejects_ambiguous_observations(engine):
     state.tool_receipts.append(deepcopy(state.tool_receipts[-1]))
     snapshot=component_snapshot(loop)
     assert snapshot.as_dict()["claims"]==[]
-    delivery=root['request_obligations'][0]['delivery']
-    assert loop._publication_runtime.projection[delivery['id']]['gap']
+    # Two receipts claim the same observation: the host reports the
+    # uniqueness failure for the duplicated receipt and binds no product.
+    assert snapshot.as_dict()['requirements'][0]['claim_ids']==[]
+    assert [g['code'] for g in loop._publication_runtime.gaps]==['result_receipt']*2
 
 
 def test_described_only_does_not_reuse_python_summary_when_other_host_claims_exist(engine):

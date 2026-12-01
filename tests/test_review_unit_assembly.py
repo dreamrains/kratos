@@ -61,11 +61,14 @@ def test_author_partition_keeps_one_original_coordinate_and_cannot_supply_parent
     origin = _assembly_origin(node)
     assert origin == {'parent_part_id':'s0p0','parent_sha256':digest(original),
         'start':start,'end':len(original),'unit_sha256':digest(original[start:]),'text':original}
-    from tests.test_trusted_publication_pipeline import _terminal_tool
-    errors=_terminal_tool().argument_errors({'content':[{
-        'purpose':'knowledge','text':node['text'],
-        'text_origin':{'parent_sha256':digest('foreign')}}]})
-    assert errors and any(error['path']==['content',0,'text_origin'] for error in errors)
+    # The guard lives in the renderer that admits a retained unit, not in the
+    # retired terminal schema: a foreign parent digest cannot supply parent proof.
+    renderer = Renderer()
+    with pytest.raises(ContractError) as rejected:
+        renderer.add(node['text'], part_id='s0p1', kind='text', requirement_ids=['r1'],
+            disposition='accepted', purpose='knowledge', claim_refs=(), semantic_reviewed=True,
+            source_turns=['t'], text_origin=dict(origin, parent_sha256=digest('foreign')))
+    assert rejected.value.code == 'text_origin'
 
 
 def test_rejected_gap_is_not_joined_into_a_new_sentence():

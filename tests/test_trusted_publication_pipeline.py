@@ -68,12 +68,6 @@ def text_part(text="条件满足时再执行行动。", purpose="interpretation"
     return {"kind": "text", "purpose": purpose, "text": text, "claim_refs": list(refs)}
 
 
-def _terminal_tool():
-    from data_agent.agent.publication.turns import terminal_tool_definition
-    from data_agent.tools.registry import ToolDefinition
-    return ToolDefinition(**terminal_tool_definition(),func=lambda **kwargs:None)
-
-
 def outcomes(answer):
     return {r["requirement_id"]: r for r in answer["requirement_outcomes"]}
 
