@@ -403,7 +403,10 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P2-12 六源对齐 | 对齐产物、父源、缺值与跨会话拒绝已有局部见证；不代六源六图完整原问交付 | `test_six_source_alignment`及同候选完整链待核 |
 | P3-17 假设旧接口核验 | 旧计划／brief／测试权威接口生产零命中；验收编号为H01—H12。自由命题、换版与证据状态全链仍由Q17核 | 生产接口核验及`test_hypotheses`局部见证 |
 | P5-26 退休断言核验 | finalization／terminal_proof退休及Markdown等在位见证已有；未完消费者见Q28—Q35，不从源码名字消失推整项完成 | 退休符号与局部作者见证 |
-| Q36 上下文与读回（部分核验） | 已直接核实：常用工具直接可达／专用按需、同状态工具集与源摘要稳定、读回两次一致且原值保留、partial 不改名；既有 `test_answer_source_handoff` 44 通过覆盖精确旧答／跨度／方法成员。**未核**：实际压缩恢复、未加载票据续问、组表逐成员方法路径、多旧答与换版篡改具名正反 | `test_context_supply_audit` 4 条；未核项见执行归档 |
+| P1-06／08 供料与压缩 | 常用工具直接可达、专用按需；同状态工具集与源摘要一致；**实际压缩**以完整轮次为归档单位，否定修订随原文保留，不可分割单轮不摘要；未加载票据仍可导航 | `test_context_supply_audit`、`test_context_compaction_recovery` |
+| P3-08／P4-10—13 读回 | 同一回执读两次相等且原值保留；未发布请求不被记为 answered；组表 12 个作用成员全部带方法路径；多旧答身份互异、改源后不静默复用 | `test_context_supply_audit`、`test_context_compaction_recovery`、`test_answer_source_handoff` 44 passed |
+| P1-06 供料局部 | 常用工具（describe_dataset／preview_data／ask_user_question／record_evidence_record／start_analysis／tool_search）直接可达，专用分析工具不在首轮工具集内；同状态工具集与请求源摘要一致（稳定前缀的基础） | `test_context_supply_audit` 工具集、稳定前缀两条 |
+| P3-08 读回局部 | 同一回执读两次结果完全相等且原 `shape.rows` 保留（读回不重算）；未发布答复的请求根不被记为 answered（partial 不改名） | `test_context_supply_audit` 读回、partial 两条 |
 | B.8 七轮选择器与独立判据 | launcher 新增 `turn_selection` 按原题序号选取（EP-07＝M06 第 3 问，前两问记为未执行）；新增 `business_oracle` 以合同 `hard_oracles` 的预冻结数值作独立业务判据，不再只由宿主 `requirement_outcomes` 裁决 | `test_matrix_turn_selection` 8 条＋`test_business_oracle` 10 条；driver 回到基线 2 失败／32 通过 |
 | B.7 场景选择器 | `m06_three_cards` 由收集不到的 `[exact-http]` 改为含真实作者参数的 `[matrix_sdk-exact-http]`；QUICK／SLOW 保留（有活消费者）；未选更容易变体 | `test_scenario_selectors_collect` 6 条 |
 | B.6 历史图表分支 | 删除 `original_preimage` 历史 writer 执行分支与缺件 skip；当前 writer 的恶意标题／路径／无遗留文件反例保（两入口×五标题）。附带修 Q28 拒绝路径的类型回归 | 该文件 23/23 全过；artifact＋chart 两文件 9→7 失败 |

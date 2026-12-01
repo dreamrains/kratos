@@ -233,9 +233,34 @@
       "evidence": "test_matrix_turn_selection 8条＋test_business_oracle 10条；driver回到基线2失败/32通过"
     },
     {
-      "id": "Q36 上下文与读回（部分核验）",
-      "what": "已直接核实：常用工具直接可达、专用按需；同状态工具集与源摘要稳定；读回两次结果一致且原值保留；partial不改名。既有test_answer_source_handoff 44通过覆盖精确旧答／跨度／方法成员。未核：实际压缩恢复、未加载票据续问、组表逐成员方法路径、多旧答与换版篡改具名正反",
-      "evidence": "test_context_supply_audit 4条＋test_answer_source_handoff 44 passed/1 xfail；未核项已在执行归档具名"
+      "id": "P1-06 供料局部",
+      "what": "常用工具直接可达、专用按需；同状态工具集与请求源摘要一致",
+      "evidence": "test_context_supply_audit 两条"
+    },
+    {
+      "id": "P3-08 读回局部",
+      "what": "同一回执读两次结果相等且原值保留；未发布请求不被记为 answered",
+      "evidence": "test_context_supply_audit 两条"
+    },
+    {
+      "id": "P1-06／08 供料与压缩",
+      "what": "压缩可恢复（完整轮次为归档单位、否定修订随原文保留、不可分割单轮不摘要）；未加载票据可导航；组表12成员全带方法路径；多旧答身份互异且改源后不静默复用；另核常用工具直接可达／稳定前缀／读回不重算／partial不改名",
+      "evidence": "test_context_compaction_recovery 4条＋test_context_supply_audit 4条＋test_answer_source_handoff 44 passed"
+    },
+    {
+      "id": "P1-06 供料局部",
+      "what": "常用工具直接可达、专用按需；同状态工具集与请求源摘要一致",
+      "evidence": "test_context_supply_audit 两条"
+    },
+    {
+      "id": "P3-08 读回局部",
+      "what": "同一回执读两次结果相等且原值保留；未发布请求不被记为 answered",
+      "evidence": "test_context_supply_audit 两条"
+    },
+    {
+      "id": "P3-08／P4-10—13 读回",
+      "what": "同一回执读两次相等且原值保留；未发布请求不被记为 answered；组表12个作用成员全部带方法路径；多旧答身份互异、改源后不静默复用",
+      "evidence": "test_context_supply_audit＋test_context_compaction_recovery＋test_answer_source_handoff 44 passed"
     }
   ]
 }

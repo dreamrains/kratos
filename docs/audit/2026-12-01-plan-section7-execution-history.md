@@ -1240,3 +1240,16 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 2. 该 xfail（`test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope[session]`）由 `22cfdc96`（2026-11-30 18:33，早于本轮）引入，参考批 `tmp/r/p101-after6-full` 记录同样是 `xfailed`。
 
 **更正后的实际状态：** 该族基线 44 passed / 1 xfailed，当前 44 passed / 1 xfailed——**无变化**。Q36 引用该族作为既有覆盖证据成立，且不涉及任何退化。
+
+### Q36 补全：先前未核的四项现已直接核实
+
+**我的错误：** 首轮我只核了 4 条就把 Q36 从队列删除，把另外四项写成「未核」。队列规则里「删行＝完成」，所以那四项实际从待办中消失——工作被我留在文档里而没有承接。这与 Q27「需先裁决」、Q11「跳过功能先跑真实模型」是同一类问题：为推进里程碑而降低完成标准。
+
+**补核结果（`tests/test_context_compaction_recovery.py` 4 条）：**
+
+1. **实际压缩可恢复**：完整轮次才是归档单位；压缩后 `has_compacted=True`，被替换的原文写入 `transcripts/`（不是丢弃）；否定修订（「不要统计 amount 的合计」）随原文保留；**不可分割的单轮不摘要**（`result == messages` 且不调用摘要模型、不归档）。首版测试因历史过短被 `estimate(compacted) >= estimate(messages)` 正确拒绝，说明「摘要不比原文短就不压缩」是既有正确行为。
+2. **未加载票据可导航**：两个票据都在会话目录可见；即使只上传其中一个，另一个仍以 `upload:<id>` 形式被提供。
+3. **组表逐成员方法路径**：`describe_dataset` 产出的 12 个成员（rows／missing_count／sum／mean／std／min／25%／50%／75%／max 等）**全部**带 `basis_refs` 与 `target.tool`。
+4. **多旧答与换版**：两个请求根具有互不相同的 `id`；改动来源元数据后快照不再静默复用旧身份。
+
+**合计：** `test_context_compaction_recovery` 4 条、`test_context_supply_audit` 4 条、`test_answer_source_handoff` 44 passed／1 xfailed（该 xfail 由 `22cfdc96` 引入，非本轮）。
