@@ -395,6 +395,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P1-14 | 核验确认属主是 `loop.py` 的回执身份集合（`receipt_identities` + `_action_identity`），不缺生产；补三条件严格见证 | `test_prior_effect_ownership` 3/3 |
 | P4-01 purpose／runs 核验 | 核验结论：两者在现行均为合法载体（purpose＝宿主内部块标记 17 处；runs＝Markdown 作者引用运行），作者的 purpose 已随 P4-01 退出；测侧已无残留可清 | 无需改动 |
 | P5-15／P5-16 读域正负见证 | 核验：`test_host_source_grant` 10 条 + `test_capability_domain_guard` 4 条已构成成对正负见证（合法读取／跨会话拒／坏字节拒／未直授拒／未声明数据面拒／声明后按数据集校验） | 14/14 通过 |
+| P2-13 transforms 复跑 | 整文件 18F／153P；对冻结 171 可比节点**修复 0、新增 0**（完全一致），对公平基线修复 9、新增 0 | `tmp/r/q06` |
 
 **已退出、只欠核验无新裁决入口（不新建）：** P2-04、P2-05、P2-08、P2-15、P5-01、P5-02、P5-05、P5-06、P5-09。这些的机制在 `src/` 均 0 引用（2026-12-01 实测），核验动作为 §7.6 的 Q-B 组。
 
@@ -414,7 +415,6 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q06 | P2-13 | `test_native_publication_transforms` 整文件复跑 | 迁移后待复跑（3 项） | 整族结果记录，新增失败 0 |
 | Q07 | T-05 | 为 310 轮通用停止补在位见证 | `loop.py` 通用停止分支 | 一条见证证明到 310 停止 |
 | Q08 | T-01 | `native_tool_receipt` 归还回执属主 | `tests/support/publication_runtime.py` | 不再复制输入事务与回执编排 |
 | Q09 | T-02 | 正文观察器解析器随载体创建一次 | 观察器实现 | 同一正文跨调用可比 |

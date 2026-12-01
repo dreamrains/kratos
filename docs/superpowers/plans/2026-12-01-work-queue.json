@@ -5,15 +5,6 @@
  "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
  "queue": [
   {
-   "id": "Q06",
-   "serves": "P2-13",
-   "action": "`test_native_publication_transforms` 整文件复跑",
-   "entry": "迁移后待复跑（3 项）",
-   "criterion": "整族结果记录，新增失败 0",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q07",
    "serves": "T-05",
    "action": "为 310 轮通用停止补在位见证",
@@ -206,6 +197,11 @@
    "id": "P5-15／P5-16 读域正负见证",
    "what": "核验：`test_host_source_grant` 10 条 + `test_capability_domain_guard` 4 条已构成成对正负见证（合法读取／跨会话拒／坏字节拒／未直授拒／未声明数据面拒／声明后按数据集校验）",
    "evidence": "14/14 通过"
+  },
+  {
+   "id": "P2-13 transforms 复跑",
+   "what": "整文件 18F／153P；对冻结 171 可比节点**修复 0、新增 0**（完全一致），对公平基线修复 9、新增 0",
+   "evidence": "`tmp/r/q06`"
   }
  ]
 }
