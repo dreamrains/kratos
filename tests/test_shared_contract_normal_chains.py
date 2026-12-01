@@ -420,8 +420,10 @@ def _receipt_originals_in_context(loop, cfg, sources, expected_calls):
         assert receipt["request_requirement_id"] in receipt["requirement_ids"]
         if name in {"describe_dataset", "compare_periods", "derive_field"}:
             from tests.support.publication_inputs import verified_dispatch_original
-            dispatch, _ = verified_dispatch_original(loop, receipt)
-            assert dispatch['execution_binding_ref']==receipt['execution_binding_ref']
+            dispatch, observed = verified_dispatch_original(loop, receipt)
+            # The reference is on the receipt; the helper returns the binding it
+            # names, so the identity to check is the receipt's own reference.
+            assert observed['reference']==receipt['execution_binding_ref']
             assert dispatch['input_data_identities'] and receipt['data_identities']
         observed = {"receipt": deepcopy(receipt), "detail": detail}
         if name == "replace_current_analysis_source":
