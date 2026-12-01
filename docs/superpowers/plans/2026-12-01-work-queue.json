@@ -5,13 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q42",
-      "serves": "P1-06／08、P3-08、P4-07／10—14、B.2／B.9（原 Q36）",
-      "action": "补上下文、准确旧答／方法和部分交付的直接见证，复用已有双票据续问用例",
-      "entry": "test_context_compaction_recovery、test_context_supply_audit、test_host_source_grant、answer_source、会话与文件读取",
-      "criterion": "否定修订和工具对可恢复，实际请求前缀可比，旧答与版本准确，方法成员可定位，部分正式状态保留，冷读零重算"
-    },
-    {
       "id": "Q18",
       "serves": "P5-28",
       "action": "核七轮所选完整本地路径就绪并冻结；整理每次局部验证所附整库对比及必要HTTP／同会话浏览器证据",
@@ -48,7 +41,7 @@
     },
     {
       "id": "P1-08 同会话票据",
-      "what": "已有见证上传并绑定两张票据，首轮只加载 A，短续问看到未加载的 B，按 B 票据加载并取得第二份正式答复。Q42 复用该见证并附同候选结果",
+      "what": "已有见证上传并绑定两张票据，首轮只加载 A，短续问看到未加载的 B，按 B 票据加载并取得第二份正式答复。同候选下复用通过，未另造同等用例",
       "evidence": "`test_later_turn_sees_unloaded_historical_tickets_and_loads_one_without_uploading_again` 核目录、摘要、实际加载及两份正式答复"
     },
     {
@@ -83,8 +76,8 @@
     },
     {
       "id": "P4-11 准确旧答",
-      "what": "已有按旧答读取的载体、分页入口及局部改写路径。多答选择、换版、方法成员与无重算的直接观察归 Q42",
-      "evidence": "`answer_source`、`test_answer_source_handoff`"
+      "what": "同一会话两份可区分正式答复按各自引用冷读得到各自正文；伪造摘要或答复身份被拒；两次冷读字节相同且回执数不变；部分答复保留原缺口。方法成员逐成员分页核验未穷举",
+      "evidence": "`test_answer_readback_evidence`、`answer_source`、`test_answer_source_handoff`"
     },
     {
       "id": "P1-14 真实操作身份",

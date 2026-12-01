@@ -1454,3 +1454,44 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 - **真实 Provider 帧**：本轮全部为本地固定传输，`provider_usage` 如实记为不可用。
 
 ### 本项不涉及真实 Provider 调用
+
+## 2026-12-02 Q42 实施记录：上下文、准确旧答与部分交付证据
+
+核验型任务，按计划四项判据逐条取证。过程中修好两处被旧语义掩盖的消费者，并把 Q39 空稿判定收敛到“按实际提交的已接受内容”。
+
+### 已取得的直接证据
+
+**压缩与供料（`tests/test_context_supply_audit.py` 新增 2 条）**
+
+- `test_the_instruction_and_schema_are_stable_across_a_changed_state`：经真实 `LLMClient(transport=...)` 跑两轮，从客户端实际发出的请求里取“固定指令段（`</accepted_answer_contract>` 之前的 system 文本）”与“工具 schema”，两者字节完全相同；同时断言第二轮状态确实不同，使比较非空转。**范围限实际请求，不推断供应商缓存命中。**
+- `test_replacing_the_source_changes_the_request_state`：经 `changed_original_data` 换源后，新请求的状态随之改变，不是上一轮的复制。
+
+**准确旧答（`tests/test_answer_readback_evidence.py` 新增 4 条）**
+
+- `test_two_answers_are_distinguishable_and_read_back_by_named_id`：同一会话两次真实发布，两份 `answer_id` 不同、正文不同；按各自引用冷读得到各自正文。
+- `test_a_tampered_original_identity_is_refused`：伪造 `sha256` 与伪造 `answer_id` 均被拒，不回落到最近答复。
+- `test_a_cold_read_returns_the_same_bytes_and_recomputes_nothing`：两次冷读结果完全相等，且工具回执数不变。
+- `test_a_partial_answer_keeps_its_original_gap`：无可核读数时正式答复保持非 `answered` 并保留原缺口。
+
+**双票据正例**：复用 `test_host_source_grant.py` 既有见证（两票据均绑定、首轮只加载 A、短续问看到 B 并按票据加载、两份正式答复），未另造同等用例。
+
+### 过程中修好的两处
+
+1. **`test_native_publication_products.py` 的方法成员见证依赖已删的 getter 副作用。** `renderer=Renderer(product_detail_paths=paths)` 里 `paths` 从未定义（曾由已被 Q29 移除的 getter 建目录副作用间接提供），三处参数化全部 `NameError`，detached 基线同样失败。改为从 `loop._publication_runtime.product_detail_paths` 取，`[date_fields2]` 转绿。
+2. **Q39 空稿判定与本组 16 个测试的真实期望冲突。** 这些测试以“选中真实产品”作为交付，但把 sections 按空的 `claim_ids` 过滤后提交，于是判定为空稿。按计划“迁移直接消费者”：测试保留所选产品 part 作为真实交付（`bound` 为空时不过滤），Q39 的“空稿不已答”判据不变。“全部坏引用”与“纯产品”两个 Q39 见证同时保持通过。
+
+### 整库对比（同候选，对照 detached `1057859a`）
+
+| 族 | 基线 | 本轮 |
+| --- | --- | --- |
+| `test_answer_readback_evidence`（新增） | 不存在 | 4 passed |
+| `test_context_supply_audit` | 4 passed | 6 passed |
+| `test_answer_source_handoff` + `test_native_publication_products` + `test_context_compaction_recovery` + `test_context_supply_audit` + `test_host_source_grant` | 19 failed / 114 passed / 1 xfailed | 18 failed / 121 passed / 1 xfailed，**无新增失败** |
+
+### 具名未核（不并入本项）
+
+- **组表 12 个方法成员的逐成员分页核验**：`test_answer_source_handoff` 的成员机制与局部正反保留，但“按正式答复身份经 `answer_source` 分页逐一核 12 个成员”未按成员维度做一次穷举。`[date_fields0]`／`[date_fields1]` 两条参数化仍是既有失败（日期列观测语义），与本项判据无关。
+- **同会话打开实际保留的图／数据文件并核所选版本**：见 Q18 的浏览器证据链，本轮未跑。
+- **六源六图的同候选完整交付**：归 Q17／Q18。
+
+### 本项不涉及真实 Provider 调用

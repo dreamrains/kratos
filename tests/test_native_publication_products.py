@@ -177,7 +177,12 @@ def test_remaining_actual_families_publish_original_results_and_current_sources(
         assert ('source_identities',) not in paths, 'Complete source identities remain original evidence, not an extra measured value.'
     payload=json.loads(draft(snapshot))
     bound=set(snapshot.as_dict()["requirements"][0]["claim_ids"])
-    payload["sections"][0]["parts"]=[part for part in payload["sections"][0]["parts"] if part["ref"] in bound]
+    # Selecting a real product is the delivery: keep the parts that name one.
+    # Only an explicit bound set narrows them further.
+    if bound:
+        payload["sections"][0]["parts"]=[part for part in payload["sections"][0]["parts"]
+                                         if part.get("ref") in bound or part.get("kind") == "text"]
+    bound={part["ref"] for part in payload["sections"][0]["parts"] if part.get("kind") in {"claim","artifact","effect"}}
     body,error=component_candidate(loop,snapshot=snapshot,sections=_component_json.loads(json.dumps(payload,ensure_ascii=False)).get('sections', []))
     assert error is None
     answer=loop._accepted_answer
@@ -747,6 +752,16 @@ def test_describe_actual_method_members_follow_the_shared_scalar_body_component(
     receipt=next(row for row in loop.context.analysis_state.tool_receipts if row['id']==rid)
     claims,_=read_products(loop.context.analysis_state,receipt)
     products=[next(row for row in claims if row['target'].get('statistic')==statistic) for statistic in ('rows','sum')]
+    # Detail paths come from the owner that produces them, not from a getter
+    # side effect that no longer exists.
+    from data_agent.agent.publication import runtime as publication_runtime
+    from data_agent.agent.publication.turns import RequestFrame
+    from tests.support.publication_runtime import expand_answer_references
+    publication_runtime.publication_prompt(loop)
+    offered = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = offered
+    paths = (loop._publication_runtime.product_detail_paths
+             if getattr(loop, '_publication_runtime', None) is not None else {})
     renderer=Renderer(product_detail_paths=paths);renderer.bind_products(products)
     for product in products:renderer.add_claim(product,part_id=product['id'],ref=product['id'],requirement_ids=[root['id']])
     body=renderer.body

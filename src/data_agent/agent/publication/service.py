@@ -651,16 +651,18 @@ class PublicationService:
         # An accepted review cannot by itself complete a draft that carried
         # nothing to deliver. Review judges whether what the author wrote is
         # right; it never manufactures content. The test is the content this
-        # draft actually submitted, not the original request text, which is
-        # always present and proves nothing about what the author wrote. Any real
-        # delivery - open prose, a selected product, a chart, a hypothesis or a
-        # reviewed constraint - still completes through the paths below.
-        submitted_text = [part for part in open_parts
-                          if str(part.get('text') or '').strip()]
-        has_delivery = bool(submitted_text or product_owners or hypothesis_parts
-                            or chart_parts or constraint_parts or style_parts
-                            or scale_parts)
-        if not has_delivery:
+        # draft actually submitted: its own sections (prose, selected products,
+        # charts, hypotheses) plus any typed delivery this request added. Only a
+        # draft with nothing at all is empty.
+        # A submitted part is content; a block the host held back is not. The
+        # count therefore uses the accepted parts (a product the author selected
+        # or prose that survived), not the raw draft, which still carries parts
+        # that were withheld.
+        accepted_parts = [part for section in (draft.get('sections') or ())
+                          for part in (section.get('parts') or ())
+                          if not part.get('issue')]
+        if not (accepted_parts or product_owners or hypothesis_parts or chart_parts
+                or constraint_parts or style_parts or scale_parts):
             semantic_coverage = set()
         for part in request_parts:
             decision = decisions[part['part_id']]
