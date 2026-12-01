@@ -424,7 +424,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q08 | T-01 | **已试做并回退，需单独立项**：按附录 B.1 给属主加 `on_dispatch` 钩子并让夹具走 `_invoke_tool`，实测等价性不成立 | 试做结果：`test_source_unit_statistics` 22F/2P 与 HEAD 一致（等价），但 `test_native_source_catalog` 4F/6P → 6F/4P。根因是属主向 `loop.messages` 追加 tool 消息而调用方不写配对的 assistant 消息，被 `drop_orphan_tool_messages` 判为 orphan 丢弃；原 direct 分支刻意不追加消息来避免这一点。B.1 本身写明范围是 593 处／121 文件，须测试侧同步处理消息配对，不是局部改动 | **已回退，工作树与 HEAD 一致**；需按 B.1 整体立项，不得在首包尾部未闭合时零散推进 |
+| Q08 | T-01 | **两次试做均回退，结论：B.1 迁移须先改 `_grant_session_sources` 的可见性语义** | 第二次试做（加 `on_dispatch` 钩子 + 夹具补配对 assistant 消息 + 走 `_invoke_tool`）整批 187 节点：**修复 2、新增 44**（42 个在 `test_program_proposal_rejection_preserves_original_owner`、2 个在 `test_all_loaded_object_contracts_share_original_ingestion_rollback`）。根因不是消息配对（那条已按 automatic 路由补齐），而是**属主在工具成功后调 `_grant_session_sources()` 重授本会话全部数据集**，改变了后续可见性；原 direct 分支不调它。依赖"跨数据集不可读"的族因此转红。B.1 范围仍是 593 处／121 文件，须先定该可见性语义再铺开 | **已回退，工作树与 HEAD 一致**；不得在语义未定前零散推进 |
 | Q17 | E 类 56 项 | 逐项补端到端独立判据 | 见 §7.6.4 | 每项“通过”或具名“未闭合” |
 | Q18 | P5-28 | 闭包：冻结候选→`full-offline`→分类表→HTTP＋浏览器 | 验收规程 §7／§8 | 任何新增具名归因；HTTP／浏览器需授权 |
 | Q19 | P5-28 | 七轮真实协议检验 | 统一验收 §6.3 | **须用户单独授权**（120 次／7200 秒） |
