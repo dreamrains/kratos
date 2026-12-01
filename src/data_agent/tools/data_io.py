@@ -437,8 +437,10 @@ def _load_data(
         # a ticket, a recorded original, this request's own named source, a
         # registered artifact or a path this session already loaded. Location
         # alone (workspace, inbox, project root, absolute path) never grants.
+        # Loading is an explicit new version: the object must be granted, but a
+        # file that changed since it was named is the version being loaded now.
         from data_agent.tools.file_ops import require_readable_source
-        require_readable_source(path, source)
+        require_readable_source(path, source, require_version=False)
         from data_agent.agent.publication.accepted_answers import is_answer_original
         if is_answer_original(path):
             raise ValueError('Private answer originals are not data inputs; use the exact accepted-answer source view.')
@@ -729,7 +731,7 @@ def load_sql(connection_string: str, query: str, name: str = "main") -> str:
                 if not database_path.is_file():
                     raise FileNotFoundError(f"File not found: {database_path}")
                 from data_agent.tools.file_ops import require_readable_source
-                require_readable_source(database_path, str(database_path))
+                require_readable_source(database_path, str(database_path), require_version=False)
             except (ValueError, OSError) as exc:
                 return json.dumps({"error": f"数据库文件不属于本会话可读的数据来源：{exc}", "error_type": "sql_connection_not_granted",
                                    "code": "sql_connection_not_granted", "phase": "execution",

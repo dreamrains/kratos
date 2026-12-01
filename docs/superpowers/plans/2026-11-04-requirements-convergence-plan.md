@@ -364,7 +364,7 @@ Q18 先核所选完整路径及相应候选的整库对比，Q19 依长期授权
 
 | ID | 已核实范围及未闭合边界 | 证据类型 |
 | --- | --- | --- |
-| P1-07 来源直授 | 有效票据可加载，跨会话／坏字节拒绝。未获准文件经四类入口被拒。读取顺序与同路径历史版本留在 Q38 | `test_host_source_grant`、`data_io` 与 `file_ops` 的实际检查 |
+| P1-07 来源直授 | 有效票据可加载，跨会话／坏字节拒绝。未获准文件经绝对路径、工作区搜索名、会话 output 与文件型 SQL 四个入口被拒，且以 `Path.read_bytes`＋`io.open` 双计数器证明候选文件零物理读取；目录枚举不打开未授权候选。读取顺序与同路径历史版本已闭合 | `test_source_read_scope`、`test_host_source_grant`、`data_io` 与 `file_ops` 的实际检查 |
 | P1-08 同会话票据 | 已有见证上传并绑定两张票据，首轮只加载 A，短续问看到未加载的 B，按 B 票据加载并取得第二份正式答复。Q42 复用该见证并附同候选结果 | `test_later_turn_sees_unloaded_historical_tickets_and_loads_one_without_uploading_again` 核目录、摘要、实际加载及两份正式答复 |
 | P3-06 | A05逐成员披露证明的生产机制退出；完整产品披露语义仍按一次审核及整包证据核 | 生产删除与调用链核验 |
 | P4-01 Markdown 入口 | 主作者可用 Markdown 结束，专用 typed 作者和强制收尾提示已退出。内部 purpose／runs 可用于块与引用。缩进、水平线及改写顺序归 Q40 | 生产入口、普通围栏与解析见证 |
@@ -377,7 +377,7 @@ Q18 先核所选完整路径及相应候选的整库对比，Q19 依长期授权
 | 能力域空洞 | 未声明数据面的工具拒访工作区。文件对象准入先后由 Q38 核实 | Registry 与能力域成对见证 |
 | T-06／P1-01 | 澄清卡见证改用真实schema与scope守卫；parent_state按P5-15具名退出，族内其余失败仍保留 | 受影响卡见证及退出依据见执行归档 |
 | T-07／P1-01 | 卡选择见证改用measurement_mapping卡与Markdown；producer_detail按P5-15具名退出 | 卡选择局部见证及具名退出记录 |
-| P5-15／P5-16 文件读域 | 上传、跨会话、坏票据、能力域和文件 SQL 的局部正反保留。Q38 核未获准对象的零字节读取与旧内容版本 | `test_host_source_grant`、`test_capability_domain_guard` |
+| P5-15／P5-16 文件读域 | 上传、跨会话、坏票据、能力域和文件 SQL 的局部正反保留。未获准对象的零字节读取、准确旧版与内容漂移已闭合：同一路径改写后 raw 读取报 `file_source_changed`，显式 `reload_data` 产生新 `version_id` 并归档旧版 | `test_source_read_scope`、`test_host_source_grant`、`test_capability_domain_guard` |
 | T-05／310 轮守卫 | 300 轮专用强制总结提示已删除，310 轮通用安全兜底保留。必要卡、取消、预算与恢复按各自边界核验 | `test_generic_round_stop` 及退休提示核验 |
 | T-04／test_interaction | 卡答案数组schema见证已迁；工具不可达的JSON字符串宽松解析及专属用例具名退出 | `test_interaction`受影响见证与退出原件 |
 | P5-11 推理强度（原 Q21） | low／high／max／unsupported／空可冷加载。空和 unsupported 在主请求中省略，非法值 400 且不污染内存或持久配置。独立审核配置照原值 | `test_main_reasoning_effort` 的配置、清空、重开与请求装配见证 |
@@ -406,7 +406,6 @@ Q18 先核所选完整路径及相应候选的整库对比，Q19 依长期授权
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q38 | P1-07／08／11、P5-15／16（原 Q20） | 先核文件对象读权，再核获准对象的版本，修历史来源按路径放行 | file_ops.require_readable_source、data_io、turns、operation_effects | 四条未授权入口对候选文件零字节读取。有效上传与数据根可用，准确旧版、内容漂移与显式换版可区分 |
 | Q39 | P4-01／02／04／07（原 Q23、Q25） | 接通公开标量短名、六种派生与正式渲染，按实际保留内容结算空稿 | answer_references、answer_expressions、turns、live_review、service | 六种运算从真实作者引用到审核、保存和冷读。空白及引用全部失效不报已答，合法纯产品可正式发布 |
 | Q40 | P1-03、P4-01／03／07／09／14、B.9（原 Q22、Q24、Q26、Q27） | 修分支回填、Markdown 与改写顺序、运行中输入和草稿归属，接通四类显示 | history、sessions、repl、app.js、Loop／SSE、markdown_author、turns、service、renderer | 首问与后续问回填正确，审核到冷读保序。两会话排队及重试不串稿，四类显示生效并保必要说明回退 |
 | Q41 | B.1／B.2／B.4／B.5／B.7／B.8（原 Q28、Q29、Q31、Q32、Q35） | 区分原生／注册器／自动执行，迁移真正写者和旧答断言，修 SDK 测量、七轮派发及评分 | publication_runtime、snapshots、workspace、原多轮测试、measure_sdk_frames、P08 launcher／HTTP／浏览器／audit、business_oracle | 原生类型、实际写入数、三种同业务读回、四场景帧均可判。零远端派发核七问五组。独立业务判错或待评均不会记通过 |

@@ -2037,8 +2037,12 @@ class AgentLoop:
                     raise _admission_error
                 definition=registry.get(tc.name)
                 from data_agent.agent.publication.turns import admit_native_call
-                admission=admit_native_call(self, frame, tc, definition, args,
-                    on_input_preparation=on_input_preparation)
+                # Admission decides a source read, so it runs in the same
+                # context/turn owner as the call it admits: the source owners
+                # reach this session's grant instead of a process default.
+                with self.__context_operation("use"), bind_turn_owner(self, frame):
+                    admission=admit_native_call(self, frame, tc, definition, args,
+                        on_input_preparation=on_input_preparation)
                 if isinstance(admission, _owned_models.SuspendedForConfirmation):
                     self.messages.append({'role': 'tool', 'tool_call_id': tc.id,
                         'content': 'Suspended for user confirmation. confirmation_id=' +

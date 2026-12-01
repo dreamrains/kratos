@@ -430,7 +430,9 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                     from data_agent.tools.file_ops import require_readable_source
                     candidate=_resolve_source(user_args['source']) if not user_args['source'].startswith('upload:') else None
                     if candidate is not None:
-                        require_readable_source(candidate,user_args['source'])
+                        # The input producer opens its own explicit version; only
+                        # object ownership is decided before the transaction.
+                        require_readable_source(candidate,user_args['source'],require_version=False)
                 elif tool.name=='load_sql' and isinstance(user_args.get('connection_string'),str):
                     import sqlalchemy
                     url=sqlalchemy.engine.make_url(user_args['connection_string'])
@@ -442,7 +444,8 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                             raise ContractError('sql_connection_not_granted',f'File not found: {database}',
                                 fault_scope='call',recoverability='correct_proposal')
                         require_readable_source(database,str(database),
-                            message='数据库文件不属于本会话已直授的数据来源。',code='sql_connection_not_granted')
+                            message='数据库文件不属于本会话已直授的数据来源。',code='sql_connection_not_granted',
+                            require_version=False)
                 sources=frame.admitted_sources(loop)
                 input_retirement=loop.prepare_for_bound_upload()
                 on_input_preparation(input_retirement,sources)

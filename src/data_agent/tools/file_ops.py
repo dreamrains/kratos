@@ -28,27 +28,40 @@ def _safe_path(p: str) -> Path:
 
 
 def _request_local_sources(context, path):
-    """A path this session's own request named is one of its sources."""
+    """A path this session's own request named is one of its sources.
+
+    Object identity is decided by the recorded path before any byte is read: an
+    unrelated candidate never opens. Only the request's own file is verified
+    against the digest the host staged, and a changed file is not that version.
+    """
     import hashlib
     from data_agent.agent.request_context import current_request_root
     from data_agent.session.history import load_canonical_history
     state = getattr(context, 'analysis_state', None)
     if state is None:
-        return False
+        return None
     try:
         history = load_canonical_history(context.session_id)
         root = current_request_root(state, history.messages)
     except (OSError, ValueError, KeyError, TypeError):
-        return False
+        return None
     recorded = (root or {}).get('request_local_sources')
     if not isinstance(recorded, dict):
-        return False
-    try:
-        actual = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return False
-    return any(Path(reference).resolve() == path and digest == actual
-               for reference, digest in recorded.items() if isinstance(reference, str))
+        return None
+    for reference, expected in recorded.items():
+        if not isinstance(reference, str) or not isinstance(expected, str):
+            continue
+        try:
+            if Path(reference).resolve() != path:
+                continue
+        except (OSError, ValueError):
+            continue
+        try:
+            actual = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            return False
+        return actual == expected
+    return None
 
 
 def _registered_session_artifact(context, path):
@@ -58,7 +71,8 @@ def _registered_session_artifact(context, path):
     try:
         rows = list_artifacts(context.session_id)
     except (OSError, ValueError, KeyError, TypeError):
-        return False
+        return None
+    recorded = set()
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get('path'), str):
             continue
@@ -67,50 +81,93 @@ def _registered_session_artifact(context, path):
                 continue
         except (ValueError, OSError):
             continue
-        expected = str(row.get('sha256') or '')
-        if expected and expected == 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest():
-            return True
-    return False
+        digest = str(row.get('sha256') or '')
+        if digest:
+            recorded.add(digest)
+    if not recorded:
+        return None
+    try:
+        actual = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return True if actual in recorded else False
 
 
 def _session_loaded_source(context, path):
-    """A path this session already loaded stays a source of that session."""
+    """A path this session already loaded stays a source of that session.
+
+    Every loaded version records its own file digest; a file at the same path
+    whose bytes match no recorded version is a new version, not one this session
+    read.
+    """
     workspace = getattr(context, 'workspace', None)
     if workspace is None:
-        return False
+        return None
+    digests = set()
+    matched = False
     for name in workspace.list_datasets():
         recorded = workspace.get_metadata(name, '_source_path')
-        if isinstance(recorded, str) and recorded:
-            try:
-                if Path(recorded).resolve() == path:
-                    return True
-            except (OSError, ValueError):
+        if not isinstance(recorded, str) or not recorded:
+            continue
+        try:
+            if Path(recorded).resolve() != path:
                 continue
-    return False
+        except (OSError, ValueError):
+            continue
+        matched = True
+        identity = workspace.get_data_identity(name) or {}
+        for origin in identity.get('source_origins') or ():
+            if isinstance(origin, dict) and isinstance(origin.get('file_sha256'), str) and origin['file_sha256']:
+                digests.add(origin['file_sha256'])
+    if not matched:
+        return None
+    if not digests:
+        return True
+    try:
+        actual = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return True if actual in digests else False
 
 
 def _session_recorded_input_path(context, path):
     """A file an earlier real input receipt of this session bound is a source.
 
     Later requests of the same session continue their own loaded sources; a path
-    the session never bound stays unreadable even inside the workspace.
+    the session never bound stays unreadable even inside the workspace. The
+    receipt also records the exact bytes it read, so a file since replaced at
+    that path is not the version this session bound.
     """
     state = getattr(context, 'analysis_state', None)
     if state is None:
-        return False
+        return None
     from data_agent.agent.publication.contracts import digest
     try:
         identity = digest(str(path))
     except (TypeError, ValueError):
-        return False
+        return None
+    recorded = set()
+    matched = False
     for receipt in getattr(state, 'tool_receipts', None) or ():
         if not isinstance(receipt, dict):
             continue
         binding = receipt.get('operation_binding') or {}
-        recorded = binding.get('input_file') if isinstance(binding, dict) else None
-        if isinstance(recorded, dict) and recorded.get('source_id') == identity:
-            return True
-    return False
+        row = binding.get('input_file') if isinstance(binding, dict) else None
+        if not isinstance(row, dict) or row.get('source_id') != identity:
+            continue
+        matched = True
+        expected = row.get('sha256')
+        if isinstance(expected, str) and expected:
+            recorded.add(expected)
+    if not matched:
+        return None
+    if not recorded:
+        return True
+    try:
+        actual = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return False
+    return True if actual in recorded else False
 
 
 def _configured_data_root(context, path):
@@ -139,7 +196,7 @@ def _configured_data_root(context, path):
                 return True
         except (OSError, ValueError):
             continue
-    return False
+    return None
 
 
 def _owned_raw_source(context, path, reference):
@@ -149,11 +206,28 @@ def _owned_raw_source(context, path, reference):
     receipts = list(getattr(context.analysis_state, 'tool_receipts', None) or [])
     if reference.replace('\\', '/').startswith('methods/'):
         # Static material is read by its allowed path once a list_skills receipt named it.
+        changed = False
         for receipt in receipts:
             files = (receipt.get('skills_binding') or {}).get('files') if receipt.get('tool_name') == 'list_skills' else None
-            if isinstance(files, list) and any(Path(item).resolve() == path for item in files if isinstance(item, str)):
-                return True
-        return False
+            for item in files if isinstance(files, list) else ():
+                if not isinstance(item, dict) or not isinstance(item.get('path'), str):
+                    continue
+                try:
+                    if Path(item['path']).resolve() != path:
+                        continue
+                except (OSError, ValueError):
+                    continue
+                expected = item.get('sha256')
+                if not isinstance(expected, str) or not expected:
+                    return True
+                try:
+                    actual = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
+                except OSError:
+                    return False
+                if actual == expected:
+                    return True
+                changed = True
+        return False if changed else None
     from data_agent.agent.operation_contracts import operation_requested
     from data_agent.agent.publication.facts import load_receipt_result
     from data_agent.agent.publication.products import verify_product_seal
@@ -161,6 +235,7 @@ def _owned_raw_source(context, path, reference):
     from data_agent.session.uploads import session_upload_tickets
     from data_agent.tools.data_io import _resolve_source
     own = (get_config().sessions_resolved / context.session_id / 'tool_outputs').resolve()
+    changed = False
     for receipt in receipts:
         for key in ('detail_ref', 'product_ref', 'summary_ref'):
             ref = receipt.get(key) or {}
@@ -183,8 +258,12 @@ def _owned_raw_source(context, path, reference):
                 continue
             if key == 'product_ref' and not verify_product_seal(context, receipt):
                 continue
-            raw = path.read_bytes()
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                return False
             if 'sha256:' + hashlib.sha256(raw).hexdigest() != ref.get('sha256'):
+                changed = True
                 continue
             if key == 'summary_ref' and _content_addressed_path(path.parent, receipt['tool_call_id'], raw.decode('utf-8')).resolve() != path:
                 continue
@@ -196,14 +275,14 @@ def _owned_raw_source(context, path, reference):
         if (own_uploads / ticket['upload_id'] / ticket['filename']).resolve() != path:
             continue
         # The ticket resolver verifies the stored bytes against the ticket record
-        # and reports a changed file with the same code as loading it.
+        # and reports a changed file through the ticket owner's own code.
         _resolve_source('upload:' + ticket['upload_id'])
         return True
-    return False
+    return False if changed else None
 
 
 def require_readable_source(fp: Path, reference: str, *, message: str | None = None,
-                            code: str = 'file_not_granted') -> None:
+                            code: str = 'file_not_granted', require_version: bool = True) -> None:
     """A raw read needs an owner in this session's grant, not only a location.
 
     The file must be a ticket this session claimed, a real tool original that
@@ -211,17 +290,47 @@ def require_readable_source(fp: Path, reference: str, *, message: str | None = N
     named, a path this session's own request named, or an artifact/output this
     session registered or already loaded. Other workspace files exist but are
     not readable sources.
+
+    ``require_version`` keeps the recorded version of a granted object: a raw
+    read that would return bytes other than the version its owner recorded is
+    refused as a changed source, so an old receipt/answer identity is never
+    reused for new content. Input producers pass ``False``: an explicit load or
+    reload of the named object is a new version and records its own identity.
+    Both refusals happen before the tool's own read.
     """
     from data_agent.agent.context import get_current_context
     context = get_current_context()
+    if context is None or not context.session_id:
+        # Admission reads before the tool's context scope is entered. The
+        # current turn owner is then the authoritative context: the same loop
+        # whose frame is admitting this call.
+        try:
+            from data_agent.agent.publication.turns import current_turn_owner
+            loop, _frame = current_turn_owner()
+        except ContractError:
+            loop = None
+        except (TypeError, ValueError):
+            loop = None
+        context = getattr(loop, 'context', None)
     if context is not None and context.session_id:
         resolved = fp.resolve()
-        if (_owned_raw_source(context, resolved, reference)
-                or _request_local_sources(context, resolved)
-                or _registered_session_artifact(context, resolved)
-                or _session_loaded_source(context, resolved)
-                or _session_recorded_input_path(context, resolved)
-                or _configured_data_root(context, resolved)):
+        versioned = (_owned_raw_source(context, resolved, reference),
+                     _request_local_sources(context, resolved),
+                     _registered_session_artifact(context, resolved),
+                     _session_loaded_source(context, resolved),
+                     _session_recorded_input_path(context, resolved))
+        if any(verdict is True for verdict in versioned):
+            return
+        if any(verdict is False for verdict in versioned):
+            if not require_version:
+                return
+            raise ContractError('file_source_changed',
+                                '文件内容与该来源登记的原版本不一致；请使用原版本或由宿主重新登记。',
+                                fault_scope='call', recoverability='correct_proposal')
+        # Host configuration data roots are a location owner, not a version
+        # record: they grant the file that is there now. A versioned owner above
+        # still decides first, so drift under a recorded path is not a new file.
+        if _configured_data_root(context, resolved) is True:
             return
     raise ContractError(code, message or '文件不属于本会话已直授的票据、工具原件或方法材料。',
                         fault_scope='call', recoverability='correct_proposal')

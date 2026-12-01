@@ -1253,3 +1253,51 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 4. **多旧答与换版**：两个请求根具有互不相同的 `id`；改动来源元数据后快照不再静默复用旧身份。
 
 **合计：** `test_context_compaction_recovery` 4 条、`test_context_supply_audit` 4 条、`test_answer_source_handoff` 44 passed／1 xfailed（该 xfail 由 `22cfdc96` 引入，非本轮）。
+
+## 2026-12-02 Q38 实施记录：实际读域与旧版本身份
+
+接手候选 `1057859a`（分支 `codex/core-convergence-20261122`）。工作区原有三份验收／测试文档修改保留未动。
+
+### 首处偏离（第三轮评审判据复现）
+
+评审称「有记名来源时，检查函数可能在确认候选路径属于授权集合前读取文件字节」。逐处核对成立，并另发现两处同源偏离：
+
+1. **`file_ops._request_local_sources` 先读后比。** 原实现对候选路径整文件 `read_bytes()` 算 SHA，再比较路径是否在 `request_local_sources` 里。拒绝发生在其后，所以「零数据／零回执」不能证明零读取。
+2. **历史本地来源按路径放行，不核版本。** `_session_loaded_source`、`_session_recorded_input_path`、`_registered_session_artifact` 只按路径/路径摘要授予，同一路径被改写后仍当作原版本读出——准确旧版与显式换版不可区分。
+3. **准入阶段取不到会话上下文（既有缺陷，非本轮引入）。** `_invoke_tool_prepared` 的 `admit_native_call` 在 `with __context_operation("use"), bind_turn_owner(...)` 之外执行，`require_readable_source` 里的 `get_current_context()` 返回 `None`，于是准入的读权检查对任何文件都判 `file_not_granted`。基线 `1057859a` 上 `tests/test_trustworthy_load_data_integration.py::test_load_data_creates_trust_workflow_records` 已经因此失败（worktree `D:/Project/Daily/q38base` 复现）。
+
+### 实现
+
+- `_request_local_sources` / `_registered_session_artifact` / `_session_loaded_source` / `_session_recorded_input_path` / `_owned_raw_source` 改为**先按对象身份筛出候选，再只对命中项读字节核版本**，并返回三态：`True` 通过、`False` 已授权但内容漂移、`None` 不认领。
+- `require_readable_source` 按三态裁决：任一 `True` 通过；无 `True` 而有 `False` 时以新码 `file_source_changed` 拒绝（`fault_scope=call`、`recoverability=correct_proposal`）；否则维持 `file_not_granted`。新增 `require_version` 开关：raw 读取要旧版本身份，输入生产者 `load_data`／`reload_data`／`load_sql` 及准入处的同名检查传 `False`——显式载入就是新版本，由该次载入记录自己的摘要。
+- 配置数据根（`inbox`／`data`／项目 data）保持为**位置属主而非版本记录**，但在版本属主之后判定：已记录的路径发生漂移时不被位置放行掩盖。
+- `loop._invoke_tool_prepared`：准入与被准入的调用同处 `use` + `bind_turn_owner` 范围内，来源属主拿到的是本会话 context。
+- `_session_loaded_source` 改用 `data_identity.source_origins[].file_sha256`（载入时记录的真实文件摘要），不再依赖仅上传票据才写的 `_source_sha256`。
+
+### 见证（`tests/test_source_read_scope.py`，5 条，同候选）
+
+- `test_four_ungranted_entries_read_zero_bytes_of_the_candidate`：绝对路径、工作区搜索名、会话 `output/` 路径与文件型 SQLite 四个入口，各以 `Path.read_bytes`＋`io.open` 双计数器观察候选文件的物理读取数为 **0**；拒绝码分别为 `file_not_granted`／`sql_connection_not_granted`，载荷不含数据行；无回执、无数据集。`list_files` 目录枚举同样不打开未授权候选。
+- `test_host_named_source_reads_the_exact_staged_version`：宿主记名文件读出原字节与原 SHA；同路径换成新字节得 `file_source_changed`；新请求重新记名后读出**新版本**，旧回执仍描述旧字节。
+- `test_loaded_dataset_source_keeps_the_loaded_version`：载入后 `source_origins.file_sha256` 等于实际文件摘要；同会话后续请求仍可读；原地改写后被拒为 `file_source_changed`（此条是先发现「数据根位置放行掩盖版本」后退回的验证）。
+- `test_reload_of_a_changed_file_is_an_explicit_new_version`：换版后 `version_id` 变化、旧版进入归档名且保留原 `version_id`。
+- `test_raw_read_of_another_sessions_upload_is_refused`：跨会话存储路径在解析阶段即拒，不进入读取。
+
+### 整库对比（同候选逐族）
+
+对照 worktree `D:/Project/Daily/q38base`（detached `1057859a`）与本树同命令、同 `.venv`：
+
+| 族 | 基线 HEAD | 本轮 | 失败节点集 |
+| --- | --- | --- | --- |
+| `test_source_read_scope`（新增） | 不存在 | 5 passed | — |
+| `test_host_source_grant` + `test_capability_domain_guard` | 16 passed | 16 passed | 相同（空） |
+| `test_publication_runtime_files` + `test_upload_object_admission` | 132 failed / 121 passed | 132 failed / 121 passed | **完全一致**（`diff` 空） |
+| `test_trusted_publication_semantics` + `test_publication_runtime_semantics` | 67 failed / 51 passed / 1 skipped | 同 | **完全一致**（`diff` 空） |
+| `test_trustworthy_load_data_integration` | 3 failed（含准入无 context） | 3 passed | 全部转绿 |
+
+`test_publication_runtime_files`／`test_upload_object_admission` 的 132 项既有失败已抽查归因：`test_upload_object_admission.py:245` 直接 `source.write_bytes(...)` 于未创建的 `workspace/` 下（`FileNotFoundError`），依赖已按原 Q29 删除的 getter 建目录副作用，归 **Q41 第 2 项**。`test_publication_runtime_semantics.py:1202` 第二轮 `run_turn_structured` 后消息无 `answer_ref`，是发布链路缺陷，归 **Q39／Q40**。二者都不推翻本项判据。
+
+### 本项闭合范围与未闭合
+
+- 闭合：四条未授权入口对候选文件零字节读取（含目录枚举不打开候选）；有效上传票据、宿主记名本地来源、配置数据根与已载入来源仍可用；准确旧版、内容漂移与显式换版可区分；跨会话拒绝保留。
+- 未闭合（留在 Q38 行外，按原归属）：发布结算（Q39）、分支回填与四类显示（Q40）、测试消费者与七轮判定（Q41）。
+- 本项不涉及真实 Provider 调用。

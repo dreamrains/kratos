@@ -5,13 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q38",
-      "serves": "P1-07／08／11、P5-15／16（原 Q20）",
-      "action": "先核文件对象读权，再核获准对象的版本，修历史来源按路径放行",
-      "entry": "file_ops.require_readable_source、data_io、turns、operation_effects",
-      "criterion": "四条未授权入口对候选文件零字节读取。有效上传与数据根可用，准确旧版、内容漂移与显式换版可区分"
-    },
-    {
       "id": "Q39",
       "serves": "P4-01／02／04／07（原 Q23、Q25）",
       "action": "接通公开标量短名、六种派生与正式渲染，按实际保留内容结算空稿",
@@ -71,8 +64,8 @@
   "closed": [
     {
       "id": "P1-07 来源直授",
-      "what": "有效票据可加载，跨会话／坏字节拒绝。未获准文件经四类入口被拒。读取顺序与同路径历史版本留在 Q38",
-      "evidence": "`test_host_source_grant`、`data_io` 与 `file_ops` 的实际检查"
+      "what": "有效票据可加载，跨会话／坏字节拒绝。未获准文件经绝对路径、工作区搜索名、会话 output 与文件型 SQL 四个入口被拒，且以 `Path.read_bytes`＋`io.open` 双计数器证明候选文件零物理读取；目录枚举不打开未授权候选。读取顺序与同路径历史版本已闭合",
+      "evidence": "`test_source_read_scope`、`test_host_source_grant`、`data_io` 与 `file_ops` 的实际检查"
     },
     {
       "id": "P1-08 同会话票据",
@@ -136,8 +129,8 @@
     },
     {
       "id": "P5-15／P5-16 文件读域",
-      "what": "上传、跨会话、坏票据、能力域和文件 SQL 的局部正反保留。Q38 核未获准对象的零字节读取与旧内容版本",
-      "evidence": "`test_host_source_grant`、`test_capability_domain_guard`"
+      "what": "上传、跨会话、坏票据、能力域和文件 SQL 的局部正反保留。未获准对象的零字节读取、准确旧版与内容漂移已闭合：同一路径改写后 raw 读取报 `file_source_changed`，显式 `reload_data` 产生新 `version_id` 并归档旧版",
+      "evidence": "`test_source_read_scope`、`test_host_source_grant`、`test_capability_domain_guard`"
     },
     {
       "id": "T-05／310 轮守卫",
