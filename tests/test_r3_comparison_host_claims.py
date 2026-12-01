@@ -153,7 +153,7 @@ def test_result_links_require_current_requirement_receipt_fields_and_version(eng
     retained = [c for c in first.as_dict()["claims"] if c["scope"]["dataset"] in {"src_1", "src_2"}]
     external_source_write(loop,"F-SALES",pd.DataFrame({"amount":[999]}),restore=True)
     projection={}
-    current=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=current,delivery_projection=projection,sections=_component_json.loads(_v2_draft(current)).get('sections', []));assert error is None
+    current=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=current,sections=_component_json.loads(_v2_draft(current)).get('sections', []));assert error is None
     assert not has_number(body, 'amount：sum', 120) and has_number(body, 'amount：后期', 11)
     reqs={r["text"]:r["id"] for r in current.as_dict()["requirements"]}
     outcomes={o["requirement_id"]:o["status"] for o in loop._accepted_answer["requirement_outcomes"]}
@@ -258,7 +258,7 @@ def test_one_broken_source_only_loses_its_own_rows(engine):
     receipt=loop.context.analysis_state.tool_receipts[-1]
     (cfg.sessions_resolved/loop.session_id/receipt["detail_ref"]["path"]).write_text("broken",encoding="utf-8")
     projection={}
-    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
+    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
     assert set(c["scope"]["dataset"] for c in host.as_dict()["claims"])=={"src_1"}
     assert has_record(body,{'前期合计':10,'后期合计':11,'差值':1,'前期有效数':3,'后期有效数':4})
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in host.as_dict()['requirements'] if r['text']=='比较 src_2'))['status']=='evidence_insufficient'
@@ -274,11 +274,11 @@ def test_forged_difference_or_binding_does_not_publish(engine):
     with pytest.raises(ValueError) as changed_result:resolve_native_products(session_id=loop.session_id,receipt_id=receipt["id"])[0]
     assert changed_result.value.code=='result_contract_mismatch'
     projection={}
-    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
+    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(_v2_draft(host)).get('sections', []));assert error is None
     assert has_record(body,{'前期合计':20,'后期合计':22,'差值':2})
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in host.as_dict()['requirements'] if r['text']=='比较 src_1'))['status']=='failed'
     wrong=json.loads(_v2_draft(host));wrong["sections"][0]={"requirement_ids":[host.as_dict()["requirements"][0]["id"]],"parts":[{"kind":"claim","ref":host.as_dict()["requirements"][1]["claim_ids"][0]}]}
-    body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=_component_json.loads(json.dumps(wrong)).get('sections', []));assert error is None
+    body,error=component_candidate(loop,snapshot=host,sections=_component_json.loads(json.dumps(wrong)).get('sections', []));assert error is None
     assert any(i["code"]=="unbound_deliverable_ref" for i in loop._accepted_answer["issues"])
 
 
@@ -307,7 +307,7 @@ def test_two_decimal_relative_value_and_negative_base_keep_independent_rows(engi
     with pytest.raises(ValueError) as changed_result:resolve_native_products(session_id=loop.session_id,receipt_id=receipt["id"])[0]
     assert changed_result.value.code=='result_contract_mismatch'
     projection={}
-    changed=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection);body,error=component_candidate(loop,snapshot=changed,delivery_projection=projection,sections=_component_json.loads(_v2_draft(changed)).get('sections', []));assert error is None
+    changed=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements]);body,error=component_candidate(loop,snapshot=changed,sections=_component_json.loads(_v2_draft(changed)).get('sections', []));assert error is None
     assert has_record(body,{'前期合计':21,'后期合计':25,'差值':4})
     assert next(o for o in loop._accepted_answer['requirement_outcomes'] if o['requirement_id']==next(r['id'] for r in changed.as_dict()['requirements'] if r['text']=='比较 src_2'))['status']=='failed'
 

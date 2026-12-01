@@ -67,7 +67,7 @@ def compose_component(service, *, sections=(), selected=None, issues=()):
         issues=issues,execution_texts=service.execution_texts))
 
 
-def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, requirement_ids=None, _save=True, observed_projection=None):
+def component_snapshot(loop, *, bindings=None, mode='analysis', confirmation_refs=(), hypotheses=(), verified_limits=None, data_identities=None, requirement_ids=None, _save=True):
     from data_agent.agent.publication.contracts import HostSnapshot
     from data_agent.agent.publication.requirements import project_requirements
     from data_agent.agent.publication.requirements import project_requirements

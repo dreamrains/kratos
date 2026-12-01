@@ -82,7 +82,7 @@ def test_cleaning_partial_new_object_effect_is_retained_with_original_goal_gap(e
     loop.prepare_for_bound_upload()
     assert read_original_frame(loop,result['dataset'])['text'].isna().sum()==1
     projection={}
-    snap=component_snapshot(loop,observed_projection=projection);host=snap.as_dict();req=host["requirements"][0]
+    snap=component_snapshot(loop);host=snap.as_dict();req=host["requirements"][0]
     assert declared_product_ids(host, 'effect') and not declared_product_ids(host)
     from data_agent.config import get_config
     (get_config().sessions_resolved/loop.session_id/'partial-cleaning-original-observation.json').write_text(

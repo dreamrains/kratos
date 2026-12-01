@@ -362,7 +362,10 @@ def test_publication_scope_rejects_unperformed_test_and_fit_extrapolation(engine
     assert next(c["value"] for c in facts if c["label"]=="curve_fitting：claim_ceiling")=="descriptive"
     assert not any(c["target"]["tool"] in {"ab_test","forecast"} for c in facts)
     raw=json.loads(draft(snapshot))
-    allowed=set(snapshot.as_dict()["requirements"][0]["claim_ids"])
+    # The requirement's own products are the fixed draft's selection, not the
+    # host-mandatory claim_ids (empty since the settlement flip).
+    from tests.support.component_drafts import selected_product_ids
+    allowed=set(selected_product_ids(snapshot.as_dict(),loop=loop)["claim"])
     raw["sections"][0]["parts"]=[p for p in raw["sections"][0]["parts"] if p.get("ref") in allowed]
     raw["sections"][0]["parts"] += [{"kind":"claim","ref":"unperformed_test"},{"kind":"claim","ref":"future_d60"}]
     from tests.test_trusted_publication_pipeline import accept_all

@@ -185,9 +185,9 @@ def test_m02_host_claims_keep_independent_curve_when_other_source_is_incomplete(
     receipt=next(r for r in loop.context.analysis_state.tool_receipts if r['id']==b)
     (cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']).write_text('corrupt',encoding='utf-8')
     projection={}
-    changed=component_snapshot(loop,requirement_ids=selected,observed_projection=projection)
+    changed=component_snapshot(loop,requirement_ids=selected)
     from tests.test_trusted_publication_pipeline import accept_all
-    answer=_host_answer(changed,auditor=accept_all,delivery_projection=projection)
+    answer=_host_answer(changed,auditor=accept_all)
     assert {c['scope']['dataset'] for c in changed.as_dict()['claims']}=={'curve_a'}
     assert answer['requirement_outcomes'][-1]['status']=='evidence_insufficient'
     assert changed.as_dict()['requirements'][-1]['claim_ids']==[]

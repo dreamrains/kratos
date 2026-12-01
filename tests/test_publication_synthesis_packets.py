@@ -295,8 +295,8 @@ class TestESeriesPacket:
         _v2_request(loop,'漏斗',{'kind': 'table', 'scope': {'datasets': ['original']}})
         _v2_request(loop,'留存曲线',{'kind': 'series', 'scope': {'datasets': ['original']}})
         projection={}
-        host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection)
-        answer=_host_answer(host,auditor=accept_all,delivery_projection=projection)
+        host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements])
+        answer=_host_answer(host,auditor=accept_all)
         assert [o['status'] for o in answer['requirement_outcomes']]==['answered','not_computed','not_computed']
 
 
@@ -306,8 +306,8 @@ def test_b03_render_publication_receipt_markdown_covers_sources_omissions_pendin
     loop,receipts,values=_six_actual(engine)
     _v2_request(loop,'收入变化由订单量驱动；补齐区分性证据：orders',{'kind': 'table', 'scope': {'datasets': ['source_1'], 'metrics': ['orders']}})
     projection={}
-    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection)
-    body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=json.loads(_v2_draft(host))['sections']);assert error is None
+    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements])
+    body,error=component_candidate(loop,snapshot=host,sections=json.loads(_v2_draft(host))['sections']);assert error is None
     answer=loop._accepted_answer
     pending=host.as_dict()['requirements'][-1]
     assert sum(row['kind']=='gap' and row['ref']==pending['id'] for row in answer['render_trace'])==1
@@ -321,8 +321,8 @@ def test_b03_render_includes_omitted_refs_and_requirement_delivery_state(engine)
     loop,receipts,values=_six_actual(engine)
     _v2_request(loop,'异常检测',{'kind': 'measurement', 'scope': {'datasets': ['source_1'], 'quantity': 'value'}})
     projection={}
-    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements],observed_projection=projection)
-    body,error=component_candidate(loop,snapshot=host,delivery_projection=projection,sections=json.loads(_v2_draft(host))['sections']);assert error is None
+    host=component_snapshot(loop,requirement_ids=[r['id'] for r in loop.context.analysis_state.answer_requirements])
+    body,error=component_candidate(loop,snapshot=host,sections=json.loads(_v2_draft(host))['sections']);assert error is None
     answer=loop._accepted_answer
     pending=host.as_dict()['requirements'][-1]
     assert sum(row['kind']=='gap' and row['ref']==pending['id'] for row in answer['render_trace'])==1
