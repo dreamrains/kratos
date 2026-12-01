@@ -103,9 +103,7 @@ C01 采纳乙，配置仅标题／列标签／行标签／说明，保必要回�
 | ID | 当前工作 | 生产／消费入口 | 完成判据 | 分类与当前状态 | 原追溯 |
 | --- | --- | --- | --- | --- | --- |
 | P4-01 | 将强制作者工具／整篇JSON改冻结Markdown；展开与最终组成一条清楚数据流 | turns、Service、runtime、Loop | 普通正文可结束，无purpose／旧runs／任意slot；待审与正式变化可解释 | C03待实施 | §2／§5-M13 |
-| P4-02 | 退出必要范围分类、默认必答产品与语义覆盖，模型明确选品 | Service、request_requirements、publication view | 产品标记实际选中并按位置显示；可选量不自动选全表，未选产品不自动广播 | A07/C03待实施 | §5-M13／用户链M03 |
 | P4-03 | 落实四类显示配置／chart_text及独立图／数据文件消费 | visualization、renderer、公开API、PNG／HTML／下载 | 原真实数组／参数／scope／方法／必要说明保持，友好名称准确，旧件不变 | C01待落实，已有参数不重加 | §5-M16／用户链M03 |
-| P4-04 | 取消全数字门，保可选标量与六种一层派生唯一算术属主 | answer_references／expressions、turns、native | 四二元与sum/product一元以上、显式重复、规范百分比／零分母准确；旧派生读回不重算 | A02/C02/C03待实施 | §5-M10／M13 |
 | P4-05 | 作者保原问解释和表达价值，产品默认说明去冗余 | 主模型、四类显示、原审核、正文 | 受众真变化，M05不能无据排除同价交易；不抄整表／不重复两套限制 | 已观察模型语义与展示问题 | §5-M13／用户链M05 |
 | P4-06 | 原一次审核核自由数字／方法／完整性／披露和保留组合，返回合同同源 | audit、live_review、Service、LLMClient | 悬空标签／条件前提／M05升级能被独立判据发现；非法根字段未核状态准确，不新增二审 | 保留审核，迁核与质量缺陷 | §4.2–4.3／§5-M13 |
 | P4-07 | 块级保留／删除／同次有限纠正，退出B／数字repair／容量作者和自动后写 | runtime、audit、failure、Loop终态 | 无可用审核或空终稿真实未完成，保草稿／原件；partial不伪报全部完成 | C02批准损失，待实施 | §5-M13 |
@@ -381,11 +379,9 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | ID | 已核实范围及未闭合边界 | 证据类型 |
 | --- | --- | --- |
-| P1-07 | 已核实票据直授（含跨会话／坏字节拒绝）与未授予文件的读取前拒绝：绝对路径、工作区搜索、会话output、SQL文件连接四条绕过均无回执无数据；合法票据、宿主记名本地来源、同会话已加载来源、宿主配置数据根、内存及只读SQL正链保留。“工作区DB存在即授权”的预期已改。Web／SDK自然入口的路径授予体验仍按Q17核 | `test_host_source_grant`：四条绕过负例、记名兼历史正链、SQL先拒后准；工具级已核，自然入口未外推 |
+| P1-07 | 已核实票据直授（跨会话／坏字节拒绝）与未授予文件在四条路径上被拒；**但评审指出拒绝可能发生在字节读取之后**，见 Q38。本行范围收窄为「拒绝结果已达成」，读取边界待 Q38 修 | `test_host_source_grant` 四条绕过负例；读取顺序反例见评审 §3 |
 | P3-06 | A05逐成员披露证明的生产机制退出；完整产品披露语义仍按一次审核及整包证据核 | 生产删除与调用链核验 |
 | P4-01 | Markdown入口切换；typed作者通道／专用finalization与wrap-up提示退出；派生、原文顺序及空稿另见Q23—Q25 | 生产切换与入口族局部见证 |
-| P4-02 | 旧结算已替换为审核覆盖与宿主机械缺口组合；完全空稿不再凭审核 accept 完成（见「P4-02 空稿」行），显式选品的合法路径不误拒 | 生产替换；空稿与合法选品两向见证 |
-| P4-04 | 数量硬门三处拒绝退出，未绑定数字交一次审核；六种一层派生已从正常Markdown贯通到正式保存（见 P4-01／04 派生行） | 生产退出；`test_calculation_declarations` 14条 |
 | P4-07 | 内部块保留／删除／同次有限纠正已有在位见证；原文围栏与作者顺序已贯通（见 P4-01／07 行），空稿见Q25 | 块级在位正反见证＋原文顺序见证 |
 | P4-11 | 读取触发旧答载体与局部改写链已有实现；多旧答、压缩、分页和方法读回另由Q36核 | 旧答载体与改写链局部见证 |
 | P1-14 前半 | `_close_ledger_for_published_turn`等退休消费者已清除，不因历史归档称无属主而重建 | 生产退休符号核验 |
@@ -403,23 +399,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P2-12 六源对齐 | 对齐产物、父源、缺值与跨会话拒绝已有局部见证；不代六源六图完整原问交付 | `test_six_source_alignment`及同候选完整链待核 |
 | P3-17 假设旧接口核验 | 旧计划／brief／测试权威接口生产零命中；验收编号为H01—H12。自由命题、换版与证据状态全链仍由Q17核 | 生产接口核验及`test_hypotheses`局部见证 |
 | P5-26 退休断言核验 | finalization／terminal_proof退休及Markdown等在位见证已有；未完消费者见Q28—Q35，不从源码名字消失推整项完成 | 退休符号与局部作者见证 |
-| P1-06／08 供料与压缩 | 常用工具直接可达、专用按需；同状态工具集与源摘要一致；**实际压缩**以完整轮次为归档单位，否定修订随原文保留，不可分割单轮不摘要；未加载票据仍可导航 | `test_context_supply_audit`、`test_context_compaction_recovery` |
-| P3-08／P4-10—13 读回 | 同一回执读两次相等且原值保留；未发布请求不被记为 answered；组表 12 个作用成员全部带方法路径；多旧答身份互异、改源后不静默复用 | `test_context_supply_audit`、`test_context_compaction_recovery`、`test_answer_source_handoff` 44 passed |
-| P1-06 供料局部 | 常用工具（describe_dataset／preview_data／ask_user_question／record_evidence_record／start_analysis／tool_search）直接可达，专用分析工具不在首轮工具集内；同状态工具集与请求源摘要一致（稳定前缀的基础） | `test_context_supply_audit` 工具集、稳定前缀两条 |
-| P3-08 读回局部 | 同一回执读两次结果完全相等且原 `shape.rows` 保留（读回不重算）；未发布答复的请求根不被记为 answered（partial 不改名） | `test_context_supply_audit` 读回、partial 两条 |
-| B.8 七轮选择器与独立判据 | launcher 新增 `turn_selection` 按原题序号选取（EP-07＝M06 第 3 问，前两问记为未执行）；新增 `business_oracle` 以合同 `hard_oracles` 的预冻结数值作独立业务判据，不再只由宿主 `requirement_outcomes` 裁决 | `test_matrix_turn_selection` 8 条＋`test_business_oracle` 10 条；driver 回到基线 2 失败／32 通过 |
-| B.7 场景选择器 | `m06_three_cards` 由收集不到的 `[exact-http]` 改为含真实作者参数的 `[matrix_sdk-exact-http]`；QUICK／SLOW 保留（有活消费者）；未选更容易变体 | `test_scenario_selectors_collect` 6 条 |
 | B.6 历史图表分支 | 删除 `original_preimage` 历史 writer 执行分支与缺件 skip；当前 writer 的恶意标题／路径／无遗留文件反例保（两入口×五标题）。附带修 Q28 拒绝路径的类型回归 | 该文件 23/23 全过；artifact＋chart 两文件 9→7 失败 |
-| B.5 测量不换作者 | 删除 `ADAPT_AUTHORS` 分支与 `AgentLoop.__setattr__` 钩子及 harness 环境开关；测量只挂真实 `LLMClient.transport`，作者仍是测试自己构造的对象 | `test_sdk_metrics_no_author_swap` 3 条；实测无开关仍记录 6 帧 |
-| B.4 四处包装 | ①请求面直读注册表与真实帧 ②纯参数转发包装删除、`anchor_mode` 并入原测试 ③冷读测试自驱真实回合并断言真实冷读值 ④删除硬编码跨会话读取 | `multiturn` 41→39 失败；`time_synthesis` 3 失败→69 全过；`readiness` 3 条转通过；`slice3` 13 失败不变但耦合消除 |
-| B.3 一次解析 | `rendered_text` 按 `(原文, html)` 缓存一次解析，七个查询消费同一对象；缓存键为精确文本，不同答案各自成条目；`span_text` 保精确跨度 | `test_rendered_text_once` 4 条；三文件改动前后同为 21 失败／60 通过 |
-| B.2 读写解耦 | 六个路径 getter 不再 `mkdir`（`global_dir` 除外）；`snapshot_for_turn` 的 `_save` 默认 `False`，读快照不隐式写全工作区；真实新写仍保存一次并冷恢复 | 新增「读三次不改 mtime／新写仍持久」见证；四文件改动前后同为 13 失败／59 通过 |
-| B.1 执行辅助 | `native_tool_receipt` 三入口各走自身边界（direct 真调注册函数）；原生 `str`／`ToolResult`、`data`／`artifacts`／`suggested_next` 由 `tool_result` 事件的 `native` 字段取得，不再从回执重建。该族 46 失败降至 9，余项经还原验证非本项 | `test_artifact_publication_contracts`＋`test_chart_contract` 109 通过 |
-| P4-03 四类显示 | 标题／列标签／行标签／说明经 `presentation` 围栏承载并解析到产品实际提供的位置；未知键、空文本、未提供产品各成局部问题；字段名、值、单位与位置身份不变；`chart_text` 与独立文件说明保持 | `test_calculation_declarations` 新增 8 条（真实渲染替换与完整作者路径） |
-| P4-09 草稿与运行中输入 | 正文分片经 `draft_delta` 发出并标注「草稿 · 未经审核」；控制段（`calculations` 围栏、未闭合引用标记、半写围栏）在 1—500 字符任意分片下均不泄露，正式 `text_delta` 到达时替换草稿；运行中输入不再禁用而进入队列，在本轮真正结束后作为下一轮发送；服务端忙拒绝保持 | `test_answer_draft_stream` 11条（七种分片长度、真实 `stream_turn`、忙会话 409） |
-| P4-01／04 派生 | 六种一层派生从正常 Markdown 贯通到正式保存：声明由既有算术属主求值后注册为本稿可绑定标量，内部标记不进旧编译 schema；`sum`／`product` 允许显式重复同一身份（12 得 24），二元须两个不同操作数 | `test_calculation_declarations` 14条＋`test_answer_references` 原 60 条不变 |
-| P4-01／07 原文与顺序 | 围栏与缩进代码按原文发布（保留标记、info 与正文，尾随空行不计入）；产品与文本按原文内容序号合并，交错与反向选品保作者顺序，不集中到正文中间 | `test_calculation_declarations` 三条顺序／围栏见证 |
-| P4-02 空稿 | 完全无可交付内容不得仅凭审核 accept 完成；作者显式选品的合法路径仍完成 | `test_answer_publication_contract` 两条 |
 | P1-03／P4-14 会话分支 | 页面与 CLI 回退均改走分支，`through_round` 只继承边界前缀；父会话消息、已答复与真实副作用不变；截断 rewind 全套已删除；忙会话仍 409 | `test_session_branch_semantics` 10条等 |
 | P5-11 推理强度 | 五态可冷加载；空为真正未设置、`unsupported` 为用户答复，两者都不发往 Provider；非法值 400 不污染内存与磁盘 | `test_main_reasoning_effort` 8条 |
 
@@ -441,6 +421,11 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
+| Q38 | P1-07（评审§3） | 来源检查先判对象身份再读字节；历史本地来源核版本摘要而非仅路径 | file_ops 三处来源函数 | 拒绝时零物理读取可观察；准确旧版与新换版分别验证；票据与宿主数据根正链保留 |
+| Q39 | P4-01／04、P4-02 | 派生两端类型贯通（短名解析／标量行产出）；空稿按保留内容判定 | turns._prepare_terminal_draft、answer_expressions、service | 六种运算经实际引用发布到正文／保存／冷读；空白／坏引用／合法纯产品各走真实发布保存 |
+| Q40 | P4-03、P4-09、P4-01／07、P1-03／P4-14 | 显示配置接通发布；草稿按会话轮次归属、控制标记隐藏；缩进分隔线与改写顺序；分支取选中原问 | service／app.js／markdown_author／turns／history.branch_session | 三种回退、两会话晚到、首轮与后续轮回填、交错顺序正式与冷读一致 |
+| Q41 | B.1、B.2、B.5、B.8 | direct 真调原生；快照退出 _save／persist_workspace 并核写入次数；M05 走真实 SDK；七轮命令行接原题号不重编号；独立判据决定通过 | publication_runtime／snapshots／measure_sdk_frames／p08 三脚本／business_oracle | 三入口原生类型可辨；写入次数可核；零帧不静默通过；EP-07 按原题号与原卡；咨询题 unassessed |
+| Q42 | Q36 证据补全 | 为压缩后否定修订、两份正式旧答、换版拒绝、组表方法成员、同会话票据续问建可失败见证 | 对应测试族与 answer_source 分页 | 每个承诺可被破坏即失败；归档不超断言 |
 | Q18 | P5-28 | 核七轮所选完整本地路径就绪并冻结；整理每次局部验证所附整库对比及必要HTTP／同会话浏览器证据 | 验收规程与统一验收§6.3、既有runner／launcher零调用预检、执行归档 | 原工具→一次审核→保存／冷读、真实SDK作者、选择器、确认及所选UI链有独立正反；本候选整库比较及已知失败逐项具名，不把局部成功签整包；七轮链的阻断缺陷先修，其余原需求未完保留，不以整库全绿作为七轮新增前置 |
 | Q19 | P5-28 | 依长期授权执行冻结七轮真实协议检验，保原输入、独立判据、卡／压缩／刷新及依赖边界 | 统一验收 §6.3 | 真实调用已长期授权，无需重复确认；满足就绪与宿主审批后按统一验收§6.3执行，总物理starts≤120／7200秒，不沿用旧800、不自动加额；失败／阻断／未派发分列，七轮不代180／77或CP-AC40 |
 | Q17 | 原96项／180行为／77能力、附录A／C与B退休职责 | 逐项核目标、真实消费者、独立见证与当前结果，补齐附录A106／C169逐条处置及九项批准退出核验 | §3、§7.6.4历史分类、附录A／B／C、原VP／IC／CP与77能力追溯；既有q17-e-mapping只定位，详细对应入执行归档 | 每项具名当前通过／未闭合／批准退出及能力或保证变化；A106原记录、C169原失败各关联存活职责／独立输入与oracle／结果或批准替代，不把函数消失／未收集当通过；九项退休机制核正常／回退无新裁决；EVD／HYP／REC、原方法／声明模式／数值／权限、六源六图和多轮链全核，发现未完先补入本队列再实施，不凭族数或仅0新增签完成 |
