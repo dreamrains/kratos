@@ -125,6 +125,40 @@ def remove_session(session_id: str):
     return jsonify({"deleted": ok})
 
 
+# ── Branch (P1-03) ──────────────────────────────────────────
+#
+# Going back and trying something else is a session branch, not a rollback of
+# business state. branch_session inherits the chat only; analysis authority,
+# datasets, confirmations, receipts and accepted answers belong to the new
+# session and are not copied from the parent. That is what makes "A, continue,
+# branch, B" use only the history that is still valid.
+
+
+@sessions_bp.post("/sessions/<session_id>/branch")
+def create_branch(session_id: str):
+    from data_agent.session.history import branch_session
+    data = request.get_json(silent=True) or {}
+    name = data.get("branch_name") or ""
+    if not isinstance(name, str):
+        return jsonify({"error": "branch_name 须为字符串。"}), 400
+    runs = getattr(current_app.config["agent_manager"], "runs", None)
+    if runs is not None:
+        run = runs.snapshot(session_id)
+        if run.get("status") in {"running", "cancelling", "unknown"}:
+            return jsonify({"error": "session_busy", "run_state": run,
+                            "message": "会话仍在执行、停止中或运行状态未确定，未创建分支。"}), 409
+    result = branch_session(session_id, name)
+    if not result.get("success"):
+        return jsonify(result), 400
+    return jsonify(result)
+
+
+@sessions_bp.get("/sessions/<session_id>/branches")
+def list_session_branches(session_id: str):
+    from data_agent.session.history import list_branches
+    return jsonify({"branches": list_branches(session_id)})
+
+
 # ── Rewind ──────────────────────────────────────────────────
 
 

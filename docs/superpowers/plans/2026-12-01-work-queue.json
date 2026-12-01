@@ -5,15 +5,6 @@
  "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
  "queue": [
   {
-   "id": "Q13",
-   "serves": "P1-03＋P4-14",
-   "action": "回退改为会话分支；冷恢复按当前真实身份",
-   "entry": "`history`、`session`、确认",
-   "criterion": "A→继续→分支→B 只用有效历史；旧卡不复活",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q14",
    "serves": "P2-12",
    "action": "六来源全部真实算／图／尾部事实到达",
@@ -177,6 +168,11 @@
    "id": "P5-11 推理强度",
    "what": "新增 `main_reasoning_effort`（config→`.env`→GET/POST `/api/config`→UI 选择→`LLMClient` 主模型请求消费）；空值不发、`unsupported` 不发明字面值、非法值 400",
    "evidence": "`test_main_reasoning_effort` 5/5；连带族 0 回归"
+  },
+  {
+   "id": "P1-03／P4-14 会话分支",
+   "what": "核验：`rewind_requests` 已是投影不改写业务状态、`pending_confirmations` 按保留请求过滤；缺口是 **Web 无分支入口**，补 `POST /sessions/{id}/branch` 与 `GET /sessions/{id}/branches`",
+   "evidence": "`test_session_branch_semantics` 4/4；连带族 0 回归"
   }
  ]
 }
