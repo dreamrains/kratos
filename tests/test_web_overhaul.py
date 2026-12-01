@@ -367,7 +367,7 @@ class TestRewindUI:
     def test_live_user_turn_round_index_is_one_based(self, js):
         assert "roundIndex: this._countUserTurns(state.turns) + 1" in js
 
-    def test_rewind_persists_truncated_history(self, tmp_path: Path, monkeypatch):
+    def test_rewind_forks_and_the_parent_keeps_its_history(self, tmp_path: Path, monkeypatch):
         from data_agent import config as config_module
         from data_agent.config import AgentConfig
         from data_agent.session.history import load_session, save_session
@@ -392,11 +392,16 @@ class TestRewindUI:
 
         app = create_app()
         app.config["TESTING"] = True
-        response = app.test_client().post(f"/api/sessions/{session_id}/rewind", json={"round": 2})
+        response = app.test_client().post(f"/api/sessions/{session_id}/branch",
+                                          json={"through_round": 1})
 
         assert response.status_code == 200
-        persisted = load_session(session_id)
-        assert [m["content"] for m in persisted["messages"]] == ["round 1", "answer 1"]
+        # The parent is untouched; the branch keeps only the first round.
+        parent = load_session(session_id)
+        assert [m["content"] for m in parent["messages"]] == [
+            "round 1", "answer 1", "round 2", "answer 2", "round 3", "answer 3"]
+        branch = load_session(response.get_json()["session_id"])
+        assert [m["content"] for m in branch["messages"]] == ["round 1", "answer 1"]
 
     def test_save_session_can_intentionally_truncate_for_rewind(self, tmp_path: Path, monkeypatch):
         from data_agent import config as config_module

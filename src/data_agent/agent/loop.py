@@ -358,6 +358,70 @@ _protected_scope_guard, _scope_guard_dispatch = _create_scope_guard_descriptor(
 
 
 
+def _draft_visible_prefix(text: str) -> str:
+    """What of a streaming draft may be shown, given everything received so far.
+
+    The calculations fence is control text and never appears. A reference marker
+    or a partial fence at the very end is withheld until it completes, because
+    half a control construct is not prose.
+    """
+    visible = _strip_draft_control(text)
+    markers = ("[[value:", "[[product:", "[[example:")
+    for opener in markers:
+        start = visible.rfind(opener)
+        if start != -1 and visible.find("]]", start + len(opener)) == -1:
+            visible = visible[:start]
+    # "[" or "[[val" may still become a marker, so an unfinished opener at the
+    # very end waits rather than showing half a reference.
+    for opener in markers:
+        for cut in range(len(opener) - 1, 1, -1):
+            if visible.endswith(opener[:cut]):
+                visible = visible[:-cut]
+                break
+    # A trailing run of backticks may be the start of a control fence, so it
+    # waits rather than appearing as a stray marker.
+    stripped = visible.rstrip("`")
+    if len(stripped) != len(visible):
+        visible = stripped
+    # A tail that looks like the beginning of "```calculations" waits too.
+    partial = "```calculations"
+    for cut in range(len(partial) - 1, 2, -1):
+        if visible.endswith(partial[:cut]):
+            visible = visible[:-cut]
+            break
+    return visible
+
+
+def _visible_draft_delta(released: int, whole: str) -> tuple[str, int]:
+    """The newly visible text and the new released count.
+
+    ``released`` is how many visible characters the reader already has; the
+    caller carries it so a withheld construct that later resolves never makes
+    the same prose travel twice.
+    """
+    visible = _draft_visible_prefix(whole)
+    if released >= len(visible):
+        return "", released
+    return visible[released:], len(visible)
+
+
+def _strip_draft_control(text: str) -> str:
+    """Drop every calculations fence; keep everything else as written."""
+    opener = "```calculations"
+    while True:
+        start = text.find(opener)
+        if start == -1:
+            return text
+        close = text.find("```", start + len(opener))
+        if close == -1:
+            return text[:start]
+        end = close + 3
+        # Take the newline that ended the fence with it.
+        while end < len(text) and text[end] == "\n":
+            end += 1
+        text = text[:start] + text[end:]
+
+
 def _provider_failure_detail(exc: BaseException, limit: int = 300) -> str:
     """将异常压缩成单行摘要，供日志与用户可见错误使用。
 
@@ -1756,7 +1820,7 @@ class AgentLoop:
 
     def _model_round(self, round_num: int, *, streaming: bool, products_changed=None):
         """The transport adapter ends at one complete, locally bound response."""
-        from data_agent.llm.client import StreamComplete, bind_request_frame, bind_request_purpose
+        from data_agent.llm.client import StreamComplete, StreamTextDelta, bind_request_frame, bind_request_purpose
         from data_agent.llm.request_policy import close_stream
         from data_agent.agent.publication.turns import RequestFrame
         stream = None
@@ -1780,12 +1844,21 @@ class AgentLoop:
             with bind_request_purpose("main"), bind_request_frame(frame):
                 if streaming:
                     stream = self.client.stream_chat_structured(**request)
+                    seen, released = "", 0
                     for event in stream:
                         if self._interrupt_event.is_set():
                             return
                         if isinstance(event, StreamComplete):
                             response = event.response
-                        # Raw text/thinking never becomes a published answer.
+                        elif isinstance(event, StreamTextDelta):
+                            # A draft, not a published answer: it carries no
+                            # review, no save and no proof. Control sections and
+                            # half-written references are withheld.
+                            seen += event.text or ""
+                            piece, released = _visible_draft_delta(released, seen)
+                            if piece:
+                                yield {"type": "draft_delta", "text": piece, "round": round_num}
+                        # Thinking and raw text never become a published answer.
                 else:
                     response = self.client.chat(**request)
             if response is None or response.request_frame is not frame:

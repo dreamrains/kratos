@@ -230,6 +230,12 @@
                                     </div>
                                 </template>
                                 <div x-show="turn.content" class="prose prose-sm dark:prose-invert max-w-none leading-7" x-html="renderMarkdown(turn.content, turn)"></div>
+                                <!-- Unreviewed draft: shown while streaming, labelled, replaced by the reviewed answer. -->
+                                <div x-show="!turn.content && turn.isDraft && turn.draft" data-testid="answer-draft"
+                                     class="prose prose-sm dark:prose-invert max-w-none leading-7 opacity-90">
+                                    <div class="text-[11px] uppercase tracking-wide text-amber-600 dark:text-amber-500 mb-1">草稿 · 未经审核</div>
+                                    <div x-html="renderMarkdown(turn.draft, turn)"></div>
+                                </div>
                                 <template x-if="turn.replyId && turn.answerId && !turn.isResponding">
                                   <details class="answer-evidence-details mt-2" data-testid="accepted-reply-evidence"
                                            @toggle="if ($el.open) loadReplyEvidence(turn)">
@@ -466,7 +472,7 @@
                         <p x-show="sessionReadOnly" class="px-4 text-sm text-stone-500" x-text="sessionReadOnlyReason || '历史会话仅供查阅，请新建会话开始分析。'"></p>
                         <textarea x-ref="inputBox" x-model="inputText" @keydown.enter="if(!$event.shiftKey) { $event.preventDefault(); sendMessage() }"
                                   placeholder="描述你的数据分析任务..." rows="1"
-                                  class="composer-input w-full resize-none bg-transparent px-4 pr-24 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed" :disabled="sessionReadOnly || isLoading"></textarea>
+                                  class="composer-input w-full resize-none bg-transparent px-4 pr-24 text-sm focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed" :disabled="sessionReadOnly"></textarea>
                         <div class="composer-actions absolute right-2 flex items-center gap-1">
                             <label class="composer-icon-btn hover:bg-stone-100 dark:hover:bg-stone-800 text-stone-400 hover:text-stone-600 dark:hover:text-stone-300 cursor-pointer transition-colors" :class="{ 'animate-pulse text-brand-500': isUploading }">
                                 <svg x-show="!isUploading" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"/></svg>

@@ -149,6 +149,14 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 if event.get("reply_id"):
                     replay_reply_id = event["reply_id"]
                 eq.put(SSEEvent("text_delta", {"text": event["text"], "turn_id": event.get("turn_id") or turn_id}))
+            elif etype == "draft_delta":
+                # An unreviewed draft, explicitly labelled. A retry withdraws it
+                # and the reviewed text_delta replaces it; the client must never
+                # treat it as the answer.
+                eq.put(SSEEvent("draft_delta", {"text": event["text"],
+                                                "round": event.get("round"),
+                                                "turn_id": turn_id,
+                                                "draft": True}))
             elif etype == "_response":
                 pass  # Internal event, skip
             elif etype == "suspended":

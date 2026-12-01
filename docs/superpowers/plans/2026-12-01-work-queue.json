@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q26",
-      "serves": "P4-09、B.9（D7）",
-      "action": "正文草稿增量可见；运行中输入默认排队、明确转向在安全边界生效",
-      "entry": "`LLMClient` 增量、Loop、chat SSE、前端输入",
-      "criterion": "分片拆在引用／声明内部不泄露控制段；草稿／正式／重试／取消／失败可区分；实际运行中输入排队、明确转向在安全边界生效；迟到归原请求且不覆盖新请求，预算及一次审核仍保，原“错误从不先暴露”保证不恢复",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q27",
       "serves": "P4-03、B.9（D8）",
       "action": "落实已批准的标题／列标签／行标签／说明四类显示配置及必要回退，贯通同次生产消费",
@@ -267,7 +258,7 @@
       "evidence": "分支语义10条＋CLI确认控件配对改测＋忙会话改测；10项测已删截断功能者具名退出（见执行归档）"
     },
     {
-      "id": "P4-01／P4-04 派生",
+      "id": "P4-01／04 派生",
       "what": "六种一层派生从正常Markdown贯通到正式保存：声明由既有算术属主求值后注册为本稿可绑定标量，内部标记不进旧编译schema；sum／product允许显式重复同一身份（12得24），二元运算须两个不同操作数；未知操作数／不支持的op／ID冲突均拒",
       "evidence": "test_calculation_declarations 14条＋test_answer_references 原60条不变"
     },
@@ -280,6 +271,11 @@
       "id": "P4-02 空稿",
       "what": "完全无可交付内容不得仅凭审核accept完成：body去空白为空时semantic_coverage置空，空串／纯空白／纯换行均不产生已接受答复；作者显式选品的合法路径经delivered_only正常完成",
       "evidence": "test_answer_publication_contract 新增两条（空稿三形态／合法选品不误拒）"
+    },
+    {
+      "id": "P4-09 草稿与运行中输入",
+      "what": "正文分片以draft_delta发出并明确标注未审核，控制段（calculations围栏／未闭合引用标记／半写围栏）在任意分片长度下均不泄露；正式text_delta到达时替换草稿；运行中输入不再禁用而进入队列，在本轮真正结束后作为下一轮发送；服务端忙拒绝保持",
+      "evidence": "test_answer_draft_stream 11条（七种分片长度、真实stream_turn、忙会话409）"
     }
   ]
 }

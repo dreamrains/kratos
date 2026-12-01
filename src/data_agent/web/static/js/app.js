@@ -759,9 +759,23 @@ function chatApp() {
 
         // --- Chat ---
 
+        queuedInput: [],
+        _nextQueuedInput() {
+            this.queuedInput = this.queuedInput || [];
+            return this.queuedInput.length ? this.queuedInput.shift() : '';
+        },
+
         async sendMessage() {
             let text = this.inputText.trim();
-            if (this.sessionReadOnly || this.isLoading || this.isUploading || (!text && !this.uploadedFiles.length)) return;
+            if (this.sessionReadOnly || this.isUploading || (!text && !this.uploadedFiles.length)) return;
+            // A message written while a turn runs is queued, not refused and not
+            // executed mid-turn. It starts as its own turn at the safe boundary.
+            if (this.isLoading) {
+                this.queuedInput = [...(this.queuedInput || []), text];
+                this.inputText = '';
+                this.showToast('已排队，本轮结束后自动发送');
+                return;
+            }
             const attachedUploads = this.uploadedFiles.map(file => ({
                 upload_id: file.upload_id,
                 filename: file.filename,
@@ -880,6 +894,15 @@ function chatApp() {
                 if (needsCompletionRefresh) await this._refreshCompletedSession(completedSessionId);
                 if (completedSessionId === this.currentSessionId) {
                     this._watchRunState(completedSessionId, state, state.isLoading);
+                }
+                // A message queued during the run starts now, at the boundary
+                // where the previous turn has actually finished.
+                if (completedSessionId === this.currentSessionId) {
+                    const queued = this._nextQueuedInput();
+                    if (queued) {
+                        this.inputText = queued;
+                        this.sendMessage();
+                    }
                 }
                 requestAnimationFrame(() => {
                     const el = document.getElementById('messages-container');
@@ -2131,7 +2154,21 @@ function chatApp() {
                 case 'text_delta':
                     turn.isResponding = true;
                     turn.isThinking = false;
+                    // The reviewed answer replaces any draft shown before it.
+                    turn.draft = '';
+                    turn.isDraft = false;
                     turn.content = (turn.content || '') + data.text;
+                    if (isCurrentSession) {
+                        this._scrollToBottom();
+                    }
+                    break;
+                case 'draft_delta':
+                    // Unreviewed body text: shown while it streams, labelled as
+                    // a draft, and replaced by text_delta or dropped on retry.
+                    turn.isResponding = true;
+                    turn.isThinking = false;
+                    turn.isDraft = true;
+                    turn.draft = (turn.draft || '') + data.text;
                     if (isCurrentSession) {
                         this._scrollToBottom();
                     }

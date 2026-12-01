@@ -932,3 +932,29 @@ Python 围栏发布后只剩内部代码（`` ``` `` 标记与 info 字符串丢
 ### 附带发现（不属本项）
 
 `tests/support/publication_runtime.py::rejected_untyped_terminal` 引用 `turns.record_terminal_failure`，该符号已不存在——是既有死代码 helper，本项未使用它，也未修复。
+
+## 2026-12-02 Q26 实施记录：正文草稿增量与运行中输入排队（P4-09、B.9）
+
+### 已确认链路缺口
+
+Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做（原文注释「Raw text/thinking never becomes a published answer」），而外层 `elif ev["type"] == "text_delta": continue`；页面输入框 `:disabled="sessionReadOnly || isLoading"`，运行中无法输入。
+
+### 实现
+
+- `loop._model_round`：新增受控草稿通道。正文增量累计后经 `_visible_draft_delta` 过滤，以 `draft_delta` 事件发出（与正式 `text_delta` 区分）。
+- `loop._draft_visible_prefix` / `_strip_draft_control`：草稿过滤的单一属主。`calculations` 围栏整段移除；`[[value:`／`[[product:`／`[[example:` 标记未闭合时连同其不完整前缀一并扣留；尾部反引号串与不完整围栏前缀扣留。已用 1／2／3／5／7／20／500 七种分片长度验证输出一致且不含控制段。
+- `chat.py`：`draft_delta` 转成同名 SSE，载荷带 `draft: True`，与 `text_delta` 分开。
+- `app.js`：`draft_delta` 累积到 `turn.draft` 并置 `isDraft`；`text_delta` 到达时清空草稿并标为正式。输入框不再因运行中禁用；运行中提交的消息进入 `queuedInput`，在本轮真正结束后作为下一轮发送。服务端 `busy` 拒绝保持原样（排队是页面行为，不改 API 合同）。
+- `index.html`：草稿以「草稿 · 未经审核」明确标注渲染。
+
+### 见证
+
+`tests/test_answer_draft_stream.py` 11 条：七种分片长度下草稿均不含 `calculations`／`"id"`／``` 且正文完整；纯正文按片到达；半写引用等待闭合；真实 `stream_turn` 产出 `draft_delta` 且正文正确；忙会话直接 API 请求仍 409。
+
+### 事故与恢复
+
+为验证某族失败是否由我引入，我把 Q22–Q26 涉及的生产文件一并 `git checkout --` 还原，意外丢弃了**尚未提交**的 Q26 前端与 SSE 改动（`loop.py` 因单独备份而保留）。已按备份重做 `chat.py`／`app.js`／`index.html` 三处，重新验证 126 通过。教训：验证前先把工作树 diff 落到文件；`checkout --` 只能用于已确认无未提交工作的路径。
+
+### 基线比较的限制（第三次确认）
+
+`test_trusted_publication_runtime.py` 有 11 项相对参考批新增失败。把所有相关生产文件还原到 HEAD 后**仍是 18 failed**，证明与本次改动无关。参考批继续不作为有效分母。
