@@ -869,3 +869,26 @@
 ### 基线比较的限制（重要）
 
 参考批 `tmp/r/p101-after6-full` 于 16:33 完成，而 `b21c0683`（Q08 试点，改变 `ToolResult` 契约）于 18:16 落地——**参考批早于它自己在报告的缺陷**。因此该批不能作为本候选的有效分母。实测验证：把 `history.py` 换回 HEAD 版本后，`test_business_registration_failure_preserves_original_owner[save]` 等 5 项同样失败，证明它们与 Q22 无关。本项的完成范围只按定向见证计，整库对比未成立。
+
+## 2026-12-02 Q23 实施记录：六种一层派生贯通终稿（P4-01／P4-04）
+
+### 已确认反例
+
+用真实「12 条」标量声明 `sum(q,q)`，派生 ID 报 `answer_reference_foreign`，结果段被扣留。解析器 `markdown_author` 已校验声明、前向引用与 ID 冲突，`answer_expressions.evaluate` 已实现六种运算，但 `_prepare_terminal_draft` **从未调用任何求值**——两处都存在，彼此没有接通。
+
+### 实现
+
+- `turns._prepare_terminal_draft`：读取 `bound['calculations']`，逐个交给既有算术属主 `answer_expressions.evaluate` 求值；结果注册进本稿 `reference_catalog` 与 `offered_slots`，使正文 `[[value:<声明 id>]]` 可解析。声明失败（未知操作数、约束不成立、ID 冲突）并入 `local_issues`，不静默。
+- `answer_references.resolve_run_slots`：`declared` 标记的 run 按声明目录解析，**内部标记在解析后丢弃**，不进入旧编译 schema（评审明确要求）。
+- `answer_expressions`：修正 `_VARIADIC` 与二元共用的分组规则。原判据 `group is None` 使所有普通标量都无法派生——而冻结合同 §3.3 明写「显式重复同一身份允许」。新增 `_operand_group`：曲线值沿用原 group（两条曲线不可相加），普通标量按来源 claim 分组，因此同一身份重复合法、跨产品混合仍拒。
+- 二元运算另加约束：必须两个不同操作数。`ratio(x,x)=1`、`difference(x,x)=0` 不携带信息，继续拒绝——这是原测试 `test_nearby_reference_misuses_do_not_gain_proof[ordinary_arithmetic]` 保护的行为，未削弱。
+
+### 见证
+
+`tests/test_calculation_declarations.py`（14 条）：真实 12 条 CSV 经正常 Markdown 入口产生声明围栏并引用声明 id；`sum`/`product` 重复同一身份得 24／144；四类二元运算各需两个操作数；`sum`/`product` 至少一个输入；未知操作数被拒；`power` 不在六种之内被算术属主拒绝；emitter 的 `DECLARABLE` 恰为六种。
+
+`test_answer_references` 原有 60 条保持通过，未修改任何既有断言。
+
+### 边界
+
+本项只核宿主派生合同的贯通与约束，不代原 M05 的 12／120 业务原件；自然作者不使用可选引用／派生不判失败。

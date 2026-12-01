@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q23",
-      "serves": "P4-01／04（D4）",
-      "action": "声明经既有算术属主求值后成为本草稿可绑定标量，内部标记不进旧编译 schema",
-      "entry": "`turns._prepare_terminal_draft`、`answer_expressions`、`answer_references`",
-      "criterion": "六种一层运算从正常Markdown→一次审核→正式保存；同一真实12条输入重复sum得24；二元恰两输入、sum／product至少一、已知比例尺度和正基数等原约束保；ID冲突／未知／前向引用／示例保护反例及冷读不重算，不扩表达式或强制模型使用派生",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q24",
       "serves": "P4-01／07、P3-08（D5）",
       "action": "原文围栏原样保留；产品按作者顺序插入，不集中到正文中间",
@@ -292,6 +283,11 @@
       "id": "P1-03／P4-14",
       "what": "页面与 CLI 回退均改走会话分支：from 边界只继承前缀，父会话消息／已接受答复／真实副作用不变；/rewind 路由、rewind_session、rewind_snapshots 机制与 /rewind undo 无活消费者即同包删除；忙会话在分支路径仍 409",
       "evidence": "分支语义10条＋CLI确认控件配对改测＋忙会话改测；10项测已删截断功能者具名退出（见执行归档）"
+    },
+    {
+      "id": "P4-01／P4-04 派生",
+      "what": "六种一层派生从正常Markdown贯通到正式保存：声明由既有算术属主求值后注册为本稿可绑定标量，内部标记不进旧编译schema；sum／product允许显式重复同一身份（12得24），二元运算须两个不同操作数；未知操作数／不支持的op／ID冲突均拒",
+      "evidence": "test_calculation_declarations 14条＋test_answer_references 原60条不变"
     }
   ]
 }

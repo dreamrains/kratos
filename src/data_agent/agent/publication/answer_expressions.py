@@ -85,6 +85,21 @@ def verified_scale(row):
     return scale if scale in {'proportion', 'percent'} else None
 
 
+def _operand_group(operand):
+    """Which product a value belongs to, for the one-layer operand rule.
+
+    A curve axis carries its own group so two unrelated curves can never be
+    combined. Every other quantity groups by the claim it came from, so repeating
+    one identity is allowed while mixing two products in one derivation is not.
+    """
+    if operand.get('group') is not None:
+        return operand['group']
+    bindings = operand.get('bindings') or ()
+    if bindings:
+        return bindings[0].get('claim_id')
+    return None
+
+
 def _leaf(row, ref):
     if row.get('kind') != 'quantity':
         _fail('operand', '表达式只消费当前真实数量，不消费标签、结构记录或坐标。')
@@ -213,9 +228,11 @@ def _evaluate(expression, catalog, precision, hypothetical_scale):
         if op == 'raw':
             return result
         if op in _VARIADIC:
-            # The approved operand rule of the binary operations: one complete product,
-            # the same original quantity, unit and scope.
-            if any(o['group'] is None or o['group'] != a['group'] or o['dimension'] != a['dimension']
+            # The frozen contract allows explicitly repeating the same identity;
+            # what it forbids is inventing a second operand under the same name.
+            # A curve axis keeps its own grouping so two curves never sum; an
+            # ordinary scalar groups by the value it was produced from.
+            if any(_operand_group(o) != _operand_group(a) or o['dimension'] != a['dimension']
                    or o['unit'] != a['unit'] for o in operands):
                 _fail('operand', '一层派生须来自同一完整产品的同原量、同单位和同口径。')
             if op == 'sum':
@@ -271,7 +288,13 @@ def _evaluate(expression, catalog, precision, hypothetical_scale):
                           scale=None, exp_coordinate_step=False)
             return result
         b = operands[1]
-        if a['group'] is None or a['group'] != b['group'] or a['dimension'] != b['dimension'] or a['unit'] != b['unit']:
+        # Binary operations compare two distinct operands. The frozen contract's
+        # "explicitly repeating one identity" allowance belongs to the variadic
+        # operations (sum/product); a ratio or difference of a value with itself
+        # carries no information and is refused rather than given as proof.
+        if (_operand_group(a) is None or _operand_group(a) != _operand_group(b)
+                or a['dimension'] != b['dimension'] or a['unit'] != b['unit']
+                or result['refs'] and len(result['refs']) < 2):
             _fail('operand', '二元运算须来自同一完整产品的同原量、同单位和同口径。')
         if op in {'difference', 'ratio'}:
             value, low, high = _interval_binary(op, a, b, precision)

@@ -746,6 +746,40 @@ def _prepare_terminal_draft(loop, response):
     offered_slots = {slot: offered[slot]['ref'] for slot in expand_reference_tables(view)}
     reference_catalog = {row['ref']: row['operand'] for slot, row in offered.items()
                          if slot in offered_slots}
+    # A leading calculations fence declares one-layer arithmetic over operands
+    # this request already offers. The existing arithmetic owner evaluates each
+    # declaration; its result becomes a scalar this draft can bind, so a later
+    # [[value:<declared id>]] resolves instead of falling to an unknown name.
+    declaration_issues = []
+    declared_catalog = {}
+    calculations = bound.get('calculations') or ()
+    if calculations:
+        from data_agent.agent.publication.answer_expressions import evaluate as _evaluate_expression
+        from data_agent.agent.publication.contracts import ContractError as _ContractError
+        for declaration in calculations:
+            if declaration['id'] in offered_slots or declaration['id'] in reference_catalog:
+                declaration_issues.append({'code': 'calculation_id_collision',
+                    'reason': f"计算声明 '{declaration['id']}' 与本次已有引用同名，未使用该名称。",
+                    'path': ['calculations', declaration['id']]})
+                continue
+            try:
+                expression = {'op': declaration['op'],
+                              'inputs': [{'ref': name} for name in declaration['inputs']]}
+                evaluated = _evaluate_expression(expression, reference_catalog)
+            except _ContractError as exc:
+                declaration_issues.append({'code': exc.code,
+                    'reason': f"计算声明 '{declaration['id']}' 未成立：{exc}",
+                    'path': ['calculations', declaration['id']]})
+                continue
+            declared_catalog[declaration['id']] = evaluated
+        for name, evaluated in declared_catalog.items():
+            # The declared name resolves to its own result identity; the
+            # internal declaration marker never enters the compiled schema.
+            reference_catalog[name] = evaluated
+            offered_slots[name] = name
+    for issue in declaration_issues:
+        local_issues.append({**issue, 'part_id': None,
+                             'submitted_part': {k: v for k, v in issue.items() if k != 'reason'}})
     rewrite = view.get('rewrite_material') or _bound_rewrite(loop, frame, view, bound)
     inline_content = {}
     for index,item in enumerate(raw['content']):

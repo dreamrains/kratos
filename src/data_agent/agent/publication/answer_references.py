@@ -326,7 +326,13 @@ def reference_slots(catalog):
 
 
 def resolve_run_slots(run, slots):
-    """Decode only an actual wire reference; persisted runs use stable refs."""
+    """Decode only an actual wire reference; persisted runs use stable refs.
+
+    A ``declared`` ref names this draft's own calculation result. The declaration
+    owner registers that result in the same catalogue, so the name resolves to
+    its evaluated ref here; the internal marker itself is dropped and never
+    reaches the compiled schema.
+    """
     if 'program_arithmetic' in run:
         return {**run,'program_arithmetic':{'runs':[
             resolve_run_slots(item,slots) for item in run['program_arithmetic']['runs']]}}
@@ -335,10 +341,12 @@ def resolve_run_slots(run, slots):
         return {**run,'calculation':{**node,'inputs':[resolve_run_slots(item,slots) for item in node['inputs']],
             'result':resolve_run_slots(node['result'],slots)}}
     if 'ref' in run:
+        declared = run.get('declared')
         key = run['ref']
-        if not isinstance(key, str) or key not in slots:
+        if not isinstance(key, str) or (key not in slots and not declared):
             _fail('foreign', '引用不在本次允许的宿主目录。')
-        return {**run, 'ref': slots[key]}
+        resolved = slots.get(key, key) if declared else slots[key]
+        return {'ref': resolved} if declared else {**run, 'ref': resolved}
     if 'expression' in run:
         return {**run, 'expression': resolve_run_slots(run['expression'], slots)}
     if 'inputs' in run:
