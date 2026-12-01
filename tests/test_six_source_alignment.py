@@ -15,7 +15,7 @@ import pandas as pd
 import pytest
 
 from tests.support.publication_inputs import persist_original_data
-from tests.support.publication_runtime import native_method_call, native_operation_request
+from tests.support.publication_runtime import native_method_result, native_operation_request
 from tests.test_trusted_publication_semantics import engine
 
 
@@ -35,8 +35,11 @@ def _seed_six(loop):
 
 def _call(loop, names, save_as='six_aligned'):
     metrics = ','.join('%s:value_%d' % (name, index + 1) for index, name in enumerate(names))
-    return native_method_call(loop, 'synthesize_time_series', ','.join(names),
-                              date_col='day', metrics=metrics, save_as=save_as)
+    # This witness inspects the producer's typed result, so it asks for the
+    # ToolResult entry rather than the summary-text entry.
+    return native_method_result(loop, 'synthesize_time_series',
+                                {'datasets': ','.join(names), 'date_col': 'day',
+                                 'metrics': metrics, 'save_as': save_as})
 
 
 def test_all_six_sources_reach_the_aligned_result_with_their_own_values(engine):

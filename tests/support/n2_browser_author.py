@@ -244,8 +244,11 @@ class M06MatrixAuthor:
         )
 
         if index == 0:
-            source = _NativeProductModel('', None, None, None, [], [
-                missing_orders_action()],
+            # The frozen first question is a missing-table disclosure: there is
+            # no loaded source to bind, so the author must not attempt a
+            # business registration. It answers with the disclosure and its one
+            # next action directly.
+            source = _NativeProductModel('', None, None, None, [], [],
                 expected_result_available=False,
                 terminal_content=[{'purpose':'limitation',
                     'text':'当前会话尚未载入 missing_orders，原分析尚未完成。下一步：请上传 missing_orders 对应文件。'}],

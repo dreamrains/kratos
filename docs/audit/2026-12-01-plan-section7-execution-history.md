@@ -1495,3 +1495,35 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 - **六源六图的同候选完整交付**：归 Q17／Q18。
 
 ### 本项不涉及真实 Provider 调用
+
+## 2026-12-02 Q18 就绪核查（进行中）
+
+### 已完成：零远端派发预检通过
+
+`.venv/Scripts/python.exe scripts/testing/run_p08_real_matrix.py --port 8799 --run-dir tmp/r/q18-preflight-a --preflight --call-cap 120 --dispatch-window-seconds 7200` 返回 `{"preflight": "passed"}`，冻结 `tmp/r/q18-preflight-a/freeze.json`，候选 `fad47133`。
+
+冻结内容已核：`call_cap=120`、`dispatch_window_seconds=7200`、`execution_scope` 覆盖 M01—M06、`provider_endpoint=https://open.bigmodel.cn/api/paas/v4`、十三份原 CSV 与六场景原问的 SHA 清单。六场景原问数：M01=4、M02=1、M03=2、M04=2、M05=6、M06=5，共 20 问；M06 上传阶段 3 次、确认 3 次。合同内的独立判据值（EP-02 的 12／120、EP-07 的 110−14−10＝86 与 120−14−10＝96、M01 行动轮 700／770／140／175／560／595／70／77）逐条存在。
+
+此前的首次预检失败于 `real Provider freeze requires a clean committed source tree`：工作区有交接时留下的三份文档修改。它们记录长期 Provider 授权、七轮 120／7200 预算及每次局部验证附整库对比，与计划一致，已单独提交为 `fad47133`（仅文档，无代码／测试／调用变更）。
+
+### 已修复的三处本地链阻断
+
+1. **六源对齐（EP-05 核心链）。** `tests/test_six_source_alignment.py` 三处用 `native_method_call`（返回摘要文本）却按 `ToolResult` 取 `.data`，`AttributeError: 'str' object has no attribute 'data'`。该族在 detached `1057859a` 上同样 3 失败、同一异常。改为 `native_method_result` 并传工具真实参数名 `datasets`。当前 4 passed。
+2. **M06 第 1 问（EP-07 首轮）。** `tests/support/n2_browser_author.py` 的 `M06MatrixAuthor._primary(0)` 在缺表轮仍提 `start_analysis` 绑定不存在的 `missing_orders`，被产品正确守卫 `business_source_missing` 拒绝，整轮 `failed`。该轮原问要的是"缺表披露 + 一个下一步动作"，不应登记业务。改为直接产出披露终稿、不调工具。此前整族四变体均在第 1 轮失败，现推进到第 2 轮。
+3. **准入取不到会话上下文（Q38 已记，此处复述影响）。** `tests/test_trustworthy_load_data_integration.py` 三处由 3 failed 转 3 passed。
+
+### 未就绪项（如实保留，不签整包）
+
+| 范围 | 当前 | 基线 `1057859a` | 性质 |
+| --- | --- | --- | --- |
+| `test_completed_business_continuation`（EP-02／03 链） | 8 failed / 1 passed | 8 failed / 1 passed | 既有；`ContentOnlyContinuation.submissions` 未记录 |
+| `test_n2_multiturn_context`（EP-03 读回） | 38 failed / 13 passed | 同 | 既有 |
+| `test_publication_runtime_semantics` M06 四变体（EP-07） | 4 failed（已从第 1 轮推进到第 2 轮） | 4 failed | 第 2 问成本口径卡未发出：作者发 `necessary_scope`，而 `ask_user_question` 的 schema 已只有 `measurement_mapping`，报 `invalid_tool_arguments` |
+| `test_native_publication_time_series`（EP-04 链） | 47 failed / 81 passed | 待核 | 未逐条归因 |
+| `test_confirmation_continuation` 等三族 | 4 failed / 11 passed | 4 failed / 11 passed | 既有 |
+
+### 结论
+
+预检与候选冻结已完成，三个阻断已修。但 EP-02／03／04／07 的本地链仍有既有失败，**七轮尚不具备"所选本地链就绪"**。`necessary_scope` 参数与实际工具 schema 的偏离影响面最大，属 Q41 附录 B.5 的消费者迁移，需先归因再决定是否在本包内修。
+
+完整离线套件 `tmp/r/q18-full-a` 已按冻结 collection（9379 节点）启动，尚未结束，结果另记。
