@@ -1,12 +1,12 @@
 # Data Agent 测试指南
 
-更新：2026-11-28。测试入口继续使用现有 runner；[唯一计划](../docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md)维护候选、范围、属主、当前授权和出口，[操作规程](../docs/testing/acceptance-control-routes.md)维护运行／封存，[核心设计 §7](../docs/superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md#7-验证迁移)维护本次测试取舍。历史计划和下面的退役收据仅作追溯，不恢复其执行窗口。
+更新：2026-12-01。测试入口继续使用现有 runner；[唯一计划](../docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md)维护候选、范围、属主、当前授权和出口，[操作规程](../docs/testing/acceptance-control-routes.md)维护运行／封存，[核心设计 §7](../docs/superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md#7-验证迁移)维护本次测试取舍。历史计划和下面的退役收据仅作追溯，不恢复其执行窗口。
 
-默认确定性离线测试禁用 Provider；未替换调用立即失败。当前用户仅授权综合分析与文档更新，不改代码／测试、不启动新批。最终诊断已闭合；不是新合同通过。旧状态、运行授权和响应预算不自动沿用。
+默认确定性离线测试禁用Provider；未替换调用立即失败。真实Provider已获长期授权，可在就绪、冻结、各批预算／止损及宿主审批满足后自行发起，无需重复确认；仅通过现有具名真实入口执行，不解除离线禁用。每次局部验证必须附相应候选整库对比。历史诊断不证明新合同通过，也不自动沿用旧预算。此次文档核对不发起软件测试或真实调用。
 
 ## 测试迁移与证据
 
-按[唯一计划](../docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md) §5／§7.2迁移原96任务和具名旧测试。顺序为选定职责链的本地正反与冷读闭合→冻结并另获授权的七轮真实协议诊断→完整离线／HTTP／同会话浏览器→另行授权的原两次完整自然矩阵。七轮不代算法与正式验收，不为等整库首次发现作者协议失配。
+按[唯一计划](../docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md)§5／§7.6迁原96任务及全部配套消费者。所选职责链本地正反与冷读就绪（每次局部附整库对比）→冻结后依长期授权更早七轮真实协议诊断→全部原需求／附录闭合及完整离线／HTTP／同会话浏览器→同候选两次完整自然矩阵。七轮不代算法或正式验收、不等整库全绿；最终两批预算各自冻结，不套七轮额度。
 
 独立C14业务许可、数量硬拒绝、旧终稿目的／展示槽、业务义务账本、逐成员披露证明、生产二次重算、B与默认作者修复、业务事务回滚均按批准范围退出。只退旧机制期待，保原业务输入／数值／方法／全部模式／独立oracle；自然语言披露和自由数字的确定性保证缩减必须具名，不伪称等价迁移。现有缺失模块不再列重复删除任务，已存在的工具参数不再列新增功能。
 
@@ -20,7 +20,7 @@
 
 允许把已封存的真实模型请求／响应／流块作为现有固定transport的回归输入，复现曾出现的合法或非法返回；这是输入，不是正确性预期。保原字节／SHA、来源候选／配置／场景／会话／用途及故障，oracle仍从原问／原CSV／独立方法／预冻结规则得出，不能从该回包的数值或裁决倒写预期，也不能实施后择优换评分。
 
-默认离线禁Provider；只用现有SDK／Loop／工具和固定transport，不新增另一套回放执行器或把历史Python当程序执行。退休作者／C14／旧格式只作原件或负例，不因录制而恢复兼容入口。脱敏、路径／身份替换或节选须另记派生夹具身份与SHA、转换依据，不能冒原实时对话字节。离线回放不计新真实模型／自然质量通过；未来真实调用仍另有授权。
+默认离线禁Provider；只用现有SDK／Loop／工具和固定transport，不新增另一套回放执行器或把历史Python当程序执行。退休作者／C14／旧格式只作原件或负例，不因录制而恢复兼容入口。脱敏、路径／身份替换或节选须另记派生夹具身份与SHA、转换依据，不能冒原实时对话字节。离线回放不计新真实模型／自然质量通过；真实调用沿长期授权、具名冻结及原就绪／预算／止损执行，无需重复确认。
 
 ## 当前迁移检查范围
 
@@ -50,7 +50,7 @@ quick 的实际 selector／节点以该候选配置和真实 collection 为准�
 .\.venv\Scripts\python.exe scripts\testing\run_regression.py full-offline
 ```
 
-这是完整离线入口，收集整个 `tests/`；何时需要整库由唯一计划和当前阶段确定，不能以受影响批冒充 full-offline。运行器默认在较短的 `tmp/r/<日期>-<随机身份>/` 建立新目录；显式 `--run-dir tmp/<新目录>` 不会被暗中改写，已存在目录拒绝复用。首次导入pytest/项目前隔离workspace、sessions及当前 runner 声明的全部证据变量。
+这是完整离线入口，收集整个 `tests/`；按用户要求每次局部验证都附相应候选完整整库对比，不能以受影响批冒充full-offline；未完成的整库保留未闭合。运行器默认在较短的 `tmp/r/<日期>-<随机身份>/` 建立新目录；显式 `--run-dir tmp/<新目录>` 不会被暗中改写，已存在目录拒绝复用。首次导入pytest/项目前隔离workspace、sessions及当前 runner 声明的全部证据变量。
 
 每批目录保留：`collection.json`记录完整原生nodeid与收集差异；`events.jsonl`逐项追加并flush节点开始、setup/call/teardown及完成事件；`failures/*.txt`立即保存失败栈；`junit.xml`保留pytest原报告；`result.json`在pytest.main实际返回后生成唯一pytest终局。它不能观测自身OS进程退出，必须另外核外层实际退出码和封存。节点与阶段分别统计，call失败且teardown错误仍是一个节点。中断保留未完成和未执行节点；原生崩溃/硬退出可能没有result，不能推断通过。完整批先按操作规程做实际执行通道空asyncio预检；本轮已证受限通道可能在pytest返回后卡住socketpair，不能把这个现象当测试仍在计算或把它外推为全部历史慢测的原因。
 
@@ -91,7 +91,7 @@ git --no-optional-locks diff --check
 | run_p08_real_matrix.py、run_p08_http_matrix.py | 独立真实Provider launcher/HTTP driver及同一账本；只能用于重新精确冻结并明确授权的批次，不能驱动禁用演练 |
 | p08_scenario_audit.py、p08_real_matrix_contract.json | 原离线审计与场景模板；模板不是授权freeze；实际工具回执、准确产品和独立业务oracle不可由模型摘要替代 |
 | offline_tool_surface_smoke.py、dependency_preflight.py | 原隔离工具边界与依赖核对；相应测试保留 |
-| run_golden_answer_quality.py、run_multifile_quality_scenarios.py | 原质量与多源输入准备能力；真实模型生成另授权 |
+| run_golden_answer_quality.py、run_multifile_quality_scenarios.py | 原质量与多源输入准备能力；真实模型生成限既有授权用途与具名冻结／预算，不新增调用层 |
 
 完整Provider禁用app批次必须预先冻结精确输入/顺序/选项/oracle，记录service exec/PID/port、上传票据SHA、SSE每轮唯一终态、durable状态/图数据下载和runtime transport=0。HTTP-only picker/可见图表/浏览器刷新/console均unassessed；视觉使用官方IAB能力另签收。不新建浏览器框架或调用账本。
 
