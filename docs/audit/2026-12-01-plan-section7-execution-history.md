@@ -1144,3 +1144,25 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 ### 保留
 
 独立 sealed 指纹 oracle 按实际职责另行核验，未因其出现 `exec` 就批量删除。
+
+## 2026-12-02 Q34 实施记录：场景选择器同步（B.7）
+
+### 已确认偏离
+
+`measure_sdk_frames.SCENARIOS['m06_three_cards']` 仍选 `[exact-http]`，而真实节点已参数化为 `[author-route]` 形式，该 id **收集不到任何节点**，场景会静默测一个空集。
+
+### 实测的真实节点
+
+`tests/test_publication_runtime_semantics.py::test_original_m06_five_prompts_and_three_cards_share_one_session` 的四个变体为 `matrix_sdk-exact-http`／`matrix_sdk-browser-composer`／`browser_script_sdk-exact-http`／`browser_script_sdk-browser-composer`。
+
+### 实现
+
+选择器改为 `[matrix_sdk-exact-http]`——含真实作者参数、走 exact-HTTP 入口，与原场景同一业务变体。未选更容易变体：四者当前均失败（参考批同样四个全 failed），本项只修选择器，不改变该场景的业务结论。
+
+### 见证
+
+新增 `tests/test_scenario_selectors_collect.py` 六条：四个 SDK 场景选择器各自能收集到真实节点且非「no tests ran」；`m06_three_cards` 明确含作者参数；QUICK／SLOW 选择器仍有活消费者（`run_regression` 的 quick／slow-offline 套件）且可收集。
+
+### 保留
+
+`EVIDENCE_ENVIRONMENT_NAMES`、工具面 manifest、`offline_tool_surface_smoke`、`dependency_preflight` 的存活用途按附录另行核验，本项未删。

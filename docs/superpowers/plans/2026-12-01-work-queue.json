@@ -5,15 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q34",
-      "serves": "B.7",
-      "action": "同步 `m06_three_cards` 选择器到含作者参数的真实节点",
-      "entry": "`measure_sdk_frames.SCENARIOS`",
-      "criterion": "选择器准确收集含matrix_sdk／browser_script_sdk作者参数的原业务变体，不选更容易变体；QUICK／SLOW等目录及相关环境／依赖活消费者同包迁核，无活用途者删除",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q35",
       "serves": "B.8／P5-28、P4-01—15",
       "action": "迁HTTP独立业务判据、固定浏览器transport与七轮原题序号选择器，补全附录B.8的具名消费者",
@@ -248,6 +239,11 @@
       "id": "B.6 历史图表分支",
       "what": "删除original_preimage历史writer执行分支与缺件skip；当前writer的恶意标题／路径／无遗留文件反例保（两种入口×五种标题）。附带修Q28引入的拒绝路径类型回归",
       "evidence": "该文件23/23全过；artifact+chart两文件由9失败降至7失败"
+    },
+    {
+      "id": "B.7 场景选择器",
+      "what": "m06_three_cards选择器由收集不到的[exact-http]改为含真实作者参数的[matrix_sdk-exact-http]；QUICK／SLOW保留（有活消费者）；未选更容易变体",
+      "evidence": "test_scenario_selectors_collect 6条（四选择器均能收集、含作者参数、QUICK／SLOW活消费者）"
     }
   ]
 }

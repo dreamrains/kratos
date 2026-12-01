@@ -403,6 +403,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P2-12 六源对齐 | 对齐产物、父源、缺值与跨会话拒绝已有局部见证；不代六源六图完整原问交付 | `test_six_source_alignment`及同候选完整链待核 |
 | P3-17 假设旧接口核验 | 旧计划／brief／测试权威接口生产零命中；验收编号为H01—H12。自由命题、换版与证据状态全链仍由Q17核 | 生产接口核验及`test_hypotheses`局部见证 |
 | P5-26 退休断言核验 | finalization／terminal_proof退休及Markdown等在位见证已有；未完消费者见Q28—Q35，不从源码名字消失推整项完成 | 退休符号与局部作者见证 |
+| B.7 场景选择器 | `m06_three_cards` 由收集不到的 `[exact-http]` 改为含真实作者参数的 `[matrix_sdk-exact-http]`；QUICK／SLOW 保留（有活消费者）；未选更容易变体 | `test_scenario_selectors_collect` 6 条 |
 | B.6 历史图表分支 | 删除 `original_preimage` 历史 writer 执行分支与缺件 skip；当前 writer 的恶意标题／路径／无遗留文件反例保（两入口×五标题）。附带修 Q28 拒绝路径的类型回归 | 该文件 23/23 全过；artifact＋chart 两文件 9→7 失败 |
 | B.5 测量不换作者 | 删除 `ADAPT_AUTHORS` 分支与 `AgentLoop.__setattr__` 钩子及 harness 环境开关；测量只挂真实 `LLMClient.transport`，作者仍是测试自己构造的对象 | `test_sdk_metrics_no_author_swap` 3 条；实测无开关仍记录 6 帧 |
 | B.4 四处包装 | ①请求面直读注册表与真实帧 ②纯参数转发包装删除、`anchor_mode` 并入原测试 ③冷读测试自驱真实回合并断言真实冷读值 ④删除硬编码跨会话读取 | `multiturn` 41→39 失败；`time_synthesis` 3 失败→69 全过；`readiness` 3 条转通过；`slice3` 13 失败不变但耦合消除 |
@@ -435,7 +436,6 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q34 | B.7 | 同步 `m06_three_cards` 选择器到含作者参数的真实节点 | `measure_sdk_frames.SCENARIOS` | 选择器准确收集含matrix_sdk／browser_script_sdk作者参数的原业务变体，不选更容易变体；QUICK／SLOW等目录及相关环境／依赖活消费者同包迁核，无活用途者删除 |
 | Q35 | B.8／P5-28、P4-01—15 | 迁HTTP独立业务判据、固定浏览器transport与七轮原题序号选择器，补全附录B.8的具名消费者 | run_p08_http_matrix._check_turn_publication／_dependency_problem、run_p08_real_matrix._frozen_matrix_contract、p08_scenario_audit／合同、run_p7_browser_rehearsal及封存消费者 | 业务结论来自原问／原CSV／实际产品与独立oracle，保正式身份／AA／body一致但不从宿主outcomes或词数推业务通过；在既有launcher／driver支持显式原题号／会话组／依赖，EP-07准确选原M06第3问且不隐跑前两问；原卡／后动作／SHA／预算不变，固定transport不复活旧作者，不另建执行器 |
 | Q36 | P1-06／08、P2-01／03、P3-08、P4-10—13／B.9 | 沿真实请求核上下文供料、稳定前缀、精确旧答／方法读回及去重；将尚无闭合证据的原职责迁核到全部活消费者 | prompts／RequestFrame／Loop／LLMClient、历史与票据目录、工具schema供给、answer_source／facts／native／public_messages、证据API／Web及图数据文件读者 | 常用工具直接可达、其余按需；有效未加载票据／原话／否定修订／工具对／失败历史连续且实际压缩可恢复；稳定指令及同状态schema前置，动态权限／卡／源真实更新；大原件落盘、分页复用同次不可变解码，原AA／派生／方法准确冷读不重算；组表全部作用成员有方法路径，重复引用不复制整表、partial不改名冒complete；多旧答／通用卡／换版篡改／刷新下载具名正反；已有正确实现只核，不另建缓存服务、主范围或策略账本 |
 | Q18 | P5-28 | 核七轮所选完整本地路径就绪并冻结；整理每次局部验证所附整库对比及必要HTTP／同会话浏览器证据 | 验收规程与统一验收§6.3、既有runner／launcher零调用预检、执行归档 | 原工具→一次审核→保存／冷读、真实SDK作者、选择器、确认及所选UI链有独立正反；本候选整库比较及已知失败逐项具名，不把局部成功签整包；七轮链的阻断缺陷先修，其余原需求未完保留，不以整库全绿作为七轮新增前置 |

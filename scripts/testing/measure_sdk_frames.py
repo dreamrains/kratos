@@ -24,8 +24,11 @@ SCENARIOS = {
         'tests/test_n2_publication_simplification.py::test_original_products_reach_same_formal_object_and_cold_export[M02]',
     'm05_exact_rewrite':
         'tests/test_completed_business_continuation.py::test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor',
+    # The real node is parametrised by (author, route); the bare [exact-http]
+    # id no longer collects. This is the matrix SDK author on the exact HTTP
+    # route, the same business variant the scenario is about.
     'm06_three_cards':
-        'tests/test_publication_runtime_semantics.py::test_original_m06_five_prompts_and_three_cards_share_one_session[exact-http]',
+        'tests/test_publication_runtime_semantics.py::test_original_m06_five_prompts_and_three_cards_share_one_session[matrix_sdk-exact-http]',
 }
 
 
