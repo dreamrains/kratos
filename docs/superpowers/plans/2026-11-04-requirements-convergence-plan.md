@@ -403,6 +403,8 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P2-12 六源对齐 | 对齐产物、父源、缺值与跨会话拒绝已有局部见证；不代六源六图完整原问交付 | `test_six_source_alignment`及同候选完整链待核 |
 | P3-17 假设旧接口核验 | 旧计划／brief／测试权威接口生产零命中；验收编号为H01—H12。自由命题、换版与证据状态全链仍由Q17核 | 生产接口核验及`test_hypotheses`局部见证 |
 | P5-26 退休断言核验 | finalization／terminal_proof退休及Markdown等在位见证已有；未完消费者见Q28—Q35，不从源码名字消失推整项完成 | 退休符号与局部作者见证 |
+| B.5 测量不换作者 | 删除 `ADAPT_AUTHORS` 分支与 `AgentLoop.__setattr__` 钩子及 harness 环境开关；测量只挂真实 `LLMClient.transport`，作者仍是测试自己构造的对象 | `test_sdk_metrics_no_author_swap` 3 条；实测无开关仍记录 6 帧 |
+| B.4 四处包装 | ①请求面直读注册表与真实帧 ②纯参数转发包装删除、`anchor_mode` 并入原测试 ③冷读测试自驱真实回合并断言真实冷读值 ④删除硬编码跨会话读取 | `multiturn` 41→39 失败；`time_synthesis` 3 失败→69 全过；`readiness` 3 条转通过；`slice3` 13 失败不变但耦合消除 |
 | B.3 一次解析 | `rendered_text` 按 `(原文, html)` 缓存一次解析，七个查询消费同一对象；缓存键为精确文本，不同答案各自成条目；`span_text` 保精确跨度 | `test_rendered_text_once` 4 条；三文件改动前后同为 21 失败／60 通过 |
 | B.2 读写解耦 | 六个路径 getter 不再 `mkdir`（`global_dir` 除外）；`snapshot_for_turn` 的 `_save` 默认 `False`，读快照不隐式写全工作区；真实新写仍保存一次并冷恢复 | 新增「读三次不改 mtime／新写仍持久」见证；四文件改动前后同为 13 失败／59 通过 |
 | B.1 执行辅助 | `native_tool_receipt` 三入口各走自身边界（direct 真调注册函数）；原生 `str`／`ToolResult`、`data`／`artifacts`／`suggested_next` 由 `tool_result` 事件的 `native` 字段取得，不再从回执重建。该族 46 失败降至 9，余项经还原验证非本项 | `test_artifact_publication_contracts`＋`test_chart_contract` 109 通过 |
@@ -432,8 +434,6 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q31 | B.4 | 四处整链包装按独有输入／断言迁移 | test_n2_review_readiness、test_n2_multiturn_context、test_publication_runtime_time_synthesis、test_slice3_session_continuity的四处整链包装 | 按四处独有输入／断言／故障边界迁入真实属主，不重命名后继续重复整链；已移除第五处不重做；保独有反例和必要接线 |
-| Q32 | B.5／T-03 | 删 `ADAPT_AUTHORS` 开关与 `__setattr__` 注入；改为向 `LLMClient` 显式注入 transport | `tests/conftest.py`、`measure_sdk_frames.py` | 启用／不启用测量时作者与输入一致；指标来自真实 SDK 装配 |
 | Q33 | B.6 | 删历史图表执行分支；当前 writer 的安全反例继续在位 | `test_publication_runtime_chart_artifact_writes` | original_preimage历史writer执行分支与缺件skip退出当前collection，当前writer恶意标题／路径／manifest／并发失败反例保；独立sealed指纹oracle按实际职责核，不因出现exec批量删除 |
 | Q34 | B.7 | 同步 `m06_three_cards` 选择器到含作者参数的真实节点 | `measure_sdk_frames.SCENARIOS` | 选择器准确收集含matrix_sdk／browser_script_sdk作者参数的原业务变体，不选更容易变体；QUICK／SLOW等目录及相关环境／依赖活消费者同包迁核，无活用途者删除 |
 | Q35 | B.8／P5-28、P4-01—15 | 迁HTTP独立业务判据、固定浏览器transport与七轮原题序号选择器，补全附录B.8的具名消费者 | run_p08_http_matrix._check_turn_publication／_dependency_problem、run_p08_real_matrix._frozen_matrix_contract、p08_scenario_audit／合同、run_p7_browser_rehearsal及封存消费者 | 业务结论来自原问／原CSV／实际产品与独立oracle，保正式身份／AA／body一致但不从宿主outcomes或词数推业务通过；在既有launcher／driver支持显式原题号／会话组／依赖，EP-07准确选原M06第3问且不隐跑前两问；原卡／后动作／SHA／预算不变，固定transport不复活旧作者，不另建执行器 |

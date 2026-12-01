@@ -55,20 +55,4 @@ def record_sdk_frame_metrics(monkeypatch):
             measured._sdk_metrics_original = transport
             self.transport = measured
     monkeypatch.setattr(LLMClient, '__init__', measured_init)
-    if os.environ.get('DATA_AGENT_SDK_METRICS_ADAPT_AUTHORS') == '1':
-        from data_agent.agent.loop import AgentLoop
-        from data_agent.llm.request_policy import ONE_SHOT
-        from tests.test_unknown_first_answer_review import _sdk_transport
-        real_setattr = AgentLoop.__setattr__
-        adapted = {}
-
-        def through_sdk(self, name, value):
-            if name in {'client', 'auxiliary_llm_client'} and hasattr(value, 'chat') and not isinstance(value, LLMClient):
-                key = id(value)
-                if key not in adapted:
-                    adapted[key] = LLMClient(model_id='private/sdk-measurement', max_tokens=65536,
-                                             transport=_sdk_transport(value), request_policy=ONE_SHOT)
-                value = adapted[key]
-            real_setattr(self, name, value)
-        monkeypatch.setattr(AgentLoop, '__setattr__', through_sdk)
     yield

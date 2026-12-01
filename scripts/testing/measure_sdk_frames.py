@@ -73,8 +73,10 @@ def main(argv=None):
         frames = out / 'frames' / (name + '.jsonl')
         frames.write_text('', encoding='utf-8')
         os.environ['DATA_AGENT_SDK_METRICS'] = str(frames)
-        os.environ['DATA_AGENT_SDK_METRICS_ADAPT_AUTHORS'] = '1'
         os.environ['DATA_AGENT_SDK_METRICS_TEXT'] = '1'
+        # The measured scenario is the test node itself. Its own fixed author is
+        # constructed directly by that test; nothing substitutes the author here,
+        # so the frames come from the real SDK assembly the test uses.
         # Short run-dir: the evidence tree nests deep enough that a long
         # scenario name overflows the Windows path limit.
         stamp = datetime.now().strftime('%H%M%S')

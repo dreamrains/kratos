@@ -5,24 +5,6 @@
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
     {
-      "id": "Q31",
-      "serves": "B.4",
-      "action": "四处整链包装按独有输入／断言迁移",
-      "entry": "test_n2_review_readiness、test_n2_multiturn_context、test_publication_runtime_time_synthesis、test_slice3_session_continuity的四处整链包装",
-      "criterion": "按四处独有输入／断言／故障边界迁入真实属主，不重命名后继续重复整链；已移除第五处不重做；保独有反例和必要接线",
-      "status": "open",
-      "evidence": []
-    },
-    {
-      "id": "Q32",
-      "serves": "B.5／T-03",
-      "action": "删 `ADAPT_AUTHORS` 开关与 `__setattr__` 注入；改为向 `LLMClient` 显式注入 transport",
-      "entry": "`tests/conftest.py`、`measure_sdk_frames.py`",
-      "criterion": "启用／不启用测量时作者与输入一致；指标来自真实 SDK 装配",
-      "status": "open",
-      "evidence": []
-    },
-    {
       "id": "Q33",
       "serves": "B.6",
       "action": "删历史图表执行分支；当前 writer 的安全反例继续在位",
@@ -260,6 +242,16 @@
       "id": "B.3 一次解析",
       "what": "rendered_text 按(原文,html模式)缓存一次解析，七个查询消费同一对象；缓存键为精确文本，不同答案各自成条目；span_text保精确跨度",
       "evidence": "test_rendered_text_once 4条（解析次数、不串扰、语义不变、span）；三文件改动前后同为21失败/60通过"
+    },
+    {
+      "id": "B.4 四处包装",
+      "what": "四处整链包装按独有输入／断言迁移：①请求面直接读注册表与真实帧（3条转通过）②纯参数转发包装删除，anchor_mode并入原测试（3条转通过）③冷读测试自驱真实回合并断言真实冷读值（文件69/69全绿，另修Q28遗留direct分支）④删除硬编码跨会话读取与借来的记录断言",
+      "evidence": "multiturn 41→39失败；time_synthesis 3失败→69全过；readiness 3条转通过；slice3 13失败不变但耦合消除"
+    },
+    {
+      "id": "B.5 测量不换作者",
+      "what": "删除conftest的ADAPT_AUTHORS分支与AgentLoop.__setattr__钩子，删除measure_sdk_frames的环境开关；测量只挂真实LLMClient.transport记录，作者仍是测试自己构造的对象",
+      "evidence": "test_sdk_metrics_no_author_swap 3条；实测无开关仍记录6帧main/publication_review交替"
     }
   ]
 }

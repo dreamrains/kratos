@@ -1104,3 +1104,20 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 原实现中途调用同文件 `test_original_s06_normal_unresolved_choice_preserves_independent_original`，并在其后按**硬编码 session id `original_s06_skipped`** 读取该会话的确认记录，形成执行顺序依赖。已删除该跨会话读取及借来的记录形态断言（记录形态与来源本就属于产生它的测试）；保留本测试真正拥有的只读断言（两次 GET 与两次写入均 409、全部字节不变）。
 
 该文件基线为 **13 failed / 15 nodes**，迁移后同为 13 failed——硬编码耦合已消除但通过率未变，剩余失败源于同文件另一测试的顺序依赖，属既有缺陷。
+
+## 2026-12-02 Q32 实施记录：测量不替换作者（B.5／T-03）
+
+### 已确认偏离
+
+`tests/conftest.py` 在 `DATA_AGENT_SDK_METRICS_ADAPT_AUTHORS=1` 时替换 `AgentLoop.__setattr__`，把赋给 `loop.client` 的测试作者静默换成 `LLMClient(transport=_sdk_transport(value))`；`measure_sdk_frames` 为该场景开启此开关。于是「测量」与「不测量」两种运行使用**不同作者**，任何帧对比都不成立。
+
+### 实现
+
+- 删除 conftest 的 `ADAPT_AUTHORS` 分支与 `__setattr__` 钩子。
+- 删除 `measure_sdk_frames` 中的环境变量设置。测量仅在 `record_sdk_frame_metrics` 里挂真实 `LLMClient.transport` 记录，作者仍是场景测试自己构造的那个。
+
+### 见证
+
+- 新增 `tests/test_sdk_metrics_no_author_swap.py` 三条：全仓（src／tests／scripts）无该开关字符串、conftest 无 `__setattr__` 钩子；指标在无替换下正常写出；给 `loop.client` 赋一个固定作者后读回仍是同一对象。
+- 实测：不设该开关、仅设 `DATA_AGENT_SDK_METRICS` 跑 m01 场景，仍记录 **6 帧**，用途序列 `main`／`publication_review` 交替，含 `system_bytes`／`request_bytes`／`request_tokens_estimate` 等字段——证明指标来自真实 SDK 装配。
+- `test_unknown_first_answer_review` 32 条保持通过。
