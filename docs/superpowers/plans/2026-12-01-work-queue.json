@@ -41,6 +41,15 @@
    "evidence": []
   },
   {
+   "id": "Q08",
+   "serves": "T-01",
+   "action": "**已试做并回退，需单独立项**：按附录 B.1 给属主加 `on_dispatch` 钩子并让夹具走 `_invoke_tool`，实测等价性不成立",
+   "entry": "试做结果：`test_source_unit_statistics` 22F/2P 与 HEAD 一致（等价），但 `test_native_source_catalog` 4F/6P → 6F/4P。根因是属主向 `loop.messages` 追加 tool 消息而调用方不写配对的 assistant 消息，被 `drop_orphan_tool_messages` 判为 orphan 丢弃；原 direct 分支刻意不追加消息来避免这一点。B.1 本身写明范围是 593 处／121 文件，须测试侧同步处理消息配对，不是局部改动",
+   "criterion": "**已回退，工作树与 HEAD 一致**；需按 B.1 整体立项，不得在首包尾部未闭合时零散推进",
+   "status": "open",
+   "evidence": []
+  },
+  {
    "id": "Q17",
    "serves": "E 类 56 项",
    "action": "逐项补端到端独立判据",
@@ -64,15 +73,6 @@
    "action": "七轮真实协议检验",
    "entry": "统一验收 §6.3",
    "criterion": "**须用户单独授权**（120 次／7200 秒）",
-   "status": "open",
-   "evidence": []
-  },
-  {
-   "id": "Q08",
-   "serves": "T-01",
-   "action": "**已试做并回退，需单独立项**：按附录 B.1 给属主加 `on_dispatch` 钩子并让夹具走 `_invoke_tool`，实测等价性不成立",
-   "entry": "试做结果：`test_source_unit_statistics` 22F/2P 与 HEAD 一致（等价），但 `test_native_source_catalog` 4F/6P → 6F/4P。根因是属主向 `loop.messages` 追加 tool 消息而调用方不写配对的 assistant 消息，被 `drop_orphan_tool_messages` 判为 orphan 丢弃；原 direct 分支刻意不追加消息来避免这一点。B.1 本身写明范围是 593 处／121 文件，须测试侧同步处理消息配对，不是局部改动",
-   "criterion": "**已回退，工作树与 HEAD 一致**；需按 B.1 整体立项，不得在首包尾部未闭合时零散推进",
    "status": "open",
    "evidence": []
   }
