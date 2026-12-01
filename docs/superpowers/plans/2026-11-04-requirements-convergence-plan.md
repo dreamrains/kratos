@@ -393,6 +393,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | T-06／P1-01 | 澄清卡见证改用真实工具 schema 与 scope 守卫；`parent_state` 按 P5-15 具名退出 | 文件内 55F/88P→47F/95P |
 | T-07／P1-01 | 卡选择见证改用现行为 `measurement_mapping` 卡 + Markdown 终稿；`producer_detail` 按 P5-15 具名退出 | 文件 0/10 → 8 通过 + 2 具名退出 |
 | P1-14 | 核验确认属主是 `loop.py` 的回执身份集合（`receipt_identities` + `_action_identity`），不缺生产；补三条件严格见证 | `test_prior_effect_ownership` 3/3 |
+| P4-01 purpose／runs 核验 | 核验结论：两者在现行均为合法载体（purpose＝宿主内部块标记 17 处；runs＝Markdown 作者引用运行），作者的 purpose 已随 P4-01 退出；测侧已无残留可清 | 无需改动 |
 
 **已退出、只欠核验无新裁决入口（不新建）：** P2-04、P2-05、P2-08、P2-15、P5-01、P5-02、P5-05、P5-06、P5-09。这些的机制在 `src/` 均 0 引用（2026-12-01 实测），核验动作为 §7.6 的 Q-B 组。
 
@@ -412,7 +413,6 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q04 | P4-01 | 清测试侧 `purpose`／`runs` 尾部 | 约 166 文件含 `purpose`、74 含 `runs` | 按失败图逐族，新增失败 0 |
 | Q05 | P5-15／P5-16 | 真实越界与读域的成对正负见证 | 现有边界属主 | 正例通过、负例在边界被拒 |
 | Q06 | P2-13 | `test_native_publication_transforms` 整文件复跑 | 迁移后待复跑（3 项） | 整族结果记录，新增失败 0 |
 | Q07 | T-05 | 为 310 轮通用停止补在位见证 | `loop.py` 通用停止分支 | 一条见证证明到 310 停止 |

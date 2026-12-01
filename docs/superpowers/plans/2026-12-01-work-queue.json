@@ -5,15 +5,6 @@
  "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
  "queue": [
   {
-   "id": "Q04",
-   "serves": "P4-01",
-   "action": "清测试侧 `purpose`／`runs` 尾部",
-   "entry": "约 166 文件含 `purpose`、74 含 `runs`",
-   "criterion": "按失败图逐族，新增失败 0",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q05",
    "serves": "P5-15／P5-16",
    "action": "真实越界与读域的成对正负见证",
@@ -214,6 +205,11 @@
    "id": "P1-14",
    "what": "核验确认属主是 `loop.py` 的回执身份集合（`receipt_identities` + `_action_identity`），不缺生产；补三条件严格见证",
    "evidence": "`test_prior_effect_ownership` 3/3"
+  },
+  {
+   "id": "P4-01 purpose／runs 核验",
+   "what": "核验结论：两者在现行均为合法载体（purpose＝宿主内部块标记 17 处；runs＝Markdown 作者引用运行），作者的 purpose 已随 P4-01 退出；测侧已无残留可清",
+   "evidence": "无需改动"
   }
  ]
 }
