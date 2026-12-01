@@ -417,9 +417,9 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q08 | T-01 | `native_tool_receipt` 归还回执属主 | `tests/support/publication_runtime.py` | 不再复制输入事务与回执编排 |
-| Q09 | T-02 | 正文观察器解析器随载体创建一次 | 观察器实现 | 同一正文跨调用可比 |
-| Q10 | T-03 | 测量脚本经公开作者入口注入 | `AgentLoop.__setattr__` 处 | 无属性偷换 |
+| Q08 | T-01 | **需裁决**：`native_tool_receipt` 的 direct/registry 分支保留了 `admit_native_call` + 执行 + 回执，缺属主 `_invoke_tool_prepared` 有的预算复核、错误记账、输出压缩、post-scope 刷新 | 属主无"执行前观察"钩子，而夹具的 `before_execute` 有 38 处真实使用（观察派发前状态）；两条路：①属主暴露钩子（生产改动）②保留双路径并记录差异 | **待用户裁决**（属设计取舍，非测试侧简化） |
+| Q09 | T-02 | 核验"正文观察器按查询创建解析器"是否有实际落点 | 全库搜 `Parser()`／`parse_author_markdown` 的重复实例化与 `observe_*` 观察器：`sdk_roundtrip.observe_roundtrips` 每个物理响应只解析一次（`assert not row.get("decoded")`），`review_observation.observe_review` 无解析器实例；**未找到"每次观察新建解析器"的实现** | 核验结论：无对应实现，可能已被此前重构消解；不硬造改动 |
+| Q10 | T-03 | 核验"测量脚本经 `AgentLoop.__setattr__` 偷换作者"是否有实际落点 | `scripts/` 全目录搜 `setattr`／`loop.client=`／`auxiliary_llm_client=` 均 0 命中；`measure_sdk_frames.py` 不引用 `AgentLoop`；现行测试一律经 `AgentManager(client_factory=...)` 注入，**这已是公开作者入口** | 核验结论：无对应实现，不硬造改动 |
 | Q11 | T-04 | `test_interaction` 10 处 `DID NOT RAISE` | fixture suspension 短路 | 以 suspension 载体重写；改前确认不改红现有通过 |
 | Q12 | P5-11 | C04 推理强度：配置→保存→重开→请求消费 | `config`、GET/POST、`LLMClient` | 全链见证；未填／不支持明确，不默认降档 |
 | Q13 | P1-03＋P4-14 | 回退改为会话分支；冷恢复按当前真实身份 | `history`、`session`、确认 | A→继续→分支→B 只用有效历史；旧卡不复活 |
