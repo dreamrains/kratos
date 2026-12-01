@@ -5,24 +5,6 @@
  "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
  "queue": [
   {
-   "id": "Q15",
-   "serves": "P3-17",
-   "action": "**已核验，无需改动**：假设旧计划／brief／测试权威三项在现行代码中均不存在",
-   "entry": "`hypothesis_brief`／`plan_brief`／`hypothesis_plan` 各 0 命中；`brief` 的 32 处是 `build_user_data_brief` 数据理解摘要，与假设无关；无 test-only 接口；假设经 `propose_hypotheses` 工具走真实入口。**需求行里的 H20／H30 是编号错误**：验收矩阵只有 H01—H12（`2026-09-06-analysis-value-preservation-acceptance.md`），全文再无 H20／H30",
-   "criterion": "三项核验结论已记录；H20／H30 不再作为判据",
-   "status": "open",
-   "evidence": []
-  },
-  {
-   "id": "Q16",
-   "serves": "P5-26",
-   "action": "退休分类／作者／公开工具专属断言退出",
-   "entry": "旧 `intent`／终稿 proof 族",
-   "criterion": "Markdown、字面示例、混合目标仍可完成",
-   "status": "open",
-   "evidence": []
-  },
-  {
    "id": "Q08",
    "serves": "T-01",
    "action": "**已试做并回退，需单独立项**：按附录 B.1 给属主加 `on_dispatch` 钩子并让夹具走 `_invoke_tool`，实测等价性不成立",
@@ -169,6 +151,16 @@
    "id": "P2-12 六源对齐",
    "what": "新增见证：六源全部到达（coverage/6 父源/4 对齐行）／每源保留自己的指标列不合并／单源缺值只报该源且其余五源完整／跨会话源在准入被拒（`source_missing`）",
    "evidence": "`test_six_source_alignment` 4/4；`test_slice4_multifile_integrity` 与冻结同为 4/6"
+  },
+  {
+   "id": "P3-17 假设旧接口核验",
+   "what": "三类旧接口（旧计划／brief／测试权威）在生产中均 0 命中；**需求行的 H20／H30 是编号错误**，验收矩阵只有 H01—H12（已在 §3 修正）",
+   "evidence": "`test_hypotheses` 17/17；可比的 36 节点 0 新增"
+  },
+  {
+   "id": "P5-26 退休断言核验",
+   "what": "`finalization`／`terminal_proof` 0 命中；`intent` 只剩参数名；四类判据均有在位见证（Markdown 24/24、无文件示例、混合目标 29/31 与冻结同）",
+   "evidence": "无需改动"
   }
  ]
 }
