@@ -91,7 +91,7 @@ def _semantic_review_mode() -> str:
     return "bounded_once"
 
 
-def _frozen_matrix_contract(root: Path, port: int, diagnostic_turns=None) -> dict[str, Any]:
+def _frozen_matrix_contract(root: Path, port: int, diagnostic_turns=None, turn_selection=None) -> dict[str, Any]:
     contract_path = (root / MATRIX_CONTRACT_PATH).resolve()
     contract = json.loads(contract_path.read_text(encoding="utf-8"))
     if contract.get("matrix") != MATRIX_IDS or set(contract.get("scenario_inputs", {})) != set(MATRIX_IDS):
@@ -130,6 +130,42 @@ def _frozen_matrix_contract(root: Path, port: int, diagnostic_turns=None) -> dic
         contract["diagnostic_selection"] = diagnostic_turns
         contract["diagnostic_unexecuted_turns"] = [{"scenario": s, "turn": n}
             for s in MATRIX_IDS for n in range(diagnostic_turns.get(s, 0) + 1, original_counts[s] + 1)]
+    # An explicit turn selection names the original question numbers a run
+    # should execute, rather than taking a prefix. EP-07 in the seven-round
+    # protocol is M06's third question, which a prefix can never express
+    # without also running the first two and reusing the wrong upload/binding.
+    if turn_selection is not None:
+        if (not isinstance(turn_selection, dict) or not turn_selection
+                or set(turn_selection) - set(MATRIX_IDS)):
+            raise SystemExit("turn selection must name original matrix scenarios")
+        original_counts = {s: len(spec["prompts"]) for s, spec in contract["scenario_inputs"].items()}
+        chosen: dict[str, list[int]] = {}
+        for scenario, numbers in turn_selection.items():
+            spec = contract["scenario_inputs"][scenario]
+            total = len(spec["prompts"])
+            contiguous = (type(numbers) is list and numbers
+                          and all(type(n) is int and 1 <= n <= total for n in numbers)
+                          and len(set(numbers)) == len(numbers)
+                          and numbers == sorted(numbers)
+                          # A gap would silently drop an upload or confirmation
+                          # staged before the skipped question.
+                          and numbers == list(range(numbers[0], numbers[0] + len(numbers))))
+            if not contiguous:
+                raise SystemExit(
+                    f"turn selection for {scenario} must be ascending unique contiguous original turn numbers")
+            chosen[scenario] = list(numbers)
+            spec["prompts"] = [spec["prompts"][n - 1] for n in numbers]
+            if "upload_stages" in spec:
+                # An upload that belongs before turn n ships when turn n is run.
+                spec["upload_stages"] = [stage for stage in spec["upload_stages"]
+                                         if any(stage["before_prompt"] <= n for n in numbers)]
+            spec["confirmations"] = {n: action for n, action in spec.get("confirmations", {}).items()
+                                     if int(n) in numbers}
+        contract["diagnostic_selection"] = chosen
+        contract["diagnostic_unexecuted_turns"] = [
+            {"scenario": s, "turn": n} for s in MATRIX_IDS for n in range(1, original_counts[s] + 1)
+            if n not in chosen.get(s, [])]
+
     return contract
 
 

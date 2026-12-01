@@ -1166,3 +1166,29 @@ Loop 在 `_model_round` 的流式分支里对 `StreamTextDelta` 什么都不做�
 ### 保留
 
 `EVIDENCE_ENVIRONMENT_NAMES`、工具面 manifest、`offline_tool_surface_smoke`、`dependency_preflight` 的存活用途按附录另行核验，本项未删。
+
+## 2026-12-02 Q35 部分实施：原题序号选择器（B.8 前半）
+
+### 已确认偏离
+
+`run_p08_real_matrix._frozen_matrix_contract` 只支持每场景「前 n 问」裁剪。七轮协议的 **EP-07 是 M06 第 3 问**，用前缀无法表达——只能连跑第 1、2 问并复用它们的上传与卡，正是验收规程 §6.3 明令禁止的。
+
+### 实测确认
+
+M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。我要计算账面净收益，文件中的 incremental_revenue 仅作为账面原值，并不证明增量或促销因果…」，与 EP-07 判据一致；第 1 问是 `missing_orders` 缺口场景，完全不同。
+
+### 实现
+
+新增 `turn_selection` 参数（保持 `diagnostic_turns` 前缀模式不变）：
+
+- 按原题**序号**选取，支持连续多选；`chosen` 与 `diagnostic_unexecuted_turns` 精确记录哪些题执行、哪些未执行，未执行的不静默补跑。
+- 校验：必须为 list、升序、唯一、界内、**连续**（有缺口会静默丢掉该题之前的上传／确认阶段），否则 `SystemExit`；未知场景同样拒绝。
+- 上传阶段按「某次选中题之前」保留；确认动作只保留选中题的。
+
+### 见证
+
+新增 `tests/test_matrix_turn_selection.py` 8 条：`{'M06':[3]}` 只选出 EP-07 原题且前两问记为未执行；前缀模式选出的确实是第 1 问（证明旧限制真实存在）；五种非法选择（0／越界／重复／跳号／空）被拒；未知场景被拒。前缀模式回归可用。
+
+### 未完成（本项保持开启）
+
+`run_p08_http_matrix._check_turn_publication` 仍从宿主 `requirement_outcomes` 推业务通过／失败——那是被测系统给自己打分。独立业务判据（预冻结原问＋真实 CSV＋方法＋独立 oracle）尚未接入；`_dependency_problem` 的词数判据同样待换。Q18／Q19 依赖该部分闭合后才能按 §6.3 派发。
