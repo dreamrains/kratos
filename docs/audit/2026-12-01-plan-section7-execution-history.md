@@ -1231,3 +1231,12 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 - **未加载票据与同会话目录的续问可达性**：M03 六票据形态由 Q19 真实调用核，本轮未跑。
 - **组表全部作用成员的方法路径**：`method_members` 机制存在且 `test_answer_source_handoff::test_method_membership_is_not_inferred_from_an_inline_value_span` 覆盖其一，但「组表每个作用成员都有方法路径」未逐成员核。
 - **多旧答／通用卡／换版篡改／刷新下载**的具名正反：分散在不同测试族，未在本项集中核。
+
+### Q36 更正：`test_answer_source_handoff` 的 xfail 不是本轮的
+
+我先前据一份只统计 `failed`／`error` 的对照脚本称该族「基线 0 失败 / 45 节点 → 现在 44 passed / 1 xfail，唯一变化是 xfail 退化」。**该结论错误**，两处：
+
+1. 脚本口径把 `xfailed` 漏计，造成「基线 0」的假象。
+2. 该 xfail（`test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope[session]`）由 `22cfdc96`（2026-11-30 18:33，早于本轮）引入，参考批 `tmp/r/p101-after6-full` 记录同样是 `xfailed`。
+
+**更正后的实际状态：** 该族基线 44 passed / 1 xfailed，当前 44 passed / 1 xfailed——**无变化**。Q36 引用该族作为既有覆盖证据成立，且不涉及任何退化。
