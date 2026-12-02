@@ -231,6 +231,27 @@ def test_cleaning_selected_scope_excludes_unrequested_missing_column(engine):
     assert result["missing_handling"]["filled"]==1 and read_original_frame(loop,result["dataset"])["text"].isna().sum()==1
 
 
+@pytest.mark.parametrize('dtype', ['object', 'string'])
+@pytest.mark.parametrize('valid', [8, 9])
+def test_numeric_cleaning_threshold_uses_all_nonmissing_values(dtype, valid):
+    from data_agent.tools.data_clean import auto_clean
+    values = [str(i) for i in range(valid)] + ['bad'] * (10 - valid) + [None]
+    source = pd.DataFrame({'amount': pd.Series(values, dtype=dtype)})
+    original = source.copy()
+    cleaned, applied, _ = auto_clean(source)
+    pd.testing.assert_frame_equal(source, original)
+    if valid == 8:
+        pd.testing.assert_frame_equal(cleaned, original)
+        assert not applied
+    else:
+        conversion, = applied
+        assert conversion['from'] == str(original['amount'].dtype)
+        assert (conversion['source_non_null'], conversion['converted_values'],
+                conversion['conversion_failures'], conversion['conversion_failure_rate']) == (10, 9, 1, .1)
+        assert cleaned['amount'].dropna().tolist() == list(range(9))
+        assert cleaned['amount'].isna().tolist() == [False] * 9 + [True, True]
+
+
 @pytest.mark.parametrize("kind,values,expected,failures,new_missing",[
     ("numeric",["1","bad",None],[1.,None,None],1,1),
     ("datetime",["2026-10-10","bad",None],["2026-10-10",None,None],1,1),

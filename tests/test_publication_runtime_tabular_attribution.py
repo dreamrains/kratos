@@ -395,7 +395,7 @@ def test_normal_app_factor_original_ols_unknown_and_scope_sse_save_refresh_expor
             if key == 'estimates':
                 if case == 'short':
                     assert claim['target'].get('completion_gap', {}).get('status') == 'evidence_insufficient'
-                    assert 'x（constant_or_non_numeric）' in visible_text(text)
+                    assert has_pair(answer['body'], '原未估计特征原因：x', 'constant_or_non_numeric')
                 if not expected_estimates:
                     assert '该结果为空（0项）。' in text
                 else:

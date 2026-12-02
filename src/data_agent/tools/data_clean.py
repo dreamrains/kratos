@@ -376,7 +376,7 @@ def auto_clean(df: pd.DataFrame) -> tuple[pd.DataFrame, list[dict], list[dict]]:
                 "sample": info["sample"],
             })
 
-    # Post-pass: coerce remaining object columns to numeric where possible
+    # Use the entire column for the numeric fallback after sample-based inference.
     df, numeric_conversions = _try_coerce_object_to_numeric(df)
     applied.extend(numeric_conversions)
 
@@ -384,17 +384,18 @@ def auto_clean(df: pd.DataFrame) -> tuple[pd.DataFrame, list[dict], list[dict]]:
 
 
 def _try_coerce_object_to_numeric(df: pd.DataFrame) -> tuple[pd.DataFrame, list[dict]]:
-    """Post-pass: attempt pd.to_numeric on remaining object columns.
+    """Attempt numeric conversion on remaining object and string columns.
 
     Catches columns that infer_column_type missed due to mixed types,
     sparse nulls, or edge-case formatting. Only applies conversion when
-    >90% of non-null values convert successfully.
+    at least 90% of non-null values convert successfully.
     """
     df = df.copy()
     conversions = []
 
     for col in df.columns:
-        if df[col].dtype != object:
+        dtype = df[col].dtype
+        if dtype != object and not isinstance(dtype, pd.StringDtype):
             continue
 
         non_null = df[col].dropna()
@@ -409,10 +410,10 @@ def _try_coerce_object_to_numeric(df: pd.DataFrame) -> tuple[pd.DataFrame, list[
             df[col] = pd.to_numeric(df[col], errors="coerce")
             conversions.append({
                 "column": col,
-                "from": "object",
+                "from": str(dtype),
                 "to": str(df[col].dtype),
                 "action": "object_to_numeric",
-                "reason": f"object 列含数值数据 ({success_count}/{total_count} 成功转换)",
+                "reason": f"{dtype} 列含数值数据 ({success_count}/{total_count} 成功转换)",
                 "source_non_null": int(total_count),
                 "converted_values": int(success_count),
                 "conversion_failures": int(total_count - success_count),
