@@ -91,12 +91,14 @@ def test_complete_read_carries_the_old_answer_products_into_its_rewrite(engine):
     latest_ref = load_session(loop.session_id)['messages'][-1]['answer_ref']
     latest = read_answer(loop.session_id, latest_ref)
     assert latest_ref != old_ref and TEXT in latest['body']
-    assert published_refs(latest, 'claim') == published
+    assert sorted(published_refs(latest, 'claim')) == sorted(published)
     assert {c['id']: c['basis_refs'] for c in latest['source_snapshot']['claims'] if c['id'] in published} == {
         c['id']: c['basis_refs'] for c in old['source_snapshot']['claims'] if c['id'] in published}
     assert all(o['status'] == 'answered' for o in latest['requirement_outcomes']), result
     styles = [r['answer_style'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')]
-    assert len(styles) == 1 and styles[0]['source_answer_id'] == old['answer_id'] and styles[0]['style'] == 'plain'
+    style, = styles
+    assert style['source_answer_id'] == old['answer_id'] and style['scope'] == 'turn'
+    assert style.get('style') is None
     # Only the read was executed: no product was computed again and the old answer is byte-identical.
     receipts = loop.context.analysis_state.tool_receipts
     assert [r for r in receipts if r['tool_name'] != 'read_file'] == computed

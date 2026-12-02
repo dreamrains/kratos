@@ -578,7 +578,13 @@ def test_rehearsal_consultation_uses_actual_intent_loop_and_current_answer(engin
         if case == 'CONS-04':
             presentations = [r for r in answer['source_snapshot']['requirements'] if r.get('answer_style')]
             assert len(presentations) == 1 and presentations[0]['answer_style']['source_answer_id'] == prior['answer_id']
-            assert any((c['value'] == 12 for c in answer['source_snapshot']['claims']))
+            original = read_answer(loop.session_id, prior)
+            counts = [c for c in original['source_snapshot']['claims'] if c['target'].get('statistic') == 'rows']
+            count, = counts
+            assert count['value'] == 12 and count['scope']['dataset'] == 'orders'
+            assert count in answer['source_snapshot']['claims']
+            assert P4_REQUESTS[case][2] in answer['body'] and '12' in answer['body']
+            assert all(o['status'] == 'answered' for o in answer['requirement_outcomes'])
         elif case == 'CONS-05':
             assert not answer['source_snapshot']['claims']
             assert any((o['status'] != 'answered' for o in answer['requirement_outcomes']))

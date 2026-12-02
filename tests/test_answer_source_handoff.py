@@ -269,7 +269,9 @@ def test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope(en
     retained={c['id']:c for c in latest['source_snapshot']['claims'] if c['id'] in selected}
     assert retained=={c['id']:c for c in old['source_snapshot']['claims'] if c['id'] in selected}
     style=[r['answer_style'] for r in latest['source_snapshot']['requirements'] if r.get('answer_style')]
-    assert any(s['scope']==read_scope and s['style']=='plain' for s in style)
+    presentation, = style
+    assert presentation['scope'] == read_scope and presentation['source_answer_id'] == old['answer_id']
+    assert presentation.get('style') is None and '180' in latest['body']
     assert (cfg.sessions_resolved / loop.session_id / ref['path']).read_bytes() == raw
 
 

@@ -622,12 +622,18 @@ class ScriptedClient:
         consultation_originals=originals-({'计算当前记录数'} if originals=={'计算当前记录数','【CONS-04】'+P4_REQUESTS['CONS-04'][0]} else set())
         if len(consultation_originals)==1 and next(iter(consultation_originals)) in consultation:
             case=consultation[next(iter(consultation_originals))]
-            assert all(p['kind'] in ({'request','text','style'} if case=='CONS-04' else {'request','text'}) and
-                # The style label is the registered presentation preference (none in this session);
-                # the audience change lives in the reviewed text, not in a wording verdict.
-                (p['kind']=='request' or p['kind']=='style' and p['text']==next(iter(consultation_originals))
-                 and p['style']['style']=='plain' and p['style']['scope']=='turn'
-                 or p['kind']=='text' and p['text']==P4_REQUESTS[case][2]) for p in request['parts'].values()), request['parts']
+            parts = list(request['parts'].values())
+            if case == 'CONS-04':
+                historical, = request['historical_delivery']
+                presentation, = [part for part in parts if part['kind'] == 'style']
+                assert presentation['text'] == next(iter(consultation_originals))
+                binding = presentation['style']
+                assert binding['scope'] == 'turn' and binding['source_answer_id'] == historical['answer_id']
+                assert binding['source_requirement_ids'] == [historical['requirement_id']]
+                assert [request['parts'][slot]['text'] for slot in presentation['segments']] == [P4_REQUESTS[case][2]]
+                parts.remove(presentation)
+            assert all(p['kind']=='request' or p['kind']=='text' and p['text']==P4_REQUESTS[case][2]
+                       for p in parts), parts
             def exact(dataset,label,value,unit):
                 rows=[c for c in request['claims'] if c.get('dataset')==dataset and c['label']==label]
                 assert len(rows)==1 and type(rows[0]['value']) is type(value) and rows[0]['value']==value and rows[0]['unit']==unit, rows

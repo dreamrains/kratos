@@ -802,23 +802,27 @@ def test_coverage_slots_preserve_locality_and_cannot_add_operation_requirements(
 @pytest.mark.parametrize('fault',['replace_input','delete_input','unrelated_object','missing_receipt'])
 def test_same_response_producer_cannot_adopt_unowned_source_changes(engine,monkeypatch,stream,fault):
     import pandas as pd
+    from data_agent.session.workspace import Workspace
+    from tests.support.publication_inputs import read_original_frame
     from data_agent.tools.registry import registry
     from data_agent.llm.client import ToolCall
     from tests.support.publication_runtime import _NativeProductModel
     loop,_=engine;seed(loop)
+    if fault == 'replace_input':
+        original = read_original_frame(loop, 'orders')
     args={'name':'orders','operation':'group_aggregate','group_by':['day'],
         'aggregations':[{'column':'amount','functions':['sum']}],'save_as':'derived_one'}
     tool=registry.get('transform_data');actual=tool.func
     from functools import wraps
     executed=[]
     if fault=='unrelated_object':
-        Workspace=type(loop.context.workspace)
-        sources=Workspace._publication_source_identities
+        proxy_type=type(loop.context.workspace)
+        sources=proxy_type._publication_source_identities
         def external_inventory(workspace):
             current=sources(workspace)
             if executed:current['unrelated']=deepcopy(current['orders'])
             return current
-        monkeypatch.setattr(Workspace,'_publication_source_identities',external_inventory)
+        monkeypatch.setattr(proxy_type,'_publication_source_identities',external_inventory)
     @wraps(actual)
     def altered(**kwargs):
         executed.append(kwargs)
@@ -848,11 +852,15 @@ def test_same_response_producer_cannot_adopt_unowned_source_changes(engine,monke
     assert not any(message.get('answer_ref') for message in load_session(loop.session_id)['messages'])
     assert loop.context.workspace.get('derived_two') is None
     workspace=loop.context.workspace
-    if fault=='replace_input':assert workspace.get('orders')['amount'].tolist()==[999]
+    if fault == 'replace_input':
+        with pytest.raises(ValueError, match='stale_request_source'):
+            workspace.get('orders')
+        identity = workspace._publication_data_identity('orders')
+        assert identity['fingerprint'] == Workspace._frame_fingerprint(pd.DataFrame({'amount': [999]}))
+        pd.testing.assert_frame_equal(read_original_frame(loop, 'orders'), original)
     elif fault=='delete_input':assert workspace.get('orders') is None
     elif fault=='unrelated_object':assert 'unrelated' in workspace._publication_source_identities()
     else:
-        from tests.support.publication_inputs import read_original_frame
         assert read_original_frame(loop,'derived_one') is not None
     issues=[m.get('tool_issue',{}) for m in loop.messages]
     assert any(i.get('recoverability')=='stop' for i in issues)

@@ -31,7 +31,7 @@ def draft(*slots, refs=()):
 
 def test_bound_old_product_identifies_its_answer():
     assert _bound_rewrite(loop(), FRAME, VIEW, draft('product_0')) == {
-        'answer_id': 'ans_old', 'scope': 'turn', 'audience': 'plain'}
+        'answer_id': 'ans_old', 'scope': 'turn', 'audience': None}
 
 
 def test_scalar_citation_and_carried_delivery_are_an_answer_of_this_turn():
