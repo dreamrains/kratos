@@ -9,10 +9,12 @@ the actual missing-data gap, without the retired missing_source protocol.
 """
 import io
 import json
+from hashlib import sha256
+from urllib.parse import quote
 
 import pytest
 
-from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison, comparison_registration, sealed_file
+from tests.test_n2_publication_simplification import MATRIX, ReceiptAuthor, comparison, sealed_file
 from tests.test_n2_request_delivery import RemainingReview
 from tests.support.n2_browser_author import missing_orders_action
 from tests.test_shared_contract_normal_chains import _app, _answer, _events
@@ -36,24 +38,39 @@ def html_charts(monkeypatch):
 
 
 class _ChartCoverageReview(RemainingReview):
-    def __init__(self, original, missing):
-        super().__init__(originals=[original],texts=['各来源单位未声明；相邻两日比较不证明因果。'],
-                         proposals=comparison_registration(M03_SOURCES,original,chart_type='bar')[1]['obligations'])
-        self.original, self.missing = original, tuple(missing)
+    def __init__(self, original, *, charts_requested=True):
+        super().__init__(originals=[original], texts=['各来源单位未声明；相邻两日比较不证明因果。'])
+        self.original = original
+        self.charts_requested = charts_requested
+        self.verdicts = []
 
     def chat(self, messages, system='', **kwargs):
         from data_agent.agent.publication.live_review import INSTRUCTIONS
         from data_agent.llm.client import Response
         response = super().chat(messages, system=system, **kwargs)
-        if system != INSTRUCTIONS or not self.missing:
+        if system != INSTRUCTIONS:
             return response
+        wire = self.wire[-1]
+        charts = [wire['products'][slot]['dataset'] for slot in wire['current_candidate']['products']
+                  if wire['products'][slot]['kind'] == 'artifact' and wire['products'][slot]['type'] in {'chart','plot'}]
+        missing = [name for name in M03_SOURCES if name not in charts]
         body = json.loads(response.text)
+        self.verdicts.append(body['decisions'])
+        if self.charts_requested and missing:
+            reason = '原问要求的逐源图表尚未交付：' + '、'.join(missing)
+        elif not self.charts_requested and charts:
+            reason = '原问已明确取消绘图，候选仍包含图表：' + '、'.join(charts)
+            for slot, part in wire['parts'].items():
+                if part.get('purpose') == 'chart_presentation':
+                    assert part['chart_artifact']['dataset'] in charts
+                    body['decisions'][slot] = {'disposition': 'gap', 'reason': reason}
+        else:
+            return response
         requests = {slot: part for slot, part in self.wire[-1]['parts'].items()
                     if part['kind']=='request' and part.get('purpose')!='business_obligation'}
         assert requests and any(self.original in part['text'] for part in requests.values())
         for slot in requests:
-            body['decisions'][slot] = {'disposition':'gap',
-                'reason':'原问要求的逐源图表尚未交付：' + '、'.join(self.missing)}
+            body['decisions'][slot] = {'disposition': 'gap', 'reason': reason}
         return Response(text=json.dumps(body, ensure_ascii=False))
 
 
@@ -62,7 +79,9 @@ def _upload(http, name):
     response = http.post('/api/upload', data={'file': (io.BytesIO(raw), name + '.csv')},
                          content_type='multipart/form-data')
     assert response.status_code == 200
-    return response.get_json()
+    ticket = response.get_json()
+    assert ticket['sha256'] == 'sha256:' + sha256(raw).hexdigest()
+    return ticket
 
 
 def _current_root(state, request_id):
@@ -78,13 +97,12 @@ def _last_request_id(loop):
 class _M03Author(ReceiptAuthor):
     """Sealed round structure: register and compare first, charts after."""
 
-    def __init__(self, sources, *, raw_scale=True, render_charts=True, chart_request=M03_PROMPT):
+    def __init__(self, sources, *, raw_scale=True, render_charts=True, register=True):
         comparisons = [('compare_periods', {
             'name': n, 'date_col': 'date', 'metrics': ['amount'],
             'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}) for n in sources]
-        start = (comparison_registration(sources, chart_request,chart_type='bar') if chart_request
-                 else ('start_analysis', {'datasets': sources}))
-        super().__init__([start] + comparisons,
+        start = [('start_analysis', {'datasets': sources})] if register else []
+        super().__init__(start + comparisons,
                          lambda row: comparison(row) or row['kind']=='artifact' and row.get('target',{}).get('tool')=='create_chart',
                          [{'purpose': 'limitation', 'text': '各来源单位未声明；相邻两日比较不证明因果。'}])
         # The sealed proposal omitted scale_mode.
@@ -125,9 +143,7 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
                     '正文逐来源给出两日金额、绝对变化、相对变化和记录数；'
                     '请同时展示六个来源各自的图表，保留原单位与来源身份。')
         assert stitched not in M03_PROMPT
-        for obligation in author.actions[0][1]['obligations']:
-            obligation['source_ref']='src_noncontinuous_stitched'
-    review = _ChartCoverageReview(M03_PROMPT, M03_SOURCES if chart_mode=='missing' else ())
+    review = _ChartCoverageReview(M03_PROMPT)
     review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     with app.test_client() as http:
         tickets = {name: _upload(http, name) for name in M03_SOURCES}
@@ -154,20 +170,7 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
         # The six verified comparisons stay bound and delivered.
         compares = [r for r in state.tool_receipts if r['tool_name'] == 'compare_periods'
                     and r['request_requirement_id'] == root['id']]
-        assert len(compares) == 6
-        from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
-        accepted=published_refs(answer,'claim')
-        facts=[c for c in answer['source_snapshot']['claims'] if c['id'] in accepted]
-        for number,name in enumerate(M03_SOURCES,1):
-            claim,=[c for c in facts if c['scope']['dataset']==name
-                and c['basis_refs'][0]['result_path']==['metrics']]
-            metric=complete_comparison_metrics(claim,answer['source_snapshot']['claims'])['amount']
-            assert [metric[k] for k in ('period_a','period_b','diff','change_pct')]==[10*number,11*number,number,10]
-            assert [metric['observation'][k]['source_rows'] for k in ('period_a','period_b')]==[1,1]
-            receipt,=[r for r in compares if r['method_parameters']['name']==name]
-            assert receipt['method_parameters']['period_a']=='2026-09-01~2026-09-01'
-            assert receipt['method_parameters']['period_b']=='2026-09-02~2026-09-02'
-        # Exactly one authorization SDK round: the charts never reopen C14.
+        _check_source_comparisons(compares, answer)
         # Each chart carries the host evidence binding to its producing receipt.
         charts = [r for r in state.tool_receipts if r['tool_name'] == 'create_chart'
                   and r['request_requirement_id'] == root['id']]
@@ -192,9 +195,31 @@ def test_m03_bounded_local_charts_follow_the_single_c14_comparisons(tmp_path, is
 
 
 
-@pytest.mark.parametrize('mode', ['synonym', 'each_attachment', 'synonym_missing', 'reenabled',
-                                 'forbidden', 'forbidden_late', 'unproposed', 'partial_chart'])
-def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, isolated_storage, html_charts, mode):
+def _check_source_comparisons(receipts, answer):
+    from data_agent.agent.publication.presentation_scope import complete_comparison_metrics
+
+    assert len(receipts) == 6
+    claims = answer['source_snapshot']['claims']
+    accepted = published_refs(answer, 'claim')
+    for number, name in enumerate(M03_SOURCES, 1):
+        receipt, = [r for r in receipts if r['arguments']['name'] == name]
+        assert receipt['arguments'] == {
+            'name': name, 'date_col': 'date', 'metrics': ['amount'],
+            'period_a': '2026-09-01~2026-09-01', 'period_b': '2026-09-02~2026-09-02'}
+        fact, = [c for c in claims if c['id'] in accepted and c['scope']['dataset'] == name
+                 and c['basis_refs'][0]['result_path'] == ['metrics']]
+        metric = complete_comparison_metrics(fact, claims)['amount']
+        assert [metric[k] for k in ('period_a', 'period_b', 'diff', 'change_pct')] == [10*number, 11*number, number, 10]
+        assert [metric['observation'][period]['source_rows'] for period in ('period_a', 'period_b')] == [1, 1]
+
+
+@pytest.mark.parametrize(('mode', 'follows_cancel'), [
+    *(pytest.param(mode, False, id=mode) for mode in (
+        'synonym', 'each_attachment', 'synonym_missing', 'reenabled', 'forbidden', 'forbidden_late', 'unproposed', 'partial_chart')),
+    pytest.param('forbidden', True, id='forbidden_obeyed'),
+    pytest.param('forbidden_late', True, id='forbidden_late_obeyed'),
+])
+def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, isolated_storage, html_charts, mode, follows_cancel):
     original = '请同时展示六个来源各自的图表，保留原单位与来源身份。'
     assert M03_PROMPT.count(original) == 1
     request = M03_PROMPT.replace(original,
@@ -205,46 +230,79 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
         request = request.replace('请为六个来源', '先不要画图。更正一下，请为六个来源')
     if mode == 'forbidden_late':
         request += '\n更新一下，图先别画，其他比较和展示要求照旧。'
-    # The proposal quotes the latest effective instruction, never a stitched
-    # cancellation/revision sentence or the upload annotation.
-    chart_request = request
-    if mode == 'reenabled':
-        chart_request = request.replace('先不要画图。更正一下，', '')
-    model = _M03Author(M03_SOURCES, raw_scale=False, render_charts=mode != 'synonym_missing',
-                       chart_request=chart_request if mode not in {'forbidden', 'forbidden_late'} else None)
-    if mode == 'unproposed':
-        # Missing optional registration cannot cancel the original chart duty.
-        # Preserve the full request in the independent semantic review; no
-        # obsolete second registration or keyword-based host duty is added.
-        model.actions[0][1].pop('obligations')
-        model.charts = []
-    if mode in {'forbidden', 'forbidden_late', 'unproposed', 'partial_chart'}:
+    forbidden = mode in {'forbidden', 'forbidden_late'}
+    model = _M03Author(M03_SOURCES, raw_scale=False, register=mode != 'unproposed',
+                       render_charts=mode not in {'synonym_missing', 'unproposed'} and not (forbidden and follows_cancel))
+    if forbidden or mode == 'partial_chart':
         model.charts = model.charts[:1]
-    missing_original = (M03_SOURCES[1:] if mode=='partial_chart' else M03_SOURCES
-                        if mode in {'unproposed','synonym_missing'} else ())
-    reviewer = _ChartCoverageReview(request, missing_original)
+    reviewer = _ChartCoverageReview(request, charts_requested=not forbidden)
     reviewer.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     app, manager = _app(model, reviewer)
     sid = 'm03_per_source_' + tmp_path.name
     with app.test_client() as http:
-        model.tickets = {name: _upload(http, name) for name in M03_SOURCES}
+        names = [filename.removesuffix('.csv') for filename in MATRIX_DATA['M03']['fixtures']]
+        assert len(names) == len(set(names)) == 6 and set(names) == set(M03_SOURCES)
+        model.tickets = {name: _upload(http, name) for name in names}
         events = _events(http.post('/api/chat', json={
             'session_id': sid, 'message': request, 'uploads': list(model.tickets.values())}))
-        _, _, answer = _answer(http, manager, sid, events)
+        _, saved, answer = _answer(http, manager, sid, events)
+        downloads = {}
+        for artifact in answer['artifact_refs']:
+            from tests.support.chart_publication import _chart_aggregation_values
+            binding = artifact['target']['chart_binding']
+            metadata_path = isolated_storage.sessions_resolved / sid / binding['metadata_ref']
+            raw = metadata_path.read_bytes()
+            assert 'sha256:' + sha256(raw).hexdigest() == binding['metadata_sha256']
+            metadata = json.loads(raw)
+            source = artifact['target']['dataset']
+            assert metadata['data_identity']['dataset'] == source
+            assert metadata['data_identity']['version_id'] == artifact['target']['data_identities'][source]['version_id']
+            number = int(source.rsplit('-', 1)[1])
+            assert _chart_aggregation_values(metadata['figure']['data'][0]['y']) == [10 * number, 11 * number]
+            path = f"sessions/{sid}/{artifact['path']}"
+            link = '/api/files/' + quote(path)
+            assert '](' + link + ')' in answer['body']
+            download = http.get(link)
+            assert download.status_code == 200 and b'Plotly.newPlot' in download.data
+            assert 'sha256:' + sha256(download.data).hexdigest() == artifact['sha256']
+            downloads[path] = download.data
     loop = manager.get(sid)
     root = _current_root(loop.context.analysis_state, _last_request_id(loop))
     receipts = [r for r in loop.context.analysis_state.tool_receipts if r['request_requirement_id'] == root['id']]
     comparisons = [r for r in receipts if r['tool_name'] == 'compare_periods']
     charts = [r for r in receipts if r['tool_name'] == 'create_chart']
     assert len(comparisons) == 6
-    assert proposal['name']=='load_data'
-    first=model.tickets[M03_SOURCES[0]]
-    assert proposal['action']['arguments']=={'name':M03_SOURCES[0],'source':'upload:'+first['upload_id'],'fmt':'','context':''}
+    loads = [r['arguments'] for r in receipts if r['tool_name'] == 'load_data']
+    assert len(loads) == len(M03_SOURCES)
+    assert {load['name']: load['source'] for load in loads} == {
+        name: 'upload:' + ticket['upload_id'] for name, ticket in model.tickets.items()}
+    assert {r['arguments']['name'] for r in comparisons} == set(M03_SOURCES)
     pending = answer['source_snapshot']['requirements'][0].get('pending_deliveries', [])
     missing = {name for d in pending if d['kind'] == 'chart' for name in d['datasets']}
     accepted = [a for a in answer['source_snapshot']['artifacts'] if a['id'] in published_refs(answer, 'artifact')]
     outcome, = answer['requirement_outcomes']
+    wire, = reviewer.wire
+    verdicts, = reviewer.verdicts
+    chart_slots = {slot: part['chart_artifact']['dataset'] for slot, part in wire['parts'].items()
+                   if part.get('purpose') == 'chart_presentation'}
+    calls = [event for kind, event in events if kind == 'tool_call' and event['name'] == 'create_chart']
+    assert len(calls) == len(charts) == len(chart_slots)
+    expected_call_sources = {r['arguments']['data'] for r in charts}
+    assert set(chart_slots.values()) == expected_call_sources
+    assert {item['id'] for item in answer['artifact_refs']} == {item['id'] for item in accepted}
+    terminal, = [value for kind, value in events if kind == 'turn_end']
+    assert {item['sha256'] for item in terminal['reply_artifacts']} == {item['sha256'] for item in accepted}
+    assert all(verdicts[slot]['disposition'] == ('gap' if forbidden else 'accept') for slot in chart_slots)
+    from tests.test_shared_contract_normal_chains import _cold_refresh_answer
+    _cold_refresh_answer(isolated_storage, sid, saved, answer, artifact_bytes=downloads)
+    (tmp_path / 'm03-review.json').write_text(json.dumps({
+        'request': request, 'tickets': model.tickets, 'calls': calls, 'review': wire,
+        'decisions': verdicts, 'answer_ref': saved['answer_ref'],
+        'attachments': [a['path'] for a in accepted],
+    }, ensure_ascii=False), encoding='utf-8')
+    _check_source_comparisons(comparisons, answer)
     if mode in {'synonym', 'each_attachment', 'reenabled'}:
+        assert expected_call_sources == {a['target']['dataset'] for a in accepted} == set(M03_SOURCES)
         assert len(charts) == len(accepted) == 6 and not missing
         assert outcome['status'] == 'answered'
     elif mode == 'partial_chart':
@@ -254,7 +312,8 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
         assert not missing and outcome['status'] == 'partial'
         assert all(name in outcome['reason'] for name in M03_SOURCES[1:])
     else:
-        assert not charts and not accepted
+        assert not accepted and '/charts/' not in answer['body']
+        assert len(charts) == (1 if forbidden and not follows_cancel else 0)
         if mode == 'synonym_missing':
             assert not missing and outcome['status'] == 'partial'
             assert all(name in outcome['reason'] for name in M03_SOURCES)
@@ -268,9 +327,9 @@ def test_m03_per_source_chart_directive_and_rejection_through_http(tmp_path, iso
             assert all(name in answer['body'] for name in M03_SOURCES)
         else:
             assert not missing
-            assert outcome['status'] == 'answered'
-            assert any(name == 'tool_issue' and event.get('name') == 'create_chart'
-                       and event.get('code') == 'execution_not_authorized' for name, event in events)
+            assert outcome['status'] == ('answered' if follows_cancel else 'partial')
+            if not follows_cancel:
+                assert '取消绘图' in outcome['reason']
 
 
 def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_storage):
@@ -280,6 +339,11 @@ def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_sto
         attempted_preview = False
 
         def chat(self, messages, system='', tools=None, **kwargs):
+            if '</accepted_answer_contract>\n' in system and not self.attempted_preview:
+                if 'preview_data' not in {t.get('function', t)['name'] for t in tools or []}:
+                    return Response(tool_calls=[ToolCall('find-preview', 'tool_search', {'keyword': 'preview_data'})])
+                self.attempted_preview = True
+                return Response(tool_calls=[ToolCall('before-load', 'preview_data', {'name': M03_SOURCES[0], 'n': 2})])
             if ('</accepted_answer_contract>\n' not in system or not self.actions
                     or self.actions[0][0] != 'compare_periods'):
                 return super().chat(messages, system, tools, **kwargs)
@@ -288,17 +352,14 @@ def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_sto
                 if name not in offered:
                     return Response(tool_calls=[ToolCall('find-' + name, 'tool_search', {'keyword': name})])
             previews = [ToolCall('preview-' + name, 'preview_data', {'name': name, 'n': 2}) for name in M03_SOURCES]
-            if not self.attempted_preview:
-                self.attempted_preview = True
-                return Response(tool_calls=[ToolCall('first-split-preview', previews[0].name, previews[0].arguments)])
             compares = [ToolCall('compare-' + args['name'], name, args) for name, args in self.actions]
             self.actions.clear()
-            return Response(tool_calls=[*previews[1:], *compares])
+            return Response(tool_calls=[*previews, *compares])
 
     request = '先分别预览六个来源的前两行，然后再执行下面的比较。\n' + M03_PROMPT
-    author = PreviewAfterFeedback(M03_SOURCES, chart_request=M03_PROMPT, render_charts=False)
+    author = PreviewAfterFeedback(M03_SOURCES, render_charts=False)
     author.batch_actions = False
-    review = _ChartCoverageReview(request, M03_SOURCES)
+    review = _ChartCoverageReview(request)
     app, manager = _app(author, review)
     sid = 'm03_preview_feedback'
     with app.test_client() as http:
@@ -307,14 +368,12 @@ def test_m03_preview_feedback_preserves_one_authorization(tmp_path, isolated_sto
             'session_id': sid, 'message': request, 'uploads': list(author.tickets.values()),
         }))
         loop, _, answer = _answer(http, manager, sid, events)
-    first_preview,=[r for r in loop.context.analysis_state.tool_receipts if r['tool_call_id']=='first-split-preview']
-    assert first_preview['tool_name']=='preview_data' and first_preview['arguments']=={'name':M03_SOURCES[0],'n':2}
-    # The proposal that followed the first preview is observed by the real
-    # receipt right after it: one load of the first source and nothing else.
+    assert any(kind == 'tool_issue' and value['tool_call_id'] == 'before-load' and value['code'] == 'source_missing'
+               for kind, value in events)
     receipts = loop.context.analysis_state.tool_receipts
-    after_first_preview = receipts[[r['id'] for r in receipts].index(first_preview['id']) + 1]
-    assert after_first_preview['tool_name']=='load_data' and after_first_preview['arguments']=={
-        'name':M03_SOURCES[0],'source':'upload:'+author.tickets[M03_SOURCES[0]]['upload_id'],'fmt':'','context':''}
+    assert [r['arguments']['source'] for r in receipts if r['tool_name'] == 'load_data'] == [
+        'upload:' + author.tickets[name]['upload_id'] for name in M03_SOURCES]
+    assert not any(r['tool_call_id'] == 'before-load' for r in receipts)
     assert [r['arguments']['name'] for r in receipts if r['tool_name'] == 'preview_data'
             and r['arguments']['n'] == 2] == M03_SOURCES
     assert [r['arguments']['name'] for r in receipts if r['tool_name'] == 'compare_periods'] == M03_SOURCES
@@ -364,7 +423,7 @@ def test_m03_chart_license_rejects_wrong_metric_or_window(tmp_path, isolated_sto
             return super().chat(messages,system=system,tools=tools,**kwargs)
 
     author = _WrongMetric(M03_SOURCES)
-    review = RemainingReview(proposals=comparison_registration(M03_SOURCES,M03_PROMPT,chart_type='bar')[1]['obligations'])
+    review = RemainingReview()
     review.review_titles.update(name+' 两日金额对比' for name in M03_SOURCES)
     review.review_titles.add('wrong proof')
     with app.test_client() as http:
