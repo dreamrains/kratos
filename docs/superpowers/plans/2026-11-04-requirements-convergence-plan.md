@@ -1,6 +1,6 @@
 # Data Agent 原始需求收敛与实现简化计划
 
-更新于 2026-12-02（Asia/Shanghai）。**当前从 §7.6.2 的 Q18 开始。** Q38—Q42 的实施已有局部进展，交叉复核确认仍有生产、测试和验收缺口。七轮所选链尚未本地就绪。范围、授权和冻结要求见 §2、§5，后续动作只由 §7.6.2 派发。
+更新于 2026-12-02（Asia/Shanghai）。**当前从 §7.6.2 的 Q19 开始。** Q38—Q42 的实施已有局部进展，交叉复核确认仍有生产、测试和验收缺口。七轮所选链已完成本地验证，真实协议检验待执行。范围、授权和冻结要求见 §2、§5，后续动作只由 §7.6.2 派发。
 
 依据：[产品 PRD](../../product/data-agent-product-requirements.md)、[发布 PRD](../../product/trusted-answer-publication-requirements.md)、[上下文 PRD](../../product/2026-11-11-context-and-multiturn-requirements.md)、原 VP／IC／CP、[核心设计](../specs/2026-11-18-n2c-core-delivery-improvement-design.md)、[完整用户链](../specs/2026-11-16-full-user-chain-repair-design.md)、[冻结合同](../../audit/2026-11-28-agent-minimal-target-design-cross-review.md)及[最终综合分析](../../audit/2026-11-28-final-diagnostic-and-frozen-contract-review.md)。任务只在本文，审计文档记录原因与证据，不另建执行台账。
 
@@ -323,7 +323,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 ### 7.3 当前下一出口
 
-接手读 §7.6.2 并用 `python scripts/testing/check_work_queue.py --next` 确认首项。当前入口是 Q18 的正式启动与零调用预检。
+接手读 §7.6.2 并用 `python scripts/testing/check_work_queue.py --next` 确认首项。当前入口是 Q19 的冻结七轮真实协议检验。
 
 ### 7.4 当前候选、证据边界与完成判据
 
@@ -369,6 +369,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P5-20／B.3 观察器（原 Q30） | 同一原文及 HTML 模式通过有界缓存复用解析。内容或模式改变时重新解析 | `tests/support/rendered_text.py` 的精确输入键和查询消费者 |
 | P5-19／B.6 历史图表（原 Q33） | 历史 writer 的源码执行及其缺件跳过已退出。当前 writer 的标题、路径、冲突与失败回滚见证保留 | `test_publication_runtime_chart_artifact_writes` 与原件差异 |
 | P5-28／B.7 节点选择（原 Q34） | M06 测量选择器能定位真实参数化节点，测量分类可区分缺帧与节点失败。M05 仍须恢复原选节点。CLI 接受选择参数，冻结回读、原题与附件贯通及真实评分归 Q18。 | `test_scenario_selectors_collect`、`test_matrix_turn_selection` 和 `measure_sdk_frames.SCENARIOS` |
+| P5-28／早期七轮本地就绪（Q18） | 正式启动器冻结回读与原题派发已贯通。七条原问、五个会话组按固定传输完成本地业务判定、浏览器、保存和冷读，已冻结供 Q19 使用。 | 正式零调用预检、七问 HTTP 与同会话浏览器原件、逐题评分、原数据及反例，见 §7 执行归档 |
 
 **批准退出、仍须核活消费者的九项：** P2-04、P2-05、P2-08、P2-15、P5-01、P5-02、P5-05、P5-06、P5-09。由Q17逐项核“旧路径不能裁决新请求”与替代见证；不存在Q-B独立队列，退出不记通过。
 
@@ -387,7 +388,6 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
-| Q18 | P5-28 与早期七轮必经职责 | 修冻结回读、原题派发与独立评分，打通七轮所选本地链并冻结候选 | 本节 Q18 细目、统一验收 §6.3、附录 B.8—B.9、验收规程 | 正式启动器零 Provider 预检；七条原问、五个会话组及依赖无漂移；所选用户链有正常入口、独立业务正反、必要 HTTP／实际浏览器、保存及冷读证据；核所选链相关的已知失败、原节点及实际影响 |
 | Q19 | P5-28、统一验收 §6.3 | 使用本地就绪的冻结候选执行原七轮真实协议检验 | 统一验收 §6.3、正式 launcher／HTTP driver／账本 | 按长期授权及宿主审批，累计物理 starts≤120、从首次调用起派发窗口≤7,200 秒；逐问保原输入、原卡、依赖、真实结果、独立判定、时序及各自终态 |
 | Q17 | 原 96 项、180 行为、77 能力、附录 A／B／C 与九项批准退出 | 修七轮之外的生产缺口与失效见证，按原分母核完整职责以及所有保留消费者 | 本节 Q17 细目、§3、附录 A／B／C、原 VP／IC／CP 与能力追溯 | 每项原目标有当前证据或具名批准退出及替代；验证全部保留方法／模式、原正反例、实际来源与权限、EVD／HYP／REC、六源六图和多轮链；待验、阻断、失败均有明确处置 |
 | Q37 | P5-28／CP-AC40、完整 VP／IC／CP | 在最终同一冻结候选完成全库离线、HTTP、实际浏览器与两次完整自然矩阵 | 完整 collection、原完整 P08 矩阵、验收规程、正式 runner／launcher／HTTP driver | Q17 范围已闭合；持久产物同会话可读、可刷新和下载；两个完整自然批分别串行闭合，按各自现行预算与止损运行；各证据层及未完成项单独判定 |

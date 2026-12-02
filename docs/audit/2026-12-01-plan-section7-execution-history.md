@@ -1527,3 +1527,89 @@ M06 共 5 问；第 3 问原文为「请将 M06-promo.csv 加载为 m06_promo。
 预检与候选冻结已完成，三个阻断已修。但 EP-02／03／04／07 的本地链仍有既有失败，**七轮尚不具备"所选本地链就绪"**。`necessary_scope` 参数与实际工具 schema 的偏离影响面最大，属 Q41 附录 B.5 的消费者迁移，需先归因再决定是否在本包内修。
 
 完整离线套件 `tmp/r/q18-full-a` 已按冻结 collection（9379 节点）启动，尚未结束，结果另记。
+
+### 2026-12-02　Q18 正式派发与固定传输首批
+
+接手 HEAD 为 `eb93d102`，索引无暂存，主工作区执行归档已有 49 行增补。Q18 待验检查点 `b9c8bd34` 的零调用冻结和回读原件在 `tmp/r/q18-b9c8-freeze/`。`dispatch-preview.json` 的场景／原题依次为 M01/1、M05/1、M05/2、M02/1、M03/1、M03/2、M06/3。M04 零请求；两条续问各承接所属会话，M06/3 新开会话，只取促销原件和双成本确认，Provider 零启动。
+
+同候选定点 `tmp/r/q18-b9c8-local/` 有 97 个通过、1 个失败。失败节点 `test_browser_assessment_requires_bound_current_visual_receipt[check]` 构造了虚构下载，再删除未列入冻结清单的下载检查；需改用实际文件及无文件对照。整库比对独立运行在 `tmp/r/q18-b9c8-full/`，终态以其 result 为准。
+
+五个固定 SDK 服务分别使用各自的原件目录 `tmp/r/q18-b9c8-m01`、`-m05`、`-m02`、`-m03`、`-m06`。EP-01 经一次审核、正式保存，宿主回环冷启动后的实际浏览器打开同会话、展开正式证据、刷新；相同 reply 身份和完整正文可见，见冻结目录 `ep01-browser-cold-read.json`。未观察到流式草稿。EP-02 在 load 与 describe 后，固定传输仍要求退出的终稿工具，未保存；EP-03 无基线。EP-04 工具完成了七点和三个模型族，固定审核按旧标签查找情景抛出 ValueError，存为部分交付。EP-05 保存六源比较与六个图引用，独立业务评分未评，固定 driver 在派发 EP-06 前中止。EP-07 原第 3 问在独立会话挂起并恢复一次，真实计算回执和净收益 86 已保存，正式正文未披露收入和两项成本值，业务判失败。以上均属 Q18，Q19 未启动。
+
+
+第二份隔离候选 `58c28496` 原件位于 `.worktrees/q18-selected-local-20261202/tmp/r/`。五个本地服务经真实 Flask、固定 SDK 验证，EP-01、EP-02、EP-04、EP-07 的业务检查通过。EP-07 首次本机端口未绑定，未发送原问；新身份 `b-m06-port` 观察到原卡、恢复后真实计算及 110／14／10／86 的具名公开值。EP-03 读原答、未重算且数值保留，但宿主默认 plain 与原问文风冲突。EP-05 的六图和六源数值已发布，独立判据误将“共同比较窗口”匹配为同比；EP-06 未到达。`b-local` 143 过、3 失败（派生见证固定作者终稿构造、SSE 固定流无调用数据、投影故障测试首轮仍用退休工具），`b-full` 为同候选完整运行。未签本地出口。
+
+### 2026-12-02　Q18 派生保存、真实来源与同会话浏览器见证
+
+候选 `30660050`（`.worktrees/qc/tmp/r/`）的 `c-local` 为 156 过、2 失败。`12+12=24` 经正式 HTTP、审核、保存与冷读，`c-browser-cost` 在真实浏览器上选择双成本并刷新同答。定点剩余为 HTTP 故障测试线程上下文和同名换版后的错误分类，整库批次 `c-full` 单独比对。
+
+候选 `d7b9fd1b`（`.worktrees/qd/tmp/r/`）的 `d-local2` 为 158 过。五个固定 SDK 会话分别在 `d-m01`、`d-m05`、`d2-m02`、`d2-m03`、`d-m06`，七个原问均经实际 HTTP 入口到正式答复。EP-03 读准确旧答且没有重算。EP-06 有真实压缩缩短和六图身份保存。`d-freeze` 的正式 CLI 回读与原七题的逐题提示、附件及成本选择核对一致。零真实 Provider。第一次 `d-local`、`d-m02`、`d-m03` 在主机资源紧张时中断，分别另起身份。完整离线 `d-full` 因 Windows 1455 中止，保留原件；`d-full2` 等待前序候选整库释放资源。
+
+同一候选的 `d-browser-draft` 实见 EP-01 未经审核草稿和放行后的正式答复，使用人为审核等待，不能用于响应达标。M05、M02 在 `d-browser-m05`、`d-browser-m02` 有同会话刷新与正式证据。`d2-m03/browser-charts-cold.json` 记六个图的页面渲染与文件 HTTP 原字节，第三源另开图页可见 30 到 33，浏览器未产生文件下载事件。成本卡首次绑定 5276 未成功，未派发；`d2-browser-m06` 改在空闲端口，实际浏览器选原双成本一次。刷新同一正式回复，原始及聚合来源版本可见，收入 110、券 14、渠道 10、账面净收益 86，单位未知，无增量／因果授权。现有机械评分尚不足以证明 §6.3 五维达标，Q18 保持待验。
+
+### 2026-12-02　Q18 独立评分及真实来源前置核验
+
+候选 `761faebb` 的 `.worktrees/qe/tmp/r/e-local` 有 168 个定点通过。正式 CLI 两阶段零启动，`e-freeze/original-comparison.json` 对照独立七题输入；原问题、哈希、来源附件、五个会话组、依赖和成本卡一致。独立判读随原题引用正式答复身份、正文和实际观察记录。按覆盖、口径方法、有效解释、边界、阅读层次评分，缺判读保留待评。物理流的首个非空推理／正文时间、客户端草稿和持久终态独立记录。固定 SDK 七题实际 HTTP 全部到达，五份结果为 `e-m01`、`e-m05`、`e-m02`、`e-m03`、`e-m06`。相应 `e-browser-*` 五次冷读在同会话见到原问和正式答复，七题独立观察评分依次为 10、10、9、9、9、10、9。时刻是延后打开浏览器的上界，首次有用结果未回填，不用于性能达标。六个原图逐一打开可见 10→11、20→22、30→33、40→44、50→55、60→66；`e-m03/browser-chart-receipt.json` 由正式审计核对真实文件、标题、地址和保留字节。该候选同版整库 `e-full` 排队。
+
+候选 `5105bc7b` 将原双成本卡在恢复前与当前用户原题、实际挂起版本、同会话附件与对象版本绑定；六源续问核真实来源身份。正式 CLI 回读的执行顺序与五组原题一致。新定点经真实 HTTP 完成原题上传、挂起、双成本选择、恢复和实际业务断言，`.worktrees/qf/tmp/r/f-local` 169 个全部通过。`f-freeze/business-negative-controls.json` 基于真实会话原件复核，包括错题、错卡、错版本、漏附件、缺后续计算、错换 86／110 和两项成本、六源迟滞及只有标签的情况。对应完整离线 `f-full` 排队；在逐节点整库对照结案前 Q18 仍待验，真实 Provider 零启动。
+
+
+同版 `f-m01`、`f-m05`、`f-m02`、`f-m03`、`f-m06` 的七个原问实际 HTTP 完成，五组均使用固定 SDK。浏览器直接观察的 `f-browser-draft` 保留 EP-01 审核前草稿、正式答复及同一回复刷新，人为延迟只作可见性见证。`f-browser-m06` 在独立新会话选择双成本一次，刷新保留 110−14−10＝86、单位未知及因果边界。`f-browser-m03` 逐个打开全部六图，`f-m03/browser-chart-receipt.json` 由现行审计核同会话地址、图标题和实际文件 SHA。M05、M02 冷读保存于 `f-browser-m05`、`f-browser-m02`。另案 `f-all-gap` 对原 p 值问题在唯一一次审核扣下所有答复内容，技术终态 completed，持久化的本轮业务状态 failed，正式正文未泄露被扣的答案。
+
+`f-adjacent` 67 个邻接节点中 58 过、8 败、1 个预期失败。完整读原 180 和部分续问零二次派发均过。五题 M06 的首次偏离在未选原第 2 问，原第 3 问独立卡见上述 HTTP／浏览器。两项 M03 旧六源变体首先遇到该隔离工作树缺历史清单。其余分别为短续问固定审核 audit_transport、旧 C14 次数、旧 selection/reuse 事件、原证据不完整读取时已展示部分历史 claim、SDK 改写固定消费者索取旧 style 字段。保留全部原节点和断言；完整旧模式与七轮所选原问的证据分列。独立回查另发现 EP-03 将“负责人”三个字当业务改写必备、EP-05 将固定文档退出句当成全文展开的必备词，继续在 Q18 修评分与正式冻结原件的固定服务消费。
+
+
+### 2026-12-02　Q18 固定服务消费正式冻结及冷读反例
+
+`b9684b97` 的 `.worktrees/qg/tmp/r/g-freeze` 预检回读零真实启动，原题、附件 SHA、五个会话组和原卡与独立七题原件相符。固定服务与 HTTP driver 使用同一 freeze.json。七个原问真实 HTTP 完成，172 个定点通过。业务改写移除“负责人”后仍可得分；六源逐项展开后无需固定的文档退出句。咨询未识别的同义表述须独立判读，明示倒置定义判错。双成本卡实见两个不同公式，选择双成本一次，刷新回读收入 110、券 14、渠道 10、净收益 86 的同会话答复与原始、聚合来源版本；见 `g-browser-m06`。
+
+`g-browser-m03` 实际浏览器新服务冷读返回 404，M05、M02 同样在冷读 HTTP 返回 404。正式 freeze 回读先缓存新建的空会话目录，随后设置的 --reuse-data 未被当前配置使用。保留三处失败，未写成浏览器通过。为隔离历史原件缺失，D、E、F、G 的待启动整库补入同源的 71 个测试输入，见各自 `archived-test-inputs.json` 的原件 SHA。`g-original-witnesses` 重跑真实档案后，六源探索图部分续问通过，六源正式图续问失败在旧固定作者提交空正文。完整读取原合计 180 通过；只读取前 80 字符时，持久化保留部分状态，实际作者帧仍收到同一旧回执中未被选择的其他统计量。`g-partial-probe` 区分了这两类内容：完整读取路径数为零，13 个原值里仅原已发布的两个被扣。原空草稿守住失败状态。以上具名反例继续 Q18。对应 `g-full` 等待离线整库容量。
+
+
+`2c5637ff`（`.worktrees/qh/tmp/r`）在所有会话／工作目录配置完成后消费正式冻结文件。七问五个固定 SDK HTTP 会话均完成。`h-browser-m03` 从新的服务冷读到压缩后的两个正式原答，刷新后逐个打开六图，实见源 1 至 6 分别为 10→11、20→22、30→33、40→44、50→55、60→66。原问及续问的可见判断分别为 9、10 分。`h-local` 为 176 过、2 败；旧正例已改用真实 Markdown 和原 180 的实际模型短名，并保留两问中六源图、来源版本、零重算和冷读断言。`h-projection.jsonl` 记录两个失败的实际作者请求：未完整读取时，旧 180 已从 claim 正文移除，却仍从历史答复数量目录重新出现；六源续问仍提供了前题六次 load_data 的旧副作用。两者都发生在正式作者请求之前。Q18 继续处理这两个历史供料出口，`h-full` 等待整库容量。零真实 Provider。
+
+
+隔离候选 `58c28496` 的 `b-full/q18-original-node-comparison.json` 已将整库终态逐节点对回基线。9,383 项结束，6,936 过、2,324 败、4 错、118 跳过、1 预期失败。9,378 个共同原节点内，34 从红变过，267 从非红变红，2,061 仍红；新增 5、少收 1。原 1,638 索引落到 1,599 败、29 过、10 跳过。267 个新红中 50 个实际找不到历史档案，另 26 个为其他找不到文件；其余保留各自 trace，未统一归为路径因素。选链相邻的新红有原 180 完整读取、六源探索图原件、部分续问零二次派发；F / H 已分别通过完整读取与零二次派发，H 补入原件后探索图变体也通过。它们的后继结果只归具名候选。B 自身仍有原业务改写与六源评分阻断，不能用于真实派发。
+
+### 2026-12-02　Q18 原题、可见答复与历史读取
+
+`b9c8bd34` 的 `tmp/r/q18-b9c8-full/q18-original-node-comparison.json` 已按实际节点与交接基线比较。9,383 项结束，7,270 过、2,083 败、4 错、25 跳过、1 预期失败。9,378 个共同节点中 24 个由红变过、3 个新增失败、2,084 个仍红，增收 5 项、少收 1 项。历史 1,638 项中 1,619 败、19 过。三个新增失败分别为 `test_explicit_read_reopens_only_complete_current_evidence[True]`、`test_partial_continuation_keeps_original_delivery_without_dispatching_it_again` 和 `test_browser_author_uses_actual_uploads_and_keeps_three_format_downloads`；最后一项运行到六源短续问时停下，尚未到其后续的三格式下载。
+
+`06b6a0c3` 修正真实历史供料：只有当轮实际读取返回的旧答能提供原量目录；前题已完成的加载副作用从短续问作者帧撤出。正常调用保留本轮真实加载和经明确读回的原结果。原 180 完整／80 字部分读取和六源正式／探索图两种压缩续答均通过，`tmp/r/i-local` 共 178 过。原 M01/1 的固定审核在 `i-all-gap` 实际只调用一次并扣回全稿，技术完成、正式需求失败，正文只保留未完成说明。合法 12+12=24 的 HTTP 发布、冷读及同名来源换版反例纳入当前定点。
+
+`tmp/r/i-freeze` 正式 CLI 预检和回读以 0 次真实 Provider 启动核对七条原题、五个会话组及原附件。M04 零派发；独立 M06/3 只上传 M06-promo.csv 并展示原两成本口径。固定 SDK 的五个 HTTP 会话依次绑定到各自正式答复、真实回执和新进程浏览器读回，逐问身份和原件在 `i-freeze/selected-originals-browser.json`，EP-01 至 07 分别为 10、10、9、9、9、10、9 分。M03 六图均实际打开，`i-m03/browser-chart-receipt.json` 对每张图核同会话标题、路径及文件字节。M05 的 12 条／120、日期范围、未知单位和先核口径的建议在改写与刷新后保留；M02 七点和三种 D30 拟合情景均明确无留出、回测或外部验证。独立成本卡选择两项成本后，原收入 110、券 14、渠道 10、净收益 86 及单位未知／无因果边界可见。18 项独立校验保存在 `i-freeze/business-negative-controls.json`，包括 86／110 互换、成本互换、来源／原卡／后继计算缺失以及过期来源阻断。
+
+另在 `i-browser-draft` 的新会话直接观察到咨询原题草稿及正式答复，前者标“草稿 · 未经审核”，同时可见“（无回复内容）”占位。点击至首次实见解释上界 5.351 秒，受控延迟审核后至实见正式版上界 27.401 秒；此观察及冷读的时间不作真实响应目标验收。刷新保同一正式答复与完整解释。双成本选择也有独立的实际浏览器提交与刷新原件 `i-browser-m06`。真实 Provider 启动数为零。
+
+`30660050` 的 `.worktrees/qc/tmp/r/c-full/q18-original-node-comparison.json` 收齐 9,385 项，7,130 过、2,132 败、4 错、118 跳过、1 预期失败。相对基线 36 由红转过、77 新红、2,059 仍红。原 1,638 中 1,597 败、31 过、10 跳过。77 新红里 51 个 trace 明示文件未找到；六源探索图续问和三格式下载在该候选缺历史原件。完整原 180 读取、已部分交付后零二次派发仍失败。其后的主工作区候选 `06b6a0c3` 读取原档，在 `i-adjacent` 通过这四个原节点及正式六源图变体。
+
+`06b6a0c3` 的相邻原例 `i-adjacent` 为 62 过、5 败、1 预期失败。空终稿固定作者的 `test_completed_host_result_is_not_reloaded_for_short_continuation[True]` 仍按原测试预期“全答”失败，实得 audit_transport；七轮真实短续问有可见正文与原答链接。`test_far_exact_rewrite_and_wrong_authorization_use_the_same_canonical_boundary` 仍要求退休的 C14 调用一次。`test_exact_rewrite_loads_only_the_selected_answer_and_preserves_original_products` 钩旧选择／复用节点未捕获预期两次。`test_current_sdk_rewrite_material_keeps_exact_original_and_selected_scope[turn]` 读取历史 style 键时报错。`test_original_m06_five_questions_keep_three_real_confirmations_and_versioned_formula` 在原第 2 问期待的前置自由文本卡未出现；本批实际 EP-07 是独立第 3 问，实测其双成本卡、实际计算与持久答复均完整。五项原见证归 Q17 继续核，不能由固定七题删去。主工作区的 `i-full` 与定点共用一个候选。
+
+`06b6a0c3` 已另保留在独立工作树 `.worktrees/qi`。按主冻结源档核对并恢复 checkout 的行尾和原执行归档，独立启动器预检和回读的 1,069 份源快照、648 份运行源清单、原题、附件、配置（独立会话／工作目录除外）、运行时、接口、分词、120／7,200 预算和审核协议一致。证明文件见 `tmp/r/i-freeze/linked-working-tree.json` 与隔离树 `tmp/r/q18-transfer/equivalence.json`。真实派发仍取决于所选链及当前候选整库差异的完整判读。
+
+针对 C 整库新增失败中的非缺件节点，再用主候选原业务测试 `i-cross-full` 对已覆盖之外的 20 项比较，15 过、5 败。三类分析方法改写保留原值和零重算的六个同步／流式原节点已通过。`test_complete_read_carries_the_old_answer_products_into_its_rewrite` 已达到当前正式已答和原引用，末端仍要求未指定的默认 plain；`test_bound_old_product_identifies_its_answer` 同样期待默认受众。两项 `test_same_response_producer_cannot_adopt_unowned_source_changes[replace_input-*]` 已核一次执行、无正式答复、无第二派生，末端通过原请求 workspace.get 读取替换后的 999 时，真实来源版本检查拒绝旧请求访问；新版本及恢复分支仍归原见证。另有带数据的 CONS-04 原问“换成给业务同事看的说明”期望一次 scripted_semantic_audit、实际 0 次。runtime.jsonl 已记录进入固定审核、原记录数 12 条及历史答复，ScriptedClient 的审核却要求 style=plain。其原见证待 Q17 迁移；本批 EP-03 的业务改写用另一固定作者实际完成一次审核，原 12 条／120 及证据边界冷读可见。
+
+同一候选的定点与整库可能在同一原节点以不同断言失败。`test_complete_read_carries_the_old_answer_products_into_its_rewrite` 的定点到达默认 plain 断言；整库的更早偏离是两项旧 claim 的顺序。直接比对两份已存 answer，成员完全相同，两个引用的呈现次序交换。所选 M05 的实际两轮正式答案均按 c_2fe71b8ad9a82a3ba6cd9b00、c_b3a9d66248d2152273ead4b0 原顺序保留两个同一 claim，独立原数、限制、来源、冷读与零重算通过。其他原问的顺序与默认受众仍归 Q17 的准确旧答／改写见证。
+
+`d7b9fd1b` 的首次整库启动中断，保留原运行；`d-full2/q18-original-node-comparison.json` 收齐 9,385 项，7,203 过、2,060 败、4 错、117 跳过、1 预期失败。9,378 个共同节点内 46 红转过、15 新红、2,049 仍红；原 1,638 项中 1,587 败、41 过、10 跳过。15 项新红里 2 项 trace 明示找不到文件，另有多文件清单／报告断言。M03 三个显示口径原例遇固定审核缺 review_failures，两个错指标／错窗口原例在选取原物时 StopIteration；主工作区候选 I 的完整运行已通过这五项，不能据此更改 D 的结果。其余新增见同名的受众／原读取、已载数据 CONS-04 和写入者原例；I 的实测边界见上。根据 D 实际缺件，尚未开跑的 G、H 补入六份原业务工作簿和三个原测试文件，逐件记录调用方、字节及 SHA，见各自 `declared-extra-test-inputs.json`。
+
+`761faebb` 的 `e-full/q18-original-node-comparison.json` 收齐 9,386 项，7,204 过、2,060 败、4 错、117 跳过、1 预期失败。8 项增收、1 项少收；9,378 个共同节点内 46 红转过、15 新红、2,049 仍红。原 1,638 项为 1,587 败、41 过、10 跳过。与 D 的 15 个新红逐节点集合完全一致，具体边界同上。E 的独立五维判读和正式／浏览器时序只归 E 的原问及实见的保存、可见动作。
+
+`06b6a0c3` 的完整离线比较 `tmp/r/i-full/q18-original-node-comparison.json` 收齐 9,391 项，7,299 过、2,062 败、4 错、25 跳过、1 预期失败。与交接基线共同的 9,377 个节点内，48 从红转过、6 从非红转红、2,060 仍红；14 项增收，咨询原例更名并保原意，原同比措辞节点展开为具名正反参数，两处旧节点名少收。原 1,638 索引中 43 项通过、1,595 项仍失败。`selected-local-cross-check.json` 对回三次定点中的 262 个不同节点，终态全部一致。6 个新增失败分别为：已选 turn 读取旧 style 键、已载数据 CONS-04 的固定审核仍要求 plain、同一生产者遇替换输入的同步与流式末端读取、已读原产品改写时次序、未指定受众时的默认 plain 身份。各节点原件、第一偏离及对所选链的影响见上，仍保留到 Q17。七个固定 SDK 用户链具备实际 HTTP、五维独立判读、原卡、实图、持久化及同会话读回证据。真实七轮另属 Q19。F、G、H 前序检查点的配套整库仍在各自工作树执行。
+
+在 I 全库失败 trace 中再按七个原句、原题索引及 M01/02/03/05/06 相关节点名检索，供检查同名异题和同题异路径。`tmp/r/i-full/original-question-trace-matches.json` 保存 17 条原句或原题索引命中及 21 条具名候选，两组有重叠。13 条命中只出现通用短句“好的，继续。”；须回到各自前问、来源、动作和最终断言判读。直接相邻的具名分歧如下。
+
+- `test_original_m05_all_five_rewrites_select_the_first_formal_answer[repair]` 用 fault=rewrite_repair，原第 1 问正式完成，第 2 问技术完成但正文部分交付，原五文风后续未到；capacity 变体在原第 1 问就技术失败。保留其故障／恢复见证。EP-02/03 的原始正常传输和两个正式结果在 i-m05 可独立读回。双附件歧义原例另在 ToolResult 的 JSON 序列化处中止。
+- `test_m03_per_source_chart_directive_and_rejection_through_http` 的八个指令／否定变体在固定作者引用未定义 proposal 时中止。`test_original_partial_answer_defers_only_current_delivered_products` 用封存部分答复，预期六个 artifact refs、实际零；`test_original_b03_six_sources_real_compaction_cold_followup_and_exact_evidence` 的证据 API 回读正文一致，缺原 B03 的 src_1 至 src_6 正文条件。所选 i-m03 六份真实票据、正式图、压缩引用与刷新、每张图字节／标题有各自原件；I 定点分别核正式图已交付与探索图留缺口时的续问，保留原比较且零重算。保留上述独有未通过条件。
+- `test_original_m06_five_prompts_and_three_cards_share_one_session` 的四个固定作者／入口组合缺预期卡；I 的独立第 3 问不继承前两问的会话与卡，不能替五问签完。`test_m02_host_claims_keep_independent_curve_when_other_source_is_incomplete` 的另一来源不完整时，期望 evidence_insufficient、实际 failed；EP-04 原单来源七个实测点及未验证 D30 情景仍分别可证。
+- `test_normal_app_unique_goal_continue_retains_plan_and_fact_identity` 使用 M05 原题但其设置的原数据未挂载，首答披露 M01-sales 缺失。注册前后参数模式比较停于 describe_dataset 的 schema；`test_r2_q1_original_wrong_level_is_rejected_and_same_checks_at_owner_are_valid` 的较早审核消费者在 obligation_checks 退休键处报错。其具名原例留 Q17，不把缺件、测具偏离或不同来源组合写为七轮的业务通过。
+
+### 2026-12-02　Q18 本地出口与原失败定点修复
+
+七轮冻结候选为 `06b6a0c3`。逐题对照、七份 HTTP 与浏览器正式答复、正文摘要、冷读时间和五维评分在 `tmp/r/i-freeze/{original-comparison,business-negative-controls,selected-originals-browser}.json`。七轮原问依序得分 10、10、9、9、9、10、9。EP-07 是独立 M06 原第 3 问，原附件与原成本卡先确认后计算。M04 无派发。十八项控制包含错版本、错会话、错卡、成本互换以及收入与净收益互换。隔离执行目录 `.worktrees/qi/tmp/r/q18-transfer/equivalence.json` 核同源版、运行文件、模型、端点、预算、原题和派发策略；更换本地工作／持久目录。零 Provider 预检无真实启动。Q18 只关闭所选七轮本地就绪。Q19 使用这份冻结副本；后续测试修订在主工作区。
+
+根据用户对验证目的的更新，`76a9319c`、`71cf2074` 已取消局部修复逐候选启动整库的要求。旧 G、H 两个离线运行已中断；原事件分别终结 2,066 与 1,652 个节点，中断／未跑部分无结论。旧 F 已自行跑完，9,387 个终态，7,205 过、2,060 败、4 错、117 跳过、1 预期失败，比对在其原目录 `.worktrees/qf/tmp/r/f-full/q18-original-node-comparison.json`。未为本批修复另发整库。
+
+在 `d80fc3c7`，CONS-04 的确切原问进入一次固定审核，独立核已存原答、业务同事正文、orders 原记录数 12、无新增计算。咨询组 `tmp/r/fix-cons04-a` 13 过；旧答载体、身份、来源与准入／保存失败组 `tmp/r/fix-rewrite-a` 12 过、1 个原有会话级预期失败；原数据被替换、删除、无关对象及回执缺失的同步／流式 8 例在 `tmp/r/fix-replace-a` 通过。替换例核真实新数据指纹（999）、旧请求读取遭拒、原始持久数据完整、第二派生和答复均未提交。I 整库新增的六个失败节点均经本批定点复验通过。全部历史失败余数没有重估。
+
+M03 八个原指令变体已从未定义的 proposal 迁至真实六个上传票据、逐个 load_data 与 compare_periods 回执。首批 `tmp/r/fix-m03-a` 六过两败。forbidden 与 forbidden_late 的固定作者仍故意请求图表，原审核判已答，实际正文含一张图。两者不是 EP-05 明确要求六图的输入。保留禁图／取消的独有失败及原件，继续在 Q17 处理。独立审核现按拟发布产品识别缺图与禁止的图，复验记录续附。
