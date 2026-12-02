@@ -151,11 +151,13 @@ def test_original_m04_two_uploads_after_declared_sdk_prefix_preserve_source_owne
                 assert not [r for r in state.tool_receipts if r["tool_name"]=="describe_dataset"]
                 assert all(any(m.get("tool_call_id")==c.id for m in tools) for c in response.tool_calls)
                 refusals={value['tool_call_id']:value['code'] for kind,value in events if kind=='tool_issue'}
-                for call,code in zip(response.tool_calls[:2],('execution_not_authorized','execution_not_authorized'),strict=True):
-                    assert refusals.get(call.id)==code,refusals
+                for call in response.tool_calls[:2]:
+                    assert refusals.get(call.id) == 'dataset_missing', refusals
+                    assert all(r['tool_call_id'] != call.id for r in state.tool_receipts)
                 starts=[r for r in state.tool_receipts if r['tool_name']=='start_analysis']
                 assert len(starts)==1 and starts[0]['arguments']['datasets']==['M04-hyp-v1']
-                assert [row['kind'] for row in starts[0]['arguments']['obligations']]==['interpretation','limitation']
+                assert all(term in next(d['reply_content'] for e, d in events if e == 'turn_end')
+                           for term in ('当前观测amount发生变化', '不能升级成因果'))
                 owner=next(r for r in state.answer_requirements if r['id']==state.active_business_requirement_id)
                 assert set(owner['source_data_identities'])=={'M04-hyp-v1'}
                 exploratory=[r for r in state.tool_receipts if r['tool_name']=='describe_dataset']

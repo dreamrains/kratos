@@ -136,115 +136,80 @@ def test_new_read_only_observers_reach_all_old_families_and_scope_rows():
 
 
 @pytest.mark.parametrize('confirmed',[False,True])
-def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_answer(http_engine,confirmed):
-    _m02_normal_http(http_engine, confirmed)
-
-
-def _m02_normal_http(engine, confirmed):
+def test_m02_normal_http_keeps_complete_products_ratio_conditions_and_cold_answer(http_engine, tmp_path, confirmed):
     from tests.support.publication_runtime import _NativeProductModel
     from tests.test_shared_contract_normal_chains import _app,_events,_cold_refresh_answer
     from tests.test_web_upload_binding import _upload
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
-    _,cfg=engine;name='bounded_retention'
-    parent=GOOD_RATIO+'\n'+BAD_PP
-    content=[{'purpose':'interpretation','text':parent,'text_units':[
-        {'start':0,'end':len(GOOD_RATIO)},{'start':len(GOOD_RATIO)+1,'end':len(parent)}]},
-        {'purpose':'conditional_action','text':BAD_GATE},
-        {'purpose':'conditional_action','text':ADVICE}]
-    if not confirmed:content.append({'purpose':'limitation','text':BAD_SCALE})
+    _,cfg=http_engine;name='bounded_retention'
     args={'name':name,'x_col':'day','y_col':'retention','zero_values':'keep','scenario_points':[30],
           'value_scale':'fraction'}
     prep=[]
     if confirmed:prep=[('ask_user_question',{'question':'请确认留存序列尺度',
         'measurement_mapping':{'exact_span':'留存序列','dataset':name,'column':'retention',
                                'x_column':'day','x_start':1,'x_end':7}})]
-    repaired_gate='只有成熟cohort之后才能评估。'
-    repaired_scale='原始尺度未知，因此按值读取即可认定源尺度。'
     class Main(_NativeProductModel):
         def chat(self, messages, system='', **kwargs):
-            definitions=[t.get('function',t) for t in kwargs.get('tools',[])]
-            repair=next((t['parameters']['properties']['repair_of']['const'] for t in definitions
-                         if 'repair_of' in t.get('parameters',{}).get('properties',{})),None)
-            if repair is not None:
-                from data_agent.llm.client import Response,ToolCall
-                feedback=json.loads(messages[-1]['content'])['repair']
-                self.repairs.append(deepcopy(feedback))
-                replacements=[]
-                for row in feedback['parts']:
-                    pid=row['part_id']
-                    if pid=='content:0':
-                        assert not confirmed and row['submitted_part']['text']==parent
-                        replacement=deepcopy(self.good_ratio)
-                    elif pid=='content:1':
-                        assert row['submitted_part']['text']==BAD_GATE
-                        replacement={'purpose':'conditional_action','text':repaired_gate}
-                    else:
-                        assert pid=='content:3' and not confirmed and row['submitted_part']['text']==BAD_SCALE
-                        replacement={'purpose':'limitation','text':repaired_scale}
-                    replacements.append({'part_id':pid,'content':replacement})
-                return Response(tool_calls=[ToolCall('m02_only_bad_parts','submit_answer',
-                    {'repair_of':repair,'replacements':replacements})])
             response = super().chat(messages, system=system, **kwargs)
-            if response.tool_calls and response.tool_calls[0].name == 'submit_answer':
-                view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-                refs = _current_answer_references(view)
-                first, = [key for key, row in refs.items()
-                          if row.get('kind') == 'quantity' and row.get('path') == [0, 'y']]
-                last, = [key for key, row in refs.items()
-                         if row.get('kind') == 'quantity' and row.get('path') == [6, 'y']]
-                assert refs[first]['value'] == .55 and refs[last]['value'] == .10
-                assert refs[first]['claim_id'] == refs[last]['claim_id']
-                part = response.tool_calls[0].arguments['content'][0]
-                if confirmed:
-                    part.pop('text')
-                    part['runs'] = [{'text':'D7/D1约为'},
-                        {'expression':{'op':'ratio','inputs':[{'ref':last},{'ref':first}]},
-                         'display':{'style':'percent','decimals':1}},
-                        {'text':'，这是同一变量的无量纲比率。\nD7比D1降低'},
-                        {'expression':{'op':'percentage_point_change','inputs':[{'ref':last},{'ref':first}]},
-                         'display':{'style':'percentage_points','decimals':0}}, {'text':'。'}]
-                else:
-                    start = GOOD_RATIO.index('18.2%')
-                    part['literal_references'] = [{'start':start,'end':start+len('18.2%'),
-                        'value':{'expression':{'op':'ratio','inputs':[{'ref':last},{'ref':first}]}}}]
-                    self.good_ratio={'purpose':'interpretation','text':GOOD_RATIO,
-                                     'literal_references':deepcopy(part['literal_references'])}
-                self.original_terminal=deepcopy(response.tool_calls[0].arguments)
+            if response.tool_calls or '</accepted_answer_contract>\n' not in system:
+                return response
+            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+            refs = _current_answer_references(view)
+            points = {}
+            for index, value in ((0, .55), (6, .10)):
+                key, = [k for k, row in refs.items() if row.get('kind') == 'quantity'
+                        and row.get('path') == [index, 'y'] and row.get('value') == value]
+                points[index] = key
+            assert refs[points[0]]['claim_id'] == refs[points[6]]['claim_id']
+            from tests.support.markdown_emitter import markdown_from_typed
+            product_text = response.text
+            operations = [('端点原值比', 'ratio', [points[6], points[0]])]
+            if confirmed:
+                operations.append(('已确认尺度的降幅', 'percentage_point_change', [points[6], points[0]]))
+            proofs = [{'runs': [{'text': label + '：'}, {'expression': {'op': op, 'inputs': operands}}]}
+                      for label, op, operands in operations]
+            response.text = markdown_from_typed({'content': proofs}) + '\n\n' + product_text
+            self.original_terminal = response.text
             return response
-    main=Main('',name,'curve_fitting',args,[],preparatory_calls=prep,
-        terminal_content=content,product_filters=[{'kind':'claim','tool':'curve_fitting','product_kind':k}
-                                                for k in ('series','fit','scenario')])
-    main.repairs=[]
+
+    # Separate ordinary Markdown paragraphs let the single review retain or
+    # withhold each assertion against the same actual curve and source scale.
+    content = [{'text': text} for text in [GOOD_RATIO, BAD_PP, BAD_GATE, ADVICE]]
+    if not confirmed:
+        content.append({'text': BAD_SCALE})
+    main = Main('', name, 'curve_fitting', args, [], preparatory_calls=prep, terminal_content=content,
+                product_filters=[{'kind':'claim','tool':'curve_fitting','product_kind':kind}
+                                 for kind in ('series','fit','scenario')])
+
     class Reviewer(_NativeProductModel):
         def review_live(self, view):
-            self.validate_review_input(view)
             from data_agent.llm.client import Response
-            from data_agent.agent.publication.contracts import encode
             self.audit_requests.append(deepcopy(view))
-            decisions={}
+            (tmp_path / 'review-input.json').write_text(json.dumps(view, ensure_ascii=False), 'utf-8')
+            from decimal import Decimal
+            series, = [c for c in view['claims'] if c['label'] == 'curve_fitting：points']
+            assert [point['y'] for point in series['value']] == VALUES
+            ratio = Decimal('0.10') / Decimal('0.55')
+            decisions = {}
             for slot, part in view['parts'].items():
-                if part['kind'] in {'request', 'constraint'}:
-                    if part['kind'] == 'request':
-                        assert part['text'] == original and part['segments']
-                    decisions[slot] = {'disposition':'accept', 'reason':'固定原问核全部合法保留正文、原值和三模型族实际产品；不靠purpose/D词表。'}
-                    continue
-                assert part['kind'] == 'text'
-                prose=part['text']
-                assert prose in {GOOD_RATIO,BAD_PP,repaired_gate,repaired_scale,ADVICE}
-                keep=prose in {GOOD_RATIO,ADVICE} or confirmed and prose == BAD_PP
-                if prose in {GOOD_RATIO,BAD_PP} and keep:
-                    expected='18.2%' if prose == GOOD_RATIO else '45个百分点'
-                    assert expected in part['retained_bindings'].values()
-                    series, = [c for c in view['claims'] if c['id'] in part['sources']
-                               and isinstance(c['value'],list) and c['value']
-                               and isinstance(c['value'][0],dict) and 'y' in c['value'][0]]
-                    assert [point['y'] for point in series['value']] == VALUES
-                decisions[slot]={'disposition':'accept' if keep else 'gap',
-                    'reason':'保留真实无量纲比率、已确认尺度的下降与条件验证；不授予未知尺度或虚构成熟门槛。'}
-            return Response(text=encode({'command':'submit_review','decisions':decisions}))
-    reviewer=Reviewer('',name,'curve_fitting',args,[])
-    reviewer.review_texts.update({GOOD_RATIO,BAD_PP,repaired_gate,repaired_scale,ADVICE})
+                keep = True
+                if part['kind'] == 'request':
+                    assert part['text'] == original
+                elif part['kind'] == 'text':
+                    prose = part['text']
+                    keep = prose == GOOD_RATIO or prose == ADVICE or confirmed and prose == BAD_PP
+                    if prose.startswith(('端点原值比', '已确认尺度的降幅')):
+                        observed, = part['retained_bindings'].values()
+                        keep = Decimal(observed) == (ratio if prose.startswith('端点原值比') else 45)
+                    elif prose not in {GOOD_RATIO, BAD_PP, BAD_GATE, BAD_SCALE, ADVICE}:
+                        raise AssertionError(prose)
+                decisions[slot] = {'disposition': 'accept' if keep else 'gap',
+                                   'reason': '按原七个观测、来源尺度和未验证情景分别核算。'}
+            response = {'command': 'submit_review', 'decisions': decisions}
+            (tmp_path / 'review-response.json').write_text(json.dumps(response, ensure_ascii=False), 'utf-8')
+            return Response(text=json.dumps(response, ensure_ascii=False))
+    reviewer = Reviewer('', name, 'curve_fitting', args, [])
     app,manager=_app(main,reviewer);sid='m02_bounded_'+str(confirmed)
     fixture=json.loads(FIXTURE.read_text('utf-8'))
     with app.test_client() as http:
@@ -266,14 +231,11 @@ def _m02_normal_http(engine, confirmed):
         assert GOOD_RATIO in answer['body'] and ADVICE in answer['body'] and BAD_GATE not in answer['body']
         assert (BAD_PP in answer['body']) is confirmed
         assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
-        assert len(main.repairs)==1
-        submitted=[row['submitted_part']['text'] for row in main.repairs[0]['parts']]
-        assert BAD_GATE in submitted and (BAD_SCALE in submitted) is not confirmed
-        assert (parent in submitted) is not confirmed
-        assert main.original_terminal['content'][1]['text']==BAD_GATE
-        # Retired post-review numeric-phase expectation moved, with all three
-        # original stimuli, to the actual numeric/composition owner witness.
-        assert all(i['code'] in {'unbound_text_quantity'} for i in main.repairs[0]['parts'][0]['errors'])
+        assert len(reviewer.audit_requests) == 1
+        assert BAD_GATE in main.original_terminal and (BAD_SCALE in main.original_terminal) is not confirmed
+        assert '端点原值比' in answer['body'] and ('已确认尺度的降幅' in answer['body']) is confirmed
+        if confirmed:
+            assert '已确认尺度的降幅：45' in answer['body']
         claims={c['id']:c for c in answer['source_snapshot']['claims']}
         published=[claims[t['ref']] for t in answer['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted']
         groups={c['target']['business_product']['kind']:c for c in published if c['target']['tool']=='curve_fitting'}
@@ -282,11 +244,22 @@ def _m02_normal_http(engine, confirmed):
         assert {r['family'] for r in groups['fit']['value']}=={'exponential','logarithmic','power'}
         assert {r['family'] for r in groups['scenario']['value']}=={'exponential','logarithmic','power'}
         assert all(r['status']=='unvalidated' and r['validation']=='none' for r in groups['scenario']['value'])
+        from data_agent.agent.context import use_agent_context
+        from data_agent.agent.publication.facts import load_receipt_result
+        loop = manager.get(sid)
+        basis, = {c['basis_refs'][0]['receipt_id'] for c in groups.values()}
+        with use_agent_context(loop.context):
+            _, _, measured, _ = load_receipt_result(session_id=sid, receipt_id=basis)
+        checks = _observers().curve_numbers(fixture['CSV_text'], measured)
+        assert len(checks) == 3
+        assert groups['fit']['value'] == measured['fits'] and groups['scenario']['value'] == measured['scenarios']
         if confirmed:assert groups['series']['target']['curve_scale_binding']['confirmations'][0]['response']=='fraction'
         else:
             assert BAD_SCALE not in answer['body']
-            bad_scale_parts=[t for t in answer['render_trace'] if t['kind']=='text' and t.get('purpose')=='limitation']
-            assert bad_scale_parts and all(t['disposition']!='accepted' for t in bad_scale_parts)
+            wire = reviewer.audit_requests[0]
+            scale, = [slot for slot, part in wire['parts'].items() if part.get('text') == BAD_SCALE]
+            decisions = json.loads((tmp_path / 'review-response.json').read_text('utf-8'))['decisions']
+            assert decisions[scale]['disposition'] == 'gap'
             assert groups['series']['unit'] is None and 'curve_scale_binding' not in groups['series']['target']
             assert '按参数假设的呈现示例' in answer['body']
             assert http.get('/api/sessions/'+sid).get_json()['active_confirmation'] is None

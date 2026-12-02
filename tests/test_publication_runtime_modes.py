@@ -374,6 +374,8 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
     measured = result["metrics"]["cost_per_order"]
     assert "daily_avg_a" not in measured
     if fault == "tampered_ratio":
+        original_ratio = data.loc[first, 'campaign_cost'].sum() / data.loc[first, 'orders'].sum()
+        assert measured['exact_aggregates']['period_a'] == original_ratio == 2
         measured["exact_aggregates"]["period_a"] = 14
         receipt = next(r for r in loop.context.analysis_state.tool_receipts if r["id"] == rid)
         path = cfg.sessions_resolved / loop.session_id / receipt["detail_ref"]["path"]
@@ -383,7 +385,7 @@ def test_recorded_m01_window_cost_per_order_is_a_ratio_of_original_sums(engine, 
         from data_agent.agent.publication.contracts import ContractError
         with pytest.raises(ContractError) as refused: resolve_native_products(session_id=loop.session_id, receipt_id=rid)[0]
         assert refused.value.code=='result_contract_mismatch'
-        assert '原合计' in str(refused.value)
+        assert '原结果内容地址' in str(refused.value)
         return
     snap = _owner_data_agent_agent_publication_snapshots.snapshot_for_turn(loop); host = snap.as_dict()
     facts = [c for c in host["claims"] if c.get("target", {}).get("statistic") == "ratio_of_sums"]

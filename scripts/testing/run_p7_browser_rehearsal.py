@@ -655,9 +655,10 @@ class ScriptedClient:
             is_v2 = v2 in originals
             dataset = 'M04-hyp-v2' if is_v2 else 'M04-hyp-v1'
             prior, current = (10, 10) if is_v2 else (10, 20)
-            claims = {row['label']: row['value'] for row in request['claims']
-                      if row.get('dataset') == dataset}
-            comparison = claims.get('完整时段比较（含真实有效范围）', {}).get('amount', {})
+            endpoints = {'period_a': ['2026-09-01'] * 2, 'period_b': ['2026-09-03'] * 2}
+            comparison, = [row['value']['amount'] for row in request['claims']
+                           if row.get('dataset') == dataset and row.get('range') == endpoints
+                           and row['label'] == '完整时段比较（含真实有效范围）']
             assert (comparison.get('period_a'), comparison.get('period_b'),
                     comparison.get('diff')) == (prior, current, current - prior)
             decisions = {}
@@ -934,9 +935,6 @@ class ScriptedClient:
                 if scenario == 'M02':
                     from tests.test_n2_publication_simplification import curve_registration
                     _,arguments=curve_registration(new_sources,self._s2_inputs()['M02']['prompts'][0])
-                if scenario=='M04' and number==1:
-                    from tests.test_n2_publication_simplification import hypothesis_registration
-                    _,arguments=hypothesis_registration(new_sources,self._s2_inputs()['M04']['prompts'][0])
                 for duty in arguments.get('obligations',()):
                     reference=duty.get('source_ref')
                     if isinstance(reference,dict) and reference.get('message_ref')=='$original_message':
@@ -995,7 +993,8 @@ class ScriptedClient:
                 or number==2 and row.get('target',{}).get('tool')=='preview_data'
                 and row.get('target',{}).get('dataset')=='M04-hyp-v2'
                 and row.get('target',{}).get('business_product',{}).get('parameters',{}).get('preview_output')=='data')
-                or row['kind']=='effect' and any(e['id']==row['ref'] and e['action']=='propose_hypotheses'
+                or row['kind']=='effect' and any(e['id']==row['ref']
+                    and e['action'] in {'propose_hypotheses','replace_current_analysis_source'}
                     for e in view.get('effects',[])+view.get('reusable_effects',[]))]
             if scenario=='M04' else [])
         return self._response(calls=[('submit_answer',{'content':content,'products':products})])

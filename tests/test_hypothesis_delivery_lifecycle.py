@@ -483,6 +483,8 @@ def test_named_version_replacement_keeps_original_answers_and_publishes_only_new
         for ref in state.accepted_answers}
     source=cfg.project_resolved/'orders-new.csv';source.parent.mkdir(parents=True,exist_ok=True)
     source.write_text('amount\n99\n',encoding='utf-8')
+    from data_agent.agent.request_context import stage_local_sources
+    stage_local_sources(loop, [str(source)])
     content='当前新版 amount 合计'
     class Model(PublicModel):
         def __init__(self):

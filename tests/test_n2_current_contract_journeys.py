@@ -25,14 +25,15 @@ class CurrentWindowAuthor(DirectMain):
         from tests.support.publication_runtime import public_product_slots
         response=super().chat(messages,system=system,**kwargs)
         view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]) if '</accepted_answer_contract>\n' in system else {}
-        for call in response.tool_calls:
-            if call.name=='submit_answer':
-                filters=([{'kind':'claim','tool':'compare_periods','metric':'amount','quantity':'difference'}]
-                    if self.original_complete else [{'kind':'claim','tool':'compare_periods','quantity':q}
-                        for q in ('sum','difference','relative_change')]+[
-                            {'kind':'claim','tool':'compare_periods','product_kind':'table'}])
-                call.arguments['products']=public_product_slots(view,filters)
-                self.selected_slots=deepcopy(call.arguments['products'])
+        if view and not response.tool_calls:
+            filters = ([{'kind': 'claim', 'tool': 'compare_periods', 'metric': 'amount', 'quantity': 'difference'}]
+                       if self.original_complete else
+                       [{'kind': 'claim', 'tool': 'compare_periods', 'quantity': quantity}
+                        for quantity in ('sum', 'difference', 'relative_change')] +
+                       [{'kind': 'claim', 'tool': 'compare_periods', 'product_kind': 'table'}])
+            self.offered = model_product_slots(view)
+            self.selected_slots = public_product_slots(view, filters)
+            response.text = markdown_from_typed({'products': self.selected_slots})
         return response
 
     def review_live(self,view):
@@ -91,7 +92,7 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(htt
                     arguments['name'] = self.dataset
             response = super().chat(messages, system=system, tools=tools, **kwargs)
             self.proposed_calls=getattr(self,'proposed_calls',[])+[(call.name,deepcopy(call.arguments)) for call in response.tool_calls]
-            if not response.tool_calls or response.tool_calls[0].name != 'submit_answer':
+            if response.tool_calls:
                 return response
             refs = _current_answer_references(current)
             version, = {r['text'] for r in refs.values()
@@ -227,7 +228,8 @@ def test_current_m01_inline_direct_and_timeout_preserve_original_obligations(htt
     if delivery == 'inline':
         assert 'M01-sales.csv' in answer['body'] and '来源版本' in answer['body']
     if timed_out:
-        assert '条件性建议未核' in answer['body'] and '停止比较' not in answer['body']
+        assert '本轮发布前语义审核不可用' in answer['body'] and '停止比较' not in answer['body']
+        assert any('HardRequestTimeout' in issue.get('reason', '') for issue in answer['issues'])
     else:
         assert '未来趋势' in answer['body'] and '停止比较' in answer['body']
     assert 'record_evidence_record' not in main.calls

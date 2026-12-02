@@ -805,6 +805,7 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                                 start,
                                 ToolCall('oversize-preview', 'preview_data', {'name': 'M04-hyp-v1', 'n': 4}),
                                 ToolCall('raw-preview', 'preview_data', {'name': 'M04-hyp-v1__raw', 'n': 3}),
+                                ToolCall('absent-source', 'preview_data', {'name': 'missing_m04', 'n': 3}),
                                 valid,
                                 ToolCall('duplicate-preview', 'preview_data', {'name': 'M04-hyp-v1', 'n': 2}),
                             ]
@@ -925,18 +926,31 @@ def test_original_m04_two_prompts_use_native_fixture_and_rebind_hypothesis_sourc
                 assert [v['name'] for e, v in events if e == 'tool_call'].index('preview_data') < [
                     v['name'] for e, v in events if e == 'tool_call'].index('propose_hypotheses')
                 if bad_replacement == 'preview-boundaries':
-                    refused = {v['tool_call_id'] for e, v in events
-                               if e == 'tool_issue' and v['code'] == 'execution_not_authorized'}
-                    assert refused == {'oversize-preview', 'raw-preview'}
-                    assert any(r['tool_name']=='preview_data' and r['arguments']=={'name':dataset,'n':2}
-                        for r in loop.context.analysis_state.tool_receipts)
+                    receipts = {r['tool_call_id']: r for r in loop.context.analysis_state.tool_receipts}
+                    faults = {v['tool_call_id']: v['code'] for e, v in events if e == 'tool_issue'}
+                    assert faults == {'absent-source': 'source_missing', 'raw-preview': 'business_source_binding'}
+                    assert not receipts.keys() & faults.keys()
+                    for call, name, rows in [('oversize-preview', dataset, 3), ('duplicate-preview', dataset, 2)]:
+                        actual = receipts[call]
+                        assert actual['tool_name'] == 'preview_data' and actual['arguments']['name'] == name
+                        identity = actual['data_identities'][name]
+                        assert {origin['file_sha256'] for origin in identity['source_origins']} == {upload.get_json()['sha256']}
+                        with use_agent_context(loop.context):
+                            _, _, seen, _ = load_receipt_result(session_id=session_id, receipt_id=actual['id'])
+                        assert [row['amount'] for row in seen['data']] == expected_amounts[:rows]
                 if bad_replacement == 'split-study':
                     # Candidate registration can precede the real tests under
                     # this same business scope; it proves no relation alone.
-                    faults = {v['tool_call_id']: v['code'] for e, v in events if e == 'tool_issue'}
-                    assert faults == {'unapproved-window': 'execution_not_authorized'}
-                    assert any(r['tool_name']=='propose_hypotheses' for r in loop.context.analysis_state.tool_receipts)
-                    assert len(comparisons) == 2
+                    receipts = loop.context.analysis_state.tool_receipts
+                    positions = [r['tool_call_id'] for r in receipts]
+                    assert positions.index('early-candidates') < positions.index('early-test-0')
+                    extra, = [r for r in receipts if r['tool_call_id'] == 'unapproved-window']
+                    assert extra['arguments']['period_a'] == '2026-09-02~2026-09-02'
+                    assert extra['arguments']['period_b'] == '2026-09-03~2026-09-03'
+                    with use_agent_context(loop.context):
+                        _, _, seen, _ = load_receipt_result(session_id=session_id, receipt_id=extra['id'])
+                    assert seen['metrics']['amount']['exact_aggregates'] == {'period_a': 20, 'period_b': 20, 'diff': 0}
+                    assert len(comparisons) == 3
             else:
                 from_preview, = [c for c in rendered if c['target']['business_product'].get('parameters', {}).get('preview_output') == 'data'
                                  and c['target']['dataset'] == dataset]
