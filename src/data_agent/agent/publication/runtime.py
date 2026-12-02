@@ -235,7 +235,9 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
     source_products = {('claim',cid) for cid in source_ids}
     source_products.update((row['origin']['product_kind'],row['origin']['product_ref'])
                            for row in source_catalog.values() if row['kind']=='execution_text')
-    associated_answers = {b['answer_id'] for b in baselines if 'requirements' in b}
+    # Navigation keeps the public answer, while binding a historical quantity
+    # or inspecting its private product metadata requires the exact read.
+    associated_answers = {row['answer_id'] for row in read.read_sources}
     for slot, aid in context['answer_slots'].items():
         if aid not in associated_answers:
             # Navigation supplies canonical public prose, not an unselected

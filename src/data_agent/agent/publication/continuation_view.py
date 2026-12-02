@@ -394,6 +394,12 @@ def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()
                           for basis in claim["basis_refs"]}
     refs["claim"].update(claim["id"] for claim in host["claims"] if claim["basis_refs"]
                          and all(b["receipt_id"] in delivered_receipts for b in claim["basis_refs"]))
+    completed = {(b["answer_id"], row["requirement_id"]) for b in baselines
+                 for row in b["requirement_outcomes"] if row["status"] == "answered"}
+    old_requests = {rid for rid, req in requirements.items() if req["source_turn"] != request_id
+                    and any((p["answer_id"], rid) in completed for p in prior_delivery_records(req))}
+    old_receipts = {r["id"] for r in state.tool_receipts if r.get("request_requirement_id") in old_requests}
+    refs["effect"].update(e["id"] for e in host["effects"] if e["receipt_id"] in old_receipts)
     for rid, requirement in requirements.items():
         for kind, key in (('claim', 'claim_ids'), ('artifact', 'artifact_ids'), ('effect', 'effect_ids')):
             needed = set(requirement.get(key, ())) - set(partial.get(rid, {}).get(kind, ()))
