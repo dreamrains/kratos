@@ -842,10 +842,7 @@ def suspend_confirmation(
             from data_agent.agent.local_analysis_permission import require_current_formula_source
             if frame is None:
                 return "该指标映射未通过宿主校验；保持单位未评估。"
-            from data_agent.agent.publication.turns import bind_turn_owner
-            frame.validate(loop)
-            with bind_turn_owner(loop,frame):
-                require_current_formula_source(loop, target["dataset"])
+            require_current_formula_source(loop, frame, target["dataset"])
         # Refresh the real task permission before the producer reads a frame.
         loop._AgentLoop__context_operation("refresh")
         candidate = build_measurement_mapping_candidate(

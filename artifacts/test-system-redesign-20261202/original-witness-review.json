@@ -447,8 +447,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 3,
-          "failed": 4
+          "failed": 4,
+          "passed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -820,8 +820,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1113,8 +1113,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 6,
-          "failed": 2
+          "failed": 2,
+          "passed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1243,8 +1243,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 7,
-          "failed": 14
+          "failed": 14,
+          "passed": 7
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1344,8 +1344,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1378,8 +1378,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1412,8 +1412,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1446,16 +1446,30 @@
         "tests/test_slice3_inference_limits.py::test_original_c04_large_row_count_does_not_override_actual_analysis_unit": {
           "收集节点数": 4,
           "本轮定点结果": {
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
+            },
             "k17scope3": {
               "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
             }
           }
         }
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 4,
-          "passed": 5
+          "passed": 5,
+          "failed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1505,8 +1519,22 @@
         "tests/test_publication_joint_conditions.py::test_original_c06_invalid_time_or_unknown_frequency_real_interfaces": {
           "收集节点数": 4,
           "本轮定点结果": {
+            "k17review62a": {
+              "passed": 2
+            },
+            "k17review62b": {
+              "passed": 2
+            },
             "k17scope2": {
               "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "passed": 2
+            },
+            "k17review62b": {
+              "passed": 2
             }
           }
         },
@@ -1564,7 +1592,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -1648,8 +1690,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 1,
-          "failed": 1
+          "failed": 1,
+          "passed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1674,8 +1716,22 @@
         "tests/test_publication_runtime_chart_axes.py::test_s3_html_literal_cross_interfaces": {
           "收集节点数": 4,
           "本轮定点结果": {
+            "k17review62a": {
+              "passed": 2
+            },
+            "k17review62b": {
+              "passed": 2
+            },
             "k17scope2": {
               "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "passed": 2
+            },
+            "k17review62b": {
+              "passed": 2
             }
           }
         },
@@ -1715,8 +1771,22 @@
         "tests/test_publication_runtime_chart_axes.py::test_s3_html_literal_cross_interfaces": {
           "收集节点数": 4,
           "本轮定点结果": {
+            "k17review62a": {
+              "passed": 2
+            },
+            "k17review62b": {
+              "passed": 2
+            },
             "k17scope2": {
               "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "passed": 2
+            },
+            "k17review62b": {
+              "passed": 2
             }
           }
         },
@@ -2027,6 +2097,12 @@
             "k17quote3": {
               "passed": 2
             },
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
+            },
             "k17scope3": {
               "passed": 2
             }
@@ -2037,6 +2113,12 @@
             },
             "k17quote3": {
               "passed": 2
+            },
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
             }
           }
         }
@@ -2105,6 +2187,12 @@
             "k17quote3": {
               "passed": 2
             },
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
+            },
             "k17scope3": {
               "passed": 2
             }
@@ -2115,6 +2203,12 @@
             },
             "k17quote3": {
               "passed": 2
+            },
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
             }
           }
         }
@@ -2247,7 +2341,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2302,7 +2410,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2361,7 +2483,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2395,7 +2531,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2439,6 +2589,9 @@
               },
               "k17owners1": {
                 "passed": 5
+              },
+              "k17sourceclaims1": {
+                "passed": 5
               }
             }
           }
@@ -2446,7 +2599,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2490,6 +2657,9 @@
               },
               "k17owners1": {
                 "passed": 5
+              },
+              "k17sourceclaims1": {
+                "passed": 5
               }
             }
           }
@@ -2497,7 +2667,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2531,7 +2715,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2573,7 +2771,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2607,7 +2819,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2641,7 +2867,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2677,6 +2917,14 @@
           "本轮定点结果": {
             "k17scope2": {
               "passed": 1
+            },
+            "k17sourceclaims1": {
+              "passed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17sourceclaims1": {
+              "passed": 1
             }
           }
         },
@@ -2687,7 +2935,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2779,7 +3041,21 @@
         "tests/test_slice3_hypotheses.py::test_original_h_normal_conflict_then_dependency_loss_and_cold_history": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope3": {
+              "failed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
               "failed": 1
             }
           }
@@ -2803,8 +3079,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 5,
-          "passed": 17
+          "passed": 17,
+          "failed": 5
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -2912,8 +3188,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 1,
-          "passed": 1
+          "passed": 1,
+          "failed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -2996,8 +3272,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 1,
-          "passed": 1
+          "passed": 1,
+          "failed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3030,8 +3306,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 1,
-          "passed": 1
+          "passed": 1,
+          "failed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3167,7 +3443,25 @@
         },
         "tests/test_slice6_workbench_minimal.py::test_s3_pending_basis_is_readable_evidence_instead_of_an_opaque_answer_id": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_hypothesis_delivery_lifecycle.py::test_three_original_hypothesis_requests_keep_exact_facts_relations_and_readable_gap",
+            "核对范围": "正式证据读者核原事实、待区分命题、公开可读因果限制及冷读，保实际依据而非旧工作台。",
+            "定点结果": {
+              "k17scopeowners1": {
+                "failed": 1
+              },
+              "k17scopeowners2": {
+                "passed": 1
+              },
+              "k17scopeowners3": {
+                "passed": 1
+              },
+              "k17sourceclaims1": {
+                "passed": 1
+              }
+            }
+          }
         }
       },
       "具名原节点定点核对": {
@@ -3196,7 +3490,25 @@
         },
         "tests/test_trusted_publication_runtime.py::test_workbench_invalidates_only_claims_using_changed_source": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_trusted_publication_runtime.py::test_current_products_invalidate_only_the_changed_source",
+            "核对范围": "独立来源三行、原订单十二行；只换订单后独立产品不变、旧订单当前读拒绝，正式旧答仍相同。",
+            "定点结果": {
+              "k17scopeowners1": {
+                "passed": 1
+              },
+              "k17scopeowners2": {
+                "passed": 1
+              },
+              "k17scopeowners3": {
+                "passed": 1
+              },
+              "k17sourceclaims1": {
+                "passed": 1
+              }
+            }
+          }
         }
       },
       "具名原节点定点核对": {
@@ -3288,6 +3600,11 @@
             "k17scope6": {
               "passed": 30
             }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17webreview1": {
+              "passed": 1
+            }
           }
         }
       },
@@ -3369,6 +3686,11 @@
             "k17scope6": {
               "passed": 30
             }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17webreview1": {
+              "passed": 1
+            }
           }
         },
         "tests/test_web_sse_lifecycle.py::test_workbench_header_and_page_shell_have_stable_session_boundaries": {
@@ -3419,8 +3741,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 6,
-          "failed": 3
+          "failed": 3,
+          "passed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3753,8 +4075,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 14,
           "failed": 19,
+          "passed": 14,
           "skipped": 4
         },
         "收集而未到达": 0,
@@ -3981,7 +4303,17 @@
         "tests/test_publication_runtime_semantics.py::test_http_upload_alias_formula_resume_and_version_reconfirmation_use_same_objects": {
           "收集节点数": 5,
           "本轮定点结果": {
+            "k17formulav1": {
+              "passed": 1,
+              "failed": 4
+            },
             "k17scope2": {
+              "passed": 1,
+              "failed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17formulav1": {
               "passed": 1,
               "failed": 4
             }
@@ -3998,8 +4330,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 3,
-          "failed": 5
+          "failed": 5,
+          "passed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -4099,8 +4431,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 3,
-          "passed": 2
+          "passed": 2,
+          "failed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -4225,9 +4557,23 @@
         "tests/test_slice3_savings_card.py::test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_reload": {
           "收集节点数": 15,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
             }
           }
         },
@@ -4242,8 +4588,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 20,
-          "failed": 37
+          "failed": 37,
+          "passed": 20
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5170,9 +5516,23 @@
         "tests/test_slice3_savings_card.py::test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_reload": {
           "收集节点数": 15,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
             }
           }
         },
@@ -5402,17 +5762,31 @@
         "tests/test_slice3_savings_card.py::test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_reload": {
           "收集节点数": 15,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
             }
           }
         }
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 19,
-          "passed": 29
+          "passed": 29,
+          "failed": 19
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -5482,8 +5856,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 6
+          "passed": 6,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6342,8 +6716,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 1,
-          "failed": 3
+          "failed": 3,
+          "passed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6469,8 +6843,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 6
+          "passed": 6,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6607,8 +6981,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 12,
-          "failed": 6
+          "failed": 6,
+          "passed": 12
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6671,8 +7045,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 27,
-          "failed": 52
+          "failed": 52,
+          "passed": 27
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6860,8 +7234,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7117,8 +7491,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 4,
-          "passed": 5
+          "passed": 5,
+          "failed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7197,8 +7571,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 3,
-          "failed": 9
+          "failed": 9,
+          "passed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7285,8 +7659,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 37,
-          "failed": 49
+          "failed": 49,
+          "passed": 37
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7312,9 +7686,23 @@
         "tests/test_slice3_savings_card.py::test_f1_original_business_choice_reuse_respects_expiry_goal_window_and_real_reload": {
           "收集节点数": 15,
           "本轮定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
             }
           }
         },
@@ -7971,13 +8359,31 @@
         },
         "tests/test_trusted_publication_runtime.py::test_workbench_invalidates_only_claims_using_changed_source": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_trusted_publication_runtime.py::test_current_products_invalidate_only_the_changed_source",
+            "核对范围": "独立来源三行、原订单十二行；只换订单后独立产品不变、旧订单当前读拒绝，正式旧答仍相同。",
+            "定点结果": {
+              "k17scopeowners1": {
+                "passed": 1
+              },
+              "k17scopeowners2": {
+                "passed": 1
+              },
+              "k17scopeowners3": {
+                "passed": 1
+              },
+              "k17sourceclaims1": {
+                "passed": 1
+              }
+            }
+          }
         }
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 9,
-          "passed": 16
+          "passed": 16,
+          "failed": 9
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -8035,8 +8441,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 3,
-          "passed": 5
+          "passed": 5,
+          "failed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8080,6 +8486,9 @@
             },
             "k17scope1": {
               "failed": 1
+            },
+            "k17sourceclaims1": {
+              "passed": 1
             }
           },
           "同函数含后续参数的各批定点结果": {
@@ -8090,6 +8499,9 @@
               "passed": 1
             },
             "k17retain5": {
+              "passed": 1
+            },
+            "k17sourceclaims1": {
               "passed": 1
             }
           }
@@ -8137,9 +8549,9 @@
       },
       "具名原节点定点核对": {
         "已运行": {
+          "skipped": 4,
           "passed": 10,
-          "failed": 2,
-          "skipped": 4
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8309,8 +8721,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 11,
-          "passed": 3
+          "passed": 3,
+          "failed": 11
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8448,8 +8860,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 3,
-          "failed": 3
+          "failed": 3,
+          "passed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8510,8 +8922,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 3
+          "failed": 3,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8726,8 +9138,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 9,
-          "passed": 18
+          "passed": 18,
+          "failed": 9
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8788,6 +9200,12 @@
             "k17quote3": {
               "passed": 2
             },
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
+            },
             "k17scope3": {
               "passed": 2
             }
@@ -8798,6 +9216,12 @@
             },
             "k17quote3": {
               "passed": 2
+            },
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
             }
           }
         }
@@ -8871,8 +9295,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 9,
-          "failed": 17
+          "failed": 17,
+          "passed": 9
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8921,8 +9345,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 4,
-          "failed": 3
+          "failed": 3,
+          "passed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -9069,6 +9493,14 @@
           "收集节点数": 1,
           "本轮定点结果": {
             "k17scope2": {
+              "passed": 1
+            },
+            "k17sourceclaims1": {
+              "passed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17sourceclaims1": {
               "passed": 1
             }
           }
@@ -9630,8 +10062,22 @@
         "tests/test_publication_joint_conditions.py::test_original_ac25_actual_period_denominators_and_exclusions": {
           "收集节点数": 8,
           "本轮定点结果": {
+            "k17review62a": {
+              "passed": 4
+            },
+            "k17review62b": {
+              "passed": 4
+            },
             "k17scope2": {
               "passed": 8
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17review62a": {
+              "passed": 4
+            },
+            "k17review62b": {
+              "passed": 4
             }
           }
         },
@@ -10262,8 +10708,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 12,
-          "failed": 8
+          "failed": 8,
+          "passed": 12
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -10374,8 +10820,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 8,
-          "failed": 11
+          "failed": 11,
+          "passed": 8
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -10598,8 +11044,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 6,
           "passed": 6,
+          "failed": 6,
           "skipped": 1
         },
         "收集而未到达": 0,
@@ -10627,6 +11073,11 @@
           "本轮定点结果": {
             "k17scope6": {
               "passed": 30
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17webreview1": {
+              "passed": 1
             }
           }
         }
@@ -10790,8 +11241,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 4,
-          "passed": 5
+          "passed": 5,
+          "failed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -11089,6 +11540,12 @@
         "tests/test_slice3_inference_limits.py::test_original_c04_large_row_count_does_not_override_actual_analysis_unit[ttest-direct]"
       ],
       "上述节点本轮定点结果": {
+        "k17review62a": {
+          "passed": 1
+        },
+        "k17review62b": {
+          "passed": 1
+        },
         "k17scope3": {
           "passed": 1
         }
@@ -11164,6 +11621,12 @@
             416
           ],
           "本批结果": {
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
+            },
             "k17scope3": {
               "passed": 4
             }
@@ -11253,6 +11716,12 @@
         "k17hyprelation3": {
           "passed": 4
         },
+        "k17review62a": {
+          "passed": 1
+        },
+        "k17review62b": {
+          "passed": 1
+        },
         "k17scope3": {
           "failed": 4
         },
@@ -11261,6 +11730,18 @@
         },
         "k17scope6": {
           "failed": 1
+        },
+        "k17scopeowners1": {
+          "failed": 1
+        },
+        "k17scopeowners2": {
+          "passed": 1
+        },
+        "k17scopeowners3": {
+          "passed": 1
+        },
+        "k17sourceclaims1": {
+          "passed": 2
         }
       },
       "当前直接调用测试": {
@@ -11686,6 +12167,9 @@
         "k17countcard2": {
           "passed": 78
         },
+        "k17formulav1": {
+          "failed": 4
+        },
         "k17history1": {
           "passed": 2
         },
@@ -11704,6 +12188,12 @@
         "k17recovery2": {
           "failed": 2
         },
+        "k17review62a": {
+          "failed": 2
+        },
+        "k17review62b": {
+          "failed": 2
+        },
         "k17scope1": {
           "failed": 57
         },
@@ -11715,6 +12205,9 @@
         },
         "k17scope4": {
           "failed": 20
+        },
+        "k17scopeowners3": {
+          "passed": 1
         },
         "k17skip0": {
           "passed": 2
@@ -11809,6 +12302,12 @@
             151
           ],
           "本批结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
@@ -12558,6 +13057,12 @@
         "k17retain5": {
           "passed": 1
         },
+        "k17review62a": {
+          "passed": 6
+        },
+        "k17review62b": {
+          "passed": 6
+        },
         "k17scope2": {
           "failed": 5,
           "passed": 8
@@ -12756,6 +13261,12 @@
             66
           ],
           "本批结果": {
+            "k17review62a": {
+              "passed": 4
+            },
+            "k17review62b": {
+              "passed": 4
+            },
             "k17scope2": {
               "passed": 8
             }
@@ -13395,6 +13906,9 @@
         },
         "k17scope5": {
           "failed": 1
+        },
+        "k17sourceclaims1": {
+          "passed": 1
         }
       },
       "当前直接调用测试": {
@@ -14158,7 +14672,7 @@
         },
         "tests/test_publication_runtime_semantics.py::test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing": {
           "调用行": [
-            1606
+            1628
           ],
           "本批结果": {}
         },
@@ -14396,7 +14910,7 @@
         },
         "tests/test_trusted_publication_runtime.py::test_curve_scale_original_confirmation_survives_compaction": {
           "调用行": [
-            473
+            476
           ],
           "本批结果": {}
         },
@@ -14547,7 +15061,11 @@
           "调用行": [
             344
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17reviewroutes1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_n2c_derived_source_handoff.py::test_no_new_upload_same_c14_derivation_can_be_consumed_across_frames": {
           "调用行": [
@@ -15206,6 +15724,14 @@
         "k17retain5": {
           "passed": 3
         },
+        "k17review62a": {
+          "passed": 1,
+          "failed": 7
+        },
+        "k17review62b": {
+          "passed": 1,
+          "failed": 7
+        },
         "k17scope1": {
           "failed": 1
         },
@@ -15222,6 +15748,9 @@
         "k17scope5": {
           "failed": 93
         },
+        "k17scopeowners3": {
+          "passed": 1
+        },
         "k17skip0": {
           "passed": 2
         },
@@ -15233,6 +15762,9 @@
         },
         "k17sourcebundle2": {
           "passed": 1
+        },
+        "k17sourceclaims1": {
+          "passed": 2
         },
         "k17sourcewindowall1": {
           "passed": 1
@@ -15402,25 +15934,41 @@
           "调用行": [
             74
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17reviewroutes1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_calculation_declarations.py::test_a_bound_title_and_note_change_the_published_text": {
           "调用行": [
             240
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17reviewroutes1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_calculation_declarations.py::test_a_display_fence_reaches_the_renderer_through_the_real_draft": {
           "调用行": [
             291
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17reviewroutes1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_calculation_declarations.py::test_a_snapshot_read_does_not_rewrite_the_data_files": {
           "调用行": [
             329
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17reviewroutes1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_chart_contract.py::test_observed_vs_fitted_title_rejects_single_series_at_publication": {
           "调用行": [
@@ -15443,15 +15991,41 @@
         },
         "tests/test_context_supply_audit.py::test_reading_a_receipt_result_twice_returns_the_same_original": {
           "调用行": [
-            55
+            56
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17ctxreview1": {
+              "passed": 1
+            },
+            "k17ctxreview2": {
+              "passed": 1
+            },
+            "k17ctxreview3": {
+              "passed": 1
+            },
+            "k17ctxreview4": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_context_supply_audit.py::test_a_partial_request_is_never_recorded_as_answered": {
           "调用行": [
-            75
+            76
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17ctxreview1": {
+              "passed": 1
+            },
+            "k17ctxreview2": {
+              "passed": 1
+            },
+            "k17ctxreview3": {
+              "passed": 1
+            },
+            "k17ctxreview4": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_core_business_scope.py::test_scope_permits_later_native_method_and_technical_correction": {
           "调用行": [
@@ -15469,25 +16043,53 @@
           "调用行": [
             248
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17scopeowners2": {
+              "passed": 1
+            },
+            "k17scopeowners3": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_declared_derivations.py::test_an_empty_draft_is_not_recorded_as_answered": {
           "调用行": [
             296
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17scopeowners2": {
+              "passed": 1
+            },
+            "k17scopeowners3": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_declared_derivations.py::test_a_pure_product_answer_still_publishes": {
           "调用行": [
             323
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17scopeowners2": {
+              "passed": 1
+            },
+            "k17scopeowners3": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_declared_derivations.py::test_a_draft_whose_references_all_fail_is_not_answered": {
           "调用行": [
             356
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17scopeowners2": {
+              "passed": 1
+            },
+            "k17scopeowners3": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_describe_selection_boundaries.py::test_explicit_row_and_one_column_selection_control_real_computation": {
           "调用行": [
@@ -16367,11 +16969,24 @@
             429,
             430
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17scopeowners1": {
+              "passed": 1
+            },
+            "k17scopeowners2": {
+              "passed": 1
+            },
+            "k17scopeowners3": {
+              "passed": 1
+            },
+            "k17sourceclaims1": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_trusted_publication_runtime.py::test_describe_statistics_keep_exact_field_identity_and_do_not_invent_other_statistics": {
           "调用行": [
-            615
+            618
           ],
           "本批结果": {}
         },
@@ -16831,6 +17446,12 @@
         "tests/test_publication_joint_conditions.py::test_original_c06_normal_same_unknown_observation_and_saved_answer[unparseable]"
       ],
       "上述节点本轮定点结果": {
+        "k17review62a": {
+          "passed": 2
+        },
+        "k17review62b": {
+          "passed": 2
+        },
         "k17scope2": {
           "passed": 2,
           "failed": 2
@@ -16942,6 +17563,12 @@
             39
           ],
           "本批结果": {
+            "k17review62a": {
+              "passed": 2
+            },
+            "k17review62b": {
+              "passed": 2
+            },
             "k17scope2": {
               "passed": 4
             }
@@ -17139,7 +17766,14 @@
         "tests/test_publication_runtime_record_navigation.py::test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_summary[sql_empty]",
         "tests/test_publication_runtime_record_navigation.py::test_normal_analysis_summary_navigation_then_native_delivery_s3_analysis_summary[sql_rows]"
       ],
-      "上述节点本轮定点结果": {},
+      "上述节点本轮定点结果": {
+        "k17review62a": {
+          "failed": 2
+        },
+        "k17review62b": {
+          "failed": 2
+        }
+      },
       "当前直接调用测试": {
         "tests/test_publication_runtime_record_navigation.py::test_analysis_summary_receipt_cannot_complete_data_delivery_s3_analysis_summary": {
           "调用行": [
@@ -18208,6 +18842,9 @@
         "k17countcard2": {
           "passed": 4
         },
+        "k17formulav1": {
+          "failed": 4
+        },
         "k17history1": {
           "passed": 2
         },
@@ -18270,6 +18907,12 @@
         "k17retain5": {
           "passed": 2
         },
+        "k17review62a": {
+          "failed": 12
+        },
+        "k17review62b": {
+          "failed": 12
+        },
         "k17scope1": {
           "failed": 1
         },
@@ -18288,6 +18931,9 @@
         "k17scope5": {
           "failed": 86
         },
+        "k17scopeowners3": {
+          "passed": 1
+        },
         "k17skip0": {
           "passed": 2
         },
@@ -18296,6 +18942,9 @@
         },
         "k17sourcebundle2": {
           "passed": 6
+        },
+        "k17sourceclaims1": {
+          "passed": 1
         },
         "k17sourcewindowall1": {
           "failed": 3,
@@ -18363,7 +19012,7 @@
         },
         "tests/test_publication_runtime_semantics.py::test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveries": {
           "调用行": [
-            1471
+            1493
           ],
           "本批结果": {}
         },
@@ -18383,6 +19032,12 @@
             169
           ],
           "本批结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            },
             "k17scope4": {
               "failed": 11,
               "passed": 4
@@ -18461,7 +19116,14 @@
         "tests/test_publication_runtime_tabular_sources.py::test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart[persist]",
         "tests/test_publication_runtime_tabular_sources.py::test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart[state]"
       ],
-      "上述节点本轮定点结果": {},
+      "上述节点本轮定点结果": {
+        "k17review62a": {
+          "failed": 12
+        },
+        "k17review62b": {
+          "failed": 12
+        }
+      },
       "当前直接调用测试": {
         "tests/test_host_source_grant.py::test_load_data_refuses_an_ungranted_file_by_every_input_path": {
           "调用行": [
@@ -18561,6 +19223,12 @@
         "k17quote3": {
           "failed": 2
         },
+        "k17review62a": {
+          "failed": 1
+        },
+        "k17review62b": {
+          "failed": 1
+        },
         "k17scope2": {
           "passed": 3
         },
@@ -18629,13 +19297,13 @@
         },
         "tests/test_publication_runtime_semantics.py::test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveries": {
           "调用行": [
-            1473
+            1495
           ],
           "本批结果": {}
         },
         "tests/test_publication_runtime_semantics.py::test_recorded_m02_synthesis_scope_does_not_turn_unreadable_data_into_missing": {
           "调用行": [
-            1605
+            1627
           ],
           "本批结果": {}
         },
@@ -19001,6 +19669,12 @@
             "k17quote3": {
               "passed": 2
             },
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
+            },
             "k17scope3": {
               "passed": 2
             }
@@ -19220,6 +19894,9 @@
         },
         "k17scope4": {
           "failed": 2
+        },
+        "k17sourceclaims1": {
+          "passed": 1
         }
       },
       "当前直接调用测试": {
@@ -19252,7 +19929,14 @@
             183,
             188
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            }
+          }
         },
         "tests/test_evidence_receipts.py::test_evidence_record_rejects_a_tool_not_executed_in_the_current_turn": {
           "调用行": [
@@ -19296,7 +19980,7 @@
         },
         "tests/test_publication_runtime_semantics.py::test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveries": {
           "调用行": [
-            1478
+            1500
           ],
           "本批结果": {}
         },
@@ -19525,6 +20209,17 @@
         "k17countcard2": {
           "passed": 1
         },
+        "k17formulav1": {
+          "failed": 2
+        },
+        "k17review62a": {
+          "failed": 1,
+          "passed": 1
+        },
+        "k17review62b": {
+          "failed": 1,
+          "passed": 1
+        },
         "k17scope2": {
           "failed": 2
         },
@@ -19538,6 +20233,9 @@
           "passed": 1
         },
         "k17sourcebundle2": {
+          "passed": 1
+        },
+        "k17sourceclaims1": {
           "passed": 1
         },
         "k17sourcewindowall1": {
@@ -19555,7 +20253,14 @@
           "调用行": [
             178
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            }
+          }
         },
         "tests/test_source_read_scope.py::test_reload_of_a_changed_file_is_an_explicit_new_version": {
           "调用行": [
@@ -19565,21 +20270,57 @@
         },
         "tests/test_upload_object_admission.py::test_real_reload_receipt_consumes_choice_before_the_original_business_replacement": {
           "调用行": [
-            126
+            125
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17inputs2": {
+              "passed": 1
+            },
+            "k17inputs3": {
+              "passed": 1
+            },
+            "k17inputs4": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_upload_object_admission.py::test_external_upload_during_input_is_retained_without_restoring_old_business_authority": {
           "调用行": [
-            373
+            367
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17inputs2": {
+              "failed": 1
+            },
+            "k17inputs3": {
+              "failed": 1
+            },
+            "k17inputs4": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_upload_object_admission.py::test_existing_business_real_persistence_failure_rolls_back_input_files_state_and_scope": {
           "调用行": [
-            444
+            440
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17inputs2": {
+              "passed": 1
+            },
+            "k17inputs3": {
+              "passed": 1
+            },
+            "k17inputs4": {
+              "passed": 1
+            },
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_upload_object_binding.py::test_object_selection_records_only_and_selected_other_preserves_original_m06_answer": {
           "调用行": [
@@ -20085,6 +20826,12 @@
             },
             "k17quote3": {
               "passed": 2
+            },
+            "k17review62a": {
+              "passed": 1
+            },
+            "k17review62b": {
+              "passed": 1
             },
             "k17scope3": {
               "passed": 2
@@ -20865,6 +21612,9 @@
         "k17diag4": {
           "failed": 1
         },
+        "k17formulav1": {
+          "failed": 1
+        },
         "k17hyprelation1": {
           "failed": 4
         },
@@ -20914,6 +21664,14 @@
         "k17retain5": {
           "passed": 3
         },
+        "k17review62a": {
+          "failed": 13,
+          "passed": 1
+        },
+        "k17review62b": {
+          "failed": 13,
+          "passed": 1
+        },
         "k17scope2": {
           "failed": 16
         },
@@ -20929,11 +21687,23 @@
         "k17scope6": {
           "failed": 1
         },
+        "k17scopeowners1": {
+          "failed": 1
+        },
+        "k17scopeowners2": {
+          "passed": 1
+        },
+        "k17scopeowners3": {
+          "passed": 1
+        },
         "k17sourcebundle1": {
           "passed": 3
         },
         "k17sourcebundle2": {
           "passed": 3
+        },
+        "k17sourceclaims1": {
+          "passed": 2
         },
         "k17sourcewindowall1": {
           "failed": 3
@@ -21019,6 +21789,12 @@
         "tests/test_slice3_request_scope.py::test_original_ac38_o01_o02_normal_fixed_sizes_bound_calls_and_preserve_details[small]"
       ],
       "上述节点本轮定点结果": {
+        "k17review62a": {
+          "passed": 2
+        },
+        "k17review62b": {
+          "passed": 2
+        },
         "k17scope2": {
           "passed": 1,
           "failed": 1
@@ -21364,6 +22140,9 @@
         "tests/test_upload_object_binding.py::test_single_business_same_full_identity_used_by_second_real_business_requires_original_card"
       ],
       "上述节点本轮定点结果": {
+        "k17formulav1": {
+          "failed": 4
+        },
         "k17joint0": {
           "passed": 1
         },
@@ -21382,6 +22161,12 @@
         "k17retain5": {
           "passed": 1
         },
+        "k17review62a": {
+          "failed": 2
+        },
+        "k17review62b": {
+          "failed": 2
+        },
         "k17scope1": {
           "failed": 1
         },
@@ -21396,6 +22181,9 @@
         },
         "k17scope5": {
           "failed": 28
+        },
+        "k17sourceclaims1": {
+          "passed": 1
         }
       },
       "当前直接调用测试": {
@@ -21416,7 +22204,14 @@
             171,
             180
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17review62a": {
+              "failed": 1
+            },
+            "k17review62b": {
+              "failed": 1
+            }
+          }
         },
         "tests/test_field_decision_roles.py::test_nonnull_count_preserves_presence_and_every_actual_grouping_use": {
           "调用行": [
@@ -21923,6 +22718,12 @@
         "tests/test_publication_runtime_scenarios.py::test_normal_app_model_scenario_reuses_actual_trained_model_and_persists"
       ],
       "上述节点本轮定点结果": {
+        "k17review62a": {
+          "failed": 2
+        },
+        "k17review62b": {
+          "failed": 2
+        },
         "k17scope2": {
           "failed": 5
         }
@@ -21950,7 +22751,14 @@
           "调用行": [
             532
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17review62a": {
+              "failed": 2
+            },
+            "k17review62b": {
+              "failed": 2
+            }
+          }
         },
         "tests/test_native_publication_models.py::test_optimize_rejects_invalid_basis_or_constraint": {
           "调用行": [
@@ -24973,14 +25781,20 @@
         "位置": 884,
         "原见证处置": "P1-15／P5-24：区分native异常与Loop真实suspended回执、准入与执行时点；核卡实际生成／一次恢复／零未授权效果，不能仅换异常期待。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17review62a": "failed",
+          "k17review62b": "failed"
+        }
       },
       {
         "原失败": "tests/test_interaction.py::TestCliSuspensionHandling::test_invalid_questions_json_is_rejected_before_suspension",
         "位置": 885,
         "原见证处置": "P1-15／P5-24：区分native异常与Loop真实suspended回执、准入与执行时点；核卡实际生成／一次恢复／零未授权效果，不能仅换异常期待。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17review62a": "failed",
+          "k17review62b": "failed"
+        }
       },
       {
         "原失败": "tests/test_interaction.py::TestCliSuspensionHandling::test_options_without_description",
@@ -25304,12 +26118,12 @@
           "failed": 3
         },
         "k17catalog1": {
-          "passed": 2,
-          "failed": 1
+          "failed": 1,
+          "passed": 2
         },
         "k17catalog2": {
-          "passed": 2,
-          "failed": 1
+          "failed": 1,
+          "passed": 2
         },
         "k17catalog3": {
           "passed": 3
@@ -25318,8 +26132,8 @@
           "failed": 1
         },
         "k17clean1": {
-          "failed": 1,
-          "passed": 1
+          "passed": 1,
+          "failed": 1
         },
         "k17clean2": {
           "passed": 2
@@ -25344,6 +26158,9 @@
         },
         "k17exportcarry3": {
           "failed": 1
+        },
+        "k17formulav1": {
+          "failed": 4
         },
         "k17history1": {
           "passed": 2
@@ -25371,8 +26188,8 @@
           "failed": 1
         },
         "k17owners1": {
-          "passed": 3,
-          "failed": 2
+          "failed": 2,
+          "passed": 3
         },
         "k17previewconfirm1": {
           "failed": 18
@@ -25381,8 +26198,8 @@
           "passed": 7
         },
         "k17quote0": {
-          "failed": 3,
-          "passed": 2
+          "passed": 2,
+          "failed": 3
         },
         "k17quote1": {
           "passed": 15,
@@ -25416,6 +26233,17 @@
         "k17retain5": {
           "passed": 4
         },
+        "k17review62a": {
+          "failed": 37,
+          "passed": 12
+        },
+        "k17review62b": {
+          "failed": 36,
+          "passed": 12
+        },
+        "k17reviewadvice1": {
+          "passed": 9
+        },
         "k17scope1": {
           "failed": 58
         },
@@ -25437,6 +26265,15 @@
         "k17scope6": {
           "failed": 1
         },
+        "k17scopeowners1": {
+          "failed": 1
+        },
+        "k17scopeowners2": {
+          "passed": 1
+        },
+        "k17scopeowners3": {
+          "passed": 2
+        },
         "k17skip0": {
           "passed": 2
         },
@@ -25448,6 +26285,9 @@
         },
         "k17sourcebundle2": {
           "passed": 13
+        },
+        "k17sourceclaims1": {
+          "passed": 3
         },
         "k17sourcewindowall1": {
           "failed": 3,
@@ -25510,7 +26350,33 @@
         "保留条件": "稳定namespace和数据对象血缘保，不能用删除管理改写历史归属",
         "涉及入口": "objects UI／API／CLI、session归属"
       }
-    ]
+    ],
+    "开发态按原节点最近终态": {
+      "口径": "各已完成定点按 finished_at 取最近一次同名终态。各批开发树不同，换名承接单列。",
+      "六批原1211": {
+        "passed": 781,
+        "failed": 425,
+        "skipped": 5
+      },
+      "历史失败1638": {
+        "passed": 172,
+        "failed": 405,
+        "本轮无同名终态": 1061
+      },
+      "原评审62": {
+        "k17review62a": {
+          "failed": 48,
+          "passed": 14
+        },
+        "k17review62b": {
+          "passed": 22,
+          "failed": 40
+        }
+      },
+      "本次具名换接": {
+        "tests/test_answer_expressions_variadic.py::test_sum_takes_one_group_only_and_refuses_plain_scalars_or_another_product": "tests/test_answer_expressions_variadic.py::test_sum_refuses_unrelated_curve_operands_and_allows_a_repeated_scalar"
+      }
+    }
   },
   "原范围数据来源": {
     "功能与验收依据": "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md 附录B.0",
@@ -25680,6 +26546,12 @@
         "passed": 12
       }
     },
+    "k17coldreview1": {
+      "位置": "tmp/r/k17coldreview1/result.json",
+      "各节点终态": {
+        "passed": 4
+      }
+    },
     "k17costresume1": {
       "位置": "tmp/r/k17costresume1/result.json",
       "各节点终态": {
@@ -25729,6 +26601,33 @@
         "passed": 2
       }
     },
+    "k17ctxreview1": {
+      "位置": "tmp/r/k17ctxreview1/result.json",
+      "各节点终态": {
+        "passed": 5,
+        "failed": 1
+      }
+    },
+    "k17ctxreview2": {
+      "位置": "tmp/r/k17ctxreview2/result.json",
+      "各节点终态": {
+        "passed": 9,
+        "failed": 1
+      }
+    },
+    "k17ctxreview3": {
+      "位置": "tmp/r/k17ctxreview3/result.json",
+      "各节点终态": {
+        "passed": 9,
+        "failed": 1
+      }
+    },
+    "k17ctxreview4": {
+      "位置": "tmp/r/k17ctxreview4/result.json",
+      "各节点终态": {
+        "passed": 10
+      }
+    },
     "k17curve1": {
       "位置": "tmp/r/k17curve1/result.json",
       "各节点终态": {
@@ -25771,6 +26670,13 @@
       "位置": "tmp/r/k17exportcarry4/result.json",
       "各节点终态": {
         "passed": 12
+      }
+    },
+    "k17formulav1": {
+      "位置": "tmp/r/k17formulav1/result.json",
+      "各节点终态": {
+        "passed": 4,
+        "failed": 4
       }
     },
     "k17grantcount1": {
@@ -25842,6 +26748,32 @@
       "各节点终态": {
         "failed": 1,
         "passed": 1
+      }
+    },
+    "k17inputs1": {
+      "位置": "tmp/r/k17inputs1/result.json",
+      "各节点终态": {
+        "passed": 6
+      }
+    },
+    "k17inputs2": {
+      "位置": "tmp/r/k17inputs2/result.json",
+      "各节点终态": {
+        "passed": 12,
+        "failed": 2
+      }
+    },
+    "k17inputs3": {
+      "位置": "tmp/r/k17inputs3/result.json",
+      "各节点终态": {
+        "passed": 12,
+        "failed": 2
+      }
+    },
+    "k17inputs4": {
+      "位置": "tmp/r/k17inputs4/result.json",
+      "各节点终态": {
+        "passed": 14
       }
     },
     "k17joint0": {
@@ -25988,6 +26920,32 @@
         "passed": 5
       }
     },
+    "k17review62a": {
+      "位置": "tmp/r/k17review62a/result.json",
+      "各节点终态": {
+        "failed": 48,
+        "passed": 14
+      }
+    },
+    "k17review62b": {
+      "位置": "tmp/r/k17review62b/result.json",
+      "各节点终态": {
+        "passed": 22,
+        "failed": 40
+      }
+    },
+    "k17reviewadvice1": {
+      "位置": "tmp/r/k17reviewadvice1/result.json",
+      "各节点终态": {
+        "passed": 10
+      }
+    },
+    "k17reviewroutes1": {
+      "位置": "tmp/r/k17reviewroutes1/result.json",
+      "各节点终态": {
+        "passed": 60
+      }
+    },
     "k17scope1": {
       "位置": "tmp/r/k17scope1/result.json",
       "各节点终态": {
@@ -26032,6 +26990,26 @@
         "failed": 1
       }
     },
+    "k17scopeowners1": {
+      "位置": "tmp/r/k17scopeowners1/result.json",
+      "各节点终态": {
+        "passed": 2,
+        "failed": 1
+      }
+    },
+    "k17scopeowners2": {
+      "位置": "tmp/r/k17scopeowners2/result.json",
+      "各节点终态": {
+        "passed": 19,
+        "failed": 1
+      }
+    },
+    "k17scopeowners3": {
+      "位置": "tmp/r/k17scopeowners3/result.json",
+      "各节点终态": {
+        "passed": 23
+      }
+    },
     "k17skip0": {
       "位置": "tmp/r/k17skip0/result.json",
       "各节点终态": {
@@ -26057,11 +27035,23 @@
         "passed": 78
       }
     },
+    "k17sourceclaims1": {
+      "位置": "tmp/r/k17sourceclaims1/result.json",
+      "各节点终态": {
+        "passed": 15
+      }
+    },
     "k17sourcewindowall1": {
       "位置": "tmp/r/k17sourcewindowall1/result.json",
       "各节点终态": {
         "passed": 28,
         "failed": 8
+      }
+    },
+    "k17webreview1": {
+      "位置": "tmp/r/k17webreview1/result.json",
+      "各节点终态": {
+        "passed": 20
       }
     },
     "k17window1": {
@@ -26095,7 +27085,7 @@
       "failed": 573,
       "skipped": 5
     },
-    "原名缺位且已定位具名承接": 17,
+    "原名缺位且已定位具名承接": 19,
     "原名缺位且仍待逐断言承接": [
       "tests/test_analysis_quality_guard_scope.py::test_finalization_discards_unexecuted_tool_markup_then_allows_one_direct_answer",
       "tests/test_analysis_quality_guard_scope.py::test_finalization_tool_markup_recovery_is_bounded",
@@ -26109,10 +27099,8 @@
       "tests/test_publication_runtime_modes.py::test_s1_failed_predecessor_cannot_unlock_success_dependency",
       "tests/test_publication_runtime_modes.py::test_s1_formal_computation_without_predispatch_plan_is_rejected",
       "tests/test_route_capabilities.py::test_route_missing_required_fields_becomes_exploratory_not_executable",
-      "tests/test_slice6_workbench_minimal.py::test_s3_pending_basis_is_readable_evidence_instead_of_an_opaque_answer_id",
       "tests/test_stage3c0b_execution_scope.py::test_successful_tool_does_not_generically_complete_stage3c0b_task",
       "tests/test_trusted_publication_runtime.py::test_forecast_status_without_forecast_does_not_complete_requirement",
-      "tests/test_trusted_publication_runtime.py::test_workbench_invalidates_only_claims_using_changed_source",
       "tests/test_web_sse_lifecycle.py::test_workbench_header_and_page_shell_have_stable_session_boundaries"
     ],
     "原名缺位且原专属范围已批准退出": [
@@ -27402,7 +28390,7 @@
     "docs/product/2026-11-11-context-and-multiturn-requirements.md": "a53b2bbb2510346dab149c44264ad1d198adb70b233355b71334123ef7aa5b5c",
     "docs/product/data-agent-product-requirements.md": "363c928b676f39ae3cd121bbf77739d970e4216353d6b55116176de0fc03999d",
     "docs/product/trusted-answer-publication-requirements.md": "80ad9a261eb8f489bed15510cb41351d03a8251c33a5c2beb86c769716fd289c",
-    "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md": "636d0ba9643e9270b544d76ca4ef7aa766fdac106fbbb0b2378292b43585013b",
+    "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md": "fe31029c263bfa8e9583b508558343cf40f17eaccfcf5e6dacd5f2b6475bdf06",
     "docs/superpowers/specs/2026-11-16-full-user-chain-repair-design.md": "19a03feddd94dd74b765c3fcf9c8f2e1c66891e9bae8ce091c3f9716209c16da",
     "docs/superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md": "8e45e060d5d9d2f687f5674fccfc66fa4d0aa9b492a0fdc5a082786a83bdc0da",
     "docs/superpowers/validation/2026-09-06-analysis-value-preservation-acceptance.md": "6e2fefc01f6a94deea842507e652713e3dc7d4c8bca67e1921f6f240c6537ab7",

@@ -326,11 +326,15 @@ function chatApp() {
                 // An empty value is a real choice ("not set"), so it is sent as
                 // an empty string rather than omitted or replaced by a tier.
                 body.main_reasoning_effort = this.configModal.main_reasoning_effort || '';
-                await fetch('/api/config', {
+                const response = await fetch('/api/config', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(body),
                 });
+                if (!response.ok) {
+                    const detail = await response.json().catch(() => ({}));
+                    throw new Error(detail.error || `HTTP ${response.status}`);
+                }
                 this.modelName = this.configModal.model_id || this.modelName;
                 this.configModal.show = false;
             } catch (e) {

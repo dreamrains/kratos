@@ -93,17 +93,35 @@ def test_a_tampered_original_identity_is_refused(engine):
         read_answer(loop.session_id, wrong)
 
 
-def test_a_cold_read_returns_the_same_bytes_and_recomputes_nothing(engine):
+def test_a_cold_read_returns_the_same_bytes_and_recomputes_nothing(engine, monkeypatch):
     """Two reads agree byte for byte; no new receipt or calculation appears."""
     from data_agent.agent.publication.accepted_answers import read_answer
 
     loop, cfg = engine
-    first, _second = _publish_two_answers(loop, cfg, "cold_orders")
+    from contextvars import Context
+    from functools import wraps
+    from data_agent.tools.registry import registry
+
+    producer = registry.get("describe_dataset")
+    original = producer.func
+    calls = []
+
+    @wraps(original)
+    def observed(*args, **kwargs):
+        calls.append((args, kwargs))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(producer, "func", observed)
+    first, second = _publish_two_answers(loop, cfg, "cold_orders")
+    assert len(calls) == 2
+    assert [first["value"], second["value"]] == [12, 120]
     receipts_before = len(loop.context.analysis_state.tool_receipts)
-    one = read_answer(loop.session_id, first["reference"])
-    again = read_answer(loop.session_id, first["reference"])
-    assert one == again
-    # Reading is not computing: no receipt was added by the two reads.
+    path = cfg.sessions_resolved / loop.session_id / first["reference"]["path"]
+    persisted = path.read_bytes()
+    for _ in range(2):
+        assert Context().run(read_answer, loop.session_id, first["reference"]) == json.loads(persisted)
+    assert path.read_bytes() == persisted
+    assert len(calls) == 2
     assert len(loop.context.analysis_state.tool_receipts) == receipts_before
 
 
@@ -119,16 +137,22 @@ def test_a_partial_answer_keeps_its_original_gap(engine):
     root = request(loop, "计算 gap_orders 的记录数。",
                    {"kind": "measurement",
                     "scope": {"datasets": ["gap_orders"], "quantity": "rows"}})
-    # No tool ran: the answer can only be partial, and must say so.
+    limitation = "尚未计算：本轮没有取得可核读数。"
+    reviewer = loop.auxiliary_llm_client
+    reviewer.review_texts.add(limitation)
+    reviewer.expected_result_available = False
     snapshot = component_snapshot(loop)
     body, error = component_candidate(loop, snapshot=snapshot, sections=[
         {"requirement_ids": [root["id"]], "parts": [{
-            "kind": "text", "purpose": "explanation",
-            "runs": [{"text": "尚未计算：本轮没有取得可核读数。"}]}]}])
+            "kind": "text", "purpose": "limitation",
+            "runs": [{"text": limitation}]}]}])
     assert error is None, error
     from tests.support.component_drafts import persist_component_answer
     assert persist_component_answer(loop, {"role": "assistant"}, body) is None
     stored = read_answer(loop.session_id,
                          loop.context.analysis_state.accepted_answers[-1])
     outcomes = {row["requirement_id"]: row for row in stored["requirement_outcomes"]}
-    assert outcomes[root["id"]]["status"] != "answered", outcomes
+    assert len(reviewer.audit_requests) == 1
+    assert outcomes[root["id"]]["status"] == "partial", outcomes
+    assert limitation in stored["body"] and stored["body"] == body
+    assert any(row["kind"] == "gap" and row.get("ref") == root["id"] for row in stored["render_trace"])

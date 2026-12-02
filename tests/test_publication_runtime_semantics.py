@@ -591,6 +591,28 @@ def test_semantic_mapping_schedules_current_formula_before_any_model_computation
     assert [r['tool_name'] for r in loop.context.analysis_state.tool_receipts]==['start_analysis']
 
 
+def test_cost_formula_uses_current_response_and_waits_for_its_own_reload(engine):
+    from data_agent.agent.local_analysis_permission import require_current_formula_source
+    from data_agent.agent.publication.contracts import ContractError
+    from data_agent.llm.client import ToolCall
+    from tests.support.publication_runtime import kernel_request_frame
+
+    loop, _ = engine
+    original = "请先确认当前版本的账面净收益公式，再计算"
+    frame = kernel_request_frame(loop, ["ask_user_question"], original)
+    require_current_formula_source(loop, frame, "orders")
+    replacement = ToolCall("reload_orders", "reload_data", {"source": "orders.csv", "name": "orders"})
+    current = kernel_request_frame(loop, ["ask_user_question", "reload_data"], original, proposed=[replacement])
+    with pytest.raises(ContractError) as stale:
+        require_current_formula_source(loop, frame, "orders")
+    assert stale.value.code == "request_frame"
+    with pytest.raises(ContractError) as pending:
+        require_current_formula_source(loop, current, "orders")
+    assert pending.value.code == "source_replacement_pending"
+    assert pending.value.fault_scope == "call" and pending.value.recoverability == "correct_proposal"
+    assert confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id) is None
+
+
 def test_compacted_history_keeps_exact_originals_without_context_kind_filter(engine):
     from data_agent.agent.compact import compact_history,CompactState
     loop,_=engine

@@ -434,7 +434,10 @@ def test_current_products_invalidate_only_the_changed_source(engine):
     state=loop.context.analysis_state
     receipts={r['arguments']['name']:r for r in state.tool_receipts if r['tool_name']=='describe_dataset'}
     originals={name:read_products(state,row)[0] for name,row in receipts.items()}
-    assert originals['independent'] and originals['orders']
+    assert {
+        name: [claim['value'] for claim in claims if claim['target'].get('statistic') == 'rows']
+        for name, claims in originals.items()
+    } == {'independent': [3], 'orders': [12]}
     reference=state.accepted_answers[-1]
     from data_agent.agent.publication.accepted_answers import read_answer
     saved=read_answer(loop.session_id,reference)

@@ -1,33 +1,22 @@
 """Mechanical producer-scope checks: real unit columns, current sources and formula currency."""
-from copy import deepcopy
-from data_agent.agent.publication.contracts import ContractError, encode, digest
-import data_agent.agent.request_context as _owned_request_context
+from data_agent.agent.publication.contracts import ContractError
+from data_agent.agent.request_context import current_request_root
 
 
-
-
-
-
-
-
-def require_current_formula_source(loop, dataset):
-    """A formula cannot bind the old object of a proposed, unfinished reload."""
-    from data_agent.agent.publication.turns import current_turn_owner
-    from data_agent.agent.request_context import current_request_root
-    owner,frame=current_turn_owner()
-    if owner is not loop:deny_action()
-    root=current_request_root(loop.context.analysis_state,loop.messages)
+def require_current_formula_source(loop, frame, dataset):
+    """A formula must use this response's source after any proposed reload."""
+    frame.validate(loop)
     for call in frame.proposed_actions:
-        name=call['name'] if isinstance(call,dict) else call.name
-        args=call['arguments'] if isinstance(call,dict) else call.arguments
-        call_id=call['id'] if isinstance(call,dict) else call.id
-        if name!='reload_data' or args.get('name','main')!=dataset:continue
-        if not any(receipt.get('tool_name')==name and receipt.get('tool_call_id')==call_id
-                and receipt.get('request_requirement_id')==root['id']
-                and loop.context.workspace._receipt_identity_matches(dataset,receipt.get('data_identities',{}).get(dataset))
-                for receipt in loop.context.analysis_state.tool_receipts):
-            raise ContractError('source_replacement_pending','本次实际换源尚未成功，不能确认旧对象上的公式。',
-                fault_scope='call',recoverability='correct_proposal')
+        if call["name"] != "reload_data" or call["arguments"].get("name", "main") != dataset:
+            continue
+        state = loop.context.analysis_state
+        root = current_request_root(state, loop.messages)
+        if not any(receipt.get("tool_name") == "reload_data" and receipt.get("tool_call_id") == call["id"]
+                   and root and receipt.get("request_requirement_id") == root["id"]
+                   and loop.context.workspace._receipt_identity_matches(dataset, receipt.get("data_identities", {}).get(dataset))
+                   for receipt in state.tool_receipts):
+            raise ContractError("source_replacement_pending", "本次实际换源尚未成功，不能确认旧对象上的公式。",
+                                fault_scope="call", recoverability="correct_proposal")
 
 
 def current_analysis_sources(loop, bound):

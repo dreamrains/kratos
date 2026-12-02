@@ -1101,6 +1101,32 @@ async function compactNotificationsStayWithTheirOriginalSession() {
 }
 
 const scenarios = {
+  config_save_refusal: async () => {
+    const app = makeApp();
+    const alerts = [];
+    context.alert = message => alerts.push(message);
+    app.modelName = 'previous';
+    Object.assign(app.configModal, {show: true, model_id: 'requested', main_reasoning_effort: 'invalid'});
+    fetchImpl = async (url, opts) => {
+      assert.strictEqual(url, '/api/config');
+      assert.strictEqual(JSON.parse(opts.body).main_reasoning_effort, 'invalid');
+      return {ok: false, status: 400, json: async () => ({error: '推理强度无效'})};
+    };
+    await app.saveConfig();
+    assert.deepStrictEqual(alerts, ['保存失败：推理强度无效']);
+    assert.strictEqual(app.modelName, 'previous');
+    assert.strictEqual(app.configModal.show, true);
+    assert.strictEqual(app.configModal.saving, false);
+    app.configModal.main_reasoning_effort = 'high';
+    fetchImpl = async (url, opts) => {
+      assert.strictEqual(JSON.parse(opts.body).main_reasoning_effort, 'high');
+      return {ok: true};
+    };
+    await app.saveConfig();
+    assert.strictEqual(app.modelName, 'requested');
+    assert.strictEqual(app.configModal.show, false);
+    assert.strictEqual(alerts.length, 1);
+  },
   compact_notifications: compactNotificationsStayWithTheirOriginalSession,
   missing_session_link:()=>exactSessionInitialization(false),
   unlisted_valid_session_link:()=>exactSessionInitialization(true),
@@ -1168,6 +1194,7 @@ const scenarios = {
 @pytest.mark.parametrize(
     "scenario",
     [
+        "config_save_refusal",
         "compact_notifications",
         "missing_session_link",
         "unlisted_valid_session_link",
@@ -1237,6 +1264,7 @@ def test_page_shell_keeps_chat_scroll_and_connection_errors() -> None:
     assert 'flex-1 min-h-0 overflow-y-auto overscroll-contain' in index_html
     assert 'x-show="connectionError || replyNavigationError"' in index_html
     assert "replyNavigationError || connectionError" in index_html
+    assert "<p>图表加载失败。</p>" in index_html
 
 
 import http.client

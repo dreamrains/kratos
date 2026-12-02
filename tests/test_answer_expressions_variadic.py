@@ -38,7 +38,7 @@ def test_sum_adds_the_points_of_one_curve_and_takes_one_or_more_inputs():
     assert evaluate(expression('sum', *points), catalog)['value'] == Decimal('1.93')
 
 
-def test_sum_takes_one_group_only_and_refuses_plain_scalars_or_another_product():
+def test_sum_refuses_unrelated_curve_operands_and_allows_a_repeated_scalar():
     catalog, points = _points()
     fit = reference(catalog, 'fit', [0, 'parameters', 'a'])
 
@@ -55,13 +55,15 @@ def test_sum_takes_one_group_only_and_refuses_plain_scalars_or_another_product()
     with pytest.raises(ContractError) as refused:
         evaluate(expression('sum', points[0], other), catalog)
     assert _code(refused, 'operand')
-    # a plain scalar has no arithmetic group and cannot be added to anything
+    # The same offered scalar has a known unit and source. Repeating it is
+    # an explicit sum, including when it is not a fitted-curve coordinate.
     plain = build_reference_catalog([{'id': 'a', 'label': 'a', 'value': 120, 'unit': '元',
                                       'basis_refs': [{'result_path': []}], 'scope': {}}])
     (slot,) = [ref for ref, row in plain.items() if row['kind'] == 'quantity']
-    with pytest.raises(ContractError) as refused:
-        evaluate(expression('sum', {'ref': slot}, {'ref': slot}), plain)
-    assert _code(refused, 'operand')
+    repeated = evaluate(expression('sum', {'ref': slot}, {'ref': slot}), plain)
+    assert repeated['value'] == repeated['low'] == repeated['high'] == Decimal(240)
+    assert repeated['dimension'] == ('known', '元') and repeated['unit'] == 'raw'
+    assert set(repeated['refs']) == {slot}
 
 
 def test_product_multiplies_real_values_and_invents_no_unit():

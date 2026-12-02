@@ -21,18 +21,17 @@ def _original_answers(loop, cfg):
 def _external_upload_input(loop, amount, filename):
     """An independent real writer, through the current upload and input owners."""
     from contextvars import Context
-    from data_agent.agent.loop import AgentLoop
-    from data_agent.llm.client import ToolCall
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.agent.context import use_agent_context
     from tests.support.publication_runtime import native_operation_request,native_tool_receipt
     from tests.test_upload_object_binding import _single_business_upload
     def ingest():
-        writer=AgentLoop(client=object(),session_id=loop.session_id,auxiliary_llm_client=object())
-        writer._restore_workspace()
-        ticket=_single_business_upload(writer,amount,filename)
-        args={'source':'upload:'+ticket.upload_id,'name':'external_input'}
-        native_operation_request(writer,'Load the independent external-input.csv as external_input; preserve every prior source.',['load_data'])
-        author = loop.auxiliary_llm_client or loop.client
-        receipt,result=native_tool_receipt(writer,'registry','load_data',args)
+        writer = AgentManager(client_factory=lambda **_: object(), auxiliary_client_factory=object).get_or_create(session_id=loop.session_id)
+        with use_agent_context(writer.context):
+            ticket=_single_business_upload(writer,amount,filename)
+            args={'source':'upload:'+ticket.upload_id,'name':'external_input'}
+            native_operation_request(writer,'Load the independent external-input.csv as external_input; preserve every prior source.',['load_data'])
+            receipt,result=native_tool_receipt(writer,'registry','load_data',args)
         # Materialize the independent writer's actual new durable objects in
         # the live host; this grants no access to the active model request.
         before=loop.context.workspace._publication_source_identities()
@@ -183,19 +182,11 @@ def _assert_dispatches_unchanged(loop,originals):
         assert original['path'].read_bytes()==original['raw']
 
 
-def _authorize_existing_business_input(loop, tool, arguments):
-    from data_agent.llm.client import ToolCall
+def _continue_original_business(loop):
     from tests.support.publication_runtime import native_tool_receipt
 
-    import hashlib
-    from pathlib import Path
-    scope=loop.context.workspace_scope
-    owner=loop.context.analysis_state.active_business_requirement_id
-    assert scope.phase=='idle' and not scope.allowed_datasets and owner
-    files=[]
-    if tool in {'load_data','reload_data'}:
-        path=Path(arguments['source'])
-        files=[{'path':str(path),'sha256':'sha256:'+hashlib.sha256(path.read_bytes()).hexdigest()}]
+    owner = loop.context.analysis_state.active_business_requirement_id
+    assert owner and loop.context.workspace_scope.phase == 'idle' and not loop.context.workspace_scope.allowed_datasets
     rid,result=native_tool_receipt(loop,'automatic','continue_analysis',{'task_id':owner})
     assert rid and result['status']=='continued' and result['business_requirement_id']==owner
     assert loop.context.workspace_scope.phase=='execution'
@@ -241,11 +232,12 @@ def test_existing_business_input_success_or_real_failure_preserves_original_auth
     original_dispatches=_original_dispatches(loop)
     original_identities = deepcopy(loop.context.workspace._publication_source_identities())
     originals = _original_answers(loop, cfg)
-    source = cfg.workspace_resolved/'input-transaction.csv'
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    source = cfg.data_dir / 'input-transaction.csv'
     source.write_bytes(b'' if failed_input else b'amount\n200\n')
     target = 'm06_promo' if tool=='reload_data' else 'input_query' if tool=='load_sql' else 'input_new'
     if tool=='load_sql':
-        database = cfg.workspace_resolved/'input-transaction.sqlite'
+        database = cfg.data_dir / 'input-transaction.sqlite'
         with sqlite3.connect(database) as connection:
             connection.execute('CREATE TABLE input_values(amount INTEGER)')
             connection.execute('INSERT INTO input_values VALUES (200)')
@@ -256,7 +248,7 @@ def test_existing_business_input_success_or_real_failure_preserves_original_auth
     named_input = database.name+': '+arguments['query'] if tool=='load_sql' else source.name
     content = 'Continue the original m06_promo business, then '+tool+' '+named_input+' into '+target+'; keep all original data, versions and answers.'
     current = prepare_original_request(loop, content)
-    _authorize_existing_business_input(loop, tool, arguments)
+    _continue_original_business(loop)
     state=loop.context.analysis_state
     receipt_id, result = native_tool_receipt(loop, route, tool, arguments)
     assert _original_answers(loop, cfg) == originals
@@ -290,9 +282,10 @@ def test_real_external_upload_after_frame_rejects_input_without_another_transiti
     loop, cfg = engine
     first = _single_business_upload(loop, 100, 'original-input.csv')
     _single_business_publish(loop, first, 100, initial=True)
-    source = cfg.workspace_resolved/'input-transaction.csv';source.write_bytes(b'amount\n200\n')
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    source = cfg.data_dir / 'input-transaction.csv';source.write_bytes(b'amount\n200\n')
     prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+' and retain every original answer.')
-    _authorize_existing_business_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
+    _continue_original_business(loop)
     state=loop.context.analysis_state
     frame = kernel_request_frame(loop, ['reload_data'])
     external,external_receipt,external_result = _external_upload_input(loop, 300, 'external-input.csv')
@@ -326,9 +319,10 @@ def test_external_upload_during_input_is_retained_without_restoring_old_business
     first = _single_business_upload(loop, 100, 'original-input.csv')
     _single_business_publish(loop, first, 100, initial=True)
     originals = _original_answers(loop, cfg)
-    source = cfg.workspace_resolved/'input-transaction.csv';source.write_bytes(b'amount\n200\n')
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    source = cfg.data_dir / 'input-transaction.csv';source.write_bytes(b'amount\n200\n')
     prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+' and retain every original answer.')
-    _authorize_existing_business_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
+    _continue_original_business(loop)
     state=loop.context.analysis_state
     definition = registry.get('reload_data');producer = definition.func;external=[];loaded=[]
     read_csv = data_io.pd.read_csv
@@ -401,9 +395,11 @@ def test_existing_business_real_persistence_failure_rolls_back_input_files_state
     original_scope = loop.context.workspace_scope
     original_identities = deepcopy(loop.context.workspace._publication_source_identities())
     originals = _original_answers(loop, cfg)
-    source = cfg.workspace_resolved/'input-persistence.csv';source.write_bytes(b'amount\n200\n')
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    source = cfg.data_dir / 'input-persistence.csv'
+    source.write_bytes(b'amount\n200\n')
     current = prepare_original_request(loop, 'Continue the original business and reload m06_promo from '+source.name+'; keep the original source, plan and answers if persistence fails.')
-    _authorize_existing_business_input(loop, 'reload_data', {'source':str(source),'name':'m06_promo'})
+    _continue_original_business(loop)
     state=loop.context.analysis_state
     sdir = cfg.sessions_resolved/loop.session_id
     trust_fields = ('dataset_contracts','cleaning_logs','preview_digests','route_proposals',

@@ -5,8 +5,9 @@ verified rather than rebuilt. Each witness below states one property and observe
 it directly; anything the repository cannot show mechanically is reported as
 unassessed rather than claimed.
 """
+import json
+
 import pandas as pd
-import pytest
 
 from tests.test_trusted_publication_semantics import engine  # noqa: F401
 
@@ -81,44 +82,25 @@ def test_a_partial_request_is_never_recorded_as_answered(engine):
                if "lifecycle_status" in r), "an unpublished request is not answered"
 
 
-def _captured_requests(monkeypatch, loop, turns):
-    """Run real turns over a local fixed transport and return every SDK request."""
-    from copy import deepcopy
-    from types import SimpleNamespace as NS
-
-    from data_agent.llm.client import LLMClient
-    from data_agent.llm.request_policy import ONE_SHOT
+def _captured_requests(loop, question):
+    """Capture one complete main-author turn at the actual SDK boundary."""
     from tests.support.publication_runtime import _NativeProductModel
+    from tests.test_n2_multiturn_context import fixed_client
 
-    class Recorder(_NativeProductModel):
-        pass
+    author = _NativeProductModel(question, "orders", "describe_dataset",
+        {"name": "orders", "record_count": True, "sum_columns": []},
+        [{"kind": "measurement", "scope": {"datasets": ["orders"], "quantity": "rows"}}])
+    requests = []
+    loop.client = loop.auxiliary_llm_client = fixed_client(author, requests)
+    previous = len(loop.context.analysis_state.accepted_answers)
+    events = list(loop.stream_turn(question))
+    assert not any(e["type"] in {"suspended", "error"} for e in events), events
+    assert len(loop.context.analysis_state.accepted_answers) == previous + 1
+    return [r for r in requests if r["purpose"] == "main"]
 
-    model = Recorder("计算 orders 的记录数。", "orders", "describe_dataset",
-                     {"name": "orders", "record_count": True, "sum_columns": []},
-                     [{"kind": "measurement",
-                       "scope": {"datasets": ["orders"], "quantity": "rows"}}])
-    seen = []
 
-    def transport(**kwargs):
-        seen.append(deepcopy({key: value for key, value in kwargs.items()
-                              if key not in {"api_key", "api_base"}}))
-        messages = kwargs.get("messages") or []
-        system = messages[0].get("content", "") if messages else ""
-        response = model.chat(messages, system=system, tools=kwargs.get("tools"))
-        calls = [NS(id=call.id, function=NS(name=call.name,
-                                            arguments=json.dumps(call.arguments, ensure_ascii=False)))
-                 for call in (response.tool_calls or [])]
-        return NS(choices=[NS(message=NS(content=response.text or "", tool_calls=calls),
-                             finish_reason="tool_calls" if calls else "stop")],
-                  usage={"prompt_tokens": 100, "completion_tokens": 20})
-
-    client = LLMClient(model_id="private/ctx-audit", max_tokens=4096,
-                       transport=transport, request_policy=ONE_SHOT)
-    loop.client = client
-    loop.auxiliary_llm_client = client.for_purpose()
-    for message in turns:
-        list(loop.stream_turn(message))
-    return seen
+def _system(request):
+    return next(m["content"] for m in request["messages"] if m["role"] == "system")
 
 
 def test_the_instruction_and_schema_are_stable_across_a_changed_state(engine):
@@ -129,26 +111,27 @@ def test_the_instruction_and_schema_are_stable_across_a_changed_state(engine):
     the tool schema; those must stay byte-identical, and the per-turn state
     must actually change (otherwise this proves nothing).
     """
-    import json
-
     from tests.support.publication_inputs import persist_original_data
 
     loop, _ = engine
     persist_original_data(loop, "orders", pd.DataFrame({"amount": [10] * 12}))
-    seen = _captured_requests(None, loop,
-                              ["计算 orders 的记录数。", "再确认一次 orders 的记录数。"])
-    assert len(seen) >= 2, seen
+    first_turn = _captured_requests(loop, "计算 orders 的记录数。")
+    initial = _captured_requests(loop, "计算 orders 的记录数。")
+    followup = _captured_requests(loop, "再确认一次 orders 的记录数。")
 
     def parts(request):
-        messages = request.get("messages") or []
-        system = next((m.get("content", "") for m in messages
-                       if m.get("role") == "system"), "")
-        # The standing instruction is the leading paragraph of the system text
-        # up to the first contract block; it does not carry this turn's state.
-        instruction = system.split("</accepted_answer_contract>", 1)[0]
-        return instruction, json.dumps(request.get("tools") or [], sort_keys=True), system
+        system = _system(request)
+        prefix, delimiter, _ = system.partition("<untrusted_session_context>")
+        assert delimiter and prefix.strip()
+        contract = system.split("<accepted_answer_contract>", 1)[1].split("</accepted_answer_contract>", 1)[0]
+        assert contract.strip() and request["tools"]
+        return (prefix, contract), json.dumps(request["tools"], sort_keys=True), system
 
-    first, second = parts(seen[0]), parts(seen[1])
+    old_tools = {t["function"]["name"]: t for t in first_turn[0]["tools"]}
+    with_history = {t["function"]["name"]: t for t in initial[0]["tools"]}
+    assert with_history.keys() - old_tools.keys() == {"read_file", "continue_analysis", "withdraw_current_analysis"}
+    assert old_tools == {k: with_history[k] for k in old_tools}
+    first, second = parts(initial[0]), parts(followup[0])
     # Standing instruction: identical bytes across the two turns.
     assert first[0] == second[0], (len(first[0]), len(second[0]))
     # Tool schema: identical bytes; this is request data, not a cache claim.
@@ -160,27 +143,28 @@ def test_the_instruction_and_schema_are_stable_across_a_changed_state(engine):
 
 def test_replacing_the_source_changes_the_request_state(engine):
     """A different source produces a different request state, not a stale copy."""
-    import json
-
     from tests.support.publication_inputs import persist_original_data
 
     loop, _ = engine
     persist_original_data(loop, "orders", pd.DataFrame({"amount": [10] * 12}))
-    first = _captured_requests(None, loop, ["计算 orders 的记录数。"])
-    assert first, "the first turn must emit a request"
+    question = "计算 orders 的记录数。"
 
-    def state_of(request):
-        messages = request.get("messages") or []
-        system = next((m.get("content", "") for m in messages
-                       if m.get("role") == "system"), "")
-        return system
+    def current_count(requests):
+        view = json.loads(_system(requests[-1]).split("</accepted_answer_contract>\n", 1)[1])
+        targets = view["catalog_context"]["targets"]
+        offered = {slot["ref"] for slot in view["product_slots"].values() if slot["kind"] == "claim"}
+        rows = [dict(zip(view["claim_fields"], row)) for row in view["claims"]]
+        current, = [row for row in rows if row["id"] in offered and
+                    targets[row["target_ref"]].get("statistic") == "rows"]
+        return current["id"], current["value"]
 
-    before = state_of(first[0])
+    first = _captured_requests(loop, question)
+    assert "- orders: 12 rows x 1 cols, columns: amount" in _system(first[0])
+    first_id, first_count = current_count(first)
     from tests.support.source_units import changed_original_data
     with changed_original_data(loop, "orders", pd.DataFrame({"amount": [7] * 5})) as reopened:
-        second = _captured_requests(None, reopened, ["再计算 orders 的记录数。"])
-    assert second, "the replaced turn must emit a request"
-    after = state_of(second[0])
-    # The request content tracks the current data, so a replaced source is a
-    # different state rather than the previous one repeated.
-    assert before != after
+        second = _captured_requests(reopened, question)
+        assert "- orders: 5 rows x 1 cols, columns: amount" in _system(second[0])
+        second_id, second_count = current_count(second)
+    assert first_id != second_id
+    assert (first_count, second_count) == (12, 5)

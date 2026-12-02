@@ -393,6 +393,9 @@ def _three_original_hypothesis_requests(engine):
     trend=('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})
     for content,actions in zip(originals,[[('continue_analysis',{}),trend],[('continue_analysis',{}),trend],[('continue_analysis',{})]]):
         model=Model(actions);model.current_content=content;loop.client=loop.auxiliary_llm_client=model
+        if content == originals[1]:
+            model.terminal_content = [{"purpose": "limitation",
+                "text": "需要区分订单量因果影响。当前只观测到 amount 的描述性趋势，尚未核实订单量的独立影响。"}]
         before=len(loop.context.analysis_state.accepted_answers)
         observed_turn(loop,content)
         assert len(loop.context.analysis_state.accepted_answers)==before+1 and len(model.audit_requests)==1
@@ -425,7 +428,10 @@ def test_three_original_hypothesis_requests_keep_exact_facts_relations_and_reada
     request_trace=next(t for t in a['render_trace'] if t['kind']=='gap' and t.get('ref')==root['id'])
     explanation=rendered_text(a,request_trace)
     assert explanation and explanation not in {ref['answer_id'] for ref in state.accepted_answers}
-    assert '需要区分订单量因果影响' in explanation and ('未核' in explanation or '未完成' in explanation)
+    note, = [rendered_text(a, row) for row in accepted_render_rows(a, {"text"}, visible=True)
+             if "订单量的独立影响" in rendered_text(a, row)]
+    assert note == "需要区分订单量因果影响。当前只观测到 amount 的描述性趋势，尚未核实订单量的独立影响。"
+    assert note in a["body"] and "部分完成" in explanation
     assert '候选解释：orders cause amount changes' in rendered_text(a,r) and '未决' in rendered_text(a,r)
     before={cfg.sessions_resolved/loop.session_id/ref['path']:(cfg.sessions_resolved/loop.session_id/ref['path']).read_bytes() for ref in state.accepted_answers}
     app=create_app();app.config['agent_manager']=AgentManager(client_factory=lambda **_:object())

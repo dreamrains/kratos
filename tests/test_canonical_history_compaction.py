@@ -549,7 +549,8 @@ def test_archive_prefix_requires_verified_codec_and_complete_range(tmp_path, mon
 
 
 @pytest.mark.parametrize('status', ['running','cancelling','unknown'])
-def test_branch_never_forks_an_active_or_unknown_run(tmp_path, monkeypatch, status):
+@pytest.mark.parametrize('action', ['branch', 'compact'])
+def test_session_history_edit_refuses_active_or_unknown_run(tmp_path, monkeypatch, status, action):
     from data_agent.web.run_state import RunStates
     sessions = _use_session_root(monkeypatch, tmp_path)
     messages = [{'role':'user','content':'保留原请求','request_id':'original'}]
@@ -565,7 +566,13 @@ def test_branch_never_forks_an_active_or_unknown_run(tmp_path, monkeypatch, stat
     originals = {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()}
     app = _sessions_app(None)
     app.config['agent_manager'].runs = runs
-    response = app.test_client().post('/api/sessions/busy_rewind/branch', json={'through_round':1})
+    if action == 'branch':
+        response = app.test_client().post('/api/sessions/busy_rewind/branch', json={'through_round':1})
+    else:
+        from data_agent.web.blueprints.commands import commands_bp
+        app.register_blueprint(commands_bp, url_prefix='/api')
+        # The manager has no model or restore method: the refusal must precede both.
+        response = app.test_client().post('/api/compact', json={'session_id':'busy_rewind'})
     assert response.status_code == 409 and response.json['error'] == 'session_busy'
     assert {p.relative_to(own):p.read_bytes() for p in own.rglob('*') if p.is_file()} == originals
     assert history.load_canonical_history('busy_rewind').messages == messages

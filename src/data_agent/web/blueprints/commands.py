@@ -56,9 +56,14 @@ def compact_context():
 
     manager = current_app.config["agent_manager"]
     agent_loop = manager.get(session_id)
+    if not agent_loop and not load_session(session_id):
+        return jsonify({"error": f"Session {session_id} not found"}), 404
+    runs = getattr(manager, "runs", None)
+    run = runs.snapshot(session_id) if runs is not None else {}
+    if run.get("status") in {"running", "cancelling", "unknown"}:
+        return jsonify({"error": "session_busy", "run_state": run,
+                        "message": "会话仍在执行、停止中或运行状态未确定，未压缩上下文。"}), 409
     if not agent_loop:
-        if not load_session(session_id):
-            return jsonify({"error": f"Session {session_id} not found"}), 404
         agent_loop = manager.get_or_create(session_id=session_id)
 
     snapshot = load_canonical_history(session_id)
