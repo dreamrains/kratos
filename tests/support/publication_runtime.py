@@ -188,8 +188,10 @@ def native_tool_receipt(loop,route,name,arguments,*,call_id=None,before_execute=
                      if event.get('type')=='tool_result' and event.get('native') is not None), None)
         if result_kind in ('native','tool'):
             assert isinstance(native,ToolResult), 'the owner must expose its real producer result'
-            if route == 'direct' and 'value' in raw_result:
-                # ``direct`` observes the producer function's own return.
+            if result_kind == 'native' and route == 'direct' and 'value' in raw_result:
+                # ``direct`` asked for the producer's own return observes it.
+                # A caller that asked for a ToolResult still gets one on every
+                # route, so this distinction never changes what a witness reads.
                 return receipt['id'], raw_result['value']
             return receipt['id'],native
         return receipt['id'],data

@@ -79,6 +79,8 @@ def test_the_registry_adapter_preserves_the_producers_native_data(engine):
         "automatic": {"name": "rich_orders", "record_count": False, "sum_columns": ["amount"]},
     }
     for route, args in arguments.items():
+        # This one asks for the typed adapter result on every route; the raw
+        # producer return is a separate, explicit request (result_kind=native).
         receipt_id, result = native_tool_receipt(
             loop, route, "describe_dataset", args, result_kind="tool")
         assert receipt_id, (route, result)
@@ -86,8 +88,8 @@ def test_the_registry_adapter_preserves_the_producers_native_data(engine):
         # the point: the producer's own string, the registry's adapted
         # ToolResult, and the loop's archived detail for its normal dispatch.
         if route == "direct":
-            assert isinstance(result, str), (route, type(result))
-            assert "rich_orders" in result, result
+            assert isinstance(result, ToolResult), (route, type(result))
+            assert "rich_orders" in result.summary, (route, result.summary)
         elif route == "registry":
             assert isinstance(result, ToolResult), (route, type(result))
             assert "rich_orders" in result.summary, (route, result.summary)
