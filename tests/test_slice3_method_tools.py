@@ -215,6 +215,8 @@ def test_f2_explicit_population_and_maturity_columns_reach_same_original_curve(e
         for permitted in (True,False):
             all_paths=[[*method_path,key] for key in ('method','status','effective_n','observed_x_range')]+[['label']]
             all_paths += [[*method_path,'configuration',key] for key in method['configuration']]
+            if selected is leaf:
+                all_paths.append(['target','curve_point','n_observed'])
             paths={selected['id']:all_paths if permitted else []}
             renderer=Renderer(product_detail_paths=paths)
             renderer.bind_products([poisoned])
@@ -222,8 +224,15 @@ def test_f2_explicit_population_and_maturity_columns_reach_same_original_curve(e
             shown=renderer.body
             assert all(marker not in shown for marker in ('PRIVATE_POPULATION_Alice','PRIVATE_GRAIN_Alice','PRIVATE_PARAMETER_Alice','PRIVATE_OTHER_Alice'))
             assert ('实际观测 x 范围：1 至 7' in shown)==permitted
-            assert ('原完整方法依据保留' in shown)==(not permitted)
-            if permitted:assert '纳入坐标点数' in shown and has_number(shown,'纳入坐标点数',7) and '日历日期或采集截止' in shown
+            if selected is whole:
+                assert ('原完整方法依据保留' in shown)==(not permitted)
+            elif not permitted:
+                assert '必要详情尚未完整交付' in shown
+            if permitted and selected is whole:
+                assert has_number(shown,'纳入坐标点数',7) and '日历日期或采集截止' in shown
+            if selected is leaf:
+                assert '| 纳入坐标点数 |' not in shown
+                assert (f'| 该点实际纳入观测数 | {counts[-1]} |' in shown) == permitted
             slots=presentation_slots({'claims':[poisoned],'artifacts':[],'effects':[]},
                 {'p':{'kind':'claim','ref':selected['id']}},identity='isolated_curve',product_detail_paths=paths)
             assert any(row['path']==['limitations',2] for row in slots)==permitted

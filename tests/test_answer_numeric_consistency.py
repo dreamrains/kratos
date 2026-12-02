@@ -1,6 +1,8 @@
 from tests.support.publication_inputs import persist_original_data
 from data_agent.agent.publication.snapshots import freeze_host_snapshot
 from tests.support.component_drafts import component_candidate, component_snapshot
+import pytest
+from tests.test_shared_contract_normal_chains import engine as http_engine
 import json as _component_json
 from tests.support.component_drafts import compose_component
 from data_agent.agent.publication.contracts import SCHEMA as CURRENT_ANSWER_SCHEMA
@@ -68,12 +70,14 @@ def _derived(operation, refs, result, unit, *, scenario=False):
     }
 
 
-def test_ac22_bound_product_rejects_tenfold_display_and_accepts_integer_rounding(engine):
-    _actual_product(engine,"0.051",1142,"1.14万人")
+@pytest.mark.parametrize("incorrect", [False, True])
+def test_ac22_bound_product_rejects_tenfold_display_and_accepts_integer_rounding(http_engine,tmp_path,incorrect):
+    _actual_product(http_engine,tmp_path,incorrect,"0.051",1142,"1.14万人")
 
 
-def test_ac23_small_rate_product_rejects_3200_and_accepts_317(engine):
-    _actual_product(engine,"0.01417",317,"3200人")
+@pytest.mark.parametrize("incorrect", [False, True])
+def test_ac23_small_rate_product_rejects_3200_and_accepts_317(http_engine,tmp_path,incorrect):
+    _actual_product(http_engine,tmp_path,incorrect,"0.01417",317,"3200人")
 
 
 def test_ac24_percentage_points_and_relative_percent_are_different_operations():
@@ -170,38 +174,50 @@ def test_ac29_multiple_issue_classes_are_returned_together(engine):
     assert error is None and loop._accepted_answer['requirement_outcomes'][0]['status']=='answered'
 
 
-def _actual_product(engine,rate,expected_rounded,wrong_display):
+def _actual_product(engine,tmp_path,incorrect,rate,expected_rounded,wrong_display):
     from decimal import Decimal
     import pandas as pd
     from data_agent.agent.publication.contracts import encode
-    from data_agent.agent.publication.service import PublicationService
-    from tests.test_trusted_publication_runtime import request,draft
-    from tests.test_trusted_publication_semantics import execute
-    loop,_=engine
-    persist_original_data(loop,"population",pd.DataFrame({"population":[22400],"rate":[float(rate)]}))
-    request(loop,"计算当前留存人数示例",{'kind': 'table', 'scope': {'datasets': ['population']}})
-    execute(loop,"run_python",{"code":"df=get_dataset('population')\nvalue=float(df['population'].iloc[0])*float(df['rate'].iloc[0])\nresult={'summary':{'rounded_count':round(value),'raw_product':value}}\nresult",
-        "inputs":["population"],"outputs":[{"key":"summary","kind":"table"}]})
-    snapshot=component_snapshot(loop);host=snapshot.as_dict();cid=host["claims"][0]["id"];rid=host["requirements"][0]["id"]
-    from data_agent.agent.publication.deliveries import project_deliveries
-    from data_agent.agent.publication.turns import terminal_tool_definition
-    from data_agent.tools.registry import ToolDefinition
-    owner=loop.context.analysis_state.answer_requirements[0]
-    _,projected=project_deliveries(loop.context.analysis_state.answer_requirements,host['claims'])
-    from data_agent.agent.request_requirements import business_delivery_proposals
-    delivery,=business_delivery_proposals(owner)
-    gap=projected[delivery['id']]['gap']
-    assert gap and gap['status']=='evidence_insufficient'
-    snapshot=component_snapshot(loop,bindings={rid:{'claim_ids':host['requirements'][0]['claim_ids'],'gap':gap}})
-    host=snapshot.as_dict()
-    value=host["claims"][0]["value"]
-    assert value["rounded_count"]==expected_rounded==round(Decimal(22400)*Decimal(rate))
-    assert abs(Decimal(str(value["raw_product"]))-Decimal(22400)*Decimal(rate))<Decimal("0.000000001")
-    attack={'content':[{'purpose':'interpretation','runs':[{'ref':'current_quantity','value':wrong_display}]}]}
-    assert ToolDefinition(**terminal_tool_definition(),func=lambda **kwargs:None).argument_errors(attack)
-    assert snapshot.as_dict()['claims'][0]['value']==value
-    accepted=compose_component(PublicationService(snapshot), sections=_component_json.loads(draft(snapshot)).get('sections', [])).as_dict()
-    assert wrong_display not in accepted['body']
-    # Original display/rounding is checked independently of method completion.
-    assert accepted["issues"]==[] and accepted["requirement_outcomes"][0]["status"]!="answered"
-    assert accepted["source_snapshot"]["claims"][0]["value"]==value
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.slice3_publication import _joint_http_answer
+    from tests.support.rendered_text import visible_text
+
+    question="计算当前留存人数示例"
+    frame=pd.DataFrame({"population":[22400],"rate":[float(rate)]})
+    exact=Decimal(22400)*Decimal(rate)
+    assert round(exact)==expected_rounded
+    rate_fact=f"总体为22400人，留存率为{rate}。"
+    display=wrong_display if incorrect else f"{expected_rounded}人"
+    statement=f"按整数显示，约为{display}。"
+    args={"code":"df=get_dataset('population')\nvalue=float(df['population'].iloc[0])*float(df['rate'].iloc[0])\nresult={'summary':{'rounded_count':round(value),'raw_product':value}}\nresult",
+          "inputs":["population"],"outputs":[{"key":"summary","kind":"table"}]}
+
+    class Author(_NativeProductModel):
+        def review_live(self,view):
+            response=super().review_live(view)
+            votes=json.loads(response.text)
+            open_parts={part['text']:slot for slot,part in view['parts'].items() if part['kind']=='text'}
+            assert {rate_fact,statement}==set(open_parts)
+            if incorrect:
+                votes['decisions'][open_parts[statement]]={'disposition':'gap','reason':'候选人数与原乘积的整数舍入不符。'}
+            response.text=encode(votes)
+            return response
+
+    author=Author(question,'population','run_python',args,[],terminal_content=[{'text':rate_fact},{'text':statement}],
+                  product_filters=[{'kind':'claim','tool':'run_python'}],expected_result_available=not incorrect)
+    source_result={'summary':{'rounded_count':expected_rounded,'raw_product':22400*float(rate)}}
+    author.review_execution_data.add(encode(source_result))
+    sdk=[]
+    active,answer=_joint_http_answer(engine,tmp_path,author,['population'],[frame],'ac_count',sdk_requests=sdk)
+    receipts=[r for r in active.context.analysis_state.tool_receipts if r['tool_name']=='run_python']
+    receipt,=receipts
+    claim,=[c for c in answer['source_snapshot']['claims'] if c['target'].get('tool')=='run_python'
+            and any(b['receipt_id']==receipt['id'] for b in c['basis_refs'])]
+    value=claim['value']
+    assert value['rounded_count']==expected_rounded
+    assert abs(Decimal(str(value['raw_product']))-exact)<Decimal('0.000000001')
+    assert encode(source_result) in visible_text(answer['body'])
+    assert rate_fact in answer['body'] and wrong_display not in answer['body']
+    assert (statement in answer['body']) is (not incorrect)
+    assert all((r['status']=='answered') is (not incorrect) for r in answer['requirement_outcomes'])
+    assert len(author.audit_requests)==1 and sum(r['purpose']=='publication_review' for r in sdk)==1
