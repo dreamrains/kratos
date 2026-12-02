@@ -87,3 +87,35 @@ def test_fixed_browser_reads_frozen_original_numbers_and_refuses_input_drift():
     altered["scenario_inputs"]["M06"]["original_turn_numbers"] = [1]
     with pytest.raises(ValueError, match="drifted"):
         rehearsal_scenario(root, altered, "M06")
+
+
+def test_fixed_browser_freeze_preserves_cold_data_root():
+    import json
+    import os
+    import subprocess
+    import sys
+    import tempfile
+    from scripts.testing.run_p08_real_matrix import _git_head, _source_inventory
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    (root / "tmp").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root / "tmp") as work:
+        data = pathlib.Path(work)
+        (data / "sessions").mkdir()
+        (data / "workspace").mkdir()
+        run = data / "cold"
+        frozen = data / "freeze.json"
+        manifest = dict(_contract(turn_selection={"M03": [1, 2]}), execution_scope=["M03"],
+                        call_cap=120, source_commit=_git_head(root), source_inventory=_source_inventory(root))
+        frozen.write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf8")
+        # Exercise normal CLI configuration in a fresh interpreter. Suppress only the
+        # listen loop; the server writes its actual resolved client profile first.
+        script = ("from flask import Flask; Flask.run = lambda *a, **kw: None; "
+                  "from scripts.testing.run_p7_browser_rehearsal import main; main()")
+        subprocess.run([sys.executable, "-c", script, "--port", "5200", "--run-dir", str(run),
+                        "--matrix-scenario", "M03", "--matrix-freeze", str(frozen), "--reuse-data", str(data)],
+                       cwd=root, env=dict(os.environ, PYTHONUTF8="1"), check=True)
+        profile = json.loads((run / "runtime-profile.json").read_bytes())
+        assert pathlib.Path(profile["runtime_config"]["sessions_dir"]).resolve() == data / "sessions"
+        assert pathlib.Path(profile["runtime_config"]["workspace_dir"]).resolve() == data / "workspace"
+        assert profile["provider_enabled"] is False

@@ -388,6 +388,12 @@ def deferred_completed_refs(host, state, request_id, baselines, *, read_paths=()
     for previous in partial.values():
         for kind, ids in previous.items():
             refs[kind].update(ids)
+    # Other values computed by a previously delivered receipt are old detail
+    # too. Their presence in the private result is not a current model read.
+    delivered_receipts = {basis["receipt_id"] for claim in host["claims"] if claim["id"] in refs["claim"]
+                          for basis in claim["basis_refs"]}
+    refs["claim"].update(claim["id"] for claim in host["claims"] if claim["basis_refs"]
+                         and all(b["receipt_id"] in delivered_receipts for b in claim["basis_refs"]))
     for rid, requirement in requirements.items():
         for kind, key in (('claim', 'claim_ids'), ('artifact', 'artifact_ids'), ('effect', 'effect_ids')):
             needed = set(requirement.get(key, ())) - set(partial.get(rid, {}).get(kind, ()))

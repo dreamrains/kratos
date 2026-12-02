@@ -555,7 +555,14 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
     from data_agent.agent.publication.accepted_answers import read_answer
     loop, _ = engine
     seed(loop)
-    first = DirectMain('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
+    class Original(DirectMain):
+        def chat(self, messages, system='', **kwargs):
+            response = super().chat(messages, system=system, **kwargs)
+            if '</accepted_answer_contract>\n' in system and not response.tool_calls:
+                self.original_view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+            return response
+
+    first = Original('describe_dataset', {'name':'orders','record_count':True,'sum_columns':['amount']})
     loop.client = loop.auxiliary_llm_client = first
     declare_review_original(loop,original='报告orders记录数和amount合计。')
     loop.run_turn_structured('报告orders记录数和amount合计。')
@@ -564,46 +571,35 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
     old = read_answer(loop.session_id, reference)
     receipt, = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
     path, sha = receipt['detail_ref']['path'], receipt['detail_ref']['sha256'].removeprefix('sha256:')
-    from data_agent.agent.publication.answer_references import build_reference_catalog
-    old_catalog = build_reference_catalog(old['source_snapshot']['claims'])
-    unoffered = next(ref for ref, row in old_catalog.items() if row.get('value') == 180 and row.get('path') == [])
+    amount_id, = [c["id"] for c in old["source_snapshot"]["claims"]
+                  if c["target"].get("statistic") == "sum" and c["target"].get("metric") == "amount"]
+    def amount_slots(view):
+        return [name for name, row in _current_answer_references(view).items()
+                if row.get("claim_id") == amount_id and row.get("path") == [] and row.get("value") == 180]
+    original_slot, = amount_slots(first.original_view)
     actions = [('continue_analysis', {}), ('read_file', {'path':path,'expected_sha256':sha,'max_chars':80})]
     if complete:
         actions += [('read_file', {'path':path,'expected_sha256':sha,'offset':80,'max_chars':2000})]
     class ReadMain(_NativeProductModel):
         def __init__(self):
             super().__init__('',None,None,None,[],actions,product_filters=[],
-                terminal_content=[{'purpose':'interpretation','text':'原合计为180。'}],
+                terminal_content=[],
                 expected_root_kind='explanation')
             self.views=[]
         def chat(self,messages,system='',**kwargs):
-            repair=next((t for t in kwargs.get('tools',[]) if 'repair_of' in t['parameters'].get('properties',{})),None)
-            if repair is not None and not complete:
-                from data_agent.llm.client import Response, ToolCall
-                p=repair['parameters']['properties']
-                return Response(tool_calls=[ToolCall('one_local_repair','submit_answer',{
-                    'repair_of':p['repair_of']['const'],'replacements':[
-                        {'part_id':pid,'content':{'purpose':'limitation','text':'原证据未完整读取，本轮不发布原合计的数值说明。'}}
-                        for shape in p['replacements']['items']['oneOf']
-                        for pid in shape['properties']['part_id']['enum']]})])
-            response=super().chat(messages,system=system,**kwargs)
+            from data_agent.llm.client import Response
+            response = super().chat(messages, system=system, **kwargs)
             if '</accepted_answer_contract>\n' not in system:
                 return response
-            view=json.loads(system.split('</accepted_answer_contract>\n',1)[1]); self.views.append(view)
-            for call in response.tool_calls:
-                if call.name=='submit_answer' and not complete:
-                    assert unoffered not in _current_answer_references(view)
-                    call.arguments = {'content':[{'purpose':'interpretation','runs':[{'ref':unoffered}]}]}
-                if call.name=='submit_answer' and complete:
-                    ids={p['ref'] for p in model_product_slots(view).values() if p['kind']=='claim'
-                         and p.get('target',{}).get('statistic')=='sum' and p['target'].get('metric')=='amount'}
-                    references=[ref for ref,row in _current_answer_references(view).items() if row.get('claim_id') in ids
-                                and row.get('path')==[] and row.get('value')==180]
-                    assert len(references)==1
-                    call.arguments={'content':[{'purpose':'interpretation','runs':[
-                        {'text':'原合计为'},{'ref':references[0]},
-                        {'text':'，来自原数据全表的描述性求和，不表示因果。'}]}]}
-            return response
+            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
+            self.views.append(view)
+            if response.tool_calls:
+                return response
+            if not complete:
+                assert not amount_slots(view) and original_slot not in _current_answer_references(view)
+                return Response(text=f"原合计为[[value:{original_slot}]]。\n\n原证据未完整读取，本轮不发布原合计的数值说明。")
+            slot, = amount_slots(view)
+            return Response(text=f"原合计为[[value:{slot}]]，来自原数据全表的描述性求和，不表示因果。")
     model=ReadMain()
     declare_review_original(model, original='报告orders记录数和amount合计。')
     model.review_texts.update({'原合计为180，来自原数据全表的描述性求和，不表示因果。',
@@ -627,6 +623,7 @@ def test_explicit_read_reopens_only_complete_current_evidence(engine, complete):
         assert all(o['status']=='answered' for o in answer['requirement_outcomes']),answer['issues']
         assert '180' in answer['body']
     else:
+        assert "180" not in answer["body"]
         current=next(r for r in answer['source_snapshot']['requirements']
                      if r.get('source_request')=='请解释原amount合计的来源，不重新计算。')
         assert next(o for o in answer['requirement_outcomes'] if o['requirement_id']==current['id'])['status']!='answered'
@@ -812,7 +809,10 @@ def test_original_m03_six_sources_survive_discovery_compaction_and_short_followu
     follow = CoveredFollowup()
     follow.review_originals.update(first.review_originals)
     follow.review_proposals.update(first.review_proposals)
-    follow.terminal_content = []
+    followup_text = ("各源原比较与正式图仍可从原答查看，本轮沿用原口径。" if chart_purpose == "evidence"
+                     else "可继续查阅已完成的比较；六张正式结果图仍未交付。")
+    follow.terminal_content = [{"purpose": "interpretation", "text": followup_text}]
+    follow.review_texts.add(followup_text)
     loop.client = loop.auxiliary_llm_client = follow
     declare_review_original(loop, original=matrix['prompts'][1])
     loop.run_turn_structured(matrix['prompts'][1])

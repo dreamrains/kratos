@@ -1948,13 +1948,6 @@ def main() -> None:
         raise SystemExit(f"run directory must not exist: {run_dir}")
     run_dir.mkdir(parents=True)
     _configure_environment(run_dir)
-    matrix_identity = None
-    if args.matrix_freeze:
-        from scripts.testing.run_p08_real_matrix import rehearsal_scenario, _sha256, original_turns
-        manifest = json.loads(args.matrix_freeze.read_bytes())
-        spec = rehearsal_scenario(Path(__file__).resolve().parents[2], manifest, args.matrix_scenario)
-        matrix_identity = {"sha256": _sha256(args.matrix_freeze),
-                           "original_turns": [number for number, _ in original_turns(spec)]}
     if args.reuse_data:
         data_root = args.reuse_data.resolve(strict=True)
         workspace_root = Path(__file__).resolve().parents[2]
@@ -1973,6 +1966,13 @@ def main() -> None:
             'model_max_input_tokens':'MODEL_MAX_INPUT_TOKENS','model_max_output_tokens':'MODEL_MAX_OUTPUT_TOKENS',
             'max_tokens':'MAX_TOKENS','publication_soft_tokens':'PUBLICATION_SOFT_TOKENS','token_threshold':'TOKEN_THRESHOLD'}
         os.environ.update({env:str(frozen[key]) for key,env in budget_fields.items()})
+    matrix_identity = None
+    if args.matrix_freeze:
+        from scripts.testing.run_p08_real_matrix import rehearsal_scenario, _sha256, original_turns
+        manifest = json.loads(args.matrix_freeze.read_bytes())
+        spec = rehearsal_scenario(Path(__file__).resolve().parents[2], manifest, args.matrix_scenario)
+        matrix_identity = {"sha256": _sha256(args.matrix_freeze),
+                           "original_turns": [number for number, _ in original_turns(spec)]}
     if args.matrix_scenario:
         from scripts.testing.run_p08_real_matrix import _write_fixtures as write_matrix_fixtures
         fixtures = run_dir/'original-inputs'
