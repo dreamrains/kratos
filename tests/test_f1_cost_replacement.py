@@ -44,6 +44,9 @@ def test_f1_normal_original_nine_metrics_first_explicit_cost_or_missing_cost_kee
     model = _NativeOriginalModel(content, '', actions[-1][0], actions[-1][1], [], actions[:-1],
         expected_result_available=False, terminal_content=[{'purpose': 'limitation', 'text': text}], batch_actions=True)
     loop, answer = _joint_http_answer(engine, tmp_path, model, names, frames, 'f1_cost_' + cost)
+    transport = json.loads((tmp_path / ('f1_cost_' + cost + '-http-transport.json')).read_text('utf-8'))
+    assert all(kind != 'suspended' for kind, _ in transport['events'])
+    assert all(event['name'] != 'ask_user_question' for kind, event in transport['events'] if kind == 'tool_call')
     tables = {c['target']['dataset']: c['value'] for c in answer['source_snapshot']['claims']
         if c['basis_refs'][0]['tool_name'] == 'preview_data' and c['basis_refs'][0]['result_path'] == ['data']}
     money = tables[summary][0]

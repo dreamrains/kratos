@@ -1,4 +1,4 @@
-"""C14 binds independent raw sums; only a real exact card binds the net formula."""
+"""M06 source, formula selection, actual computation, and recovery through HTTP."""
 import hashlib
 import io
 import json
@@ -9,6 +9,7 @@ from tests.test_shared_contract_normal_chains import engine as http_engine
 
 
 @pytest.mark.parametrize('choice,net', [('both', 86), ('coupon', 96), ('skipped', None),
+                                        ('wrong_card', 86), ('wrong_session', 86),
                                         ('missing', None), ('wrong_version', None), ('changed_source', None)])
 def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(http_engine, tmp_path, choice, net):
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -49,7 +50,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
         expected_aggregation={'name':'m06_promo','operation':'group_aggregate','group_by':['channel'],
             'aggregations':[{'column':name,'functions':['sum']} for name in
                             ['incremental_revenue','coupon_cost','channel_cost']]}
-        # The future action is fixed author input, not a dispatched C14 plan.
+        # The fixed author has queued aggregation for after the card.
         assert author.turns[2].actions==[('transform_data',expected_aggregation)]
         options = [option for option in card['options'] if option['value'] != 'unconfirmed']
         assert [json.loads(option['value'])['cost_columns'] for option in options] == [
@@ -62,8 +63,7 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
             return
         selected = 'skipped' if choice == 'skipped' else options[0 if choice == 'coupon' else 1]['value']
         if choice=='both':
-            # A new runtime consumes the same durable card, C14 and physical
-            # budget. The independent fixed author keeps its original oracle.
+            # Resume the durable card and budget on a new runtime.
             manager=AgentManager(client_factory=lambda **_:sdk,auxiliary_client_factory=sdk.for_purpose)
             app.config['agent_manager']=manager
             from contextvars import Context
@@ -82,9 +82,28 @@ def test_original_m06_raw_proposal_and_real_formula_have_separate_dependencies(h
             external_source_write(loop,'m06_promo',changed)
             assert read_original_frame(loop,'m06_promo').equals(changed)
             assert not loop.context.workspace._receipt_identity_matches('m06_promo',identity)
-        resumed = http.post('/api/chat/resume', json={'session_id': sid,
+        resume = {'session_id': sid,
             'confirmation_id': card['confirmation_id'], 'expected_version': card['version'] + (choice == 'wrong_version'),
-            'user_response': selected, 'idempotency_key': 'actual_' + choice})
+            'user_response': selected, 'idempotency_key': 'actual_' + choice}
+        if choice in {'wrong_card', 'wrong_session'}:
+            changed = {'confirmation_id': 'different_card'} if choice == 'wrong_card' else {'session_id': sid + '_other'}
+            if choice == 'wrong_session':
+                from contextvars import Context
+                other = Context().run(manager.get_or_create, session_id=changed['session_id'])
+                assert other.session_id != loop.session_id
+            calls_before = len(dispatches)
+            refused = http.post('/api/chat/resume', json={**resume, **changed})
+            assert refused.status_code == 404
+            rejected = refused.get_json()
+            attempted_id = changed.get('confirmation_id', card['confirmation_id'])
+            assert rejected == {'error': f'runtime confirmation {attempted_id} not found'}
+            assert len(dispatches) == calls_before
+            assert tuple(loop.context.analysis_state.tool_receipts) == before
+            assert not loop.context.analysis_state.accepted_answers
+            active = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
+            assert (active['confirmation_id'], active['version']) == (card['confirmation_id'], card['version'])
+            (tmp_path / 'rejected-resume.json').write_text(json.dumps(rejected, ensure_ascii=False), encoding='utf-8')
+        resumed = http.post('/api/chat/resume', json=resume)
         if choice in {'wrong_version', 'changed_source'}:
             rejected = _events(resumed)
             assert [value for kind, value in rejected if kind == 'error']

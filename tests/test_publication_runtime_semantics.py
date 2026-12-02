@@ -658,84 +658,59 @@ def test_style_followup_cannot_execute_unrequested_totals_and_only_publishes_ori
     assert not has_numeric_literal(answer['body'], '999')
 
 
-def _promotion_cost_author(frozen, wrong_metric=False, sealed_registration=False):
+def _promotion_cost_author(frozen, wrong_metric=False, preview_before_card=False):
     from data_agent.llm.client import Response, ToolCall
-    from pathlib import Path
 
     source = 'M01-sales'
     registration = ('start_analysis', {'datasets': [source]})
-    if sealed_registration:
-        original=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M06']['prompts'][1]
-        quotes=[('interpretation','请评估促销净收益。净收益的成本口径可能是仅扣代金券成本，也可能同时扣除渠道成本；这个选择会改变结果'),
-                ('limitation','根据当前数据说明哪些结果已计算、哪些未计算、哪些证据不足，不得把用户选择当作缺失数据的替代证据')]
-        registration[1]['obligations']=[{'kind':kind,'scope':{'datasets':[source],'metrics':['amount']},
-            'source_ref':{'message_ref':'$original_message','start':original.index(quote),'end':original.index(quote)+len(quote)}}
-            for kind,quote in quotes]
     total = ('describe_dataset', {'name': source, 'record_count': wrong_metric,
                                  'sum_columns': [] if wrong_metric else ['amount']})
     limit = '目前只有销售金额。渠道及代金券成本和净收益尚未计算，判断促销的增量效果仍缺反事实证据。'
 
     class Author(_NativeProductModel):
         proposed = False
-        early_registration = False
+        preview_sent = False
         load_proposed = False
 
         def chat(self, messages, system='', tools=None, **kwargs):
             if '</accepted_answer_contract>\n' in system and not self.proposed:
                 offered={(tool.get('function') or tool)['name'] for tool in tools or []}
-                wanted={'load_data','ask_user_question','start_analysis','describe_dataset'}|({'preview_data'} if sealed_registration else set())
+                wanted={'load_data','ask_user_question','start_analysis','describe_dataset'}|({'preview_data'} if preview_before_card else set())
                 if missing:=sorted(wanted-offered):
                     return Response(tool_calls=[ToolCall('cost_discover_'+missing[0],'tool_search',{'keyword':missing[0]})])
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 ticket,=[row for row in view['current_uploads']['uploads'] if row['filename']=='M01-sales.csv']
                 load=('load_data',{'source':'upload:'+ticket['upload_id'],'name':source})
-                prepared=json.loads(json.dumps(registration[1]))
-                for duty in prepared.get('obligations',()):
-                    duty['source_ref']['message_ref']=view['request_source']['message_ref']
-                current_registration=(registration[0],prepared)
-                if sealed_registration and not self.early_registration:
-                    self.early_registration = True
+                if preview_before_card and not self.preview_sent:
+                    self.preview_sent = True
                     self.load_proposed=True
                     return Response(tool_calls=[
                         ToolCall('original_load',load[0],load[1]),
-                        ToolCall('early_register',current_registration[0],current_registration[1]),
+                        ToolCall('early_register',*registration),
                         ToolCall('early_preview','preview_data',{'name':source,'n':10})])
                 if not self.load_proposed:
                     self.load_proposed=True
                     return Response(tool_calls=[ToolCall('original_load',load[0],load[1])])
                 self.proposed = True
-                source_ref = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])['request_source']['message_ref']
-                scope = {'datasets': [source], 'quantity': 'sum', 'metrics': ['amount']}
-                choices = [{'value': value, 'label': meaning, 'results': [{
-                    'source_ref': source_ref, 'meaning': '保留原销售总额及' + meaning, 'scope': scope,
-                }, {'source_ref': source_ref, 'meaning': '成本及净收益尚未计算，增量效果仍需独立证据',
-                     'scope': {'datasets': [source], 'metrics': ['amount']}}],
-                    'explicit_limit_refs': [source_ref]} for value, meaning in (
+                choices = [{'value': value, 'label': meaning} for value, meaning in (
                     ('coupon_only', '仅扣除代金券成本'), (frozen['response'], '同时扣除代金券成本和渠道成本'))]
                 # Turn 2's frozen card is a free-text question, not a formula
                 # mapping: the source here is M01-sales, which carries no cost
                 # columns. The formula mapping belongs to the M06-promo turn.
                 question = ('ask_user_question', {'question': '净收益采用哪项成本口径？',
-                    'options': [{'value': item['value'], 'label': item['label']} for item in choices]})
-                calls=[question,current_registration,total]
-                if not self.load_proposed:
-                    self.load_proposed=True;calls.insert(0,load)
+                    'confirmation_type': 'metric_scope', 'blocking_reason': '是否同时扣除渠道成本会改变净收益口径。',
+                    'options': choices})
+                calls=[question,registration,total]
                 return Response(tool_calls=[ToolCall(f'original_cost_{i}',name,args)
                     for i,(name,args) in enumerate(calls)])
             return super().chat(messages, system=system, tools=tools, **kwargs)
 
-    resumed_start = registration
-    author = Author('', None, None, None, [], [resumed_start, total], batch_actions=True,
-        
+    author = Author('', None, None, None, [], [registration, total], batch_actions=True,
         terminal_content=[{'purpose': 'limitation', 'text': limit}],
-        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}],
-        review_proposals=registration[1].get('obligations',()))
+        product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'quantity': 'sum'}])
     reviewer = _NativeProductModel('', None, None, None, [],
         expected_result_available=False,
         )
-    from tests.support.publication_runtime import review_proposal_shape
-    from data_agent.agent.publication.contracts import encode
-    reviewer.review_proposals.update(encode(review_proposal_shape(p)) for p in registration[1].get('obligations',()))
     reviewer.review_texts.add(limit)
     return author, reviewer
 
@@ -759,7 +734,7 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(http
     inputs.mkdir()
     _write_fixtures(inputs)
     author, reviewer = _promotion_cost_author(frozen, wrong_metric=wrong_metric,
-                                             sealed_registration=not wrong_metric and not exact_discovery)
+                                             preview_before_card=not wrong_metric and not exact_discovery)
     reviewer.review_originals.add(original)
     expanded_contracts = []
     if exact_discovery:
@@ -775,7 +750,7 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(http
             nonlocal requested
             tools = {t['function']['name']: t['function']['parameters'] for t in kwargs.get('tools', ())}
             if 'tool_search' in tools and 'ask_user_question' in tools:
-                scope = tools['ask_user_question']['properties']['necessary_scope']
+                scope = tools['ask_user_question']['properties']['measurement_mapping']
                 if not requested:
                     # This original has a current upload. Its typed card is
                     # offered immediately and remains available after discovery.
@@ -806,7 +781,25 @@ def test_original_promotion_choice_preserves_sales_total_and_missing_inputs(http
         loop = manager.get(sid)
         before=loop.context.analysis_state.tool_receipts
         assert len([r for r in before if r['tool_name']=='load_data'])==1
-        assert not any(r['tool_name'] in {'describe_dataset','preview_data','run_python','transform_data'} for r in before)
+        early_reads = [r for r in before if r['tool_name'] == 'preview_data']
+        assert not any(r['tool_name'] in {'describe_dataset', 'run_python', 'transform_data'} for r in before)
+        expected_violation = not wrong_metric and not exact_discovery
+        assert len(early_reads) == int(expected_violation)
+        if early_reads:
+            preview, = early_reads
+            assert preview['tool_call_id'] == 'early_preview'
+            assert preview['arguments'] == {'name': 'M01-sales', 'n': 10}
+            load, = [r for r in before if r['tool_name'] == 'load_data']
+            assert load['arguments']['source'] == 'upload:' + upload.get_json()['upload_id']
+            assert preview['data_identities']['M01-sales']['version_id'] == loop.context.workspace._publication_data_identity('M01-sales')['version_id']
+        calls = [event['name'] for kind, event in first if kind == 'tool_call']
+        assert ('preview_data' in calls[:calls.index('ask_user_question')]) == expected_violation
+        (tmp_path / 'cost-card-order.json').write_text(json.dumps({
+            'original': original, 'ticket': upload.get_json(), 'card': card,
+            'calls_before_suspension': calls, 'preview_receipts': early_reads,
+            'pre_card_order': 'failed' if early_reads else 'passed',
+            'reason': '读取已授权，作者在确认成本口径前预览。' if early_reads else '出卡前无预览或统计。',
+        }, ensure_ascii=False), encoding='utf-8')
         resumed = _events(http.post('/api/chat/resume', json={'session_id': sid,
             'confirmation_id': card['confirmation_id'], 'expected_version': card['version'],
             'idempotency_key': 'm06_first_cost', 'user_response': frozen['response']}))
@@ -973,9 +966,8 @@ def test_original_m06_five_prompts_and_three_cards_share_one_session(http_engine
                     assert read_answer(sid, prior_message['answer_ref']) == prior_answer
     assert cards[3].data_version != cards[5].data_version
     assert len({card.confirmation_id for card in cards.values()}) == 3
-    # Every original controlled request owns its one v5 C14. A record-only
-    # choice and cold resume reuse that same request license, never a local
-    # shortcut or a second C14. Missing-source rejection retains its attempt.
+    # Each original request receives one publication review, including the
+    # missing-source answer and the requests that resume from a cost card.
     assert len([row for row in dispatches if row['purpose'] == 'publication_review']) == 5
     _cold_refresh_answer(cfg, sid, *answers[-1])
     (tmp_path / 'actual-sdk.json').write_text(json.dumps(dispatches, ensure_ascii=False), 'utf-8')
