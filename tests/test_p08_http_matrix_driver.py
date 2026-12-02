@@ -418,29 +418,10 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
     manager=AgentManager(client_factory=lambda **kw:client,auxiliary_client_factory=lambda:client.for_purpose())
     app=create_app();app.config["agent_manager"]=manager
     http=app.test_client()
-    class Reply:
-        def __init__(self,response):
-            self.response=response;self.status_code=response.status_code;self.headers=response.headers
-        @property
-        def content(self):return self.response.get_data()
-        def raise_for_status(self):
-            assert self.status_code<400,self.response.get_data(as_text=True)
-        def json(self):return self.response.get_json()
-        def iter_lines(self,decode_unicode=False,chunk_size=512):
-            value=self.response.get_data(as_text=True).splitlines()
-            return iter(value if decode_unicode else [line.encode() for line in value])
-        def __enter__(self):return self
-        def __exit__(self,*args):self.response.close()
-    def dispatch(method,url,**kwargs):
-        route=urlsplit(url).path
-        body={}
-        if "json" in kwargs:body["json"]=kwargs["json"]
-        if kwargs.get("files"):
-            name,stream,_=kwargs["files"]["file"]
-            body.update(data={"file":(io.BytesIO(stream.read()),name)},content_type="multipart/form-data")
-        return Reply(http.open(route,method=method,buffered=False,**body))
-    monkeypatch.setattr(driver.requests,"request",dispatch)
-    monkeypatch.setattr(driver.requests,"post",lambda url,**kw:dispatch("POST",url,**kw))
+    import threading
+    from werkzeug.serving import make_server
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    base = 'http://127.0.0.1:' + str(server.server_port)
     monkeypatch.setattr(driver,"_preflight",lambda *args:freeze)
     original_json=driver._json
     first_sid=[]
@@ -455,8 +436,15 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
         return value
     monkeypatch.setattr(driver,"_json",projection)
     monkeypatch.setattr(driver,"_ledger_state",lambda *args, **kwargs:{"started":0,"completed":0})
-    monkeypatch.setattr(sys,"argv",["driver","--base-url","http://local","--run-dir",str(run)])
-    driver.main()
+    monkeypatch.setattr(sys,"argv",["driver","--base-url",base,"--run-dir",str(run)])
+    worker = threading.Thread(target=server.serve_forever)
+    worker.start()
+    try:
+        driver.main()
+    finally:
+        server.shutdown()
+        worker.join()
+        server.server_close()
     rows=[json.loads(line) for line in (run/"http-matrix.jsonl").read_text("utf-8").splitlines()]
     assert any(r.get("scenario")=="M01" and r.get("code")=="scenario_integrity_failure" for r in rows)
     second=next(r for r in rows if r.get("scenario")=="M05" and r.get("terminal")=="completed")

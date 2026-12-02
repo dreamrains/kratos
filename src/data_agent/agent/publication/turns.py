@@ -479,7 +479,8 @@ def admit_native_call(loop, frame, call, tool, arguments, *, on_input_preparatio
                 import json as _json
                 started=_json.loads(frame.sources_json) if frame.sources_json else {}
                 rewritten=getattr(loop,'_frame_written_sources',set())
-                if any(name in started and started[name]!=identity and name not in rewritten
+                if any(name not in rewritten and (name in started and started[name] != identity
+                       or not loop.context.workspace._receipt_identity_matches(name, identity))
                        for name,identity in identities.items()):
                     raise ContractError('stale_request_source','请求期间来源版本发生变化。',
                         fault_scope='call',recoverability='correct_proposal')
@@ -625,8 +626,7 @@ def _stage_rewrite(loop, frame, selection, view, products):
             ('source_message_ref','business_scope','source_data_identities')}} for r in roots])
     from data_agent.agent.request_requirements import register_rewrite_style
     requirement_ids = [root['id'], *(r['id'] for r in roots)]
-    if selection['audience']:
-        requirement_ids.append(register_rewrite_style(state, history, root, selection['audience'], selection['scope']))
+    requirement_ids.append(register_rewrite_style(state, history, root, selection['audience'], selection['scope']))
     if state.answer_requirements != loop._terminal_origin_state['answer_requirements']:
         state.requirement_revision += 1
     loop.context.turn_requirement_ids = list(dict.fromkeys(requirement_ids))

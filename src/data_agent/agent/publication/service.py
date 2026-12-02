@@ -769,9 +769,12 @@ class PublicationService:
         # A withheld section and presentation metadata supply no answer.
         semantic_coverage.intersection_update(
             rid for row in renderer.trace
+            if row['disposition'] == 'accepted' and (row.get('rendered_text') or '').strip()
+            for rid in row['requirement_ids']
             if row['kind'] in {'text', 'claim', 'artifact', 'effect', 'hypothesis'}
-            and row['disposition'] == 'accepted' and (row.get('rendered_text') or '').strip()
-            for rid in row['requirement_ids'])
+            or row['kind'] == 'continuation' and any(
+                record['answer_ref'] == row.get('answer_ref') and any(record['products'].values())
+                for record in prior_delivery_records(active[rid])))
         delivered = {rid: {kind: set() for kind in available_products} for rid in active}
         for trace in renderer.trace:
             if trace['kind'] in available_products and trace['disposition'] == 'accepted' and trace.get('rendered_text'):

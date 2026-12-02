@@ -116,7 +116,8 @@ class M05Transport:
                 if self.fault in {'presentation_header','presentation_body','presentation_move'}:
                     keep = supported and part.get('text') in known | {'Verified metric','Verified method','Verified limitation'}
                 if part['kind'] == 'style':
-                    keep = (supported and part['style']['style'] == audience
+                    keep = (supported and styles.get(part['text']) == audience
+                        and part['style'].get('style', audience) == audience
                         and bool(part['style']['source_requirement_ids'])
                         and all(parts[ref].get('text') in known or
                             self.fault == 'retained_optional' and parts[ref].get('text') == OPTIONAL_REJECTED_TEXT

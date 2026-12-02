@@ -242,8 +242,9 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                     raise ContractError('answer_baseline','原完成状态无效。')
         if 'answer_style' in req:
             style=req['answer_style']
-            fields(style,{'style','scope','source_requirement_ids'},{'source_answer_id'})
-            if (style['style'] not in {'business','analyst','manager','plain','technical'}
+            fields(style,{'scope','source_requirement_ids'},{'source_answer_id','style'})
+            if (('style' in style and style['style'] not in {'business','analyst','manager','plain','technical'})
+                    or ('style' not in style and not (style.get('source_answer_id') and style['scope']=='turn'))
                     or style['scope'] not in {'turn','session'} or not req.get('source_request')
                     or any(req.get(k) for k in ('claim_ids','open_purposes','artifact_ids','effect_ids','answer_constraint'))):
                 raise ContractError('style_binding','风格需求须由整篇兑现，不能兼作独立事实或内容义务。')

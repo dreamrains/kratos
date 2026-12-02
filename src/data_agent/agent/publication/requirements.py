@@ -91,7 +91,7 @@ def project_requirements(state, snapshot, bindings, *, verified_history=None):
         if 'display_product_refs' in binding:
             projected['display_product_refs'] = binding['display_product_refs']
         if is_style:
-            projected['answer_style']={'style':req.get('presentation_style','plain'),
+            projected['answer_style']={**({'style':req['presentation_style']} if req.get('presentation_style') else {}),
                 'scope':req.get('presentation_scope','session'),
                 'source_requirement_ids':[r['requirement_id'] for r in req.get('context_sources',[])]}
             if req.get('source_answer_id'): projected['answer_style']['source_answer_id']=req['source_answer_id']
