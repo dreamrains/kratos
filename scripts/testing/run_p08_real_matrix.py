@@ -152,6 +152,12 @@ def _frozen_matrix_contract(root: Path, port: int, diagnostic_turns=None, turn_s
     contract["diagnostic_unexecuted_turns"] = omitted
     if turn_selection is not None:
         contract["turn_selection"] = selection
+        rubric = Path("docs/superpowers/validation/2026-09-30-trusted-answer-pipeline-acceptance.md")
+        contract["operator_protocol"]["publication_rubric"] = {
+            "path": rubric.as_posix(), "sha256": _sha256(root / rubric),
+            "dimensions": ["coverage", "method", "interpretation", "boundaries", "readability"],
+            "required_twos": ["coverage", "boundaries"], "minimum_total": 8,
+        }
         contract["scenario_inputs"] = {s: spec for s, spec in contract["scenario_inputs"].items() if s in selection}
     return contract
 
@@ -654,8 +660,10 @@ class ProviderLedger:
     def begin_original(self, scenario, turn, session_id):
         with self._lock:
             address = (scenario, turn)
+            remaining = self._originals[self._original_position + 1:]
+            next_in_scenario = next((item for item in remaining if item[0] == scenario), None)
             if (self._pending or self._fault or self._provider_fault or type(turn) is not int
-                    or address not in self._originals[self._original_position + 1:]
+                    or address != next_in_scenario
                     or session_id != self._original_sessions.get(scenario)):
                 raise ValueError('original turn or continuing session differs from frozen dispatch')
             self._original_position = self._originals.index(address)
@@ -852,6 +860,8 @@ class _LedgerStream:
         self._finish_seen = False
         self.chunks = []
         self.first_chunk_at = None
+        self.first_reasoning_at = None
+        self.first_content_at = None
 
     def __iter__(self):
         return self
@@ -867,6 +877,7 @@ class _LedgerStream:
             path, sha = self.ledger._capture(self.call_number, "response", self.chunks)
             payload.update(response_path=path, response_sha256=sha,
                            received_chunks=len(self.chunks), first_chunk_at=self.first_chunk_at,
+                           first_reasoning_at=self.first_reasoning_at, first_content_at=self.first_content_at,
                            response_complete=event == "stream_exhausted")
         except BaseException as exc:
             self.ledger._finish("stream_failed", self.call_number, reason="response_capture_failed", error_type=type(exc).__name__)
@@ -876,9 +887,16 @@ class _LedgerStream:
     def __next__(self):
         try:
             chunk = next(self.iterator)
+            received_at = time.time()
             if self.first_chunk_at is None:
-                self.first_chunk_at = time.time()
+                self.first_chunk_at = received_at
             payload = chunk.model_dump() if hasattr(chunk, 'model_dump') else chunk
+            for choice in payload.get("choices", []) if isinstance(payload, dict) else ():
+                delta = choice.get("delta") or {} if isinstance(choice, dict) else {}
+                if self.first_content_at is None and delta.get("content"):
+                    self.first_content_at = received_at
+                if self.first_reasoning_at is None and (delta.get("reasoning_content") or delta.get("reasoning")):
+                    self.first_reasoning_at = received_at
             self.chunks.append(payload)
             if isinstance(payload, dict) and any(choice.get('finish_reason')
                     for choice in payload.get('choices', ()) if isinstance(choice, dict)):

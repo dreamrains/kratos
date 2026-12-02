@@ -80,6 +80,10 @@ fixtures先解析绝对路径，按场景原要求一起上传；优先可见上
 
 沿原HTTP driver同进程/同账本使用`closed_ledger_stdin_v2`：冻结确认卡提交前暂停只读浏览器观察；每场景终点核answer/evidence/refresh及明确草稿／正式状态；不再要求工作台analysis视觉检查项，要求图／数据下载时核downloads。浏览器不二次提交HTTP已执行动作，不增加模型/审核调用。
 
+早期七轮在每个正式答复后沿同一 stdin 收取 `publication:<原题号>`。观察者以 §6.3 原问、原件及可见正式答复判断，先保存浏览器观察记录，再回送原有回执路径与摘要。`checks.answer` 记录实际可见状态。`business_review` 记录原题号 `turn`、`reply_id`、`answer_id`、UTF-8 正文的 `body_sha256`、五项 `dimensions`（coverage、method、interpretation、boundaries、readability）、`disqualifying_errors` 列表和解释判读的 `rationale`。把观察文件相对路径列入 `evidence` 并在判读中记 `observation` 与 `observation_sha256`。时间取与 HTTP 提交同基准的 Unix 秒。记录实际看到正式版的 `formal_visible_at`，确实观察到原问首次有用内容时记录 `first_useful_observed_at` 和 `useful_content`。人工首次观察给出可见时间的上界。未观察取 null，缺独立判读保留待评。前序业务失败与后续安全派发分别记。
+
+场景终点按已发布文件逐一核对。下载保留浏览器取得的原字节。实际打开 HTML 图时，`artifacts` 对应项记 `action=open_chart`、同会话 `url`、产品相对 `path`、`visible_title` 和列入 `evidence` 的观察记录路径 `observation`。记录实际标题、地址及看见的范围或数值。审计另核该会话保留的图文件摘要。
+
 每收据绑定scenario/session_id/checkpoint、本批证据JSON SHA、status（passed/failed/unassessed）、具名checks和实际截图/DOM/文件路径。checks是对象，如`{"confirmation":"passed"}`或`{"answer":"passed","evidence":"passed","refresh":"passed","downloads":"passed"}`，evidence同层列表；形状错误、缺检查或未核不能签passed。旧错误收据只读回放诊断，不能事后改签。
 
 ### 5.4 CP-AC34 桌面、键盘及回退的具名浏览器见证

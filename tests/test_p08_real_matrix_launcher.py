@@ -544,6 +544,8 @@ def test_original_turn_admission_preserves_ep07_and_the_separate_sales_session(t
         original_turns=[('M05',1),('M05',2),('M06',3)])
     with pytest.raises(ValueError):
         ledger.begin_original('M04',1,None)
+    with pytest.raises(ValueError):
+        ledger.begin_original('M05',2,None)
     ledger.begin_original('M05',1,None)
     ledger._original_sessions['M05'] = 'sales'
     with pytest.raises(ValueError):

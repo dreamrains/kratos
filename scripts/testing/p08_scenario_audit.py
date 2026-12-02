@@ -17,6 +17,7 @@ import json
 import math
 import re
 import sys
+import time
 from pathlib import Path
 
 try:
@@ -267,6 +268,8 @@ def _http_turn_outcome_check(run_dir: Path) -> dict | None:
     observed: dict[tuple[str, int], list[dict]] = {}
     resumes: list[dict] = []
     assessments = {}
+    publications = {}
+    visual = {}
     malformed = 0
     last_turn = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -279,6 +282,10 @@ def _http_turn_outcome_check(run_dir: Path) -> dict | None:
             continue
         if isinstance(row, dict) and row.get('action') == 'turn_publication_assessment':
             assessments.setdefault((row.get('scenario'),row.get('turn')), []).append(row)
+        if isinstance(row, dict) and row.get('action') == 'current_publication_evidence':
+            publications.setdefault((row['scenario'], row['turn']), []).append(row)
+        if isinstance(row, dict) and row.get('action') == 'visual_checkpoint_result':
+            visual.setdefault((row['scenario'], row['checkpoint']), []).append(row)
         if not isinstance(row,dict) or row.get("action") or "terminal" not in row:
             continue
         if type(row.get("turn")) is not int:
@@ -298,6 +305,27 @@ def _http_turn_outcome_check(run_dir: Path) -> dict | None:
         row = rows[0]
         if freeze.get('turn_selection'):
             judged = assessments.get((scenario, index), [])
+            try:
+                source, = publications[(scenario, index)]
+                receipt_row, = visual[(scenario, f'publication:{index}')]
+                receipt_path = (run_dir / receipt_row['evidence_path']).resolve()
+                if not receipt_path.is_relative_to(run_dir.resolve()):
+                    raise ValueError("outside run")
+                raw = receipt_path.read_bytes()
+                receipt = json.loads(raw)
+                if ('sha256:' + hashlib.sha256(raw).hexdigest() != receipt_row['evidence_sha256']
+                        or receipt['session_id'] != row['session_id'] or source['session_id'] != row['session_id']
+                        or receipt['scenario'] != scenario or receipt['checkpoint'] != f'publication:{index}'
+                        or receipt['status'] != receipt_row['visual_status']):
+                    raise ValueError("receipt identity mismatch")
+                verify_visual_evidence(run_dir, receipt, freeze['operator_protocol'], [])
+                review = independent_publication(run_dir, receipt, freeze['operator_protocol'], source)
+                if (len(judged) != 1 or review['status'] != 'passed'
+                        or any(judged[0].get(k) != value for k, value in review.items())
+                        or any(judged[0].get(k) != source[k] for k in ('answer_id', 'reply_id', 'body'))):
+                    raise ValueError("business judgement missing or changed")
+            except (ValueError, TypeError, KeyError, OSError) as exc:
+                failures.append(f'{scenario}/{index}: independent review: {exc}')
             if not (len(judged) == 1 and judged[0].get('session_id') == row.get('session_id')
                     and judged[0].get('reply_id') and judged[0].get('answer_id') and judged[0].get('body')
                     and judged[0].get('status') == 'passed'
@@ -606,6 +634,47 @@ def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None) -
 # run-level checks
 # ---------------------------------------------------------------------------
 
+def independent_publication(run_dir, receipt, protocol, publication):
+    """Read the operator's judgement of the exact public original (§6.3)."""
+    review = receipt.get("business_review")
+    if review is None:
+        return {"status": "pending_independent", "qualified_delivery_ms": None}
+    body_digest = "sha256:" + hashlib.sha256(publication["body"].encode("utf-8")).hexdigest()
+    if (review.get("body_sha256") != body_digest or
+            any(review.get(k) != publication[k] for k in ("turn", "reply_id", "answer_id"))):
+        raise ValueError("business review does not identify the current published answer")
+    rubric = protocol["publication_rubric"]
+    dimensions = review["dimensions"]
+    if (set(dimensions) != set(rubric["dimensions"]) or
+            any(type(n) is not int or n not in (0, 1, 2) for n in dimensions.values())):
+        raise ValueError("invalid five-dimension business assessment")
+    errors = review["disqualifying_errors"]
+    if (not isinstance(errors, list) or not all(isinstance(e, str) and e.strip() for e in errors)
+            or not isinstance(review.get("rationale"), str) or not review["rationale"].strip()):
+        raise ValueError("business review lacks an independent reading of the original")
+    if review["observation"] not in receipt.get("evidence", []):
+        raise ValueError("business review lacks its browser observation")
+    path = (run_dir / review["observation"]).resolve()
+    if not path.is_relative_to(run_dir.resolve()) or not path.is_file() or not path.stat().st_size:
+        raise ValueError("missing business observation file")
+    if "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest() != review.get("observation_sha256"):
+        raise ValueError("business observation has changed")
+    started, visible = publication["client_started_at"], review["formal_visible_at"]
+    if (type(visible) not in (int, float) or not math.isfinite(visible) or visible < started
+            or visible > time.time() + 1):
+        raise ValueError("invalid observed formal visibility time")
+    passed = (receipt["status"] == "passed" and publication["status"] == "passed" and not errors
+              and min(dimensions.values()) >= 1 and sum(dimensions.values()) >= rubric["minimum_total"]
+              and all(dimensions[d] == 2 for d in rubric["required_twos"]))
+    useful_at = review.get("first_useful_observed_at")
+    if useful_at is not None and (type(useful_at) not in (int, float)
+            or not started <= useful_at <= visible or not review.get("useful_content")):
+        raise ValueError("first useful observation lacks its content or has an invalid clock")
+    return {"status": "passed" if passed else "failed", "business_review": review,
+            "first_useful_observed_ms": round(1000 * (useful_at - started), 3) if useful_at is not None else None,
+            "qualified_delivery_ms": round(1000 * (visible - started), 3) if passed else None}
+
+
 def verify_visual_evidence(run_dir, receipt, protocol, rows):
     if receipt['status'] != 'passed':
         return
@@ -616,7 +685,8 @@ def verify_visual_evidence(run_dir, receipt, protocol, rows):
             raise ValueError('browser observation file missing or outside run')
         return file
     checkpoint = receipt['checkpoint']
-    expected = protocol['visual_checks']['confirmation' if checkpoint.startswith('confirmation:') else 'scenario_end']
+    expected = (["answer"] if checkpoint.startswith("publication:") else
+                protocol['visual_checks']['confirmation' if checkpoint.startswith('confirmation:') else 'scenario_end'])
     if not expected or any(receipt['checks'].get(check) != 'passed' for check in expected):
         raise ValueError('visual pass lacks frozen checks')
     evidence = receipt.get('evidence')
@@ -627,7 +697,7 @@ def verify_visual_evidence(run_dir, receipt, protocol, rows):
     if checkpoint != 'scenario_end':
         return
     sid = receipt['session_id']
-    actual = {artifact['path']:artifact['sha256'] for row in rows
+    actual = {artifact['path']:artifact for row in rows
               if row.get('action') == 'current_publication_snapshot' and row.get('session_id') == sid
               and row.get('scenario') == receipt['scenario'] for answer in row['accepted_answers'].values()
               for artifact in answer['artifact_refs']}
@@ -637,8 +707,19 @@ def verify_visual_evidence(run_dir, receipt, protocol, rows):
     seen = set()
     for item in observed:
         path = item['path']
-        if (path in seen or item['url'] != '/api/files/' + quote('sessions/' + sid + '/' + path, safe='/')
-                or 'sha256:' + hashlib.sha256(original(item['observed_file']).read_bytes()).hexdigest() != actual.get(path)):
+        artifact = actual.get(path, {})
+        if path in seen or item['url'] != '/api/files/' + quote('sessions/' + sid + '/' + path, safe='/'):
+            raise ValueError('browser observed file differs from its current session artifact')
+        if item.get('action') == 'open_chart':
+            description = artifact.get('target', {}).get('parameters', {}).get('title') or artifact.get('description')
+            capture = original(item['observation']).read_text(encoding='utf-8')
+            if (artifact.get('type') != 'chart' or item['observation'] not in evidence or not description
+                    or item.get('visible_title') != description or description not in capture or item['url'] not in capture):
+                raise ValueError('chart rendering lacks a browser observation')
+            content = original(Path('sessions') / sid / path)
+        else:
+            content = original(item['observed_file'])
+        if 'sha256:' + hashlib.sha256(content.read_bytes()).hexdigest() != artifact.get('sha256'):
             raise ValueError('browser observed file differs from its current session artifact')
         seen.add(path)
 

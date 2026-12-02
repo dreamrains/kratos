@@ -84,7 +84,7 @@ def _consultation(body, add):
     tail = r"(?:观察|观测|获得|得到|出现)[^。；]{0,45}(?:更极端|至少同样极端)[^。；]{0,36}概率"
     add("conditional tail probability", any(re.search(conditional, line) and re.search(tail, line)
                                             for line in clauses))
-    denial = r"(?:不是|并非|不等于|不代表|不能解释为|不能说明|不能表示|并不表示)"
+    denial = r"(?:不是|并非|不等于|不代表|不能解释为|不能说明|不能表示|并?不表示)"
     hypothesis = r"(?:零假设|原假设|h[₀0])(?:成立|为真)的概率"
     add("not a hypothesis probability", bool(re.search(denial + r"\s*" + hypothesis, body, re.I)))
     add("not effect magnitude", bool(re.search(

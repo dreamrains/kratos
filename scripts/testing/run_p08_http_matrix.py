@@ -122,8 +122,11 @@ def _chat(base: str, route: str, body: dict[str, Any]) -> dict[str, Any]:
                     payloads.append((event, value))
                 observed_ms = round((time.monotonic() - started) * 1000, 3)
                 if event in {"turn_start", "llm_call_start", "tool_call", "tool_result", "products_changed",
-                             "text_delta", "suspended", "error", "turn_end"}:
+                             "text_delta", "draft_delta", "suspended", "error", "turn_end"}:
                     observation = {"event": event, "observed_ms": observed_ms}
+                    if event == "draft_delta":
+                        observation.update(turn_id=value.get("turn_id"), draft=value.get("draft"),
+                                           round=value.get("round"), text=value.get("text"))
                     if event == "llm_call_start":
                         observation.update(purpose=value.get("purpose"), round=value.get("round"))
                     if event in {"tool_call", "tool_result"}:
@@ -630,7 +633,7 @@ def _preflight(root: Path, run_dir: Path, base: str) -> dict[str, Any]:
 
 
 def _visual_checkpoint(base: str, freeze: dict, evidence: Path, scenario: str, session_id: str | None,
-                       checkpoint: str = "scenario_end") -> None:
+                       checkpoint: str = "scenario_end") -> dict | None:
     protocol=freeze.get("operator_protocol",{})
     if protocol.get("control_route") != "combined_http_api_browser":return
     if protocol.get("visual_checkpoint") != "closed_ledger_stdin_v2":
@@ -665,6 +668,7 @@ def _visual_checkpoint(base: str, freeze: dict, evidence: Path, scenario: str, s
         except (KeyError, TypeError, ValueError, OSError) as exc:
             raise RuntimeError(str(exc)) from exc
     _record(evidence,{"scenario":scenario,"session_id":session_id,"action":"visual_checkpoint_result",**reply})
+    return receipt
 
 
 def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
@@ -882,12 +886,21 @@ def main() -> None:
                 delivery_ms = result.get('terminal_elapsed_ms')
                 if delivery_ms is not None and result.get('client_started_at') is not None and original_started_at is not None:
                     delivery_ms += round(1000 * (result['client_started_at'] - original_started_at), 3)
+                publication = {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
+                               'client_started_at': original_started_at, 'formal_delivery_ms': delivery_ms, **score}
+                qualification = {'qualified_delivery_ms': None}
+                if freeze.get('turn_selection'):
+                    from scripts.testing.p08_scenario_audit import independent_publication
+                    _record(evidence, {**publication, 'action': 'current_publication_evidence'})
+                    receipt = _visual_checkpoint(base, freeze, evidence, scenario_id, session_id, f'publication:{turn}')
+                    qualification = independent_publication(run_dir, receipt or {}, freeze['operator_protocol'], publication)
+                    if score['status'] != 'passed':
+                        qualification.update(status=score['status'], qualified_delivery_ms=None)
+                else:
+                    qualification['qualified_delivery_ms'] = delivery_ms if score['status'] == 'passed' else None
+                score = {**publication, **qualification}
                 observed[turn] = {**score, 'confirmation_id': confirmation_id}
-                _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
-                    'action': 'turn_publication_assessment',
-                    'formal_delivery_ms': delivery_ms,
-                    'qualified_delivery_ms': delivery_ms if score['status'] == 'passed' else None,
-                    **score})
+                _record(evidence, {**score, 'action': 'turn_publication_assessment'})
                 if score.get('expected_gap') == 'not_verified':
                     errors.append('turn ' + str(turn) + ': missing original dataset disclosure or unique next action')
                 elif score['status'] == 'pending_independent':

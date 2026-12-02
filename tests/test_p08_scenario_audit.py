@@ -439,3 +439,59 @@ def test_visual_file_observation_must_match_the_retained_same_session_download(t
         verify_visual_evidence(tmp_path, receipt, protocol, [row])
     with pytest.raises(ValueError, match='file set'):
         verify_visual_evidence(tmp_path, receipt, protocol, [])
+
+    # HTML charts open as rendered documents in the browser.
+    chart = 'charts/period.html'
+    chart_url = '/api/files/sessions/source/' + chart
+    retained = tmp_path / 'sessions' / 'source' / chart
+    retained.parent.mkdir(parents=True)
+    retained.write_bytes(b'<html><title>M03-source-3</title></html>')
+    asset.update(path=chart, type='chart', description='M03-source-3',
+                 sha256='sha256:'+sha256(retained.read_bytes()).hexdigest())
+    capture = tmp_path / 'opened-chart.txt'
+    capture.write_text(chart_url + '\nM03-source-3\n30 to 33', encoding='utf-8')
+    receipt.update(evidence=[capture.name], artifacts=[{'path':chart, 'url':chart_url,
+        'action':'open_chart', 'visible_title':'M03-source-3', 'observation':capture.name}])
+    verify_visual_evidence(tmp_path, receipt, protocol, [row])
+    receipt['artifacts'][0]['visible_title'] = 'M03-source-2'
+    with pytest.raises(ValueError, match='rendering'):
+        verify_visual_evidence(tmp_path, receipt, protocol, [row])
+
+
+def test_ep01_operator_reads_the_current_p_value_answer_and_records_visible_time(tmp_path):
+    from hashlib import sha256
+    from scripts.testing.business_oracle import scenario_verdict
+    from scripts.testing.run_p08_real_matrix import _frozen_matrix_contract
+    from scripts.testing.p08_scenario_audit import independent_publication
+
+    root = Path(__file__).resolve().parents[1]
+    freeze = _frozen_matrix_contract(root, 5215, turn_selection={"M01": [1]})
+    prompt, = freeze["scenario_inputs"]["M01"]["prompts"]
+    body = ("p 值是在原假设成立且模型假设满足时，观察到当前或更极端结果的概率。"
+            "它不是原假设为真的概率，也不表示效应大小或实际业务重要性。")
+    mechanical = scenario_verdict("M01", 1, body, freeze)
+    assert mechanical["status"] == "passed", mechanical
+    publication = {"turn": 1, "reply_id": "reply-consult", "answer_id": "answer-consult",
+                   "body": body, "status": "passed", "client_started_at": 100.0}
+    observation = tmp_path / "visible-consultation.txt"
+    observation.write_text(prompt + "\n" + body, encoding="utf-8")
+    protocol = freeze["operator_protocol"]
+    receipt = {"status": "passed", "evidence": [observation.name]}
+    assert independent_publication(tmp_path, receipt, protocol, publication)["status"] == "pending_independent"
+    review = {"turn": 1, "reply_id": "reply-consult", "answer_id": "answer-consult",
+              "body_sha256": "sha256:" + sha256(body.encode()).hexdigest(),
+              "dimensions": {"coverage": 2, "method": 2, "interpretation": 1, "boundaries": 2, "readability": 1},
+              "disqualifying_errors": [], "rationale": "条件、尾部事件和三项解释边界都在咨询正文。",
+              "observation": observation.name, "observation_sha256": "sha256:" + sha256(observation.read_bytes()).hexdigest(),
+              "first_useful_observed_at": 103.0, "useful_content": body, "formal_visible_at": 104.0}
+    receipt["business_review"] = review
+    judged = independent_publication(tmp_path, receipt, protocol, publication)
+    assert judged["qualified_delivery_ms"] == 4000 and judged["first_useful_observed_ms"] == 3000
+    review["dimensions"]["boundaries"] = 1
+    assert independent_publication(tmp_path, receipt, protocol, publication)["status"] == "failed"
+    review["dimensions"]["boundaries"] = 2
+    review["disqualifying_errors"] = ["遗漏原问要求的边界"]
+    assert independent_publication(tmp_path, receipt, protocol, publication)["qualified_delivery_ms"] is None
+    review["reply_id"] = "another-answer"
+    with pytest.raises(ValueError, match="current published answer"):
+        independent_publication(tmp_path, receipt, protocol, publication)
