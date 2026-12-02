@@ -319,3 +319,254 @@ def test_s3_r07_normal_http_conflict_old_version_and_recovery_fault(http_engine,
         assert refreshed['messages'][-1]['reply_id'] == capture['historical_projection']['messages'][-1]['reply_id']
         assert events_path.read_bytes().hex() == capture['historical_events_before']
         assert (cfg.sessions_resolved / sid / last['answer_ref']['path']).read_bytes().hex() == capture['original_answer_bytes']
+
+
+@pytest.mark.parametrize('restart', [False, True])
+@pytest.mark.parametrize('prior_answer', [False, True])
+def test_s3_normal_related_upload_revalidates_question_before_new_answer(http_engine, restart, prior_answer):
+    """Public model proposals plus real upload/chat/resume and persisted artifacts."""
+    import os
+    from pathlib import Path
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    previous, cfg = http_engine
+    previous._reset_turn_tracking()
+    first_text = '加载上传数据并将其命名为experiment，比较amount的变化；由我选择比较范围。'
+    replacement = '上传附件是experiment的新版，请替换原目标并比较新版amount的变化；由我重新选择比较范围。'
+
+    def parameters(start):
+        return {'comparison_date_col': 'day', 'comparison_dimensions': [], 'comparison_formulas': {}, 'period_a': f'2026-10-{start:02d}~2026-10-{start + 6:02d}', 'period_b': f'2026-10-{start + 7:02d}~2026-10-{start + 13:02d}', 'comparison_output': 'comparison'}
+
+    def comparison(name, start):
+        params = parameters(start)
+        return {'name':name, 'date_col':'day', 'metrics':'amount',
+                'period_a':params['period_a'], 'period_b':params['period_b']}
+
+    def window_question(name, start):
+        args = comparison(name, start)
+        return {'question': f"请选择{name}的比较范围，按 {args['period_a']} 对 {args['period_b']} 比较吗？",
+                'confirmation_type':'time_window','blocking_reason':'原问将两期比较窗口留给用户选择。',
+                'options':[{'label':'采用所列七日窗口','value':'last_7_vs_previous_7'},
+                           {'label':'另选范围','value':'revise_scope'}]}
+
+    model = _NativeProductModel(first_text, 'experiment', 'compare_periods', comparison('experiment',1), [],
+        [('start_analysis', {'datasets':['experiment']}), ('ask_user_question',window_question('experiment',1))],
+        product_filters=_comparison_products('experiment'))
+    reviewer = _NativeProductModel('',None,None,None,[])
+    reviewer.review_originals.update((first_text, replacement))
+    factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: reviewer)
+    manager = factory()
+    app = create_app()
+    app.config['agent_manager'] = manager
+    model.coalesce_tools = frozenset({'compare_periods'})
+    sid = f'related_upload_{restart}_{prior_answer}'
+    raw = ('day,amount\n' + ''.join((f'2026-10-{i:02d},{(10 if i <= 7 else 20)}\n' for i in range(1, 15)))).encode()
+    newer = ('day,amount\n' + ''.join((f'2026-10-{i:02d},{(30 if i <= 21 else 50)}\n' for i in range(15, 29)))).encode()
+
+    def resume_payload(active, key):
+        return {'session_id': sid, 'confirmation_id': active['confirmation_id'], 'expected_version': active['version'], 'idempotency_key': key, 'user_response': 'last_7_vs_previous_7'}
+    with app.test_client() as http:
+        ticket = http.post('/api/upload', data={'file': (io.BytesIO(raw), 'experiment.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = ticket
+        first = _askq_events(http.post('/api/chat', json={'session_id': sid, 'message': first_text, 'uploads': [ticket]}))
+        old = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
+        assert old and old['confirmation_type'] == 'time_window' and old['question'] == window_question('experiment',1)['question'], first
+        assert {o['value'] for o in old['options']} == {'last_7_vs_previous_7', 'revise_scope'}
+        first_resume = []
+        old_answer = None
+        old_saved = None
+        if prior_answer:
+            first_resume = _askq_events(http.post('/api/chat/resume', json=resume_payload(old, 'old_once')))
+            old_saved = load_session(sid)['messages'][-1]
+            old_answer = read_answer(sid, old_saved['answer_ref'])
+            assert all((o['status'] == 'answered' for o in old_answer['requirement_outcomes'])), first_resume
+        if restart:
+            manager = factory()
+            app.config['agent_manager'] = manager
+        old_paths = [p for p in (cfg.sessions_resolved / sid / 'data').glob('experiment.*') if p.suffix in {'.parquet', '.pkl'}]
+        assert len(old_paths) == 1, old_paths
+        old_path, = old_paths
+        old_persisted_sha = hashlib.sha256(old_path.read_bytes()).hexdigest()
+        model.dataset = 'experiment_v2'
+        model.args = comparison('experiment_v2', 15)
+        model.actions = [('replace_current_analysis_source', {'data':'experiment','replacement':'experiment_v2'}),
+                         ('ask_user_question',window_question('experiment_v2',15)), ('compare_periods',model.args)]
+        model.product_filters = _comparison_products('experiment_v2') + [
+            {'kind':'claim','tool':'compare_periods','dataset':'experiment_v2','metric':'amount','quantity':'difference'}]
+        new_ticket = http.post('/api/upload', data={'file': (io.BytesIO(newer), 'experiment_v2.csv')}, content_type='multipart/form-data').get_json()
+        model.ticket = new_ticket
+        model.loaded = False
+        changed = _askq_events(http.post('/api/chat', json={'session_id': sid, 'message': replacement, 'uploads': [new_ticket]}))
+        current = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
+        assert current and current['confirmation_id'] != old['confirmation_id'], changed
+        loop = manager.get(sid)
+        service = confirmation_runtime.confirmation_service(loop)
+        old_record = service.get(sid, old['confirmation_id'])
+        assert old_record.status.value == ('resolved' if prior_answer else 'expired')
+        assert old_record.response == ('last_7_vs_previous_7' if prior_answer else None)
+        new_record = service.get(sid, current['confirmation_id'])
+        assert new_record.data_version != old_record.data_version
+        assert new_record.source == 'ask_user_question' and new_record.response is None
+        assert current['question'] == window_question('experiment_v2',15)['question']
+        assert current['options'] == [option.to_dict() for option in new_record.options]
+        assert old['question'] == window_question('experiment',1)['question']
+        calls_before = list(model.calls)
+        stale = _askq_events(http.post('/api/chat/resume', json=resume_payload(old, 'old_stale')))
+        assert [d['status'] for e, d in stale if e == 'turn_end'] == ['failed'], stale
+        assert model.calls == calls_before
+        if restart:
+            manager = factory()
+            app.config['agent_manager'] = manager
+        final = _askq_events(http.post('/api/chat/resume', json=resume_payload(current, 'new_once')))
+        calls = list(model.calls)
+        replay = _askq_events(http.post('/api/chat/resume', json=resume_payload(current, 'new_once')))
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+        view = http.get('/api/sessions/'+sid+'/replies/'+next(m['reply_id'] for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'))+'/evidence').get_json()
+    saved = load_session(sid)
+    last = next((m for m in reversed(saved['messages']) if m.get('answer_ref')))
+    answer = read_answer(sid, last['answer_ref'])
+    loop = manager.get(sid)
+    for events, status in [(first, 'suspended'), (changed, 'suspended'), (final, 'completed'), (replay, 'completed')]:
+        assert [d['status'] for e, d in events if e == 'turn_end'] == [status], events
+    assert model.calls == calls and model.calls.count('compare_periods') == 1 + int(prior_answer)
+    assert answer['body'] == last['content'] == next((d['reply_content'] for e, d in final if e == 'turn_end'))
+    assert answer['requirement_outcomes'] and all(row['status'] == 'answered' for row in answer['requirement_outcomes'])
+    assert refreshed['active_confirmation'] is None
+    published = [m for m in refreshed['messages'] if m.get('answer_ref') == last['answer_ref']]
+    assert len(published) == 1 and published[0]['content'] == answer['body'] and (published[0]['reply_id'] == last['reply_id'])
+    _s3_assert_exact_evidence(view, answer)
+    if old_answer:
+        assert read_answer(sid, old_saved['answer_ref']) == old_answer
+    accepted = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+    comparisons = [c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in accepted and _s3_original_comparison_product(c, 'experiment_v2', ['metrics'], 'table')]
+    assert len(comparisons) == 1 and comparisons[0]['amount']['exact_aggregates'] == {'period_a': 210.0, 'period_b': 350.0, 'diff': 140.0}, comparisons
+    assert any((c['id'] in accepted and c.get('target', {}).get('metric') == 'amount' and _s3_original_comparison_product(c, 'experiment_v2', ['metrics', 'amount', 'exact_aggregates', 'diff'], 'measurement', 'difference') and (c['value'] == 140) for c in answer['source_snapshot']['claims']))
+    with use_agent_context(loop.context):
+        identity = loop.context.workspace._publication_data_identity('experiment_v2')
+    assert hashlib.sha256(old_path.read_bytes()).hexdigest() == old_persisted_sha
+    assert identity['source_origins'][0]['file_sha256'] == new_ticket['sha256'] == 'sha256:' + hashlib.sha256(newer).hexdigest()
+    out = Path(os.environ.get('DATA_AGENT_S3_ASK_EVIDENCE', str(cfg.sessions_resolved / 'evidence')))
+    out.mkdir(parents=True, exist_ok=True)
+    stem = f'normal_related_upload_{restart}_{prior_answer}'
+    (out / (stem + '.json')).write_text(json.dumps({'raw_hex': raw.hex(), 'new_hex': newer.hex(), 'ticket': ticket, 'new_ticket': new_ticket, 'first': first, 'old': old, 'first_resume': first_resume, 'old_answer': old_answer, 'changed': changed, 'current': current, 'old_record': old_record.to_dict(), 'new_record': new_record.to_dict(), 'stale': stale, 'final': final, 'replay': replay, 'answer': answer, 'saved': saved, 'refreshed': refreshed, 'view': view, 'identity': identity, 'main_request_sources': model.request_sources, 'review_requests': reviewer.audit_requests, 'state': loop.context.analysis_state.to_dict(), 'calls': calls, 'provider_calls': 0}, ensure_ascii=False, indent=2, default=str), encoding='utf-8')
+
+
+@pytest.mark.parametrize('restart', [False, True])
+def test_s3_normal_unbound_old_question_new_request_current_source_once_save_refresh(http_engine, restart):
+    import os
+    from pathlib import Path
+    from data_agent.web.app import create_app
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.session.history import load_session
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.context import use_agent_context
+    previous, cfg = http_engine
+    previous._reset_turn_tracking()
+    left_goal = '分别独立分析left的amount净收益'
+    right_goal = '分别独立分析right的amount净收益'
+    first_text = '文件甲将其命名为left，文件乙将其命名为right；' + left_goal + '；' + right_goal + '；两表不合并，共同的券成本口径由我先回答。'
+    second_text = '改为只比较right的amount变化，不再处理前两项净收益；比较范围由我选择。'
+    params = {'comparison_date_col': 'day', 'comparison_dimensions': [], 'comparison_formulas': {}, 'period_a': '2026-10-01~2026-10-07', 'period_b': '2026-10-08~2026-10-14', 'comparison_output': 'comparison'}
+    cost = {'question':'left、right 各自的净收益是否扣除各自的券成本？',
+            'options':[{'label':'扣除','value':'include'},{'label':'不扣除','value':'exclude'}],
+            'confirmation_type':'metric_scope','blocking_reason':'两表各自的成本范围尚由用户选择。'}
+    window = {'question':'right的amount按哪两个统计窗口比较？',
+              'options':[{'label':'10月1日至7日 对 10月8日至14日','value':'window7'},
+                         {'label':'暂不确定','value':'unknown'}],
+              'confirmation_type':'time_window','blocking_reason':'当前比较窗口未确定。'}
+    comparison = {'name':'right','date_col':'day','metrics':['amount'],
+                  'period_a':params['period_a'],'period_b':params['period_b']}
+    class TicketAuthor(_NativeProductModel):
+        def chat(self, messages, system='', tools=None, **kwargs):
+            if self.actions and self.actions[0][0] == 'load_data' and '</accepted_answer_contract>' in system:
+                import re
+                references = {match.group(1) for message in messages
+                              for match in re.finditer(r'- right[.]csv [(]upload_id=[^,]+, source=(upload:[^,]+),',
+                                                       str(message.get('content', '')))
+                              if '<uploaded_data_context>' in str(message.get('content', ''))}
+                assert len(references) == 1, '新版原问从实际对话中选择上轮 right 的票据'
+                self.actions[0] = ('load_data', {'source':references.pop(), 'name':'right'})
+            return super().chat(messages, system=system, tools=tools, **kwargs)
+
+    model = TicketAuthor(first_text, None, None, None, [], [('ask_user_question',cost)], terminal_content=[],
+        product_filters=_comparison_products('right') + [
+            {'kind':'claim','tool':'compare_periods','dataset':'right','metric':'amount','quantity':'difference'}])
+    reviewer = _NativeProductModel('',None,None,None,[])
+    reviewer.review_originals.update((first_text,second_text))
+    factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: reviewer)
+    manager = factory()
+    app = create_app()
+    app.config['agent_manager'] = manager
+    sid = 'unbound_new_request_' + str(restart)
+    raws = {name: ('day,amount,coupon_cost\n' + ''.join((f"2026-10-{i:02d},{((10 if i <= 7 else 20) if name == 'left' else 30 if i <= 7 else 50)},2\n" for i in range(1, 15)))).encode() for name in ['left', 'right']}
+    with app.test_client() as http:
+        tickets = [http.post('/api/upload', data={'file': (io.BytesIO(raws[name]), name + '.csv')}, content_type='multipart/form-data').get_json() for name in ['left', 'right']]
+        first = _askq_events(http.post('/api/chat', json={'session_id': sid, 'message': first_text, 'uploads': tickets}))
+        old = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
+        assert old['confirmation_type'] == 'metric_scope' and old['question'] == cost['question']
+        assert {o['value'] for o in old['options']} == {'include','exclude'}
+        original_loop = manager.get(sid)
+        original = confirmation_runtime.confirmation_service(original_loop).get(sid,old['confirmation_id'])
+        assert original.source == 'ask_user_question' and original.response is None
+        assert not original_loop.context.analysis_state.active_business_requirement_id
+        assert not any(r.get('business_requirement_id') for r in original_loop.context.analysis_state.answer_requirements)
+        if restart:
+            manager = factory()
+            app.config['agent_manager'] = manager
+        model.actions = [('load_data',{}), ('start_analysis',{'datasets':['right']}), ('ask_user_question',window),
+                         ('compare_periods',comparison)]
+        second = _askq_events(http.post('/api/chat', json={'session_id': sid, 'message': second_text}))
+        current = http.get('/api/sessions/' + sid).get_json()['active_confirmation']
+        assert current and current['confirmation_id'] != old['confirmation_id']
+        assert current['confirmation_type'] == 'time_window' and current['question'] == window['question']
+        assert {o['value'] for o in current['options']} == {'window7','unknown'}
+        service = confirmation_runtime.confirmation_service(manager.get(sid))
+        expired = service.get(sid, old['confirmation_id'])
+        assert expired.status.value == 'expired' and expired.response is None
+        assert expired.resolution_params == original.resolution_params
+        fresh = service.get(sid,current['confirmation_id'])
+        assert fresh.source == 'ask_user_question' and fresh.response is None
+        before = list(model.calls)
+        stale = _askq_events(http.post('/api/chat/resume', json={'session_id': sid, 'confirmation_id': old['confirmation_id'], 'expected_version': old['version'], 'idempotency_key': 'old_unbound_stale', 'user_response': 'include'}))
+        assert model.calls == before
+        if restart:
+            manager = factory()
+            app.config['agent_manager'] = manager
+        payload = {'session_id': sid, 'confirmation_id': current['confirmation_id'], 'expected_version': current['version'], 'idempotency_key': 'current_bound_once', 'user_response': 'window7'}
+        final = _askq_events(http.post('/api/chat/resume', json=payload))
+        calls = list(model.calls)
+        replay = _askq_events(http.post('/api/chat/resume', json=payload))
+        refreshed = http.get('/api/sessions/' + sid).get_json()
+        view = http.get('/api/sessions/'+sid+'/replies/'+next(m['reply_id'] for m in reversed(load_session(sid)['messages']) if m.get('answer_ref'))+'/evidence').get_json()
+    saved = load_session(sid)
+    last = next((m for m in reversed(saved['messages']) if m.get('answer_ref')), None)
+    assert last is not None, final
+    answer = read_answer(sid, last['answer_ref'])
+    loop = manager.get(sid)
+    for events, status in [(first, 'suspended'), (second, 'suspended'), (stale, 'failed'), (final, 'completed'), (replay, 'completed')]:
+        assert [d['status'] for e, d in events if e == 'turn_end'] == [status], events
+    assert model.calls == calls and [name for name in calls if name != 'tool_search'] == ['ask_user_question','load_data', 'start_analysis', 'ask_user_question', 'compare_periods']
+    assert answer['body'] == last['content'] == next((d['reply_content'] for e, d in final if e == 'turn_end'))
+    current_roots = [r for r in answer['source_snapshot']['requirements'] if r['text'] == second_text]
+    assert len(current_roots) == 1
+    outcomes = {o['requirement_id']: o['status'] for o in answer['requirement_outcomes']}
+    assert outcomes[current_roots[0]['id']] == 'answered'
+    old_roots = [r for r in loop.context.analysis_state.answer_requirements if r.get('original_text') == first_text]
+    assert len(old_roots) == 1 and (not old_roots[0].get('business_requirement_id'))
+    accepted = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
+    values = [c['value'] for c in answer['source_snapshot']['claims'] if c['id'] in accepted and _s3_original_comparison_product(c, 'right', ['metrics'], 'table')]
+    assert len(values) == 1 and values[0]['amount']['exact_aggregates'] == {'period_a': 210.0, 'period_b': 350.0, 'diff': 140.0}
+    assert any((c['id'] in accepted and _s3_original_comparison_product(c, 'right', ['metrics', 'amount', 'exact_aggregates', 'diff'], 'measurement', 'difference') and (c['value'] == 140) for c in answer['source_snapshot']['claims']))
+    assert len([m for m in refreshed['messages'] if m.get('answer_ref') == last['answer_ref']]) == 1 and refreshed['active_confirmation'] is None
+    _s3_assert_exact_evidence(view, answer)
+    with use_agent_context(loop.context):
+        identity = loop.context.workspace._publication_data_identity('right')
+    assert identity['source_origins'][0]['file_sha256'] == tickets[1]['sha256'] == 'sha256:' + hashlib.sha256(raws['right']).hexdigest()
+    assert tickets[0]['sha256'] != tickets[1]['sha256']
+    out = Path(os.environ.get('DATA_AGENT_S3_ASK_EVIDENCE', str(cfg.sessions_resolved / 'evidence')))
+    out.mkdir(parents=True, exist_ok=True)
+    stem = 'normal_unbound_new_request_' + str(restart)
+    (out / (stem + '.json')).write_text(json.dumps({'raw_hex': {n: r.hex() for n, r in raws.items()}, 'tickets': tickets, 'first_text': first_text, 'second_text': second_text, 'first': first, 'old': old, 'original': original.to_dict(), 'second': second, 'current': current, 'expired': expired.to_dict(), 'fresh': fresh.to_dict(), 'stale': stale, 'final': final, 'replay': replay, 'answer': answer, 'saved': saved, 'refreshed': refreshed, 'view': view, 'identity': identity, 'main_request_sources': model.request_sources, 'review_requests': reviewer.audit_requests, 'state': loop.context.analysis_state.to_dict(), 'calls': calls, 'provider_calls': 0}, ensure_ascii=False, indent=2, default=str), encoding='utf-8')

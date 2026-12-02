@@ -223,6 +223,9 @@ def tool_display_projection(context, receipt, public_result):
     # original remains available to the existing author/review consumers.
     if receipt['tool_name']=='run_python':
         return {'summary':'程序执行返回已保存；正式结果以本轮答复及其证据详情为准。'}
+    if receipt['tool_name'] == 'preview_data':
+        from data_agent.session.public_messages import PREVIEW_PROGRESS
+        return {'summary': PREVIEW_PROGRESS}
     links=[]
     if (receipt['tool_name'] in {'read_file','list_files','load_data','reload_data'}
             and isinstance(public_result.get('summary'),str) and isinstance(public_result.get('data'),dict)):

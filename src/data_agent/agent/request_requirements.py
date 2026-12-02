@@ -331,6 +331,16 @@ def confirmation_ids_for_request(state, messages, records, *, include_retired=Fa
         continuation = record.continuation_context
         if continuation.get('request_id') and continuation['request_id'] not in canonical_sources:
             continue
+        # Request-only cards end with their own original question. Include a
+        # prior card in the expiry pass without offering it to the new request.
+        binding = record.resolution_params.get('host_binding', {})
+        if (include_retired and binding.get('status') == 'request_only'
+                and binding.get('session_id') == state.session_id
+                and binding.get('request_id') == continuation.get('turn_id')
+                and continuation.get('request_id')
+                and continuation['request_id'] != root['source_message_ref']):
+            eligible.add(record.confirmation_id)
+            continue
         if _owned_models.confirmation_record_belongs_to_request(record, session_id=state.session_id,
                 root=root, associated=associated, sources=sources):
             eligible.add(record.confirmation_id)

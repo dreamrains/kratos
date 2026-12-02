@@ -9,6 +9,7 @@ import uuid
 
 _ACK_CONTENT = "好的，继续。"
 PUBLIC_EXECUTION_FAILURE = "本轮执行未完成。已保存的结论仍保留；内部诊断已记录，未完成项不代表有效结论。"
+PREVIEW_PROGRESS = "已读取数据预览；本轮展示的行和字段以正式答复为准。"
 _COMPACTED_MARKER = "[Context compressed at turn boundary"
 
 
@@ -338,6 +339,9 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
             item['answer_id'] = item['answer_ref']['answer_id']
             item['answer_sha256'] = item['answer_ref']['content_sha256']
         item.pop("execution_error", None)
+        if (item.get('role') == 'tool' and item.get('name') == 'preview_data'
+                and isinstance(item.get('tool_receipt_ref'), dict) and not item.get('tool_issue')):
+            item['public_summary'] = PREVIEW_PROGRESS
         if item.get('role') == 'tool' and isinstance(item.get('public_summary'),str):
             item['content']=item['public_summary']
         elif item.get('role') == 'tool' and isinstance(item.get('tool_receipt_ref'),dict):

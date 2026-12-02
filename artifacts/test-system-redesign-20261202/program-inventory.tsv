@@ -95,7 +95,7 @@ tests/test_confirmation_decision.py	d42d71e4b14ddb953122683435616520941ce119	20	
 tests/test_confirmation_models.py	e632723a5d07e56dbd57ed2c42ef94508f7f45b5	9	0		9	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_confirmation_policy.py	bd2b3d7feea825c8eb198f075de076b4f860bc04	13	0		13	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_confirmation_result_references.py	74bf573fca5e8372259571911fe63091b4011e58	1	0		8	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
-tests/test_confirmation_runtime.py	5e5fbf5a2d45c9526315f5314f10e752694a6735	52	75	IC-B04 IC-Q11 IC-Q12 IC-R01 IC-R02 IC-R03 IC-R05 IC-R06 IC-R09	197	75	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_confirmation_runtime.py	5e5fbf5a2d45c9526315f5314f10e752694a6735	52	75	IC-B04 IC-Q11 IC-Q12 IC-R01 IC-R02 IC-R03 IC-R05 IC-R06 IC-R09	197	75	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17cardgroup6 在实际接线核 195 过、2 败；两路不相干时间窗反例待裁决。
 tests/test_confirmation_service.py	3bfa22e4a948d93ab5beb66f79e9e7748018532e	30	0		46	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_confirmation_session_api.py	6e1b72fbfd2dc174429dbc0d64369a0b762ed33b	8	0		18	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_confirmation_statistical_scope.py	ccbdaab53d9d144019c57da4bfbcf1113c6c87f8	1	4		4	4	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
@@ -254,14 +254,14 @@ tests/test_publication_runtime_session_compaction.py	a5dbd54e11b72d823929387ba01
 tests/test_publication_runtime_session_conflict_recovery.py	ad7cce1d2b25e19daa88d300cc83873b0b6955a8	0	0		0	0	独有见证已迁并删除	tests/test_publication_runtime_session_question_reuse.py::test_s3_r07_normal_http_conflict_old_version_and_recovery_fault 承接原八种冲突、写入故障与两种重启条件；k17recovery2 逐节点核正式比较 70、140、70。
 tests/test_publication_runtime_session_delivery.py	bbe43944cb1873407c4642bb509084d07ccb64fc	5	4	IC-S03 VP-E02 VP-U01 VP-U02	11	4	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_session_evidence_budget.py	3a562e9af23ab752ec5b15a2537b01014d94f3e8	8	9	CP-AC01 CP-AC02 CP-AC38 IC-S06 VP-E05 VP-E09	29	17	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
-tests/test_publication_runtime_session_question_reuse.py	d4675dd6c7e78349d5b60e54e2409233123e6da6	1	2	IC-B03 IC-B04 IC-R01 VP-U03	2	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17rec4 八种卡冲突与热／冷恢复及同窗口续问
+tests/test_publication_runtime_session_question_reuse.py	d4675dd6c7e78349d5b60e54e2409233123e6da6	1	2	IC-B03 IC-B04 IC-R01 VP-U03	2	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17rec4 八种卡冲突与热／冷恢复及同窗口续问；恢复两份封存原问。新版重新选窗及未绑定旧卡过期，在热态和重启均核 210／350／140、重送一次及原答。
 tests/test_publication_runtime_statistical_inference.py	e7f54c8e85be392f62f8588472a9c57680649838	3	10		16	10	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_statistics.py	5aa6933c6ce1118e0fb832b5529fbaa5052b878b	22	4		76	5	拆分保留	保原业务、源版与故障；迁同文件中过时的作者、断言或入口
 tests/test_publication_runtime_storage.py	fe015d13a659606c81a560320e9d1b21653a3473	1	0		2	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_publication_runtime_tabular_attribution.py	5e2b880a9ca4dce286182060100641fd9fb4db96	3	9	CP-AC25	15	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17clean2 七个原 OLS／HC3 变体
 tests/test_publication_runtime_tabular_catalogue.py	9c77aec5384fe7f4262e70380e7f02f277ba1956	18	5		36	5	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_tabular_exports.py	17fb1cdc6c8862722799b2cd52b783ac99f78520	12	32		117	32	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
-tests/test_publication_runtime_tabular_preview.py	130bfb33cc1d6d6915dd34ff639fab86e07d39b4	7	14		35	14	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_publication_runtime_tabular_preview.py	130bfb33cc1d6d6915dd34ff639fab86e07d39b4	7	14		35	14	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；逐行预览 1／2／默认 10／上限 50、短表、空表和错行数；收据、一次审核、SSE 与冷读，G07 退出文档导出。
 tests/test_publication_runtime_tabular_sources.py	a4ed0668cbc003a198531f72bde27e630e05244c	7	8		29	8	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_tabular_time_series.py	adbe105bc57e802a3b223d182c699bc15085f6d8	3	0		22	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_publication_runtime_time_synthesis.py	8adb4f4b36d5c3ca9badfb4484369b3ea4094046	7	0		69	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
@@ -336,7 +336,7 @@ tests/test_sdk_metrics_no_author_swap.py	b33a14f1bf5af82afc0386a5aa0720ac6f7e61e
 tests/test_session_branch_semantics.py	a4f073fd3be4403983b02cf203647341b4a08d02	11	0		11	0	逐原见证判定	父答、业务副作用、确认及分支独立承接；分支继续请求 B 与冷恢复
 tests/test_session_operations_and_display.py	771242c4b7b53a29b459f273ae04f2158f480d32	5	0		5	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_session_restore_boundaries.py	167736e381269c14fc4287c55fc49efd1245549c	6	0		11	4	逐原见证判定	CLI 压缩前后原问与确认同轮；忙态拒绝两种分支命令；四种无身份旧来源只读且零重新加载
-tests/test_shared_contract_normal_chains.py	4761873d272e191466af88eac063bd2689dfbbd9	7	4		18	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_shared_contract_normal_chains.py	4761873d272e191466af88eac063bd2689dfbbd9	7	4		18	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；两版原 CSV、六日均值 30、独立审核与改写冷读；三源成本未知／零／漏交净值和预览 SSE 披露见 k17sourcebundle2。
 tests/test_shared_responsibility.py	245146eaa53eac0ce8db6bf08b5ce40d8db5ad13	10	11		25	11	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_shared_responsibility_driver.py	f9756914981cd91b57e554cef67e495ce4d40682	4	0		4	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_single_review_v8.py	61a980e2135bf09cd16a10eb69033fd82abf7062	9	0		20	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向

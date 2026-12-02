@@ -98,8 +98,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 6,
-          "failed": 1
+          "failed": 1,
+          "passed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 2
@@ -262,8 +262,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 15,
-          "failed": 3
+          "failed": 3,
+          "passed": 15
         },
         "收集而未到达": 0,
         "缺原函数数": 2
@@ -380,8 +380,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 12,
-          "failed": 24
+          "failed": 24,
+          "passed": 12
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -423,8 +423,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 4,
-          "passed": 3
+          "passed": 3,
+          "failed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -796,8 +796,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 2
+          "passed": 2,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -830,8 +830,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 14,
-          "passed": 6
+          "passed": 6,
+          "failed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -864,8 +864,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 14,
-          "passed": 6
+          "passed": 6,
+          "failed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -918,8 +918,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 14,
-          "passed": 14
+          "passed": 14,
+          "failed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -952,8 +952,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 14,
-          "passed": 6
+          "passed": 6,
+          "failed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -986,8 +986,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 14,
-          "passed": 6
+          "passed": 6,
+          "failed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1021,8 +1021,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 4,
-          "passed": 8
+          "passed": 8,
+          "failed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1055,8 +1055,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 14,
-          "passed": 6
+          "passed": 6,
+          "failed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1219,8 +1219,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 14,
-          "passed": 7
+          "passed": 7,
+          "failed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1320,8 +1320,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 2
+          "passed": 2,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1354,8 +1354,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 2
+          "passed": 2,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1388,8 +1388,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 2
+          "passed": 2,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1590,8 +1590,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 1,
-          "failed": 2
+          "failed": 2,
+          "passed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1624,8 +1624,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 1,
-          "failed": 1
+          "failed": 1,
+          "passed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1845,8 +1845,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 4,
-          "passed": 7
+          "passed": 7,
+          "failed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -1915,8 +1915,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 8,
-          "failed": 2
+          "failed": 2,
+          "passed": 8
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -2097,8 +2097,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 5,
-          "failed": 2
+          "failed": 2,
+          "passed": 5
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3037,6 +3037,12 @@
         "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended": {
           "收集节点数": 2,
           "本轮定点结果": {
+            "k17cardversion2": {
+              "passed": 2
+            },
+            "k17cardversion4": {
+              "passed": 2
+            },
             "k17owners1": {
               "passed": 2
             },
@@ -3052,11 +3058,26 @@
             "k17scope3": {
               "passed": 2
             },
+            "k17sourcebundle1": {
+              "passed": 2
+            },
+            "k17sourcebundle2": {
+              "passed": 2
+            },
+            "k17sourcewindowall1": {
+              "passed": 2
+            },
             "k17window3": {
               "failed": 2
             }
           },
           "同函数含后续参数的各批定点结果": {
+            "k17cardversion2": {
+              "passed": 2
+            },
+            "k17cardversion4": {
+              "passed": 2
+            },
             "k17owners1": {
               "passed": 2
             },
@@ -3068,6 +3089,15 @@
             },
             "k17recovery2": {
               "failed": 2
+            },
+            "k17sourcebundle1": {
+              "passed": 2
+            },
+            "k17sourcebundle2": {
+              "passed": 2
+            },
+            "k17sourcewindowall1": {
+              "passed": 2
             },
             "k17window3": {
               "failed": 2
@@ -3160,8 +3190,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 6,
-          "passed": 4
+          "passed": 4,
+          "failed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3310,8 +3340,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 6,
-          "failed": 3
+          "failed": 3,
+          "passed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3419,8 +3449,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 8,
-          "passed": 2
+          "passed": 2,
+          "failed": 8
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -3525,6 +3555,12 @@
             "当前程序": "tests/test_publication_runtime_session_question_reuse.py::test_s3_r07_normal_http_conflict_old_version_and_recovery_fault",
             "核对范围": "八类卡版本、冲突及写入恢复，每类热态和重启，70／140／70",
             "定点结果": {
+              "k17cardversion2": {
+                "passed": 16
+              },
+              "k17cardversion4": {
+                "passed": 16
+              },
               "k17owners1": {
                 "passed": 16
               },
@@ -3535,6 +3571,15 @@
                 "passed": 16
               },
               "k17recovery2": {
+                "passed": 16
+              },
+              "k17sourcebundle1": {
+                "passed": 16
+              },
+              "k17sourcebundle2": {
+                "passed": 16
+              },
+              "k17sourcewindowall1": {
                 "passed": 16
               }
             }
@@ -3629,8 +3674,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 14,
           "failed": 19,
+          "passed": 14,
           "skipped": 4
         },
         "收集而未到达": 0,
@@ -3723,8 +3768,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 25,
-          "passed": 3
+          "passed": 3,
+          "failed": 25
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -4050,7 +4095,27 @@
         "tests/test_confirmation_runtime.py::test_s3_business_reuse_has_one_disposition_across_adapters": {
           "收集节点数": 12,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
+              "passed": 12
+            },
             "k17scope1": {
+              "passed": 12
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
               "passed": 12
             }
           }
@@ -4110,7 +4175,39 @@
         "tests/test_confirmation_runtime.py::test_s3_multi_question_only_unresolved_item_is_displayed_and_answer_reuses": {
           "收集节点数": 4,
           "本轮定点结果": {
+            "k17cardgroup1": {
+              "passed": 4
+            },
+            "k17cardgroup3": {
+              "passed": 4
+            },
+            "k17cardgroup6": {
+              "passed": 4
+            },
+            "k17cardversion4": {
+              "failed": 4
+            },
+            "k17previewconfirm1": {
+              "failed": 4
+            },
             "k17scope1": {
+              "failed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup1": {
+              "passed": 4
+            },
+            "k17cardgroup3": {
+              "passed": 4
+            },
+            "k17cardgroup6": {
+              "passed": 4
+            },
+            "k17cardversion4": {
+              "failed": 4
+            },
+            "k17previewconfirm1": {
               "failed": 4
             }
           }
@@ -4118,7 +4215,33 @@
         "tests/test_confirmation_runtime.py::test_s3_multi_question_rejects_unbound_answers_without_transition": {
           "收集节点数": 7,
           "本轮定点结果": {
+            "k17cardgroup1": {
+              "passed": 7
+            },
+            "k17cardgroup3": {
+              "passed": 7
+            },
+            "k17cardgroup6": {
+              "passed": 7
+            },
+            "k17cardversion4": {
+              "failed": 7
+            },
             "k17scope1": {
+              "failed": 7
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup1": {
+              "passed": 7
+            },
+            "k17cardgroup3": {
+              "passed": 7
+            },
+            "k17cardgroup6": {
+              "passed": 7
+            },
+            "k17cardversion4": {
               "failed": 7
             }
           }
@@ -4126,7 +4249,27 @@
         "tests/test_confirmation_runtime.py::test_s3_skipped_batch_item_cannot_apply_global_state_action": {
           "收集节点数": 1,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 1
+            },
+            "k17cardgroup6": {
+              "passed": 1
+            },
+            "k17cardversion4": {
+              "passed": 1
+            },
             "k17scope1": {
+              "passed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 1
+            },
+            "k17cardgroup6": {
+              "passed": 1
+            },
+            "k17cardversion4": {
               "passed": 1
             }
           }
@@ -4152,7 +4295,33 @@
         "tests/test_confirmation_runtime.py::test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result": {
           "收集节点数": 2,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "failed": 2
+            },
+            "k17cardgroup4": {
+              "failed": 2
+            },
+            "k17cardgroup6": {
+              "failed": 2
+            },
+            "k17cardversion4": {
+              "failed": 2
+            },
             "k17scope1": {
+              "failed": 2
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "failed": 2
+            },
+            "k17cardgroup4": {
+              "failed": 2
+            },
+            "k17cardgroup6": {
+              "failed": 2
+            },
+            "k17cardversion4": {
               "failed": 2
             }
           }
@@ -4160,7 +4329,27 @@
         "tests/test_confirmation_runtime.py::test_s3_q12_host_irrelevance_requires_exact_original_count_scope": {
           "收集节点数": 10,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 10
+            },
+            "k17cardgroup6": {
+              "passed": 10
+            },
+            "k17cardversion4": {
+              "failed": 10
+            },
             "k17scope1": {
+              "failed": 10
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 10
+            },
+            "k17cardgroup6": {
+              "passed": 10
+            },
+            "k17cardversion4": {
               "failed": 10
             }
           }
@@ -4168,7 +4357,27 @@
         "tests/test_confirmation_runtime.py::test_s3_q12_model_child_fields_do_not_create_host_authority": {
           "收集节点数": 12,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
+              "failed": 12
+            },
             "k17scope1": {
+              "failed": 12
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
               "failed": 12
             }
           }
@@ -4176,7 +4385,29 @@
         "tests/test_confirmation_runtime.py::test_s3_q12_top_mapping_does_not_discard_material_batch_question": {
           "收集节点数": 3,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 3
+            },
+            "k17cardgroup6": {
+              "passed": 3
+            },
+            "k17cardversion4": {
+              "passed": 1,
+              "failed": 2
+            },
             "k17scope1": {
+              "passed": 1,
+              "failed": 2
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 3
+            },
+            "k17cardgroup6": {
+              "passed": 3
+            },
+            "k17cardversion4": {
               "passed": 1,
               "failed": 2
             }
@@ -4185,7 +4416,47 @@
         "tests/test_confirmation_runtime.py::test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission": {
           "收集节点数": 12,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "failed": 10,
+              "passed": 2
+            },
+            "k17cardgroup4": {
+              "passed": 10,
+              "failed": 2
+            },
+            "k17cardgroup5": {
+              "passed": 10,
+              "failed": 2
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
+              "failed": 10,
+              "passed": 2
+            },
             "k17scope1": {
+              "failed": 10,
+              "passed": 2
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "failed": 10,
+              "passed": 2
+            },
+            "k17cardgroup4": {
+              "passed": 10,
+              "failed": 2
+            },
+            "k17cardgroup5": {
+              "passed": 10,
+              "failed": 2
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
               "failed": 10,
               "passed": 2
             }
@@ -4354,7 +4625,29 @@
         "tests/test_confirmation_runtime.py::test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permissions": {
           "收集节点数": 21,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 21
+            },
+            "k17cardgroup6": {
+              "passed": 21
+            },
+            "k17cardversion4": {
+              "failed": 6,
+              "passed": 15
+            },
             "k17scope1": {
+              "failed": 6,
+              "passed": 15
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 21
+            },
+            "k17cardgroup6": {
+              "passed": 21
+            },
+            "k17cardversion4": {
               "failed": 6,
               "passed": 15
             }
@@ -4363,7 +4656,27 @@
         "tests/test_confirmation_runtime.py::test_s3_p3_explicit_decision_reference_cannot_create_authority": {
           "收集节点数": 8,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 8
+            },
+            "k17cardgroup6": {
+              "passed": 8
+            },
+            "k17cardversion4": {
+              "passed": 8
+            },
             "k17scope1": {
+              "passed": 8
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 8
+            },
+            "k17cardgroup6": {
+              "passed": 8
+            },
+            "k17cardversion4": {
               "passed": 8
             }
           }
@@ -4371,7 +4684,27 @@
         "tests/test_confirmation_runtime.py::test_s3_p3_group_reuse_keeps_original_question_identity": {
           "收集节点数": 3,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 3
+            },
+            "k17cardgroup6": {
+              "passed": 3
+            },
+            "k17cardversion4": {
+              "passed": 3
+            },
             "k17scope1": {
+              "passed": 3
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 3
+            },
+            "k17cardgroup6": {
+              "passed": 3
+            },
+            "k17cardversion4": {
               "passed": 3
             }
           }
@@ -4379,7 +4712,29 @@
         "tests/test_confirmation_runtime.py::test_s3_p3_original_decision_display_change_and_other_session_boundary": {
           "收集节点数": 6,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
+              "failed": 2,
+              "passed": 4
+            },
             "k17scope1": {
+              "failed": 2,
+              "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
               "failed": 2,
               "passed": 4
             }
@@ -4388,6 +4743,12 @@
         "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended": {
           "收集节点数": 2,
           "本轮定点结果": {
+            "k17cardversion2": {
+              "passed": 2
+            },
+            "k17cardversion4": {
+              "passed": 2
+            },
             "k17owners1": {
               "passed": 2
             },
@@ -4403,11 +4764,26 @@
             "k17scope3": {
               "passed": 2
             },
+            "k17sourcebundle1": {
+              "passed": 2
+            },
+            "k17sourcebundle2": {
+              "passed": 2
+            },
+            "k17sourcewindowall1": {
+              "passed": 2
+            },
             "k17window3": {
               "failed": 2
             }
           },
           "同函数含后续参数的各批定点结果": {
+            "k17cardversion2": {
+              "passed": 2
+            },
+            "k17cardversion4": {
+              "passed": 2
+            },
             "k17owners1": {
               "passed": 2
             },
@@ -4419,6 +4795,15 @@
             },
             "k17recovery2": {
               "failed": 2
+            },
+            "k17sourcebundle1": {
+              "passed": 2
+            },
+            "k17sourcebundle2": {
+              "passed": 2
+            },
+            "k17sourcewindowall1": {
+              "passed": 2
             },
             "k17window3": {
               "failed": 2
@@ -4454,7 +4839,27 @@
         "tests/test_confirmation_runtime.py::test_s3_business_reuse_has_one_disposition_across_adapters": {
           "收集节点数": 12,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
+              "passed": 12
+            },
             "k17scope1": {
+              "passed": 12
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
               "passed": 12
             }
           }
@@ -4462,7 +4867,29 @@
         "tests/test_confirmation_runtime.py::test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permissions": {
           "收集节点数": 21,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 21
+            },
+            "k17cardgroup6": {
+              "passed": 21
+            },
+            "k17cardversion4": {
+              "failed": 6,
+              "passed": 15
+            },
             "k17scope1": {
+              "failed": 6,
+              "passed": 15
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 21
+            },
+            "k17cardgroup6": {
+              "passed": 21
+            },
+            "k17cardversion4": {
               "failed": 6,
               "passed": 15
             }
@@ -4505,7 +4932,29 @@
         "tests/test_confirmation_runtime.py::test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permissions": {
           "收集节点数": 21,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 21
+            },
+            "k17cardgroup6": {
+              "passed": 21
+            },
+            "k17cardversion4": {
+              "failed": 6,
+              "passed": 15
+            },
             "k17scope1": {
+              "failed": 6,
+              "passed": 15
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 21
+            },
+            "k17cardgroup6": {
+              "passed": 21
+            },
+            "k17cardversion4": {
               "failed": 6,
               "passed": 15
             }
@@ -4574,7 +5023,27 @@
         "tests/test_confirmation_runtime.py::test_s3_business_reuse_has_one_disposition_across_adapters": {
           "收集节点数": 12,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
+              "passed": 12
+            },
             "k17scope1": {
+              "passed": 12
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
               "passed": 12
             }
           }
@@ -4599,7 +5068,29 @@
         "tests/test_confirmation_runtime.py::test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permissions": {
           "收集节点数": 21,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 21
+            },
+            "k17cardgroup6": {
+              "passed": 21
+            },
+            "k17cardversion4": {
+              "failed": 6,
+              "passed": 15
+            },
             "k17scope1": {
+              "failed": 6,
+              "passed": 15
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 21
+            },
+            "k17cardgroup6": {
+              "passed": 21
+            },
+            "k17cardversion4": {
               "failed": 6,
               "passed": 15
             }
@@ -4608,7 +5099,27 @@
         "tests/test_confirmation_runtime.py::test_s3_pending_bound_answer_revalidates_before_state_action": {
           "收集节点数": 6,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
+              "passed": 6
+            },
             "k17scope1": {
+              "passed": 6
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
               "passed": 6
             }
           }
@@ -4623,7 +5134,45 @@
         },
         "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer",
+            "核对范围": "恢复原函数。新版实附件与旧卡、已答／待答、热／冷、重复恢复；核窗口原数和差值。",
+            "定点结果": {
+              "k17cardversion1": {
+                "failed": 4
+              },
+              "k17cardversion2": {
+                "passed": 4
+              },
+              "k17cardversion4": {
+                "passed": 4
+              },
+              "k17sourcebundle1": {
+                "passed": 4
+              },
+              "k17sourcebundle2": {
+                "passed": 4
+              }
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardversion1": {
+              "failed": 4
+            },
+            "k17cardversion2": {
+              "passed": 4
+            },
+            "k17cardversion4": {
+              "passed": 4
+            },
+            "k17sourcebundle1": {
+              "passed": 4
+            },
+            "k17sourcebundle2": {
+              "passed": 4
+            }
+          }
         },
         "tests/test_slice3_savings_card.py::test_f1_normal_original_denominator_window_and_due_choice_actual_upload_save_refresh_export": {
           "收集节点数": 5,
@@ -4672,7 +5221,29 @@
         "tests/test_confirmation_runtime.py::test_s3_p3_original_decision_display_change_and_other_session_boundary": {
           "收集节点数": 6,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
+              "failed": 2,
+              "passed": 4
+            },
             "k17scope1": {
+              "failed": 2,
+              "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
               "failed": 2,
               "passed": 4
             }
@@ -4689,8 +5260,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 6,
-          "failed": 2
+          "failed": 2,
+          "passed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -4707,7 +5278,27 @@
         "tests/test_confirmation_runtime.py::test_s3_r07_loop_explicit_invalid_version_is_not_a_default": {
           "收集节点数": 6,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
+              "passed": 6
+            },
             "k17scope1": {
+              "passed": 6
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
               "passed": 6
             }
           }
@@ -4759,6 +5350,12 @@
             "当前程序": "tests/test_publication_runtime_session_question_reuse.py::test_s3_r07_normal_http_conflict_old_version_and_recovery_fault",
             "核对范围": "八类卡版本、冲突及写入恢复，每类热态和重启，70／140／70",
             "定点结果": {
+              "k17cardversion2": {
+                "passed": 16
+              },
+              "k17cardversion4": {
+                "passed": 16
+              },
               "k17owners1": {
                 "passed": 16
               },
@@ -4769,6 +5366,15 @@
                 "passed": 16
               },
               "k17recovery2": {
+                "passed": 16
+              },
+              "k17sourcebundle1": {
+                "passed": 16
+              },
+              "k17sourcebundle2": {
+                "passed": 16
+              },
+              "k17sourcewindowall1": {
                 "passed": 16
               }
             }
@@ -4810,7 +5416,27 @@
         "tests/test_confirmation_runtime.py::test_s3_business_reuse_has_one_disposition_across_adapters": {
           "收集节点数": 12,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
+              "passed": 12
+            },
             "k17scope1": {
+              "passed": 12
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
               "passed": 12
             }
           }
@@ -4835,7 +5461,27 @@
         "tests/test_confirmation_runtime.py::test_s3_business_reuse_has_one_disposition_across_adapters": {
           "收集节点数": 12,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
+              "passed": 12
+            },
             "k17scope1": {
+              "passed": 12
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
               "passed": 12
             }
           }
@@ -4843,7 +5489,45 @@
         "tests/test_confirmation_runtime.py::test_s3_r09_concurrent_bound_adapters_have_one_pending_card": {
           "收集节点数": 3,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "failed": 2,
+              "passed": 1
+            },
+            "k17cardgroup4": {
+              "failed": 2,
+              "passed": 1
+            },
+            "k17cardgroup5": {
+              "passed": 3
+            },
+            "k17cardgroup6": {
+              "passed": 3
+            },
+            "k17cardversion4": {
+              "failed": 2,
+              "passed": 1
+            },
             "k17scope1": {
+              "failed": 2,
+              "passed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "failed": 2,
+              "passed": 1
+            },
+            "k17cardgroup4": {
+              "failed": 2,
+              "passed": 1
+            },
+            "k17cardgroup5": {
+              "passed": 3
+            },
+            "k17cardgroup6": {
+              "passed": 3
+            },
+            "k17cardversion4": {
               "failed": 2,
               "passed": 1
             }
@@ -4910,7 +5594,27 @@
         "tests/test_confirmation_runtime.py::test_s3_business_reuse_has_one_disposition_across_adapters": {
           "收集节点数": 12,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
+              "passed": 12
+            },
             "k17scope1": {
+              "passed": 12
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 12
+            },
+            "k17cardgroup6": {
+              "passed": 12
+            },
+            "k17cardversion4": {
               "passed": 12
             }
           }
@@ -4922,6 +5626,12 @@
             "当前程序": "tests/test_publication_runtime_session_question_reuse.py::test_s3_r07_normal_http_conflict_old_version_and_recovery_fault",
             "核对范围": "八类卡版本、冲突及写入恢复，每类热态和重启，70／140／70",
             "定点结果": {
+              "k17cardversion2": {
+                "passed": 16
+              },
+              "k17cardversion4": {
+                "passed": 16
+              },
               "k17owners1": {
                 "passed": 16
               },
@@ -4933,13 +5643,46 @@
               },
               "k17recovery2": {
                 "passed": 16
+              },
+              "k17sourcebundle1": {
+                "passed": 16
+              },
+              "k17sourcebundle2": {
+                "passed": 16
+              },
+              "k17sourcewindowall1": {
+                "passed": 16
               }
             }
           }
         },
         "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_unbound_old_question_new_request_current_source_once_save_refresh_export": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_unbound_old_question_new_request_current_source_once_save_refresh",
+            "核对范围": "保留两份原附件、两次原问、旧卡过期、新卡独立、重送不重复，正式 right 比较 210／350／140；G07 退出文档导出。",
+            "定点结果": {
+              "k17cardversion2": {
+                "failed": 2
+              },
+              "k17cardversion3": {
+                "failed": 2
+              },
+              "k17cardversion4": {
+                "passed": 2
+              },
+              "k17cardversion5": {
+                "passed": 2
+              },
+              "k17sourcebundle1": {
+                "failed": 2
+              },
+              "k17sourcebundle2": {
+                "passed": 2
+              }
+            }
+          }
         }
       },
       "具名原节点定点核对": {
@@ -5174,6 +5917,12 @@
             "当前程序": "tests/test_publication_runtime_session_question_reuse.py::test_s3_r07_normal_http_conflict_old_version_and_recovery_fault",
             "核对范围": "八类卡版本、冲突及写入恢复，每类热态和重启，70／140／70",
             "定点结果": {
+              "k17cardversion2": {
+                "passed": 16
+              },
+              "k17cardversion4": {
+                "passed": 16
+              },
               "k17owners1": {
                 "passed": 16
               },
@@ -5184,6 +5933,15 @@
                 "passed": 16
               },
               "k17recovery2": {
+                "passed": 16
+              },
+              "k17sourcebundle1": {
+                "passed": 16
+              },
+              "k17sourcebundle2": {
+                "passed": 16
+              },
+              "k17sourcewindowall1": {
                 "passed": 16
               }
             }
@@ -5332,8 +6090,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 1,
-          "failed": 3
+          "failed": 3,
+          "passed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5367,8 +6125,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 23,
-          "passed": 3
+          "passed": 3,
+          "failed": 23
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5459,8 +6217,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 6,
-          "failed": 2
+          "failed": 2,
+          "passed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5649,8 +6407,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 52,
-          "passed": 27
+          "passed": 27,
+          "failed": 52
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5720,7 +6478,45 @@
       "具名见证": {
         "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer",
+            "核对范围": "恢复原函数。新版实附件与旧卡、已答／待答、热／冷、重复恢复；核窗口原数和差值。",
+            "定点结果": {
+              "k17cardversion1": {
+                "failed": 4
+              },
+              "k17cardversion2": {
+                "passed": 4
+              },
+              "k17cardversion4": {
+                "passed": 4
+              },
+              "k17sourcebundle1": {
+                "passed": 4
+              },
+              "k17sourcebundle2": {
+                "passed": 4
+              }
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardversion1": {
+              "failed": 4
+            },
+            "k17cardversion2": {
+              "passed": 4
+            },
+            "k17cardversion4": {
+              "passed": 4
+            },
+            "k17sourcebundle1": {
+              "passed": 4
+            },
+            "k17sourcebundle2": {
+              "passed": 4
+            }
+          }
         },
         "tests/test_slice3_request_scope.py::test_original_o03_grouped_nonblocking_log_keeps_question_and_answer_private": {
           "收集节点数": 2,
@@ -5800,8 +6596,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 2
+          "passed": 2,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5860,7 +6656,45 @@
         },
         "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer",
+            "核对范围": "恢复原函数。新版实附件与旧卡、已答／待答、热／冷、重复恢复；核窗口原数和差值。",
+            "定点结果": {
+              "k17cardversion1": {
+                "failed": 4
+              },
+              "k17cardversion2": {
+                "passed": 4
+              },
+              "k17cardversion4": {
+                "passed": 4
+              },
+              "k17sourcebundle1": {
+                "passed": 4
+              },
+              "k17sourcebundle2": {
+                "passed": 4
+              }
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardversion1": {
+              "failed": 4
+            },
+            "k17cardversion2": {
+              "passed": 4
+            },
+            "k17cardversion4": {
+              "passed": 4
+            },
+            "k17sourcebundle1": {
+              "passed": 4
+            },
+            "k17sourcebundle2": {
+              "passed": 4
+            }
+          }
         },
         "tests/test_slice3_hypotheses.py::test_original_h02_h03_h12_normal_real_producers_and_current_answer": {
           "收集节点数": 4,
@@ -5898,8 +6732,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 18,
-          "failed": 8
+          "failed": 8,
+          "passed": 18
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -6187,8 +7021,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 49,
-          "passed": 37
+          "passed": 37,
+          "failed": 49
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6248,8 +7082,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 38,
-          "passed": 19
+          "passed": 19,
+          "failed": 38
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6274,6 +7108,12 @@
         "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended": {
           "收集节点数": 2,
           "本轮定点结果": {
+            "k17cardversion2": {
+              "passed": 2
+            },
+            "k17cardversion4": {
+              "passed": 2
+            },
             "k17owners1": {
               "passed": 2
             },
@@ -6289,11 +7129,26 @@
             "k17scope3": {
               "passed": 2
             },
+            "k17sourcebundle1": {
+              "passed": 2
+            },
+            "k17sourcebundle2": {
+              "passed": 2
+            },
+            "k17sourcewindowall1": {
+              "passed": 2
+            },
             "k17window3": {
               "failed": 2
             }
           },
           "同函数含后续参数的各批定点结果": {
+            "k17cardversion2": {
+              "passed": 2
+            },
+            "k17cardversion4": {
+              "passed": 2
+            },
             "k17owners1": {
               "passed": 2
             },
@@ -6305,6 +7160,15 @@
             },
             "k17recovery2": {
               "failed": 2
+            },
+            "k17sourcebundle1": {
+              "passed": 2
+            },
+            "k17sourcebundle2": {
+              "passed": 2
+            },
+            "k17sourcewindowall1": {
+              "passed": 2
             },
             "k17window3": {
               "failed": 2
@@ -6348,7 +7212,29 @@
         "tests/test_confirmation_runtime.py::test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permissions": {
           "收集节点数": 21,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 21
+            },
+            "k17cardgroup6": {
+              "passed": 21
+            },
+            "k17cardversion4": {
+              "failed": 6,
+              "passed": 15
+            },
             "k17scope1": {
+              "failed": 6,
+              "passed": 15
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 21
+            },
+            "k17cardgroup6": {
+              "passed": 21
+            },
+            "k17cardversion4": {
               "failed": 6,
               "passed": 15
             }
@@ -6357,7 +7243,27 @@
         "tests/test_confirmation_runtime.py::test_s3_p3_explicit_decision_reference_cannot_create_authority": {
           "收集节点数": 8,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 8
+            },
+            "k17cardgroup6": {
+              "passed": 8
+            },
+            "k17cardversion4": {
+              "passed": 8
+            },
             "k17scope1": {
+              "passed": 8
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 8
+            },
+            "k17cardgroup6": {
+              "passed": 8
+            },
+            "k17cardversion4": {
               "passed": 8
             }
           }
@@ -6365,7 +7271,29 @@
         "tests/test_confirmation_runtime.py::test_s3_p3_original_decision_display_change_and_other_session_boundary": {
           "收集节点数": 6,
           "本轮定点结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
+              "failed": 2,
+              "passed": 4
+            },
             "k17scope1": {
+              "failed": 2,
+              "passed": 4
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
               "failed": 2,
               "passed": 4
             }
@@ -6382,6 +7310,12 @@
         "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_auto_window_answer_then_equivalent_followup_is_not_suspended": {
           "收集节点数": 2,
           "本轮定点结果": {
+            "k17cardversion2": {
+              "passed": 2
+            },
+            "k17cardversion4": {
+              "passed": 2
+            },
             "k17owners1": {
               "passed": 2
             },
@@ -6397,11 +7331,26 @@
             "k17scope3": {
               "passed": 2
             },
+            "k17sourcebundle1": {
+              "passed": 2
+            },
+            "k17sourcebundle2": {
+              "passed": 2
+            },
+            "k17sourcewindowall1": {
+              "passed": 2
+            },
             "k17window3": {
               "failed": 2
             }
           },
           "同函数含后续参数的各批定点结果": {
+            "k17cardversion2": {
+              "passed": 2
+            },
+            "k17cardversion4": {
+              "passed": 2
+            },
             "k17owners1": {
               "passed": 2
             },
@@ -6414,6 +7363,15 @@
             "k17recovery2": {
               "failed": 2
             },
+            "k17sourcebundle1": {
+              "passed": 2
+            },
+            "k17sourcebundle2": {
+              "passed": 2
+            },
+            "k17sourcewindowall1": {
+              "passed": 2
+            },
             "k17window3": {
               "failed": 2
             }
@@ -6421,7 +7379,45 @@
         },
         "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer",
+            "核对范围": "恢复原函数。新版实附件与旧卡、已答／待答、热／冷、重复恢复；核窗口原数和差值。",
+            "定点结果": {
+              "k17cardversion1": {
+                "failed": 4
+              },
+              "k17cardversion2": {
+                "passed": 4
+              },
+              "k17cardversion4": {
+                "passed": 4
+              },
+              "k17sourcebundle1": {
+                "passed": 4
+              },
+              "k17sourcebundle2": {
+                "passed": 4
+              }
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardversion1": {
+              "failed": 4
+            },
+            "k17cardversion2": {
+              "passed": 4
+            },
+            "k17cardversion4": {
+              "passed": 4
+            },
+            "k17sourcebundle1": {
+              "passed": 4
+            },
+            "k17sourcebundle2": {
+              "passed": 4
+            }
+          }
         }
       },
       "具名原节点定点核对": {
@@ -6698,8 +7694,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 16,
-          "failed": 9
+          "failed": 9,
+          "passed": 16
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -6757,8 +7753,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 5,
-          "failed": 3
+          "failed": 3,
+          "passed": 5
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7448,8 +8444,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 18,
-          "failed": 9
+          "failed": 9,
+          "passed": 18
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7593,8 +8589,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 9,
-          "failed": 17
+          "failed": 17,
+          "passed": 9
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7685,8 +8681,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 2
+          "passed": 2,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7918,8 +8914,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 6,
-          "failed": 17
+          "failed": 17,
+          "passed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -9154,8 +10150,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 14
+          "failed": 14,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -9230,8 +10226,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 7,
-          "failed": 18
+          "failed": 18,
+          "passed": 7
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -9296,8 +10292,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 6,
           "passed": 6,
+          "failed": 6,
           "skipped": 1
         },
         "收集而未到达": 0,
@@ -9412,7 +10408,45 @@
         },
         "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer",
+            "核对范围": "恢复原函数。新版实附件与旧卡、已答／待答、热／冷、重复恢复；核窗口原数和差值。",
+            "定点结果": {
+              "k17cardversion1": {
+                "failed": 4
+              },
+              "k17cardversion2": {
+                "passed": 4
+              },
+              "k17cardversion4": {
+                "passed": 4
+              },
+              "k17sourcebundle1": {
+                "passed": 4
+              },
+              "k17sourcebundle2": {
+                "passed": 4
+              }
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17cardversion1": {
+              "failed": 4
+            },
+            "k17cardversion2": {
+              "passed": 4
+            },
+            "k17cardversion4": {
+              "passed": 4
+            },
+            "k17sourcebundle1": {
+              "passed": 4
+            },
+            "k17sourcebundle2": {
+              "passed": 4
+            }
+          }
         },
         "tests/test_slice3_session_continuity.py::test_original_ac03_normal_same_alias_two_sessions_new_version_and_foreign_answer": {
           "收集节点数": 1,
@@ -9450,8 +10484,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 4,
-          "passed": 5
+          "passed": 5,
+          "failed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -9509,8 +10543,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 5,
-          "failed": 3
+          "failed": 3,
+          "passed": 5
         },
         "收集而未到达": 0,
         "缺原函数数": 4
@@ -9576,8 +10610,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 8,
-          "failed": 6
+          "failed": 6,
+          "passed": 8
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -10254,11 +11288,43 @@
         "tests/test_slice3_session_continuity.py::test_original_p6_pending_compaction_cold_resume_revision_and_over_twenty_answers"
       ],
       "上述节点本轮定点结果": {
+        "k17cardgroup1": {
+          "passed": 11
+        },
+        "k17cardgroup3": {
+          "passed": 61,
+          "failed": 14
+        },
+        "k17cardgroup4": {
+          "passed": 8,
+          "failed": 6
+        },
+        "k17cardgroup5": {
+          "passed": 10,
+          "failed": 2
+        },
+        "k17cardgroup6": {
+          "passed": 73,
+          "failed": 2
+        },
+        "k17cardversion2": {
+          "passed": 2
+        },
+        "k17cardversion4": {
+          "passed": 2,
+          "failed": 75
+        },
+        "k17costresume1": {
+          "passed": 3
+        },
         "k17history1": {
           "passed": 2
         },
         "k17owners1": {
           "passed": 2
+        },
+        "k17previewconfirm1": {
+          "failed": 4
         },
         "k17rec3": {
           "passed": 2
@@ -10284,136 +11350,58 @@
         "k17skip0": {
           "passed": 2
         },
+        "k17sourcebundle1": {
+          "passed": 5
+        },
+        "k17sourcebundle2": {
+          "passed": 5
+        },
+        "k17sourcewindowall1": {
+          "failed": 3,
+          "passed": 2
+        },
         "k17window3": {
           "failed": 2
         }
       },
       "当前直接调用测试": {
-        "tests/test_confirmation_runtime.py::test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permissions": {
-          "调用行": [
-            1149
-          ],
-          "本批结果": {
-            "k17scope1": {
-              "failed": 6,
-              "passed": 15
-            }
-          }
-        },
-        "tests/test_confirmation_runtime.py::test_s3_model_origin_tags_cannot_supply_a_multi_question_safe_default": {
-          "调用行": [
-            1203
-          ],
-          "本批结果": {}
-        },
         "tests/test_confirmation_runtime.py::test_s3_pending_bound_answer_revalidates_before_state_action": {
           "调用行": [
-            1225
+            1229
           ],
           "本批结果": {
+            "k17cardgroup3": {
+              "passed": 6
+            },
+            "k17cardgroup6": {
+              "passed": 6
+            },
+            "k17cardversion4": {
+              "passed": 6
+            },
             "k17scope1": {
               "passed": 6
             }
           }
         },
-        "tests/test_confirmation_runtime.py::test_s3_cli_mixed_selected_and_free_answer_is_preserved_and_state_gate_remains_strict": {
-          "调用行": [
-            1295
-          ],
-          "本批结果": {}
-        },
-        "tests/test_confirmation_runtime.py::test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound": {
-          "调用行": [
-            1339
-          ],
-          "本批结果": {}
-        },
         "tests/test_confirmation_runtime.py::test_s3_unbound_group_occurrence_remains_owned_without_resolving_any_original_child": {
           "调用行": [
-            1384
-          ],
-          "本批结果": {}
-        },
-        "tests/test_confirmation_runtime.py::test_s3_q12_model_child_fields_do_not_create_host_authority": {
-          "调用行": [
-            1422
+            1388
           ],
           "本批结果": {
-            "k17scope1": {
-              "failed": 12
-            }
-          }
-        },
-        "tests/test_confirmation_runtime.py::test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result": {
-          "调用行": [
-            1464,
-            1474
-          ],
-          "本批结果": {
-            "k17scope1": {
-              "failed": 2
-            }
-          }
-        },
-        "tests/test_confirmation_runtime.py::test_s3_q12_host_irrelevance_requires_exact_original_count_scope": {
-          "调用行": [
-            1528
-          ],
-          "本批结果": {
-            "k17scope1": {
-              "failed": 10
-            }
-          }
-        },
-        "tests/test_confirmation_runtime.py::test_s3_r09_concurrent_bound_adapters_have_one_pending_card": {
-          "调用行": [
-            1556
-          ],
-          "本批结果": {
-            "k17scope1": {
-              "failed": 2,
-              "passed": 1
-            }
-          }
-        },
-        "tests/test_confirmation_runtime.py::test_s3_q12_top_mapping_does_not_discard_material_batch_question": {
-          "调用行": [
-            1596
-          ],
-          "本批结果": {
-            "k17scope1": {
-              "passed": 1,
-              "failed": 2
-            }
-          }
-        },
-        "tests/test_confirmation_runtime.py::test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission": {
-          "调用行": [
-            1628
-          ],
-          "本批结果": {
-            "k17scope1": {
-              "failed": 10,
+            "k17cardgroup1": {
               "passed": 2
+            },
+            "k17cardgroup3": {
+              "passed": 2
+            },
+            "k17cardgroup6": {
+              "passed": 2
+            },
+            "k17cardversion4": {
+              "failed": 2
             }
           }
-        },
-        "tests/test_confirmation_runtime.py::test_s3_p3_original_decision_display_change_and_other_session_boundary": {
-          "调用行": [
-            1665
-          ],
-          "本批结果": {
-            "k17scope1": {
-              "failed": 2,
-              "passed": 4
-            }
-          }
-        },
-        "tests/test_confirmation_runtime.py::test_measurement_mapping_record_rechecks_actual_current_source_and_permission": {
-          "调用行": [
-            1806
-          ],
-          "本批结果": {}
         },
         "tests/test_publication_runtime_request_lifecycle.py::test_explicit_question_input_not_silently_replaced_s3_ask_question": {
           "调用行": [
@@ -13753,6 +14741,12 @@
         "tests/test_web_upload_binding.py::test_s1_upload_alias_contract_requires_actual_source_version_and_result_proof"
       ],
       "上述节点本轮定点结果": {
+        "k17branch0": {
+          "failed": 1
+        },
+        "k17branch4": {
+          "failed": 1
+        },
         "k17diag4": {
           "failed": 1
         },
@@ -13826,6 +14820,21 @@
         },
         "k17source0": {
           "failed": 1
+        },
+        "k17sourcebundle1": {
+          "passed": 1
+        },
+        "k17sourcebundle2": {
+          "passed": 1
+        },
+        "k17sourcewindowall1": {
+          "passed": 1
+        },
+        "k17window1": {
+          "failed": 1
+        },
+        "k17window2": {
+          "passed": 1
         }
       },
       "当前直接调用测试": {
@@ -14464,7 +15473,20 @@
           "调用行": [
             276
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17branch1": {
+              "passed": 1
+            },
+            "k17branch2": {
+              "passed": 1
+            },
+            "k17branch3": {
+              "passed": 1
+            },
+            "k17branch4": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_session_operations_and_display.py::test_the_author_block_order_survives_review_and_composition": {
           "调用行": [
@@ -14492,9 +15514,22 @@
         },
         "tests/test_session_restore_boundaries.py::test_exact_snapshot_restores_without_source_replay_or_execution_permission": {
           "调用行": [
-            58
+            60
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17branch1": {
+              "passed": 1
+            },
+            "k17branch2": {
+              "passed": 1
+            },
+            "k17branch3": {
+              "passed": 1
+            },
+            "k17branch4": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_slice3_exact_calculations.py::test_original_p4_open_and_joint_faults_keep_actual_independent_values": {
           "调用行": [
@@ -15918,6 +16953,31 @@
         "tests/test_publication_runtime_tabular_catalogue.py::test_catalog_metadata_replays_exact_scope_without_leaking_hidden_parent"
       ],
       "上述节点本轮定点结果": {
+        "k17cardgroup1": {
+          "passed": 11
+        },
+        "k17cardgroup3": {
+          "passed": 61,
+          "failed": 14
+        },
+        "k17cardgroup4": {
+          "passed": 8,
+          "failed": 6
+        },
+        "k17cardgroup5": {
+          "passed": 10,
+          "failed": 2
+        },
+        "k17cardgroup6": {
+          "passed": 73,
+          "failed": 2
+        },
+        "k17cardversion4": {
+          "failed": 75
+        },
+        "k17previewconfirm1": {
+          "failed": 4
+        },
         "k17scope1": {
           "failed": 57
         },
@@ -16697,6 +17757,18 @@
         "tests/test_web_upload_binding.py::test_s1_upload_alias_contract_requires_actual_source_version_and_result_proof"
       ],
       "上述节点本轮定点结果": {
+        "k17branch0": {
+          "failed": 1
+        },
+        "k17branch4": {
+          "failed": 1
+        },
+        "k17cardversion2": {
+          "passed": 2
+        },
+        "k17cardversion4": {
+          "passed": 2
+        },
         "k17clean0": {
           "failed": 1
         },
@@ -16706,6 +17778,9 @@
         },
         "k17clean2": {
           "passed": 2
+        },
+        "k17costresume1": {
+          "passed": 3
         },
         "k17history1": {
           "passed": 2
@@ -16722,6 +17797,9 @@
         "k17owners1": {
           "passed": 3,
           "failed": 2
+        },
+        "k17previewconfirm1": {
+          "failed": 4
         },
         "k17quote0": {
           "failed": 2,
@@ -16777,6 +17855,22 @@
         },
         "k17skip0": {
           "passed": 2
+        },
+        "k17sourcebundle1": {
+          "passed": 6
+        },
+        "k17sourcebundle2": {
+          "passed": 6
+        },
+        "k17sourcewindowall1": {
+          "failed": 3,
+          "passed": 3
+        },
+        "k17window1": {
+          "failed": 1
+        },
+        "k17window2": {
+          "passed": 1
         },
         "k17window3": {
           "failed": 2
@@ -17023,6 +18117,12 @@
         "k17joint3": {
           "passed": 2
         },
+        "k17previewconfirm1": {
+          "failed": 11
+        },
+        "k17previeworiginal2": {
+          "passed": 6
+        },
         "k17quote3": {
           "failed": 2
         },
@@ -17034,6 +18134,12 @@
         },
         "k17scope4": {
           "failed": 2
+        },
+        "k17sourcebundle1": {
+          "passed": 6
+        },
+        "k17sourcebundle2": {
+          "passed": 6
         }
       },
       "当前直接调用测试": {
@@ -17100,21 +18206,41 @@
         },
         "tests/test_publication_runtime_tabular_preview.py::test_preview_original_values_order_and_explicit_requested_returned_source_scope": {
           "调用行": [
-            94
+            93
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17previewconfirm1": {
+              "failed": 6
+            },
+            "k17previeworiginal2": {
+              "passed": 6
+            },
+            "k17sourcebundle1": {
+              "passed": 6
+            },
+            "k17sourcebundle2": {
+              "passed": 6
+            }
+          }
         },
         "tests/test_publication_runtime_tabular_preview.py::test_preview_closed_adapter_rejects_changed_records_or_scope": {
           "调用行": [
-            110
+            109
           ],
-          "本批结果": {}
-        },
-        "tests/test_publication_runtime_tabular_preview.py::test_preview_delivery_matches_exact_requested_row_count": {
-          "调用行": [
-            142
-          ],
-          "本批结果": {}
+          "本批结果": {
+            "k17previewconfirm1": {
+              "passed": 8
+            },
+            "k17previeworiginal2": {
+              "passed": 8
+            },
+            "k17sourcebundle1": {
+              "passed": 8
+            },
+            "k17sourcebundle2": {
+              "passed": 8
+            }
+          }
         },
         "tests/test_quality_control.py::test_evidence_record_accepts_speculative_confidence": {
           "调用行": [
@@ -17936,6 +19062,12 @@
         "tests/test_web_upload_binding.py::test_object_mapping_persistence_failure_restores_exact_namespace_metadata_and_tickets[analysis_state]"
       ],
       "上述节点本轮定点结果": {
+        "k17branch0": {
+          "failed": 1
+        },
+        "k17branch4": {
+          "failed": 1
+        },
         "k17scope2": {
           "failed": 2
         },
@@ -17944,6 +19076,21 @@
         },
         "k17scope4": {
           "failed": 10
+        },
+        "k17sourcebundle1": {
+          "passed": 1
+        },
+        "k17sourcebundle2": {
+          "passed": 1
+        },
+        "k17sourcewindowall1": {
+          "passed": 1
+        },
+        "k17window1": {
+          "failed": 1
+        },
+        "k17window2": {
+          "passed": 1
         }
       },
       "当前直接调用测试": {
@@ -19252,6 +20399,9 @@
         "k17clean2": {
           "passed": 2
         },
+        "k17costresume1": {
+          "passed": 3
+        },
         "k17diag4": {
           "failed": 1
         },
@@ -19309,6 +20459,15 @@
         },
         "k17scope6": {
           "failed": 1
+        },
+        "k17sourcebundle1": {
+          "passed": 3
+        },
+        "k17sourcebundle2": {
+          "passed": 3
+        },
+        "k17sourcewindowall1": {
+          "failed": 3
         }
       },
       "当前直接调用测试": {
@@ -20108,13 +21267,39 @@
           "调用行": [
             85
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17branch1": {
+              "passed": 1
+            },
+            "k17branch2": {
+              "passed": 1
+            },
+            "k17branch3": {
+              "passed": 1
+            },
+            "k17branch4": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_session_branch_semantics.py::test_a_real_data_transaction_in_the_parent_survives_branching": {
           "调用行": [
             174
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17branch1": {
+              "passed": 1
+            },
+            "k17branch2": {
+              "passed": 1
+            },
+            "k17branch3": {
+              "passed": 1
+            },
+            "k17branch4": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_snapshot_read_proof_boundaries.py::test_child_proof_hit_cannot_survive_actual_parent_child_or_owner_change": {
           "调用行": [
@@ -22334,6 +23519,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed",
           "k17scope1": "failed"
         }
       },
@@ -22343,6 +23531,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed",
           "k17scope1": "failed"
         }
       },
@@ -22352,6 +23543,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22361,6 +23555,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed",
           "k17scope1": "failed"
         }
       },
@@ -22370,6 +23567,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed",
           "k17scope1": "failed"
         }
       },
@@ -22379,6 +23579,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22388,6 +23591,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22397,6 +23603,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22406,6 +23615,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22457,6 +23669,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22466,6 +23681,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22475,6 +23693,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22484,6 +23705,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22493,6 +23717,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22502,6 +23729,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22511,6 +23741,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22520,6 +23753,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22529,6 +23765,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22538,6 +23777,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed",
           "k17scope1": "failed"
         }
       },
@@ -22547,6 +23789,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed",
           "k17scope1": "failed"
         }
       },
@@ -22556,6 +23801,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22565,6 +23813,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22574,6 +23825,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22583,6 +23837,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22591,77 +23848,141 @@
         "位置": 819,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "passed",
+          "k17cardgroup2": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound[False-False-registry]",
         "位置": 820,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "passed",
+          "k17cardgroup2": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound[False-False-automatic]",
         "位置": 821,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "passed",
+          "k17cardgroup2": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound[True-False-direct]",
         "位置": 822,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "failed",
+          "k17cardgroup2": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound[True-False-registry]",
         "位置": 823,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "failed",
+          "k17cardgroup2": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound[True-False-automatic]",
         "位置": 824,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "failed",
+          "k17cardgroup2": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound[True-True-direct]",
         "位置": 825,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "passed",
+          "k17cardgroup2": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound[True-True-registry]",
         "位置": 826,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "passed",
+          "k17cardgroup2": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_pending_question_request_domain_preserves_original_without_reusing_prior_unbound[True-True-automatic]",
         "位置": 827,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "passed",
+          "k17cardgroup2": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_unbound_group_occurrence_remains_owned_without_resolving_any_original_child[direct]",
         "位置": 828,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_unbound_group_occurrence_remains_owned_without_resolving_any_original_child[registry]",
         "位置": 829,
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
-        "原节点本批结果": {}
+        "原节点本批结果": {
+          "k17cardgroup1": "passed",
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed"
+        }
       },
       {
         "原失败": "tests/test_confirmation_runtime.py::test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission[wrong_permission-direct]",
@@ -22683,6 +24004,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed",
           "k17scope1": "failed"
         }
       },
@@ -22692,6 +24016,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "failed",
           "k17scope1": "failed"
         }
       },
@@ -22701,6 +24028,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22710,6 +24040,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22719,6 +24052,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22728,6 +24064,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22737,6 +24076,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22746,6 +24088,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22755,6 +24100,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22764,6 +24112,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22773,6 +24124,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22782,6 +24136,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22791,6 +24148,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22800,6 +24160,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22809,6 +24172,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22818,6 +24184,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -22827,6 +24196,9 @@
         "原见证处置": "P1-15／P5-24：原失败将turn_id与msg_id相比；当前17项既有WIP已改对应身份。保每个原mode／卡题／对象版／越域／一次恢复，不据修改签通过。",
         "当前精确收集": true,
         "原节点本批结果": {
+          "k17cardgroup3": "passed",
+          "k17cardgroup6": "passed",
+          "k17cardversion4": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23375,16 +24747,48 @@
       "不同原节点": 1638,
       "当前仍按原名收集": 1638,
       "本轮各批原节点结果": {
+        "k17branch0": {
+          "failed": 1
+        },
+        "k17branch4": {
+          "failed": 1
+        },
+        "k17cardgroup1": {
+          "passed": 11
+        },
+        "k17cardgroup3": {
+          "passed": 61,
+          "failed": 14
+        },
+        "k17cardgroup4": {
+          "passed": 8,
+          "failed": 6
+        },
+        "k17cardgroup5": {
+          "passed": 10,
+          "failed": 2
+        },
+        "k17cardgroup6": {
+          "passed": 73,
+          "failed": 2
+        },
+        "k17cardversion2": {
+          "passed": 2
+        },
+        "k17cardversion4": {
+          "failed": 75,
+          "passed": 2
+        },
         "k17catalog0": {
           "failed": 3
         },
         "k17catalog1": {
-          "passed": 2,
-          "failed": 1
+          "failed": 1,
+          "passed": 2
         },
         "k17catalog2": {
-          "passed": 2,
-          "failed": 1
+          "failed": 1,
+          "passed": 2
         },
         "k17catalog3": {
           "passed": 3
@@ -23398,6 +24802,9 @@
         },
         "k17clean2": {
           "passed": 2
+        },
+        "k17costresume1": {
+          "passed": 3
         },
         "k17diag4": {
           "failed": 1
@@ -23421,6 +24828,12 @@
         "k17owners1": {
           "passed": 3,
           "failed": 2
+        },
+        "k17previewconfirm1": {
+          "failed": 18
+        },
+        "k17previeworiginal2": {
+          "passed": 7
         },
         "k17quote0": {
           "passed": 2,
@@ -23452,8 +24865,8 @@
           "failed": 2
         },
         "k17retain2": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "k17retain5": {
           "passed": 4
@@ -23484,6 +24897,22 @@
         },
         "k17source0": {
           "failed": 2
+        },
+        "k17sourcebundle1": {
+          "passed": 13
+        },
+        "k17sourcebundle2": {
+          "passed": 13
+        },
+        "k17sourcewindowall1": {
+          "failed": 3,
+          "passed": 3
+        },
+        "k17window1": {
+          "failed": 1
+        },
+        "k17window2": {
+          "passed": 1
         },
         "k17window3": {
           "failed": 2
@@ -23552,6 +24981,113 @@
     ]
   },
   "本批运行": {
+    "k17branch0": {
+      "位置": "tmp/r/k17branch0/result.json",
+      "各节点终态": {
+        "failed": 4
+      }
+    },
+    "k17branch1": {
+      "位置": "tmp/r/k17branch1/result.json",
+      "各节点终态": {
+        "passed": 54,
+        "failed": 4
+      }
+    },
+    "k17branch2": {
+      "位置": "tmp/r/k17branch2/result.json",
+      "各节点终态": {
+        "failed": 4,
+        "passed": 54
+      }
+    },
+    "k17branch3": {
+      "位置": "tmp/r/k17branch3/result.json",
+      "各节点终态": {
+        "passed": 62,
+        "failed": 1
+      }
+    },
+    "k17branch4": {
+      "位置": "tmp/r/k17branch4/result.json",
+      "各节点终态": {
+        "passed": 63,
+        "failed": 1
+      }
+    },
+    "k17cardgroup1": {
+      "位置": "tmp/r/k17cardgroup1/result.json",
+      "各节点终态": {
+        "passed": 22,
+        "failed": 3
+      }
+    },
+    "k17cardgroup2": {
+      "位置": "tmp/r/k17cardgroup2/result.json",
+      "各节点终态": {
+        "passed": 12
+      }
+    },
+    "k17cardgroup3": {
+      "位置": "tmp/r/k17cardgroup3/result.json",
+      "各节点终态": {
+        "passed": 183,
+        "failed": 14
+      }
+    },
+    "k17cardgroup4": {
+      "位置": "tmp/r/k17cardgroup4/result.json",
+      "各节点终态": {
+        "passed": 11,
+        "failed": 6
+      }
+    },
+    "k17cardgroup5": {
+      "位置": "tmp/r/k17cardgroup5/result.json",
+      "各节点终态": {
+        "passed": 13,
+        "failed": 2
+      }
+    },
+    "k17cardgroup6": {
+      "位置": "tmp/r/k17cardgroup6/result.json",
+      "各节点终态": {
+        "passed": 195,
+        "failed": 2
+      }
+    },
+    "k17cardversion1": {
+      "位置": "tmp/r/k17cardversion1/result.json",
+      "各节点终态": {
+        "failed": 4
+      }
+    },
+    "k17cardversion2": {
+      "位置": "tmp/r/k17cardversion2/result.json",
+      "各节点终态": {
+        "passed": 22,
+        "failed": 2
+      }
+    },
+    "k17cardversion3": {
+      "位置": "tmp/r/k17cardversion3/result.json",
+      "各节点终态": {
+        "failed": 2
+      }
+    },
+    "k17cardversion4": {
+      "位置": "tmp/r/k17cardversion4/result.json",
+      "各节点终态": {
+        "passed": 141,
+        "failed": 80
+      }
+    },
+    "k17cardversion5": {
+      "位置": "tmp/r/k17cardversion5/result.json",
+      "各节点终态": {
+        "passed": 2
+      }
+    },
     "k17catalog0": {
       "位置": "tmp/r/k17catalog0/result.json",
       "各节点终态": {
@@ -23597,6 +25133,12 @@
       "位置": "tmp/r/k17clean2/result.json",
       "各节点终态": {
         "passed": 12
+      }
+    },
+    "k17costresume1": {
+      "位置": "tmp/r/k17costresume1/result.json",
+      "各节点终态": {
+        "passed": 6
       }
     },
     "k17count1": {
@@ -23717,6 +25259,38 @@
       "各节点终态": {
         "passed": 25,
         "failed": 2
+      }
+    },
+    "k17previewconfirm1": {
+      "位置": "tmp/r/k17previewconfirm1/result.json",
+      "各节点终态": {
+        "failed": 18,
+        "passed": 21
+      }
+    },
+    "k17previeworiginal2": {
+      "位置": "tmp/r/k17previeworiginal2/result.json",
+      "各节点终态": {
+        "passed": 28,
+        "failed": 7
+      }
+    },
+    "k17publicsse1": {
+      "位置": "tmp/r/k17publicsse1/result.json",
+      "各节点终态": {
+        "failed": 2
+      }
+    },
+    "k17publicsse2": {
+      "位置": "tmp/r/k17publicsse2/result.json",
+      "各节点终态": {
+        "failed": 1
+      }
+    },
+    "k17publicsse3": {
+      "位置": "tmp/r/k17publicsse3/result.json",
+      "各节点终态": {
+        "passed": 2
       }
     },
     "k17quote0": {
@@ -23848,6 +25422,38 @@
         "failed": 4
       }
     },
+    "k17sourcebundle1": {
+      "位置": "tmp/r/k17sourcebundle1/result.json",
+      "各节点终态": {
+        "passed": 75,
+        "failed": 2
+      }
+    },
+    "k17sourcebundle2": {
+      "位置": "tmp/r/k17sourcebundle2/result.json",
+      "各节点终态": {
+        "passed": 78
+      }
+    },
+    "k17sourcewindowall1": {
+      "位置": "tmp/r/k17sourcewindowall1/result.json",
+      "各节点终态": {
+        "passed": 28,
+        "failed": 8
+      }
+    },
+    "k17window1": {
+      "位置": "tmp/r/k17window1/result.json",
+      "各节点终态": {
+        "failed": 1
+      }
+    },
+    "k17window2": {
+      "位置": "tmp/r/k17window2/result.json",
+      "各节点终态": {
+        "passed": 1
+      }
+    },
     "k17window3": {
       "位置": "tmp/r/k17window3/result.json",
       "各节点终态": {
@@ -23867,7 +25473,7 @@
       "failed": 573,
       "skipped": 5
     },
-    "原名缺位且已定位具名承接": 12,
+    "原名缺位且已定位具名承接": 14,
     "原名缺位且仍待逐断言承接": [
       "tests/test_analysis_quality_guard_scope.py::test_finalization_discards_unexecuted_tool_markup_then_allows_one_direct_answer",
       "tests/test_analysis_quality_guard_scope.py::test_finalization_tool_markup_recovery_is_bounded",
@@ -23884,8 +25490,6 @@
       "tests/test_publication_runtime_files.py::test_task_tool_scope_normal_app_upload_task_lifecycle_and_accepted_answer",
       "tests/test_publication_runtime_modes.py::test_s1_failed_predecessor_cannot_unlock_success_dependency",
       "tests/test_publication_runtime_modes.py::test_s1_formal_computation_without_predispatch_plan_is_rejected",
-      "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_related_upload_revalidates_question_before_new_answer",
-      "tests/test_publication_runtime_session_question_reuse.py::test_s3_normal_unbound_old_question_new_request_current_source_once_save_refresh_export",
       "tests/test_route_capabilities.py::test_route_missing_required_fields_becomes_exploratory_not_executable",
       "tests/test_slice6_workbench_minimal.py::test_s3_pending_basis_is_readable_evidence_instead_of_an_opaque_answer_id",
       "tests/test_stage3c0b_execution_scope.py::test_successful_tool_does_not_generically_complete_stage3c0b_task",
@@ -25120,9 +26724,9 @@
     }
   },
   "复核收集": {
-    "原件": "tmp/r/k17inventory3/collection.json",
-    "摘要": "463772e279798f4ed2a824622fb95317b7dabbe058c513d7322d4b6ebc87f48c",
-    "收集数": 9422,
+    "原件": "tmp/r/k17inventory4/collection.json",
+    "摘要": "f35c7aeafe7b667f1873a9f56a07767c3cd310b71d1e93499dcce690ebab815a",
+    "收集数": 9437,
     "执行数": 0
   },
   "原能力范围小计": {
@@ -25177,7 +26781,7 @@
     "docs/product/2026-11-11-context-and-multiturn-requirements.md": "a53b2bbb2510346dab149c44264ad1d198adb70b233355b71334123ef7aa5b5c",
     "docs/product/data-agent-product-requirements.md": "363c928b676f39ae3cd121bbf77739d970e4216353d6b55116176de0fc03999d",
     "docs/product/trusted-answer-publication-requirements.md": "80ad9a261eb8f489bed15510cb41351d03a8251c33a5c2beb86c769716fd289c",
-    "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md": "324e00f817aa836952fa03fed0e1588a2dd098db457dfb697afb352b6f4fcb23",
+    "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md": "93a0a7f50b0177b3986ce1b5bc519ebd46adddac7e5296be31f4fa427c696bda",
     "docs/superpowers/specs/2026-11-16-full-user-chain-repair-design.md": "19a03feddd94dd74b765c3fcf9c8f2e1c66891e9bae8ce091c3f9716209c16da",
     "docs/superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md": "8e45e060d5d9d2f687f5674fccfc66fa4d0aa9b492a0fdc5a082786a83bdc0da",
     "docs/superpowers/validation/2026-09-06-analysis-value-preservation-acceptance.md": "6e2fefc01f6a94deea842507e652713e3dc7d4c8bca67e1921f6f240c6537ab7",

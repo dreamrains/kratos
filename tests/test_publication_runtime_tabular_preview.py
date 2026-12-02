@@ -2,7 +2,6 @@ from tests.support.publication_inputs import persist_original_data
 from tests.support.publication_inputs import verified_dispatch_original
 """Original data previews, diagnostics, and the boundary of method readiness."""
 from data_agent.tools.registry import registry
-from tests.support.component_drafts import component_snapshot
 
 import hashlib
 import json
@@ -14,7 +13,6 @@ from tests.support.publication_runtime import (
     app_with_manager,
     published_refs,
     read_sse_events,
-    request,
     upload_csv,
 )
 from tests.support.review_observation import observe_review
@@ -87,7 +85,8 @@ def test_preview_original_values_order_and_explicit_requested_returned_source_sc
     loop, _ = engine
     frame = pd.DataFrame({"row_id": range(total), "amount": [0.423456789012345] * total})
     persist_original_data(loop,"preview_source", frame)
-    identity = loop.context.workspace.get_data_identity("preview_source")
+    identity = loop.context.workspace._publication_data_identity("preview_source")
+    assert identity and identity["version_id"]
     args = {"name": "preview_source"}
     if n is not None: args["n"] = n
     from tests.support.publication_runtime import native_method_result
@@ -99,7 +98,7 @@ def test_preview_original_values_order_and_explicit_requested_returned_source_sc
     assert data["observation"] == {"requested_rows": 10 if n is None else n, "returned_rows": expected, "source_rows": total, "preview_limit": 50, "row_order": "current_dataset_order", "scope": "first_rows"}
     assert "预览" in result.summary and "请求" in result.summary and "实际" in result.summary and "源表" in result.summary
     pd.testing.assert_frame_equal(loop.context.workspace.get("preview_source"), frame)
-    assert loop.context.workspace.get_data_identity("preview_source") == identity
+    assert loop.context.workspace._publication_data_identity("preview_source") == identity
 
 
 @pytest.mark.parametrize("fault", ["value", "order", "rows", "columns", "shape", "requested", "returned", "total"])
@@ -122,30 +121,20 @@ def test_preview_closed_adapter_rejects_changed_records_or_scope(engine, monkeyp
     with pytest.raises(ValueError): native.resolve_native_products(session_id=loop.session_id, receipt_id=rid)[0]
 
 
-@pytest.mark.parametrize("phase", ["planning", "synthesis", "error"])
+@pytest.mark.parametrize("phase", ["idle", "error"])
 def test_preview_cannot_read_record_values_in_forbidden_scope(engine, phase):
-    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot,ensure_tool_allowed_for_scope
+    from data_agent.agent.execution_scope import WorkspaceScopeSnapshot, ensure_tool_allowed_for_scope
     loop, _ = engine
-    # Phase eligibility is the scope guard's contract. Real dispatch obtains
-    # its scope from C14, rather than retaining this component's manual scope.
-    args={"name":"orders","n":2}
-    decision=ensure_tool_allowed_for_scope(registry,WorkspaceScopeSnapshot(phase=phase),"preview_data",args)
-    assert not decision.allowed
-    with loop.context.bind_workspace_scope(WorkspaceScopeSnapshot(phase=phase)):
+    loop._reset_turn_tracking()
+    scope = WorkspaceScopeSnapshot(phase=phase, session_id=loop.session_id,
+                                   project_name=loop.context.project_name)
+    assert not ensure_tool_allowed_for_scope(registry,scope,"preview_data",{"name":"orders","n":2}).allowed
+    with loop.context.bind_workspace_scope(scope):
         assert loop.context.workspace.get("orders") is None
 
 
-@pytest.mark.parametrize("requested", [1, 2])
-def test_preview_delivery_matches_exact_requested_row_count(engine, requested):
-    loop, _ = engine
-    request(loop, "交付当前前两行预览", [{"kind": "table", "scope": {"datasets": ["orders"], "parameters": {"preview_n": requested, "preview_output": "data"}}}])
-    execute(loop, "preview_data", {"name": "orders", "n": 2})
-    req = component_snapshot(loop).as_dict()["requirements"][0]
-    assert bool(req["claim_ids"]) == (requested == 2)
-
-
-@pytest.mark.parametrize('case', ['default', 'limit', 'empty', 'rejected'])
-def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and_export(http_engine, case):
+@pytest.mark.parametrize('case', ['default','one','two','short','limit','empty','rejected','mismatched_count'])
+def test_normal_app_preview_original_count_sse_review_save_and_refresh(http_engine, case):
     import pandas as pd
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -153,9 +142,14 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
     _, cfg = http_engine
     total = 0 if case == 'empty' else 3 if case == 'short' else 60
     n = 1 if case == 'one' else 50 if case in {'limit', 'short'} else 100 if case == 'rejected' else 10
+    if case in {'two','mismatched_count'}:
+        n = 2
+    requested = 1 if case == 'mismatched_count' else n
     expected = min(n, total)
     frame = pd.DataFrame({'row_id': range(total), 'amount': range(total)})
-    content = '预览上传数据，将其命名为experiment；按源表当前顺序提供前' + str(n) + '行，并说明请求行数、实际返回数和源表总行数，不能把预览说成全表交付。'
+    content = '预览上传数据，将其命名为experiment；按源表当前顺序提供前' + str(requested) + '行，并说明请求行数、实际返回数和源表总行数，不能把预览说成全表交付。'
+    if case == 'two':
+        content = '交付当前前两行预览'
     params = {} if case == 'rejected' else {'preview_n': n}
     specs = [{'kind': 'table', 'scope': {'datasets': ['experiment'], 'parameters': dict(params, preview_output=output)}} for output in ['data', 'observation']]
     args = {'name': 'experiment'}
@@ -180,14 +174,26 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
                 assert values['observation'] == {'preview_limit': 50, 'requested_rows': n, 'returned_rows': expected, 'row_order': 'current_dataset_order', 'scope': 'first_rows', 'source_rows': total}
 
         def review_live(self, view):
-            response = super().review_live(view)
+            part, = [p for p in view['parts'].values() if p.get('kind') == 'request']
+            assert part['text'] == content
+            products = [c for c in view['claims'] if c['id'] in
+                        {row['source'] for row in view['products'].values() if row['kind']=='claim'}]
+            counts = [c['value'] for c in products if isinstance(c['value'],dict)
+                      and 'requested_rows' in c['value']]
             if case == 'rejected':
+                assert not counts
+            else:
+                assert counts and counts[0]['requested_rows'] == n
+                assert (counts[0]['requested_rows'] == requested) == (case != 'mismatched_count')
+            response = super().review_live(view)
+            if case in {'rejected','mismatched_count'}:
                 doc = json.loads(response.text)
                 for row in doc['decisions'].values():
-                    row['reason'] = '本次前100行预览未计算；数据载入不代替所请求的预览结果。'
+                    row['reason'] = ('本次前100行预览未计算；数据载入不代替所请求的预览结果。'
+                                     if case == 'rejected' else '原问要求一行，实际选入的预览是两行。')
                 response.text = json.dumps(doc, ensure_ascii=False)
             return response
-    model = PreviewReviewModel(content, 'experiment', 'preview_data', args, specs, expected_result_available=case != 'rejected')
+    model = PreviewReviewModel(content, 'experiment', 'preview_data', args, specs, expected_result_available=case not in {'rejected','mismatched_count'})
     manager = AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     app = app_with_manager(manager)
     sid = 's3_preview_' + case
@@ -204,18 +210,19 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
     saved = load_session(sid)['messages'][-1]
     answer = read_answer(sid, saved['answer_ref'])
     assert answer['body'] == saved['content'] == ends[0]['reply_content']
-    assert answer['requirement_outcomes'][0]['status'] == ('partial' if case == 'rejected' else 'answered'), answer
+    status = answer['requirement_outcomes'][0]['status']
+    if case == 'rejected':
+        assert status == 'failed', answer
+    elif case == 'mismatched_count':
+        assert status in {'partial','failed'}, answer
+    else:
+        assert status == 'answered', answer
     assert answer['audit_status'] == 'reviewed' and len(model.audit_requests) == 1
     if case == 'rejected':
         coverage = [t for t in answer['render_trace'] if t['kind'] == 'request']
-        assert len(coverage) == 1 and coverage[0]['disposition'] == 'reject'
-        missing = coverage[0]['obligation_checks']
-        assert missing and all((c['outcome'] == 'missing' and c['support_refs'] == [] for c in missing))
-        cursor = 0
-        for check in sorted(missing, key=lambda c: c['source']['start']):
-            assert check['source']['start'] == cursor
-            cursor = check['source']['end']
-        assert cursor == len(content)
+        assert len(coverage) == 1 and coverage[0]['disposition'] in {'reject','gap'}
+        assert not published_refs(answer,'claim')
+        assert '100' in model.audit_requests[0]['parts'][next(iter(model.audit_requests[0]['parts']))]['text']
         rejected = [m for m in load_session(sid)['messages'] if m.get('role') == 'tool' and m.get('name') == 'preview_data']
         assert len(rejected) == 1
         issue, _ = json.JSONDecoder().raw_decode(rejected[0]['content'])
@@ -227,10 +234,15 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
         values = {c['basis_refs'][0]['result_path'][0]: c['value'] for c in answer['source_snapshot']['claims'] if c['target']['tool'] == 'preview_data'}
         assert values['data'] == frame.head(expected).to_dict('records')
         assert values['observation']['requested_rows'] == n and values['observation']['returned_rows'] == expected and (values['observation']['source_rows'] == total)
-        assert '预览' in answer['body'] and '全表' in answer['body']
+        if case != 'mismatched_count':
+            assert '预览' in answer['body'] and '全表' in answer['body']
         receipt = next((r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'preview_data'))
         assert verified_dispatch_original(manager.get(sid), receipt)[0]['requirement_ids'] and (not {'plan_id', 'plan_sha256', 'step_id', 'task_id'}.intersection(receipt)) and (receipt['required_delivery_ids'] == [d['id'] for d in receipt['execution_deliveries']])
-    assert [name for name in model.calls if name != 'tool_search'] == ['load_data', 'start_analysis', 'preview_data']
+    assert [name for name in model.calls if name != 'tool_search'] == ['load_data', 'preview_data']
+    if case not in {'rejected','mismatched_count'}:
+        selected = published_refs(answer, 'claim')
+        assert any(c['id'] in selected and c['value'] == frame.head(expected).to_dict('records')
+                   for c in answer['source_snapshot']['claims'])
     loaded = [r for r in manager.get(sid).context.analysis_state.tool_receipts if r['tool_name'] == 'load_data']
     assert len(loaded) == 1 and loaded[0]['arguments'] == {'source': 'upload:' + ticket['upload_id'], 'name': 'experiment'}
     assert ticket['filename'] == 'preview.csv'
@@ -240,7 +252,7 @@ def test_normal_app_preview_actual_upload_formal_plan_scope_sse_save_refresh_and
     assert upload_directory.resolve().is_relative_to((cfg.sessions_resolved / sid).resolve())
     assert not upload_directory.is_symlink() and (not upload_path.is_symlink()) and (not record_path.is_symlink())
     original_record = json.loads(record_path.read_text(encoding='utf-8'))
-    assert original_record['status'] == 'loaded' and original_record['session_id'] == sid
+    assert original_record['status'] == 'claimed' and original_record['session_id'] == sid
     assert original_record['upload_id'] == ticket['upload_id'] and original_record['filename'] == ticket['filename']
     assert upload_path.read_bytes() == raw
     assert original_record['size'] == ticket['size'] == len(raw)

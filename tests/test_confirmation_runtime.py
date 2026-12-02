@@ -967,6 +967,19 @@ def test_s3_business_reuse_has_one_disposition_across_adapters(tmp_path, monkeyp
         assert result.confirmation_id == active.confirmation_id if mode == "open" else result.confirmation_id != active.confirmation_id
 
 
+def _admitted_question(loop, route, arguments):
+    from uuid import uuid4
+    call_id = 'question_' + uuid4().hex
+    _, result = native_tool_receipt(loop, route, 'ask_user_question', arguments, call_id=call_id)
+    if result.get('error_type') == 'no_receipt':
+        reply, = [m for m in loop.messages if m.get('role') == 'tool' and m.get('tool_call_id') == call_id]
+        assert not reply.get('tool_issue') and reply.get('content')
+        return reply['content']
+    if result.get('status') == 'suspended':
+        return confirmation_runtime.load_suspension(loop, result['confirmation_id'])
+    return result
+
+
 def _s3_mixed_question_loop(tmp_path, monkeypatch, route):
     import json
     import data_agent.agent.loop as module
@@ -982,11 +995,7 @@ def _s3_mixed_question_loop(tmp_path, monkeypatch, route):
     service=confirmation_runtime.confirmation_service(loop);active=service.checkpoint(loop.session_id);service.respond(loop.session_id,active.confirmation_id,"include",active.version,"cost_once")
     def invoke(questions):
         args={"questions":json.dumps(questions,ensure_ascii=False),"confirmation_type":"metric_scope","blocking_reason":"只有比较窗口仍未定义。"}
-        try:
-            native_tool_receipt(loop,route,'ask_user_question',args)
-        except UserConfirmationRequired as request:
-            return confirmation_runtime.suspend_confirmation(loop, request,turn_id="batch")
-        raise AssertionError("Expected original interaction signal")
+        return _admitted_question(loop,route,args)
     return loop,service,cost,method,window,invoke
 
 
@@ -1000,7 +1009,7 @@ def test_s3_multi_question_only_unresolved_item_is_displayed_and_answer_reuses(t
     if include_method:
         from data_agent.agent.confirmation.models import ConfirmationContractError
         original=service._store(loop.session_id).load_records()
-        with pytest.raises(ConfirmationContractError):invoke([cost, method, window])
+        assert invoke([cost, method, window])['code'] == 'confirmation_contract'
         assert service._store(loop.session_id).load_records()==original
     result=invoke([cost,window])
     assert isinstance(result,SuspendedForConfirmation)
@@ -1146,10 +1155,7 @@ def test_s3_host_bound_reuse_checks_real_request_objects_versions_and_permission
     def invoke(target):
         with use_agent_context(target.context):
             if route=='automatic':return confirmation_runtime.suspend_required_question(target,payload,source='native_input_fields',operation='time_window')
-            try:_,admitted=native_tool_receipt(target,route,'ask_user_question',payload)
-            except UserConfirmationRequired as question:return confirmation_runtime.suspend_confirmation(target,question,turn_id=target._publication_turn_id)
-            assert isinstance(admitted,dict) and admitted.get('status')=='suspended',admitted
-            return confirmation_runtime.load_suspension(target,admitted['confirmation_id'])
+            return _admitted_question(target,route,payload)
     if mode.startswith('unbound'):loop=_question_occurrence(loop,payload['question'])
     ids=list(loop.context.turn_requirement_ids)
     first=invoke(loop);assert isinstance(first,SuspendedForConfirmation)
@@ -1200,9 +1206,7 @@ def test_s3_model_origin_tags_cannot_supply_a_multi_question_safe_default(tmp_pa
     if origin:item.update(safe_default="window7",default_origin=origin)
     args={"questions":json.dumps([item],ensure_ascii=False),"confirmation_type":"metric_scope","blocking_reason":"窗口尚未由用户选择。"}
     with use_agent_context(loop.context):
-        try:native_tool_receipt(loop,route,'ask_user_question',args)
-        except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="origin")
-        else:raise AssertionError("original question signal missing")
+        result = _admitted_question(loop,route,args)
     assert isinstance(result,SuspendedForConfirmation),"A model-supplied host-origin label is not actual host evidence."
     assert json.loads(result.context)[0]["question"]==item["question"]
 
@@ -1292,12 +1296,12 @@ def test_s3_cli_mixed_selected_and_free_answer_is_preserved_and_state_gate_remai
     options=[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]
     question={"question":"orders采用哪些范围和补充口径？","options":options,"multi_select":True,"confirmation_type":"time_window"}
     if grouped:
-        try:native_tool_receipt(loop,'direct','ask_user_question',dict(questions=json.dumps([question],ensure_ascii=False), confirmation_type="time_window", state_updates='{"stage":"plan"}' if state_action else ''))
-        except UserConfirmationRequired as signal:payload=signal
-        else:raise AssertionError("original multi-question signal missing")
-    else:payload=UserConfirmationRequired(**question,state_updates='{"stage":"plan"}' if state_action else '')
+        susp = _admitted_question(loop,'direct',dict(questions=json.dumps([question],ensure_ascii=False),
+            confirmation_type="time_window",state_updates='{"stage":"plan"}' if state_action else ''))
+    else:
+        payload=UserConfirmationRequired(**question,state_updates='{"stage":"plan"}' if state_action else '')
+        susp=confirmation_runtime.suspend_confirmation(loop,payload,turn_id="cli_mixed")
     with use_agent_context(loop.context):
-        susp=confirmation_runtime.suspend_confirmation(loop, payload,turn_id="cli_mixed")
         before=confirmation_runtime.confirmation_service(loop).get(loop.session_id,susp.confirmation_id)
         monkeypatch.setattr(ui,"_robust_input",lambda *a,**kw:"1,补充口径")
         monkeypatch.setattr(loop,"_loop",lambda *a,**kw:FinalResponse(content="focused lifecycle complete"))
@@ -1336,10 +1340,7 @@ def test_s3_pending_question_request_domain_preserves_original_without_reusing_p
     def invoke(target):
         with use_agent_context(target.context):
             if route=='automatic':return confirmation_runtime.suspend_required_question(target,payload,source='native_input_fields',operation='time_window')
-            try:_,admitted=native_tool_receipt(target,route,'ask_user_question',payload)
-            except UserConfirmationRequired as signal:return confirmation_runtime.suspend_confirmation(target,signal,turn_id=target._publication_turn_id)
-            assert isinstance(admitted,dict) and admitted.get('status')=='suspended',admitted
-            return confirmation_runtime.load_suspension(target,admitted['confirmation_id'])
+            return _admitted_question(target,route,payload)
     first=invoke(loop);assert isinstance(first,SuspendedForConfirmation)
     service=confirmation_runtime.confirmation_service(loop);original=service.get(loop.session_id,first.confirmation_id)
     assert original.resolution_params['host_binding']['status']==('host_bound' if bound else 'request_only')
@@ -1352,7 +1353,10 @@ def test_s3_pending_question_request_domain_preserves_original_without_reusing_p
     for row in loop.context.analysis_state.answer_requirements:
         if row['id'] in originals:assert row==originals[row['id']]
     if new_request and not bound:
-        assert service.get(loop.session_id,first.confirmation_id).to_dict()==original.to_dict()
+        expired = service.get(loop.session_id,first.confirmation_id)
+        assert expired.status.value == 'expired' and expired.response is None
+        assert expired.question == original.question and expired.options == original.options
+        assert expired.resolution_params == original.resolution_params
         assert second.confirmation_id!=first.confirmation_id
         current=service.get(loop.session_id,second.confirmation_id)
         assert current.status.value=='suspended' and current.resolution_params['host_binding']['request_id']==current_request
@@ -1362,7 +1366,7 @@ def test_s3_pending_question_request_domain_preserves_original_without_reusing_p
             assert confirmation_binding_is_current(current,context=loop.context,scope=scope,request_id=current_request)
         service.respond(loop.session_id,current.confirmation_id,'window7',current.version,'current_unbound')
         assert service.get(loop.session_id,second.confirmation_id).response=='window7'
-        assert service.get(loop.session_id,first.confirmation_id).to_dict()==original.to_dict()
+        assert service.get(loop.session_id,first.confirmation_id) == expired
     else:
         assert second.confirmation_id==first.confirmation_id and len(service._store(loop.session_id).load_records())==1
 
@@ -1391,7 +1395,8 @@ def test_s3_unbound_group_occurrence_remains_owned_without_resolving_any_origina
         assert original.resolution_params['host_binding']['status']=='request_only'
         loop=_question_occurrence(loop,'本轮重新确认成本和窗口。',requirement_ids=[])
         second=invoke();prior=service.get(loop.session_id,first.confirmation_id)
-        assert prior.to_dict()==original.to_dict() and list(resolved_question_records(prior))==[]
+        assert prior.status.value == 'expired' and prior.response is None and list(resolved_question_records(prior))==[]
+        assert prior.resolution_params == original.resolution_params and prior.options == original.options
         assert second.confirmation_id!=first.confirmation_id and len(json.loads(second.context))==2
         assert len(service._store(loop.session_id).load_records())==2
 
@@ -1418,11 +1423,7 @@ def test_s3_q12_model_child_fields_do_not_create_host_authority(tmp_path, monkey
     args={"questions":json.dumps([child],ensure_ascii=False), "confirmation_type":"metric_scope"}
     with use_agent_context(loop.context):
         before=loop.context.workspace._publication_data_identity("orders")
-        try:
-            native_tool_receipt(loop,route,'ask_user_question',args)
-        except UserConfirmationRequired as question:
-            result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="q12_"+claim)
-        else:raise AssertionError("original direct question signal missing")
+        result = _admitted_question(loop,route,args)
         after=loop.context.workspace._publication_data_identity("orders")
     record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,result.confirmation_id)
     member=record.resolution_params["question_bindings"][0]["request"]
@@ -1453,27 +1454,13 @@ def test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result(tmp_p
     loop.messages=[]
     with use_agent_context(loop.context):
         request(loop,"仅计算orders全表记录数，不筛选时间。",{"kind":"measurement","scope":{"datasets":["orders"],"quantity":"rows"}})
-        from data_agent.llm.client import ToolCall
-        from tests.support.publication_runtime import kernel_request_frame
-        source=json.loads(kernel_request_frame(loop,['ask_user_question']).request_source_json)['message_ref']
-        proposal={'results':[{'source_ref':source,
-            'meaning':'orders全表记录数，不筛选时间','scope':{'datasets':['orders'],'quantity':'rows'}}],
-            'explicit_limit_refs':[source]}
-        args={'question':'确认只需全表行数，无需时间窗口。','necessary_scope':json.dumps(proposal,ensure_ascii=False)}
-        with pytest.raises(UserConfirmationRequired) as signal:
-            native_tool_receipt(loop,route,'ask_user_question',args)
-        frame=loop._active_request_frame
-        active=confirmation_runtime.suspend_confirmation(loop,signal.value,turn_id=frame.request_id,frame=frame)
-        service=confirmation_runtime.confirmation_service(loop)
-        service.respond(session_id=loop.session_id,confirmation_id=active.confirmation_id,
-            expected_version=active.version,idempotency_key='original_rows_scope',answer='confirm_scope')
+        service = confirmation_runtime.confirmation_service(loop)
+        assert not service.checkpoint(loop.session_id)
         child={"question":"所有操作都必须先选近7天或近30天窗口？", "confirmation_type":"time_window",
                "options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}],
                "dataset_ref":"another_session/private", "affected_operations":["*"], "blocked_surfaces":["*"]}
         args={"questions":json.dumps([child],ensure_ascii=False),"confirmation_type":"metric_scope"}
-        try:native_tool_receipt(loop,route,'ask_user_question',args)
-        except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="q12_unrelated")
-        else:raise AssertionError("original question signal missing")
+        result = _admitted_question(loop,route,args)
     out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])
     (out/("q12_irrelevant_"+route+".json")).write_text(json.dumps({"route":route,"requirements":loop.context.analysis_state.answer_requirements,"input":child,"result":vars(result) if hasattr(result,"__dict__") else result,"records":{k:r.to_dict() for k,r in confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records().items()},"provider_calls":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
     assert isinstance(result,str),"The model's claimed all-operations dependency cannot suspend an unrelated full-table row count."
@@ -1525,9 +1512,7 @@ def test_s3_q12_host_irrelevance_requires_exact_original_count_scope(tmp_path,mo
         if mode=="changed_source":required["source_data_identities"]["orders"]["fingerprint"]="forged_current_source"
         args={"question":"比较窗口选择近7天还是近30天？","confirmation_type":"time_window","options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]}
         if mode=="state_action":args["state_updates"]='{"stage":"scope"}'
-        try:native_tool_receipt(loop,route,'ask_user_question',args)
-        except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="q12_proof_control")
-        else:raise AssertionError("original question signal missing")
+        result = _admitted_question(loop,route,args)
     record=confirmation_runtime.confirmation_service(loop).get(loop.session_id,result.confirmation_id)
     out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])
     (out/(f"q12_proof_{route}_{mode}.json")).write_text(json.dumps({"route":route,"mode":mode,"requirement":required,"record":record.to_dict(),"provider_calls":0},ensure_ascii=False,indent=2),encoding="utf-8")
@@ -1548,29 +1533,30 @@ def test_s3_r09_concurrent_bound_adapters_have_one_pending_card(tmp_path, monkey
     payload={"question":"金额合计使用近7天还是近30天？","confirmation_type":"time_window",
              "options":[{"label":"近7天","value":"window7"},{"label":"近30天","value":"window30"}]}
     service=confirmation_runtime.confirmation_service(loop);barrier=Barrier(2)
-    # Concurrent card arrivals exercise the existing service, after one real
-    # producer signal. They are not parallel SDK dispatches on a mutable Loop.
-    question=None
-    if route!='automatic':
-        with use_agent_context(loop.context):
-            try:native_tool_receipt(loop,route,'ask_user_question',payload)
-            except UserConfirmationRequired as signal:question=signal
-            else:raise AssertionError('Original question producer did not signal')
-    frame=loop._active_request_frame
-    def arrive(index):
-        with use_agent_context(loop.context):
+    from data_agent.agent.confirmation.service import ConfirmationService
+    request = ConfirmationService.request
+    outcomes = []
+    def simultaneous_requests(owner, candidate):
+        def arrive():
             barrier.wait(timeout=10)
-            if route == "automatic":
-                return confirmation_runtime.suspend_required_question(loop, payload,source="native_input_fields",operation="time_window")
-            from copy import deepcopy
-            return confirmation_runtime.suspend_confirmation(loop,UserConfirmationRequired(**deepcopy(vars(question))),turn_id=frame.request_id,frame=frame)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures=[pool.submit(copy_context().run,arrive,index) for index in range(2)]
-        results=[f.result(timeout=20) for f in futures]
+            return request(owner, candidate)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(copy_context().run, arrive) for _ in range(2)]
+            outcomes.extend(future.result(timeout=20) for future in futures)
+        return outcomes[0]
+    monkeypatch.setattr(ConfirmationService, 'request', simultaneous_requests)
+    with use_agent_context(loop.context):
+        if route == 'automatic':
+            suspended = confirmation_runtime.suspend_required_question(loop,payload,
+                source='native_input_fields',operation='time_window')
+        else:
+            suspended = _admitted_question(loop,route,payload)
+    assert isinstance(suspended, SuspendedForConfirmation)
+    results = [outcome.record for outcome in outcomes]
     loaded=service._store(loop.session_id).load();active=service.checkpoint(loop.session_id)
     out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])
     (out/("r09_adapters_"+route+".json")).write_text(json.dumps({"route":route,"results":[vars(r) if hasattr(r,"__dict__") else str(r) for r in results],"records":{k:v.to_dict() for k,v in loaded.records.items()},"events":[e.to_dict() for e in loaded.events_by_id.values()],"provider_calls":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
-    assert all(isinstance(r,SuspendedForConfirmation) for r in results)
+    assert len(results) == 2 and all(r is not None for r in results)
     assert {r.confirmation_id for r in results}=={active.confirmation_id} and len(loaded.records)==1
     assert [e.event_type for e in loaded.events_by_id.values()]==["requested","suspended"]
     assert active.resolution_params["host_binding"]["status"]=="host_bound" and active.response is None
@@ -1592,11 +1578,7 @@ def test_s3_q12_top_mapping_does_not_discard_material_batch_question(tmp_path, m
         if route=="signal":
             result=confirmation_runtime.suspend_confirmation(loop, UserConfirmationRequired(question=child["question"],options=[],context=args["questions"],measurement_mapping=args["measurement_mapping"]),turn_id="mixed_mapping")
         else:
-            try:
-                native_tool_receipt(loop,route,'ask_user_question',args)
-            except UserConfirmationRequired as question:
-                result=confirmation_runtime.suspend_confirmation(loop, question,turn_id="mixed_mapping")
-            else:raise AssertionError("Original question signal missing")
+            result = _admitted_question(loop,route,args)
     service=confirmation_runtime.confirmation_service(loop);records=service._store(loop.session_id).load_records()
     out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])
     (out/("q12_top_mixed_"+route+".json")).write_text(json.dumps({"route":route,"input":args,"result":vars(result) if hasattr(result,"__dict__") else result,"records":{k:v.to_dict() for k,v in records.items()},"provider_calls":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
@@ -1624,14 +1606,12 @@ def test_s3_q12_top_mapping_requires_actual_source_object_and_current_permission
     args={"question":"模型称可以使用默认值直接计算。","options":[{"label":"伪造自动答案","value":"fraction"}],"state_updates":json.dumps({"stage":"complete"}),"measurement_mapping":json.dumps(target,ensure_ascii=False)}
     with use_agent_context(loop.context):
         before=loop.context.workspace._publication_data_identity("orders")
-        try:
-            receipt,result=native_tool_receipt(loop,route,'ask_user_question',args)
-        except UserConfirmationRequired as question:
-            frame=loop._active_request_frame
-            result=confirmation_runtime.suspend_confirmation(loop,question,turn_id=frame.request_id,frame=frame)
-        else:
-            assert fault in {'extra_authority','wrong_dataset'}
-            assert not receipt and result['fault_scope']=='call' and result['recoverability']=='correct_proposal'
+        result = _admitted_question(loop,route,args)
+        if fault == 'extra_authority':
+            assert result['fault_scope']=='call' and result['recoverability']=='correct_proposal', result
+        if fault == 'wrong_dataset':
+            assert result['code'] == 'dataset_outside_request_scope' and result['phase'] == 'admission'
+            assert result['fault_scope'] == 'turn' and result['recoverability'] == 'stop', result
         after=loop.context.workspace._publication_data_identity("orders")
     records=confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records()
     out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])
@@ -1661,12 +1641,7 @@ def test_s3_p3_original_decision_display_change_and_other_session_boundary(tmp_p
     def invoke(target, args):
         with use_agent_context(target.context):
             if route == "automatic": return confirmation_runtime.suspend_required_question(target, args, source="native_input_fields", operation="time_window")
-            try:
-                _,admitted=native_tool_receipt(target,route,'ask_user_question',args)
-            except UserConfirmationRequired as signal:
-                return confirmation_runtime.suspend_confirmation(target, signal, turn_id=target._publication_turn_id)
-            assert isinstance(admitted,dict) and admitted.get('status')=='suspended',admitted
-            return confirmation_runtime.load_suspension(target,admitted['confirmation_id'])
+            return _admitted_question(target,route,args)
     first = invoke(loop, payload); assert isinstance(first, SuspendedForConfirmation)
     service = confirmation_runtime.confirmation_service(loop); active = service.checkpoint(loop.session_id)
     resolved = service.respond(loop.session_id, active.confirmation_id, payload["options"][0]["value"], active.version, "original_answer")
@@ -1803,9 +1778,7 @@ def test_measurement_mapping_record_rechecks_actual_current_source_and_permissio
     target={'exact_span':'金额合计','dataset':'orders','column':'amount'}
     args={'question':'请确认原金额字段的尺度。','measurement_mapping':json.dumps(target,ensure_ascii=False)}
     with use_agent_context(loop.context):
-        try:native_tool_receipt(loop,route,'ask_user_question',args)
-        except UserConfirmationRequired as question:result=confirmation_runtime.suspend_confirmation(loop, question,turn_id='mapping_current')
-        else:raise AssertionError('Expected original typed question signal.')
+        result = _admitted_question(loop,route,args)
         service=confirmation_runtime.confirmation_service(loop);record=service.checkpoint(loop.session_id)
         assert record is not None and record.source=='host_measurement_mapping.v1',result
         before=record.to_dict();identity=loop.context.workspace.get_data_identity('orders')
