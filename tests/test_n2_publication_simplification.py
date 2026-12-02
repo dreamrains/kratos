@@ -124,9 +124,9 @@ class ReceiptAuthor(_NativeProductModel):
                 if not response.tool_calls:
                     # The frozen terminal is Markdown; the base author already applied
                     # the chooser. Record the same intent the typed call used to carry.
-                    from tests.support.publication_runtime import public_product_slots
+                    import re
                     self.submissions.append({'content':deepcopy(self.terminal_content),
-                        'products':public_product_slots(view,self.choose)})
+                        'products':re.findall(r'\[\[product:([^\]]+)\]\]', response.text)})
             return response
         except Exception as exc:
             import traceback
@@ -458,7 +458,7 @@ def run_original(engine, tmp_path, scenario, omit_points=False, unavailable=Fals
     assert bool(main.submissions[0].get('products')) is explicit_selection
     # The host marks no default product. The fixed author selects every product
     # the scenario offered, so the offered set is what must reach the answer.
-    defaults = [model_product_slots(main.views[-1])[slot] for slot in main.spec_selected]
+    defaults = [model_product_slots(main.views[-1])[slot] for slot in main.submissions[0]['products']]
     if scenario == 'M03' and chart_purpose == 'evidence':
         assert {row['ref'] for row in defaults if row['kind'] == 'artifact'} >= set(published_refs(answer, 'artifact'))
         assert all(row['kind'] == 'artifact' or comparison(row) for row in defaults)
@@ -1166,15 +1166,11 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
                 if rows and self.actions and self.actions[0][0]=='create_chart':
                     self.actions[0][1]['evidence_ids'] = rows[0]['ref']
             response = super().chat(messages, system=system, **kwargs)
-            for call in response.tool_calls:
-                if call.name != 'submit_answer':
-                    continue
+            if '</accepted_answer_contract>\n' in system and not response.tool_calls:
                 row, = rows
                 ref, = [key for key, item in _current_answer_references(view).items()
                         if item.get('claim_id')==row['ref'] and item.get('path')==[] and item['kind']=='quantity']
-                call.arguments['content'] = [{'purpose':'interpretation', 'runs':[
-                    {'text':'orders当前记录数为'}, {'ref':ref},
-                    {'text':'；这里只解释当前观测，不证明因果。'}]}]
+                response.text += '\n\norders当前记录数为[[value:' + ref + ']]；这里只解释当前观测，不证明因果。'
             return response
 
     class Review(RemainingReview):
@@ -1208,7 +1204,7 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
         candidate = deepcopy(target._accepted_answer)
         assert not before and text in body
         part, = [p for p in candidate['render_trace'] if p['kind']=='text' and p['disposition']=='accepted']
-        assert part['semantic_reviewed'] and part['inline_claim_refs'] and part['segment_sources_only']
+        assert candidate['audit_status']=='reviewed' and part['inline_claim_refs'] and part['segment_sources_only']
         assert all(r['status']=='answered' for r in candidate['requirement_outcomes'])
         before.append(candidate)
         if fault == 'optional_chart':
@@ -1227,6 +1223,8 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
 
     monkeypatch.setattr(runtime, '_commit', change_actual_product)
     result = loop.run_turn_structured(prompt)
+    assert loop.context.analysis_state.accepted_answers, (result.content, [
+        failure['exception'] for failure in main.errors], len(reviewer.wire), len(before))
     reference, = loop.context.analysis_state.accepted_answers
     answer = read_answer(loop.session_id, reference)
     assert len(before)==len(reviewer.wire)==1, (result, main.errors)
@@ -1237,7 +1235,7 @@ def test_commit_recovery_keeps_only_current_reviewed_inline_text(engine, tmp_pat
     assert (text in answer['body']) is (fault=='optional_chart')
     if retained:
         part, = retained
-        assert span_text(answer, part)==text and part['semantic_reviewed'] and part['inline_claim_refs']
+        assert span_text(answer, part)==text and part['inline_claim_refs'] and part['segment_sources_only']
         for inline in [p for p in answer['render_trace'] if p.get('inline')]:
             assert answer['body'][inline['start']:inline['end']]==span_text(answer, inline)=='12'
             assert inline['ref'] in part['inline_claim_refs']

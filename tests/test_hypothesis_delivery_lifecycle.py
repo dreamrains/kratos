@@ -193,7 +193,8 @@ def test_current_hypothesis_window_dependency_and_cold_proofs(engine,tmp_path,ca
     original_answer=answer_path.read_bytes()
     trace,=[part for part in answer['render_trace'] if part['kind']=='hypothesis']
     if case=='blocked_chart':
-        assert trace['disposition']=='accepted' and trace['delivery_ids']
+        assert trace['disposition']=='accepted' and trace['requirement_ids']==[root['id']]
+        assert trace['claim_refs'] and set(trace['claim_refs']) <= set(trace['evidence_refs'])
         assert any(row['status']=='partial' for row in answer['requirement_outcomes'])
         assert not answer['artifact_refs']
     elif case=='wrong_window':
@@ -205,7 +206,8 @@ def test_current_hypothesis_window_dependency_and_cold_proofs(engine,tmp_path,ca
     else:
         assert trace['disposition']=='accepted' and trace['relation']=='supported'
         assert all(row['status']=='answered' for row in answer['requirement_outcomes'])
-        assert trace['delivery_ids'] and trace['claim_refs']
+        assert trace['requirement_ids']==[root['id']] and trace['claim_refs']
+        assert set(trace['claim_refs']) <= set(trace['evidence_refs'])
     if case=='receipt_bytes':
         receipt=next(row for row in state.tool_receipts if row['id']==receipt_id)
         detail=cfg.sessions_resolved/loop.session_id/receipt['detail_ref']['path']
@@ -290,7 +292,7 @@ def test_current_hypothesis_commit_recovery_keeps_the_same_formal_fragment_witho
     trace, = [part for part in answer['render_trace'] if part['kind']=='hypothesis']
     assert trace['ref'] and trace['disposition']=='accepted' and trace['semantic_reviewed'] is True
     assert trace['relation']=='supported' and inputs['statement'] in span_text(answer, trace)
-    assert trace['delivery_ids'] and not answer['artifact_refs']
+    assert trace['requirement_ids'] and trace['evidence_refs'] and not answer['artifact_refs']
     assert all(ref in {claim['id'] for claim in answer['source_snapshot']['claims']} for ref in trace['claim_refs'])
     reference = loop.context.analysis_state.accepted_answers[-1]
     assert read_answer(loop.session_id, reference)==answer

@@ -174,13 +174,46 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
     loop, _ = engine
     seed(loop)
     requests = []
-    def publish(original, actions, statistic, select=A):
-        return run(loop, ReturnAuthor(original, actions, ('start_analysis', 'continue_analysis', 'describe_dataset'),
-                                      [], select=select, statistic=statistic), requests, streaming=True)
+    class MeasurementAuthor(_NativeProductModel):
+        def __init__(self, question, statistic, operation=None, old_answer=None):
+            self.original = question
+            self.old_answer = old_answer
+            self.statistic = statistic
+            self.observed_sources = []
+            super().__init__(question, None, None, {}, [],
+                preparatory_calls=[operation] if operation else [],
+                terminal_content=[], review_original=question,
+                product_filters=[{'kind':'claim','tool':'describe_dataset','statistic':statistic}])
 
-    count_answer=publish(A, [('start_analysis', {'datasets': ['orders']}), COUNT], 'rows')
+        def chat(self,messages,system='',**kwargs):
+            if self.old_answer and '</accepted_answer_contract>\n' in system:
+                from tests.support.rewrite_author import read_first, supplied_material
+                view = json.loads(system.split('</accepted_answer_contract>\n',1)[1])
+                if anchor_mode=='explicit':
+                    slot, = [key for key,value in view['answer_slots'].items() if value == self.old_answer]
+                else:
+                    label='记录数：' if self.statistic=='rows' else 'amount：sum：'
+                    materials={key:supplied_material(view,messages,key) for key in view['answer_slots']}
+                    if anchor_mode=='omit_quote':
+                        # Only the already visible response text identifies the result.
+                        body, = {m['content'] for m in messages if m['role']=='assistant'
+                                 and (m.get('content') or '').startswith(label)}
+                        slot, = [key for key,item in materials.items() if item['body']==body]
+                    else:
+                        slot, = [key for key,item in materials.items() if item['body'].startswith(label)]
+                material = supplied_material(view,messages,slot)
+                self.observed_sources.append((material['answer_id'],material['body']))
+                read = read_first(view,messages,source_answer=slot)
+                if read:
+                    return read
+            return super().chat(messages,system=system,**kwargs)
+
+    def publish(question, operation, statistic):
+        return run(loop, MeasurementAuthor(question,statistic,operation), requests, streaming=True)
+
+    count_answer=publish(A,COUNT,'rows')
     count_ref=deepcopy(loop.context.analysis_state.accepted_answers[-1])
-    published = publish(C, [('continue_analysis', {}), SUM], 'sum')
+    published = publish(C,SUM,'sum')
     state = loop.context.analysis_state
     ref = deepcopy(state.accepted_answers[-1])
     receipts = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset']
@@ -199,42 +232,30 @@ def test_sdk_same_calculation_from_a_followup_is_reused_only_by_its_business(eng
             if claim['target'].get('statistic')==('rows' if rows else 'sum')
             and any(trace.get('ref')==claim['id'] and trace['disposition']=='accepted' for trace in source_answer['render_trace'])]
         assert len(members)==1
-        proposal={'answer_ref':source_ref['answer_id'],'product_refs':members}
-        if anchor_mode=='explicit':
-            proposal['source_ref']={'message_ref':'$original_message','start':0,'end':len(text)}
-        elif anchor_mode=='omit_quote':proposal['source_ref']='$original_message'
-        answer = publish(text, [('continue_analysis', {'readback':proposal}), COUNT if rows else SUM], 'rows' if rows else 'sum')
+        author=MeasurementAuthor(text,'rows' if rows else 'sum',
+                                old_answer=source_ref['answer_id'] if anchor_mode=='explicit' else True)
+        answer=run(loop,author,requests,streaming=True)
+        assert author.observed_sources and all(pair==(source_ref['answer_id'],source_answer['body'])
+                                               for pair in author.observed_sources)
+        assert len([r for r in state.tool_receipts if r['tool_name']=='describe_dataset'])==2
     else:
         other = '为独立的盘点业务计算 orders 的记录数。'
-        publish(other, [('start_analysis', {'datasets': ['orders']}), COUNT], 'rows')
-        answer = publish('回到独立的盘点业务，计算 amount 合计。',
-                         [('continue_analysis', {}), SUM], 'sum', select=other)
+        publish(other,COUNT,'rows')
+        answer=publish('回到独立的盘点业务，计算 amount 合计。',SUM,'sum')
     results = [r for r in state.tool_receipts if r['tool_name']=='describe_dataset' and r['arguments'].get('sum_columns')]
     (tmp_path / 'followup-dedup-sdk.json').write_text(json.dumps(
-        {'requests': requests, 'source_answer': published, 'answer': answer, 'sum_receipts': results},
+        {'requests': requests, 'source_answer': source_answer if same_business else published,
+         'answer': answer, 'sum_receipts': results},
         ensure_ascii=False), encoding='utf-8')
     if same_business:
         assert [r['id'] for r in results]==[receipts[1]['id']]
-        assert any(m.get('tool_issue', {}).get('code')=='prior_measurement_readback_only'
-                   for m in loop.messages if m['role']=='tool')
-        expected_ref = count_ref if anchor_mode=='rows_minimal' else ref
-        matching = [t for t in answer['render_trace']
-                    if t['kind']=='continuation' and t.get('answer_ref')==expected_ref]
-        assert matching, (expected_ref, [t for t in answer['render_trace'] if t['kind']=='continuation'])
-        # Same business readback: the exact original answer and its member set,
-        # and no second computation (the one describe receipt is reused).
-        expected_members = [claim['id'] for claim in
-            (count_answer if anchor_mode=='rows_minimal' else published)['source_snapshot']['claims']
-            if claim['target'].get('statistic')==('rows' if anchor_mode=='rows_minimal' else 'sum')
-            and any(trace.get('ref')==claim['id'] and trace['disposition']=='accepted'
-                    for trace in (count_answer if anchor_mode=='rows_minimal' else published)['render_trace'])]
-        assert matching[0].get('members', expected_members) == expected_members, matching[0]
-        if anchor_mode!='explicit':
-            receipt=next(r for r in reversed(state.tool_receipts) if r['tool_name']=='continue_analysis')
-            actual=receipt['arguments']['readback']
-            assert {key:actual[key] for key in ('answer_ref','product_refs')}=={key:proposal[key] for key in ('answer_ref','product_refs')}
-            current=next(r for r in answer['source_snapshot']['requirements'] if r['source_request']==text)
-            assert current['business_request']['arguments']['readback']==actual
+        accepted={t['ref'] for t in answer['render_trace'] if t['kind']=='claim'
+                  and t['disposition']=='accepted' and span_text(answer,t)}
+        assert accepted==set(members)
+        retained,=[c for c in answer['source_snapshot']['claims'] if c['id'] in accepted]
+        assert retained['value']==(12 if rows else 180)
+        assert retained['basis_refs'][0]['receipt_id']==receipts[0 if rows else 1]['id']
+        assert read_answer(loop.session_id,source_ref)==source_answer
     else:
         assert len(results)==2 and results[1]['id']!=receipts[1]['id']
         assert any(c['value']==180 and any(b['receipt_id']==results[1]['id'] for b in c['basis_refs'])

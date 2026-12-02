@@ -663,7 +663,8 @@ def _independent_reviewed_text(answer, current, owners, *, state, execution_text
             try:
                 validate_host_bindings({'claims':current['claims'], 'requirements':current['requirements'],
                     'execution_texts':execution_texts, '_quantity_refs':quantity_refs},
-                    dict(part,text=rendered_text(answer,part, spans=_render_spans)))
+                    dict(part,claim_refs=part.get('claim_refs', part.get('inline_claim_refs', [])),
+                         text=rendered_text(answer,part, spans=_render_spans)))
             except ContractError:
                 continue
         from .answer_source import method_context_members
@@ -768,9 +769,13 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
     quantities=_published_quantities(retained) if require_product or retain_from is not None else set()
     if require_product and not any(actual.values()) and not quantities:
         raise ContractError('publication_snapshot', '本轮没有独立有效产品可保留。')
+    retained_ids = {part['part_id'] if part['kind'] == 'hypothesis' else 'retained:' + part['part_id']
+                    for part in retained_text}
     if (retain_from is not None
             and not any(actual[k] & refs for k, refs in _published_product_refs(retain_from).items())
-            and not quantities & _published_quantities(retain_from)):
+            and not quantities & _published_quantities(retain_from)
+            and not any(row['part_id'] in retained_ids
+                        for row in accepted_render_rows(retained, {'text','hypothesis'}, visible=True))):
         raise ContractError('publication_snapshot', '提交前原交付已失效，没有独立有效产品可保留。')
     loop._publication_service, loop._accepted_answer = service, retained
     return retained

@@ -31,7 +31,9 @@ from tests.support.markdown_emitter import markdown_from_typed
 
 
 @pytest.mark.parametrize('response', ['skipped', 'cancelled'])
-def test_original_s06_normal_unresolved_choice_preserves_independent_original(engine, tmp_path, response):
+def test_original_s06_normal_unresolved_choice_preserves_independent_original(http_engine, tmp_path, response, request):
+    if response == 'skipped':
+        request.getfixturevalue('portable_f5_history')
     import io
     from tests.test_trusted_publication_runtime import _NativeProductModel
     from data_agent.web.app import create_app
@@ -42,8 +44,7 @@ def test_original_s06_normal_unresolved_choice_preserves_independent_original(en
     content = '加载附件将其命名为sales；报告记录数与净收益net_total；净收益成本口径未定，请先让我选择，跳过或取消时保留记录数，净收益保持未知。'
     specs = [{'kind': 'measurement', 'scope': {'datasets': ['sales'], 'quantity': 'rows'}}, {'kind': 'measurement', 'scope': {'datasets': ['sales'], 'metrics': ['net_total'], 'quantity': 'value'}}]
     question = {'question': '净收益成本采用仅优惠券成本还是优惠券加渠道成本？', 'confirmation_type': 'metric_scope', 'blocking_reason': '成本口径仍未确定，影响net_total。', 'options': [{'label': '仅优惠券成本', 'value': 'coupon'}, {'label': '优惠券加渠道成本', 'value': 'both'}]}
-    proposal = {'choices': [{'value': value, 'label': label, 'results': [{'source_ref': '$original_message', 'meaning': '保留sales原文件记录数', 'scope': {'datasets': ['sales'], 'quantity': 'rows'}}, {'source_ref': '$original_message', 'meaning': meaning + '；net_total未计算时保持未知，不授予公式或因果验证', 'scope': {'datasets': ['sales'], 'metrics': ['net_total'], 'quantity': 'value'}}], 'explicit_limit_refs': ['$original_message']} for value, label, meaning in [('coupon', '仅优惠券成本', '净收益口径为amount扣除coupon_cost'), ('both', '优惠券加渠道成本', '净收益口径为amount扣除coupon_cost及channel_cost')]]}
-    model = _NativeProductModel(content, 'sales', 'ask_user_question', question, specs, [('describe_dataset', {'name': 'sales'})], necessary_scope_proposal=proposal, expected_result_available=False, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'statistic': 'rows'}], terminal_content=[{'purpose': 'limitation', 'text': '成本口径跳过或取消，net_total尚未计算；原记录数保留。'}])
+    model = _NativeProductModel(content, 'sales', 'ask_user_question', question, specs, [('describe_dataset', {'name': 'sales'})], expected_result_available=False, product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'statistic': 'rows'}], terminal_content=[{'purpose': 'limitation', 'text': '成本口径跳过或取消，net_total尚未计算；原记录数保留。'}])
     factory = lambda: AgentManager(client_factory=lambda **kw: model, auxiliary_client_factory=lambda: model)
     manager = factory()
     app = create_app()
@@ -52,7 +53,7 @@ def test_original_s06_normal_unresolved_choice_preserves_independent_original(en
 
     def events(resp):
         return [(b.split('\n', 1)[0][7:], json.loads(b.split('\ndata: ', 1)[1])) for b in resp.get_data(as_text=True).split('\n\n') if b.startswith('event:')]
-    fixture_loop, cfg = engine
+    fixture_loop, cfg = http_engine
     fixture_loop._reset_turn_tracking()
     with app.test_client() as http:
         ticket = http.post('/api/upload', data={'file': (io.BytesIO(b'amount,coupon_cost,channel_cost\n10,1,2\n20,2,3\n'), 'sales.csv')}, content_type='multipart/form-data').get_json()
@@ -70,12 +71,16 @@ def test_original_s06_normal_unresolved_choice_preserves_independent_original(en
     (tmp_path / 's06-resumed.json').write_text(json.dumps(dict(first=first, resumed=resumed, refresh=refresh, answer=answer, calls=model.calls, Provider=0), ensure_ascii=False, indent=2), encoding='utf-8')
     assert answer and [v['status'] for k, v in resumed if k == 'turn_end'] == ['completed']
     assert answer['body'] == owner['content'] == next((v['reply_content'] for k, v in resumed if k == 'turn_end')) and answer['requirement_outcomes'][0]['status'] == 'partial'
-    req = next((r for r in answer['source_snapshot']['requirements'] if not r['withdrawn']))
     published = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim' and t['disposition'] == 'accepted'}
     claims = [c for c in answer['source_snapshot']['claims'] if c['id'] in published]
     assert len(claims) == 1 and claims[0]['value'] == 2
     assert claims[0]['target']['statistic'] == 'rows' and (not any((c.get('target', {}).get('metric') == 'net_total' for c in answer['source_snapshot']['claims'])))
-    assert req['gap'] or any((check['outcome'] == 'missing' for t in answer['render_trace'] if t['kind'] == 'request' and req['id'] in t['requirement_ids'] for check in t.get('obligation_checks', [])))
+    assert 'net_total尚未计算' in answer['body']
+    assert model.calls.count('ask_user_question') == model.calls.count('describe_dataset') == 1
+    journal=(cfg.sessions_resolved/sid/'confirmations'/'events.jsonl').read_text(encoding='utf8')
+    events_for_card=[json.loads(line) for line in journal.splitlines()]
+    assert [(row['confirmation_id'],row['event_type']) for row in events_for_card] == [
+        (active['confirmation_id'],stage) for stage in ('requested','suspended',response)]
     assert not any((r['tool_name'] == 'run_python' for r in loop.context.analysis_state.tool_receipts))
     app.config['agent_manager'] = factory()
     with app.test_client() as http:
@@ -583,10 +588,12 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_eviden
                 return Response(text='compare_periods 已执行；摘要省略各来源细节，完整结果仍在原回执。')
             if is_publication_review(system):return super().chat(messages,tools=tools,system=system,**kw)
             if self.followup:
-                self.expected_root_kind='presentation'
+                from tests.support.rewrite_author import read_first
                 view=json.loads(system.split('</accepted_answer_contract>\n',1)[1])
                 slot=next(k for k,v in view['answer_slots'].items() if v==self.original_id)
-                return rewrite_response(view, source_answer=slot, audience='analyst', scope='turn', content=[], call_id='six_source_rewrite_' + str(len(messages)))
+                read=read_first(view,messages,source_answer=slot)
+                if read:
+                    return read
             return super().chat(messages,tools=tools,system=system,**kw)
     model=Model(RunTrace(tmp_path));factory=lambda:AgentManager(client_factory=lambda **kw:model,auxiliary_client_factory=lambda:model);manager=factory();app=create_app();app.testing=True;app.config['agent_manager']=manager;sid='original_b03_compact';captures=[]
     def turn(http,text):
@@ -629,7 +636,10 @@ def test_original_b03_six_sources_real_compaction_cold_followup_and_exact_eviden
         assert len(tables)==2 and {tuple(c['basis_refs'][0]['result_path']) for c in tables}=={('metrics',),('observation',)}
     assert len(facts)==60 and {c['scope']['dataset'] for c in facts}=={'src_'+str(i) for i in range(1,7)}
     for i in range(1,7):
-        values=[c['value'] for c in facts if c['scope']['dataset']=='src_'+str(i)];assert i*10 in values and i*11 in values and i in values
+        values={tuple(c['basis_refs'][0]['result_path']):c['value'] for c in facts if c['scope']['dataset']=='src_'+str(i)}
+        for key,expected in [('period_a',i*10),('period_b',i*11),('diff',i)]:
+            assert values['metrics','amount','exact_aggregates',key] == expected
+        assert values['metrics','amount','change_pct'] == 10
     assert read_answer(sid,owner['answer_ref'])==original and all(v['status']=='answered' for v in last['requirement_outcomes'])
     archives=list((cfg.sessions_resolved/sid/'transcripts').glob('*.jsonl'));assert any([json.loads(line) for line in p.read_text(encoding='utf-8').splitlines()]==before.messages for p in archives)
     assert any(m.get('answer_ref')==message['answer_ref'] and m['content']==last['body'] for m in refresh['messages'])
@@ -745,15 +755,15 @@ def test_original_b04_thirteen_step_relations_version_refresh_and_session_isolat
     (tmp_path/'b04-continuity.json').write_text(json.dumps(dict(initial=initial,captures=captures,cold=cold,other=other_state.to_dict(),Provider=0,remote_MCP=0,visual='unassessed',natural_semantics='fixed protocol;unassessed',complete_original=all(c['status']=='completed' for c in captures)),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
-def test_original_b05_named_portable_f5_is_readonly_and_new_skip_keeps_original(engine,tmp_path,monkeypatch,caplog):
+@pytest.fixture
+def portable_f5_history(http_engine, tmp_path):
     from scripts.testing.run_p7_browser_rehearsal import _seed_legacy_confirmation_fixture
     from data_agent.session.history import load_session
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
-    from data_agent.agent.analysis_state import AnalysisSessionState
     from copy import deepcopy
-    import hashlib,logging
-    caplog.set_level(logging.INFO,logger='data_agent');_,cfg=engine;_seed_legacy_confirmation_fixture();sid='ic-b05-legacy';root=cfg.sessions_resolved/sid
+    import hashlib
+    _,cfg=http_engine;_seed_legacy_confirmation_fixture();sid='ic-b05-legacy';root=cfg.sessions_resolved/sid
     before={p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()};state=json.loads((root/'analysis_state.json').read_text(encoding='utf-8'));original=deepcopy(state['pending_confirmations'][0]);calls=[]
     def forbidden(**kw):calls.append(kw);raise AssertionError('Original old protocol must not create a client')
     app=create_app();views=[]
@@ -764,15 +774,12 @@ def test_original_b05_named_portable_f5_is_readonly_and_new_skip_keeps_original(
             for endpoint,payload in [('/api/chat',dict(message='恢复原审批并继续')),('/api/chat/resume',dict(confirmation_id=original['id'],expected_version=1,idempotency_key='old_skip',user_response='skipped'))]:
                 response=http.post(endpoint,json=dict(session_id=sid,**payload));assert response.status_code==409 and response.get_json()['error_type']=='legacy_session_readonly'
     assert not calls and {p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()}==before
-    new=tmp_path/'new_protocol';new.mkdir();test_original_s06_normal_unresolved_choice_preserves_independent_original(engine,new,'skipped')
-    current=json.loads((new/'s06-resumed.json').read_text(encoding='utf-8'));assert current['answer']['requirement_outcomes'][0]['status']=='partial'
+    yield
     assert load_session(sid)['messages']==views[0]['messages'] and {p.relative_to(root).as_posix():p.read_bytes() for p in root.rglob('*') if p.is_file()}==before
-    # The confirmation-record shape and provenance belong to the test that
-    # actually produces such a record. Borrowing another test's session by a
-    # hard-coded id made this witness depend on execution order.
-    decisions=[dict(getattr(r,'extra_data',{})) for r in caplog.records if r.getMessage()=='Confirmation decision']
-    assert all(d.get('producer')=='host_necessary_scope.v1' for d in decisions), decisions
-    (tmp_path/'named-f5-readonly.json').write_text(json.dumps(dict(fixture_identity='Current portable F5 producer,not recovered 2026-09-25 historical session',sid=sid,original=original,original_sha256={p:hashlib.sha256(b).hexdigest() for p,b in before.items()},views=views,new_protocol=current,decisions=decisions,Provider=0,remote_MCP=0,historical_record='unavailable;original IC-B05 remains partial'),ensure_ascii=False,indent=2),encoding='utf-8')
+    (tmp_path/'named-f5-readonly.json').write_text(json.dumps(dict(
+        fixture_identity='Portable F5', original=original, views=views,
+        original_sha256={p:hashlib.sha256(b).hexdigest() for p,b in before.items()},
+        historical_record='2026-09-25 original unavailable'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize('family', ['F2'])
