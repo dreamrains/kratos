@@ -985,23 +985,13 @@ def validate_host_bindings(request, part):
             # exact expression and its exact value travel with the proof, so the
             # audit recomputes the same arithmetic over the current claims
             # instead of looking for a declaration row in this narrower view.
-            from .answer_expressions import evaluate as _evaluate_expression
-            evaluated = _evaluate_expression(deepcopy(proof['declared_expression']), catalog)
-            if str(evaluated['exact_value']) != proof['declared_exact_value']:
-                _fail('identity', '声明的派生值与其原表达式不一致。')
-            literals = set()
-            for decimals in range(0, 9):
-                try:
-                    literals.add(_render_evaluated_from_row(
-                        {'declared_exact_value': proof['declared_exact_value']},
-                        'raw', decimals)[0])
-                except Exception:
-                    break
-            if binding['literal'] not in literals:
-                _fail('identity', '声明的派生值未按准确值显示。')
-            expected = {'kind': 'quantity', 'literal': binding['literal'],
-                        'run': deepcopy(run), 'proof': deepcopy(proof),
-                        'source': deepcopy(span), 'text_sha256': digest(text)}
+            from .answer_expressions import declared_scalar_row, evaluate
+            name = run.get('ref')
+            if not isinstance(name, str) or name in catalog:
+                _fail('identity', '声明的派生引用与本次目录冲突。')
+            evaluated = evaluate(deepcopy(proof['declared_expression']), catalog)
+            row = declared_scalar_row(name, evaluated)
+            expected, = compile_runs([run], {name: row}, context_text=text)['host_bindings']
         elif 'expression' in run or 'ref' in run and _lookup(catalog, run['ref'])['kind'] in {'quantity', 'coordinate'}:
             # A free-text quantity has the same numeric authority while retaining
             # its original Unicode/decimal spelling.  Recheck that spelling with

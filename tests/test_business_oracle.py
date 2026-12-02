@@ -131,11 +131,10 @@ def test_original_missing_table_disclosure_preserves_partial_analysis():
                 "accepted_answers": {"ans_probe": answer}}
     score = _check_turn_publication(result, snapshot, "missing_orders",
                                     scenario="M06", turn=1, contract=CONTRACT)
-    # The host's own disclosure criteria decide this turn; the oracle has no
-    # frozen number to contradict it, so the turn stays a verified disclosure.
+    # The expected disclosure is present; independent business grading is outstanding.
     assert score["independent_business"]["status"] == "unassessed", score
     assert score["expected_gap"] == "verified", score
-    assert score["status"] == "passed", score
+    assert score["status"] == "pending_independent", score
 
 
 def test_an_unassessed_turn_never_becomes_a_pass_by_default():

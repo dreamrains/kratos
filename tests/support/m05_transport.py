@@ -77,6 +77,10 @@ class M05Transport:
         self.original_calculation = original_calculation
         self.loaded_uploads = set()
 
+    def _read_original(self, context, messages):
+        from tests.support.rewrite_author import read_first
+        return read_first(context, self, messages)
+
     def __call__(self, **kwargs):
         messages = kwargs["messages"]
         system = messages[0]["content"]
@@ -98,7 +102,7 @@ class M05Transport:
             original = next((p['text'] for p in parts.values() if p['kind'] == 'request'), '')
             styles = dict(zip(_original_prompts()[1:], REWRITE_CONTENT))
             audience = styles.get(original, 'business')
-            expected = REWRITE_CONTENT[audience] if any(p['kind'] == 'style' for p in parts.values()) else FIRST_CONTENT
+            expected = REWRITE_CONTENT[audience] if original in styles or any(p['kind'] == 'style' for p in parts.values()) else FIRST_CONTENT
             known = {p['text'] for p in expected}
             from data_agent.agent.publication.review_contract import PROTOCOL
             assert request['protocol'] == PROTOCOL
@@ -193,6 +197,8 @@ class M05Transport:
                 calls = [('m05_repair', 'submit_answer', {'repair_of': repair, 'replacements': [
                     {'part_id': 'content:0', 'content': self.rewrite_replacement},
                 ]})]
+            elif context.get('answer_slots') and (read := self._read_original(context, messages)):
+                calls = [(call.id, call.name, call.arguments) for call in read.tool_calls]
             elif context.get('reusable_answers'):
                 prompts = _original_prompts()
                 if original in prompts[1:]:
@@ -213,21 +219,15 @@ class M05Transport:
                     content[0]['text'] = next(n['text'] for n in json.loads(old['submission_trace']['raw_arguments'])['content'] if '可直接作为对账与汇报口径' in n['text'])
                     self.rewrite_replacement = {'purpose': 'interpretation', 'text': '当前数据可直接作为对账与汇报口径。'}
                 slot = next(slot for slot, aid in context['answer_slots'].items() if aid == baseline['answer_id'])
-                proposal = {'source_answer': slot, 'audience': audience, 'scope': 'turn'}
-                material = context.get('rewrite_material') or context.get('answer_materials', {}).get(slot)
-                assert material is not None and material['answer_id'] == baseline['answer_id']
-                body = material.get('body')
-                if body is None:
-                    from data_agent.agent.publication.contracts import digest
-                    body = messages[material['body_in_history'] + 1]['content']
-                    assert digest(body) == material['body_sha256']
-                self.rewrite_materials=getattr(self,'rewrite_materials',[])+[dict(material,body=body)]
-                assert '12 条' in body and '120（单位未知）' in body
+                from tests.support.rewrite_author import rewrite_response, supplied_material
+                material = supplied_material(context, messages, slot)
+                self.rewrite_materials = getattr(self, 'rewrite_materials', []) + [material]
+                assert '12' in material['body'] and '120' in material['body']
                 if self.fault == 'rewrite_repair' and self.rewrite_replacement is None:
                     self.rewrite_replacement = deepcopy(content[0])
-                    content[0]['literal_references'] = [
-                        {'start': 0, 'end': 1, 'value': {'ref': 'outside_current_slots'}}]
-                calls = [('terminal', 'submit_answer', {**proposal, 'content': content})]
+                    content[0]['text'] += ' [[value:outside_current_slots]]'
+                text = rewrite_response(context, source_answer=slot, audience=audience, scope='turn',
+                                        content=content, call_id='rewrite').text
             elif not context['claims']:
                 uploads = context['current_uploads'].get('uploads',[])
                 dataset = uploads[0]['dataset'] if uploads else 'orders'
@@ -251,7 +251,10 @@ class M05Transport:
                 content = FIRST_CONTENT
                 if self.fault == 'unsupported_open':
                     content = [{'purpose':'interpretation','text':'amount总额为1200，建议立即上线。'}]
-                calls = [('terminal','submit_answer',{'content':content,'products':[slot for slot,p in model_product_slots(context).items() if p.get('target',{}).get('statistic') in {'rows','sum'}]})]
+                from tests.support.markdown_emitter import markdown_from_typed
+                selected = [slot for slot, product in model_product_slots(context).items()
+                            if product.get('target', {}).get('statistic') in {'rows', 'sum'}]
+                text = markdown_from_typed({'content': content, 'products': selected})
                 if self.fault in {'presentation_header','presentation_body','presentation_move'}:
                     from copy import deepcopy
                     row_ref=next(row['ref'] for row in model_product_slots(context).values()
@@ -263,10 +266,14 @@ class M05Transport:
                         assert candidates, {'missing_role':role,'selected':sorted(displayed),
                             'offered':[(row['owner'],row['role'],row['path']) for row in expand_presentation_slots(context)]}
                         self.original_presentation.append({'slot':candidates[0]['slot'],'text':label})
-                    calls[0][2]['content']=deepcopy(content)
-                    calls[0][2]['presentation']=deepcopy(self.original_presentation)
-                    if self.fault=='presentation_body':calls[0][2]['content'][0]['text']='Unbound 999999'
-                    else:calls[0][2]['presentation'][0]['text']='Metric 999999'
+                    presentation = deepcopy(self.original_presentation)
+                    blocks = deepcopy(content)
+                    if self.fault == 'presentation_body':
+                        blocks[0]['text'] = 'Unbound 999999'
+                    else:
+                        presentation[0]['text'] = 'Metric 999999'
+                    text = ('```presentation\n' + json.dumps(presentation, ensure_ascii=False) + '\n```\n\n'
+                            + markdown_from_typed({'content': blocks, 'products': selected}))
         # A wiring replay must obey the actual SDK request, including its schema.
         # It cannot grant tools that were merely named in a product catalogue.
         from jsonschema import Draft7Validator

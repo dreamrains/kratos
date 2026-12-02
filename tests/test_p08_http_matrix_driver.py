@@ -511,6 +511,6 @@ def test_m06_missing_table_scores_the_original_next_action_without_completing_an
                 'accepted_answers': {'a1': answer}}
     result = {'terminal': 'completed', 'terminal_payload': {'reply_id': 'reply1', 'reply_content': body}}
     score = driver._check_turn_publication(result, snapshot, expected)
-    assert score['status'] == ('failed' if fault else 'passed')
+    assert score['status'] == ('failed' if fault else 'pending_independent')
     assert score['expected_gap'] == ('not_verified' if fault else 'verified')
     assert score['unfinished'] == ([] if fault == 'false-completion' else ['r'])

@@ -339,9 +339,9 @@ def test_browser_assessment_requires_bound_current_visual_receipt(tmp_path,defec
         "visual_checks":{"scenario_end":["answer","evidence","refresh"],"confirmation":["confirmation"]}},
         "scenario_inputs":{"M06":{"actions":["refresh"],"confirmations":{"2":{}}}}}
     receipt={"scenario":"M06","session_id":"s1","checkpoint":"scenario_end","status":"passed",
-        "checks":{k:"passed" for k in ("answer","evidence","refresh","downloads")},"evidence":["actual-screen.png"]}
+        "checks":{k:"passed" for k in ("answer","evidence","refresh")},"evidence":["actual-screen.png"]}
     if defect=="session":receipt["session_id"]="other"
-    if defect=="check":receipt["checks"].pop("downloads")
+    if defect=="check":receipt["checks"].pop("evidence")
     if defect=="checks_list":receipt["checks"]=[{"name":"answer","status":"passed"}]
     if defect in {"unassessed","failed"}:receipt["status"]=defect
     _write_json(tmp_path/"visual.json",receipt)

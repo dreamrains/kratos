@@ -74,7 +74,7 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.actions += [('compare_periods',{'name':n,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for n in names]
             self.actions += [('create_chart',{'data':n,'chart_type':'line','x_col':'period','y_col':'amount','result_ref':'$comparison_result:'+n,'purpose':'evidence','scale_mode':'raw','title':n}) for n in names]
             self.choose=lambda row:row['kind']=='artifact' or comparison(row)
-            self.terminal_content=[{'purpose':'interpretation','text':'各来源后期金额均高于前期；这里只比较各源自身变化，不作跨源合计。相邻两日观测不足以判断长期趋势或干预效果。'}]
+            self.terminal_content=[{'purpose':'interpretation','text':'各来源后期金额均高于前期；这里只比较各源自身变化，不作跨源合计。相邻两日观测不足以判断长期趋势或干预效果。文档导出已退出，完整比较保留在本答复，各来源图可分别打开。'}]
         elif q==m['M03']['prompts'][1]:
             self.actions=[('continue_analysis',{})]
             self.choose=lambda row:False
@@ -124,7 +124,7 @@ class N2BrowserAuthor(ReceiptAuthor):
             fits,=[c for c in delivered if c['dataset']=='M02-retention' and c['label']=='curve_fitting：fits']
             assert {fit['family'] for fit in fits['value']}=={'exponential','power','logarithmic'}
             assert all(fit['parameters'] and type(fit['r_squared']) is float for fit in fits['value'])
-            scenarios,=[c for c in delivered if c['dataset']=='M02-retention' and c['label']=='curve_fitting：scenarios']
+            scenarios,=[c for c in delivered if c['dataset']=='M02-retention' and isinstance(c['value'], dict) and 'families' in c['value']]
             assert scenarios['value']['x']==30 and scenarios['value']['status']=='unvalidated'
             assert scenarios['value']['validation']=='none' and scenarios['value']['observed_x_range']==[1.,7.]
             assert {row['family'] for row in scenarios['value']['families']}=={'exponential','power','logarithmic'}
@@ -271,6 +271,10 @@ class M06MatrixAuthor:
         model = _AccountingModel('m06_promo', net=86 if index == 2 else 96, costs=costs, actions=[],
             permitted=_ACCOUNTING_INITIAL_PERMIT if index == 2 else _ACCOUNTING_RELOAD_PERMIT)
         model.review_originals.update(self.spec['prompts'])
+        if index == 2:
+            model.product_filters.extend(
+                {'kind':'claim', 'tool':'transform_data', 'dataset':'m06_promo',
+                 'statistic':'sum', 'metric':column} for column in ['incremental_revenue', *costs])
         transform = _accounting_actions('m06_promo', continuation=True)[-1]
         if any(m.get('role') == 'user' and m.get('content', '').startswith('<confirmation_response') for m in messages[
                 max(i for i, m in enumerate(messages) if m.get('role') == 'user'

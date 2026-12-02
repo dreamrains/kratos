@@ -281,14 +281,27 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
                 continue
             source_checks.append({**row, 'current':persisted_receipt_identity_matches(
                 session_id, name, identity, sessions_root=run_dir/'sessions')})
+    formula_results = {}
+    for receipt in state.get("tool_receipts", []):
+        if receipt["tool_name"] != "transform_data" or receipt["arguments"].get("name") != "m06_promo":
+            continue
+        detail = receipt["detail_ref"]
+        path = (directory / detail["path"]).resolve()
+        if path.parent != directory / "tool_outputs" or receipt["session_id"] != session_id:
+            raise RuntimeError("formula receipt outside the owning session")
+        raw = path.read_bytes()
+        if "sha256:" + hashlib.sha256(raw).hexdigest() != detail["sha256"] or detail["sha256"] != receipt["result_sha256"]:
+            raise RuntimeError("formula receipt bytes changed")
+        files[detail["path"]] = detail["sha256"]
+        formula_results[receipt["id"]] = json.loads(raw).get("measurement_records", [])
     return {"session":session,"analysis":analysis,"analysis_state":state,
             "analysis_state_sha256":state_sha,"analysis_state_original":original.relative_to(run_dir).as_posix(),"accepted_answers":answers,'source_identity_checks':source_checks,
-            "owned_file_digests":files,"canonical_message_count":canonical_count}
+            "owned_file_digests":files,"canonical_message_count":canonical_count,"formula_results":formula_results}
 
 
 def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str | None = None, *,
                              scenario: str = "", turn: int = 0, contract: dict | None = None,
-                             confirmation_id=None, uploads=(), before_resume=None) -> dict | None:
+                             confirmation_id=None, uploads=(), before_resume=None, previous=None) -> dict | None:
     """Assess the owned current reply; SSE and publication turn IDs differ."""
     if result["terminal"] != "completed":
         return
@@ -317,47 +330,21 @@ def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str |
     # whether the answer is business-correct - that is the independent oracle's
     # job, from the contract's pre-frozen numbers.
     from scripts.testing.business_oracle import scenario_verdict
-    independent = (scenario_verdict(scenario, turn, answer['body'], contract)
+    independent = (scenario_verdict(scenario, turn, answer['body'], contract, answer=answer, previous=previous, snapshot=snapshot)
                    if contract is not None and scenario else {'status': 'unassessed', 'checks': []})
     if scenario == "M06" and turn == 3 and independent["status"] == "passed":
-        formula = {"schema_version": "metric_scope_formula.v1", "dataset": "m06_promo",
-                   "effect_column": "incremental_revenue", "cost_columns": ["coupon_cost", "channel_cost"]}
-        source = answer["source_snapshot"]
-        identity = source.get("data_identities", {}).get("m06_promo")
-        current = identity and any(row["current"] and row["dataset"] == "m06_promo" and row["identity"] == identity
-                                   for row in snapshot.get("source_identity_checks", []))
-        card = next((row for row in source.get("confirmation_refs", [])
-                     if confirmation_id and row.get("confirmation_id") == confirmation_id
-                     and row.get("session_id") == result.get("session_id") and row.get("status") == "resolved"
-                     and current and row.get("data_version") == identity.get("version_id")), None)
-        formula_chosen = card and json.loads(card["response"]) == formula
-        published = {row["ref"] for row in answer.get("render_trace", [])
-                     if row["kind"] == "claim" and row["disposition"] == "accepted"}
-        receipts = snapshot.get("analysis_state", {}).get("tool_receipts", [])
-        previous = {r["id"] for r in (before_resume or {}).get("analysis_state", {}).get("tool_receipts", [])}
-        actual = {r["id"] for r in receipts if r["tool_name"] == "transform_data" and r["id"] not in previous
-                  and r["arguments"].get("name") == "m06_promo" and r["arguments"].get("operation") == "group_aggregate"}
-        claims = [c for c in source.get("claims", []) if c["id"] in published and c.get("unit") is None
-                  and c["target"].get("dataset") == "m06_promo" and c["target"].get("statistic") == "accounting_net"
-                  and str(c["value"]) == "86" and c.get("derivation", {}).get("formula") == formula
-                  and c["derivation"].get("confirmation_id") == confirmation_id]
-        loaded = any(r['tool_name'] == 'load_data' and r['arguments'].get('name') == 'm06_promo'
-                     and r['arguments'].get('source') == 'upload:' + ticket['upload_id']
-                     for ticket in uploads if ticket['filename'] == 'M06-promo.csv' for r in receipts)
-        calculated = any(card and c['derivation'].get('response_id') == card.get('response_id')
-                         and {tuple(b['result_path']) for b in c['basis_refs'] if b['receipt_id'] in actual
-                              and b['session_id'] == result.get('session_id')
-                              and b.get('data_identities', {}).get('m06_promo') == identity} >= {
-                                  ('measurement_records', 0, f'{name}_sum') for name in
-                                  ('incremental_revenue', 'coupon_cost', 'channel_cost')} for c in claims)
-        failed_checks = [name for name, ok in (("current uploaded promo source", current and loaded),
-                         ("resolved original cost card", formula_chosen),
-                         ("post-confirmation calculation", before_resume is not None and calculated)) if not ok]
-        if failed_checks:
-            independent.update(status="failed", failed_checks=failed_checks)
+        from scripts.testing.business_oracle import check_formula_delivery
+        check_formula_delivery(independent, answer, snapshot, result, uploads, confirmation_id, before_resume)
+    if uploads and independent['status'] == 'passed':
+        actual = {o.get('file_sha256') for row in snapshot.get('source_identity_checks', []) if row['current']
+                  for o in row['identity'].get('source_origins', []) if o.get('session_id') == result.get('session_id')}
+        missing = [ticket['filename'] for ticket in uploads if ticket['sha256'] not in actual]
+        if missing:
+            independent.update(status='failed', failed_checks=['missing current upload: '+name for name in missing])
     assessment = {'status': 'failed' if unfinished or failed else 'passed', 'unfinished': unfinished,
                   'host_execution_failures': failed, 'answer_id': message['answer_id'],
                   'reply_id': reply_id, 'body': answer['body'], 'technical_terminal': result['terminal'],
+                  'durable_terminal_at': result.get('run_state', {}).get('updated_at'),
                   'independent_business': independent}
     # The host's own outcomes cannot award business correctness. A verdict that
     # says the delivered numbers are wrong overrides a host "passed", and an
@@ -384,10 +371,9 @@ def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str |
         and body.count('下一步：') == 1 and body.count('请上传') == 1
         and f'请上传 {missing_dataset}' in body
     )
-    assessment.update(status='passed' if prescribed_gap else 'failed',
+    assessment.update(status='pending_independent' if prescribed_gap else 'failed',
                       expected_gap='verified' if prescribed_gap else 'not_verified')
-    # A disclosed gap still cannot override an independent business failure.
-    if assessment['status'] == 'passed' and independent['status'] == 'failed':
+    if independent['status'] == 'failed':
         assessment.update(status='failed', failure='independent_business',
                           failed_checks=list(independent.get('failed_checks') or ()))
     return assessment
@@ -395,7 +381,7 @@ def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str |
 
 def _dependency_problem(dependencies, snapshot, observed):
     """Frozen object prerequisites, independent of prose and previous scores."""
-    state = snapshot.get('analysis', {}).get('state', {})
+    state = snapshot.get('analysis_state', snapshot.get('analysis', {}).get('state', {}))
     requirements = {r['id']: r for r in state.get('answer_requirements', [])}
     for dependency in dependencies:
         kind = dependency['kind']
@@ -712,7 +698,7 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
     if [hashlib.sha256(p.encode()).hexdigest() for p in spec['prompts']] != candidate['prompts'][scenario]:
         raise RuntimeError('original prompts differ')
     _HTTP_ORIGINALS_ROOT = run_dir
-    sid = 'local_'+scenario.lower()+'_'+run_dir.name
+    sid = None
     journal = run_dir/'qualification.jsonl'
     selected = candidate.get('turn_selection')
     if selected is not None:
@@ -726,6 +712,9 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
         body = _dispatch_request(spec, number, prompt, sid, lambda name:
             _upload(base, fixtures/name, 'sha256:'+candidate['original_inputs'][name]))
         result = _chat(base, '/api/chat', body)
+        if sid is not None and sid != result['session_id']:
+            raise RuntimeError('offline follow-up changed session')
+        sid = result['session_id']
         snapshot = _snapshot(base, run_dir, sid)
         _record(journal, {'turn':number,'request':body,'result':result,'snapshot':snapshot})
         selection = spec.get('confirmations', {}).get(str(number))
@@ -747,7 +736,8 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
         score = _check_turn_publication(result, snapshot, 'missing_orders' if scenario=='M06' and number==1 else None,
                     scenario=scenario, turn=number,
                     contract={'scenario_inputs': {scenario: spec}}, uploads=body.get('uploads', []),
-                    confirmation_id=card['confirmation_id'] if selection else None, before_resume=before_resume)
+                    confirmation_id=card['confirmation_id'] if selection else None, before_resume=before_resume,
+                    previous=completed.get(number - 1))
         answer = snapshot['accepted_answers'][score['answer_id']]
         if answer['audit_status'] != 'reviewed':raise RuntimeError('original one review not observed')
         if scenario=='M06' and number==2:
@@ -767,7 +757,9 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
         print(json.dumps({'scenario':scenario,'turn':number,'score':score},ensure_ascii=False),flush=True)
     if scenario=='M05':
         original = completed[1]['analysis_state']['tool_receipts']
-        if any(s['analysis_state']['tool_receipts']!=original for s in completed.values()):
+        original_calculations = [r for r in original if r['tool_name'] != 'read_file']
+        if any([r for r in s['analysis_state']['tool_receipts'] if r['tool_name'] != 'read_file']
+               != original_calculations for s in completed.values()):
             raise RuntimeError('rewrite recalculated original results')
     if scenario=='M06':
         for number, expected in ((3,'86'),(4,'86'),(5,'96')):
@@ -779,18 +771,30 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
             values = {c['value'] for c in aa['source_snapshot']['claims'] if c['id'] in refs
                       and c['target'].get('statistic')=='accounting_net' and c['target'].get('dataset')=='m06_promo'}
             if values!={expected}:raise RuntimeError('original confirmed/versioned net result differs')
-    downloads=[]
-    artifact_response=requests.get(base+'/api/artifacts/'+sid,timeout=30)
-    artifact_response.raise_for_status()
-    for artifact in artifact_response.json():
-        path=artifact.get('path','')
-        if not path.lower().endswith(('.csv','.xlsx','.json','.png','.html')):continue
-        response=requests.get(base+'/files/'+path,timeout=30)
+    if 'compact_context' in spec['actions']:
+        before = _snapshot(base, run_dir, sid)
+        compacted = _compact_context(base, sid)
+        after = _snapshot(base, run_dir, sid)
+        shortened = after['canonical_message_count'] < before['canonical_message_count']
+        preserved = before['accepted_answers'] == after['accepted_answers']
+        _record(journal, {'action':'compact_context','session_id':sid,'response':compacted,
+                          'before':before, 'after':after, 'model_history_shortened':shortened,
+                          'public_originals_preserved':preserved})
+        if not preserved or not shortened:
+            raise RuntimeError('original compaction unassessed or answer bytes changed')
+    from urllib.parse import quote
+    downloads = []
+    retained = {artifact['path']:artifact for saved in completed.values()
+                for answer in saved['accepted_answers'].values() for artifact in answer['artifact_refs']}
+    for path, artifact in retained.items():
+        target = '/api/files/' + quote(f"sessions/{sid}/{path}", safe='/')
+        response = requests.get(base + target, timeout=30)
         response.raise_for_status()
-        sha='sha256:'+hashlib.sha256(response.content).hexdigest()
-        if artifact.get('sha256') and artifact['sha256']!=sha:raise RuntimeError('retained artifact bytes differ')
-        downloads.append({'path':path,'sha256':sha,'bytes':len(response.content)})
-    _record(journal,{'action':'actual_http_download','artifacts':downloads})
+        sha = 'sha256:' + hashlib.sha256(response.content).hexdigest()
+        if sha != artifact['sha256']:
+            raise RuntimeError('retained artifact bytes differ')
+        downloads.append({'path':path, 'url':target,'sha256':sha, 'bytes':len(response.content)})
+    _record(journal,{'action':'actual_http_download','session_id':sid,'artifacts':downloads})
     current_candidate()
     (run_dir/'result.json').write_text(json.dumps({'status':'passed_local_http','scenario':scenario,
         'session_id':sid,'scores':scores,'downloads':downloads,'provider_calls':0,'browser_status':'unassessed',
@@ -856,6 +860,7 @@ def main() -> None:
         errors: list[str] = []
         observed = {}
         last_snapshot = {}
+        previous = None
         def record_turn_failure(turn, code, reason):
             errors.append(f'turn {turn}: {reason}')
             _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
@@ -869,7 +874,7 @@ def main() -> None:
             else:
                 score = _check_turn_publication(result, snapshot,
                     scenario=scenario_id, turn=turn, contract=contract_view, confirmation_id=confirmation_id,
-                    uploads=tickets, before_resume=before_resume)
+                    uploads=tickets, before_resume=before_resume, previous=previous)
             if score is not None:
                 observed[turn] = {**score, 'confirmation_id': confirmation_id}
                 _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
@@ -923,7 +928,7 @@ def main() -> None:
                                                for t in tickets], **result})
                 snapshot = _snapshot(base, run_dir, session_id)
                 _record(evidence, {"scenario": scenario_id, "turn": number, "action": "current_publication_snapshot", "session_id": session_id, **snapshot})
-                last_snapshot = snapshot
+                previous, last_snapshot = last_snapshot, snapshot
                 reconcile_turn(scenario_id, session_id, number)
                 if result['terminal'] == 'failed':
                     record_turn_failure(number, 'session_execution_failure', '执行失败，已核实终态和调用闭合。')

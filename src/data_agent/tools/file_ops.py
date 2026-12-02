@@ -122,7 +122,7 @@ def _session_loaded_source(context, path):
     if not matched:
         return None
     if not digests:
-        return True
+        return False
     try:
         actual = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:
@@ -162,7 +162,7 @@ def _session_recorded_input_path(context, path):
     if not matched:
         return None
     if not recorded:
-        return True
+        return False
     try:
         actual = 'sha256:' + hashlib.sha256(path.read_bytes()).hexdigest()
     except OSError:

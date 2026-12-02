@@ -114,16 +114,38 @@ def test_the_host_offers_a_short_quantity_slot_for_a_real_row_count():
 
 
 def test_a_declaration_using_the_offered_short_slot_evaluates_to_the_real_sum():
-    """The review counterexample: sum of the real 12-row scalar through the view."""
-    session_id, model, events = _run_turn("计算 orders 的记录数并推导合计。")
-    scalars = _scalars(model)
-    slot, row = next((s, r) for s, r in scalars.items() if r.get("value") == ROWS)
-    view = model.last_publication_view
-    catalog = {name: value for name, value in (view.get("answer_references") or {}).items()}
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.history import load_session
 
-    from data_agent.agent.publication.answer_expressions import evaluate
-    evaluated = evaluate({"op": "sum", "inputs": [{"ref": slot}, {"ref": slot}]}, catalog)
-    assert int(evaluated["value"]) == ROWS + ROWS, evaluated["value"]
+    expected = "记录数合计为 24 条。"
+
+    def declare(model, response):
+        if response.tool_calls or not response.text or response.text.startswith("{"):
+            return
+        rows = [(slot,row) for slot,row in _scalars(model).items() if row.get("unit") == "条" and row["value"] == ROWS]
+        slot, _ = rows[0]
+        declaration = [{"id":"total", "op":"sum", "inputs":[slot, slot]}]
+        response.text = ("```calculations\n" + json.dumps(declaration) + "\n```\n\n"
+                         + "记录数合计为 [[value:total]] 条。")
+        model.review_texts.add(expected)
+
+    def author(*args, **kwargs):
+        return _capturing_author(*args, _rewrite=declare, **kwargs)
+
+    sid, model, events = _run_turn("计算 orders 的记录数，并把记录数与自身相加。", author=author)
+    terminal, = [payload for name,payload in events if name == "turn_end"]
+    assert terminal["status"] == "completed", terminal
+    assert expected in terminal["reply_content"]
+    assert len(model.audit_requests) == 1
+    message, = [m for m in load_session(sid)["messages"] if m.get("answer_id")]
+    answer = read_answer(sid, message["answer_ref"])
+    assert answer["answer_id"] == terminal["answer_id"]
+    assert answer["body"] == terminal["reply_content"] and answer["audit_status"] == "reviewed"
+    assert all(r["status"] == "answered" for r in answer["requirement_outcomes"])
+    original, = [c for c in answer["source_snapshot"]["claims"] if c["target"].get("statistic") == "rows"]
+    assert original["value"] == ROWS
+    part, = [r for r in answer["render_trace"] if r["kind"] == "text" and r["disposition"] == "accepted"]
+    assert part["mechanical_sources"]["claims"] == [original["id"]]
 
 
 @pytest.mark.parametrize("operation,expected", [
