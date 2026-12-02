@@ -55,6 +55,66 @@ def _ordinary_knowledge_transport(kwargs, reply, *, original):
     return _ordinary_sdk_response(None, {}, stream=kwargs.get('stream', False), text=reply)
 
 
+@pytest.mark.parametrize('cap', [1, 2, 3, 4])
+@pytest.mark.parametrize('proposes_computation', [False, True], ids=['concept_only', 'disobeys'])
+def test_original_consultation_and_review_share_one_physical_budget(engine, tmp_path, cap, proposes_computation):
+    from litellm import ModelResponse
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.llm.client import LLMClient, _request_purpose
+    from data_agent.llm.request_policy import ONE_SHOT
+    from scripts.testing.run_p08_real_matrix import ProviderLedger
+
+    question = '只解释相关与因果，不计算我的数据'
+    explanation = '相关描述变量共同变化，不能单凭关联证明因果；因果解释需要研究设计、混杂控制和可核依据。这里没有计算当前数据。'
+    loop, _ = engine
+    ledger = ProviderLedger(tmp_path / 'physical_calls.jsonl', cap)
+    purposes = []
+
+    def transport(**kwargs):
+        purpose = _request_purpose.get()
+        purposes.append(purpose)
+        assert kwargs['num_retries'] == 0 and 'purpose' not in kwargs and 'request_frame' not in kwargs
+        if proposes_computation and len(purposes) == 1:
+            response = _ordinary_sdk_response('describe_dataset', {'name': 'orders'})
+        elif proposes_computation and purpose == 'publication_review':
+            view = json.loads(kwargs['messages'][-1]['content'])
+            assert {p['text'] for p in view['parts'].values()} == {question, explanation}
+            assert any(c['dataset'] == 'orders' and c['label'] == '记录数' and c['value'] == 12
+                       and c['id'] in view['unselected_evidence'] for c in view['claims'])
+            decisions = {slot: {'disposition':'gap', 'reason':'实际已统计原表，不能签为未计算。'}
+                         for slot in view['parts']}
+            response = _ordinary_sdk_response(None, {}, text=json.dumps(
+                {'command':'submit_review', 'decisions':decisions}, ensure_ascii=False))
+        else:
+            response = _ordinary_knowledge_transport(kwargs, explanation, original=question)
+        choice, = response.choices
+        return ModelResponse(choices=[{'message': {'role': 'assistant', 'content': choice.message.content,
+            'tool_calls': [{'id': call.id, 'type': 'function', 'function': vars(call.function)}
+                           for call in choice.message.tool_calls]}, 'finish_reason': choice.finish_reason}])
+
+    loop.client = LLMClient(model_id='local/consultation-budget', max_tokens=65536,
+                            transport=ledger.wrap(transport), request_policy=ONE_SHOT)
+    loop.auxiliary_llm_client = loop.client.for_purpose()
+    loop.run_turn_structured(question)
+    events = [json.loads(line) for line in ledger.path.read_text('utf-8').splitlines()]
+    expected = ['main', 'main', 'publication_review'] if proposes_computation else ['main', 'publication_review']
+    assert purposes == expected[:cap]
+    assert [r['purpose'] for r in events if r['event'] == 'started'] == purposes
+    assert [r['call_number'] for r in events if r['event'] == 'completed'] == list(range(1, len(purposes) + 1))
+    assert ledger.count == len(purposes) and not ledger._pending and not ledger._provider_fault
+    assert any(r['event'] == 'denied' for r in events) == (cap < len(expected))
+    state = loop.context.analysis_state
+    assert [r['tool_name'] for r in state.tool_receipts] == (['describe_dataset'] if proposes_computation else [])
+    if cap >= len(expected):
+        answer = read_answer(loop.session_id, state.accepted_answers[-1])
+        assert answer['audit_status'] == 'reviewed'
+        assert (explanation in answer['body']) == (not proposes_computation)
+        assert all((r['status'] == 'answered') == (not proposes_computation) for r in answer['requirement_outcomes'])
+    elif state.accepted_answers:
+        answer = read_answer(loop.session_id, state.accepted_answers[-1])
+        assert all(r['status'] != 'answered' for r in answer['requirement_outcomes'])
+
+
 @pytest.mark.parametrize("case", ["concept", "cold", "mixed", "upload"])
 def test_ordinary_consultation_and_retired_override_through_original_entry(engine, case):
     from data_agent.llm.client import LLMClient, _request_purpose

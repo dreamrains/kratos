@@ -18,21 +18,30 @@ def test_executable_parameters_use_one_native_contract_before_and_after_registra
     loop._reset_turn_tracking()
     loop.messages.append({'role':'user','content':original,'request_id':'schema_before_native_registration'})
     loop._prepare_analysis_turn(original)
-    _actual_frame(loop)  # Explicit independent permission, no business/tool execution.
-    initial={d['name']:d for d in loop._tools_for_current_round()}
+    initial = {t["name"]: t for t in json.loads(_actual_frame(loop).tools_json)}
     _original_business(loop)
-    current={d['name']:d for d in loop._tools_for_current_round()}
-    assert 'record_analysis_plan' not in initial and 'record_analysis_plan' not in current
-    base=registry.get('describe_dataset').to_llm_schema()
-    assert initial['describe_dataset']==base
-    scoped=deepcopy(current['describe_dataset'])
-    units=scoped['parameters']['properties']['source_unit_columns']
-    assert units['additionalProperties'].pop('enum')==['channel','order_id']
-    assert units['description']==('只有明确知道实际文本列承载所选指标的单位时才填写。'
-        '不能把数值列或普通维度当单位，未声明单位就省略本项。')
-    units['description']=base['parameters']['properties']['source_unit_columns']['description']
-    assert scoped==base
-    assert 'turn_proposal' not in current['submit_answer']['parameters']['properties']
+    current = {t["name"]: t for t in json.loads(_actual_frame(loop).tools_json)}
+    for offered in (initial, current):
+        assert "record_analysis_plan" not in offered and "submit_answer" not in offered
+        assert all("turn_proposal" not in tool["parameters"]["properties"] for tool in offered.values())
+
+    expected = registry.get("describe_dataset").to_llm_schema()
+    initial_expected = deepcopy(expected)
+    del initial_expected["parameters"]["properties"]["source_unit_columns"]
+    assert initial["describe_dataset"] == initial_expected
+    units = expected["parameters"]["properties"]["source_unit_columns"]
+    mapping, = [branch for branch in units["anyOf"] if branch["type"] == "object"]
+    mapping["additionalProperties"]["enum"] = ["channel", "date", "order_id"]
+    mapping["description"] = ("只有明确知道实际文本列承载所选指标的单位时才填写。"
+                              "不能把数值列或普通维度当单位，未声明单位就省略本项。")
+    assert current["describe_dataset"] == expected
+    from data_agent.agent.local_analysis_permission import check_unit_proposal
+    from data_agent.agent.publication.contracts import ContractError
+    fields = {"source_unit_columns": {"amount": "date"}}
+    check_unit_proposal(loop, "describe_dataset", dict(fields, name="M01-sales__raw"))
+    with pytest.raises(ContractError) as invalid:
+        check_unit_proposal(loop, "describe_dataset", dict(fields, name="M01-sales"))
+    assert invalid.value.code == "source_unit_column_type"
 
 
 def test_consultation_and_mixed_request_keep_their_actual_public_native_authority(engine):
@@ -145,12 +154,16 @@ def test_driver_collects_closed_failure_then_runs_other_scenario(tmp_path, monke
         return {"session_id": "first" if body["message"] == "first" else "other", "terminal": "completed"}
     monkeypatch.setattr(driver, "_chat", chat)
     monkeypatch.setattr(driver, "_snapshot", lambda *a: {})
-    monkeypatch.setattr(driver, "_check_turn_publication", lambda *a: None)
+    scored = []
+    def score(result, snapshot, *, scenario, turn, contract, **context):
+        scored.append((scenario, turn, contract["scenario_inputs"][scenario]["prompts"][turn - 1]))
+    monkeypatch.setattr(driver, "_check_turn_publication", score)
     monkeypatch.setattr(driver, "_json", lambda *a: {"messages": [], "run_state": {"status": "completed"}})
     monkeypatch.setattr(driver, "_ledger_state", lambda *a, **kw: {"closed_failure_calls": [1], "failed": 1})
     monkeypatch.setattr(sys, "argv", ["driver", "--base-url", "http://offline", "--run-dir", str(tmp_path)])
     driver.main()
     assert sent == ["first", "independent"]
+    assert scored == [("M02", 1, "independent")]
     records = [json.loads(x) for x in (tmp_path / "http-matrix.jsonl").read_text("utf-8").splitlines()]
     assert [e["scenario"] for e in records if e.get("action") == "ledger_reconciled"] == ["M01", "M02"]
     failures = [e for e in records if e.get("classification") == "scenario_failure"]
@@ -225,7 +238,13 @@ def test_diagnostic_driver_preserves_original_upload_timing(tmp_path, monkeypatc
             {'business_requirement_id':'timing_business','dataset':name} for name in sources]}},
             'accepted_answers':{'timing_answer_'+str(i):deepcopy(answer) for i in range(1,len(submitted)+1)}}
     monkeypatch.setattr(driver, "_snapshot", snapshot)
-    monkeypatch.setattr(driver, "_check_turn_publication", lambda *a: {'status':'passed','answer_id':'timing_answer_'+str(len(submitted))})
+    assessed = []
+    def score(result, snapshot, *, scenario, turn, contract, uploads, **context):
+        spec = contract["scenario_inputs"][scenario]
+        assert spec["prompts"][turn - 1] == submitted[-1]["message"]
+        assessed.append((turn, [ticket["filename"] for ticket in uploads]))
+        return {"status": "passed", "answer_id": "timing_answer_" + str(turn)}
+    monkeypatch.setattr(driver, "_check_turn_publication", score)
     monkeypatch.setattr(driver, "_visual_checkpoint", lambda *a: None)
     # This isolated driver test retains the PTY gate and supplies its own
     # terminal; it signs neither an actual browser nor Provider acceptance.
@@ -236,6 +255,8 @@ def test_diagnostic_driver_preserves_original_upload_timing(tmp_path, monkeypatc
     driver.main()
     assert uploaded == expected
     assert len(submitted) == turns
+    assert [turn for turn, _ in assessed] == list(range(1, turns + 1))
+    assert [name for _, names in assessed for name in names] == expected
     if scenario == "M01": assert all(not item["uploaded_so_far"] for item in submitted)
     if scenario == "M04":
         assert submitted[0]["uploaded_so_far"] == expected[:1]

@@ -1,4 +1,4 @@
-"""Measure the actual outbound SDK frame for the five paired scenarios.
+"""Measure the actual outbound SDK frame for the four original scenarios.
 
 Runs the sanctioned offline entry once per scenario with an opt-in metrics
 file, then aggregates tools, system prompt, history, request bytes and a local
@@ -22,12 +22,8 @@ SCENARIOS = {
         'tests/test_unknown_first_answer_review.py::test_ordinary_m01_consultation_and_scoped_followup_survive_cold_open',
     'm02_first_fit':
         'tests/test_n2_publication_simplification.py::test_original_products_reach_same_formal_object_and_cold_export[M02]',
-    # The real node builds one LLMClient over a fixed local transport, so the
-    # measurement sees actual SDK frames instead of a hand-written author that
-    # bypasses the client. The switch only observes; the scenario's own author,
-    # prompts and products are the ones this node already uses.
     'm05_exact_rewrite':
-        'tests/test_s5_main_turn.py::test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export[None-False]',
+        'tests/test_completed_business_continuation.py::test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor',
     # The real node is parametrised by (author, route); the bare [exact-http]
     # id no longer collects. This is the matrix SDK author on the exact HTTP
     # route, the same business variant the scenario is about.
@@ -82,8 +78,8 @@ def main(argv=None):
     for name, node in SCENARIOS.items():
         frames = out / 'frames' / (name + '.jsonl')
         frames.write_text('', encoding='utf-8')
-        os.environ['DATA_AGENT_SDK_METRICS'] = str(frames)
-        os.environ['DATA_AGENT_SDK_METRICS_TEXT'] = '1'
+        child_env = {**os.environ, 'DATA_AGENT_SDK_METRICS': str(frames),
+                     'DATA_AGENT_SDK_METRICS_TEXT': '1'}
         # The measured scenario is the test node itself. Its own fixed author is
         # constructed directly by that test; nothing substitutes the author here,
         # so the frames come from the real SDK assembly the test uses.
@@ -94,7 +90,7 @@ def main(argv=None):
         completed = subprocess.run(
             [args.python, '-I', 'scripts/testing/run_regression.py', 'quick', node,
              '--run-dir', run_dir],
-            cwd=ROOT, capture_output=True, text=True)
+            cwd=ROOT, env=child_env, capture_output=True, text=True)
         rows = _rows(frames)
         measured = _summarise(rows)
         # A scenario is only a valid measurement when the node ran and the SDK
@@ -118,7 +114,8 @@ def main(argv=None):
     (out / 'baseline.json').write_text(
         json.dumps(summary, ensure_ascii=False, indent=1), encoding='utf-8')
     print('written', out / 'baseline.json')
+    return int(any(item['measurement'] != 'valid' for item in summary['scenarios'].values()))
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())

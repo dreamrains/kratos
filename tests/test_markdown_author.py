@@ -151,7 +151,8 @@ def test_headings_breaks_and_unknown_brackets_are_ordinary_text():
 
     styles = [(block['style'], block['runs']) for block in _blocks(draft)]
     assert styles[0] == ('heading', [{'text': '## 标题 '}, {'ref': 'd1'}])
-    assert styles[1][1] == [{'text': '参见 [[not a marker]] 与 [[value:]] 与 {{x}}。'}]
+    assert styles[1:] == [('rule', [{'text': '---'}]),
+                          ('paragraph', [{'text': '参见 [[not a marker]] 与 [[value:]] 与 {{x}}。'}])]
     assert draft.diagnostics == []
 
 

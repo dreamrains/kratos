@@ -40,6 +40,23 @@ def interaction_loop(engine):
     return loop
 
 
+def observed_question_proposal(loop, **arguments):
+    from data_agent.agent.confirmation.models import UserConfirmationRequired
+
+    with patch.object(confirmation_runtime, 'suspend_confirmation',
+                      wraps=confirmation_runtime.suspend_confirmation) as owner:
+        receipt, _ = native_tool_receipt(loop, 'direct', 'ask_user_question', arguments)
+    owner.assert_called_once()
+    _, proposal = owner.call_args.args
+    assert not receipt and isinstance(proposal, UserConfirmationRequired)
+    # These format examples supply no concrete business decision. The real
+    # owner returns advice without persisting a card; the original producer
+    # still supplies the complete question and options to that owner.
+    assert '该问题无需用户确认' in loop.messages[-1]['content']
+    assert confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id) is None
+    return proposal
+
+
 # ── Fixtures ────────────────────────────────────────────
 
 SAMPLE_OPTIONS = [
@@ -306,75 +323,63 @@ class TestAskUserQuestionTool:
     """测试工具注册入口函数。ask_user_question 现在统一使用 suspension 模式。"""
 
     def test_single_question_with_options(self, interaction_loop):
-        """单问题 + 选项：抛出异常，携带正确的 question/options/multi_select。"""
-        from data_agent.agent.confirmation.models import UserConfirmationRequired
-        with pytest.raises(UserConfirmationRequired) as exc_info:
-            native_tool_receipt(interaction_loop,'direct','ask_user_question',dict(question="选择数据类型", options=json.loads(json.dumps(SAMPLE_OPTIONS))))
-        e = exc_info.value
-        assert e.question == "选择数据类型"
-        assert len(e.options) == 3
-        assert e.options[0]["label"] == "CSV 文件"
-        assert e.multi_select is False
+        """单问题提议保留题目、选项和单选模式。"""
+        proposal = observed_question_proposal(interaction_loop, question="选择数据类型", options=SAMPLE_OPTIONS)
+        assert proposal.question == "选择数据类型"
+        assert len(proposal.options) == 3
+        assert proposal.options[0]["label"] == "CSV 文件"
+        assert proposal.multi_select is False
 
     def test_single_question_no_options(self, interaction_loop):
-        """无选项：抛出异常，options 为空。"""
-        from data_agent.agent.confirmation.models import UserConfirmationRequired
-        with pytest.raises(UserConfirmationRequired) as exc_info:
-            native_tool_receipt(interaction_loop,'direct','ask_user_question',dict(question="描述你的需求"))
-        e = exc_info.value
-        assert e.question == "描述你的需求"
-        assert e.options == []
+        """开放题提议保留空选项。"""
+        proposal = observed_question_proposal(interaction_loop, question="描述你的需求")
+        assert proposal.question == "描述你的需求"
+        assert proposal.options == []
 
     def test_single_question_multi_select(self, interaction_loop):
-        """multi_select=True 时传递到异常。"""
-        from data_agent.agent.confirmation.models import UserConfirmationRequired
-        with pytest.raises(UserConfirmationRequired) as exc_info:
-            native_tool_receipt(interaction_loop,'direct','ask_user_question',dict(question="选择分析类型", options=json.loads(json.dumps(SAMPLE_MULTI_OPTIONS)), multi_select=True))
-        e = exc_info.value
-        assert e.multi_select is True
-        assert len(e.options) == 3
+        """多选设置交给实际确认属主。"""
+        proposal = observed_question_proposal(interaction_loop, question="选择分析类型", options=SAMPLE_MULTI_OPTIONS, multi_select=True)
+        assert proposal.multi_select is True
+        assert len(proposal.options) == 3
 
     def test_multi_question_mode(self, interaction_loop):
         """多问题模式：context 携带完整 questions JSON。"""
-        from data_agent.agent.confirmation.models import UserConfirmationRequired
         questions = [
             {"question": "选择数据类型", "options": SAMPLE_OPTIONS[:2]},
             {"question": "选择分析类型", "options": SAMPLE_MULTI_OPTIONS[:2]},
         ]
-        with pytest.raises(UserConfirmationRequired) as exc_info:
-            native_tool_receipt(interaction_loop,'direct','ask_user_question',dict(question="ignored", questions=json.dumps(questions)))
-        e = exc_info.value
-        parsed = json.loads(e.context)
+        proposal = observed_question_proposal(interaction_loop, question="ignored", questions=json.dumps(questions))
+        parsed = json.loads(proposal.context)
         assert len(parsed) == 2
         assert parsed[0]["question"] == "选择数据类型"
         # question 是合并的
-        assert "选择数据类型" in e.question
-        assert "选择分析类型" in e.question
+        assert "选择数据类型" in proposal.question
+        assert "选择分析类型" in proposal.question
 
     def test_multi_question_over_four_is_explicitly_rejected(self,interaction_loop):
         """Keep all six original questions; the producer must reject before any card."""
         questions=[{'question':f'Q{i}','options':[{'label':'A'},{'label':'B'}]} for i in range(6)]
-        rid,result=native_tool_receipt(interaction_loop,'direct','ask_user_question',
-            {'question':'ignored','questions':json.dumps(questions)})
-        assert not rid and result['error_type']=='invalid_tool_arguments'
-        # The schema accepts `questions` as a string, so the 1—4 bound is the
-        # producer's own check and fires after admission rather than before it.
-        assert result['phase']=='execution' and result['path']==['questions'] and '1—4' in result['error']
-        assert not interaction_loop.context.analysis_state.pending_confirmations
+        for route in ('direct', 'registry'):
+            dispatched = []
+            rid,result=native_tool_receipt(interaction_loop,route,'ask_user_question',
+                {'question':'ignored','questions':json.dumps(questions)}, before_execute=lambda: dispatched.append(route))
+            assert dispatched == [route]
+            assert not rid and result['error_type']=='invalid_tool_arguments'
+            # The schema accepts `questions` as a string, so the 1—4 bound is the
+            # producer's own check and fires after admission rather than before it.
+            assert result['phase']=='execution' and result['path']==['questions'] and '1—4' in result['error']
+            assert not interaction_loop.context.analysis_state.pending_confirmations
 
     def test_multi_question_suspension_keeps_options_per_question_only(self, interaction_loop):
         """Multi-question suspensions should not flatten every option into one prompt."""
-        from data_agent.agent.confirmation.models import UserConfirmationRequired
         questions = [
             {"question": "Q1", "options": [{"label": "A1"}, {"label": "B1"}]},
             {"question": "Q2", "options": [{"label": "A2"}, {"label": "B2"}]},
         ]
-        with pytest.raises(UserConfirmationRequired) as exc_info:
-            native_tool_receipt(interaction_loop,'direct','ask_user_question',dict(question="ignored", questions=json.dumps(questions)))
+        proposal = observed_question_proposal(interaction_loop, question="ignored", questions=json.dumps(questions))
 
-        e = exc_info.value
-        assert json.loads(e.context) == questions
-        assert e.options == []
+        assert json.loads(proposal.context) == questions
+        assert proposal.options == []
 
 
     # NAMED RETIREMENT (2026-12-01, plan §7.6 Q11): the three tests that used to
@@ -455,21 +460,22 @@ class TestCliSuspensionHandling:
 
     def test_invalid_questions_json_is_rejected_before_suspension(self,interaction_loop):
         """The actual guarded producer rejects malformed multi-question input."""
-        rid,result=native_tool_receipt(interaction_loop,'direct','ask_user_question',
-            {'question':'单问题','questions':'invalid json'})
-        assert not rid and result['error_type']=='invalid_tool_arguments'
-        # `questions` is a string parameter, so its JSON shape is the
-        # producer's own check; it fires after admission, before any card.
-        assert result['phase']=='execution' and result['path']==['questions'] and '有效 JSON 数组' in result['error']
-        assert not interaction_loop.context.analysis_state.pending_confirmations
+        for route in ('direct', 'registry'):
+            dispatched = []
+            rid,result=native_tool_receipt(interaction_loop,route,'ask_user_question',
+                {'question':'单问题','questions':'invalid json'}, before_execute=lambda: dispatched.append(route))
+            assert dispatched == [route]
+            assert not rid and result['error_type']=='invalid_tool_arguments'
+            # `questions` is a string parameter, so its JSON shape is the
+            # producer's own check; it fires after admission, before any card.
+            assert result['phase']=='execution' and result['path']==['questions'] and '有效 JSON 数组' in result['error']
+            assert not interaction_loop.context.analysis_state.pending_confirmations
 
     def test_options_without_description(self, interaction_loop):
         """选项无 description 字段。"""
-        from data_agent.agent.confirmation.models import UserConfirmationRequired
         opts = [{"label": "选项A"}, {"label": "选项B"}]
-        with pytest.raises(UserConfirmationRequired) as exc_info:
-            native_tool_receipt(interaction_loop,'direct','ask_user_question',dict(question="选择", options=json.loads(json.dumps(opts))))
-        assert exc_info.value.options[0]["label"] == "选项A"
+        proposal = observed_question_proposal(interaction_loop, question="选择", options=opts)
+        assert proposal.options[0]["label"] == "选项A"
 
 
 # ══════════════════════════════════════════════════════════
@@ -517,20 +523,16 @@ class TestRobustInput:
 
 class TestOptionParsing:
     """测试各种选项格式的解析。选项解析逻辑仍在 ask_user_question 中，
-    但现在通过 UserConfirmationRequired 异常验证。"""
+    通过实际送到确认属主的提议验证。"""
 
     def test_two_options_minimum(self, interaction_loop):
         """至少 2 个选项。"""
-        from data_agent.agent.confirmation.models import UserConfirmationRequired
         opts = [{"label": "是"}, {"label": "否"}]
-        with pytest.raises(UserConfirmationRequired) as exc_info:
-            native_tool_receipt(interaction_loop,'direct','ask_user_question',dict(question="确认？", options=json.loads(json.dumps(opts))))
-        assert len(exc_info.value.options) == 2
+        proposal = observed_question_proposal(interaction_loop, question="确认？", options=opts)
+        assert len(proposal.options) == 2
 
     def test_four_options_maximum(self, interaction_loop):
         """最多 4 个选项。"""
-        from data_agent.agent.confirmation.models import UserConfirmationRequired
         opts = [{"label": f"选项{i}"} for i in range(1, 5)]
-        with pytest.raises(UserConfirmationRequired) as exc_info:
-            native_tool_receipt(interaction_loop,'direct','ask_user_question',dict(question="选择", options=json.loads(json.dumps(opts))))
-        assert len(exc_info.value.options) == 4
+        proposal = observed_question_proposal(interaction_loop, question="选择", options=opts)
+        assert len(proposal.options) == 4

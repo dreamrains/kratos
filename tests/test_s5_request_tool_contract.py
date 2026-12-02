@@ -15,9 +15,9 @@ def _original_business(loop):
     from data_agent.web.app import create_app
     from data_agent.session.uploads import bind_uploads_to_session,stage_bound_uploads
     from data_agent.agent.publication.turns import admit_native_call
-    from data_agent.tools.registry import registry,EXECUTION_DOMAINS
+    from data_agent.tools.registry import registry
     from data_agent.llm.client import ToolCall
-    from tests.support.publication_runtime import native_operation_request,native_tool_receipt,kernel_request_frame
+    from tests.support.publication_runtime import native_tool_receipt,kernel_request_frame
     original=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0]
     asset=Path('tests/fixtures/s5-refactor-diag02/M01-sales.csv')
     with create_app().test_client() as http:
@@ -29,18 +29,6 @@ def _original_business(loop):
     loop._prepare_analysis_turn(original)
     kernel_request_frame(loop,[])
     args={'source':'upload:'+ticket['upload_id'],'name':'M01-sales'}
-    methods=('load_data','start_analysis','describe_dataset','top_n')
-    scope={'decision':'allow',
-        'businesses':[],
-        'sources':[{'source_ref':_source_name,'operations':sorted({EXECUTION_DOMAINS[n] for n in methods}),'fields':None,'row_scope':None,'allow_derived':True} for _source_name in ['M01-sales']],
-        'operations':sorted({EXECUTION_DOMAINS[n] for n in methods}),
-        'parameter_limits':[],
-        'files':[{'path':'upload:'+ticket['upload_id'],'sha256':ticket['sha256']}],
-        'method_limits':[{'operation':domain,'methods':sorted(n for n in methods if EXECUTION_DOMAINS[n]==domain)}
-            for domain in sorted({EXECUTION_DOMAINS[n] for n in methods})],
-        'answer_refs':[],
-        'output_limits':[]}
-    author = loop.auxiliary_llm_client or loop.client
     loaded,result=native_tool_receipt(loop,'registry','load_data',args)
     assert loaded and result['status']=='loaded',result
     from tests.support.publication_inputs import read_original_frame
@@ -79,7 +67,7 @@ def test_original_accepted_diag02_method_is_in_next_actual_sdk_request(engine):
     offered_units = offered['parameters']['properties']['source_unit_columns']
     if 'anyOf' in offered_units:
         offered_units = next(branch for branch in offered_units['anyOf'] if branch.get('type')=='object')
-    units['additionalProperties']['enum'] = ['channel', 'order_id']
+    units['additionalProperties']['enum'] = ['channel', 'date', 'order_id']
     units['description'] = offered_units['description']
     assert offered == expected
     assert 'eda' not in loop.context.active_tool_groups
@@ -228,12 +216,6 @@ def test_real_compound_query_does_not_offer_unrelated_admin_contracts(engine):
     loop.messages.append({'role':'user','content':original,'request_id':'compound-query-original'})
     loop._auto_save()
     loop._prepare_analysis_turn(original)
-    def permitted(request):
-        assert request['current_request']['text']==original
-        # An explicit catalogue-wide fixture grant isolates discovery from
-        # permission filtering. Only search actually executes; this witness
-        # does not sign natural-language authorization semantics.
-        return tuple(registry.tool_names)
     loop.client = LLMClient(model_id='private/m05-offline', max_tokens=4096,
         transport=lambda **_: NS(choices=[NS(message=NS(content='',tool_calls=[]),finish_reason='stop')]),
         request_policy=ONE_SHOT)
@@ -250,4 +232,7 @@ def test_real_compound_query_does_not_offer_unrelated_admin_contracts(engine):
     assert 'delete_skill' not in definitions and 'disable_mcp_server' not in definitions
     for name in ['curve_fitting','create_chart']:
         assert definitions[name]['parameters']==registry.get(name).argument_schema()
-    assert 'curve_fitting' not in {d['name'] for d in json.loads(first.tools_json)}
+    before = {d['name']: d for d in json.loads(first.tools_json)}
+    assert before['curve_fitting'] == definitions['curve_fitting']
+    assert 'create_chart' not in before
+    assert not any(r['tool_name'] in {'curve_fitting', 'create_chart'} for r in loop.context.analysis_state.tool_receipts)

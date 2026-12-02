@@ -116,7 +116,7 @@ class PublicModel(_NativeProductModel):
         return response
 
 
-def run(loop, text, actions, partial=False, relations=None, terminal_content=None, batch_actions=True, authorized_files=(), review_originals=(),authorized_sources=None,authorized_source_limits=None,constraint_verdicts=None,execution_data=(),product_filters=None):
+def run(loop, text, actions, partial=False, relations=None, terminal_content=None, batch_actions=True, authorized_files=(), review_originals=(),authorized_sources=None,authorized_source_limits=None,constraint_verdicts=None,execution_data=(),product_filters=None,sdk_requests=None):
     from data_agent.tools.registry import registry
     for name,args in actions:
         assert registry.get(name) is not None, name
@@ -131,7 +131,11 @@ def run(loop, text, actions, partial=False, relations=None, terminal_content=Non
         import hashlib
     model.review_originals.add(text)
     model.hypothesis_relations = relations or {}
-    loop.client = loop.auxiliary_llm_client = model
+    client = model
+    if sdk_requests is not None:
+        from tests.test_n2_multiturn_context import fixed_client
+        client = fixed_client(model, sdk_requests)
+    loop.client = loop.auxiliary_llm_client = client
     declare_review_original(loop,original=text)
     for original in review_originals:declare_review_original(loop,original=original)
     result = loop.run_turn_structured(text)

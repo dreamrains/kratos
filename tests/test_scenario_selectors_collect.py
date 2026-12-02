@@ -34,6 +34,40 @@ def test_the_m06_selector_names_the_author_parameterised_variant():
     assert node.endswith(']'), node
 
 
+def test_m05_measurement_uses_original_repeated_continue_and_exact_rewrite():
+    assert SCENARIOS['m05_exact_rewrite'] == (
+        'tests/test_completed_business_continuation.py::'
+        'test_repeated_continue_and_exact_rewrite_keep_the_original_completion_anchor')
+
+
+def test_measurement_fails_on_missing_frames_and_preserves_independent_results(tmp_path, monkeypatch):
+    import json
+    from pathlib import Path
+    from scripts.testing import measure_sdk_frames as measure
+
+    def run_child(command, *, env, **kwargs):
+        node = command[4]
+        if node == 'failed':
+            return subprocess.CompletedProcess(command, 1, '', 'failed node')
+        if node == 'measured':
+            frame = dict(purpose='main', tool_count=1, tool_schema_bytes=10,
+                         system_bytes=20, history_bytes=30, request_bytes=60)
+            Path(env['DATA_AGENT_SDK_METRICS']).write_text(json.dumps(frame) + '\n', encoding='utf-8')
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr(measure, 'ROOT', tmp_path)
+    monkeypatch.setattr(subprocess, 'run', run_child)
+    monkeypatch.setattr(measure, 'SCENARIOS', {'absent': 'absent', 'measured': 'measured'})
+    assert measure.main(['--out', 'first']) == 1
+    first = json.loads((tmp_path / 'first/baseline.json').read_bytes())['scenarios']
+    assert first['absent']['measurement'] == 'no_frames'
+    assert first['measured']['measurement'] == 'valid' and first['measured']['calls'] == 1
+    monkeypatch.setattr(measure, 'SCENARIOS', {'failed': 'failed'})
+    assert measure.main(['--out', 'second']) == 1
+    failed = json.loads((tmp_path / 'second/baseline.json').read_bytes())['scenarios']['failed']
+    assert failed['measurement'] == 'node_failed' and failed['exit_code'] == 1
+
+
 def test_quick_and_slow_selectors_still_have_live_consumers_and_collect():
     assert QUICK_TESTS and SLOW_TESTS
     assert all(isinstance(node, str) and '::' in node for node in QUICK_TESTS)

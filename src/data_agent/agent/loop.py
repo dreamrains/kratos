@@ -2061,7 +2061,14 @@ class AgentLoop:
                 # owner's; only the physical invocation differs, so a caller can
                 # observe the producer's own function instead of the registry's
                 # adapted result.
-                result = (executor or registry.execute)(tc.name, args)
+                try:
+                    result = (executor or registry.execute)(tc.name, args)
+                except ContractError as exc:
+                    # A direct producer can raise the same contract error the
+                    # registry adapter returns. Both have already dispatched.
+                    denial_proof = getattr(exc, 'closed_denial_proof', None)
+                    source_gap = getattr(exc, 'source_gap', None)
+                    result = ToolResult.from_str(json.dumps(exc.as_tool_error(phase="execution"), ensure_ascii=False))
             with self._tool_lock:
                 post_scope = self.__context_operation("refresh")
                 if post_scope.phase == "error":

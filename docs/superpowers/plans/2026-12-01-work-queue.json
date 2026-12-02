@@ -1,6 +1,6 @@
 {
   "schema": "work_queue.v1",
-  "updated": "2026-12-02",
+  "updated": "2026-12-03",
   "authority": "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md §7.6",
   "rule": "This file mirrors plan §7.6.2/§7.5. The plan is authoritative; this file is what the check script reads.",
   "queue": [
@@ -129,7 +129,7 @@
     },
     {
       "id": "P5-26 退休断言",
-      "what": "退休 finalization／terminal_proof 和三类工具入口已有局部见证。真实返回、事件序列化、固定作者和独立业务判分尚有具名反例。四场景测量须核各自原选择、终态和实际 SDK 帧。",
+      "what": "退休 finalization／terminal_proof 和三类工具入口已有局部见证。直接工具已派发后抛出的合同错误，按实际执行阶段保留。事件序列化、固定作者和独立业务判分仍有具名反例。M01／02／05／06 原选择均已实测，原业务节点通过并有实际 SDK 帧。缺帧或失败的批次返回失败并留存各场景结果。",
       "evidence": "`test_tool_entry_boundaries`、`test_business_oracle` 与 `artifacts/q41-sdk-measure-20261202`"
     },
     {
@@ -144,7 +144,7 @@
     },
     {
       "id": "P5-28／B.7 节点选择（原 Q34）",
-      "what": "M06 测量选择器能定位真实参数化节点，测量分类可区分缺帧与节点失败。M05 仍须恢复原选节点。CLI 接受选择参数，冻结回读、原题与附件贯通及真实评分归 Q18。",
+      "what": "M06 测量选择器能定位真实参数化节点，测量分类可区分缺帧与节点失败。M05 已恢复首次合计、两次继续和一次准确改写的原节点，正向交付、原答身份和冷读已复验。CLI 接受选择参数，冻结回读、原题与附件贯通及真实评分归 Q18。",
       "evidence": "`test_scenario_selectors_collect`、`test_matrix_turn_selection` 和 `measure_sdk_frames.SCENARIOS`"
     },
     {

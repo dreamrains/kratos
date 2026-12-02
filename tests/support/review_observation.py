@@ -83,7 +83,9 @@ def read_selected_answer(author, messages, view, slot, tools, page_batch=2, sour
     path,sha=detail['path'],detail['expected_sha256']
     if not hasattr(author,'read_original_pages'):author.read_original_pages={}
     mode = 'accepted_answer' if source_view else 'raw'
-    pages=author.read_original_pages.setdefault((path,sha,mode,scope),{})
+    source = view['request_source']
+    pages = author.read_original_pages.setdefault((source['message_ref'], path, sha, mode, scope), {})
+    messages = messages[source['text_in_history']:]
     readers={call['id'] for message in messages if message.get('role')=='assistant'
         for call in message.get('tool_calls',[]) if call.get('function',{}).get('name')=='read_file'}
     for message in messages:

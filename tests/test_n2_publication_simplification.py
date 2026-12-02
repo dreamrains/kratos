@@ -293,6 +293,18 @@ def run_original(engine, tmp_path, scenario, omit_points=False, unavailable=Fals
             if unavailable and system == INSTRUCTIONS:
                 self.wire.append(json.loads(messages[-1]['content']))
                 raise HardRequestTimeout('Controlled original single review unavailable.')
+            if omit_points and system == INSTRUCTIONS:
+                view = json.loads(messages[-1]['content'])
+                self.wire.append(view)
+                response = self.review_live(view)
+                points, = [c for c in view['claims'] if c['label'] == 'curve_fitting：points']
+                assert points['id'] in view['unselected_evidence']
+                assert not any(p.get('source') == points['id'] for p in view['products'].values())
+                assert '实际观测\n\n' not in view['rendered_candidate']
+                decisions = json.loads(response.text)
+                root, = [slot for slot, p in view['parts'].items() if p['kind'] == 'request' and p['text'] == prompt]
+                decisions['decisions'][root] = {'disposition':'gap', 'reason':'缺少原问要求的七天逐点观测。'}
+                return Response(text=json.dumps(decisions, ensure_ascii=False))
             if chart_purpose == 'exploratory' and system == INSTRUCTIONS:
                 view = json.loads(messages[-1]['content'])
                 self.wire.append(view)
@@ -316,8 +328,6 @@ def run_original(engine, tmp_path, scenario, omit_points=False, unavailable=Fals
     if scenario == 'M02' or review_budget is not None:
         from tests.test_n2_multiturn_context import fixed_client
 
-        if scenario == 'M02':
-            pass
         manager._client_factory = lambda **_: fixed_client(main, sdk)
         def auxiliary_client():
             client = fixed_client(reviewer, sdk)
@@ -428,26 +438,29 @@ def run_original(engine, tmp_path, scenario, omit_points=False, unavailable=Fals
                 ensure_ascii=False).encode('utf-8')), 'provider_usage': None, 'actual_provider_calls': 0,
                 'author_invocations': 1, 'response_bytes': observed.get('response_bytes'),
                 'local_author_elapsed_seconds': observed['sdk_wall_seconds']})
-        wire = json.loads(authorization['messages'][-1]['content'])
-        assert wire['current_request']['text'] == prompt
+        from tests.support.publication_runtime import public_request_original
+        requests = [row for row in sdk if row['purpose'] == 'main']
+        messages = requests[0]['messages']
+        first = json.loads(messages[0]['content'].split('</accepted_answer_contract>\n', 1)[1])
         dataset = 'M02-retention'
-        uploaded, = wire['current_uploads']['uploads']
+        _, submitted = public_request_original(first, messages[1:])
+        assert submitted == matrix['prompts'][0]
+        assert first['current_uploads']['prior_objects'] == []
+        uploaded, = first['current_uploads']['uploads']
         assert uploaded['upload_id'] == tickets[dataset]['upload_id']
         assert uploaded['sha256'].removeprefix('sha256:') == hashlib.sha256(sealed_file(dataset+'.csv')).hexdigest()
-        proposal, = wire['proposed_actions'].values()
-        assert proposal['name']=='load_data'
-        assert proposal['action']['arguments']=={'source':'upload:'+uploaded['upload_id'],'name':dataset,'fmt':'','context':''}
-        registration, = [row for row in loop.context.analysis_state.tool_receipts
-                         if row['tool_name'] == 'start_analysis']
-        expected_registration=deepcopy(actions[0][1])
-        for obligation in expected_registration['obligations']:
-            obligation['source_ref']['message_ref']=main.views[0]['request_source']['message_ref']
-        assert registration['arguments']==expected_registration
+        first_calls = [c for m in requests[1]['messages'] for c in m.get('tool_calls', [])]
+        load, = first_calls
+        assert load['function']['name'] == 'load_data'
+        load_args = {'source': 'upload:' + uploaded['upload_id'], 'name': dataset}
+        assert json.loads(load['function']['arguments']) == load_args
+        registration, = [r for r in loop.context.analysis_state.tool_receipts if r['tool_name'] == 'start_analysis']
+        assert registration['arguments'] == {'datasets': [dataset]}
         fit, = [row for row in loop.context.analysis_state.tool_receipts if row['tool_name'] == 'curve_fitting']
         assert fit['arguments'] == actions[1][1]
         assert fit['data_identities'] == answer['source_snapshot']['data_identities']
-        assert wire['source_identities']=={}
         loaded,=[row for row in loop.context.analysis_state.tool_receipts if row['tool_name']=='load_data']
+        assert loaded['tool_call_id'] == load['id'] and loaded['arguments'] == load_args
         assert loaded['data_identities'][dataset]==fit['data_identities'][dataset]
         from tests.support.publication_inputs import verified_dispatch_original
         binding,_=verified_dispatch_original(loop,fit)
@@ -469,9 +482,10 @@ def run_original(engine, tmp_path, scenario, omit_points=False, unavailable=Fals
         assert not published_refs(answer, 'artifact')
         assert defaults and all(comparison(row) for row in defaults)
     elif scenario=='M02':
-        assert {row['target']['business_product']['kind'] for row in defaults}=={'series','fit','scenario'}
+        expected_kinds = {'fit', 'scenario'} if omit_points else {'series', 'fit', 'scenario'}
+        assert {row['target']['business_product']['kind'] for row in defaults} == expected_kinds
     else:
-        assert not defaults
+        assert defaults and all(comparison(row) for row in defaults)
     if review_budget is None:
         assert len(reviewer.wire) == 1
         view, = reviewer.wire
@@ -483,7 +497,7 @@ def run_original(engine, tmp_path, scenario, omit_points=False, unavailable=Fals
         assert not reviewer.wire and not any(r['purpose'] == 'publication_review' for r in sdk)
         assert any(i['code'] == 'request_context_capacity' for i in answer['issues']), answer['issues']
     assert all(outcome['status'] == 'answered' for outcome in answer['requirement_outcomes']) is (
-        chart_purpose != 'exploratory' and not audit_unavailable)
+        chart_purpose != 'exploratory' and not omit_points and not audit_unavailable)
 
     cold = _cold_refresh_answer(cfg, sid, saved, answer)
     required = {'M01':['700.0','770.0','560.0','595.0','2.2727'],
@@ -738,13 +752,17 @@ def test_original_six_source_http_reaches_real_review_capacity(http_engine, tmp_
     assert '本轮发布前语义审核不可用' in answer['body']
 
 
-def test_unselected_seven_points_are_host_included_from_the_original_duty(http_engine, tmp_path):
+def test_omitted_seven_observations_leave_a_reviewed_gap_and_keep_the_actual_fits(http_engine, tmp_path):
     _, _, answer, _, _ = run_original(http_engine,tmp_path,'M02',omit_points=True)
     selected = set(published_refs(answer,'claim'))
     points, = [c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['result_path'] == ['points']]
-    assert points['id'] in selected
+    assert points['id'] not in selected and '实际观测\n\n' not in answer['body']
     assert [(p['x'],p['y']) for p in points['value']] == list(zip(range(1,8),[.55,.42,.31,.24,.18,.13,.1]))
-    assert all(r['status']=='answered' for r in answer['requirement_outcomes'])
+    assert {c['target']['business_product']['kind'] for c in answer['source_snapshot']['claims']
+            if c['id'] in selected} == {'fit','scenario'}
+    assert '拟合模型与误差' in answer['body'] and '未来真实留存未知' in answer['body']
+    assert answer['audit_status'] == 'reviewed'
+    assert all(r['status'] == 'partial' and '七天逐点观测' in r['reason'] for r in answer['requirement_outcomes'])
 
 
 @pytest.mark.parametrize('selection', ['omitted', 'empty', 'null_then_repair'])

@@ -22,16 +22,6 @@ def _prepare(loop):
 def _actual_frame(loop):
     from data_agent.llm.client import LLMClient
     from data_agent.llm.request_policy import ONE_SHOT
-    # Explicit original-input oracles for these method/schema/discovery axes.
-    # Pure expression requests used by sibling frame tests grant no tools.
-    def permitted(request):
-        original=json.loads(Path('scripts/testing/p08_real_matrix_contract.json').read_text('utf-8'))['scenario_inputs']['M05']['prompts'][0]
-        current=request['current_request']['text']
-        if current==original:
-            return ('start_analysis','describe_dataset','tool_search','top_n')
-        if current in {'只改变表达。','按原答案给业务负责人改写'}:
-            return ()
-        raise AssertionError('Method-frame author needs an explicit original-input permission oracle: '+repr(current))
     transport=lambda **_: NS(choices=[NS(message=NS(content='',tool_calls=[]),finish_reason='stop')])
     loop.client=LLMClient(model_id='private/m05-offline',max_tokens=4096,
         transport=transport,request_policy=ONE_SHOT)
@@ -43,7 +33,7 @@ def _actual_frame(loop):
 
 def _dispatch(loop, response, round_num):
     # Record precisely the proposal attached to this actual frame. Normal
-    # scheduling owns the sole C14; calling _invoke_tool alone cannot grant it.
+    # scheduling checks the actual response and bound source before invoking the tool.
     loop.messages.append({'role':'assistant','content':response.text or '',
         'tool_calls':[{'id':call.id,'type':'function','function':{
             'name':call.name,'arguments':call.raw_arguments or json.dumps(call.arguments)}}

@@ -365,10 +365,10 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | P1-03／P4-14 会话分支 | Web／CLI 从可核原会话选轮分支。离线已核压缩前后原问、回填、确认归属、忙态、归档损坏及已发生的数据操作。手动压缩与分支均在恢复会话前拒绝运行中、取消中及状态未知的请求。原事务回滚和逐问状态副本已删除；同会话浏览器观察待验。 | `test_session_branch_semantics` 的服务断言，另核页面、REPL 和 history 的消费者 |
 | P2-12 六源对齐 | 对齐产物、父源、缺值与跨会话拒绝已有局部见证；不代六源六图完整原问交付 | `test_six_source_alignment`及同候选完整链待核 |
 | P3-17 假设旧接口核验 | 旧计划与 brief 权威接口已退出。H12 已核原差值 112、未决解释、逐项区分动作及冷读。原订单量因果反例已核正式答复里的可读限制与冷读。其余自由命题、换版与证据状态仍由 Q17 核。 | 生产接口核验、`test_hypotheses` 与 `test_slice3_hypotheses` 原问 |
-| P5-26 退休断言 | 退休 finalization／terminal_proof 和三类工具入口已有局部见证。真实返回、事件序列化、固定作者和独立业务判分尚有具名反例。四场景测量须核各自原选择、终态和实际 SDK 帧。 | `test_tool_entry_boundaries`、`test_business_oracle` 与 `artifacts/q41-sdk-measure-20261202` |
+| P5-26 退休断言 | 退休 finalization／terminal_proof 和三类工具入口已有局部见证。直接工具已派发后抛出的合同错误，按实际执行阶段保留。事件序列化、固定作者和独立业务判分仍有具名反例。M01／02／05／06 原选择均已实测，原业务节点通过并有实际 SDK 帧。缺帧或失败的批次返回失败并留存各场景结果。 | `test_tool_entry_boundaries`、`test_business_oracle` 与 `artifacts/q41-sdk-measure-20261202` |
 | P5-20／B.3 观察器（原 Q30） | 同一原文及 HTML 模式通过有界缓存复用解析。内容或模式改变时重新解析 | `tests/support/rendered_text.py` 的精确输入键和查询消费者 |
 | P5-19／B.6 历史图表（原 Q33） | 历史 writer 的源码执行及其缺件跳过已退出。当前 writer 的标题、路径、冲突与失败回滚见证保留 | `test_publication_runtime_chart_artifact_writes` 与原件差异 |
-| P5-28／B.7 节点选择（原 Q34） | M06 测量选择器能定位真实参数化节点，测量分类可区分缺帧与节点失败。M05 仍须恢复原选节点。CLI 接受选择参数，冻结回读、原题与附件贯通及真实评分归 Q18。 | `test_scenario_selectors_collect`、`test_matrix_turn_selection` 和 `measure_sdk_frames.SCENARIOS` |
+| P5-28／B.7 节点选择（原 Q34） | M06 测量选择器能定位真实参数化节点，测量分类可区分缺帧与节点失败。M05 已恢复首次合计、两次继续和一次准确改写的原节点，正向交付、原答身份和冷读已复验。CLI 接受选择参数，冻结回读、原题与附件贯通及真实评分归 Q18。 | `test_scenario_selectors_collect`、`test_matrix_turn_selection` 和 `measure_sdk_frames.SCENARIOS` |
 | P5-28／早期七轮本地就绪（Q18） | 正式启动器冻结回读与原题派发已贯通。七条原问、五个会话组按固定传输完成本地业务判定、浏览器、保存和冷读，已冻结供 Q19 使用。 | 正式零调用预检、七问 HTTP 与同会话浏览器原件、逐题评分、原数据及反例，见 §7 执行归档 |
 
 **批准退出、仍须核活消费者的九项：** P2-04、P2-05、P2-08、P2-15、P5-01、P5-02、P5-05、P5-06、P5-09。由Q17逐项核“旧路径不能裁决新请求”与替代见证；不存在Q-B独立队列，退出不记通过。
@@ -405,7 +405,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 ##### Q17　生产缺口、失效见证与原范围
 
-M03、M06、M05 及 M01／02／04 已有本地原问见证。原范围现按[逐项核对原件](../../../artifacts/test-system-redesign-20261202/original-witness-review.json)追溯，继续核缺位原函数、当前失败和原能力各保留模式。压缩分支、同名换版后的六日均值改写、热／冷卡过期与换窗、预览进度及正式答复已完成离线定点。全表计数已核原数 7、零卡、一次审核及冷读。用户已裁决，固定作者执意发无关卡计为首次交付失败，宿主仍核实际对象、权限及一次恢复。P5-08 已核独立文档导出的批准退出及原确认、曲线文件和混合原问金额的保留。本地已核当前请求帧的公式确认、同源重新载入、七个原输入与持久化恢复案例，以及按来源局部失效。准确旧答已核真实部分答复的原缺口、冷读算法零新增和同问换源的实际 SDK 供料。原 SQL 行数、空查询、同名拒绝和三处写失败已在配置数据根下经 HTTP 与重启验证。VP-N03 已核原金额三期、样本不足与实际序列缺口，原 auto／backtest 与图文件保留，已退出的 Prophet 依赖从安装与锁文件移除。原评审的回退组仍有失败，别名公式的四个确认与恢复反例待核。继续核其余原具名见证、方法族和确认故障；逐链修属主并删除已承接的旧程序。Q17 仍待全部保留范围和退出条件闭合。
+M03、M06、M05 及 M01／02／04 已有本地原问见证。原范围现按[逐项核对原件](../../../artifacts/test-system-redesign-20261202/original-witness-review.json)追溯，继续核缺位原函数、当前失败和原能力各保留模式。压缩分支、同名换版后的六日均值改写、热／冷卡过期与换窗、预览进度及正式答复已完成离线定点。全表计数已核原数 7、零卡、一次审核及冷读。用户已裁决，固定作者执意发无关卡计为首次交付失败，宿主仍核实际对象、权限及一次恢复。P5-08 已核独立文档导出的批准退出及原确认、曲线文件和混合原问金额的保留。本地已核当前请求帧的公式确认、同源重新载入、七个原输入与持久化恢复案例，以及按来源局部失效。准确旧答已核真实部分答复的原缺口、冷读算法零新增和同问换源的实际 SDK 供料。原 SQL 行数、空查询、同名拒绝和三处写失败已在配置数据根下经 HTTP 与重启验证。VP-N03 已核原金额三期、样本不足与实际序列缺口，原 auto／backtest 与图文件保留，已退出的 Prophet 依赖从安装与锁文件移除。原评审 Q20—Q36 已逐项关联当前实证和剩余条件。驱动反馈的原题、逐轮附件及独立场景恢复已复验，四个原 SDK 测量节点已通过；原咨询与一次审核共用物理预算已按四档上限核守题与违令反例；其他回退节点仍有失败，别名公式的四个确认与恢复反例待核。继续核其余原具名见证、方法族和确认故障；逐链修属主并删除已承接的旧程序。Q17 仍待全部保留范围和退出条件闭合。
 
 1. **实际来源、目录和热版本（原 Q38，P1-07/08/11—15、P2-09/11）。** 在 [file_ops](../../../src/data_agent/tools/file_ops.py)、[data_io](../../../src/data_agent/tools/data_io.py)、[workspace](../../../src/data_agent/session/workspace.py)、[静态目录属主](../../../src/data_agent/tools/skill_tools.py)和工具准入迁统一的真实身份检查。无摘要的旧同路径记录不可覆盖版本化证据揭示的漂移。目录材料需由真实清单核所属和摘要。修当前别名热读，独立持久换版后应读新值或受控要求显式换版，按准确历史身份仍读原值。绝对路径、工作区搜索、会话 output 和文件 SQL 保未授权零读取、零副作用见证，复用 A／B 双票据续问和显式 reload 正例。补合法 SQLite 直授／配置数据根、文件准备与只读 SQL，不按旧 C14 业务白名单缩同会话真实读取域。修 [公式来源](../../../src/data_agent/agent/local_analysis_permission.py)的未定义拒绝调用，用属主受控错误核上下文、来源与单位身份。单独在正常 Web 独立请求、CLI `/data` 和仅 SQL 源首帧核已授工具可发现、无源零效果。
 2. **派生、完成状态和可保留的原片段（原 Q39，C02/C03、P4-01/02/04/06/07/11）。** 在 [引用和尺度](../../../src/data_agent/agent/publication/answer_references.py)、[算术](../../../src/data_agent/agent/publication/answer_expressions.py)、[审核来源](../../../src/data_agent/agent/publication/review_sources.py)、[结算](../../../src/data_agent/agent/publication/service.py)与 [持久恢复](../../../src/data_agent/agent/publication/runtime.py)修同一条链。用稳定宿主身份把局部派生关联到真实操作数，审核目录取真实来源，公开投影保持现行合同。F2 的叶点识别与算术组都取私有原始来源身份，坐标、范围、尺度及相同曲线同口径独立验证。用作者实际获得的短名分别完成 `difference`、`ratio`、`percent_change`、`percentage_point_change`、`sum`、`product`，经实际 Markdown→一次审核→正式答复→冷读。核重复操作数、同口径可比跨 claim、非终止小数的冻结精度、百分比／百分点、零分母、错引用与混单位，同时保 F2 原例的纳入点数及方法说明。纯改写读已存派生，用原值与来源证据，不重新计算。以审核后实际呈现的实质正文、选中产品及必要说明结算。覆盖纯正文、纯产品、全部被扣、部分保留、审核不可用及独立片段保留，修恢复时仍依赖旧 `semantic_reviewed` 的生产消费者，核候选变更与正式保存。固定作者和固定审核分别迁移，保次序及精确缺口。
@@ -456,6 +456,7 @@ M03、M06、M05 及 M01／02／04 已有本地原问见证。原范围现按[逐
 | [GLM 独立评审](../../../artifacts/glm-cross-review-20261128/2026-12-02-q38-q42-and-full-suite-code-review.md)与[交叉回复](../../../artifacts/glm-cross-review-20261128/2026-12-02-q38-q42-cross-review-synthesis.md) | 原始发现、提议、双方更正及相应源码位置 |
 | [Codex 系统评审及主整库索引](../../../artifacts/glm-cross-review-20261128/2026-12-02-q38-q42-system-review.md)、[原节点全索引](../../../artifacts/glm-cross-review-20261128/2026-12-02-q38-q42-evidence.json) | 原 Q 项、原需求、整库分母与失败原栈 |
 | [剩余节点归因](../../../artifacts/glm-cross-review-20261128/2026-12-02-residual-1638-root-cause-review.md)、[逐节点证据](../../../artifacts/glm-cross-review-20261128/2026-12-02-residual-1638-node-review.json) | 首处偏离、按原因归并、原业务映射、修复属主、实际对照及运行差异。用正式 CLI 的具名原件判历史回退，区分真实挂起与无需确认 |
+| [12 月 1 日综合评审和偏离清单](../../../artifacts/glm-cross-review-20261128/2026-12-01-consolidated-code-review-and-implementation-handoff.md)、[Q20—Q36 的 17 项原结论](../../../artifacts/glm-cross-review-20261128/2026-12-02-q20-q36-implementation-review.md) | 原发现与原判据保留。逐项进度见[执行归档中的 Q20—Q36 对照](../../audit/2026-12-01-plan-section7-execution-history.md#q17-原评审逐项进度与复验入口)，C-01—C-06、G-01—G-07 见同一归档。 |
 | [前次交叉复核](../../../artifacts/glm-cross-review-20261128/2026-12-02-codex-response-to-deepseek-round3.md) | 当前任务所沿用的历史证据与原 Q20—Q36 更正 |
 
 最新原件可推翻较早的估算或局部完成声明。队列和许可按用户最新裁决及本计划，评审原件作为证据索引。
@@ -690,7 +691,7 @@ B.4 的两处未完归 Q17 的共享测试消费者细目。原五处中的最�
 | component_drafts、canonical_plan、plan_inputs、publication_inputs／records、source_units、slice3_publication、synthesis_publication、chart_publication | 按实际保留用途迁真实组件／产品，不用旧计划和业务义务给正常入口补前置；无消费者的旧辅助立即删除 | 全方法独立数值、源版／身份、条件行动与故障不丢；组件fixture不是自然模型见证 |
 | audit_return.document／bind／sdk_response，review_contract_author.segment_verdict | 正例构造器只格式化显式裁决；不作为非法模型返回清洗器；旧历史协议数据不执行兼容裁决 | 缺command、额外根字段、重复键、错slot／身份／组合的负例以原SDK字节进入一次审核；M06非法回包不被辅助修好 |
 | sdk_roundtrip.observe_roundtrips／assert_valid_roundtrips，publication_runtime.decode_review_request，review_observation | 不再要求主作者终稿工具，保实际文本／分片／响应与审核对应；删依赖旧作者schema的观察期待 | Unicode／工具参数分片、JSON审核与普通Markdown主作者区分；观察不拦截或修补故意坏返回 |
-| tests/conftest 的 SDK 记录钩子、measure_sdk_frames 及 M05 选中节点 | 全局 ADAPT_AUTHORS 已退出。Q17 恢复 M05 原选节点，使用现有 LLMClient 与固定传输 | 观测开关前后同原问、作者和业务路径。四场景分别呈报帧与子节点终态，缺帧不签有效测量 |
+| tests/conftest 的 SDK 记录钩子、measure_sdk_frames 及 M05 选中节点 | 全局 ADAPT_AUTHORS 已退出。M05 已恢复原选节点，四个原场景经现有 LLMClient 与各自固定传输复验 | 观测开关前后同原问、作者和业务路径。四场景分别呈报帧与子节点终态，缺帧不签有效测量 |
 | shared fixture／固定作者从tests.test_*导入 | 随真实属主变化将实际共享定义归现有support；删除旧test转发与退休作者，不要求所有1501条导入搬家 | 不新增“通用场景运行器”实现另一套Loop；原独立fixture输入与正常入口仍可用 |
 
 独立数值质量工具和正确语义反例保在测量／验收位置，不接回生产数量门。不新建作者兼容层、第二审核或专用修复器。
