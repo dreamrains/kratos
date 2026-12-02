@@ -419,6 +419,23 @@ def original_turns(spec):
     return zip(spec.get("original_turn_numbers", range(1, len(prompts) + 1)), prompts, strict=True)
 
 
+def rehearsal_scenario(root, manifest, scenario):
+    """Read the same original scenario as the real driver, without configuring a Provider."""
+    selection = manifest.get("turn_selection")
+    prefix = None if selection else manifest.get("diagnostic_selection")
+    scope, _ = _selection_scope(prefix, selection, manifest.get("scenario_call_caps") or None,
+                                manifest["call_cap"])
+    if scope != manifest["execution_scope"] or scenario not in scope:
+        raise ValueError("offline scenario not selected by the frozen execution scope")
+    contract = _frozen_matrix_contract(root, manifest["operator_protocol"]["service_port"],
+                                       prefix, selection)
+    if (manifest["source_commit"] != _git_head(root) or manifest["source_inventory"] != _source_inventory(root)
+            or manifest["scenario_inputs"] != contract["scenario_inputs"]
+            or manifest["contract_file"] != contract["contract_file"]):
+        raise ValueError("local candidate or original matrix inputs drifted")
+    return manifest["scenario_inputs"][scenario]
+
+
 def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
              prior_run: Path | None = None, diagnostic_turns=None, scenario_caps=None,
              dispatch_window_seconds: int | None = None, turn_selection=None) -> dict[str, Any]:

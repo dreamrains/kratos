@@ -20,9 +20,9 @@ FIRST_CONTENT = [
     {'purpose':'conditional_action','text':'建议先向数据提供方核实金额单位及退款、取消口径；如需据此决策，再补充相应数据，当前没有完成这些核验。'},
 ]
 BUSINESS_CONTENT = [
-    {'purpose':'interpretation','text':'业务判断：当前结果可供负责人核对本批记录，尚不足以判断变化原因或推广到其他订单。'},
+    {'purpose':'interpretation','text':'业务判断：当前结果可用于核对本批记录，尚不足以判断变化原因或推广到其他订单。'},
     {'purpose':'limitation','text':'决策边界：amount单位仍未知，范围保持当前快照，证据保持描述性，不能作为增长或因果验证。'},
-    {'purpose':'conditional_action','text':'建议负责人先确认金额单位和退款、取消口径，再决定是否补充数据复核；建议尚未执行，也不代表相关缺口已经补齐。'},
+    {'purpose':'conditional_action','text':'建议先确认金额单位和退款、取消口径，再决定是否补充数据复核；建议尚未执行，也不代表相关缺口已经补齐。'},
 ]
 REWRITE_CONTENT = {
     'business': BUSINESS_CONTENT,

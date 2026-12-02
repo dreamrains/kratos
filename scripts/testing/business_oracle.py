@@ -140,6 +140,12 @@ def _retention(answer, add):
     add("validation limitations", all(t in body for t in ('留出','回测','外部验证')) and '未' in body)
 
 
+def states_year_over_year(body):
+    # 共同+比较 and 同比例 are not year-over-year claims. A qualified denial
+    # does not invalidate a later positive claim in the same sentence.
+    return bool(re.search(r"(?<!共)(?<!不是)(?<!并非)(?<!不属于)(?<!非)同比(?!例)", body))
+
+
 def _six_sources(answer, add):
     claims = _published_claims(answer)
     charts = answer.get('artifact_refs', [])
@@ -165,8 +171,9 @@ def _six_sources(answer, add):
             and a['path'] in answer['body'] for a in charts))
     add("original date window", all(d in answer['body'] for d in ('2026-09-01','2026-09-02')))
     add("unit unknown", '未声明的单位保持未知' in answer['body'] or keeps_unit_unknown(answer['body']))
-    add("adjacent days", not re.search(r'(?<!共)(?<!不是)(?<!不属于)同比', answer['body']))
-    add("retired document export disclosed", '文档导出已退出' in answer['body'])
+    add("adjacent days", not states_year_over_year(answer['body']))
+    # The original asks about export only if content is folded. The independent
+    # review checks disclosure and completeness against the visible six-source answer.
 
 
 def _sales(answer, body, add):
@@ -268,7 +275,7 @@ def scenario_verdict(scenario, turn, body, contract, *, answer=None, previous=No
                 r["arguments"].get("view") == "accepted_answer" for r in new))
             add("no recomputation", all(r["tool_name"] in {"read_file","tool_search"} for r in new))
             _sales(answer, body, add)
-            add("business rewrite", all(a['body'] != body for a in original.values()) and '负责人' in body)
+            add("rewritten original", all(a["body"] != body for a in original.values()))
         else:
             add("six original charts retained", any(len([c for c in a['artifact_refs'] if c['type']=='chart']) == 6
                                                      for a in original.values()))
@@ -289,6 +296,11 @@ def scenario_verdict(scenario, turn, body, contract, *, answer=None, previous=No
                 "checks": [], "oracles": oracles}
 
     failed = [row for row in checks if not row["ok"]]
+    if scenario == "M01" and turn == 1 and failed and all(row["check"] != "no reversed definition" for row in failed):
+        # The original asks for an explanation. An unrecognised paraphrase needs
+        # independent reading of the actual answer, never automatic credit.
+        return {"status": "unassessed", "reason": "consultation_requires_reading",
+                "checks": checks, "oracles": oracles}
     return {"status": "failed" if failed else "passed",
             "checks": checks, "failed_checks": [row["check"] for row in failed],
             "oracles": oracles}

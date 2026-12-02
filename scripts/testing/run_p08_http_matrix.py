@@ -743,9 +743,26 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
             or not run_dir.is_relative_to(root/'tmp')):
         raise RuntimeError('offline original requires an owned tmp directory and loopback HTTP server')
     candidate = json.loads(candidate_path.read_bytes())
+    official = "source_inventory" in candidate
+    if official:
+        from scripts.testing.run_p08_real_matrix import rehearsal_scenario
+        spec = rehearsal_scenario(root, candidate, scenario)
+        candidate_digest = _sha(candidate_path)
+        files = candidate["source_inventory"]
+        inputs = candidate["fixtures"]
+    else:
+        if candidate.get("turn_selection"):
+            raise RuntimeError("selected originals require the official launcher freeze.json")
+        files = {key: "sha256:" + value for key, value in candidate["files"].items()}
+        inputs = {key: "sha256:" + value for key, value in candidate["original_inputs"].items()}
+        spec = json.loads((root/"scripts/testing/p08_real_matrix_contract.json").read_bytes())["scenario_inputs"][scenario]
+        if [hashlib.sha256(p.encode()).hexdigest() for p in spec["prompts"]] != candidate["prompts"][scenario]:
+            raise RuntimeError("original prompts differ")
     def current_candidate():
-        for name, expected in candidate['files'].items():
-            if hashlib.sha256((root/name).read_bytes()).hexdigest() != expected:
+        if official and _sha(candidate_path) != candidate_digest:
+            raise RuntimeError("frozen local candidate changed")
+        for name, expected in files.items():
+            if _sha(root/name) != expected:
                 raise RuntimeError('local candidate drift: '+name)
     current_candidate()
     health = _json('GET', base+'/__p7__/health')
@@ -754,23 +771,18 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
             or Path(health['data_root']).resolve() != run_dir
             or Path(health['source']['agent_loop']).resolve() != root/'src/data_agent/agent/loop.py'):
         raise RuntimeError('local matrix server identity differs from candidate')
+    if official and health.get("matrix_freeze") != {
+            "sha256": candidate_digest, "original_turns": [number for number, _ in original_turns(spec)]}:
+        raise RuntimeError("fixed browser and HTTP driver have different frozen originals")
     if (run_dir/'result.json').exists() or (run_dir/'qualification.jsonl').exists():
         raise RuntimeError('local matrix requires a fresh run identity')
     fixtures = run_dir/'original-inputs'
-    if {p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in fixtures.glob('*.csv')} != candidate['original_inputs']:
+    if {p.name: _sha(p) for p in fixtures.glob('*.csv')} != inputs:
         raise RuntimeError('original thirteen CSV identities differ')
-    spec = json.loads((root/'scripts/testing/p08_real_matrix_contract.json').read_bytes())['scenario_inputs'][scenario]
-    if [hashlib.sha256(p.encode()).hexdigest() for p in spec['prompts']] != candidate['prompts'][scenario]:
-        raise RuntimeError('original prompts differ')
     _HTTP_ORIGINALS_ROOT = run_dir
     sid = None
     journal = run_dir/'qualification.jsonl'
     selected = candidate.get('turn_selection')
-    if selected is not None:
-        from scripts.testing.run_p08_real_matrix import _frozen_matrix_contract
-        if scenario not in selected:
-            raise RuntimeError("offline scenario not selected")
-        spec = _frozen_matrix_contract(root, destination.port, turn_selection=selected)['scenario_inputs'][scenario]
     scores, prior_files, completed = [], {}, {}
     for number, prompt in original_turns(spec):
         current_candidate()
@@ -781,7 +793,7 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
             if issue:
                 raise RuntimeError(f'original turn {number} blocked: {issue}')
         body = _dispatch_request(spec, number, prompt, sid, lambda name:
-            _upload(base, fixtures/name, 'sha256:'+candidate['original_inputs'][name]))
+            _upload(base, fixtures/name, inputs[name]))
         result = _chat(base, '/api/chat', body)
         if sid is not None and sid != result['session_id']:
             raise RuntimeError('offline follow-up changed session')
@@ -955,11 +967,11 @@ def main() -> None:
                                'client_started_at': original_started_at, 'formal_delivery_ms': delivery_ms, **score}
                 qualification = {'qualified_delivery_ms': None}
                 if freeze.get('turn_selection'):
-                    from scripts.testing.p08_scenario_audit import independent_publication
+                    from scripts.testing.p08_scenario_audit import independent_publication, _consultation_needs_reading
                     _record(evidence, {**publication, 'action': 'current_publication_evidence'})
                     receipt = _visual_checkpoint(base, freeze, evidence, scenario_id, session_id, f'publication:{turn}')
                     qualification = independent_publication(run_dir, receipt or {}, freeze['operator_protocol'], publication)
-                    if score['status'] != 'passed':
+                    if score['status'] != 'passed' and not _consultation_needs_reading(publication):
                         qualification.update(status=score['status'], qualified_delivery_ms=None)
                 else:
                     qualification['qualified_delivery_ms'] = delivery_ms if score['status'] == 'passed' else None

@@ -80,6 +80,8 @@ fixtures先解析绝对路径，按场景原要求一起上传；优先可见上
 
 沿原HTTP driver同进程/同账本使用`closed_ledger_stdin_v2`：冻结确认卡提交前暂停只读浏览器观察；每场景终点核answer/evidence/refresh及明确草稿／正式状态；不再要求工作台analysis视觉检查项，要求图／数据下载时核downloads。浏览器不二次提交HTTP已执行动作，不增加模型/审核调用。
 
+七轮本地固定 SDK 使用正式启动器预检并回读的同一份 `freeze.json`。以 `run_p7_browser_rehearsal.py --matrix-scenario <原场景> --matrix-freeze <freeze.json>` 配合原端口和新运行目录启动；HTTP driver 的 `--offline-scenario <原场景> --candidate <freeze.json>` 引用同一文件。固定服务报告实际原题号与冻结字节摘要，HTTP 在派发前核对。
+
 早期七轮在每个正式答复后沿同一 stdin 收取 `publication:<原题号>`。观察者以 §6.3 原问、原件及可见正式答复判断，先保存浏览器观察记录，再回送原有回执路径与摘要。`checks.answer` 记录实际可见状态。`business_review` 记录原题号 `turn`、`reply_id`、`answer_id`、UTF-8 正文的 `body_sha256`、五项 `dimensions`（coverage、method、interpretation、boundaries、readability）、`disqualifying_errors` 列表和解释判读的 `rationale`。把观察文件相对路径列入 `evidence` 并在判读中记 `observation` 与 `observation_sha256`。时间取与 HTTP 提交同基准的 Unix 秒。记录实际看到正式版的 `formal_visible_at`，确实观察到原问首次有用内容时记录 `first_useful_observed_at` 和 `useful_content`。人工首次观察给出可见时间的上界。未观察取 null，缺独立判读保留待评。前序业务失败与后续安全派发分别记。
 
 场景终点按已发布文件逐一核对。下载保留浏览器取得的原字节。实际打开 HTML 图时，`artifacts` 对应项记 `action=open_chart`、同会话 `url`、产品相对 `path`、`visible_title` 和列入 `evidence` 的观察记录路径 `observation`。记录实际标题、地址及看见的范围或数值。审计另核该会话保留的图文件摘要。

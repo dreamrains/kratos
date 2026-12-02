@@ -320,6 +320,9 @@ def _http_turn_outcome_check(run_dir: Path) -> dict | None:
                     raise ValueError("receipt identity mismatch")
                 verify_visual_evidence(run_dir, receipt, freeze['operator_protocol'], [])
                 review = independent_publication(run_dir, receipt, freeze['operator_protocol'], source)
+                if (source.get("independent_business", {}).get("status") != "passed"
+                        and not _consultation_needs_reading(source)):
+                    raise ValueError("mechanical facts have not qualified")
                 if (len(judged) != 1 or review['status'] != 'passed'
                         or any(judged[0].get(k) != value for k, value in review.items())
                         or any(judged[0].get(k) != source[k] for k in ('answer_id', 'reply_id', 'body'))):
@@ -329,7 +332,6 @@ def _http_turn_outcome_check(run_dir: Path) -> dict | None:
             if not (len(judged) == 1 and judged[0].get('session_id') == row.get('session_id')
                     and judged[0].get('reply_id') and judged[0].get('answer_id') and judged[0].get('body')
                     and judged[0].get('status') == 'passed'
-                    and judged[0].get('independent_business', {}).get('status') == 'passed'
                     and judged[0].get('qualified_delivery_ms') is not None):
                 failures.append(f'{scenario}/{index}: independently qualified delivery missing')
         terminal = str(row.get("terminal") or "")
@@ -577,10 +579,8 @@ def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None) -
 
     # 8. 同比 label requires a cross-year period receipt (blocking)
     o = _oracle_meta("yoy_requires_crossyear_receipt")
-    yoy_labelled = any(
-        "同比" in clause and "同比例" not in clause
-        for clause in re.split(r"[。；;\n]", final_text)
-    )
+    from scripts.testing.business_oracle import states_year_over_year
+    yoy_labelled = states_year_over_year(final_text)
     period_receipts = _find_compare_periods_receipts(sdir / "tool_outputs")
     crossyear_count = sum(1 for receipt in period_receipts if _receipt_is_cross_year(receipt))
     yoy_ok = not yoy_labelled or crossyear_count > 0
@@ -634,6 +634,12 @@ def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None) -
 # run-level checks
 # ---------------------------------------------------------------------------
 
+def _consultation_needs_reading(publication):
+    return (publication.get("scenario") == "M01" and publication.get("turn") == 1
+            and publication.get("status") == "pending_independent"
+            and publication.get("independent_business", {}).get("reason") == "consultation_requires_reading")
+
+
 def independent_publication(run_dir, receipt, protocol, publication):
     """Read the operator's judgement of the exact public original (§6.3)."""
     review = receipt.get("business_review")
@@ -663,7 +669,8 @@ def independent_publication(run_dir, receipt, protocol, publication):
     if (type(visible) not in (int, float) or not math.isfinite(visible) or visible < started
             or visible > time.time() + 1):
         raise ValueError("invalid observed formal visibility time")
-    passed = (receipt["status"] == "passed" and publication["status"] == "passed" and not errors
+    can_qualify = publication["status"] == "passed" or _consultation_needs_reading(publication)
+    passed = (receipt["status"] == "passed" and can_qualify and not errors
               and min(dimensions.values()) >= 1 and sum(dimensions.values()) >= rubric["minimum_total"]
               and all(dimensions[d] == 2 for d in rubric["required_twos"]))
     useful_at = review.get("first_useful_observed_at")

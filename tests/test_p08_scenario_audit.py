@@ -317,15 +317,20 @@ class TestYoyReceiptBinding:
         yoy = [c for c in verdict["checks"] if c["check"] == "yoy_requires_crossyear_receipt"][0]
         assert yoy["passed"]
 
-    def test_same_proportional_wording_is_not_a_yoy_label(self, tmp_path):
+    @pytest.mark.parametrize(("wording", "supported"), [
+        ("各来源同比例上升：合计 210 与 231。", True),
+        ("共同比较窗口内六个来源分别列示，两个相邻日期不属于同比。", True),
+        ("各来源同比例上升，且金额同比增长 10%。", False),
+    ])
+    def test_same_proportional_wording_is_not_a_yoy_label(self, tmp_path, wording, supported):
         sdir = self._m03_session(
             tmp_path, "s_yoy_prop",
-            "各来源同比例上升：合计 210 与 231。",
+            wording,
             self._SAME_YEAR,
         )
         verdict = audit_session(sdir, scenario="M03", actions=[])
         yoy = [c for c in verdict["checks"] if c["check"] == "yoy_requires_crossyear_receipt"][0]
-        assert yoy["passed"]
+        assert yoy["passed"] is supported
 
 
 M06_SUMMARY = "请分析名为 missing_orders 的数据集"
@@ -487,6 +492,31 @@ def test_ep01_operator_reads_the_current_p_value_answer_and_records_visible_time
     receipt["business_review"] = review
     judged = independent_publication(tmp_path, receipt, protocol, publication)
     assert judged["qualified_delivery_ms"] == 4000 and judged["first_useful_observed_ms"] == 3000
+    alternate = ("假定没有真实差异，且抽样与检验模型适用。若重复抽样，统计量至少与本次一样极端的尾部概率就是 p 值。"
+                 "它回答的是数据在这个假设下有多罕见，不能反推假设本身的可信度。实际影响要看效应大小和区间。")
+    pending = scenario_verdict("M01", 1, alternate, freeze)
+    assert pending["status"] == "unassessed"
+    paraphrase = dict(publication, scenario="M01", status="pending_independent",
+                      independent_business=pending, body=alternate)
+    alternate_evidence = tmp_path / "consultation-paraphrase.txt"
+    alternate_evidence.write_text(prompt + "\n" + alternate, encoding="utf-8")
+    alternate_review = dict(review, body_sha256="sha256:" + sha256(alternate.encode()).hexdigest(),
+                            observation=alternate_evidence.name, useful_content=alternate,
+                            observation_sha256="sha256:" + sha256(alternate_evidence.read_bytes()).hexdigest())
+    alternate_receipt = dict(receipt, evidence=[alternate_evidence.name], business_review=alternate_review)
+    assert independent_publication(tmp_path, {}, protocol, paraphrase)["status"] == "pending_independent"
+    assert independent_publication(tmp_path, alternate_receipt, protocol, paraphrase)["status"] == "passed"
+    reversed_body = body + "p 值就是原假设为真的概率。"
+    reversed_definition = scenario_verdict("M01", 1, reversed_body, freeze)
+    assert reversed_definition["status"] == "failed"
+    wrong_evidence = tmp_path / "reversed-definition.txt"
+    wrong_evidence.write_text(prompt + "\n" + reversed_body, encoding="utf-8")
+    wrong_review = dict(review, body_sha256="sha256:" + sha256(reversed_body.encode()).hexdigest(),
+                        observation=wrong_evidence.name, useful_content=reversed_body,
+                        observation_sha256="sha256:" + sha256(wrong_evidence.read_bytes()).hexdigest())
+    falsely_positive = dict(receipt, evidence=[wrong_evidence.name], business_review=wrong_review)
+    assert independent_publication(tmp_path, falsely_positive, protocol, dict(publication, scenario="M01",
+                                   status="failed", body=reversed_body, independent_business=reversed_definition))["status"] == "failed"
     review["dimensions"]["boundaries"] = 1
     assert independent_publication(tmp_path, receipt, protocol, publication)["status"] == "failed"
     review["dimensions"]["boundaries"] = 2

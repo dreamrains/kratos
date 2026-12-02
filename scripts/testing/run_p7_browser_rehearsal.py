@@ -1937,6 +1937,7 @@ def main() -> None:
     parser.add_argument('--model-tokenizer', help='Explicit existing local tokenizer for this isolated replay')
     parser.add_argument('--matrix-scenario', choices=('M01','M02','M03','M04','M05','M06'),
                         help='Original matrix with the existing finite SDK author; never Provider acceptance')
+    parser.add_argument('--matrix-freeze', type=Path, help='Use the official frozen original questions for this SDK rehearsal')
     parser.add_argument('--reuse-data', type=Path, help='Cold consumer of this owned matrix data directory')
     parser.add_argument('--optional-png-unavailable', action='store_true',
                         help='Exercise actual HTML delivery with an explicitly unavailable optional PNG renderer')
@@ -1947,6 +1948,13 @@ def main() -> None:
         raise SystemExit(f"run directory must not exist: {run_dir}")
     run_dir.mkdir(parents=True)
     _configure_environment(run_dir)
+    matrix_identity = None
+    if args.matrix_freeze:
+        from scripts.testing.run_p08_real_matrix import rehearsal_scenario, _sha256, original_turns
+        manifest = json.loads(args.matrix_freeze.read_bytes())
+        spec = rehearsal_scenario(Path(__file__).resolve().parents[2], manifest, args.matrix_scenario)
+        matrix_identity = {"sha256": _sha256(args.matrix_freeze),
+                           "original_turns": [number for number, _ in original_turns(spec)]}
     if args.reuse_data:
         data_root = args.reuse_data.resolve(strict=True)
         workspace_root = Path(__file__).resolve().parents[2]
@@ -2169,7 +2177,7 @@ def main() -> None:
         from data_agent.agent import loop
         from data_agent.web import app as web_app
         return {"ok": True, "provider_enabled": False, "run_dir": str(run_dir),
-                "matrix_scenario": args.matrix_scenario,
+                "matrix_scenario": args.matrix_scenario, "matrix_freeze": matrix_identity,
                 "data_root": str(args.reuse_data.resolve() if args.reuse_data else run_dir),
                 "source": {"agent_loop": loop.__file__, "web_app": web_app.__file__}}
 

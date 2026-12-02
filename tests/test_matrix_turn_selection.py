@@ -68,3 +68,22 @@ def test_seven_round_dispatch_binds_original_uploads_cards_and_sessions():
     assert ep7['confirmation'] == {'kind':'metric_scope_formula', 'datasets':['m06_promo'],
         'effect_column':'incremental_revenue', 'cost_columns':['coupon_cost','channel_cost']}
     assert 'M04' not in contract['scenario_inputs']
+
+def test_fixed_browser_reads_frozen_original_numbers_and_refuses_input_drift():
+    from copy import deepcopy
+    from scripts.testing.run_p08_real_matrix import _git_head, _source_inventory, original_turns, rehearsal_scenario
+
+    root = pathlib.Path(__file__).resolve().parents[1]
+    manifest = dict(_contract(turn_selection={"M06": [3]}), execution_scope=["M06"], call_cap=120,
+                    source_commit=_git_head(root), source_inventory=_source_inventory(root))
+    spec = rehearsal_scenario(root, manifest, "M06")
+    [(number, prompt)] = original_turns(spec)
+    assert number == 3 and "incremental_revenue" in prompt
+    assert spec["upload_stages"] == [{"before_prompt": 3, "fixtures": ["M06-promo.csv"]}]
+    assert spec["confirmations"]["3"]["cost_columns"] == ["coupon_cost", "channel_cost"]
+    with pytest.raises(ValueError, match="not selected"):
+        rehearsal_scenario(root, manifest, "M04")
+    altered = deepcopy(manifest)
+    altered["scenario_inputs"]["M06"]["original_turn_numbers"] = [1]
+    with pytest.raises(ValueError, match="drifted"):
+        rehearsal_scenario(root, altered, "M06")

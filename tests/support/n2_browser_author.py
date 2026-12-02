@@ -74,7 +74,7 @@ class N2BrowserAuthor(ReceiptAuthor):
             self.actions += [('compare_periods',{'name':n,'date_col':'date','metrics':['amount'],'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-02~2026-09-02'}) for n in names]
             self.actions += [('create_chart',{'data':n,'chart_type':'line','x_col':'period','y_col':'amount','result_ref':'$comparison_result:'+n,'purpose':'evidence','scale_mode':'raw','title':n}) for n in names]
             self.choose=lambda row:row['kind']=='artifact' or comparison(row)
-            self.terminal_content=[{'purpose':'interpretation','text':'各来源后期金额均高于前期；这里只比较各源自身变化，不作跨源合计。相邻两日观测不足以判断长期趋势或干预效果。文档导出已退出，完整比较保留在本答复，各来源图可分别打开。'}]
+            self.terminal_content=[{'purpose':'interpretation','text':'各来源后期金额均高于前期；这里只比较各源自身变化，不作跨源合计。相邻两日观测不足以判断长期趋势或干预效果。完整比较已在本答复逐项展开，各来源图可分别打开。'}]
         elif q==m['M03']['prompts'][1]:
             self.actions=[('continue_analysis',{})]
             self.choose=lambda row:False
