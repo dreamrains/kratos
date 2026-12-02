@@ -18,11 +18,10 @@ def _read_pages(messages, detail):
                 and page.get('path') == detail['path'] and page.get('sha256') == detail['expected_sha256']):
             pages.append(page)
     # Every page still visible in the request (compaction may have removed earlier ones).
-    pages.sort(key=lambda page: page['offset'])
-    return pages, (pages[-1]['end_offset'] if pages else 0), (pages[0]['total_chars'] if pages else None)
+    return sorted(pages, key=lambda page: page['offset'])
 
 
-def read_first(view, author, messages):
+def read_first(view, messages, *, source_answer=None):
     """Read the one offered old answer completely before a rewrite of it.
 
     A registered rewrite (rewrite_material) and a read that already carries its
@@ -33,24 +32,39 @@ def read_first(view, author, messages):
     retried: a productless old answer exposes nothing after its read, and
     re-issuing reads spun the turn to the round cap.
     """
-    source_answer = next(iter(view['answer_slots']))
+    if source_answer is None:
+        source_answer = next(iter(view['answer_slots']))
     answer_id = view['answer_slots'][source_answer]
-    if (view.get('rewrite_material')
-            or any(row.get('read_source') for row in view.get('product_slots', {}).values())
+    if ((view.get('rewrite_material') or {}).get('answer_id') == answer_id
+            or any(row.get('read_source') and answer_id in row.get('accepted_answer_ids', ())
+                   for row in view.get('product_slots', {}).values())
             or answer_id in {row.get('answer_id') for row in view.get('read_answer_sources', ())}):
         return None
     detail = view['answer_details'][source_answer]
-    pages, end, total = _read_pages(messages, detail)
+    start = max((i for i, message in enumerate(messages) if message.get('role') == 'user'), default=0)
+    turn_messages = messages[start:]
+    pages = _read_pages(turn_messages, detail)
     if pages:
-        latest = max(pages, key=lambda page: page['offset'])
+        latest = pages[-1]
         if latest.get('next_offset') is None:
             return None  # the last page was read; the host exposes the products, or the answer has none
         offset = latest['next_offset']
     else:
-        if getattr(author, 'read_issued', False):
-            return None  # the read was refused
+        for message in turn_messages:
+            for call in message.get('tool_calls', ()):
+                function = call.get('function', {})
+                if function.get('name') != 'read_file':
+                    continue
+                args = function.get('arguments', {})
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except ValueError:
+                        continue
+                if (isinstance(args, dict) and args.get('path') == detail['path']
+                        and args.get('expected_sha256') == detail['expected_sha256']):
+                    return None  # a refused read of this exact version in this turn
         offset = 0
-    author.read_issued = True
     return Response(tool_calls=[ToolCall('read_old_answer', 'read_file', {
         'path': detail['path'], 'expected_sha256': detail['expected_sha256'],
         'view': 'accepted_answer', 'source_answer': source_answer, 'scope': 'turn',
@@ -76,7 +90,7 @@ def rewrite_response(view, *, source_answer, audience, scope, content, call_id):
     published = {claim['id'] for claim in material.get('claims', ())}
     kept = [slot for slot, row in view.get('product_slots', {}).items()
             if view['answer_slots'][source_answer] in row.get('accepted_answer_ids', ())
-            or row.get('read_source') or row.get('ref') in published]
+            or row.get('ref') in published]
     return Response(text=markdown_from_typed(
         {'content': deepcopy(content) + [{'product': slot} for slot in kept], 'products': []}))
 

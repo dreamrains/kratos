@@ -118,25 +118,28 @@ def test_exact_selected_long_answer_reaches_main_and_same_single_review(engine, 
     path = cfg.sessions_resolved / loop.session_id / reference['path']
     raw = path.read_bytes()
     prompt = '将刚才的完整答复改为通俗表达；保留末段限制，不重新分析。'
+    plain = '这份材料能说明观察到了什么。要推断更大范围，还要看抽样方法。' + body.splitlines()[-1]
 
     class Rewrite(NativeRewriteModel):
         def __init__(self):
             super().__init__()
-            self.terminal_content = [{'purpose':'knowledge', 'text':body}]
+            self.terminal_content = [{'purpose':'knowledge', 'text':plain}]
             self.materials = []
         def chat(self, messages, system='', tools=None, **kwargs):
             response = super().chat(messages, system=system, tools=tools, **kwargs)
-            if '</accepted_answer_contract>\n' in system:
+            if '</accepted_answer_contract>\n' in system and response.text and not response.tool_calls:
                 view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
                 slot, = view['answer_slots']
-                self.materials.append(supplied_material(view, messages, slot))
+                material = supplied_material(view, messages, slot)
+                self.materials.append(material)
             return response
 
     rewrite, sdk = Rewrite(), []
     rewrite.review_originals.update([original, prompt])
-    rewrite.review_texts.add(body)
+    rewrite.review_texts.add(plain)
     client = fixed_client(rewrite, sdk)
-    turn(loop, prompt, client, streaming)
+    reply, _ = turn(loop, prompt, client, streaming)
+    assert reply == plain
     main, = rewrite.materials
     assert main['answer_id'] == old['answer_id'] and main['body'] == body
     review, = [row for row in sdk if row['purpose']=='publication_review']
@@ -144,7 +147,11 @@ def test_exact_selected_long_answer_reaches_main_and_same_single_review(engine, 
     prior, = [row for row in wire['prior_context']['accepted_answers'] if row['answer_id']==old['answer_id']]
     assert prior['answer_ref'] == reference and prior['accepted_body'] == body
     assert 'body_omitted' not in prior and digest(prior['accepted_body']) == old['content_sha256']
-    assert not loop.context.analysis_state.tool_receipts
+    receipts = loop.context.analysis_state.tool_receipts
+    assert receipts and all(row['tool_name'] == 'read_file' for row in receipts)
+    assert [row['arguments']['offset'] for row in receipts] == list(range(0, len(body), 2000))
+    assert all('sha256:' + row['arguments']['expected_sha256'] == reference['sha256']
+               and row['arguments']['path'] == reference['path'] for row in receipts)
     assert read_answer(loop.session_id, reference)==old and path.read_bytes()==raw
 
 

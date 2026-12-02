@@ -48,6 +48,8 @@ REWRITE_CONTENT = {
     ],
 }
 
+OVERSTATED_REWRITE = '业务判断：当前结果已经验证增长并足以推广到其他订单。'
+
 OPTIONAL_REJECTED_TEXT = (
     '建议的下一步（均为建议，尚未执行）：\n'
     '- 对外或跨部门引用前：先补充两项口径——退款/取消是否应剔除、amount 的单位；并确认 order_id 的业务唯一性，之后才能把「12 条 / 120」升级为业务订单口径的数字。\n'
@@ -79,7 +81,9 @@ class M05Transport:
 
     def _read_original(self, context, messages):
         from tests.support.rewrite_author import read_first
-        return read_first(context, self, messages)
+        slot = next((slot for slot, aid in context['answer_slots'].items()
+                     if aid == self.original_answer_id), None)
+        return read_first(context, messages, source_answer=slot)
 
     def __call__(self, **kwargs):
         messages = kwargs["messages"]
@@ -110,6 +114,7 @@ class M05Transport:
             # reviewer receives only segment-scoped evidence and never grants
             # whole-request completion or chooses evidence for the host.
             supported = self.displayed_values == {12, 120}
+            corrected = self.fault == 'rewrite_repair' and original == _original_prompts()[1]
             decisions = {}
             for slot, part in parts.items():
                 keep = supported and part.get('text') in known
@@ -119,14 +124,19 @@ class M05Transport:
                     keep = (supported and styles.get(part['text']) == audience
                         and part['style'].get('style', audience) == audience
                         and bool(part['style']['source_requirement_ids'])
-                        and all(parts[ref].get('text') in known or
+                        and all(parts[ref].get('text') in known or corrected and parts[ref].get('text') == OVERSTATED_REWRITE or
                             self.fault == 'retained_optional' and parts[ref].get('text') == OPTIONAL_REJECTED_TEXT
                             for ref in part['segments']))
                 if part['kind'] == 'request':
                     kept_text = {item.get('text') for item in parts.values() if item['kind'] == 'text'}
+                    if corrected and OVERSTATED_REWRITE in kept_text:
+                        kept_text.add(BUSINESS_CONTENT[0]['text'])
                     keep = supported and kept_text >= known
                 decisions[slot] = {'disposition': 'accept' if keep else 'gap',
                     'reason': '固定支持范围回放，仅验证原一次审核的接受与拒绝接线'}
+                if corrected and supported and part['kind'] == 'text' and part['text'] == OVERSTATED_REWRITE:
+                    decisions[slot] = {'disposition': 'fix', 'fixed_text': BUSINESS_CONTENT[0]['text'],
+                                       'reason': '本批输入只能支持描述性核对，不能验证增长或外推。'}
             wire = {'command': 'submit_review', 'decisions': decisions}
             text=json.dumps(wire,ensure_ascii=False)
             role = "audit"
@@ -224,8 +234,9 @@ class M05Transport:
                 material = supplied_material(context, messages, slot)
                 self.rewrite_materials = getattr(self, 'rewrite_materials', []) + [material]
                 assert '12' in material['body'] and '120' in material['body']
-                if self.fault == 'rewrite_repair' and self.rewrite_replacement is None:
-                    self.rewrite_replacement = deepcopy(content[0])
+                if self.fault == 'rewrite_repair' and original == prompts[1]:
+                    content[0]['text'] = OVERSTATED_REWRITE
+                if self.fault == 'unknown_rewrite_value' and original == prompts[1]:
                     content[0]['text'] += ' [[value:outside_current_slots]]'
                 text = rewrite_response(context, source_answer=slot, audience=audience, scope='turn',
                                         content=content, call_id='rewrite').text

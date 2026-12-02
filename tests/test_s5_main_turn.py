@@ -215,18 +215,18 @@ def test_m05_actual_main_client_app_two_turns_preview_reuse_refresh_and_export(h
     (tmp_path/'actual-sdk-roundtrips.json').write_text(json.dumps(sdk_rows,ensure_ascii=False,default=str), 'utf-8')
 
 
-@pytest.mark.parametrize('capacity_refusal', [False, True], ids=['repair', 'capacity'])
-def test_original_m05_all_five_rewrites_select_the_first_formal_answer(http_engine, tmp_path, monkeypatch, capacity_refusal):
+@pytest.mark.parametrize('mode', ['repair', 'capacity', 'unknown_reference'])
+def test_original_m05_all_five_rewrites_select_the_first_formal_answer(http_engine, tmp_path, mode):
     from pathlib import Path
-    from data_agent.agent.loop import AgentLoop
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import LLMClient
-    from data_agent.llm.request_policy import ONE_SHOT, RequestCapacityError
+    from data_agent.llm.request_policy import ONE_SHOT
     from data_agent.session.history import load_session
     from data_agent.web.agent_manager import AgentManager
     from data_agent.web.app import create_app
     from scripts.testing.run_p08_real_matrix import _write_fixtures
-    from tests.support.m05_transport import M05Transport, _original_prompts
+    from scripts.testing.run_p7_browser_rehearsal import RunTrace
+    from tests.support.m05_transport import BUSINESS_CONTENT, OVERSTATED_REWRITE, REWRITE_CONTENT, M05Transport, _original_prompts
     from tests.test_shared_contract_normal_chains import _cold_refresh_answer
 
     _, cfg = http_engine
@@ -234,22 +234,13 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(http_engi
     assets = tmp_path / 'original-inputs'
     assets.mkdir()
     _write_fixtures(assets)
-    author = M05Transport(fault='rewrite_repair', original_calculation=_original_prompts()[0])
+    fault = {'repair': 'rewrite_repair', 'capacity': None, 'unknown_reference': 'unknown_rewrite_value'}[mode]
+    author = M05Transport(fault=fault, trace=RunTrace(tmp_path), original_calculation=_original_prompts()[0])
     client = LLMClient(model_id='private/m05-offline', max_tokens=4096, transport=author, request_policy=ONE_SHOT)
     app = create_app()
     manager = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=client.for_purpose)
     app.config['agent_manager'] = manager
     sid = 'm05_all_styles'
-    if capacity_refusal:
-        prepare = AgentLoop._prepare_provider_request
-
-        def refuse_repair(loop):
-            if loop._terminal_repair is not None:
-                raise RequestCapacityError('request_context_capacity', 'B request refused before SDK dispatch')
-            return prepare(loop)
-
-        monkeypatch.setattr(AgentLoop, '_prepare_provider_request', refuse_repair)
-    styles = [None, 'business', 'analyst', 'manager', 'plain', 'technical']
     lead = ['事实解读', '业务判断', '分析口径', '决策条件', '大白话', '计算方法']
     answers = []
     with app.test_client() as http:
@@ -258,6 +249,8 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(http_engi
         assert ticket.status_code == 200
         for number, prompt in enumerate(spec['prompts']):
             before = tuple(manager.get(sid).context.analysis_state.tool_receipts) if number else ()
+            if mode == 'capacity' and number == 1:
+                manager.get(sid).auxiliary_llm_client = client.for_purpose(max_tokens=1)
             events = _events(http.post('/api/chat', json={'session_id': sid, 'message': prompt,
                 **({'uploads': [ticket.get_json()]} if not number else {})}))
             (tmp_path / f'turn-{number+1}.json').write_text(json.dumps(events, ensure_ascii=False), 'utf-8')
@@ -266,22 +259,28 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(http_engi
             message, = [m for m in load_session(sid)['messages'] if m.get('reply_id') == terminal['reply_id']
                         and m.get('answer_ref')]
             answer = read_answer(sid, message['answer_ref'])
-            if capacity_refusal and number == 1:
-                original_ref, _, original_facts = answers[0]
+            if number:
+                first_ref, first_answer, first_facts = answers[0]
+                assert author.rewrite_materials[-1]['answer_id'] == first_ref['answer_id']
+                assert author.rewrite_materials[-1]['body'] == first_answer['body']
+                assert original_bytes == (cfg.sessions_resolved / sid / first_ref['path']).read_bytes()
+                new_receipts = manager.get(sid).context.analysis_state.tool_receipts[len(before):]
+                assert all(r['tool_name'] == 'read_file' for r in new_receipts)
+                assert all(v['name'] in {'tool_search', 'read_file'} for e, v in events if e == 'tool_call')
+                selected_ids = {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim'
+                                and t['disposition'] == 'accepted'}
+                assert first_facts == {c['id']: c for c in answer['source_snapshot']['claims'] if c['id'] in selected_ids}
+            if number == 1 and mode in {'capacity', 'unknown_reference'}:
                 assert answer['body'] == terminal['reply_content']
-                assert answer['audit_status'] == 'unavailable'
-                assert answer['submission_trace']['repair_capacity_refusal']['code'] == 'request_context_capacity'
-                current_ids = {r['id'] for r in answer['source_snapshot']['requirements']
-                               if r['source_turn'] != answers[0][1]['source_snapshot']['requirements'][0]['source_turn']}
-                current = [o for o in answer['requirement_outcomes'] if o['requirement_id'] in current_ids]
-                assert current and all(o['status'] != 'answered' for o in current)
-                rewritten, = [r for r in answer['source_snapshot']['requirements'] if r.get('answer_style')]
-                assert rewritten['answer_baseline']['answer_id'] == original_ref['answer_id']
-                assert {t['ref'] for t in answer['render_trace'] if t['kind'] == 'claim'
-                        and t['disposition'] == 'accepted'} == set(original_facts)
-                assert manager.get(sid).context.analysis_state.tool_receipts == list(before)
-                assert not author.rewrite_repairs and len(author.audit_requests) == 1
-                assert original_bytes == (cfg.sessions_resolved / sid / original_ref['path']).read_bytes()
+                assert any(o['status'] != 'answered' for o in answer['requirement_outcomes']
+                           if o['source_turn'] != first_answer['requirement_outcomes'][0]['source_turn'])
+                if mode == 'capacity':
+                    assert answer['audit_status'] == 'unavailable' and len(author.audit_requests) == 1
+                    assert 'publication_review_output_capacity' in json.dumps(answer['issues'])
+                else:
+                    assert answer['audit_status'] == 'reviewed' and len(author.audit_requests) == 2
+                    assert 'value_reference_unknown' in {issue['code'] for issue in answer['issues']}
+                    assert 'outside_current_slots' not in answer['body']
                 _cold_refresh_answer(cfg, sid, message, answer)
                 return
             assert answer['body'] == terminal['reply_content'] and lead[number] in answer['body']
@@ -290,31 +289,23 @@ def test_original_m05_all_five_rewrites_select_the_first_formal_answer(http_engi
             refs = {r['ref'] for r in answer['render_trace'] if r['kind'] == 'claim' and r['disposition'] == 'accepted'}
             selected = {c['id']: c for c in answer['source_snapshot']['claims'] if c['id'] in refs}
             assert {c['value'] for c in selected.values()} == {12, 120}
-            receipts = manager.get(sid).context.analysis_state.tool_receipts
-            if number:
-                original_ref, _, original = answers[0]
-                rewritten, = [r for r in answer['source_snapshot']['requirements'] if r.get('answer_style')]
-                assert rewritten['answer_style']['style'] == styles[number]
-                assert rewritten['answer_baseline']['answer_id'] == original_ref['answer_id']
-                assert selected == original
-                assert receipts == list(before)
-                assert not [v for e, v in events if e == 'tool_call']
-                assert original_bytes == (cfg.sessions_resolved / sid / original_ref['path']).read_bytes()
-            else:
+            if not number:
                 original_bytes = (cfg.sessions_resolved / sid / message['answer_ref']['path']).read_bytes()
             answers.append((message['answer_ref'], answer, selected))
     assert len({answer['body'] for _, answer, _ in answers}) == 6
-    assert not capacity_refusal, 'The designated capacity-refusal rewrite was not reached.'
-    assert len(author.rewrite_arguments) == 5
-    assert all(set(json.loads(arguments)) == {'source_answer', 'scope', 'audience'}
-               for arguments in author.rewrite_arguments)
-    assert author.rewrite_repairs == 1
-    repair = answers[1][1]['submission_trace']
-    assert repair['recovery_failure'] is None
-    assert {issue['part_id'] for issue in repair['initial_issues']} == {'content:0'}
-    assert author.rewrite_replacement['text'] in answers[1][1]['body']
-    assert [[p['text'] for p in r['parts'].values() if p['kind'] == 'request']
-            for r in author.audit_requests] == [[prompt] for prompt in spec['prompts']]
+    for (_, answer, _), style in zip(answers[1:], REWRITE_CONTENT.values()):
+        assert all(part['text'] in answer['body'] for part in style)
+    assert mode == 'repair'
+    assert len(author.rewrite_materials) == 5
+    assert all(m['answer_id'] == answers[0][0]['answer_id'] for m in author.rewrite_materials)
+    assert len(author.audit_requests) == len(spec['prompts'])
+    for prompt, review in zip(spec['prompts'], author.audit_requests):
+        assert prompt in [p['text'] for p in review['parts'].values() if p['kind'] == 'request']
+    business_answer = answers[1][1]
+    assert OVERSTATED_REWRITE in author.audit_requests[1]['rendered_candidate']
+    assert OVERSTATED_REWRITE not in business_answer['body']
+    assert BUSINESS_CONTENT[0]['text'] in business_answer['body']
+    assert any(t.get('review_correction') for t in business_answer['render_trace'])
     for ref, answer, _ in answers:
         saved, = [m for m in load_session(sid)['messages'] if m.get('answer_ref') == ref]
         _cold_refresh_answer(cfg, sid, saved, answer)
