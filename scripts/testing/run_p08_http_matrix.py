@@ -277,13 +277,27 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
         raise ScenarioFailure("scenario_integrity_failure", "public projection differs from accepted answer: " + ",".join(projection_errors))
     from data_agent.session.workspace import persisted_receipt_identity_matches
     source_checks = []
-    for answer in answers.values():
-        for name, identity in answer['source_snapshot'].get('data_identities', {}).items():
+    sources = [answer['source_snapshot'].get('data_identities', {}) for answer in answers.values()]
+    sources.extend(req.get('source_data_identities', {}) for req in state.get('answer_requirements', [])
+                   if req.get('request_root') and req.get('lifecycle_status') == 'active')
+    for identities in sources:
+        for name, identity in identities.items():
             row = {'dataset':name,'identity':identity}
             if any(all(old.get(k)==v for k,v in row.items()) for old in source_checks):
                 continue
             source_checks.append({**row, 'current':persisted_receipt_identity_matches(
                 session_id, name, identity, sessions_root=run_dir/'sessions')})
+    active_card = session.get('active_confirmation') or {}
+    card_binding = None
+    if active_card.get('confirmation_id'):
+        from data_agent.agent.confirmation.store import ConfirmationStore
+        store = ConfirmationStore(run_dir / 'sessions', session_id).read_only()
+        if store.integrity_status != 'ok':
+            raise RuntimeError('confirmation ledger integrity conflict')
+        record = store.records.get(active_card['confirmation_id'])
+        if record is not None:
+            card_binding = {key: value for key, value in record.to_dict().items() if key in
+                            ('confirmation_id', 'session_id', 'status', 'version', 'data_version', 'resolution_params')}
     formula_results = {}
     for receipt in state.get("tool_receipts", []):
         if receipt["tool_name"] != "transform_data" or receipt["arguments"].get("name") != "m06_promo":
@@ -299,7 +313,8 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
         formula_results[receipt["id"]] = json.loads(raw).get("measurement_records", [])
     return {"session":session,"analysis":analysis,"analysis_state":state,
             "analysis_state_sha256":state_sha,"analysis_state_original":original.relative_to(run_dir).as_posix(),"accepted_answers":answers,'source_identity_checks':source_checks,
-            "owned_file_digests":files,"canonical_message_count":canonical_count,"formula_results":formula_results}
+            "owned_file_digests":files,"canonical_message_count":canonical_count,"formula_results":formula_results,
+            "active_card_binding":card_binding}
 
 
 def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str | None = None, *,
@@ -382,7 +397,7 @@ def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str |
     return assessment
 
 
-def _dependency_problem(dependencies, snapshot, observed):
+def _dependency_problem(dependencies, snapshot, observed, *, selected=False):
     """Frozen object prerequisites, independent of prose and previous scores."""
     state = snapshot.get('analysis_state', snapshot.get('analysis', {}).get('state', {}))
     requirements = {r['id']: r for r in state.get('answer_requirements', [])}
@@ -426,6 +441,16 @@ def _dependency_problem(dependencies, snapshot, observed):
                      and set(dependency['sources']).issubset(r.get('business_scope', {}).get('datasets', []))]
             if len(roots) != 1:
                 return 'missing unique original business/source prerequisite'
+            if selected:
+                root = roots[0]
+                for dataset in dependency['sources']:
+                    identity = root.get('source_data_identities', {}).get(dataset, {})
+                    upload = root.get('request_upload_sources', {}).get(dataset, {})
+                    if (not upload.get('identity', {}).get('source_origins')
+                            or upload['identity']['source_origins'] != identity.get('source_origins')
+                            or not any(row['dataset'] == dataset and row['identity'] == identity and row['current']
+                                       for row in snapshot.get('source_identity_checks', []))):
+                        return 'original uploaded source missing or no longer current: ' + dataset
             if dependency.get('hypotheses') and not any(h.get('business_requirement_id') == roots[0]['id']
                     and h.get('dataset') in dependency['sources'] for h in state.get('hypothesis_sets', [])):
                 return 'missing original candidate audit prerequisite'
@@ -434,6 +459,39 @@ def _dependency_problem(dependencies, snapshot, observed):
     return None
 
 
+
+
+def _original_cost_choice(result, snapshot, frozen_action, request):
+    """Bind the suspended public option to this original request before resuming it."""
+    card = result.get('suspended') or {}
+    public = snapshot['session'].get('active_confirmation') or {}
+    record = snapshot.get('active_card_binding') or {}
+    if (not card.get('confirmation_id') or public.get('status') != 'suspended'
+            or record.get('status') != 'suspended' or record.get('session_id') != result['session_id']
+            or any(card.get(k) != public.get(k) for k in ('confirmation_id','version','options','question'))
+            or any(record.get(k) != card.get(k) for k in ('confirmation_id','version'))):
+        return None
+    choice = _choice(card, frozen_action)
+    if choice is None:
+        return None
+    mapping = record.get('resolution_params', {}).get('measurement_mapping', {})
+    dataset = json.loads(choice)['dataset']
+    if _choice(card, {**frozen_action, 'cost_columns': ['coupon_cost']}) is None:
+        return None
+    messages = [m for m in snapshot['session']['messages'] if m.get('role') == 'user']
+    if (not messages or messages[-1].get('content') != request['message']
+            or not mapping.get('source_message_ref') or mapping['source_message_ref'] != messages[-1].get('request_id')
+            or mapping.get('exact_span') != '账面净收益' or mapping.get('dataset') != dataset
+            or mapping.get('column') != frozen_action['effect_column']):
+        return None
+    for row in snapshot.get('source_identity_checks', []):
+        ident = row['identity']
+        if (row['dataset'] == dataset and row['current'] and record.get('data_version') == ident.get('version_id')
+                and any(origin.get('session_id') == result['session_id'] and origin.get('file_sha256') == ticket['sha256']
+                        for origin in ident.get('source_origins', []) for ticket in request.get('uploads', [])
+                        if ticket['filename'] == 'M06-promo.csv')):
+            return choice
+    return None
 
 
 def _choice(suspension: dict[str, Any], frozen_action: str | dict) -> str | None:
@@ -716,6 +774,12 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
     scores, prior_files, completed = [], {}, {}
     for number, prompt in original_turns(spec):
         current_candidate()
+        if selected:
+            prior = {row['turn']: row for row in scores}
+            issue = _dependency_problem(spec.get('dependencies', {}).get(str(number), []),
+                                        completed.get(number - 1, {}), prior, selected=True)
+            if issue:
+                raise RuntimeError(f'original turn {number} blocked: {issue}')
         body = _dispatch_request(spec, number, prompt, sid, lambda name:
             _upload(base, fixtures/name, 'sha256:'+candidate['original_inputs'][name]))
         result = _chat(base, '/api/chat', body)
@@ -729,7 +793,8 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
         if selection:
             if result['terminal'] != 'suspended':raise RuntimeError('original confirmation missing')
             card = result['suspended']
-            chosen = _choice(card, selection)
+            chosen = (_original_cost_choice(result, snapshot, selection, body)
+                      if selected and scenario == 'M06' and number == 3 else _choice(card, selection))
             if chosen is None:raise RuntimeError('original confirmation choice unavailable')
             _json('GET', base+'/api/sessions/'+sid)
             resume = {'session_id':sid,'confirmation_id':card['confirmation_id'],
@@ -921,7 +986,7 @@ def main() -> None:
         try:
             for number, prompt in original_turns(spec):
                 dependencies = spec.get('dependencies', {}).get(str(number), [])
-                problem = _dependency_problem(dependencies, last_snapshot, observed)
+                problem = _dependency_problem(dependencies, last_snapshot, observed, selected=bool(freeze.get('turn_selection')))
                 if scenario_id == "M05" and number == 2 and observed.get(1, {}).get("status") != "passed":
                     problem = "rewrite requires the independently verified original sales answer"
                 _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': number,
@@ -970,11 +1035,18 @@ def main() -> None:
                     suspended = result["suspended"]
                     if not suspended:
                         raise RuntimeError("suspended turn omitted confirmation")
-                    answer = _choice(suspended, frozen_confirmation)
+                    selected_cost = bool(freeze.get('turn_selection')) and scenario_id == 'M06' and number == 3
+                    answer = (_original_cost_choice(result, snapshot, frozen_confirmation, body)
+                              if selected_cost else _choice(suspended, frozen_confirmation))
                     if answer is None:
                         raise ScenarioFailure("ambiguous_confirmation","frozen option identity absent or ambiguous; dependent path stopped")
                     else:
-                        _visual_checkpoint(base,freeze,evidence,scenario_id,session_id,f"confirmation:{number}")
+                        card_receipt = _visual_checkpoint(base,freeze,evidence,scenario_id,session_id,f"confirmation:{number}")
+                        if selected_cost and (card_receipt or {}).get('status') != 'passed':
+                            raise ScenarioFailure('unobserved_confirmation', 'original cost card not confirmed visible; resume withheld')
+                        if selected_cost and _original_cost_choice(result, _snapshot(base, run_dir, session_id),
+                                                                 frozen_confirmation, body) != answer:
+                            raise ScenarioFailure('changed_confirmation', 'original cost card changed during observation; resume withheld')
                         resumed = _chat(base, "/api/chat/resume", {
                             "session_id": session_id,
                             "confirmation_id": suspended["confirmation_id"],
@@ -1026,7 +1098,8 @@ def main() -> None:
             for remaining, _ in original_turns(spec):
                 if remaining <= number:
                     continue
-                problem = _dependency_problem(spec.get('dependencies', {}).get(str(remaining), []), last_snapshot, observed)
+                problem = _dependency_problem(spec.get('dependencies', {}).get(str(remaining), []), last_snapshot, observed,
+                                              selected=bool(freeze.get('turn_selection')))
                 _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': remaining,
                     'classification': 'blocked_dependent_path' if problem else 'not_dispatched_after_stop',
                     'reason': problem or str(exc)})

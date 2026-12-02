@@ -206,6 +206,71 @@ def test_frozen_business_response_uses_only_existing_free_text_permission():
     assert driver._choice({**suspension,"confirmation_type":"method_choice"},frozen) is None
 
 
+def test_ep07_binds_the_suspended_original_before_sending_the_cost_selection(engine, tmp_path, monkeypatch):
+    import copy
+    import json
+    import threading
+    from types import SimpleNamespace
+    from werkzeug.serving import make_server
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT
+    from data_agent.web.agent_manager import AgentManager
+    from data_agent.web.app import create_app
+    from scripts.testing.run_p08_real_matrix import _frozen_matrix_contract, _write_fixtures
+    from tests.support.n2_browser_author import M06MatrixAuthor
+    from tests.test_unknown_first_answer_review import _sdk_transport
+
+    driver = _driver()
+    _, cfg = engine
+    run = cfg.sessions_resolved.parent
+    monkeypatch.setattr(driver, "_HTTP_ORIGINALS_ROOT", run)
+    fixtures = tmp_path / "original-inputs"
+    fixtures.mkdir()
+    _write_fixtures(fixtures)
+    trace = SimpleNamespace(append=lambda *args, **kw: None)
+    sdk = LLMClient(model_id='private/m06-offline', max_tokens=4096, request_policy=ONE_SHOT,
+                    transport=_sdk_transport(M06MatrixAuthor(trace)))
+    app = create_app()
+    app.config['agent_manager'] = AgentManager(client_factory=lambda **kw: sdk, auxiliary_client_factory=sdk.for_purpose)
+    server = make_server('127.0.0.1', 0, app, threaded=True)
+    worker = threading.Thread(target=server.serve_forever)
+    base = f'http://127.0.0.1:{server.server_port}'
+    original = _frozen_matrix_contract(Path(__file__).resolve().parents[1], server.server_port,
+                                       turn_selection={'M06': [3]})['scenario_inputs']['M06']
+    action = original['confirmations']['3']
+    worker.start()
+    try:
+        request = driver._dispatch_request(original, 3, original['prompts'][0], None,
+            lambda name: driver._upload(base, fixtures / name, driver._sha(fixtures / name)))
+        result = driver._chat(base, '/api/chat', request)
+        assert result['terminal'] == 'suspended'
+        sid, card = result['session_id'], result['suspended']
+        snapshot = driver._snapshot(base, run, sid)
+        select = driver._original_cost_choice
+        value = select(result, snapshot, action, request)
+        assert json.loads(value)['cost_columns'] == ['coupon_cost', 'channel_cost']
+        for key, wrong in [('version', card['version'] + 1), ('data_version', 'replaced'),
+                           ('confirmation_id', 'other-card'), ('session_id', 'other-session')]:
+            changed = {**snapshot, 'active_card_binding': {**snapshot['active_card_binding'], key: wrong}}
+            assert select(result, changed, action, request) is None
+        changed = copy.deepcopy(snapshot)
+        changed['active_card_binding']['resolution_params']['measurement_mapping']['source_message_ref'] = 'another-question'
+        assert select(result, changed, action, request) is None
+        assert select(result, snapshot, action, {**request, 'uploads': []}) is None
+        assert select(result, {**snapshot, 'source_identity_checks': []}, action, request) is None
+        resolved = driver._chat(base, '/api/chat/resume', {'session_id': sid, 'confirmation_id': card['confirmation_id'],
+            'expected_version': card['version'], 'idempotency_key': 'original-ep07', 'user_response': value})
+        after = driver._snapshot(base, run, sid)
+        judgement = driver._check_turn_publication(resolved, after, scenario='M06', turn=3,
+            contract={'scenario_inputs': {'M06': original}}, confirmation_id=card['confirmation_id'],
+            before_resume=snapshot, uploads=request['uploads'])
+        assert judgement['status'] == 'passed', judgement
+    finally:
+        server.shutdown()
+        worker.join()
+        server.server_close()
+
+
 def test_publication_snapshot_reads_normal_persisted_binding_and_rejects_tamper(tmp_path, monkeypatch):
     import hashlib, json
     driver=_driver()

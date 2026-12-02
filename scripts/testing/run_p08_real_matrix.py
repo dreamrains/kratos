@@ -152,6 +152,7 @@ def _frozen_matrix_contract(root: Path, port: int, diagnostic_turns=None, turn_s
     contract["diagnostic_unexecuted_turns"] = omitted
     if turn_selection is not None:
         contract["turn_selection"] = selection
+        contract["operator_protocol"]["scenario_order"], _ = _selection_scope(None, selection, None, DEFAULT_CALL_CAP)
         rubric = Path("docs/superpowers/validation/2026-09-30-trusted-answer-pipeline-acceptance.md")
         contract["operator_protocol"]["publication_rubric"] = {
             "path": rubric.as_posix(), "sha256": _sha256(root / rubric),
@@ -661,9 +662,13 @@ class ProviderLedger:
         with self._lock:
             address = (scenario, turn)
             remaining = self._originals[self._original_position + 1:]
-            next_in_scenario = next((item for item in remaining if item[0] == scenario), None)
+            current = self._originals[self._original_position][0] if self._original_position >= 0 else None
+            # A blocked dependent question may be left behind when the driver
+            # advances to the next independent session.
+            next_original = next((item for item in remaining
+                                  if current is None or scenario == current or item[0] != current), None)
             if (self._pending or self._fault or self._provider_fault or type(turn) is not int
-                    or address != next_in_scenario
+                    or address != next_original
                     or session_id != self._original_sessions.get(scenario)):
                 raise ValueError('original turn or continuing session differs from frozen dispatch')
             self._original_position = self._originals.index(address)
