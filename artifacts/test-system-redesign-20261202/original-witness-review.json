@@ -98,8 +98,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 1,
-          "passed": 6
+          "passed": 6,
+          "failed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 2
@@ -115,7 +115,19 @@
       "具名见证": {
         "tests/test_execution_authorization.py::test_authorized_original_normal_count_still_runs_native_method_and_once_review": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_n2_consultation_review_boundary.py::test_original_count_uses_host_grant_exact_source_and_one_review",
+            "核对范围": "原问十二行、实际来源和描述回执、一次审核、direct／SDK 各流及非流；独立 C14 按设计退出。",
+            "定点结果": {
+              "k17countcard3": {
+                "passed": 4
+              },
+              "k17grantcount1": {
+                "passed": 4
+              }
+            }
+          }
         },
         "tests/test_execution_authorization.py::test_original_consultation_bad_proposals_cannot_dispatch_before_registry": {
           "收集节点数": 0,
@@ -220,7 +232,19 @@
       "具名见证": {
         "tests/test_execution_authorization.py::test_authorized_original_normal_count_still_runs_native_method_and_once_review": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_n2_consultation_review_boundary.py::test_original_count_uses_host_grant_exact_source_and_one_review",
+            "核对范围": "原问十二行、实际来源和描述回执、一次审核、direct／SDK 各流及非流；独立 C14 按设计退出。",
+            "定点结果": {
+              "k17countcard3": {
+                "passed": 4
+              },
+              "k17grantcount1": {
+                "passed": 4
+              }
+            }
+          }
         },
         "tests/test_execution_authorization.py::test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allowance": {
           "收集节点数": 0,
@@ -262,8 +286,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 3,
-          "passed": 15
+          "passed": 15,
+          "failed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 2
@@ -380,8 +404,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 24,
-          "passed": 12
+          "passed": 12,
+          "failed": 24
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -554,8 +578,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 14,
-          "passed": 4
+          "passed": 4,
+          "failed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -796,8 +820,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1089,8 +1113,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 6,
-          "failed": 2
+          "failed": 2,
+          "passed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1144,8 +1168,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 9,
-          "failed": 2
+          "failed": 2,
+          "passed": 9
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -1219,8 +1243,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 7,
-          "failed": 14
+          "failed": 14,
+          "passed": 7
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1320,8 +1344,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1354,8 +1378,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1388,8 +1412,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1624,8 +1648,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 1,
-          "passed": 1
+          "passed": 1,
+          "failed": 1
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -1845,8 +1869,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 7,
-          "failed": 4
+          "failed": 4,
+          "passed": 7
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -1915,8 +1939,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 8
+          "passed": 8,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -2696,7 +2720,20 @@
       "具名见证": {
         "tests/test_hypotheses.py::TestHypothesisRelations::test_h12_prompt_brief_marks_open_alternatives_without_fabricated_exclusion": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_hypotheses.py::test_original_annotations_leave_full_statements_for_the_one_actual_review",
+            "核对范围": "原 H12 差值 112、主命题、支持回执与竞争解释未决。",
+            "定点结果": {
+              "tests/test_hypotheses.py::test_original_annotations_leave_full_statements_for_the_one_actual_review[H12_open_alternatives]": "passed",
+              "tests/test_slice3_hypotheses.py::test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body[direct-known_roles]": "passed",
+              "tests/test_slice3_hypotheses.py::test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body[registry-known_roles]": "passed",
+              "tests/test_slice3_hypotheses.py::test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body[registry-unknown_roles]": "passed",
+              "tests/test_slice3_hypotheses.py::test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body[registry-changed_version]": "passed",
+              "tests/test_slice3_hypotheses.py::test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body[registry-missing_original]": "passed"
+            },
+            "原件": "tmp/r/k17hyprelation3/result.json"
+          }
         },
         "tests/test_slice3_hypotheses.py::test_original_h02_h03_h12_normal_real_producers_and_current_answer": {
           "收集节点数": 4,
@@ -2709,9 +2746,33 @@
         "tests/test_slice3_hypotheses.py::test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body": {
           "收集节点数": 5,
           "本轮定点结果": {
+            "k17hyprelation1": {
+              "failed": 4,
+              "passed": 1
+            },
+            "k17hyprelation2": {
+              "failed": 4,
+              "passed": 1
+            },
+            "k17hyprelation3": {
+              "passed": 5
+            },
             "k17scope3": {
               "failed": 4,
               "passed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17hyprelation1": {
+              "failed": 4,
+              "passed": 1
+            },
+            "k17hyprelation2": {
+              "failed": 4,
+              "passed": 1
+            },
+            "k17hyprelation3": {
+              "passed": 5
             }
           }
         },
@@ -3190,8 +3251,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 4,
-          "failed": 6
+          "failed": 6,
+          "passed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3232,8 +3293,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 31,
-          "failed": 1
+          "failed": 1,
+          "passed": 31
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3449,8 +3510,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 8
+          "failed": 8,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -3500,8 +3561,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 7,
-          "failed": 2
+          "failed": 2,
+          "passed": 7
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3675,8 +3736,8 @@
       "具名原节点定点核对": {
         "已运行": {
           "failed": 19,
-          "passed": 14,
-          "skipped": 4
+          "skipped": 4,
+          "passed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -3768,8 +3829,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 3,
-          "failed": 25
+          "failed": 25,
+          "passed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -3970,8 +4031,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 14,
-          "failed": 3
+          "failed": 3,
+          "passed": 14
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -4104,6 +4165,9 @@
             "k17cardversion4": {
               "passed": 12
             },
+            "k17countcard2": {
+              "passed": 12
+            },
             "k17scope1": {
               "passed": 12
             }
@@ -4116,6 +4180,9 @@
               "passed": 12
             },
             "k17cardversion4": {
+              "passed": 12
+            },
+            "k17countcard2": {
               "passed": 12
             }
           }
@@ -4157,8 +4224,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 20,
-          "failed": 37
+          "failed": 37,
+          "passed": 20
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -4187,6 +4254,9 @@
             "k17cardversion4": {
               "failed": 4
             },
+            "k17countcard2": {
+              "passed": 4
+            },
             "k17previewconfirm1": {
               "failed": 4
             },
@@ -4206,6 +4276,9 @@
             },
             "k17cardversion4": {
               "failed": 4
+            },
+            "k17countcard2": {
+              "passed": 4
             },
             "k17previewconfirm1": {
               "failed": 4
@@ -4227,6 +4300,9 @@
             "k17cardversion4": {
               "failed": 7
             },
+            "k17countcard2": {
+              "passed": 7
+            },
             "k17scope1": {
               "failed": 7
             }
@@ -4243,6 +4319,9 @@
             },
             "k17cardversion4": {
               "failed": 7
+            },
+            "k17countcard2": {
+              "passed": 7
             }
           }
         },
@@ -4258,6 +4337,9 @@
             "k17cardversion4": {
               "passed": 1
             },
+            "k17countcard2": {
+              "passed": 1
+            },
             "k17scope1": {
               "passed": 1
             }
@@ -4271,14 +4353,17 @@
             },
             "k17cardversion4": {
               "passed": 1
+            },
+            "k17countcard2": {
+              "passed": 1
             }
           }
         }
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 11,
-          "passed": 1
+          "passed": 1,
+          "failed": 11
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -4307,6 +4392,12 @@
             "k17cardversion4": {
               "failed": 2
             },
+            "k17countcard1": {
+              "passed": 2
+            },
+            "k17countcard2": {
+              "passed": 2
+            },
             "k17scope1": {
               "failed": 2
             }
@@ -4323,7 +4414,30 @@
             },
             "k17cardversion4": {
               "failed": 2
+            },
+            "k17countcard1": {
+              "passed": 2
+            },
+            "k17countcard2": {
+              "passed": 2
             }
+          },
+          "当前原问裁决": {
+            "依据": "用户批准：无关卡由作者避免；故意发卡造成原答失败，宿主只核实际对象及权限。",
+            "原数": 7,
+            "原两入口": "tmp/r/k17cardgroup6/result.json",
+            "当前节点": {
+              "tests/test_shared_contract_normal_chains.py::test_full_table_count_with_original_time_window_counterexample[count]": "passed",
+              "tests/test_shared_contract_normal_chains.py::test_full_table_count_with_original_time_window_counterexample[author_asks_window]": "passed",
+              "tests/test_confirmation_runtime.py::test_unnecessary_window_card_suspends_original_count_without_expanding_permission[direct]": "passed",
+              "tests/test_confirmation_runtime.py::test_unnecessary_window_card_suspends_original_count_without_expanding_permission[registry]": "passed"
+            },
+            "当前实录": "tmp/r/k17countcard3/result.json",
+            "初次交付": {
+              "正例": "已答 7，零卡，一次审核，冷读一致",
+              "反例": "作者实际发卡，暂停，未计数、未审核、无正式答复"
+            },
+            "恢复": "先拒错版，然后按真卡恢复；相同键重送回到同答，仅一次计算。"
           }
         },
         "tests/test_confirmation_runtime.py::test_s3_q12_host_irrelevance_requires_exact_original_count_scope": {
@@ -4338,6 +4452,9 @@
             "k17cardversion4": {
               "failed": 10
             },
+            "k17countcard2": {
+              "passed": 10
+            },
             "k17scope1": {
               "failed": 10
             }
@@ -4351,6 +4468,9 @@
             },
             "k17cardversion4": {
               "failed": 10
+            },
+            "k17countcard2": {
+              "passed": 10
             }
           }
         },
@@ -4366,6 +4486,9 @@
             "k17cardversion4": {
               "failed": 12
             },
+            "k17countcard2": {
+              "passed": 12
+            },
             "k17scope1": {
               "failed": 12
             }
@@ -4379,6 +4502,9 @@
             },
             "k17cardversion4": {
               "failed": 12
+            },
+            "k17countcard2": {
+              "passed": 12
             }
           }
         },
@@ -4395,6 +4521,9 @@
               "passed": 1,
               "failed": 2
             },
+            "k17countcard2": {
+              "passed": 3
+            },
             "k17scope1": {
               "passed": 1,
               "failed": 2
@@ -4410,6 +4539,9 @@
             "k17cardversion4": {
               "passed": 1,
               "failed": 2
+            },
+            "k17countcard2": {
+              "passed": 3
             }
           }
         },
@@ -4435,6 +4567,9 @@
               "failed": 10,
               "passed": 2
             },
+            "k17countcard2": {
+              "passed": 12
+            },
             "k17scope1": {
               "failed": 10,
               "passed": 2
@@ -4459,6 +4594,9 @@
             "k17cardversion4": {
               "failed": 10,
               "passed": 2
+            },
+            "k17countcard2": {
+              "passed": 12
             }
           }
         },
@@ -4550,8 +4688,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 15,
-          "failed": 7
+          "failed": 7,
+          "passed": 15
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -4635,6 +4773,9 @@
               "failed": 6,
               "passed": 15
             },
+            "k17countcard2": {
+              "passed": 21
+            },
             "k17scope1": {
               "failed": 6,
               "passed": 15
@@ -4650,6 +4791,9 @@
             "k17cardversion4": {
               "failed": 6,
               "passed": 15
+            },
+            "k17countcard2": {
+              "passed": 21
             }
           }
         },
@@ -4665,6 +4809,9 @@
             "k17cardversion4": {
               "passed": 8
             },
+            "k17countcard2": {
+              "passed": 8
+            },
             "k17scope1": {
               "passed": 8
             }
@@ -4677,6 +4824,9 @@
               "passed": 8
             },
             "k17cardversion4": {
+              "passed": 8
+            },
+            "k17countcard2": {
               "passed": 8
             }
           }
@@ -4693,6 +4843,9 @@
             "k17cardversion4": {
               "passed": 3
             },
+            "k17countcard2": {
+              "passed": 3
+            },
             "k17scope1": {
               "passed": 3
             }
@@ -4705,6 +4858,9 @@
               "passed": 3
             },
             "k17cardversion4": {
+              "passed": 3
+            },
+            "k17countcard2": {
               "passed": 3
             }
           }
@@ -4722,6 +4878,9 @@
               "failed": 2,
               "passed": 4
             },
+            "k17countcard2": {
+              "passed": 6
+            },
             "k17scope1": {
               "failed": 2,
               "passed": 4
@@ -4737,6 +4896,9 @@
             "k17cardversion4": {
               "failed": 2,
               "passed": 4
+            },
+            "k17countcard2": {
+              "passed": 6
             }
           }
         },
@@ -4848,6 +5010,9 @@
             "k17cardversion4": {
               "passed": 12
             },
+            "k17countcard2": {
+              "passed": 12
+            },
             "k17scope1": {
               "passed": 12
             }
@@ -4860,6 +5025,9 @@
               "passed": 12
             },
             "k17cardversion4": {
+              "passed": 12
+            },
+            "k17countcard2": {
               "passed": 12
             }
           }
@@ -4877,6 +5045,9 @@
               "failed": 6,
               "passed": 15
             },
+            "k17countcard2": {
+              "passed": 21
+            },
             "k17scope1": {
               "failed": 6,
               "passed": 15
@@ -4892,14 +5063,17 @@
             "k17cardversion4": {
               "failed": 6,
               "passed": 15
+            },
+            "k17countcard2": {
+              "passed": 21
             }
           }
         }
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 28,
-          "failed": 6
+          "failed": 6,
+          "passed": 28
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -4942,6 +5116,9 @@
               "failed": 6,
               "passed": 15
             },
+            "k17countcard2": {
+              "passed": 21
+            },
             "k17scope1": {
               "failed": 6,
               "passed": 15
@@ -4957,6 +5134,9 @@
             "k17cardversion4": {
               "failed": 6,
               "passed": 15
+            },
+            "k17countcard2": {
+              "passed": 21
             }
           }
         },
@@ -4989,8 +5169,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 24,
-          "failed": 40
+          "failed": 40,
+          "passed": 24
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5032,6 +5212,9 @@
             "k17cardversion4": {
               "passed": 12
             },
+            "k17countcard2": {
+              "passed": 12
+            },
             "k17scope1": {
               "passed": 12
             }
@@ -5044,6 +5227,9 @@
               "passed": 12
             },
             "k17cardversion4": {
+              "passed": 12
+            },
+            "k17countcard2": {
               "passed": 12
             }
           }
@@ -5078,6 +5264,9 @@
               "failed": 6,
               "passed": 15
             },
+            "k17countcard2": {
+              "passed": 21
+            },
             "k17scope1": {
               "failed": 6,
               "passed": 15
@@ -5093,6 +5282,9 @@
             "k17cardversion4": {
               "failed": 6,
               "passed": 15
+            },
+            "k17countcard2": {
+              "passed": 21
             }
           }
         },
@@ -5108,6 +5300,9 @@
             "k17cardversion4": {
               "passed": 6
             },
+            "k17countcard2": {
+              "passed": 6
+            },
             "k17scope1": {
               "passed": 6
             }
@@ -5120,6 +5315,9 @@
               "passed": 6
             },
             "k17cardversion4": {
+              "passed": 6
+            },
+            "k17countcard2": {
               "passed": 6
             }
           }
@@ -5195,8 +5393,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 29,
-          "failed": 19
+          "failed": 19,
+          "passed": 29
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -5231,6 +5429,9 @@
               "failed": 2,
               "passed": 4
             },
+            "k17countcard2": {
+              "passed": 6
+            },
             "k17scope1": {
               "failed": 2,
               "passed": 4
@@ -5246,6 +5447,9 @@
             "k17cardversion4": {
               "failed": 2,
               "passed": 4
+            },
+            "k17countcard2": {
+              "passed": 6
             }
           }
         },
@@ -5260,8 +5464,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 6
+          "passed": 6,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5287,6 +5491,9 @@
             "k17cardversion4": {
               "passed": 6
             },
+            "k17countcard2": {
+              "passed": 6
+            },
             "k17scope1": {
               "passed": 6
             }
@@ -5299,6 +5506,9 @@
               "passed": 6
             },
             "k17cardversion4": {
+              "passed": 6
+            },
+            "k17countcard2": {
               "passed": 6
             }
           }
@@ -5425,6 +5635,9 @@
             "k17cardversion4": {
               "passed": 12
             },
+            "k17countcard2": {
+              "passed": 12
+            },
             "k17scope1": {
               "passed": 12
             }
@@ -5437,6 +5650,9 @@
               "passed": 12
             },
             "k17cardversion4": {
+              "passed": 12
+            },
+            "k17countcard2": {
               "passed": 12
             }
           }
@@ -5470,6 +5686,9 @@
             "k17cardversion4": {
               "passed": 12
             },
+            "k17countcard2": {
+              "passed": 12
+            },
             "k17scope1": {
               "passed": 12
             }
@@ -5482,6 +5701,9 @@
               "passed": 12
             },
             "k17cardversion4": {
+              "passed": 12
+            },
+            "k17countcard2": {
               "passed": 12
             }
           }
@@ -5507,6 +5729,9 @@
               "failed": 2,
               "passed": 1
             },
+            "k17countcard2": {
+              "passed": 3
+            },
             "k17scope1": {
               "failed": 2,
               "passed": 1
@@ -5530,6 +5755,9 @@
             "k17cardversion4": {
               "failed": 2,
               "passed": 1
+            },
+            "k17countcard2": {
+              "passed": 3
             }
           }
         },
@@ -5568,8 +5796,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 16,
-          "failed": 4
+          "failed": 4,
+          "passed": 16
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -5603,6 +5831,9 @@
             "k17cardversion4": {
               "passed": 12
             },
+            "k17countcard2": {
+              "passed": 12
+            },
             "k17scope1": {
               "passed": 12
             }
@@ -5615,6 +5846,9 @@
               "passed": 12
             },
             "k17cardversion4": {
+              "passed": 12
+            },
+            "k17countcard2": {
               "passed": 12
             }
           }
@@ -6125,8 +6359,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 3,
-          "failed": 23
+          "failed": 23,
+          "passed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6217,8 +6451,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 2,
-          "passed": 6
+          "passed": 6,
+          "failed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6234,7 +6468,19 @@
       "具名见证": {
         "tests/test_execution_authorization.py::test_authorized_original_normal_count_still_runs_native_method_and_once_review": {
           "收集节点数": 0,
-          "本轮定点结果": {}
+          "本轮定点结果": {},
+          "核对承接": {
+            "当前程序": "tests/test_n2_consultation_review_boundary.py::test_original_count_uses_host_grant_exact_source_and_one_review",
+            "核对范围": "原问十二行、实际来源和描述回执、一次审核、direct／SDK 各流及非流；独立 C14 按设计退出。",
+            "定点结果": {
+              "k17countcard3": {
+                "passed": 4
+              },
+              "k17grantcount1": {
+                "passed": 4
+              }
+            }
+          }
         },
         "tests/test_execution_authorization.py::test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allowance": {
           "收集节点数": 0,
@@ -6596,8 +6842,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 2,
-          "failed": 2
+          "failed": 2,
+          "passed": 2
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -6787,8 +7033,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 5,
-          "failed": 3
+          "failed": 3,
+          "passed": 5
         },
         "收集而未到达": 0,
         "缺原函数数": 3
@@ -6933,8 +7179,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 9,
-          "passed": 3
+          "passed": 3,
+          "failed": 9
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7222,6 +7468,9 @@
               "failed": 6,
               "passed": 15
             },
+            "k17countcard2": {
+              "passed": 21
+            },
             "k17scope1": {
               "failed": 6,
               "passed": 15
@@ -7237,6 +7486,9 @@
             "k17cardversion4": {
               "failed": 6,
               "passed": 15
+            },
+            "k17countcard2": {
+              "passed": 21
             }
           }
         },
@@ -7252,6 +7504,9 @@
             "k17cardversion4": {
               "passed": 8
             },
+            "k17countcard2": {
+              "passed": 8
+            },
             "k17scope1": {
               "passed": 8
             }
@@ -7264,6 +7519,9 @@
               "passed": 8
             },
             "k17cardversion4": {
+              "passed": 8
+            },
+            "k17countcard2": {
               "passed": 8
             }
           }
@@ -7281,6 +7539,9 @@
               "failed": 2,
               "passed": 4
             },
+            "k17countcard2": {
+              "passed": 6
+            },
             "k17scope1": {
               "failed": 2,
               "passed": 4
@@ -7296,6 +7557,9 @@
             "k17cardversion4": {
               "failed": 2,
               "passed": 4
+            },
+            "k17countcard2": {
+              "passed": 6
             }
           }
         },
@@ -7753,8 +8017,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 3,
-          "passed": 5
+          "passed": 5,
+          "failed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -7855,8 +8119,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 10,
           "skipped": 4,
+          "passed": 10,
           "failed": 2
         },
         "收集而未到达": 0,
@@ -8444,8 +8708,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 9,
-          "passed": 18
+          "passed": 18,
+          "failed": 9
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8639,8 +8903,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 4,
-          "failed": 3
+          "failed": 3,
+          "passed": 4
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -8914,8 +9178,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 17,
-          "passed": 6
+          "passed": 6,
+          "failed": 17
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -9719,8 +9983,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 115,
-          "passed": 125
+          "passed": 125,
+          "failed": 115
         },
         "收集而未到达": 0,
         "缺原函数数": 2
@@ -9851,8 +10115,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 27,
-          "passed": 1
+          "passed": 1,
+          "failed": 27
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -10193,9 +10457,33 @@
         "tests/test_slice3_hypotheses.py::test_original_h12_real_competitors_have_specific_distinguishing_steps_in_body": {
           "收集节点数": 5,
           "本轮定点结果": {
+            "k17hyprelation1": {
+              "failed": 4,
+              "passed": 1
+            },
+            "k17hyprelation2": {
+              "failed": 4,
+              "passed": 1
+            },
+            "k17hyprelation3": {
+              "passed": 5
+            },
             "k17scope3": {
               "failed": 4,
               "passed": 1
+            }
+          },
+          "同函数含后续参数的各批定点结果": {
+            "k17hyprelation1": {
+              "failed": 4,
+              "passed": 1
+            },
+            "k17hyprelation2": {
+              "failed": 4,
+              "passed": 1
+            },
+            "k17hyprelation3": {
+              "passed": 5
             }
           }
         },
@@ -10484,8 +10772,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "passed": 5,
-          "failed": 4
+          "failed": 4,
+          "passed": 5
         },
         "收集而未到达": 0,
         "缺原函数数": 1
@@ -10543,8 +10831,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 3,
-          "passed": 5
+          "passed": 5,
+          "failed": 3
         },
         "收集而未到达": 0,
         "缺原函数数": 4
@@ -10610,8 +10898,8 @@
       },
       "具名原节点定点核对": {
         "已运行": {
-          "failed": 6,
-          "passed": 8
+          "passed": 8,
+          "failed": 6
         },
         "收集而未到达": 0,
         "缺原函数数": 0
@@ -10900,6 +11188,15 @@
         "tests/test_trusted_publication_runtime.py::test_requested_hypothesis_state_and_gap_are_public_and_cannot_be_replaced_by_slope[old_version]"
       ],
       "上述节点本轮定点结果": {
+        "k17hyprelation1": {
+          "failed": 4
+        },
+        "k17hyprelation2": {
+          "failed": 4
+        },
+        "k17hyprelation3": {
+          "passed": 4
+        },
         "k17scope3": {
           "failed": 4
         },
@@ -10939,7 +11236,17 @@
           "调用行": [
             111
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17hyprelation1": {
+              "passed": 1
+            },
+            "k17hyprelation2": {
+              "passed": 1
+            },
+            "k17hyprelation3": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_native_publication_time_series.py::test_time_series_explicit_column_identity_and_alias_conflict_refuse": {
           "调用行": [
@@ -11317,6 +11624,12 @@
         "k17costresume1": {
           "passed": 3
         },
+        "k17countcard1": {
+          "passed": 2
+        },
+        "k17countcard2": {
+          "passed": 78
+        },
         "k17history1": {
           "passed": 2
         },
@@ -11379,6 +11692,9 @@
             "k17cardversion4": {
               "passed": 6
             },
+            "k17countcard2": {
+              "passed": 6
+            },
             "k17scope1": {
               "passed": 6
             }
@@ -11400,6 +11716,9 @@
             },
             "k17cardversion4": {
               "failed": 2
+            },
+            "k17countcard2": {
+              "passed": 2
             }
           }
         },
@@ -12250,13 +12569,33 @@
           "调用行": [
             93
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17hyprelation1": {
+              "passed": 1
+            },
+            "k17hyprelation2": {
+              "passed": 1
+            },
+            "k17hyprelation3": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_hypotheses.py::test_original_annotations_leave_full_statements_for_the_one_actual_review": {
           "调用行": [
             168
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17hyprelation1": {
+              "passed": 15
+            },
+            "k17hyprelation2": {
+              "passed": 15
+            },
+            "k17hyprelation3": {
+              "passed": 15
+            }
+          }
         },
         "tests/test_native_input_fields.py::test_invalid_explicit_input_does_not_execute_or_poison_next_call": {
           "调用行": [
@@ -14747,11 +15086,23 @@
         "k17branch4": {
           "failed": 1
         },
+        "k17countcard2": {
+          "passed": 1
+        },
         "k17diag4": {
           "failed": 1
         },
         "k17history1": {
           "passed": 2
+        },
+        "k17hyprelation1": {
+          "failed": 4
+        },
+        "k17hyprelation2": {
+          "failed": 4
+        },
+        "k17hyprelation3": {
+          "passed": 4
         },
         "k17inline3": {
           "failed": 1,
@@ -15148,7 +15499,11 @@
           "调用行": [
             194
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17countcard3": {
+              "passed": 1
+            }
+          }
         },
         "tests/test_native_business_contracts.py::test_program_proposal_rejection_preserves_original_owner_and_correction_budget": {
           "调用行": [
@@ -16975,6 +17330,12 @@
         "k17cardversion4": {
           "failed": 75
         },
+        "k17countcard1": {
+          "passed": 2
+        },
+        "k17countcard2": {
+          "passed": 75
+        },
         "k17previewconfirm1": {
           "failed": 4
         },
@@ -17782,8 +18143,20 @@
         "k17costresume1": {
           "passed": 3
         },
+        "k17countcard2": {
+          "passed": 4
+        },
         "k17history1": {
           "passed": 2
+        },
+        "k17hyprelation1": {
+          "failed": 4
+        },
+        "k17hyprelation2": {
+          "failed": 4
+        },
+        "k17hyprelation3": {
+          "passed": 4
         },
         "k17joint0": {
           "passed": 3
@@ -18413,6 +18786,9 @@
         "tests/test_publication_runtime_files.py::test_file_delivery_rejects_tampered_receipt_range_permission_and_source[source]"
       ],
       "上述节点本轮定点结果": {
+        "k17countcard3": {
+          "passed": 2
+        },
         "k17scope3": {
           "failed": 4
         }
@@ -18836,9 +19212,19 @@
         },
         "tests/test_hypotheses.py::test_original_annotations_leave_full_statements_for_the_one_actual_review": {
           "调用行": [
-            193
+            195
           ],
-          "本批结果": {}
+          "本批结果": {
+            "k17hyprelation1": {
+              "passed": 15
+            },
+            "k17hyprelation2": {
+              "passed": 15
+            },
+            "k17hyprelation3": {
+              "passed": 15
+            }
+          }
         },
         "tests/test_publication_runtime_semantics.py::test_original_table_formula_and_chart_contract_after_load_keeps_all_deliveries": {
           "调用行": [
@@ -19067,6 +19453,9 @@
         },
         "k17branch4": {
           "failed": 1
+        },
+        "k17countcard2": {
+          "passed": 1
         },
         "k17scope2": {
           "failed": 2
@@ -20402,8 +20791,20 @@
         "k17costresume1": {
           "passed": 3
         },
+        "k17countcard2": {
+          "passed": 3
+        },
         "k17diag4": {
           "failed": 1
+        },
+        "k17hyprelation1": {
+          "failed": 4
+        },
+        "k17hyprelation2": {
+          "failed": 4
+        },
+        "k17hyprelation3": {
+          "passed": 4
         },
         "k17inline3": {
           "failed": 1,
@@ -23522,6 +23923,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "failed",
+          "k17countcard2": "passed",
           "k17scope1": "failed"
         }
       },
@@ -23534,6 +23936,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "failed",
+          "k17countcard2": "passed",
           "k17scope1": "failed"
         }
       },
@@ -23546,6 +23949,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23558,6 +23962,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "failed",
+          "k17countcard2": "passed",
           "k17scope1": "failed"
         }
       },
@@ -23570,6 +23975,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "failed",
+          "k17countcard2": "passed",
           "k17scope1": "failed"
         }
       },
@@ -23582,6 +23988,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23594,6 +24001,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23606,6 +24014,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23618,6 +24027,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23672,6 +24082,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23684,6 +24095,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23696,6 +24108,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23708,6 +24121,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23720,6 +24134,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23732,6 +24147,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23744,6 +24160,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23756,6 +24173,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23768,6 +24186,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23780,6 +24199,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "failed",
+          "k17countcard2": "passed",
           "k17scope1": "failed"
         }
       },
@@ -23792,6 +24212,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "failed",
+          "k17countcard2": "passed",
           "k17scope1": "failed"
         }
       },
@@ -23804,6 +24225,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23816,6 +24238,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23828,6 +24251,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23840,6 +24264,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -23853,7 +24278,8 @@
           "k17cardgroup2": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "passed"
+          "k17cardversion4": "passed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -23866,7 +24292,8 @@
           "k17cardgroup2": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "passed"
+          "k17cardversion4": "passed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -23879,7 +24306,8 @@
           "k17cardgroup2": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "passed"
+          "k17cardversion4": "passed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -23892,7 +24320,8 @@
           "k17cardgroup2": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "failed"
+          "k17cardversion4": "failed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -23905,7 +24334,8 @@
           "k17cardgroup2": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "failed"
+          "k17cardversion4": "failed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -23918,7 +24348,8 @@
           "k17cardgroup2": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "failed"
+          "k17cardversion4": "failed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -23931,7 +24362,8 @@
           "k17cardgroup2": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "passed"
+          "k17cardversion4": "passed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -23944,7 +24376,8 @@
           "k17cardgroup2": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "passed"
+          "k17cardversion4": "passed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -23957,7 +24390,8 @@
           "k17cardgroup2": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "passed"
+          "k17cardversion4": "passed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -23969,7 +24403,8 @@
           "k17cardgroup1": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "failed"
+          "k17cardversion4": "failed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -23981,7 +24416,8 @@
           "k17cardgroup1": "passed",
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
-          "k17cardversion4": "failed"
+          "k17cardversion4": "failed",
+          "k17countcard2": "passed"
         }
       },
       {
@@ -24007,6 +24443,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "failed",
+          "k17countcard2": "passed",
           "k17scope1": "failed"
         }
       },
@@ -24019,6 +24456,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "failed",
+          "k17countcard2": "passed",
           "k17scope1": "failed"
         }
       },
@@ -24031,6 +24469,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24043,6 +24482,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24055,6 +24495,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24067,6 +24508,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24079,6 +24521,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24091,6 +24534,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24103,6 +24547,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24115,6 +24560,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24127,6 +24573,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24139,6 +24586,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24151,6 +24599,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24163,6 +24612,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24175,6 +24625,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24187,6 +24638,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24199,6 +24651,7 @@
           "k17cardgroup3": "passed",
           "k17cardgroup6": "passed",
           "k17cardversion4": "passed",
+          "k17countcard2": "passed",
           "k17scope1": "passed"
         }
       },
@@ -24761,8 +25214,8 @@
           "failed": 14
         },
         "k17cardgroup4": {
-          "passed": 8,
-          "failed": 6
+          "failed": 6,
+          "passed": 8
         },
         "k17cardgroup5": {
           "passed": 10,
@@ -24783,12 +25236,12 @@
           "failed": 3
         },
         "k17catalog1": {
-          "failed": 1,
-          "passed": 2
+          "passed": 2,
+          "failed": 1
         },
         "k17catalog2": {
-          "failed": 1,
-          "passed": 2
+          "passed": 2,
+          "failed": 1
         },
         "k17catalog3": {
           "passed": 3
@@ -24806,11 +25259,29 @@
         "k17costresume1": {
           "passed": 3
         },
+        "k17countcard1": {
+          "passed": 2
+        },
+        "k17countcard2": {
+          "passed": 79
+        },
+        "k17countcard3": {
+          "passed": 2
+        },
         "k17diag4": {
           "failed": 1
         },
         "k17history1": {
           "passed": 2
+        },
+        "k17hyprelation1": {
+          "failed": 4
+        },
+        "k17hyprelation2": {
+          "failed": 4
+        },
+        "k17hyprelation3": {
+          "passed": 4
         },
         "k17inline3": {
           "failed": 1,
@@ -24826,8 +25297,8 @@
           "failed": 1
         },
         "k17owners1": {
-          "passed": 3,
-          "failed": 2
+          "failed": 2,
+          "passed": 3
         },
         "k17previewconfirm1": {
           "failed": 18
@@ -24836,8 +25307,8 @@
           "passed": 7
         },
         "k17quote0": {
-          "passed": 2,
-          "failed": 3
+          "failed": 3,
+          "passed": 2
         },
         "k17quote1": {
           "passed": 15,
@@ -24865,8 +25336,8 @@
           "failed": 2
         },
         "k17retain2": {
-          "failed": 2,
-          "passed": 2
+          "passed": 2,
+          "failed": 2
         },
         "k17retain5": {
           "passed": 4
@@ -24905,8 +25376,8 @@
           "passed": 13
         },
         "k17sourcewindowall1": {
-          "failed": 3,
-          "passed": 3
+          "passed": 3,
+          "failed": 3
         },
         "k17window1": {
           "failed": 1
@@ -25159,6 +25630,25 @@
         "passed": 9
       }
     },
+    "k17countcard1": {
+      "位置": "tmp/r/k17countcard1/result.json",
+      "各节点终态": {
+        "passed": 3,
+        "failed": 1
+      }
+    },
+    "k17countcard2": {
+      "位置": "tmp/r/k17countcard2/result.json",
+      "各节点终态": {
+        "passed": 217
+      }
+    },
+    "k17countcard3": {
+      "位置": "tmp/r/k17countcard3/result.json",
+      "各节点终态": {
+        "passed": 39
+      }
+    },
     "k17curve1": {
       "位置": "tmp/r/k17curve1/result.json",
       "各节点终态": {
@@ -25175,6 +25665,12 @@
       "位置": "tmp/r/k17diag4/result.json",
       "各节点终态": {
         "failed": 1
+      }
+    },
+    "k17grantcount1": {
+      "位置": "tmp/r/k17grantcount1/result.json",
+      "各节点终态": {
+        "passed": 6
       }
     },
     "k17groups0": {
@@ -25213,6 +25709,26 @@
       "位置": "tmp/r/k17history1/result.json",
       "各节点终态": {
         "passed": 7
+      }
+    },
+    "k17hyprelation1": {
+      "位置": "tmp/r/k17hyprelation1/result.json",
+      "各节点终态": {
+        "passed": 18,
+        "failed": 4
+      }
+    },
+    "k17hyprelation2": {
+      "位置": "tmp/r/k17hyprelation2/result.json",
+      "各节点终态": {
+        "passed": 19,
+        "failed": 4
+      }
+    },
+    "k17hyprelation3": {
+      "位置": "tmp/r/k17hyprelation3/result.json",
+      "各节点终态": {
+        "passed": 23
       }
     },
     "k17inline3": {
@@ -25473,15 +25989,13 @@
       "failed": 573,
       "skipped": 5
     },
-    "原名缺位且已定位具名承接": 14,
+    "原名缺位且已定位具名承接": 16,
     "原名缺位且仍待逐断言承接": [
       "tests/test_analysis_quality_guard_scope.py::test_finalization_discards_unexecuted_tool_markup_then_allows_one_direct_answer",
       "tests/test_analysis_quality_guard_scope.py::test_finalization_tool_markup_recovery_is_bounded",
-      "tests/test_execution_authorization.py::test_authorized_original_normal_count_still_runs_native_method_and_once_review",
       "tests/test_execution_authorization.py::test_original_consultation_bad_proposals_cannot_dispatch_before_registry",
       "tests/test_execution_authorization.py::test_pre_main_post_share_the_original_physical_ledger_and_no_new_retry_allowance",
       "tests/test_export_projection_roundtrip.py::test_public_history_and_both_export_scopes_share_confirmation_and_charts",
-      "tests/test_hypotheses.py::TestHypothesisRelations::test_h12_prompt_brief_marks_open_alternatives_without_fabricated_exclusion",
       "tests/test_hypothesis_delivery_lifecycle.py::test_current_hypothesis_task_reads_distinct_same_business_requirement_actual_receipt",
       "tests/test_hypothesis_delivery_lifecycle.py::test_reviewed_hypothesis_plan_applicability_reaches_task_and_normal_continuation",
       "tests/test_output_rendering_contracts.py::test_static_failure_is_receipted_once_and_exported_as_partial",
@@ -26781,7 +27295,7 @@
     "docs/product/2026-11-11-context-and-multiturn-requirements.md": "a53b2bbb2510346dab149c44264ad1d198adb70b233355b71334123ef7aa5b5c",
     "docs/product/data-agent-product-requirements.md": "363c928b676f39ae3cd121bbf77739d970e4216353d6b55116176de0fc03999d",
     "docs/product/trusted-answer-publication-requirements.md": "80ad9a261eb8f489bed15510cb41351d03a8251c33a5c2beb86c769716fd289c",
-    "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md": "93a0a7f50b0177b3986ce1b5bc519ebd46adddac7e5296be31f4fa427c696bda",
+    "docs/superpowers/plans/2026-11-04-requirements-convergence-plan.md": "ceb249b27393d88cb614d372883bb11c6a65acdf40df0d2c9a6a21ef53a85f9d",
     "docs/superpowers/specs/2026-11-16-full-user-chain-repair-design.md": "19a03feddd94dd74b765c3fcf9c8f2e1c66891e9bae8ce091c3f9716209c16da",
     "docs/superpowers/specs/2026-11-18-n2c-core-delivery-improvement-design.md": "8e45e060d5d9d2f687f5674fccfc66fa4d0aa9b492a0fdc5a082786a83bdc0da",
     "docs/superpowers/validation/2026-09-06-analysis-value-preservation-acceptance.md": "6e2fefc01f6a94deea842507e652713e3dc7d4c8bca67e1921f6f240c6537ab7",

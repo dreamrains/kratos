@@ -285,3 +285,37 @@ def test_original_orders999_response_alone_never_authorizes_publication(engine,r
     assert len(read_original_frame(loop,'orders'))==12
     assert all(r['status']!='answered' for r in loop._accepted_answer['requirement_outcomes'])
     assert not loop.context.analysis_state.tool_receipts
+
+
+@pytest.mark.parametrize("route", ["direct", "sdk"])
+@pytest.mark.parametrize("streaming", [False, True])
+def test_original_count_uses_host_grant_exact_source_and_one_review(engine, route, streaming):
+    from tests.support.publication_runtime import AppClient, published_refs
+    from tests.test_n2_multiturn_context import fixed_client
+    from tests.test_native_business_contracts import seed
+
+    prompt = "请计算 orders 的实际记录数。"
+    loop, _ = engine
+    seed(loop, datasets=tuple(loop.context.workspace.list_datasets()))
+    args = {"name": "orders", "record_count": True, "sum_columns": []}
+    author = AppClient(loop, "describe_dataset", args)
+    declare_review_original(author, original=prompt)
+    requests = []
+    client = fixed_client(author, requests) if route == "sdk" else author
+    body, events = turn(loop, prompt, client, streaming)
+    answer = loop._accepted_answer
+    assert body == answer["body"] and "12" in body
+    assert answer["audit_status"] == "reviewed" and len(author.native.audit_requests) == 1
+    assert [row["status"] for row in answer["requirement_outcomes"]] == ["answered"]
+    receipt, = [r for r in loop.context.analysis_state.tool_receipts if r["tool_name"] == "describe_dataset"]
+    assert receipt["arguments"] == args
+    shown, = [c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer, "claim")]
+    assert shown["value"] == 12 and shown["label"] == "记录数"
+    assert [r["receipt_id"] for r in shown["basis_refs"]] == [receipt["id"]]
+    owner, = [r for r in loop.context.analysis_state.answer_requirements if r.get("request_root")]
+    assert owner["original_text"] == prompt
+    assert owner["source_data_identities"]["orders"] == loop.context.workspace._publication_data_identity("orders")
+    if route == "sdk":
+        assert requests[-1]["purpose"] == "publication_review"
+        assert {row["purpose"] for row in requests} == {"main", "publication_review"}
+    assert not [e for e in events if e["type"] in {"error", "suspended"}]

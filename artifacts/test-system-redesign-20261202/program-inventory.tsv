@@ -95,7 +95,7 @@ tests/test_confirmation_decision.py	d42d71e4b14ddb953122683435616520941ce119	20	
 tests/test_confirmation_models.py	e632723a5d07e56dbd57ed2c42ef94508f7f45b5	9	0		9	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_confirmation_policy.py	bd2b3d7feea825c8eb198f075de076b4f860bc04	13	0		13	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_confirmation_result_references.py	74bf573fca5e8372259571911fe63091b4011e58	1	0		8	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
-tests/test_confirmation_runtime.py	5e5fbf5a2d45c9526315f5314f10e752694a6735	52	75	IC-B04 IC-Q11 IC-Q12 IC-R01 IC-R02 IC-R03 IC-R05 IC-R06 IC-R09	197	75	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17cardgroup6 在实际接线核 195 过、2 败；两路不相干时间窗反例待裁决。
+tests/test_confirmation_runtime.py	5e5fbf5a2d45c9526315f5314f10e752694a6735	52	75	IC-B04 IC-Q11 IC-Q12 IC-R01 IC-R02 IC-R03 IC-R05 IC-R06 IC-R09	197	75	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17cardgroup6 在实际接线核 195 过、2 败；原两路作者失败已实录，核 orders 当前身份、通配权限无效与单卡；HTTP 正反例与恢复见 test_shared_contract_normal_chains。
 tests/test_confirmation_service.py	3bfa22e4a948d93ab5beb66f79e9e7748018532e	30	0		46	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_confirmation_session_api.py	6e1b72fbfd2dc174429dbc0d64369a0b762ed33b	8	0		18	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_confirmation_statistical_scope.py	ccbdaab53d9d144019c57da4bfbcf1113c6c87f8	1	4		4	4	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
@@ -125,7 +125,7 @@ tests/test_generic_round_stop.py	2fcf21696bdc34540acd8f556bb98dc17b4aff8c	1	0		1
 tests/test_global_capabilities.py	fd8e0bb37ea9e9ddf6e61791d2918f9bd16ebb01	4	0		4	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_golden_scenarios.py	0dd54cc34788b7972c47a509432e89db6f0039ed	4	3		4	3	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_host_source_grant.py	4f43ed7d26ad24a9225b2cef79e80778cc0a9652	12	0		12	0	保留独有见证	首轮实际票据、未加载历史票据在后续准确获取，宿主未额外调用授权模型
-tests/test_hypotheses.py	cce9af456caa9de9cfc69908eeaf41d8ea68e088	3	0		17	0	保留独有见证	竞争假设原命题和来源版；测量存在不能证明命题
+tests/test_hypotheses.py	cce9af456caa9de9cfc69908eeaf41d8ea68e088	3	0		17	0	保留独有见证	竞争假设原命题和来源版；测量存在不能证明命题H12 原差值 112、主命题回执及竞争解释未决见 k17hyprelation3。
 tests/test_hypothesis_delivery_lifecycle.py	cb0847e7d3d8b6196e168863dc957f1e5111d696	9	3	CP-AC05	14	7	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17owners1、k17retain5 核所选窗口、证据失效和独立命题在提交前丢图后恢复
 tests/test_inline_reference_review.py	5c3863ec46669e5838473ee23e58ac1c409f0250	14	0		22	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_interaction.py	227ab6dd3b5d45273a4b49bd1bfa1ebc7c10fb19	49	10		49	10	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
@@ -146,7 +146,7 @@ tests/test_n2_audit_purpose_budget.py	8ab0fd9a6d711aebf815da322920b7e65716d7ae	4
 tests/test_n2_baseline_manifest_cache.py	e9d919fed25192ddfe324bc4a6322c808fcba48d	1	0		1	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_n2_candidate_pool.py	591e5b10c60a6c9b33eddfa59a65fb6de38a9fd4	4	0		4	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_n2_composition_handoff.py	b5c594f037807dc49c7577214edf3fb75cb04b4e	4	3		7	4	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
-tests/test_n2_consultation_review_boundary.py	8907c067ba264c2714c97d9c6b9d852a00f77009	12	2		31	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_n2_consultation_review_boundary.py	8907c067ba264c2714c97d9c6b9d852a00f77009	12	2		31	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障原十二行计数沿 direct／SDK、流／非流四入口核当前源、真实回执、一次审核与正式答复。
 tests/test_n2_current_contract_journeys.py	c9feac9f9893a07a9c568d346b25d100bd01fe93	2	5		5	5	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_n2_current_evidence.py	c7f2de2ce2cbeef75ebb1677e9903111e9ac0965	10	5		15	3	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_n2_duty_review_entry.py	8fe7063d40f63e20b41e459d108d764c91acf05d	2	1		5	3	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
@@ -336,7 +336,7 @@ tests/test_sdk_metrics_no_author_swap.py	b33a14f1bf5af82afc0386a5aa0720ac6f7e61e
 tests/test_session_branch_semantics.py	a4f073fd3be4403983b02cf203647341b4a08d02	11	0		11	0	逐原见证判定	父答、业务副作用、确认及分支独立承接；分支继续请求 B 与冷恢复
 tests/test_session_operations_and_display.py	771242c4b7b53a29b459f273ae04f2158f480d32	5	0		5	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_session_restore_boundaries.py	167736e381269c14fc4287c55fc49efd1245549c	6	0		11	4	逐原见证判定	CLI 压缩前后原问与确认同轮；忙态拒绝两种分支命令；四种无身份旧来源只读且零重新加载
-tests/test_shared_contract_normal_chains.py	4761873d272e191466af88eac063bd2689dfbbd9	7	4		18	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；两版原 CSV、六日均值 30、独立审核与改写冷读；三源成本未知／零／漏交净值和预览 SSE 披露见 k17sourcebundle2。
+tests/test_shared_contract_normal_chains.py	4761873d272e191466af88eac063bd2689dfbbd9	7	4		18	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；两版原 CSV、六日均值 30、独立审核与改写冷读；三源成本未知／零／漏交净值和预览 SSE 披露见 k17sourcebundle2。同一七行数据与原计数问分别核直接交付、无关卡首答失败、过期版本拒绝与合法恢复重送一次。
 tests/test_shared_responsibility.py	245146eaa53eac0ce8db6bf08b5ce40d8db5ad13	10	11		25	11	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_shared_responsibility_driver.py	f9756914981cd91b57e554cef67e495ce4d40682	4	0		4	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_single_review_v8.py	61a980e2135bf09cd16a10eb69033fd82abf7062	9	0		20	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
@@ -344,7 +344,7 @@ tests/test_six_source_alignment.py	7ef3238dd1176991bd4f1733022f454c0d1a6600	4	0	
 tests/test_slice1_r07_single_file_contract.py	169cde79d1e02916579d1fcc669c12bae95f7ea5	4	2		4	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_slice2_workspace_versions.py	5e060aff63b51f748be5e8d664381b7aa16df3b9	23	2		67	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_slice3_exact_calculations.py	66ad33d69deb689eefa80b6e2aef68b6f7739533	8	30	CP-AC07 CP-AC09 CP-AC10 CP-AC21 CP-AC22 CP-AC23 CP-AC24 CP-AC26 CP-AC29	49	38	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障　k17groups3 承接 CP-AC12 两个组件入口和正常 HTTP 的150组、容量、分页、换版和未知计数。其余原精算见证仍按逐节点结果。　原人数、百分点／相对变化及引文更正改走一次审核；联合故障保伪协议、独立合计、未知和 D7 原观测。见执行归档。
-tests/test_slice3_hypotheses.py	9e24f5f484e3fa72b4b9a1c57a248e0856b5e300	9	4	CP-AC32 VP-H12	36	7	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_slice3_hypotheses.py	9e24f5f484e3fa72b4b9a1c57a248e0856b5e300	9	4	CP-AC32 VP-H12	36	7	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障原 H12 五种入口与来源条件核实际区分动作、证据限制、正式正文与冷读。
 tests/test_slice3_inference_limits.py	51d6919b1ffe11af66aa43da06d98f3b991dd3ee	10	28	CP-AC06 CP-AC21 IC-S01 IC-S02 VP-B06 VP-C01 VP-C02 VP-C03 VP-C04 VP-E10 VP-N01 VP-N02 VP-N03 VP-N04 VP-N05 VP-N06 VP-N07 VP-N08 VP-N09 VP-N11 VP-N12	49	33	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_slice3_method_tools.py	4501771918f07c5903beb366c2c61c49db112565	22	29	CP-AC15 IC-M10 IC-Q13 VP-I10 VP-I12	139	81	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17curve2 核 F2 两种布局、权重、成熟与零值共 48 组的整曲线／单点独立样本口径
 tests/test_slice3_publication.py	0d57f014300e1f9c519a5db9e9252d008b031934	18	39	CP-AC01 CP-AC02 CP-AC03 CP-AC13 CP-AC16 CP-AC18 CP-AC19 CP-AC27 CP-AC30 CP-AC31 CP-AC33 CP-AC35 CP-AC37 IC-S03 IC-S04 IC-S06 VP-A01 VP-A02 VP-A03 VP-A04 VP-A05 VP-A06 VP-A07 VP-A08 VP-B01 VP-B05 VP-B06 VP-E09 VP-S07 VP-U05 VP-U07	64	43	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障

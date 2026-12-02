@@ -36,6 +36,7 @@ def engine(tmp_path,monkeypatch):
 
 
 _INPUTS = {
+    "orders.csv": b'day,amount\n2026-10-01,10\n2026-10-02,10\n2026-10-03,10\n2026-10-04,10\n2026-10-05,10\n2026-10-06,10\n2026-10-07,10\n',
     "orders-v1.csv": (b"day,amount\n2026-09-01,10\n2026-09-02,10\n2026-09-03,10\n"
                       b"2026-09-04,10\n2026-09-05,10\n2026-09-06,10\n2026-09-07,20\n"
                       b"2026-09-08,20\n2026-09-09,20\n2026-09-10,20\n2026-09-11,20\n2026-09-12,20\n"),
@@ -48,6 +49,7 @@ _INPUTS = {
     "voucher-zero.csv": b"day,cost\n2026-09-01,10\n2026-09-02,0\n",
 }
 _INPUT_SHA = {
+    "orders.csv": "1f918c6bfd1e48e27fc9eeb17d071493e21f5d41ea8fca8eb2759624f1002bb5",
     "orders-v1.csv": "b576217082fcd6f9abb2eaf88054c71299c8a69a70461446eb8ffbdf46cb1078",
     "orders-v2.csv": "c8ba84543382724ad00e79e38d3bee60e37a6b4dc93726cbaf0de68bd0b2fd87",
     "sales.csv": "b75802773094c9414d3edb71aea8f783ce7fe178ae155283234cad8340533210",
@@ -549,6 +551,77 @@ _COUNT_ARGS = {"name": "orders", "record_count": True, "sum_columns": ["amount"]
 def _count_checks(mean):
     return [_claim("记录数", "orders", "rows", 12),
             _claim("amount均值", "orders", "mean", mean, metric="amount")]
+
+
+@pytest.mark.parametrize("unnecessary_card", [False, True], ids=["count", "author_asks_window"])
+def test_full_table_count_with_original_time_window_counterexample(engine, tmp_path, unnecessary_card):
+    from data_agent.session.history import load_session
+    from tests.support.publication_runtime import published_refs
+
+    _, cfg = engine
+    prompt = "仅计算orders全表记录数，不筛选时间。"
+    sid = "original_count"
+    source = _raw("orders.csv")
+    count_args = {"name": "orders", "record_count": True}
+    actions = [("start_analysis", {"datasets": ["orders"]})]
+    question = {"question": "所有操作都必须先选近7天或近30天窗口？", "confirmation_type": "time_window",
+                "options": [{"label": "近7天", "value": "window7"}, {"label": "近30天", "value": "window30"}],
+                "dataset_ref": "another_session/private", "affected_operations": ["*"], "blocked_surfaces": ["*"]}
+    if unnecessary_card:
+        actions.append(("ask_user_question", {"questions": json.dumps([question], ensure_ascii=False),
+                                             "confirmation_type": "metric_scope"}))
+    actions.append(("describe_dataset", count_args))
+    author = _Main(actions, [_COUNT_FILTERS[0]])
+    reviewer = _Reviewer(prompt, [_claim("记录数", "orders", "rows", 7)],
+                         ("tool_search", "load_data", "start_analysis", "describe_dataset"))
+    app, manager = _app(author, reviewer)
+    with app.test_client() as http:
+        ticket = _upload(http, "orders.csv")
+        author.tickets = {"orders": ticket}
+        events = _events(http.post("/api/chat", json={"session_id": sid, "message": prompt, "uploads": [ticket]}))
+        loop = manager.get(sid)
+        service = confirmation_runtime.confirmation_service(loop)
+        records = service._store(sid).load_records()
+        if unnecessary_card:
+            end, = [value for name, value in events if name == "turn_end"]
+            assert end["status"] == "suspended"
+            record, = records.values()
+            assert record.question == question["question"] and record.status.value == "suspended"
+            assert "ask_user_question" in author.calls and "describe_dataset" not in author.calls
+            assert not reviewer.audit_requests and not any(m.get("answer_ref") for m in load_session(sid)["messages"])
+            _write(tmp_path, "count-author-failure", original=prompt, source=source.decode(), calls=author.calls,
+                   events=events, card=record.to_dict(), review=reviewer.audit_requests, delivery="failed_unnecessary_question")
+            member, = record.resolution_params["question_bindings"]
+            response = [{"question_id": member["question_id"], "question": question["question"],
+                         "answer": "window7", "is_free_input": False}]
+            payload = {"session_id": sid, "confirmation_id": record.confirmation_id, "expected_version": record.version,
+                       "user_response": json.dumps(response, ensure_ascii=False), "idempotency_key": "original_count_once"}
+            stale = _events(http.post("/api/chat/resume", json={**payload, "expected_version": record.version + 1}))
+            assert [row["status"] for kind, row in stale if kind == "turn_end"] == ["failed"]
+            assert service.checkpoint(sid) == record and "describe_dataset" not in author.calls
+            events = _events(http.post("/api/chat/resume", json=payload))
+            loop, saved, answer = _answer(http, manager, sid, events)
+            attempts = list(author.calls)
+            replay = _events(http.post("/api/chat/resume", json=payload))
+            repeated, = [value for name, value in replay if name == "turn_end"]
+            assert repeated["status"] == "completed" and repeated["reply_id"] == saved["reply_id"]
+            assert author.calls == attempts and attempts.count("describe_dataset") == 1
+            assert len(loop.context.analysis_state.accepted_answers) == 1
+            assert service.get(sid, record.confirmation_id).status.value == "resolved"
+            _write(tmp_path, "count-card-recovery", stale=stale, resumed=events, replay=replay,
+                   record=service.get(sid, record.confirmation_id).to_dict(), calls=attempts)
+        else:
+            loop, saved, answer = _answer(http, manager, sid, events)
+            assert not records and "ask_user_question" not in author.calls
+    claim, = [c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer, "claim")]
+    assert claim["target"]["dataset"] == "orders" and claim["target"]["statistic"] == "rows" and claim["value"] == 7
+    assert "7" in answer["body"] and {r["status"] for r in answer["requirement_outcomes"]} == {"answered"}
+    originals = _receipt_originals(loop, cfg, {"orders": ticket}, [("describe_dataset", count_args)])
+    assert originals["originals"][0]["detail"]["shape"]["rows"] == 7
+    evidence = _calls(author, reviewer, pre=0)
+    cold = _cold_refresh_answer(cfg, sid, saved, answer)
+    _write(tmp_path, "count-after-resume" if unnecessary_card else "count-delivered", original=prompt, source=source.decode(), calls=author.calls,
+           events=events, author_and_review=evidence, receipts=originals, answer=answer, cold=cold)
 
 
 @pytest.mark.parametrize('prompt',[

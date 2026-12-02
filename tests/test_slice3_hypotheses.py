@@ -762,9 +762,10 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
         scope, = [r for r in answer['source_snapshot']['requirements'] if r['source_request'] == content]
         assert scope['request_root'] and reviewer.calls == 1
         assert not any(c['target'].get('statistic') == 'hypothesis_status' for c in answer['source_snapshot']['claims'])
-        actual_advice = {span_text(answer, t) for t in answer['render_trace'] if t.get('purpose') == 'conditional_action'
-                         and t['disposition'] == 'accepted'}
-        assert actual_advice == set(advice)
+        expected_text = {limitation, *advice}
+        actual_text = {span_text(answer, row) for row in answer['render_trace']
+                       if row['kind'] == 'text' and row['disposition'] == 'accepted'}
+        assert actual_text == expected_text
         assert '未决' in answer['body'] and '已排除' not in answer['body']
         assert all(statement in answer['body'] for statement in statements)
         assert all(not {'roles_current','candidate_action'}.intersection(item)
@@ -780,7 +781,7 @@ def test_original_h12_real_competitors_have_specific_distinguishing_steps_in_bod
             assert limitation in answer['body']
         cold = _h_original_cold_answer(loop, answer, [*statements, *advice])
         from data_agent.agent.publication.renderer import accepted_render_rows,rendered_text
-        assert {rendered_text(cold,row) for row in accepted_render_rows(cold,{'text'},visible=True) if row.get('purpose')=='conditional_action' and row.get('semantic_reviewed')}==set(advice)
+        assert {rendered_text(cold,row) for row in accepted_render_rows(cold,{'text'},visible=True)} == expected_text
         (tmp_path / 'h12-specific-body.json').write_text(json.dumps(
             {'answer': answer, 'original': content, 'roles': roles, 'requests': requests, 'Provider': 0},
             ensure_ascii=False), 'utf-8')

@@ -1440,12 +1440,11 @@ def test_s3_q12_model_child_fields_do_not_create_host_authority(tmp_path, monkey
 
 
 @pytest.mark.parametrize("route", ["direct", "registry"])
-def test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result(tmp_path,monkeypatch,route):
+def test_unnecessary_window_card_suspends_original_count_without_expanding_permission(tmp_path, monkeypatch, route):
     import json,os
     from pathlib import Path
     from data_agent.agent.context import use_agent_context
     from tests.support.source_units import unit_request as request
-    from data_agent.tools.registry import registry
     loop=_s3_bound_question_fixture(tmp_path,monkeypatch)
     # Replace the fixture's initial declaration before the exercised request;
     # this unit boundary is backed separately by a real upload/AgentLoop chain.
@@ -1461,10 +1460,25 @@ def test_s3_q12_claimed_all_operations_cannot_block_unrelated_fixed_result(tmp_p
                "dataset_ref":"another_session/private", "affected_operations":["*"], "blocked_surfaces":["*"]}
         args={"questions":json.dumps([child],ensure_ascii=False),"confirmation_type":"metric_scope"}
         result = _admitted_question(loop,route,args)
-    out=Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])
-    (out/("q12_irrelevant_"+route+".json")).write_text(json.dumps({"route":route,"requirements":loop.context.analysis_state.answer_requirements,"input":child,"result":vars(result) if hasattr(result,"__dict__") else result,"records":{k:r.to_dict() for k,r in confirmation_runtime.confirmation_service(loop)._store(loop.session_id).load_records().items()},"provider_calls":0},ensure_ascii=False,indent=2,default=str),encoding="utf-8")
-    assert isinstance(result,str),"The model's claimed all-operations dependency cannot suspend an unrelated full-table row count."
-    assert confirmation_runtime.confirmation_service(loop).checkpoint(loop.session_id) is None
+    # The fixed author's unnecessary card fails the original delivery. Its
+    # claimed wildcard and private source must never become host permissions.
+    record = service.checkpoint(loop.session_id)
+    assert record and record.confirmation_id == result.confirmation_id
+    assert record.status.value == "suspended" and record.question == child["question"]
+    member, = record.resolution_params["question_bindings"]
+    params = member["request"]["resolution_params"]
+    binding = params["host_binding"]
+    assert params["affected_operations"] == ["agent_turn"] and not params.get("dataset_ref")
+    assert binding["objects"] == {"orders": loop.context.workspace._publication_data_identity("orders")}
+    assert binding["permission_scope"]["allowed_datasets"] == ["orders"]
+    assert not any(message.get("answer_ref") for message in loop.messages)
+    assert len(service._store(loop.session_id).load_records()) == 1
+    evidence = {"route": route, "original": binding["requirement_sources"][0]["original_text"],
+                "input": child, "result": vars(result), "record": record.to_dict(),
+                "delivery": "failed_unnecessary_question", "provider_calls": 0}
+    out = Path(os.environ["DATA_AGENT_S3_ASK_EVIDENCE"])
+    (out / ("q12_irrelevant_" + route + ".json")).write_text(
+        json.dumps(evidence, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
 
 
 @pytest.mark.parametrize("streaming",[False,True])

@@ -131,7 +131,7 @@ def test_receipt_value_and_version_verify_measurements_without_authorizing_state
 @pytest.mark.parametrize('case',[
     'H01_negated','H04_text_only','H04_identical_text','H05_stale_summary','H05_unrelated','H06_proposed_support',
     'H07_proposed_refutation','H07_no_relation','H08_support_then_refute','H08_refute_then_support',
-    'H09_english','H09_chinese','causal_annotation','wrong_metric','wrong_measurement',
+    'H09_english','H09_chinese','H12_open_alternatives','causal_annotation','wrong_metric','wrong_measurement',
 ])
 def test_original_annotations_leave_full_statements_for_the_one_actual_review(engine,tmp_path,case):
     """Original H annotations remain proposals along the real result/AA chain."""
@@ -148,7 +148,7 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     loop,cfg=engine
     source=cfg.workspace_resolved/'inbox'/'original-revenue.csv';source.parent.mkdir(parents=True,exist_ok=True)
     pd.DataFrame({'date':pd.date_range('2026-09-01',periods=3),
-        'revenue':[10,15,20],'orders':[1,2,3],'conversion_rate':[.1,.2,.3],
+        'revenue':[10,15,122 if case == 'H12_open_alternatives' else 20],'orders':[1,2,3],'conversion_rate':[.1,.2,.3],
         'channel':['A','B','A']}).to_csv(source,index=False)
     rid,result=load_original_input(loop,source,'sales');assert rid and result['status']=='loaded',result
     original='比较sales在九月一日与九月三日的revenue，保留完整竞争解释及未决边界；研究备注不能替代真实检验。'
@@ -166,10 +166,12 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     args={'name':'sales','date_col':'date','metrics':'revenue',
         'period_a':'2026-09-01~2026-09-01','period_b':'2026-09-03~2026-09-03'}
     measured,result=native_tool_receipt(loop,'registry','compare_periods',args)
-    assert measured and result['metrics']['revenue']['diff']==10,result
+    expected_delta = 112 if case == 'H12_open_alternatives' else 10
+    assert measured and result['metrics']['revenue']['diff'] == expected_delta, result
     receipt=next(r for r in state.tool_receipts if r['id']==measured)
     assert load_execution_binding(loop.context,receipt)['method']=='compare_periods'
-    phrase=('It is false that '+primary['claim'] if case=='H01_negated' else
+    phrase=('Revenue increased between the compared periods.' if case == 'H12_open_alternatives' else
+            'It is false that '+primary['claim'] if case=='H01_negated' else
             '对比周期内收入上升。' if case=='H09_chinese' else
             'Conversion funnel improved markedly' if case=='H04_text_only' else 'Conversion funnel improved markedly' if case=='H05_unrelated' else primary['claim'])
     relations=[] if case in {'H01_negated','H04_text_only','H04_identical_text','H05_stale_summary','H05_unrelated','H07_no_relation'} else [{
@@ -209,6 +211,10 @@ def test_original_annotations_leave_full_statements_for_the_one_actual_review(en
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     public={row['ref']:row for row in answer['render_trace'] if row['kind']=='hypothesis'}
     assert set(public)=={h['id'] for h in registered['hypotheses']}
+    if case == 'H12_open_alternatives':
+        assert public[primary['id']]['relation'] == 'unresolved'
+        assert '未决' in answer['body'] and '已排除' not in answer['body']
+        assert note['measurements'][0]['delta'] == expected_delta
     assert all(row['relation']=='unresolved' and row['semantic_reviewed'] for row in public.values())
     assert all(c['statement'] in answer['body'] for c in candidates)
     assert not any(c['target'].get('statistic')=='hypothesis_status' for c in answer['source_snapshot']['claims'])
