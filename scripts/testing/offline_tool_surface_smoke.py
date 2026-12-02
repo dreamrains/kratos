@@ -80,18 +80,14 @@ _storage=tempfile.TemporaryDirectory(prefix='data-agent-tool-smoke-')
 cfg=get_config()
 cfg.workspace_dir=Path(_storage.name)/'workspace'
 cfg.sessions_dir=Path(_storage.name)/'sessions'
-workspace=Workspace()
-_loop=AgentLoop(client=object(),session_id='offline_tool_surface')
-_loop.context.workspace=workspace
-_context_token=set_current_context(_loop.context)
+_context_token=None
 
 
 def _tool(name,*args,**kwargs):
     """An independently authored component action through the current owner."""
     import inspect
     parameters=dict(inspect.signature(registry.get(name).func).bind(*args,**kwargs).arguments)
-    # Raw storage belongs to the test author. Freeze those exact originals
-    # before the new independent action's C14, without model read permission.
+    # Persist the fixture's original frames before the actual dispatch.
     for source in workspace.list_datasets():
         assert workspace.persist_dataset(_loop.session_id,source)
     workspace.save_meta(_loop.session_id)
@@ -119,6 +115,14 @@ def _make_test_df():
 
 def _reset_test_data():
     """重置 test 数据集到初始状态，防止测试间状态泄漏。"""
+    from uuid import uuid4
+    global workspace,_loop,_context_token
+    if _context_token is not None:
+        reset_current_context(_context_token)
+    workspace=Workspace()
+    _loop=AgentLoop(client=object(),session_id='smoke_'+uuid4().hex[:12])
+    _loop.context.workspace=workspace
+    _context_token=set_current_context(_loop.context)
     workspace.add("test", _make_test_df())
     workspace.add("test_small", pd.DataFrame({"a": [1, 2], "b": [3, 4]}))
     workspace.add("test_empty", pd.DataFrame())
@@ -590,10 +594,9 @@ def test_assess_readiness():
 def test_assess_readiness_ml_intent():
     from data_agent.tools.data_understand import assess_readiness
     result = json.loads(_tool('assess_readiness',"test_small", intent="classification"))
-    r = assert_ok(result, "readiness_ml")
-    if r is not True:
-        return r
-    # 2 rows < 200 for classification should have warning
+    warning, = [item for item in result["findings"] if item["check"] == "sample_size"]
+    assert result["rows"] == 2 and warning["severity"] == "warning"
+    assert "classification" in warning["message"] and "≥200" in warning["message"]
     return True
 
 
@@ -715,7 +718,12 @@ def test_compare_periods_shortcut():
 def test_top_n_boundary():
     from data_agent.tools.eda import top_n
     result = _tool('top_n',"test", sort_by="sales", n=0)
-    return True if result.startswith("Error:") else "n=0 must refuse under the approved positive-integer boundary"
+    refusal = ToolResult.from_str(result)
+    assert refusal.is_error, result
+    assert "n" in (refusal.data.get("path") or []) or "正整数" in result or any(
+        "n" in issue.get("path", []) for issue in refusal.data.get("details", [])
+    ), result
+    return True
 
 
 def test_top_n_large_n():
@@ -935,7 +943,7 @@ def test_chart_line():
 
 def test_chart_bar():
     from data_agent.tools.visualization import create_chart
-    result = _tool('create_chart',chart_type="bar", data="test", x_col="channel", y_col="sales", title="Test Bar")
+    result = _tool('create_chart',chart_type="bar", data="test", x_col="channel", y_col="sales", aggregation="sum", title="Test Bar")
     if ToolResult.from_str(result).is_error:
         return f"bar chart failed: {result}"
     return True
@@ -967,7 +975,7 @@ def test_chart_histogram():
 
 def test_chart_heatmap():
     from data_agent.tools.visualization import create_chart
-    result = _tool('create_chart',chart_type="heatmap", data="test", title="Test Heatmap")
+    result = _tool('create_chart',chart_type="heatmap", data="test", y_col="sales,revenue", title="Test Heatmap")
     if ToolResult.from_str(result).is_error:
         return f"heatmap chart failed: {result}"
     return True
@@ -1056,17 +1064,17 @@ def test_file_read_missing():
     # General workspace file access retired. Preserve the unique missing-byte
     # oracle at the same real reader used for a selected owned original.
     from data_agent.tools.file_ops import _read_file_page
-    directory=cfg.sessions_resolved/_loop.session_id/'tool_outputs'
+    directory=cfg.inbox_dir
     directory.mkdir(parents=True,exist_ok=True)
     # Preserve the original write+read case's independent exact-byte oracle;
     # the retired model write/edit capability is not recreated.
     selected=directory/'unit_test.txt';selected.write_bytes(b'hello world')
-    page=_read_file_page(selected,'tool_outputs/unit_test.txt')
+    page=_read_file_page(selected,'inbox/unit_test.txt')
     import hashlib
     assert page['content']=='hello world' and page['sha256']==hashlib.sha256(b'hello world').hexdigest()
     missing=directory/'nonexistent_file_12345.txt'
     try:
-        _read_file_page(missing,'tool_outputs/nonexistent_file_12345.txt')
+        _read_file_page(missing,'inbox/nonexistent_file_12345.txt')
     except FileNotFoundError:
         return True
     return 'Missing owned original must not produce content'

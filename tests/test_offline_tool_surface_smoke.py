@@ -12,9 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SMOKE = ROOT / "scripts" / "testing" / "offline_tool_surface_smoke.py"
 
 
-def test_offline_tool_surface_smoke() -> None:
+def test_offline_tool_surface_smoke(tmp_path_factory) -> None:
     env = os.environ.copy()
     env.update({
+        "TMPDIR": str(tmp_path_factory.getbasetemp()),
         "API_BASE": "http://127.0.0.1:9",
         "API_KEY": "offline-tool-surface-no-provider",
         "GOLDEN_LIVE_SMOKE": "0",

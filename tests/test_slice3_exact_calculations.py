@@ -151,9 +151,75 @@ def test_original_compact_normal_stdout_tail_and_colliding_summary_precise_origi
     (tmp_path/'normal-original-tail.json').write_text(json.dumps(dict(case=case,pages=model.pages,references=model.references,answer=answer,calls=model.calls,originals_unchanged=True,Provider=0,scope='Public normal AgentLoop+read_file;subsequent deterministic micro-compaction twice verifies same originals,not natural summarization'),ensure_ascii=False,indent=2),encoding='utf-8')
 
 
+@pytest.mark.parametrize("route", ["direct", "registry"])
+def test_original_cp12_large_single_group_last_required_group_and_unknown_count(engine, tmp_path, monkeypatch, route):
+    import hashlib
+    from data_agent.llm.client import LLMClient
+    from data_agent.llm.request_policy import ONE_SHOT, RequestCapacityError
+    from tests.support.publication_runtime import native_operation_request
+
+    loop, cfg = engine
+    frame = _cp12_group_frame()
+    persist_original_data(loop, "groups", frame)
+    original = "保留全部150组原金额与单位、超大首组和最后group_149；unobserved_count未计算时保持未知。"
+    native_operation_request(loop, original, ["top_n", "read_file"])
+    receipt_id, result = native_tool_receipt(loop, route, "top_n", {
+        "name": "groups", "sort_by": "amount", "n": 150, "ascending": True, "columns": "name,amount,unit,note",
+    })
+    assert receipt_id and result["records"] == frame.to_dict("records")
+    receipt = next(r for r in loop.context.analysis_state.tool_receipts if r["id"] == receipt_id)
+    detail = receipt["detail_ref"]
+    path = cfg.sessions_resolved / loop.session_id / detail["path"]
+    original_bytes = path.read_bytes()
+    sha = hashlib.sha256(original_bytes).hexdigest()
+    assert detail["sha256"] == "sha256:" + sha
+    calls = []
+    client = LLMClient(transport=lambda **kw: calls.append(kw), request_policy=ONE_SHOT)
+    with monkeypatch.context() as patch:
+        patch.setattr(cfg, "model_max_input_tokens", 1)
+        with pytest.raises(RequestCapacityError) as error:
+            client.chat(loop.messages, system=original)
+    assert error.value.code == "request_context_capacity" and not calls
+
+    args = {"path": f"sessions/{loop.session_id}/{detail['path']}", "offset": 0, "max_chars": 127, "expected_sha256": sha}
+    assert any(c["value"] == result["records"] for c in component_snapshot(loop).as_dict()["claims"])
+    path.write_bytes(original_bytes + b"changed")
+    refused_id, refusal = native_tool_receipt(loop, route, "read_file", args)
+    assert not refused_id and refusal["error_type"] == "file_not_granted"
+    assert not any(c["value"] == result["records"] for c in component_snapshot(loop).as_dict()["claims"])
+    path.write_bytes(original_bytes)
+
+    chunks = []
+    while True:
+        read_id, page = native_tool_receipt(loop, route, "read_file", args)
+        assert read_id and page["sha256"] == sha and page["offset"] == args["offset"], page
+        chunks.append(page["content"])
+        if page["next_offset"] is None:
+            break
+        assert args["offset"] < page["next_offset"] <= len(original_bytes)
+        args["offset"] = page["next_offset"]
+        # Keep the original 127-character boundary, then read the remaining original.
+        args["max_chars"] = 2000
+    restored = json.loads("".join(chunks))
+    assert len(chunks) > 1 and restored["records"] == frame.to_dict("records")
+    assert restored["records"][-1]["amount"] == 149.00277
+    assert "unobserved_count" not in restored and path.read_bytes() == original_bytes
+    (tmp_path / "cp12-pages.json").write_text(json.dumps({
+        "route": route, "source": detail, "refusal": refusal, "page_chars": list(map(len, chunks)),
+        "restored": restored, "capacity_error": error.value.code,
+    }, ensure_ascii=False), encoding="utf8")
+
+
+def _cp12_group_frame():
+    return pd.DataFrame({
+        "name": [f"group_{i}" for i in range(150)], "amount": [i + .00277 for i in range(150)],
+        "unit": ["元/人"] * 150, "note": ["大组" * 2500] + ["original"] * 149,
+    })
+
+
 def test_original_cp12_normal_real_large_first_and_last_group_saved_export(engine,tmp_path):
     from tests.test_trusted_publication_runtime import _NativeProductModel
-    frame=pd.DataFrame({'name':['group_'+str(i) for i in range(150)],'amount':[i+.00277 for i in range(150)],'unit':['元/人']*150,'note':['大组'*2500]+['original']*149})
+    frame = _cp12_group_frame()
     content='加载附件将其命名为sales；交付全部150组原金额、单位和首组长字段，保留最后group_149；unobserved_count未计算请明确未知。';specs=[{'kind':'table','scope':{'datasets':['sales']}},{'kind':'measurement','scope':{'datasets':['sales'],'metrics':['unobserved_count'],'quantity':'count'}}]
     model=_NativeProductModel(content,'sales','top_n',{'name':'sales','sort_by':'amount','n':150,'ascending':True,'columns':'name,amount,unit,note'},[],expected_result_available=False,terminal_content=[{'purpose':'limitation','text':'unobserved_count未计算，保持未知；全部150行原记录按原金额排序交付。'}]);loop,answer=_joint_http_answer(engine,tmp_path,model,['sales'],[frame],'original_cp12_groups')
     group_claim=next(c for c in answer['source_snapshot']['claims'] if c['basis_refs'][0]['tool_name']=='top_n' and c['basis_refs'][0]['result_path']==['records']);rows=group_claim['value'];assert rows==frame.to_dict('records') and rows[-1]['amount']==149.00277 and rows[0]['note']=='大组'*2500
