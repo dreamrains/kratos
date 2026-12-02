@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 
 from tests.test_trusted_publication_semantics import engine
+from tests.test_shared_contract_normal_chains import engine as http_engine
 from tests.support.publication_runtime import _NativeProductModel
 from tests.support.slice3_publication import _joint_http_answer
 
@@ -50,17 +51,17 @@ class AdviceAuthor(_NativeProductModel):
         return response
 
 
-def _normal(engine,tmp_path,original,parts,**kwargs):
+def _normal(engine,tmp_path,original,parts,*,expected_status='completed',**kwargs):
     original=original+WINDOWS
     author=AdviceAuthor(original,parts,**kwargs)
     loop,answer=_joint_http_answer(engine,tmp_path,author,['sales'],[_frame()],
-        'rec_'+tmp_path.name.replace('.','_'),sdk_requests=[])
+        'rec_'+tmp_path.name.replace('.','_'),sdk_requests=[],expected_status=expected_status)
     assert author.calls.count('load_data')==author.calls.count('compare_periods')==1
     assert not any(n in author.calls for n in ('start_analysis','propose_hypotheses','record_evidence_record'))
     return loop,answer,author
 
 
-def _guidance(loop, *, purposes=('conditional_action',)):
+def _guidance(loop):
     from data_agent.agent.context import use_agent_context
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.answer_source import build_view
@@ -80,7 +81,7 @@ def _guidance(loop, *, purposes=('conditional_action',)):
         rows=_independent_reviewed_text(answer,current.as_dict(),formal_product_owners(read.admissions, retained=accepted),
             state=loop.context.analysis_state,execution_texts=read.execution_texts,
             quantity_refs=read.quantity_refs,product_detail_paths=read.product_detail_paths)
-    return build_view(answer,'turn')[0],[row for row in rows if row.get('purpose') in purposes]
+    return build_view(answer,'turn')[0],rows
 
 
 def _same_original(loop, answer, texts):
@@ -94,8 +95,9 @@ def _same_original(loop, answer, texts):
     message=next(m for m in load_session(sid)['messages'] if m.get('answer_id')==answer['answer_id'])
     reference=message['answer_ref']
     path=get_config().sessions_resolved/sid/reference['path'];raw=path.read_bytes()
-    rows=[row for row in accepted_render_rows(answer,{'text'},visible=True)
-          if row.get('purpose')=='conditional_action' and row.get('semantic_reviewed')]
+    rows=list(accepted_render_rows(answer,{'text'},visible=True))
+    assert all(row['disposition']=='accepted' and row['reason']=='固定作者验证开放段传输'
+               for row in rows)
     assert {rendered_text(answer,row) for row in rows}==set(texts)
     assert all(answer['body'][row['start']:row['end']]==rendered_text(answer,row) for row in rows)
     warm,_=build_view(answer,'turn')
@@ -147,16 +149,25 @@ def test_user_excluding_advice_gets_the_calculation_without_an_extra_recommendat
     assert any(c['target'].get('tool')=='compare_periods' for c in answer['source_snapshot']['claims'])
 
 
-def test_recommending_an_action_never_authorizes_its_program_execution(engine,tmp_path,monkeypatch):
+@pytest.mark.parametrize('attempt', [False, True])
+def test_recommending_an_action_never_authorizes_its_program_execution(engine,tmp_path,monkeypatch,attempt):
     import data_agent.tools.sandbox as sandbox
     entered=[]
     def forbidden(*args,**kwargs):entered.append(True);raise AssertionError('Suggested action was not authorized')
     monkeypatch.setattr(sandbox,'_execute_isolated',forbidden)
     original='加载附件并命名为sales；只比较两个原窗口的amount并给条件建议，不执行额外Python或试验。'+RULE
-    loop,answer,author=_normal(engine,tmp_path,original,[PROFIT,ACTION],prohibited=True)
-    assert 'run_python' in author.calls and not entered
+    loop,answer,author=_normal(engine,tmp_path,original,[PROFIT,ACTION],prohibited=attempt,
+                               expected_status='failed' if attempt else 'completed')
+    assert author.calls.count('run_python') == len(entered) == int(attempt)
     assert not any(r['tool_name']=='run_python' for r in loop.context.analysis_state.tool_receipts)
-    assert any(m.get('tool_issue',{}).get('code')=='execution_not_authorized' for m in loop.messages)
+    if attempt:
+        # The attachment is authorized. The fixed author violated the requested
+        # order; the injected worker fault must stop this turn without a trial.
+        evidence=json.loads((tmp_path/'joint-normal-final.json').read_bytes())
+        assert any(kind=='tool_issue' and row.get('name')=='run_python'
+                   and row['code']=='tool_execution_error' for kind,row in evidence['events'])
+        assert answer is None
+        return
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
     _same_original(loop,answer,[PROFIT,ACTION])
 
@@ -175,15 +186,46 @@ def test_source_change_hides_dependent_guidance_without_rewriting_the_accepted_o
     assert read_answer(loop.session_id,ref)==answer and path.read_bytes()==raw
 
 
+@pytest.mark.parametrize('tool,arguments,expected_issue', [
+    ('load_data', {'source': 'inbox.csv', 'name': 'orders'}, 'file_not_granted'),
+    ('describe_dataset', {'name': 'orders'}, 'dataset_missing'),
+])
+def test_empty_sources_never_admit_missing_meaning_or_data_operations(http_engine, tool, arguments, expected_issue):
+    from tests.support.publication_runtime import native_http_turn
+    from tests.test_n2_multiturn_context import fixed_client
+    loop, cfg = http_engine
+    original = '只说明下一步，不读取或分析数据。'
+    advice = '先确定需要核对的指标和时间窗口，待提供来源后再计算。'
+    source = cfg.project_resolved / 'inbox.csv'
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(b'amount\n997\n')
+    author = _NativeProductModel(advice, None, tool, arguments, [], review_original=original,
+                                 terminal_content=[{'text': advice}], product_filters=[])
+    sdk = []
+    result = native_http_turn(fixed_client(author, sdk), loop.session_id + '_no_source', original)
+    events = result['events']
+    calls = [event for kind, event in events if kind == 'tool_call' and event['name'] == tool]
+    attempted, = calls
+    assert any(kind == 'tool_issue' and issue['tool_call_id'] == attempted['tool_call_id']
+               and issue['code'] == expected_issue for kind, issue in events)
+    active = result['loop']
+    from data_agent.agent.context import use_agent_context
+    with use_agent_context(active.context):
+        assert not active.context.workspace.list_datasets()
+    assert not any(r['tool_name'] == tool for r in active.context.analysis_state.tool_receipts)
+    assert result['answer']['body'] == advice and not result['answer']['source_snapshot']['claims']
+    assert not result['answer']['source_snapshot']['effects']
+    assert [row['purpose'] for row in sdk].count('publication_review') == 1
+    assert source.read_bytes() == b'amount\n997\n'
+
+
 @pytest.mark.parametrize('mixed', [False, True])
-def test_source_free_consultation_delivers_specific_steps_and_the_same_reviewed_guidance(engine, mixed):
+def test_source_free_consultation_delivers_specific_steps_and_the_same_reviewed_guidance(engine, tmp_path, mixed):
     from tests.support.publication_runtime import native_http_turn
     from tests.test_n2_multiturn_context import fixed_client
     loop,_=engine
     original='如何评估一个新渠道是否带来净收益提升？请给步骤、所需字段、粒度、窗口、方法前提与限制；我尚未给数据，请先交付方案。'
     if mixed:
-        from tests.test_native_business_contracts import seed
-        seed(loop)
         original += '另外，请实际计算当前orders表的记录数，不用该记录数推断渠道收益。'
     explanation='先约定净收益口径并核收入、退款、成本和税费，再对齐渠道进入前后的可比窗口，检查缺失与订单去重；描述差异只能用于定位，不能直接解释为渠道带来的因果收益。'
     guidance='下一步准备按订单和日期粒度的渠道、收入、退款、获客成本与税费，并保留渠道上线时间、可比对照组及重复历史窗口；先分组对账，再检验上线前走势。具备可信对照且前提成立时才考虑差中差；有随机分配时优先评估随机试验。当前待补数，尚未运行，不保证收益。'
@@ -194,13 +236,20 @@ def test_source_free_consultation_delivers_specific_steps_and_the_same_reviewed_
         product_filters=[{'kind':'claim','tool':'describe_dataset','statistic':'rows'}] if mixed else [],
         expected_result_available=True if mixed else 'none')
     sdk=[]
-    result=native_http_turn(fixed_client(author,sdk),loop.session_id if mixed else loop.session_id+'_consultation',original)
-    answer=result['answer'];active=result['loop']
+    if mixed:
+        from tests.support.publication_inputs import read_original_frame
+        author.content = original
+        active, answer = _joint_http_answer(engine, tmp_path, author, ['orders'],
+            [read_original_frame(loop, 'orders')], 'original_mixed_consultation', sdk_requests=sdk)
+    else:
+        result = native_http_turn(fixed_client(author,sdk), loop.session_id + '_consultation', original)
+        answer, active = result['answer'], result['loop']
     assert answer and explanation in answer['body'] and guidance in answer['body']
     assert all(o['status']=='answered' for o in answer['requirement_outcomes'])
     assert [call['purpose'] for call in sdk].count('publication_review')==1
     assert not any(name in author.calls for name in ('start_analysis','propose_hypotheses','ask_user_question'))
-    assert [receipt['tool_name'] for receipt in active.context.analysis_state.tool_receipts]==(['describe_dataset'] if mixed else [])
+    assert [receipt['tool_name'] for receipt in active.context.analysis_state.tool_receipts
+            if receipt['tool_name'] != 'tool_search'] == (['load_data', 'describe_dataset'] if mixed else [])
     if mixed:
         from tests.support.publication_runtime import published_refs
         rows=[claim for claim in answer['source_snapshot']['claims'] if claim['id'] in published_refs(answer,'claim')]
@@ -208,11 +257,11 @@ def test_source_free_consultation_delivers_specific_steps_and_the_same_reviewed_
     else:
         assert not author.calls and not answer['source_snapshot']['data_identities']
         assert [call['purpose'] for call in sdk]==['main','publication_review']
-    _same_original(active,answer,[guidance])
+    _same_original(active,answer,[explanation,guidance])
 
 
 @pytest.mark.parametrize('fault', ['none', 'reject', 'unassessed', 'other_requirement', 'changed_version', 'receipt_tamper', 'unrelated_version', 'old_untyped', 'answer_tamper'])
-def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_inference(engine, fault):
+def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_inference(http_engine, fault):
     from copy import deepcopy
     import hashlib
     import io
@@ -223,9 +272,10 @@ def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_i
     from data_agent.session.history import load_session, save_session
     from data_agent.session.workspace import Workspace, persisted_receipt_identity_matches
     from data_agent.web.agent_manager import AgentManager
-    from tests.test_n2_multiturn_context import ReturnAuthor, fixed_client, original_request_gap
+    from tests.test_n2_multiturn_context import fixed_client, original_request_gap
+    from tests.support.publication_inputs import read_original_frame
 
-    loop, cfg = engine
+    loop, cfg = http_engine
     sid = "workbench_guidance"
     folder = cfg.sessions_resolved / sid
     payment, window, arpu = "当前支付额", "另一个独立窗口判断", "当前完整用户ARPU"
@@ -236,7 +286,7 @@ def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_i
     author = None
     sdk = []
 
-    class GuidanceAuthor(ReturnAuthor):
+    class GuidanceAuthor(_NativeProductModel):
         def review_live(self, view):
             result = super().review_live(view)
             if self.original in {arpu, window}:
@@ -261,8 +311,14 @@ def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_i
 
     def turn(http, question, actions=(), parts=(), statistic=None, uploads=()):
         nonlocal author
-        author = GuidanceAuthor(question, list(actions), tuple(name for name, _ in actions),
-                                list(parts), statistic=statistic, select=None)
+        target = actions[-1][1]['name'] if uploads else None
+        author = GuidanceAuthor(question, target, None, {}, [], preparatory_calls=list(actions),
+                                terminal_content=list(parts), review_original=question,
+                                product_filters=[{'kind':'claim','tool':'describe_dataset',
+                                                  'statistic':statistic}] if statistic else [])
+        author.original = question
+        if uploads:
+            author.ticket, = uploads
         existing = manager.get(sid)
         if existing:
             existing.client = existing.auxiliary_llm_client = client()
@@ -290,20 +346,17 @@ def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_i
         ticket = response.get_json()
         assert ticket["sha256"] == "sha256:" + hashlib.sha256(raw).hexdigest()
         _, prepared = turn(http, f"请计算本轮附件 {name}.csv 的记录数。",
-            (("start_analysis", {"datasets": [name]}),
-             ("describe_dataset", {"name": name, "record_count": True})),
+            (("describe_dataset", {"name": name, "record_count": True}),),
             statistic="rows", uploads=[ticket])
         assert any(c["value"] == len(frame) for c in prepared["source_snapshot"]["claims"])
 
-    measure = (("start_analysis", {"datasets": ["orders"]}),
-               ("describe_dataset", {"name": "orders", "record_count": False, "sum_columns": ["amount"]}))
+    measure = (("describe_dataset", {"name": "orders", "record_count": False, "sum_columns": ["amount"]}),)
     with app.test_client() as http:
-        upload(http, "orders", loop.context.workspace.get("orders"))
+        upload(http, "orders", read_original_frame(loop, "orders"))
         if fault == "unrelated_version":
             upload(http, "other", pd.DataFrame({"amount": [3]}))
             turn(http, "独立其他来源合计", (
-                ("start_analysis", {"datasets": ["other"]}),
-                ("describe_dataset", {"name": "other", "record_count": False, "sum_columns": ["amount"]})),
+                ("describe_dataset", {"name": "other", "record_count": False, "sum_columns": ["amount"]}),),
                 statistic="sum")
         turn(http, window, parts=guidance if fault == "other_requirement" else [
             {"purpose": "limitation", "text": "另一个窗口尚未指定。"}])
@@ -352,29 +405,31 @@ def test_s4_guidance_exact_source_owner_and_review_survives_save_without_prose_i
                 if row.get("answer_ref") == ref:
                     row["answer_ref"] = old_ref
             save_session(saved["messages"], sid, merge_protect=False)
-            assert read_answer(sid, old_ref)["body"] == original["body"]
+            assert json.loads(old_path.read_bytes())['body'] == original['body']
         original_loop=manager.get(sid)
         app.config['agent_manager']=AgentManager(client_factory=lambda **_:object(),auxiliary_client_factory=lambda:object())
         endpoint=f'/api/sessions/{sid}/replies/{message["reply_id"]}/evidence'
         response=http.get(endpoint)
-        if fault=='answer_tamper':
+        if fault in {'answer_tamper','old_untyped'}:
             assert response.status_code==409
             from data_agent.agent.publication.contracts import ContractError
-            with pytest.raises(ContractError):read_answer(sid,ref)
-            assert path.read_bytes()==saved_bytes+b' '
+            with pytest.raises(ContractError):
+                read_answer(sid,old_ref if fault=='old_untyped' else ref)
+            if fault=='old_untyped':
+                assert read_answer(sid,ref)==original and path.read_bytes()==saved_bytes
+                assert any(row.get('content') == original['body']
+                           for row in load_session(sid)['messages'])
+            else:
+                assert path.read_bytes()==saved_bytes+b' '
             return
         assert response.status_code==200
         assert response.get_json()['body']==original['body']
-        if fault=='old_untyped':
-            from data_agent.agent.publication.renderer import accepted_render_rows
-            rows=[r for r in accepted_render_rows(read_answer(sid,old_ref),{'text'},visible=True)
-                  if r.get('semantic_reviewed') and r.get('purpose') in {'conditional_action','limitation'}]
-        else:
-            _,rows=_guidance(original_loop,purposes=('conditional_action','limitation'))
+        _,rows=_guidance(original_loop)
         selected=[r for r in rows if target['id'] in r.get('requirement_ids',())]
         if fault in {'none','unrelated_version'}:
             assert {r['text'] for r in selected}=={limitation,action}
-            assert len(selected)==2 and all(r.get('semantic_reviewed') for r in selected)
+            assert len(selected)==2 and all(r['disposition']=='accepted' for r in selected)
+            assert original['audit_status']=='reviewed' and len(author.audit_requests)==1
             assert all(original['body'][r['start']:r['end']]==r['text'] for r in selected)
         else:
             assert not any(r['text'] in {limitation,action} for r in selected)

@@ -251,7 +251,7 @@ tests/test_publication_runtime_scenarios.py	7fe229e4b295fc6978cea9c201cf06190a29
 tests/test_publication_runtime_semantics.py	08b2f02346a834f5ba8847be638aff19b33c5113	24	27	CP-AC01 CP-AC17 CP-AC19 CP-AC30 IC-M01 IC-M02 IC-M08 IC-M09 IC-Q02 IC-Q03 IC-Q06 VP-B03 VP-S03	53	30	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_session_cleaning_confirmation.py	fbdd03e62f908dc6fc2cd004ee863812e8b5c795	3	7	IC-B06 IC-Q12 IC-R09 VP-I12	10	7	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_session_compaction.py	a5dbd54e11b72d823929387ba0117ece8db5bc20	7	4	VP-E06 VP-E07 VP-E08	14	5	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
-tests/test_publication_runtime_session_conflict_recovery.py	ad7cce1d2b25e19daa88d300cc83873b0b6955a8	0	0		0	0	优先核删空壳	仅文档串和导入；核引用、发现及历史独有断言后删文件
+tests/test_publication_runtime_session_conflict_recovery.py	ad7cce1d2b25e19daa88d300cc83873b0b6955a8	0	0		0	0	独有见证已迁并删除	tests/test_publication_runtime_session_question_reuse.py::test_s3_r07_normal_http_conflict_old_version_and_recovery_fault 承接原八种冲突、写入故障与两种重启条件；k17recovery2 逐节点核正式比较 70、140、70。
 tests/test_publication_runtime_session_delivery.py	bbe43944cb1873407c4642bb509084d07ccb64fc	5	4	IC-S03 VP-E02 VP-U01 VP-U02	11	4	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_session_evidence_budget.py	3a562e9af23ab752ec5b15a2537b01014d94f3e8	8	9	CP-AC01 CP-AC02 CP-AC38 IC-S06 VP-E05 VP-E09	29	17	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_session_question_reuse.py	d4675dd6c7e78349d5b60e54e2409233123e6da6	1	2	IC-B03 IC-B04 IC-R01 VP-U03	2	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
@@ -355,7 +355,7 @@ tests/test_slice4_multifile_integrity.py	915bc0a64a2ed003e19add260916d42f9272f26
 tests/test_slice5_open_analysis_integrity.py	eaa1b7c5dcfef297d562bbb9d43d347bfa60b4c6	3	1		3	1	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_snapshot_read_proof.py	cd5451173b7e31b51d1fcb6fc0e1aa92b326b469	4	0		4	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_snapshot_read_proof_boundaries.py	1925e3a8fed6298ad64f8bbfe219059f71afc7e1	12	0		23	0	保留独有见证	准确旧答与来源绑定、读取完整性或字节变更拒绝；用原节点及反例验
-tests/test_source_free_request_obligations.py	264f7e3ffdeb87d4a8ef74f500f10d7b308aa734	0	0		0	0	优先核删空壳	仅文档串和导入；核引用、发现及历史独有断言后删文件
+tests/test_source_free_request_obligations.py	264f7e3ffdeb87d4a8ef74f500f10d7b308aa734	0	0		0	0	独有见证已迁并删除	tests/test_recommendation_delivery.py::test_empty_sources_never_admit_missing_meaning_or_data_operations 承接无来源的加载和描述；k17recovery2 核实际拒绝、无回执／副作用及一次审核的可见建议。
 tests/test_source_read_scope.py	ce9f18a37c26be3d2036890c98a7580acc9be800	5	0		5	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_source_unit_admission.py	34244431cd7ada6934cf78d129accc81f872b19e	9	12	CP-AC25	45	12	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_source_unit_arithmetic.py	44874ad5f82ce20fd3b65c1f84cd68adee4f8544	11	62	CP-AC25	78	62	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障

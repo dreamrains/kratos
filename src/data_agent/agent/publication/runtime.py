@@ -624,8 +624,14 @@ def _independent_reviewed_text(answer, current, owners, *, state, execution_text
     retained = []
     context_traces=None
     verified_contexts=set()
+    from .review_contract import PROTOCOL
+    markdown_review = (answer.get('schema') == SCHEMA
+                       and answer.get('review_context', {}).get('wire_protocol') == PROTOCOL
+                       and answer.get('audit_status') == 'reviewed')
     for part in accepted_render_rows(answer, {'text', 'hypothesis'}, visible=True, spans=_render_spans):
-        if part.get('semantic_reviewed') is not True:
+        if part.get('semantic_reviewed') is not True and not (
+                markdown_review and part['kind'] == 'text'
+                and 'semantic_reviewed' not in part and part.get('purpose') is None):
             continue
         requirements = set(part['requirement_ids'])
         mechanical = part.get('mechanical_sources', {})

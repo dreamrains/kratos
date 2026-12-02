@@ -743,7 +743,7 @@ class PublicationService:
         for part in self.retained_text:
             owners = part['requirement_ids']
             renderer.add(part['text'], part_id=(part['part_id'] if part['kind']=='hypothesis' else 'retained:' + part['part_id']), kind=part['kind'], ref=part.get('ref'),
-                         requirement_ids=owners, purpose=part['purpose'], claim_refs=part.get('claim_refs', ()),
+                         requirement_ids=owners, purpose=part.get('purpose'), claim_refs=part.get('claim_refs', ()),
                          semantic_reviewed=True, reason=part['reason'],
                          source_turns=[active[rid]['source_turn'] for rid in owners])
             renderer.trace[-1].update({key: deepcopy(part[key]) for key in
