@@ -955,11 +955,20 @@ def test_public_history_keeps_confirmation_and_exact_chart_originals(tmp_path, m
         assert snapshot['messages'][-1]['content']=='Fit and actual use the same result: 0.98240474.'
         directory=cfg.sessions_resolved/sid/'charts'
         html,=directory.glob('*.html');meta=json.loads(html.with_suffix('.json').read_text('utf-8'))
-        assert [row['name'] for row in meta['figure']['data']]==['actual','fit']
+        from tests.support.chart_publication import _chart_aggregation_values
+        expected = [("actual", [1, 2], [2, 3]), ("fit", [1, 2], [2.1, 2.9])]
+        assert [(trace["name"], _chart_aggregation_values(trace["x"]), _chart_aggregation_values(trace["y"]))
+                for trace in meta["figure"]["data"]] == expected
         raw=html.read_bytes()
         response=client.get('/api/files/sessions/'+sid+'/charts/'+html.name)
         assert response.status_code==200 and response.data==raw
-        assert b'plotly-graph-div' in raw and b'actual' in raw and b'fit' in raw
+        assert b'plotly-graph-div' in raw
+        invocation = response.get_data(as_text=True).rsplit("Plotly.newPlot(", 1)[1].lstrip()
+        decoder = json.JSONDecoder()
+        _, end = decoder.raw_decode(invocation)
+        traces, _ = decoder.raw_decode(invocation[end:].lstrip().removeprefix(",").lstrip())
+        assert [(trace["name"], _chart_aggregation_values(trace["x"]), _chart_aggregation_values(trace["y"]))
+                for trace in traces] == expected
         assert html.read_bytes()==raw
 
 

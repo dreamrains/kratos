@@ -79,7 +79,7 @@ def test_removed_peripheral_products_have_no_tools_commands_or_routes():
     from data_agent.tools.registry import registry
     from data_agent.web.app import create_app
     discover_tools()
-    retired={'export_conversation','search_knowledge','retrieve_knowledge_context','show_project_rules'}
+    retired={'export_conversation','export_output','search_knowledge','retrieve_knowledge_context','show_project_rules'}
     assert retired.isdisjoint(registry._tools) and 'export_data' in registry._tools
     app=create_app()
     routes={r.rule for r in app.url_map.iter_rules()}

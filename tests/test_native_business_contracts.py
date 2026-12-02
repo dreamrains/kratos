@@ -1166,24 +1166,6 @@ import re
 QUESTION = '报告orders的amount原合计，并导出本次已保存报告。'
 
 
-def test_same_question_total_is_not_narrowed_by_the_export_clause(engine):
-    loop, cfg = engine
-    seed(loop)
-    model, result = run(loop, QUESTION, [('start_analysis', {'datasets': ['orders'], 'obligations': [{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}}]}), ('describe_dataset', {'name': 'orders', 'record_count': False, 'sum_columns': ['amount']})], partial=True)
-    assert '180' in str(getattr(result, 'content', '')), getattr(result, 'content', '')
-    from data_agent.agent.publication.accepted_answers import read_answer
-    reference = loop.context.analysis_state.accepted_answers[-1]
-    answer = read_answer(loop.session_id, reference)
-    assert '180' in answer['body'], answer['body']
-    from tests.support.plan_inputs import declared_unit_deliveries
-    obligations = [d for root in loop.context.analysis_state.answer_requirements
-                   for d in declared_unit_deliveries(loop, root['id'])]
-    assert any((delivery['scope'] == {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'} for delivery in obligations))
-    assert all((not delivery['scope'].get('parameters') for delivery in obligations))
-    assert model is not None and cfg is not None
-    assert not any(r['tool_name']=='export_conversation' for r in loop.context.analysis_state.tool_receipts)
-
-
 @pytest.mark.parametrize('position', ['before', 'after'])
 def test_retired_export_clause_preserves_the_original_date_and_saved_ten(engine, position):
     from data_agent.agent.publication.accepted_answers import read_answer
@@ -1193,7 +1175,7 @@ def test_retired_export_clause_preserves_the_original_date_and_saved_ten(engine,
     limit = '只统计 2026-09-01 当天的记录'
     export = '并导出本次已保存报告'
     question = '报告orders的amount原合计，' + '，'.join([limit, export] if position == 'before' else [export, limit]) + '。'
-    actions = [('start_analysis', {'datasets': ['orders'], 'obligations': [{'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum', 'parameters': {'start_date': '2026-09-01', 'end_date': '2026-09-01', 'filters': {'date_column': 'day'}}}}]}), ('transform_data', {'name': 'orders', 'operation': 'filter', 'condition': "day >= '2026-09-01' and day <= '2026-09-01'", 'save_as': 'day_one'}), ('describe_dataset', {'name': 'day_one', 'record_count': False, 'sum_columns': ['amount']})]
+    actions = [('start_analysis', {'datasets': ['orders']}), ('transform_data', {'name': 'orders', 'operation': 'filter', 'condition': "day >= '2026-09-01' and day <= '2026-09-01'", 'save_as': 'day_one'}), ('describe_dataset', {'name': 'day_one', 'record_count': False, 'sum_columns': ['amount']})]
     from tests.test_native_business_contracts import PublicModel
     author = PublicModel(actions, batch_actions=True, partial=True)
     author.content = question
@@ -1389,55 +1371,60 @@ def test_joint_day_measurements_keep_original_scope_and_saved_answer(engine, tmp
     assert not any(r['tool_name']=='export_conversation' for r in loop.context.analysis_state.tool_receipts)
 
 
-@pytest.mark.parametrize('recovery', ['shell_B', 'part_repair'])
-def test_original_total_survives_once_review_recovery_with_retired_document_request(engine, recovery):
-    import json
-    from data_agent.llm.client import Response, ToolCall
-    from data_agent.agent.publication.contracts import encode
+@pytest.mark.parametrize("invalid_text", [None, '{"schema":"forged","schema":"duplicate"}', "[[foreign_quantity]]"])
+def test_original_total_keeps_real_sum_when_one_review_drops_invalid_text(engine, tmp_path, invalid_text):
     from data_agent.agent.publication.accepted_answers import read_answer
-    from data_agent.agent.operation_effects import resolve_operation_effect
-    from tests.support.publication_runtime import _NativeProductModel, is_publication_review, public_product_slots
-    from tests.support.native_publication_cases import _operation_spec
+    from tests.support.publication_runtime import published_refs
+    from tests.test_shared_contract_normal_chains import _Reviewer
+
     loop, cfg = engine
     seed(loop)
-    args = {'name':'orders','record_count':False,'sum_columns':['amount']}
-    declaration = {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'metrics': ['amount'], 'quantity': 'sum'}}
-    method = 'The original total is retained. Conversation document export is unavailable; that requested subitem was not delivered.'
+    args = {"name": "orders", "record_count": False, "sum_columns": ["amount"]}
+    method = "The original total is retained. Conversation document export is unavailable; that requested subitem was not delivered."
+    from tests.support.publication_inputs import read_original_frame
+    frame = read_original_frame(loop, "orders")
+    assert len(frame) == 12 and frame["amount"].sum() == 180
+    content = [{"purpose": "limitation", "text": method}]
+    if invalid_text:
+        content.insert(0, {"purpose": "interpretation", "text": invalid_text})
+    author = PublicModel([("start_analysis", {"datasets": ["orders"]}), ("describe_dataset", args)], terminal_content=content,
+        product_filters=[{"kind": "claim", "tool": "describe_dataset", "dataset": "orders", "statistic": "sum", "metric": "amount"}])
+    author.content = QUESTION
 
-    class Author(_NativeProductModel):
+    class Review(_Reviewer):
+        def _decisions(self, request):
+            matching = [c for c in request["claims"] if c["dataset"] == "orders" and c["value"] == 180]
+            assert len(matching) == 1
+            assert {p["text"] for p in request["parts"].values() if p["kind"] == "text"} == {row["text"] for row in content}
+            assert [p["text"] for p in request["parts"].values() if p["kind"] == "request"] == [QUESTION]
+            decisions = []
+            for slot, part in request["parts"].items():
+                if part["kind"] == "request":
+                    assert matching[0]["id"] in part["sources"]
+                    verdict, reason = "gap", "金额合计可读，原问中的文档导出未交付。"
+                elif part["text"] == invalid_text:
+                    verdict, reason = "reject", "该文本既无结果来源，也未解释原问。"
+                else:
+                    verdict, reason = "accept", "保留文档未交付的准确说明。"
+                decisions.append({"part_id": slot, "disposition": verdict, "reason": reason})
+            return decisions
 
-        def __init__(self):
-            super().__init__(QUESTION,'orders','describe_dataset',args,[declaration],review_original=QUESTION,expected_result_available=False)
-            self.review_texts = {method}
-            self.terminals = 0
-
-        def chat(self, messages, system='', **kwargs):
-            view = json.loads(system.split('</accepted_answer_contract>\n', 1)[1])
-            selected = public_product_slots(view, [{'kind': 'claim', 'statistic': 'sum', 'metric': 'amount'}])
-            assert len(selected) == 1
-            self.terminals += 1
-            if self.terminals == 1:
-                if recovery == 'shell_B':
-                    return Response(text='{"schema":"forged","schema":"duplicate"}')
-                return Response(text=markdown_from_typed({'products': selected, 'content': [{'purpose': 'interpretation', 'runs': [{'ref': 'foreign_quantity'}]}]}))
-            content = {'purpose': 'interpretation', 'text': method}
-            if recovery == 'part_repair':
-                tool = next((row.get('function', row) for row in kwargs['tools'] if row.get('function', row)['name'] == 'submit_answer'))
-                payload = {'repair_of': tool['parameters']['properties']['repair_of']['const'], 'replacements': [{'part_id': 'content:0', 'content': content}]}
-            else:
-                payload = {'products': selected, 'content': [content]}
-            return Response(text=markdown_from_typed(payload))
-    author = Author()
-    loop.client = loop.auxiliary_llm_client = author
+    reviewer = Review(QUESTION, [], ("tool_search", "describe_dataset"))
+    loop.client, loop.auxiliary_llm_client = author, reviewer
     events = list(loop.stream_turn(QUESTION))
-    assert not [row for row in events if row['type'] in {'error', 'suspended'}], events
-    assert author.terminals == 2
-    assert sum((row['tool_name'] == 'describe_dataset' for row in loop.context.analysis_state.tool_receipts)) == 1
-    reference = loop.context.analysis_state.accepted_answers[-1]
-    path = cfg.sessions_resolved / loop.session_id / reference['path']
+    assert not [e for e in events if e["type"] in {"error", "suspended"}]
+    reference, = loop.context.analysis_state.accepted_answers
+    path = cfg.sessions_resolved / loop.session_id / reference["path"]
     raw = path.read_bytes()
     answer = read_answer(loop.session_id, reference)
-    assert re.search('(?<!\\w)180(?:\\.0)?(?!\\w)', answer['body']) and method in answer['body']
-    assert not any(row['tool_name']=='export_conversation' for row in loop.context.analysis_state.tool_receipts)
-    assert answer['requirement_outcomes'][0]['status']=='partial'
-    assert path.read_bytes() == raw
+    claim, = [c for c in answer["source_snapshot"]["claims"] if c["id"] in published_refs(answer, "claim")]
+    receipt, = [r for r in loop.context.analysis_state.tool_receipts if r["tool_name"] == "describe_dataset"]
+    assert receipt["arguments"] == args and claim["value"] == 180
+    assert [r["receipt_id"] for r in claim["basis_refs"]] == [receipt["id"]]
+    assert answer["body"] == "".join(e["text"] for e in events if e["type"] == "text_delta")
+    assert "180" in answer["body"] and method in answer["body"] and (not invalid_text or invalid_text not in answer["body"])
+    assert [o["status"] for o in answer["requirement_outcomes"]] == ["partial"]
+    assert not answer["artifact_refs"] and "export_conversation" not in author.calls
+    assert len(reviewer.audit_requests) == 1 and path.read_bytes() == raw
+    (tmp_path / "reviewed-sum.json").write_text(json.dumps({"original": QUESTION, "calls": author.calls,
+        "review": reviewer.audit_requests, "receipt": receipt, "answer": answer}, ensure_ascii=False, default=str), "utf8")
