@@ -362,7 +362,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | T-05／310 轮守卫 | 300 轮专用强制总结提示已删除，310 轮通用安全兜底保留。必要卡、取消、预算与恢复按各自边界核验 | `test_generic_round_stop` 及退休提示核验 |
 | T-04／test_interaction | 卡答案数组schema见证已迁；工具不可达的JSON字符串宽松解析及专属用例具名退出 | `test_interaction`受影响见证与退出原件 |
 | P5-11 推理强度（原 Q21） | low／high／max／unsupported／空可冷加载。空和 unsupported 在主请求中省略，非法值 400 且不污染内存或持久配置。独立审核配置照原值 | `test_main_reasoning_effort` 的配置、清空、重开与请求装配见证 |
-| P1-03／P4-14 会话分支 | 已接替 Web／REPL 的原截断接线。未压缩会话的首、次问前缀及回填有局部见证。压缩后 Web 与 CLI 的选轮和裁切、忙态及原副作用保留按 Q17 细目核。 | `test_session_branch_semantics` 的服务断言，另核页面、REPL 和 history 的消费者 |
+| P1-03／P4-14 会话分支 | Web／CLI 从可核原会话选轮分支。离线已核压缩前后原问、回填、确认归属、忙态、归档损坏及已发生的数据操作。原事务回滚和逐问状态副本已删除；同会话浏览器观察待验。 | `test_session_branch_semantics` 的服务断言，另核页面、REPL 和 history 的消费者 |
 | P2-12 六源对齐 | 对齐产物、父源、缺值与跨会话拒绝已有局部见证；不代六源六图完整原问交付 | `test_six_source_alignment`及同候选完整链待核 |
 | P3-17 假设旧接口核验 | 旧计划／brief／测试权威接口生产零命中；验收编号为H01—H12。自由命题、换版与证据状态全链仍由Q17核 | 生产接口核验及`test_hypotheses`局部见证 |
 | P5-26 退休断言 | 退休 finalization／terminal_proof 和三类工具入口已有局部见证。真实返回、事件序列化、固定作者和独立业务判分尚有具名反例。四场景测量须核各自原选择、终态和实际 SDK 帧。 | `test_tool_entry_boundaries`、`test_business_oracle` 与 `artifacts/q41-sdk-measure-20261202` |
@@ -389,7 +389,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 | # | 服务 | 动作 | 入口 | 完成判据 |
 | --- | --- | --- | --- | --- |
 | Q19 | P5-28、统一验收 §6.3 | 使用本地就绪的冻结候选执行原七轮真实协议检验 | 统一验收 §6.3、正式 launcher／HTTP driver／账本 | 按长期授权及宿主审批，累计物理 starts≤120、从首次调用起派发窗口≤7,200 秒；逐问保原输入、原卡、依赖、真实结果、独立判定、时序及各自终态 |
-| Q17 | 原 96 项、180 行为、77 能力、附录 A／B／C 与九项批准退出 | 依原需求重构测试系统，逐链修复生产缺口，同包删除弃用程序及脚本 | 附录 B.0 程序盘点与首批 M03、本节 Q17 细目、§3、附录 A／B／C、原 VP／IC／CP 与能力追溯 | 原 180 行为和 77 能力全部保留范围有独立证据或具名批准退出；原问、方法／数值、权限、故障恢复、EVD／HYP／REC、六源六图与多轮链按真实入口复验；逐项核旧见证去向、弃用程序删除及消费者切换，具名保留失败与未验 |
+| Q17 | 原 96 项、180 行为、77 能力、附录 A／B／C 与九项批准退出 | 依原需求重构测试系统，逐链修复生产缺口，同包删除弃用程序及脚本 | 附录 B.0 程序盘点与逐项原件核对、本节 Q17 细目、§3、附录 A／B／C、原 VP／IC／CP 与能力追溯 | 原 180 行为和 77 能力全部保留范围有独立证据或具名批准退出；原问、方法／数值、权限、故障恢复、EVD／HYP／REC、六源六图与多轮链按真实入口复验；逐项核旧见证去向、弃用程序删除及消费者切换，具名保留失败与未验 |
 | Q37 | P5-28／CP-AC40、完整 VP／IC／CP | 在最终同一冻结候选完成全库离线、HTTP、实际浏览器与两次完整自然矩阵 | 完整 collection、原完整 P08 矩阵、验收规程、正式 runner／launcher／HTTP driver | Q17 范围已闭合；持久产物同会话可读、可刷新和下载；两个完整自然批分别串行闭合，按各自现行预算与止损运行；各证据层及未完成项单独判定 |
 
 ##### Q18　修七轮直接阻断并核所选链
@@ -405,7 +405,7 @@ _get_system_prompt已有基础_prompt_cache，但每次仍拼执行／目录／p
 
 ##### Q17　生产缺口、失效见证与原范围
 
-按附录 B.0 开始首批 M03。一次迁一条业务链，发现产品缺陷即与下面相应生产细目同包修复。设计、程序盘点、旧测试删除均不能单独关闭本行。
+M03、M06、M05 及 M01／02／04 已有本地原问见证。原范围现按[逐项核对原件](../../../artifacts/test-system-redesign-20261202/original-witness-review.json)追溯，继续核缺位原函数、当前失败和原能力各保留模式。当前优先核压缩后分支、原来源与独有故障，按下列细目修属主并删除已承接的旧程序。Q17 仍待全部保留范围和退出条件闭合。
 
 1. **实际来源、目录和热版本（原 Q38，P1-07/08/11—15、P2-09/11）。** 在 [file_ops](../../../src/data_agent/tools/file_ops.py)、[data_io](../../../src/data_agent/tools/data_io.py)、[workspace](../../../src/data_agent/session/workspace.py)、[静态目录属主](../../../src/data_agent/tools/skill_tools.py)和工具准入迁统一的真实身份检查。无摘要的旧同路径记录不可覆盖版本化证据揭示的漂移。目录材料需由真实清单核所属和摘要。修当前别名热读，独立持久换版后应读新值或受控要求显式换版，按准确历史身份仍读原值。绝对路径、工作区搜索、会话 output 和文件 SQL 保未授权零读取、零副作用见证，复用 A／B 双票据续问和显式 reload 正例。补合法 SQLite 直授／配置数据根、文件准备与只读 SQL，不按旧 C14 业务白名单缩同会话真实读取域。修 [公式来源](../../../src/data_agent/agent/local_analysis_permission.py)的未定义拒绝调用，用属主受控错误核上下文、来源与单位身份。单独在正常 Web 独立请求、CLI `/data` 和仅 SQL 源首帧核已授工具可发现、无源零效果。
 2. **派生、完成状态和可保留的原片段（原 Q39，C02/C03、P4-01/02/04/06/07/11）。** 在 [引用和尺度](../../../src/data_agent/agent/publication/answer_references.py)、[算术](../../../src/data_agent/agent/publication/answer_expressions.py)、[审核来源](../../../src/data_agent/agent/publication/review_sources.py)、[结算](../../../src/data_agent/agent/publication/service.py)与 [持久恢复](../../../src/data_agent/agent/publication/runtime.py)修同一条链。用稳定宿主身份把局部派生关联到真实操作数，审核目录取真实来源，公开投影保持现行合同。F2 的叶点识别与算术组都取私有原始来源身份，坐标、范围、尺度及相同曲线同口径独立验证。用作者实际获得的短名分别完成 `difference`、`ratio`、`percent_change`、`percentage_point_change`、`sum`、`product`，经实际 Markdown→一次审核→正式答复→冷读。核重复操作数、同口径可比跨 claim、非终止小数的冻结精度、百分比／百分点、零分母、错引用与混单位，同时保 F2 原例的纳入点数及方法说明。纯改写读已存派生，用原值与来源证据，不重新计算。以审核后实际呈现的实质正文、选中产品及必要说明结算。覆盖纯正文、纯产品、全部被扣、部分保留、审核不可用及独立片段保留，修恢复时仍依赖旧 `semantic_reviewed` 的生产消费者，核候选变更与正式保存。固定作者和固定审核分别迁移，保次序及精确缺口。

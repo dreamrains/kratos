@@ -13,7 +13,9 @@ from tests.support.publication_inputs import persist_original_data,read_original
 def test_identityless_history_never_parses_a_file_or_promotes_a_backup(engine,tmp_path,monkeypatch,kind):
     from data_agent.agent.loop import AgentLoop
     from data_agent.agent.context import use_agent_context
-    loop,cfg=engine;sid='historical_'+kind
+    loop,cfg=engine
+    loop._reset_turn_tracking()
+    sid='historical_'+kind
     root=cfg.sessions_resolved/sid;(root/'data').mkdir(parents=True)
     source=tmp_path/'original.csv';source.write_bytes(b'amount\n7\n13\n22\n')
     (root/'workspace_meta.json').write_text(json.dumps({'saved':{
@@ -125,7 +127,12 @@ def test_cli_cold_history_displays_same_saved_answer_and_rejects_altered_identit
     assert read_answer(loop.session_id, message['answer_ref']) == answer
 
 
-def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(engine,monkeypatch):
+@pytest.mark.parametrize('compressed', [False, True])
+def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(engine,monkeypatch,compressed):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from data_agent.agent.compact import compact_history, CompactState
+    from data_agent.session.history import branch_rounds
     import data_agent.agent.repl as repl
     from data_agent.session.history import save_session,load_canonical_history,conversation_rounds
     loop,_=engine
@@ -133,10 +140,18 @@ def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(eng
         {'role':'user','confirmation_request_id':'original_a','confirmation_display':{'question':'口径','answer':'全表'},'content':'内部控制回复'},
         {'role':'assistant','content':'A原答'},
         {'role':'user','request_id':'original_b','content':'原问题B'}]
+    original = deepcopy(messages)
+    if compressed:
+        for index in range(6):
+            original.extend([{'role':'user','request_id': f'original_{index}', 'content':f'后续问题{index}'}, {'role':'assistant','content':f'后续答复{index}'}])
+        client = MagicMock()
+        client.chat.return_value = SimpleNamespace(text='前轮摘要')
+        messages = compact_history(loop.session_id, client, original, CompactState(), token_threshold=0)
+        assert messages[0]['canonical_transcript']
     save_session(messages,loop.session_id,merge_protect=False)
     loop.messages=load_canonical_history(loop.session_id).messages
-    rounds=conversation_rounds(loop.messages)
-    assert len(rounds)==2 and '原问题A' in repl._format_round_for_rewind(1,rounds[0])
+    rounds=branch_rounds(loop.messages, loop.session_id)
+    assert len(rounds)==len(conversation_rounds(original)) and '原问题A' in repl._format_round_for_rewind(1,rounds[0])
     assert '内部控制回复' not in repl._format_round_for_rewind(1,rounds[0])
     commands=iter(['/rewind','2','y','exit'])
     monkeypatch.setattr(repl,'AgentLoop',lambda **kw:loop)
@@ -147,7 +162,8 @@ def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(eng
     # rounds, and the branch carries the same one-round prefix (the confirmation
     # control still belongs to its original question).
     parent=load_canonical_history(loop.session_id).messages
-    assert len(conversation_rounds(parent))==2, 'the parent must not be truncated'
+    assert parent == loop.messages
+    assert [m['content'] for group in branch_rounds(parent, loop.session_id) for m in group] == [m['content'] for m in original]
     from data_agent.session.history import list_branches,load_session
     branches=list_branches(loop.session_id)
     assert len(branches)==1, branches
@@ -160,7 +176,8 @@ def test_cli_rewind_keeps_confirmation_controls_with_their_original_question(eng
 
 
 @pytest.mark.parametrize('status',['running','cancelling','unknown'])
-def test_cli_rewind_does_not_change_a_durable_inflight_owner(engine,monkeypatch,status):
+@pytest.mark.parametrize('command', ['/rewind', '/branch draft'])
+def test_cli_rewind_does_not_change_a_durable_inflight_owner(engine,monkeypatch,status,command):
     import data_agent.agent.repl as repl
     from data_agent.web.run_state import RunStates
     from data_agent.session.history import save_session
@@ -169,7 +186,7 @@ def test_cli_rewind_does_not_change_a_durable_inflight_owner(engine,monkeypatch,
     run=RunStates();run._write(loop.session_id,{'turn_id':'actual_owner','status':status})
     own=cfg.sessions_resolved/loop.session_id
     before={p:p.read_bytes() for p in own.rglob('*') if p.is_file()}
-    commands=['/rewind','exit']
+    commands=[command,'exit']
     def read(*a,**kw):
         value=commands.pop(0)
         if value=='exit':assert {p:p.read_bytes() for p in own.rglob('*') if p.is_file()}==before

@@ -531,6 +531,11 @@ def read_canonical_prefix(session_id: str, reference: dict, marker: dict, *,
     return records[:stop]
 
 
+def branch_rounds(messages, session_id):
+    from data_agent.session.public_messages import _expanded_public_history
+    return conversation_rounds(_expanded_public_history(messages, session_id, strict=True))
+
+
 @_history_synchronized
 def branch_session(parent_id: str, branch_name: str = "", *, through_round: int | None = None) -> dict:
     """Inherit chat only; analysis authority belongs to the new session.
@@ -546,13 +551,16 @@ def branch_session(parent_id: str, branch_name: str = "", *, through_round: int 
     parent_data = load_session(parent_id)
     if parent_data is None:
         return {"success": False, "message": f"Session {parent_id} not found"}
-    conv = deepcopy(parent_data["messages"])
+    conv = deepcopy(load_canonical_history(parent_id).messages)
     boundary_question = ""
     if through_round is not None:
         if type(through_round) is not int or through_round < 0:
             return {"success": False, "error_type": "branch_boundary",
                     "message": "分支边界须为非负整数轮次。"}
-        rounds = conversation_rounds(conv)
+        try:
+            rounds = branch_rounds(conv, parent_id)
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            return {"success": False, "error_type": "branch_source_unavailable", "message": str(exc)}
         if through_round > len(rounds):
             return {"success": False, "error_type": "branch_boundary",
                     "message": f"会话只有 {len(rounds)} 轮，无法从第 {through_round + 1} 轮分支。"}
@@ -560,7 +568,8 @@ def branch_session(parent_id: str, branch_name: str = "", *, through_round: int 
         # just after the inherited prefix; it is pre-filled, not inherited.
         if through_round < len(rounds):
             for message in rounds[through_round]:
-                if message.get("role") == "user" and isinstance(message.get("content"), str):
+                if (message.get("role") == "user" and not message.get("confirmation_request_id")
+                        and not isinstance(message.get("confirmation_display"), dict) and isinstance(message.get("content"), str)):
                     boundary_question = message["content"]
                     break
         conv = [message for rnd in rounds[:through_round] for message in rnd]
@@ -579,8 +588,7 @@ def branch_session(parent_id: str, branch_name: str = "", *, through_round: int 
                     for key in ("answer_ref", "answer_id", "answer_sha256"):
                         message.pop(key, None)
                 message.setdefault("inherited_from", parent_id)
-            # Canonical chat archives are copied byte-for-byte. No result,
-            # dataset, confirmation, evidence, run state or accepted object is copied.
+        if through_round is None:
             from data_agent.session.public_messages import _expanded_public_history
             _expanded_public_history(conv, parent_id, strict=True, archives=archives)
     except (ValueError, OSError, KeyError, TypeError) as exc:

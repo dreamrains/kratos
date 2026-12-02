@@ -13,7 +13,7 @@ from data_agent.session.history import (
     list_sessions,
     load_session,
     load_canonical_history,
-    conversation_rounds,
+    branch_rounds,
     delete_session,
     _session_dir,
 )
@@ -167,13 +167,13 @@ def list_session_branches(session_id: str):
 @sessions_bp.get("/sessions/<session_id>/rewind-info")
 def rewind_info(session_id: str):
     """Return conversation rounds for rewind UI."""
-    from data_agent.session.public_messages import _expanded_public_history
     snapshot = load_canonical_history(session_id)
     if not snapshot.message_count:
         return jsonify({"error":"Session not found"}), 404
-    messages = _expanded_public_history(snapshot.messages, session_id, strict=True)
-
-    rounds = conversation_rounds(messages)
+    try:
+        rounds = branch_rounds(snapshot.messages, session_id)
+    except (ValueError, OSError, KeyError, TypeError):
+        return jsonify({"error": "branch_source_unavailable", "message": "无法读取原会话归档。"}), 409
     result = []
     for i, rnd in enumerate(rounds):
         user_text = ""
@@ -195,7 +195,7 @@ def rewind_info(session_id: str):
             "assistant_summary": assistant_summary,
         })
 
-    return jsonify({"rounds": result, "total_messages": len(messages)})
+    return jsonify({"rounds": result, "total_messages": sum(map(len, rounds))})
 
 
 

@@ -750,9 +750,7 @@ def run_repl() -> None:
 
     CMD.register("project",cmd_project,"空间新建、列表；select 在所选空间新建会话")
 
-    def cmd_rewind(args: str):
-        from data_agent.session.history import load_canonical_history,conversation_rounds
-        from data_agent.session.public_messages import _expanded_public_history
+    def can_branch():
         from data_agent.web.run_state import RunStates,ACTIVE
         runs=RunStates()
         # A CLI reader must not heal or clear another runtime's in-flight file.
@@ -760,13 +758,22 @@ def run_repl() -> None:
             status=runs._read(loop.session_id).get('status')
         except (OSError,ValueError):
             console.print('[red]会话运行状态不可核，未回退或恢复。[/red]')
-            return None
+            return False
         if status in ACTIVE | {'unknown'}:
             console.print('[red]会话仍在执行、停止中或运行状态未确定，未回退或恢复。[/red]')
+            return False
+        return True
+
+    def cmd_rewind(args: str):
+        from data_agent.session.history import load_canonical_history, branch_rounds
+        if not can_branch():
             return None
-        snapshot=load_canonical_history(loop.session_id)
-        messages=_expanded_public_history(snapshot.messages,loop.session_id,strict=True)
-        rounds=conversation_rounds(messages)
+        snapshot = load_canonical_history(loop.session_id)
+        try:
+            rounds = branch_rounds(snapshot.messages, loop.session_id)
+        except (ValueError, OSError, KeyError, TypeError):
+            console.print('[red]无法读取原会话归档。[/red]')
+            return None
         if not rounds:
             console.print('[dim]当前没有对话历史[/dim]')
             return None
@@ -793,30 +800,11 @@ def run_repl() -> None:
             console.print(f"[red]无效编号: {choice}，请输入 1-{len(rounds)}[/red]")
             return None
 
-        # Extract user message from the target round for re-editing
-        target_round = rounds[round_num - 1]
-        user_msg_text = ""
-        for msg in target_round:
-            if msg.get("role") == "user":
-                content = msg.get("content", "")
-                user_msg_text = content if isinstance(content, str) else ""
-                break
-
-        # Keep rounds before the selected one
-        messages_to_keep = sum(len(r) for r in rounds[: round_num - 1])
-        removed = len(messages) - messages_to_keep
-
         try:
-            if removed > 0:
-                confirm = _repl_input(
-                    f"删除 Round {round_num}-{len(rounds)} ({removed} 条消息) 并编辑重发？[y/N] ",
-                    allow_escape=True,
-                ).strip().lower()
-            else:
-                confirm = _repl_input(
-                    f"删除 Round {round_num} 并编辑重发？[y/N] ",
-                    allow_escape=True,
-                ).strip().lower()
+            confirm = _repl_input(
+                f"从第 {round_num} 问创建分支并编辑原问题？原会话将保留。[y/N] ",
+                allow_escape=True,
+            ).strip().lower()
         except (EOFError, KeyboardInterrupt):
             console.print("[dim]已取消[/dim]")
             return None
@@ -828,6 +816,8 @@ def run_repl() -> None:
         # Going back forks the conversation. The current session keeps its
         # messages, accepted answers and real effects; the branch inherits only
         # the still-valid prefix and continues there.
+        if not can_branch():
+            return None
         result=branch_session(loop.session_id,f'回退至 Round {round_num}',
                               through_round=round_num-1)
         if not result.get('success'):
@@ -861,6 +851,8 @@ def run_repl() -> None:
     CMD.register("rewind", cmd_rewind, "从历史某轮创建分支并继续")
 
     def cmd_branch(args: str):
+        if not can_branch():
+            return None
         result = branch_session(loop.session_id, args.strip())
         if result["success"]:
             console.print(f"[green]已创建分支: {result['session_id']}[/green]")

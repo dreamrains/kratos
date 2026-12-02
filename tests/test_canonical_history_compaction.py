@@ -607,3 +607,43 @@ def test_original_tool_pair_roles_and_correction_words_remain_canonical_data(tmp
     assert not state.answer_requirements and not state.pending_confirmations and not state.accepted_answers
     assert path.read_bytes()==raw and meta.read_bytes()==meta_raw
     assert not (own/'analysis_state.json').exists()
+
+
+@pytest.mark.parametrize("through", [0, 1, 6])
+def test_web_branch_at_original_round_after_real_compaction(tmp_path, monkeypatch, through):
+    sessions = _use_session_root(monkeypatch, tmp_path)
+    original = _multi_turn_messages()
+    client = MagicMock()
+    client.chat.return_value = SimpleNamespace(text="earlier answers are complete")
+    compressed = compact_history("parent", client, original, CompactState(), token_threshold=0)
+    assert compressed[0]["canonical_transcript"]
+    history.save_session(compressed, "parent", merge_protect=False)
+    folder = sessions / "parent"
+    before = {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+    http = _sessions_app(None).test_client()
+    info = http.get("/api/sessions/parent/rewind-info")
+    assert [r["user_text"] for r in info.json["rounds"]] == [f"question {i}" for i in range(8)]
+    response = http.post("/api/sessions/parent/branch", json={"through_round": through})
+    assert response.status_code == 200, response.json
+    assert response.json["user_message"] == f"question {through}"
+    child = history.load_canonical_history(response.json["session_id"])
+    assert [(m["role"], m["content"]) for m in child.messages] == [
+        (m["role"], m["content"]) for m in original[:2 * through]]
+    assert {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()} == before
+
+
+def test_damaged_compacted_history_cannot_offer_or_create_a_partial_branch(tmp_path, monkeypatch):
+    sessions = _use_session_root(monkeypatch, tmp_path)
+    client = MagicMock()
+    client.chat.return_value = SimpleNamespace(text="summary")
+    compressed = compact_history("parent", client, _multi_turn_messages(), CompactState(), token_threshold=0)
+    history.save_session(compressed, "parent", merge_protect=False)
+    archive = sessions / "parent" / "transcripts" / compressed[0]["canonical_transcript"]["filename"]
+    with archive.open("ab") as stream:
+        stream.write(b"changed")
+    before = {p: p.read_bytes() for p in sessions.rglob("*") if p.is_file()}
+    http = _sessions_app(None).test_client()
+    assert http.get("/api/sessions/parent/rewind-info").status_code == 409
+    response = http.post("/api/sessions/parent/branch", json={"through_round": 1})
+    assert response.status_code == 400 and response.json["error_type"] == "branch_source_unavailable"
+    assert {p: p.read_bytes() for p in sessions.rglob("*") if p.is_file()} == before

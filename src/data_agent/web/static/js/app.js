@@ -412,8 +412,8 @@ function chatApp() {
         async rewindMessage(roundIndex, isControlResponse = false) {
             if (!this.currentSessionId || this.currentSessionId === '_pending_') return;
             const question = isControlResponse
-                ? '将回退到这次确认所属的原问题之前，并把原问题填回输入框供编辑重发。'
-                : '回退到这条消息之前？该消息及之后的所有内容将被移除，消息内容将填入输入框供编辑重发。';
+                ? '从这次确认所属的原问题创建分支？新分支会填回原问题供编辑，原会话保留。'
+                : '从这条消息创建分支？新分支会填回原问题供编辑，原会话保留。';
             if (!confirm(question)) return;
             await this._doRewind(roundIndex);
         },
@@ -423,15 +423,17 @@ function chatApp() {
             this.rewindModal = { show: true, rounds: [], selectedRound: null, loading: true };
             try {
                 const res = await fetch(`/api/sessions/${this.currentSessionId}/rewind-info`);
-                if (res.ok) {
-                    const data = await res.json();
-                    this.rewindModal.rounds = (data.rounds || []).map(r => ({
-                        ...r,
-                        user_preview: r.user_text || r.user_preview || '',
-                        assistant_preview: r.assistant_summary || r.assistant_preview || '',
-                    }));
-                }
-            } catch {}
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.message || '无法读取原会话轮次。');
+                this.rewindModal.rounds = (data.rounds || []).map(r => ({
+                    ...r,
+                    user_preview: r.user_text || r.user_preview || '',
+                    assistant_preview: r.assistant_summary || r.assistant_preview || '',
+                }));
+            } catch (error) {
+                this.rewindModal.show = false;
+                this.showToast(error.message);
+            }
             this.rewindModal.loading = false;
         },
 

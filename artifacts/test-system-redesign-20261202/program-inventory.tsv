@@ -77,7 +77,7 @@ tests/test_bounded_delivery_admission.py	8467a2dbe679780970b1e73f80e45541a5b4965
 tests/test_bounded_handoff_repair.py	1c4faea70b526dfd3bfaa569a8e8e795d9d0bbdf	6	1		6	1	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_business_oracle.py	7268a23d4ef3f028c9e70f9fdcfabf005e70ee2f	12	0		16	0	沿用指定职责	正式冻结与派发、原问业务判定；保七问及完整矩阵各自适用范围
 tests/test_calculation_declarations.py	626cc183b1e1cca21d820855034b4523310f8772	17	0		29	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
-tests/test_canonical_history_compaction.py	396971bb1a16c71e1781c52fb509b9d7161a7e01	19	0		33	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
+tests/test_canonical_history_compaction.py	396971bb1a16c71e1781c52fb509b9d7161a7e01	19	0		33	0	逐原见证判定	真实压缩八问，HTTP 选首、次及第七问；前缀与父原件逐字核对，归档损坏拒绝分支
 tests/test_capability_domain_guard.py	14c510af095917742ba8edda520f58a927ae8f76	4	0		4	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_chart_contract.py	787a66693a2743cc60f51333efbaf51c25b65035	28	0		75	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_chart_semantics.py	72ed86dd98e71a412dbcf672ec2f79d2340eeab0	31	0		31	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
@@ -333,9 +333,9 @@ tests/test_scoped_workspace_refresh.py	6456c13c0fc4cf6abcb20aad6961dc18a638b587	
 tests/test_scoped_workspace_resolution.py	a4f06e4bc2228cb2129808c21d06b5f713a3462c	4	0		4	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_scripted_current_review.py	5df0b91a70bfddd01c72149345ab46eb7e38b9fd	8	0		36	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_sdk_metrics_no_author_swap.py	b33a14f1bf5af82afc0386a5aa0720ac6f7e61ef	3	0		3	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
-tests/test_session_branch_semantics.py	a4f073fd3be4403983b02cf203647341b4a08d02	11	0		11	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
+tests/test_session_branch_semantics.py	a4f073fd3be4403983b02cf203647341b4a08d02	11	0		11	0	逐原见证判定	父答、业务副作用、确认及分支独立承接；分支继续请求 B 与冷恢复
 tests/test_session_operations_and_display.py	771242c4b7b53a29b459f273ae04f2158f480d32	5	0		5	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
-tests/test_session_restore_boundaries.py	167736e381269c14fc4287c55fc49efd1245549c	6	0		11	4	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
+tests/test_session_restore_boundaries.py	167736e381269c14fc4287c55fc49efd1245549c	6	0		11	4	逐原见证判定	CLI 压缩前后原问与确认同轮；忙态拒绝两种分支命令；四种无身份旧来源只读且零重新加载
 tests/test_shared_contract_normal_chains.py	4761873d272e191466af88eac063bd2689dfbbd9	7	4		18	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_shared_responsibility.py	245146eaa53eac0ce8db6bf08b5ce40d8db5ad13	10	11		25	11	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_shared_responsibility_driver.py	f9756914981cd91b57e554cef67e495ce4d40682	4	0		4	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向

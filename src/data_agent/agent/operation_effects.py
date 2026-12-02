@@ -30,14 +30,6 @@ def capture_operation_binding(context,action,arguments, *, frame=None, request_o
     if action in _owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS:
         before.update(request_origin, record_kind=_owner_data_agent_agent_operation_contracts.RECORD_OPERATIONS[action][0],
                       permission_scope='current_session_analysis_record')
-        state = context.analysis_state
-        field = {'record_data_requirement':'data_requirements',
-                 'record_analysis_spec':'analysis_spec','record_evidence_record':'evidence_records'}[action]
-        value = getattr(state, field)
-        before['analysis_preimage'] = {
-            'field':field, 'goal':state.goal, 'stage':state.stage,
-            **({'value':deepcopy(value)} if field == 'analysis_spec' else
-               {'length':len(value), 'prefix_sha256':digest(encode(value))})}
     elif action in _owner_data_agent_agent_operation_contracts.PROGRAM_OPERATIONS:
         from data_agent.tools.sandbox import python_input_projections
         before['input_projections']=python_input_projections(context,args['inputs'])
@@ -267,29 +259,6 @@ def capture_execution_binding(loop, tool_name: str, arguments: dict, *, capture_
         owner=next(r for r in state.answer_requirements if r['id']==request['business_request']['owner_id'])
         operation['withdrawal']=_withdrawal(loop,frame,owner,(arguments or {}).get('scope'))[1]
     offered=admission if isinstance(admission,dict) else {}
-    if operation is not None and tool_name in BUSINESS_OPERATIONS:
-        # The sealed dispatch is the existing pre-mutation transaction original.
-        # Retain only fields this business transaction can change on prior
-        # owners; no data/tool effects or full AnalysisState are copied.
-        from data_agent.agent.analysis_state import BUSINESS_REWIND_FIELDS
-        current = capture_options['request_origin']['source_message_ref']
-        members = set(offered.get('requirement_ids', ()))
-        request = next(row for row in state.answer_requirements
-                       if row.get('request_root') and row.get('source_message_ref') == current)
-        admission_state = getattr(loop, '_native_admission_state', None)
-        continuation = (admission_state[2].get('_business_continuation')
-            if admission_state and len(admission_state) == 3 and admission_state[0] is loop._active_request_frame else None)
-        transition = continuation or request.get('business_request', {})
-        if transition and transition.get('action') == tool_name:
-            members.add(transition['owner_id'])
-        prior = [row for row in state.answer_requirements
-                 if row.get('source_message_ref') != current and (row['id'] in members
-                     or row.get('business_requirement_id') in members)]
-        operation['business_preimage'] = {
-            **capture_options['request_origin'],
-            'active_business_requirement_id': state.active_business_requirement_id,
-            'requirements': [{'id':row['id'], 'fields':{
-                key:deepcopy(row[key]) for key in BUSINESS_REWIND_FIELDS if key in row}} for row in prior]}
     if offered and (offered.get('method')!=tool_name or definition.effective_arguments(offered.get('method_parameters',{}))!=args):
         raise ContractError('execution_dispatch_binding','实际派发与准入的方法和参数不一致。')
     binding=deepcopy({
