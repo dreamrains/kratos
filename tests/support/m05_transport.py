@@ -99,7 +99,7 @@ class M05Transport:
             # This is a bounded review replay with independent 12/120 inputs,
             # never a semantic judge or an unconditional all-accept fixture.
             parts = request['parts']
-            original = next((p['text'] for p in parts.values() if p['kind'] == 'request'), '')
+            original = next((p['text'].partition('\n分析文件: ')[0] for p in reversed(parts.values()) if p['kind'] == 'request'), '')
             styles = dict(zip(_original_prompts()[1:], REWRITE_CONTENT))
             audience = styles.get(original, 'business')
             expected = REWRITE_CONTENT[audience] if original in styles or any(p['kind'] == 'style' for p in parts.values()) else FIRST_CONTENT

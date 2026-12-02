@@ -165,7 +165,7 @@ def _six_sources(answer, add):
             and a['path'] in answer['body'] for a in charts))
     add("original date window", all(d in answer['body'] for d in ('2026-09-01','2026-09-02')))
     add("unit unknown", '未声明的单位保持未知' in answer['body'] or keeps_unit_unknown(answer['body']))
-    add("adjacent days", '同比' not in answer['body'].replace('不是同比','').replace('不属于同比',''))
+    add("adjacent days", not re.search(r'(?<!共)(?<!不是)(?<!不属于)同比', answer['body']))
     add("retired document export disclosed", '文档导出已退出' in answer['body'])
 
 

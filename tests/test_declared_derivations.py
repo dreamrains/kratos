@@ -47,7 +47,7 @@ def _run_turn(content, *, tool="describe_dataset", args=None, specs=None,
         args or {"name": "orders", "record_count": True, "sum_columns": ["amount"]},
         specs or [{"kind": "measurement",
                    "scope": {"datasets": ["orders"], "quantity": "rows"}}],
-        terminal_content=terminal_fence or content)
+        terminal_content=[{'purpose':'interpretation','text':terminal_fence or content}])
     manager = AgentManager(client_factory=lambda **kw: model,
                           auxiliary_client_factory=lambda: model)
     app = create_app()

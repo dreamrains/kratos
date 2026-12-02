@@ -266,6 +266,7 @@ def _http_turn_outcome_check(run_dir: Path) -> dict | None:
     }
     observed: dict[tuple[str, int], list[dict]] = {}
     resumes: list[dict] = []
+    assessments = {}
     malformed = 0
     last_turn = {}
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -276,6 +277,8 @@ def _http_turn_outcome_check(run_dir: Path) -> dict | None:
         except ValueError:
             malformed += 1
             continue
+        if isinstance(row, dict) and row.get('action') == 'turn_publication_assessment':
+            assessments.setdefault((row.get('scenario'),row.get('turn')), []).append(row)
         if not isinstance(row,dict) or row.get("action") or "terminal" not in row:
             continue
         if type(row.get("turn")) is not int:
@@ -293,6 +296,14 @@ def _http_turn_outcome_check(run_dir: Path) -> dict | None:
             failures.append(f"{scenario}/{index}: expected one frozen turn, got {len(rows)}")
             continue
         row = rows[0]
+        if freeze.get('turn_selection'):
+            judged = assessments.get((scenario, index), [])
+            if not (len(judged) == 1 and judged[0].get('session_id') == row.get('session_id')
+                    and judged[0].get('reply_id') and judged[0].get('answer_id') and judged[0].get('body')
+                    and judged[0].get('status') == 'passed'
+                    and judged[0].get('independent_business', {}).get('status') == 'passed'
+                    and judged[0].get('qualified_delivery_ms') is not None):
+                failures.append(f'{scenario}/{index}: independently qualified delivery missing')
         terminal = str(row.get("terminal") or "")
         durable = row.get("run_state") or {}
         confirmations=(freeze.get("scenario_inputs",{}).get(scenario) or {}).get("confirmations",{})
@@ -595,6 +606,43 @@ def audit_session(sdir: Path, scenario: str, actions: list[str] | None = None) -
 # run-level checks
 # ---------------------------------------------------------------------------
 
+def verify_visual_evidence(run_dir, receipt, protocol, rows):
+    if receipt['status'] != 'passed':
+        return
+    from urllib.parse import quote
+    def original(path):
+        file = (run_dir / path).resolve()
+        if not file.is_relative_to(run_dir.resolve()) or not file.is_file() or not file.stat().st_size:
+            raise ValueError('browser observation file missing or outside run')
+        return file
+    checkpoint = receipt['checkpoint']
+    expected = protocol['visual_checks']['confirmation' if checkpoint.startswith('confirmation:') else 'scenario_end']
+    if not expected or any(receipt['checks'].get(check) != 'passed' for check in expected):
+        raise ValueError('visual pass lacks frozen checks')
+    evidence = receipt.get('evidence')
+    if not isinstance(evidence, list) or not evidence:
+        raise ValueError('visual pass lacks actual browser evidence')
+    for path in evidence:
+        original(path)
+    if checkpoint != 'scenario_end':
+        return
+    sid = receipt['session_id']
+    actual = {artifact['path']:artifact['sha256'] for row in rows
+              if row.get('action') == 'current_publication_snapshot' and row.get('session_id') == sid
+              and row.get('scenario') == receipt['scenario'] for answer in row['accepted_answers'].values()
+              for artifact in answer['artifact_refs']}
+    observed = receipt.get('artifacts', [])
+    if not isinstance(observed, list) or len(observed) != len(actual):
+        raise ValueError('browser observed file set differs from the accepted answers')
+    seen = set()
+    for item in observed:
+        path = item['path']
+        if (path in seen or item['url'] != '/api/files/' + quote('sessions/' + sid + '/' + path, safe='/')
+                or 'sha256:' + hashlib.sha256(original(item['observed_file']).read_bytes()).hexdigest() != actual.get(path)):
+            raise ValueError('browser observed file differs from its current session artifact')
+        seen.add(path)
+
+
 def _browser_assessments(run_dir: Path, freeze: dict) -> dict:
     """Bind operator observations; absence is never a visual pass."""
     protocol=freeze.get("operator_protocol",{})
@@ -629,11 +677,9 @@ def _browser_assessments(run_dir: Path, freeze: dict) -> dict:
                         raise ValueError("browser receipt identity mismatch")
                     status=receipt["status"]
                     if status!=row["visual_status"] or status not in {"passed","failed","unassessed"}:raise ValueError("invalid browser status")
-                    expected=list(protocol.get("visual_checks",{}).get("confirmation" if checkpoint.startswith("confirmation:") else "scenario_end",[]))
                     checks=receipt.get("checks",{})
                     if not isinstance(checks,dict):raise ValueError("visual receipt checks must be an object")
-                    if status=="passed" and (not expected or any(checks.get(k)!="passed" for k in expected) or not receipt.get("evidence")):
-                        raise ValueError("visual pass lacks frozen checks or actual evidence")
+                    verify_visual_evidence(run_dir, receipt, protocol, rows)
                     result={"status":status,"evidence_path":row["evidence_path"],"checks":checks}
                 except (ValueError,KeyError,TypeError,OSError) as exc:
                     result={"status":"failed","reason":str(exc)}
@@ -686,6 +732,24 @@ def audit_run_dir(run_dir: Path) -> dict:
             scenario_counts, capped_scenarios = scenario_ledger(entries, frozen.get('scenario_call_caps', {}))
         except RuntimeError:
             malformed_ledger = True
+        if frozen.get('turn_selection'):
+            scoped = {(name, number) for name, numbers in frozen['turn_selection'].items() for number in numbers}
+            http = run_dir / 'http-matrix.jsonl'
+            owners = set()
+            for line in (http.read_bytes().splitlines() if http.is_file() else ()):
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    malformed_ledger = True
+                    continue
+                if isinstance(record, dict) and 'terminal' in record and type(record.get('turn')) is int:
+                    owners.add((record.get('scenario'),record['turn'],record.get('session_id')))
+            for entry in entries:
+                if entry.get('event') != 'started':
+                    continue
+                key = (entry.get('original_scenario'),entry.get('original_turn'))
+                if key not in scoped or (*key,entry.get('session_id')) not in owners:
+                    malformed_ledger = True
         for events in pairs.values():
             settled=[events[e] for e in ("completed","stream_exhausted") if e in events]
             if "started" in events:

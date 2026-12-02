@@ -340,6 +340,7 @@ def test_browser_assessment_requires_bound_current_visual_receipt(tmp_path,defec
         "scenario_inputs":{"M06":{"actions":["refresh"],"confirmations":{"2":{}}}}}
     receipt={"scenario":"M06","session_id":"s1","checkpoint":"scenario_end","status":"passed",
         "checks":{k:"passed" for k in ("answer","evidence","refresh")},"evidence":["actual-screen.png"]}
+    (tmp_path/'actual-screen.png').write_bytes(b'test browser observation')
     if defect=="session":receipt["session_id"]="other"
     if defect=="check":receipt["checks"].pop("evidence")
     if defect=="checks_list":receipt["checks"]=[{"name":"answer","status":"passed"}]
@@ -416,3 +417,25 @@ class TestSingleNextStepAdvisory:
         verdict = audit_session(sdir, scenario="M06", actions=[])
         check = [c for c in verdict["checks"] if c["check"] == "single_next_step_advisory"][0]
         assert check["passed"]
+
+
+def test_visual_file_observation_must_match_the_retained_same_session_download(tmp_path):
+    from hashlib import sha256
+    from scripts.testing.p08_scenario_audit import verify_visual_evidence
+    raw = b'order_id,amount\nA,10\n'
+    (tmp_path/'browser-observation.txt').write_text('Opened orders.csv', encoding='utf-8')
+    (tmp_path/'orders.csv').write_bytes(raw)
+    path = 'output/orders.csv'
+    asset = {'path':path,'sha256':'sha256:'+sha256(raw).hexdigest()}
+    row = {'action':'current_publication_snapshot','session_id':'source','scenario':'M03',
+           'accepted_answers':{'answer':{'artifact_refs':[asset]}}}
+    observed = {'path':path, 'url':'/api/files/sessions/source/'+path, 'observed_file':'orders.csv'}
+    receipt = {'checkpoint':'scenario_end','status':'passed','session_id':'source','scenario':'M03',
+               'checks':{'answer':'passed'},'evidence':['browser-observation.txt'],'artifacts':[observed]}
+    protocol = {'visual_checks':{'scenario_end':['answer']}}
+    verify_visual_evidence(tmp_path, receipt, protocol, [row])
+    (tmp_path/'orders.csv').write_bytes(b'wrong file')
+    with pytest.raises(ValueError, match='differs'):
+        verify_visual_evidence(tmp_path, receipt, protocol, [row])
+    with pytest.raises(ValueError, match='file set'):
+        verify_visual_evidence(tmp_path, receipt, protocol, [])

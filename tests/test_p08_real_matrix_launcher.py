@@ -536,3 +536,22 @@ def test_current_batch_requires_browser_full_matrix_and_800_shared_cap(tmp_path,
     with pytest.raises(SystemExit,match="browser route"):launcher._frozen_matrix_contract(tmp_path,8904)
     inventory=launcher._source_inventory(root)
     assert 'AGENTS.md' in inventory and 'docs/testing/acceptance-control-routes.md' in inventory
+
+
+def test_original_turn_admission_preserves_ep07_and_the_separate_sales_session(tmp_path):
+    launcher = _launcher_module()
+    ledger = launcher.ProviderLedger(tmp_path/'ledger.jsonl',120,
+        original_turns=[('M05',1),('M05',2),('M06',3)])
+    with pytest.raises(ValueError):
+        ledger.begin_original('M04',1,None)
+    ledger.begin_original('M05',1,None)
+    ledger._original_sessions['M05'] = 'sales'
+    with pytest.raises(ValueError):
+        ledger.begin_original('M05',2,'another')
+    ledger.begin_original('M05',2,'sales')
+    with pytest.raises(ValueError):
+        ledger.begin_original('M06',3,'sales')
+    with pytest.raises(ValueError):
+        ledger.begin_original('M06',1,None)
+    ledger.begin_original('M06',3,None)
+    assert ledger.count == 0

@@ -120,6 +120,7 @@ def test_product_observation_is_available_before_stream_terminal(tmp_path, monke
             yield 'data: {"session_id":"session_one","turn_id":"live"}'
             yield ''
             yield 'event: llm_call_start'
+            yield 'data: {"round":1,"purpose":"main"}'
             yield ''
             yield 'event: products_changed'
             yield 'data: {"session_id":"session_one","turn_id":"live"}'
@@ -399,17 +400,19 @@ def test_owned_projection_failure_still_executes_next_actual_app_scenario(engine
                            for name in ("M01","M05")}}
     freeze["scenario_inputs"]["M01"].update(fixtures=[],upload_stages=[])
     replay=M05Transport(original_calculation=_original_prompts()[0])
-    m01_authorization=None
+    from tests.support.n2_browser_author import N2BrowserAuthor
+    from tests.test_unknown_first_answer_review import _sdk_transport
+    consultation = _sdk_transport(N2BrowserAuthor(NS(append=lambda *args, **kwargs: None)))
     def transport(**kw):
-        # The first session deliberately gets an owned answer whose public
-        # projection is corrupted below. The next independent session uses
-        # the actual M05 SDK/plan/tool chain rather than retired draft text.
-        user=next((m['content'] for m in reversed(kw['messages']) if m['role']=='user'),None)
-        if user==freeze['scenario_inputs']['M01']['prompts'][0]:
-            context=json.loads(kw['messages'][0]['content'].split('</accepted_answer_contract>\n',1)[1])
-            args=json.dumps({'content':[{'purpose':'knowledge','text':'当前请求尚无上传文件。'}]})
-            call=NS(index=0,id='terminal',function=NS(name='submit_answer',arguments=args))
-            return iter([NS(choices=[NS(delta=NS(content=None,tool_calls=[call]),finish_reason='tool_calls')])])
+        # The first real consultation is corrupted only after its answer is durable.
+        original = freeze['scenario_inputs']['M01']['prompts'][0]
+        messages = kw['messages']
+        if any(m['role'] == 'user' and m['content'] == original for m in messages):
+            return consultation(**kw)
+        if kw.get('response_format'):
+            review = json.loads(messages[-1]['content'])
+            if any(p.get('text') == original for p in review.get('parts', {}).values()):
+                return consultation(**kw)
         return replay(**kw)
     client=LLMClient(model_id='private/m05-offline',max_tokens=4096,transport=transport,request_policy=ONE_SHOT)
     manager=AgentManager(client_factory=lambda **kw:client,auxiliary_client_factory=lambda:client.for_purpose())

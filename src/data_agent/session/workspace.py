@@ -800,6 +800,23 @@ def _create_workspace_registry(
             return "Error: derived_scope_not_registered" if derived else "Error: dataset_outside_current_task_scope"
         return ""
 
+    def durable_alias_matches(storage, owner, name, expected):
+        if owner is None or not owner.session_id:
+            return True
+        from data_agent.config import get_config
+        from .workspace_metadata import workspace_metadata_datasets
+        directory = get_config().sessions_resolved / owner.session_id
+        metadata = directory / 'workspace_meta.json'
+        try:
+            names = workspace_metadata_datasets(json.loads(metadata.read_bytes())) if metadata.is_file() else {}
+            if name not in names:
+                return not any((directory / 'data' / (name + ext)).exists() for ext in ('.parquet', '.pkl'))
+            snapshot = _read_persisted_snapshot(owner.session_id, name)
+            return (snapshot is not None and snapshot[0].get('data_identity') == expected
+                    and snapshot[1].equals(storage._datasets.get(name)))
+        except (ValueError, OSError, TypeError):
+            return False
+
     def operate(token, operation, *args):
         active_owner = current_context_getter()
         if (
@@ -837,8 +854,11 @@ def _create_workspace_registry(
             name = args[0]
             if not readable(scope, name, storage):
                 return None
-            frame = storage.get(name)
-            return frame.copy(deep=True) if frame is not None else None
+            transaction = input_transaction.get()
+            if (name in storage._datasets and not (transaction and transaction['storage'] is storage)
+                    and not durable_alias_matches(storage, owner, name, storage.get_data_identity(name))):
+                raise ValueError('stale_request_source: 当前数据版本发生变化，请显式重新载入。')
+            return storage.get(name)
         if operation == "exists":
             name = args[0]
             return readable(scope, name, storage) and name in storage._datasets
@@ -1165,18 +1185,7 @@ def _create_workspace_registry(
             if (not isinstance(expected,dict) or not expected.get('version_id')
                     or not expected.get('fingerprint') or storage.get_data_identity(name)!=expected):
                 return False
-            if owner is not None:
-                from data_agent.config import get_config
-                meta=get_config().sessions_resolved/owner.session_id/'workspace_meta.json'
-                try:
-                    persisted_names=json.loads(meta.read_bytes()).get('datasets',{}) if meta.exists() else {}
-                    if name in persisted_names:
-                        snapshot=_read_persisted_snapshot(owner.session_id,name)
-                        return bool(snapshot is not None and snapshot[0].get('data_identity')==expected
-                            and snapshot[1].equals(storage.get(name)))
-                except (ValueError,OSError,TypeError):
-                    return False
-            return True
+            return durable_alias_matches(storage, owner, name, expected)
         if operation == "next_analysis_name":
             source, label = args
             if not readable(scope, source, storage):

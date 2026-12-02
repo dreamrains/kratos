@@ -658,9 +658,12 @@ def _visual_checkpoint(base: str, freeze: dict, evidence: Path, scenario: str, s
     if not isinstance(checks,dict):
         raise RuntimeError("visual receipt checks must be an object")
     if receipt["status"]=="passed":
-        expected=list(protocol.get("visual_checks",{}).get("confirmation" if checkpoint.startswith("confirmation:") else "scenario_end",[]))
-        if not expected or any(checks.get(k)!="passed" for k in expected) or not receipt.get("evidence"):
-            raise RuntimeError("visual pass lacks frozen checks or actual evidence")
+        from scripts.testing.p08_scenario_audit import verify_visual_evidence
+        rows = [json.loads(line) for line in evidence.read_bytes().splitlines()]
+        try:
+            verify_visual_evidence(evidence.parent, receipt, protocol, rows)
+        except (KeyError, TypeError, ValueError, OSError) as exc:
+            raise RuntimeError(str(exc)) from exc
     _record(evidence,{"scenario":scenario,"session_id":session_id,"action":"visual_checkpoint_result",**reply})
 
 
@@ -876,11 +879,14 @@ def main() -> None:
                     scenario=scenario_id, turn=turn, contract=contract_view, confirmation_id=confirmation_id,
                     uploads=tickets, before_resume=before_resume, previous=previous)
             if score is not None:
+                delivery_ms = result.get('terminal_elapsed_ms')
+                if delivery_ms is not None and result.get('client_started_at') is not None and original_started_at is not None:
+                    delivery_ms += round(1000 * (result['client_started_at'] - original_started_at), 3)
                 observed[turn] = {**score, 'confirmation_id': confirmation_id}
                 _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
                     'action': 'turn_publication_assessment',
-                    'formal_delivery_ms': result.get('terminal_elapsed_ms'),
-                    'qualified_delivery_ms': result.get('terminal_elapsed_ms') if score['status'] == 'passed' else None,
+                    'formal_delivery_ms': delivery_ms,
+                    'qualified_delivery_ms': delivery_ms if score['status'] == 'passed' else None,
                     **score})
                 if score.get('expected_gap') == 'not_verified':
                     errors.append('turn ' + str(turn) + ': missing original dataset disclosure or unique next action')
@@ -914,10 +920,15 @@ def main() -> None:
                     continue
                 body = _dispatch_request(spec, number, prompt, session_id,
                     lambda name: _upload(base, fixture_dir / name, freeze["fixtures"][name]))
+                if freeze.get('turn_selection'):
+                    owner = {'scenario': scenario_id, 'turn': number, 'session_id': session_id}
+                    if _json('POST', base + '/p08-original', json=owner) != owner:
+                        raise RuntimeError('original dispatch differs from admitted ledger owner')
                 tickets = body.get("uploads", [])
                 _record(evidence, {"scenario": scenario_id, "turn": number,
                                    "action": "chat_dispatch", "request": body})
                 result = _chat(base, "/api/chat", body)
+                original_started_at = result.get("client_started_at")
                 if session_id and session_id != result["session_id"]:
                     raise RuntimeError("same-scenario session changed")
                 if session_id is None and result["session_id"] in seen_sessions:

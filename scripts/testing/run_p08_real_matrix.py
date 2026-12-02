@@ -612,7 +612,7 @@ class ProviderLedger:
     def __init__(self, path: Path, cap: int, *, model: str | None = None,
                  endpoint: str | None = None, allow_closed_failures: bool = False,
                  allow_closed_stream_failures: bool = False, scenario_caps: dict[str,int] | None = None,
-                 dispatch_window_seconds: int | None = None) -> None:
+                 dispatch_window_seconds: int | None = None, original_turns=None) -> None:
         self.path, self.cap, self.count = path, cap, 0
         self.model, self.endpoint = model, endpoint
         self.scenario_caps = dict(scenario_caps or {})
@@ -620,6 +620,9 @@ class ProviderLedger:
             diagnostic_call_caps(self.scenario_caps, self.scenario_caps, cap)
         self._dispatch_window_seconds = dispatch_window_seconds
         self._first_dispatch_at: float | None = None
+        self._originals = tuple(original_turns or ())
+        self._original_position = -1
+        self._original_sessions = {}
         self._active_scenario = None
         self._scenario_counts = {name:0 for name in self.scenario_caps}
         self._scenario_sessions = {}
@@ -647,6 +650,15 @@ class ProviderLedger:
             self._record_locked('scenario_started',scenario=name,cap=self.scenario_caps[name])
             self._active_scenario = name
             self._begun_scenarios.append(name)
+
+    def begin_original(self, scenario, turn, session_id):
+        with self._lock:
+            address = (scenario, turn)
+            if (self._pending or self._fault or self._provider_fault or type(turn) is not int
+                    or address not in self._originals[self._original_position + 1:]
+                    or session_id != self._original_sessions.get(scenario)):
+                raise ValueError('original turn or continuing session differs from frozen dispatch')
+            self._original_position = self._originals.index(address)
 
     def _finish(self, event: str, call_number: int, **payload: Any) -> None:
         with self._lock:
@@ -749,6 +761,17 @@ class ProviderLedger:
                     self._provider_fault = True
                     self._fatal_provider_fault = True
                     raise RuntimeError("P08 frozen Provider request mismatch")
+                origin = {}
+                if self._originals:
+                    if self._original_position < 0 or not session_id:
+                        raise RuntimeError('physical request lacks an admitted original turn')
+                    selected, turn = self._originals[self._original_position]
+                    owner = self._original_sessions.get(selected)
+                    if ((owner and owner != session_id)
+                            or not owner and session_id in self._original_sessions.values()):
+                        raise RuntimeError('physical request used the wrong original session')
+                    self._original_sessions[selected] = session_id
+                    origin = {'original_scenario': selected, 'original_turn': turn}
                 scenario = self._active_scenario
                 if self.scenario_caps:
                     if scenario not in self.scenario_caps or not session_id or (session_id in self._scenario_sessions and self._scenario_sessions[session_id] != scenario):
@@ -777,7 +800,7 @@ class ProviderLedger:
                     self._scenario_counts[scenario] += 1
                     self._scenario_sessions[session_id] = scenario
                 self._record_locked("started", call_number=call_number, model=str(kwargs.get("model") or ""), stream=bool(kwargs.get("stream")), request_path=request_path, request_sha256=request_sha,
-                                    purpose=_request_purpose.get(),
+                                    purpose=_request_purpose.get(), **origin,
                                     **({"session_id":session_id} if session_id else {}),
                                     **({"scenario":scenario,"scenario_call_number":self._scenario_counts[scenario]} if self.scenario_caps else {}))
                 self._pending.add(call_number)
@@ -963,12 +986,26 @@ def main() -> None:
                             model=manifest["model"], endpoint=manifest["provider_endpoint"],
                             allow_closed_failures=manifest["provider_failure_policy"]["continue_closed_transport_failure"],
                             allow_closed_stream_failures=manifest["provider_failure_policy"]["continue_proven_closed_stream_failure"],
+                            original_turns=[(name, number) for name in manifest['execution_scope']
+                                for number in manifest.get('turn_selection', {}).get(name, ())],
                             scenario_caps=manifest.get("scenario_call_caps"),
                             dispatch_window_seconds=manifest.get("dispatch_window_seconds"))
     _install_one_shot_request_policy(client_module, ledger=ledger)
     client_module.completion = ledger.wrap(client_module.completion)
     from data_agent.web.app import create_app
     app = create_app()
+
+    @app.post('/p08-original')
+    def p08_original():
+        from flask import request
+        value = request.get_json()
+        if not isinstance(value, dict) or set(value) != {'scenario', 'turn', 'session_id'}:
+            return {'error': 'invalid original selection'}, 400
+        try:
+            ledger.begin_original(value['scenario'], value['turn'], value['session_id'])
+        except (TypeError, ValueError):
+            return {'error': 'original turn or session admission rejected'}, 409
+        return value
 
     @app.post('/p08-scenario')
     def p08_scenario():

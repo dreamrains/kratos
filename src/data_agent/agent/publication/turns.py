@@ -592,7 +592,7 @@ def _bound_rewrite(loop, frame, view, bound):
     from data_agent.agent.publication.presentation_scope import current_presentation_style
     return {'answer_id': next(iter(origins)), 'scope': 'turn',
             'audience': current_presentation_style(loop.context.analysis_state.answer_requirements,
-                                                   frame.request_id) or 'plain'}
+                                                   frame.request_id)}
 
 
 def _stage_rewrite(loop, frame, selection, view, products):
@@ -624,10 +624,12 @@ def _stage_rewrite(loop, frame, selection, view, products):
         context_sources=[{'requirement_id':r['id'], **{k:deepcopy(r.get(k,{})) for k in
             ('source_message_ref','business_scope','source_data_identities')}} for r in roots])
     from data_agent.agent.request_requirements import register_rewrite_style
-    style_id = register_rewrite_style(state, history, root, selection['audience'], selection['scope'])
+    requirement_ids = [root['id'], *(r['id'] for r in roots)]
+    if selection['audience']:
+        requirement_ids.append(register_rewrite_style(state, history, root, selection['audience'], selection['scope']))
     if state.answer_requirements != loop._terminal_origin_state['answer_requirements']:
         state.requirement_revision += 1
-    loop.context.turn_requirement_ids = list(dict.fromkeys([root['id'], *(r['id'] for r in roots), style_id]))
+    loop.context.turn_requirement_ids = list(dict.fromkeys(requirement_ids))
     loop.context.requirement_revision = state.requirement_revision
     loop._terminal_rewrite_staged = True
     loop._prompt_cache_dirty = True
