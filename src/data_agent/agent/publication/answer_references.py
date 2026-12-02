@@ -131,7 +131,8 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
     catalog = execution_text_catalog(execution_texts)
     claim_digests = {}
 
-    def add_quantity(claim, path, value, *, coordinate=None, curve=False):
+    def add_quantity(claim, path, value, *, coordinate=None, curve_group=None):
+        curve = curve_group is not None
         if value is None or type(value) not in (int, float):
             return
         _owned_numeric_literals._number(value)
@@ -149,7 +150,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
             'product_slots': sorted(k for k, v in slots.items()
                 if isinstance(v, dict) and v.get('kind') == 'claim' and v.get('ref') == claim['id'])}
         catalog[key]['producer_role'] = _producer_role(claim, path, coordinate, curve)
-        catalog[key]['arithmetic_group'] = _curve_value_group(claim) if curve else None
+        catalog[key]['arithmetic_group'] = curve_group
         # The row carries the scale it can prove on its own: a curve's declared
         # binding unit. The public catalogue keeps this field so the arithmetic
         # owner never needs the private claim to decide an actual scale.
@@ -161,7 +162,7 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
             xkey = _handle('coordinate', [claim['id'], path, sha])
             catalog[xkey] = dict(catalog[key], kind='coordinate', value=coordinate['x'])
 
-    def scalars(claim, value, path):
+    def scalars(claim, value, path, curve_group):
         if len(path) > 16:
             _fail('path', '原产品值路径超过原合同范围。')
         if isinstance(value, dict):
@@ -175,16 +176,12 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
                     'path': deepcopy(path), 'value': deepcopy(value), 'claim_sha256': sha,
                     'scope': deepcopy(claim.get('scope', {})), '_claim': claim}
             for key in sorted(value):
-                scalars(claim, value[key], path + [key])
+                scalars(claim, value[key], path + [key], curve_group)
         elif isinstance(value, list):
             for index, child in enumerate(value):
-                scalars(claim, child, path + [index])
+                scalars(claim, child, path + [index], curve_group)
         else:
-            original_path=(claim.get('basis_refs') or [{}])[0].get('result_path')
-            point_leaf=(claim.get('target',{}).get('tool')=='curve_fitting'
-                and isinstance(original_path,list) and len(original_path)==3
-                and original_path[0]=='points' and original_path[-1]=='y')
-            add_quantity(claim,path,value,curve=point_leaf)
+            add_quantity(claim, path, value, curve_group=curve_group)
 
     labels = {('identifier', value) for value in source_labels}
     date_sources = {}
@@ -221,9 +218,12 @@ def build_reference_catalog(claims, product_slots=None, requirements=(), source_
                 # A scenario remains unvalidated; it is never an observation.
                 if kind == 'scenario' and (row.get('status') != 'unvalidated' or row.get('validation') != 'none'):
                     continue
-                add_quantity(claim, [index, field], row.get(field), coordinate={'x':row.get('x')}, curve=True)
+                add_quantity(claim, [index, field], row.get(field), coordinate={'x':row.get('x')}, curve_group=_curve_value_group(original_claim))
         else:
-            scalars(claim, claim.get('value'), [])
+            original_path = (original_claim.get('basis_refs') or [{}])[0].get('result_path')
+            point_leaf = (target.get('tool') == 'curve_fitting' and isinstance(original_path, list)
+                          and len(original_path) == 3 and original_path[0] == 'points' and original_path[-1] == 'y')
+            scalars(claim, claim.get('value'), [], _curve_value_group(original_claim) if point_leaf else None)
     for requirement in requirements:
         original = requirement if isinstance(requirement, str) else requirement.get('source_request', requirement.get('original_text', ''))
         if not isinstance(original, str):

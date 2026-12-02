@@ -648,22 +648,6 @@ class PublicationService:
         renderer.bind_reviewed_source_scales(accepted_scales)
         semantic_coverage = {rid for part in request_parts if decisions[part['part_id']]['disposition'] == 'accept'
                              for rid in part['requirement_ids']}
-        # An accepted review cannot by itself complete a draft that carried
-        # nothing to deliver. Review judges whether what the author wrote is
-        # right; it never manufactures content. The test is the content this
-        # draft actually submitted: its own sections (prose, selected products,
-        # charts, hypotheses) plus any typed delivery this request added. Only a
-        # draft with nothing at all is empty.
-        # A submitted part is content; a block the host held back is not. The
-        # count therefore uses the accepted parts (a product the author selected
-        # or prose that survived), not the raw draft, which still carries parts
-        # that were withheld.
-        accepted_parts = [part for section in (draft.get('sections') or ())
-                          for part in (section.get('parts') or ())
-                          if not part.get('issue')]
-        if not (accepted_parts or product_owners or hypothesis_parts or chart_parts
-                or constraint_parts or style_parts or scale_parts):
-            semantic_coverage = set()
         for part in request_parts:
             decision = decisions[part['part_id']]
             if decision['disposition'] != 'accept':
@@ -781,6 +765,13 @@ class PublicationService:
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.
         retained_body = renderer.body
+        # Scope the request vote to content actually delivered for its owners.
+        # A withheld section and presentation metadata supply no answer.
+        semantic_coverage.intersection_update(
+            rid for row in renderer.trace
+            if row['kind'] in {'text', 'claim', 'artifact', 'effect', 'hypothesis'}
+            and row['disposition'] == 'accepted' and (row.get('rendered_text') or '').strip()
+            for rid in row['requirement_ids'])
         delivered = {rid: {kind: set() for kind in available_products} for rid in active}
         for trace in renderer.trace:
             if trace['kind'] in available_products and trace['disposition'] == 'accepted' and trace.get('rendered_text'):

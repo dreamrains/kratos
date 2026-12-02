@@ -21,11 +21,11 @@ from typing import Any
 import requests
 
 try:
-    from scripts.testing.run_p08_real_matrix import scenario_ledger
+    from scripts.testing.run_p08_real_matrix import scenario_ledger, original_turns
 except ModuleNotFoundError as exc:
     if exc.name != 'scripts':
         raise
-    from run_p08_real_matrix import scenario_ledger
+    from run_p08_real_matrix import scenario_ledger, original_turns
 
 _STREAM_READ_TIMEOUT_SECONDS = 190
 _HTTP_ORIGINALS_ROOT: Path | None = None
@@ -287,7 +287,8 @@ def _snapshot(base: str, run_dir: Path, session_id: str) -> dict[str, Any]:
 
 
 def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str | None = None, *,
-                             scenario: str = "", turn: int = 0, contract: dict | None = None) -> dict | None:
+                             scenario: str = "", turn: int = 0, contract: dict | None = None,
+                             confirmation_id=None, uploads=(), before_resume=None) -> dict | None:
     """Assess the owned current reply; SSE and publication turn IDs differ."""
     if result["terminal"] != "completed":
         return
@@ -318,9 +319,46 @@ def _check_turn_publication(result: dict, snapshot: dict, missing_dataset: str |
     from scripts.testing.business_oracle import scenario_verdict
     independent = (scenario_verdict(scenario, turn, answer['body'], contract)
                    if contract is not None and scenario else {'status': 'unassessed', 'checks': []})
+    if scenario == "M06" and turn == 3 and independent["status"] == "passed":
+        formula = {"schema_version": "metric_scope_formula.v1", "dataset": "m06_promo",
+                   "effect_column": "incremental_revenue", "cost_columns": ["coupon_cost", "channel_cost"]}
+        source = answer["source_snapshot"]
+        identity = source.get("data_identities", {}).get("m06_promo")
+        current = identity and any(row["current"] and row["dataset"] == "m06_promo" and row["identity"] == identity
+                                   for row in snapshot.get("source_identity_checks", []))
+        card = next((row for row in source.get("confirmation_refs", [])
+                     if confirmation_id and row.get("confirmation_id") == confirmation_id
+                     and row.get("session_id") == result.get("session_id") and row.get("status") == "resolved"
+                     and current and row.get("data_version") == identity.get("version_id")), None)
+        formula_chosen = card and json.loads(card["response"]) == formula
+        published = {row["ref"] for row in answer.get("render_trace", [])
+                     if row["kind"] == "claim" and row["disposition"] == "accepted"}
+        receipts = snapshot.get("analysis_state", {}).get("tool_receipts", [])
+        previous = {r["id"] for r in (before_resume or {}).get("analysis_state", {}).get("tool_receipts", [])}
+        actual = {r["id"] for r in receipts if r["tool_name"] == "transform_data" and r["id"] not in previous
+                  and r["arguments"].get("name") == "m06_promo" and r["arguments"].get("operation") == "group_aggregate"}
+        claims = [c for c in source.get("claims", []) if c["id"] in published and c.get("unit") is None
+                  and c["target"].get("dataset") == "m06_promo" and c["target"].get("statistic") == "accounting_net"
+                  and str(c["value"]) == "86" and c.get("derivation", {}).get("formula") == formula
+                  and c["derivation"].get("confirmation_id") == confirmation_id]
+        loaded = any(r['tool_name'] == 'load_data' and r['arguments'].get('name') == 'm06_promo'
+                     and r['arguments'].get('source') == 'upload:' + ticket['upload_id']
+                     for ticket in uploads if ticket['filename'] == 'M06-promo.csv' for r in receipts)
+        calculated = any(card and c['derivation'].get('response_id') == card.get('response_id')
+                         and {tuple(b['result_path']) for b in c['basis_refs'] if b['receipt_id'] in actual
+                              and b['session_id'] == result.get('session_id')
+                              and b.get('data_identities', {}).get('m06_promo') == identity} >= {
+                                  ('measurement_records', 0, f'{name}_sum') for name in
+                                  ('incremental_revenue', 'coupon_cost', 'channel_cost')} for c in claims)
+        failed_checks = [name for name, ok in (("current uploaded promo source", current and loaded),
+                         ("resolved original cost card", formula_chosen),
+                         ("post-confirmation calculation", before_resume is not None and calculated)) if not ok]
+        if failed_checks:
+            independent.update(status="failed", failed_checks=failed_checks)
     assessment = {'status': 'failed' if unfinished or failed else 'passed', 'unfinished': unfinished,
                   'host_execution_failures': failed, 'answer_id': message['answer_id'],
-                  'reply_id': reply_id, 'independent_business': independent}
+                  'reply_id': reply_id, 'body': answer['body'], 'technical_terminal': result['terminal'],
+                  'independent_business': independent}
     # The host's own outcomes cannot award business correctness. A verdict that
     # says the delivered numbers are wrong overrides a host "passed", and an
     # unassessed turn never becomes a pass by default.
@@ -510,6 +548,36 @@ def _ledger_state(base: str, cap: int, run_dir: Path | None = None, *, scenario_
             **({"closed_stream_sessions": stream_owners} if stream_owners else {})}
 
 
+def _dispatch_request(spec, number, prompt, session_id, resolve_upload):
+    stages = [row for row in spec.get("upload_stages", []) if row["before_prompt"] == number]
+    if len(stages) > 1:
+        raise RuntimeError("duplicate frozen upload stage")
+    names = (stages[0]["fixtures"] if stages else
+             spec["fixtures"] if number == 1 and "upload_stages" not in spec else [])
+    body = {"message": prompt}
+    if session_id:
+        body["session_id"] = session_id
+    if names:
+        body["uploads"] = [resolve_upload(name) for name in names]
+    return body
+
+
+def dispatch_preview(freeze):
+    """Construct the same requests as the HTTP loop up to ticket/session allocation."""
+    rows = []
+    for scenario in freeze["execution_scope"]:
+        spec = freeze["scenario_inputs"][scenario]
+        session = None
+        for number, prompt in original_turns(spec):
+            body = _dispatch_request(spec, number, prompt, session, lambda name: {
+                "filename": name, "sha256": freeze["fixtures"][name]})
+            rows.append({"scenario": scenario, "turn": number, "request": body,
+                         "confirmation": spec.get("confirmations", {}).get(str(number)),
+                         "dependencies": spec.get("dependencies", {}).get(str(number), [])})
+            session = "same-session:" + scenario
+    return {"requests": rows, "provider_starts": 0}
+
+
 def _preflight(root: Path, run_dir: Path, base: str) -> dict[str, Any]:
     freeze = json.loads((run_dir / "freeze.json").read_text(encoding="utf-8"))
     if freeze.get("source_commit") != subprocess.check_output(
@@ -530,7 +598,11 @@ def _preflight(root: Path, run_dir: Path, base: str) -> dict[str, Any]:
     if diagnostic:
         caps = freeze.get('scenario_call_caps')
         try:
-            expected_caps = launcher.diagnostic_call_caps(freeze.get('diagnostic_selection'), caps, freeze.get('call_cap'))
+            selection = freeze.get('turn_selection')
+            if selection is None:
+                expected_caps = launcher.diagnostic_call_caps(freeze.get('diagnostic_selection'), caps, freeze.get('call_cap'))
+            else:
+                _, expected_caps = launcher._selection_scope(None, selection, caps or None, freeze['call_cap'])
         except SystemExit as exc:
             raise RuntimeError('invalid frozen diagnostic physical budgets') from exc
         if caps != expected_caps or freeze.get('diagnostic_identity') != launcher._diagnostic_identity(root):
@@ -547,6 +619,12 @@ def _preflight(root: Path, run_dir: Path, base: str) -> dict[str, Any]:
         raise RuntimeError("frozen source/runtime changed before HTTP controls")
     scope = freeze.get("execution_scope", freeze.get("matrix"))
     expected_scope = ([s for s in freeze["matrix"] if s in freeze.get("diagnostic_selection", {})] if diagnostic else freeze.get("matrix"))
+    if freeze.get("turn_selection") is not None:
+        expected_scope, _ = launcher._selection_scope(None, freeze["turn_selection"], None, freeze["call_cap"])
+        expected = launcher._frozen_matrix_contract(root, freeze["operator_protocol"]["service_port"],
+                                                   turn_selection=freeze["turn_selection"])
+        if any(freeze.get(key) != value for key, value in expected.items()):
+            raise RuntimeError("selected inputs differ from frozen original matrix")
     if (scope != expected_scope or not scope or not diagnostic and scope != ["M01","M02","M03","M04","M05","M06"]):
         raise RuntimeError("invalid frozen scenario scope")
     if not diagnostic and scope == ["M06"] and (freeze.get("supplement_of") or {}).get("scenario") != "M06":
@@ -636,19 +714,22 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
     _HTTP_ORIGINALS_ROOT = run_dir
     sid = 'local_'+scenario.lower()+'_'+run_dir.name
     journal = run_dir/'qualification.jsonl'
-    stages = {stage['before_prompt']:stage['fixtures'] for stage in spec.get(
-        'upload_stages', [{'before_prompt':1,'fixtures':spec['fixtures']}])}
+    selected = candidate.get('turn_selection')
+    if selected is not None:
+        from scripts.testing.run_p08_real_matrix import _frozen_matrix_contract
+        if scenario not in selected:
+            raise RuntimeError("offline scenario not selected")
+        spec = _frozen_matrix_contract(root, destination.port, turn_selection=selected)['scenario_inputs'][scenario]
     scores, prior_files, completed = [], {}, {}
-    for number, prompt in enumerate(spec['prompts'], 1):
+    for number, prompt in original_turns(spec):
         current_candidate()
-        tickets = [_upload(base, fixtures/name, 'sha256:'+candidate['original_inputs'][name])
-                   for name in stages.get(number, [])]
-        body = {'session_id':sid,'message':prompt}
-        if tickets:body['uploads'] = tickets
+        body = _dispatch_request(spec, number, prompt, sid, lambda name:
+            _upload(base, fixtures/name, 'sha256:'+candidate['original_inputs'][name]))
         result = _chat(base, '/api/chat', body)
         snapshot = _snapshot(base, run_dir, sid)
         _record(journal, {'turn':number,'request':body,'result':result,'snapshot':snapshot})
         selection = spec.get('confirmations', {}).get(str(number))
+        before_resume = snapshot if selection else None
         if selection:
             if result['terminal'] != 'suspended':raise RuntimeError('original confirmation missing')
             card = result['suspended']
@@ -665,7 +746,8 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
         if result['terminal'] != 'completed':raise RuntimeError('original turn did not complete')
         score = _check_turn_publication(result, snapshot, 'missing_orders' if scenario=='M06' and number==1 else None,
                     scenario=scenario, turn=number,
-                    contract={'scenario_inputs': {scenario: spec}})
+                    contract={'scenario_inputs': {scenario: spec}}, uploads=body.get('uploads', []),
+                    confirmation_id=card['confirmation_id'] if selection else None, before_resume=before_resume)
         answer = snapshot['accepted_answers'][score['answer_id']]
         if answer['audit_status'] != 'reviewed':raise RuntimeError('original one review not observed')
         if scenario=='M06' and number==2:
@@ -689,6 +771,8 @@ def _offline_original_scenario(root, base, run_dir, scenario, candidate_path):
             raise RuntimeError('rewrite recalculated original results')
     if scenario=='M06':
         for number, expected in ((3,'86'),(4,'86'),(5,'96')):
+            if number not in completed:
+                continue
             current = completed[number]
             aa = current['accepted_answers'][current['analysis_state']['accepted_answers'][-1]['answer_id']]
             refs = {t['ref'] for t in aa['render_trace'] if t['kind']=='claim' and t['disposition']=='accepted'}
@@ -777,19 +861,21 @@ def main() -> None:
             _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
                 'classification': 'turn_failure', 'code': code, 'reason': reason})
 
-        def score_turn(turn, result, snapshot, confirmation_id=None):
+        def score_turn(turn, result, snapshot, confirmation_id=None, before_resume=None):
             contract_view = {'scenario_inputs': {scenario_id: spec}}
             if scenario_id == 'M06' and turn == 1:
                 score = _check_turn_publication(result, snapshot, 'missing_orders',
                     scenario=scenario_id, turn=turn, contract=contract_view)
             else:
                 score = _check_turn_publication(result, snapshot,
-                    scenario=scenario_id, turn=turn, contract=contract_view)
+                    scenario=scenario_id, turn=turn, contract=contract_view, confirmation_id=confirmation_id,
+                    uploads=tickets, before_resume=before_resume)
             if score is not None:
                 observed[turn] = {**score, 'confirmation_id': confirmation_id}
                 _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': turn,
                     'action': 'turn_publication_assessment',
-                    'formal_delivery_ms': result.get('terminal_elapsed_ms') if score['status'] == 'passed' else None,
+                    'formal_delivery_ms': result.get('terminal_elapsed_ms'),
+                    'qualified_delivery_ms': result.get('terminal_elapsed_ms') if score['status'] == 'passed' else None,
                     **score})
                 if score.get('expected_gap') == 'not_verified':
                     errors.append('turn ' + str(turn) + ': missing original dataset disclosure or unique next action')
@@ -809,9 +895,11 @@ def main() -> None:
                     'action': action, 'classification': 'blocked_dependent_path', 'reason': problem})
             return problem is None
         try:
-            for number, prompt in enumerate(spec["prompts"], 1):
+            for number, prompt in original_turns(spec):
                 dependencies = spec.get('dependencies', {}).get(str(number), [])
                 problem = _dependency_problem(dependencies, last_snapshot, observed)
+                if scenario_id == "M05" and number == 2 and observed.get(1, {}).get("status") != "passed":
+                    problem = "rewrite requires the independently verified original sales answer"
                 _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': number,
                     'action': 'dependency_check', 'dependencies': dependencies, 'status': 'blocked' if problem else 'ready', 'reason': problem})
                 if problem:
@@ -819,19 +907,11 @@ def main() -> None:
                     _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': number,
                         'classification': 'blocked_dependent_path', 'reason': problem})
                     continue
-                stages = [stage for stage in spec.get("upload_stages", [])
-                          if stage.get("before_prompt") == number]
-                if len(stages) > 1:
-                    raise RuntimeError("duplicate frozen upload stage")
-                names = (stages[0]["fixtures"] if stages else
-                         spec["fixtures"] if number == 1 and "upload_stages" not in spec else [])
-                tickets = [_upload(base, fixture_dir / name, freeze["fixtures"][name])
-                           for name in names]
-                body: dict[str, Any] = {"message": prompt}
-                if session_id:
-                    body["session_id"] = session_id
-                if tickets:
-                    body["uploads"] = tickets
+                body = _dispatch_request(spec, number, prompt, session_id,
+                    lambda name: _upload(base, fixture_dir / name, freeze["fixtures"][name]))
+                tickets = body.get("uploads", [])
+                _record(evidence, {"scenario": scenario_id, "turn": number,
+                                   "action": "chat_dispatch", "request": body})
                 result = _chat(base, "/api/chat", body)
                 if session_id and session_id != result["session_id"]:
                     raise RuntimeError("same-scenario session changed")
@@ -850,11 +930,11 @@ def main() -> None:
                     continue
                 if result['terminal'] == 'cancelled':
                     raise ScenarioFailure('session_cancelled', f'turn {number}: cancelled')
-                score_turn(number, result, snapshot)
                 frozen_confirmation = spec.get("confirmations", {}).get(str(number))
                 if frozen_confirmation and result["terminal"] != "suspended":
                     record_turn_failure(number, 'missing_confirmation', '未取得冻结的必要业务确认。')
                     continue
+                score_turn(number, result, snapshot)
                 if result["terminal"] == "suspended" and frozen_confirmation is None:
                     raise ScenarioFailure("unfrozen_confirmation",f"turn {number}: unfrozen confirmation; dependent path stopped")
                 if frozen_confirmation and result["terminal"] == "suspended":
@@ -873,6 +953,8 @@ def main() -> None:
                             "idempotency_key": f"p08-{scenario_id}-{session_id}-{number}",
                             "user_response": answer,
                         })
+                        if resumed["session_id"] != session_id:
+                            raise RuntimeError("confirmation resumed a different session")
                         _record(evidence, {"scenario": scenario_id, "turn": "resume",
                                            "parent_turn":number,
                                            "frozen_action": frozen_confirmation,
@@ -887,7 +969,7 @@ def main() -> None:
                             continue
                         if resumed['terminal'] != 'completed':
                             raise ScenarioFailure('session_execution_failure', f"resume: {resumed['terminal']}")
-                        score_turn(number, resumed, resumed_snapshot, suspended['confirmation_id'])
+                        score_turn(number, resumed, resumed_snapshot, suspended['confirmation_id'], snapshot)
             if session_id:
                 if "compact_context" in spec["actions"] and action_allowed("compact_context"):
                     before = _snapshot(base, run_dir, session_id)
@@ -912,7 +994,9 @@ def main() -> None:
             errors.append(str(exc))
             _record(evidence,{"scenario":scenario_id,"session_id":session_id,"classification":"scenario_failure",
                 "code":exc.code,"error":str(exc),"stopped_at_turn":number,"remaining_actions":"not_dispatched"})
-            for remaining in range(number + 1, len(spec['prompts']) + 1):
+            for remaining, _ in original_turns(spec):
+                if remaining <= number:
+                    continue
                 problem = _dependency_problem(spec.get('dependencies', {}).get(str(remaining), []), last_snapshot, observed)
                 _record(evidence, {'scenario': scenario_id, 'session_id': session_id, 'turn': remaining,
                     'classification': 'blocked_dependent_path' if problem else 'not_dispatched_after_stop',

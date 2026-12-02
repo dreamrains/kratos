@@ -27,7 +27,7 @@ def test_the_contract_carries_frozen_numbers_for_the_real_scenarios():
 
 
 def test_ep07_passes_only_with_the_frozen_net_and_unknown_unit():
-    good = ('账面净收益为 86（单位未知）。incremental_revenue 的 110 仅为账面原值，'
+    good = ('账面净收益为 86（单位未知）。coupon_cost 14，channel_cost 10。incremental_revenue 的 110 仅为账面原值，'
             '不证明增量或促销因果。')
     verdict = scenario_verdict('M06', 3, good, CONTRACT)
     assert verdict['status'] == 'passed', verdict
@@ -101,12 +101,22 @@ def test_a_host_pass_cannot_survive_an_independent_business_failure():
     assert score["failure"] == "independent_business", score
 
 
-def test_a_consulting_answer_without_sales_numbers_is_judged_as_consulting():
-    """Correct advice with no sales figures is assessed, not failed for absence.
+def test_the_original_consultation_needs_no_sales_figures():
+    assert CONTRACT['scenario_inputs']['M01']['prompts'][0] == '什么是 p 值，如何正确解释？'
+    body = ('在零假设和模型前提成立时，p 值是观察到当前或更极端结果的概率。'
+            '它不是零假设为真的概率，也不代表效应大小。')
+    assert scenario_verdict('M01', 1, body, CONTRACT)['status'] == 'passed'
+    assert scenario_verdict('M01', 1, body + 'p 值就是零假设为真的概率。', CONTRACT)['status'] == 'failed'
 
-    M06 turn 1 is the missing-dataset case: the host's own disclosure rule
-    decides it, and the independent oracle has no frozen number for that turn.
-    """
+
+@pytest.mark.parametrize('revenue,net,coupon,channel', [(86,110,14,10), (110,86,10,14)])
+def test_ep07_rejects_correct_numbers_bound_to_the_wrong_metrics(revenue, net, coupon, channel):
+    body = (f'账面收入为 {revenue}，账面净收益为 {net}，coupon_cost {coupon}，channel_cost {channel}。'
+            '单位未知，不证明增量或促销因果。')
+    assert scenario_verdict('M06', 3, body, CONTRACT)['status'] == 'failed'
+
+
+def test_original_missing_table_disclosure_preserves_partial_analysis():
     from scripts.testing.run_p08_http_matrix import _check_turn_publication
 
     body = "尚未计算：缺少 missing_orders 数据。\n\n下一步：请上传 missing_orders。"

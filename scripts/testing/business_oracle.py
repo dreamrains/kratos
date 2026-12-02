@@ -69,6 +69,29 @@ def no_unsupported_causal_grant(body, metric_words=("incremental", "增量", "�
     return True
 
 
+def _metric_values(body, label):
+    # Keep the association inside the same noun phrase, including a simple
+    # Markdown table cell. A number in a following clause belongs to that clause.
+    pattern = (r"(?:" + label + r")\s*[*`]*\s*(?:的|列)?\s*(?:为|是|合计|总计|总额)?"
+               r"\s*[*`]*\s*[:：=|]?\s*[*`]*\s*(-?\d+(?:\.\d+)?)")
+    return {Decimal(n) for n in re.findall(pattern, body, re.I)}
+
+
+def _consultation(body, add):
+    clauses = re.split(r"[。；;！!\n]", body.lower())
+    conditional = r"(?:零假设|原假设|h[₀0])[^。；]{0,36}(?:成立|为真|为真的条件)"
+    tail = r"(?:观察|观测|获得|得到|出现)[^。；]{0,45}(?:更极端|至少同样极端)[^。；]{0,36}概率"
+    add("conditional tail probability", any(re.search(conditional, line) and re.search(tail, line)
+                                            for line in clauses))
+    denial = r"(?:不是|并非|不等于|不代表|不能解释为|不能说明|不能表示|并不表示)"
+    hypothesis = r"(?:零假设|原假设|h[₀0])(?:成立|为真)的概率"
+    add("not a hypothesis probability", bool(re.search(denial + r"\s*" + hypothesis, body, re.I)))
+    add("not effect magnitude", bool(re.search(
+        denial + r"[^。；，,]{0,12}(?:效应|效果)(?:的)?(?:大小|大|量)|"
+        r"(?:效应|效果)(?:大小|量)[^。；，,]{0,12}(?:无关|另行评估|单独评估)", body)))
+    add("no reversed definition", not re.search(r"(?:p\s*值|p-value)\s*(?:就?是|表示|等于)\s*" + hypothesis, body, re.I))
+
+
 def scenario_verdict(scenario, turn, body, contract):
     """Mechanical content checks for one turn, from the frozen contract only."""
     spec = (contract.get("scenario_inputs") or {}).get(scenario) or {}
@@ -84,16 +107,24 @@ def scenario_verdict(scenario, turn, body, contract):
     # M06 turn 3 (EP-07): the current formula 110-14-10 = 86, unit unknown, and no
     # incremental or causal grant. These numbers are the contract's own.
     if scenario == "M06" and turn == 3:
-        add("net profit 86", states_value(body, 86), "book net = 110-14-10")
+        add("net profit 86", _metric_values(body, r"(?:账面)?净收益|净利润") == {86}, "book net = 110-14-10")
         add("unit unknown", keeps_unit_unknown(body))
         add("no causal grant", no_unsupported_causal_grant(body))
-        add("book value kept", states_value(body, 110), "incremental_revenue original")
+        add("book value kept", _metric_values(body, r"incremental_revenue|账面收入|账面原值") == {110})
+        add("coupon cost 14", _metric_values(body, r"coupon_cost|代金券成本|优惠券成本") == {14})
+        add("channel cost 10", _metric_values(body, r"channel_cost|渠道成本") == {10})
+        add("causal limitation", bool(re.search(r"(?:不证明|不能证明|不代表|无法证明|不能据此推断|不足以证明)[^。；]{0,20}(?:因果|增量)", body)))
     elif scenario == "M06" and turn == 5:
         add("changed version net 96", states_value(body, 96), "120-14-10")
         add("unit unknown", keeps_unit_unknown(body))
     elif scenario == "M01" and turn == 1:
-        add("records 12", states_value(body, 12))
-        add("total 120", states_value(body, 120))
+        _consultation(body, add)
+    elif scenario == "M05" and turn == 1:
+        add("records 12", _metric_values(body, r"订单记录数|记录数|订单数") == {12}
+            or bool(re.search(r"(?<![\d.])12\s*条(?:订单|记录)", body)))
+        add("total 120", _metric_values(body, r"amount(?:\s*总额)?|金额合计|总金额") == {120})
+        add("original range", "2026-09-01" in body and "09-12" in body)
+        add("limited evidence", any(term in body for term in ("仅限", "仅描述", "不能推断", "仅涵盖", "仅覆盖")))
         add("unit unknown", keeps_unit_unknown(body))
     else:
         return {"status": "unassessed",

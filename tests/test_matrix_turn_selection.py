@@ -44,3 +44,27 @@ def test_an_invalid_turn_selection_is_refused(numbers):
 def test_an_unknown_scenario_is_refused():
     with pytest.raises(SystemExit):
         _contract(turn_selection={'M99': [1]})
+
+
+
+def test_seven_round_dispatch_binds_original_uploads_cards_and_sessions():
+    from scripts.testing.run_p08_http_matrix import dispatch_preview
+    from scripts.testing.run_p08_real_matrix import _selection_scope
+
+    chosen = {'M01':[1], 'M05':[1,2], 'M02':[1], 'M03':[1,2], 'M06':[3]}
+    contract = _contract(turn_selection=chosen)
+    scope, budgets = _selection_scope(None, chosen, None, 120)
+    assert not budgets
+    fixtures = {name: name for spec in contract['scenario_inputs'].values() for name in spec['fixtures']}
+    rows = dispatch_preview(dict(contract, execution_scope=scope, fixtures=fixtures))['requests']
+    assert [(r['scenario'], r['turn']) for r in rows] == [
+        ('M01',1), ('M05',1), ('M05',2), ('M02',1), ('M03',1), ('M03',2), ('M06',3)]
+    assert rows[0]['request'] == {'message':'什么是 p 值，如何正确解释？'}
+    assert [r['request'].get('session_id') for r in rows] == [
+        None, None, 'same-session:M05', None, None, 'same-session:M03', None]
+    ep7 = rows[-1]
+    assert ep7['dependencies'] == [] and ep7['request']['uploads'] == [
+        {'filename':'M06-promo.csv', 'sha256':'M06-promo.csv'}]
+    assert ep7['confirmation'] == {'kind':'metric_scope_formula', 'datasets':['m06_promo'],
+        'effect_column':'incremental_revenue', 'cost_columns':['coupon_cost','channel_cost']}
+    assert 'M04' not in contract['scenario_inputs']

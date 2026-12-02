@@ -16,7 +16,9 @@ def mechanical_source_refs(bindings):
         elif kind == 'program_arithmetic':
             claims.update(dict.fromkeys(row['claim_id'] for row in proof['origins']))
         elif kind in {'quantity', 'coordinate', 'expression'}:
-            if 'claim_id' in proof:
+            if proof.get('authority') == 'declared_arithmetic_only':
+                claims.update(dict.fromkeys(proof['source_claim_refs']))
+            elif 'claim_id' in proof:
                 claims[proof['claim_id']] = None
             else:
                 claims.update(dict.fromkeys(row['claim_id'] for row in proof['bindings']))

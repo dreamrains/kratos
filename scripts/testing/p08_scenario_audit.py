@@ -20,11 +20,11 @@ import sys
 from pathlib import Path
 
 try:
-    from scripts.testing.run_p08_real_matrix import scenario_ledger
+    from scripts.testing.run_p08_real_matrix import scenario_ledger, original_turns
 except ModuleNotFoundError as exc:
     if exc.name != 'scripts':
         raise
-    from run_p08_real_matrix import scenario_ledger
+    from run_p08_real_matrix import scenario_ledger, original_turns
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -262,9 +262,7 @@ def _http_turn_outcome_check(run_dir: Path) -> dict | None:
     expected = {
         (str(scenario), index)
         for scenario in freeze.get("execution_scope",freeze.get("matrix", []))
-        for index, _prompt in enumerate(
-            (freeze.get("scenario_inputs", {}).get(scenario) or {}).get("prompts", []), 1
-        )
+        for index, _prompt in original_turns(freeze["scenario_inputs"][scenario])
     }
     observed: dict[tuple[str, int], list[dict]] = {}
     resumes: list[dict] = []
@@ -305,6 +303,8 @@ def _http_turn_outcome_check(run_dir: Path) -> dict | None:
                 or durable.get("status") != terminal
                 or str(durable.get("session_id") or "") != row["session_id"]):
             failures.append(f"{scenario}/{index}: terminal={terminal or 'missing'}, durable={durable.get('status')}")
+        if authorized and not expected_resume:
+            failures.append(f"{scenario}/{index}: required confirmation missing")
         if expected_resume:
             matched = [item for item in resumes if item.get("scenario") == scenario
                        and item.get("session_id") == row["session_id"] and item.get("parent_turn")==index]
@@ -608,7 +608,7 @@ def _browser_assessments(run_dir: Path, freeze: dict) -> dict:
             except ValueError:continue
             if isinstance(row,dict):rows.append(row)
     assessments={}
-    for scenario in freeze.get("matrix",[]):
+    for scenario in freeze.get("execution_scope", freeze.get("matrix", [])):
         spec=freeze["scenario_inputs"][scenario]
         checkpoints=["scenario_end"]+[f"confirmation:{n}" for n in spec.get("confirmations",{})]
         sids={r.get("session_id") for r in rows if r.get("scenario")==scenario and "terminal" in r and not r.get("action")}

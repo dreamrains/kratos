@@ -111,61 +111,48 @@ def _frozen_matrix_contract(root: Path, port: int, diagnostic_turns=None, turn_s
     contract["operator_protocol"]["service_port"] = port
     from data_agent.config import get_config
     contract["operator_protocol"]["http_stream_read_timeout_seconds"] = max(190, get_config().llm_timeout_seconds + 70)
-    if diagnostic_turns is not None:
-        if (not isinstance(diagnostic_turns, dict) or not diagnostic_turns
-                or set(diagnostic_turns) - set(MATRIX_IDS)):
-            raise SystemExit("diagnostic selection must name original matrix scenarios")
-        original_counts = {s: len(spec["prompts"]) for s, spec in contract["scenario_inputs"].items()}
-        for scenario, count in diagnostic_turns.items():
-            spec = contract["scenario_inputs"][scenario]
-            total = len(spec["prompts"])
-            if type(count) is not int or not 1 <= count <= total:
+    if diagnostic_turns is not None and turn_selection is not None:
+        raise SystemExit("select original turns or prefixes, not both")
+    selection = turn_selection if turn_selection is not None else diagnostic_turns
+    if selection is None:
+        return contract
+    if not isinstance(selection, dict) or not selection or set(selection) - set(MATRIX_IDS):
+        raise SystemExit("selection must name original matrix scenarios")
+    omitted = []
+    for scenario, spec in contract["scenario_inputs"].items():
+        prompts = spec["prompts"]
+        if scenario not in selection:
+            omitted.extend({"scenario": scenario, "turn": n} for n in range(1, len(prompts) + 1))
+            continue
+        numbers = selection[scenario]
+        if diagnostic_turns is not None:
+            if type(numbers) is not int or not 1 <= numbers <= len(prompts):
                 raise SystemExit("diagnostic turns must be a non-empty original prefix")
-            spec["prompts"] = spec["prompts"][:count]
-            if "upload_stages" in spec:
-                spec["upload_stages"] = [stage for stage in spec["upload_stages"] if stage["before_prompt"] <= count]
-            spec["confirmations"] = {n: action for n, action in spec.get("confirmations", {}).items() if int(n) <= count}
-            if count < total:
-                spec["actions"] = ["refresh"]
-        contract["diagnostic_selection"] = diagnostic_turns
-        contract["diagnostic_unexecuted_turns"] = [{"scenario": s, "turn": n}
-            for s in MATRIX_IDS for n in range(diagnostic_turns.get(s, 0) + 1, original_counts[s] + 1)]
-    # An explicit turn selection names the original question numbers a run
-    # should execute, rather than taking a prefix. EP-07 in the seven-round
-    # protocol is M06's third question, which a prefix can never express
-    # without also running the first two and reusing the wrong upload/binding.
+            numbers = list(range(1, numbers + 1))
+        if (not isinstance(numbers, list) or not numbers
+                or any(type(n) is not int or not 1 <= n <= len(prompts) for n in numbers)
+                or numbers != list(range(numbers[0], numbers[0] + len(numbers)))):
+            raise SystemExit("turn selection requires ascending contiguous original question numbers")
+        for n in numbers:
+            for dep in spec.get("dependencies", {}).get(str(n), []):
+                if dep.get("turn", n - 1) not in numbers:
+                    raise SystemExit(f"{scenario}/{n} lacks a selected prerequisite")
+        omitted.extend({"scenario": scenario, "turn": n} for n in range(1, len(prompts) + 1) if n not in numbers)
+        spec["original_turn_numbers"] = numbers
+        spec["prompts"] = [prompts[n - 1] for n in numbers]
+        if "upload_stages" in spec:
+            spec["upload_stages"] = [row for row in spec["upload_stages"] if row["before_prompt"] in numbers]
+            spec["fixtures"] = [name for row in spec["upload_stages"] for name in row["fixtures"]]
+        for key in ("confirmations", "dependencies"):
+            spec[key] = {n: value for n, value in spec.get(key, {}).items() if int(n) in numbers}
+        if numbers[-1] < len(prompts):
+            spec["actions"] = [action for action in spec["actions"] if action == "refresh"
+                               or action == "resume_frozen_confirmations" and spec["confirmations"]]
+    contract["diagnostic_selection"] = selection
+    contract["diagnostic_unexecuted_turns"] = omitted
     if turn_selection is not None:
-        if (not isinstance(turn_selection, dict) or not turn_selection
-                or set(turn_selection) - set(MATRIX_IDS)):
-            raise SystemExit("turn selection must name original matrix scenarios")
-        original_counts = {s: len(spec["prompts"]) for s, spec in contract["scenario_inputs"].items()}
-        chosen: dict[str, list[int]] = {}
-        for scenario, numbers in turn_selection.items():
-            spec = contract["scenario_inputs"][scenario]
-            total = len(spec["prompts"])
-            contiguous = (type(numbers) is list and numbers
-                          and all(type(n) is int and 1 <= n <= total for n in numbers)
-                          and len(set(numbers)) == len(numbers)
-                          and numbers == sorted(numbers)
-                          # A gap would silently drop an upload or confirmation
-                          # staged before the skipped question.
-                          and numbers == list(range(numbers[0], numbers[0] + len(numbers))))
-            if not contiguous:
-                raise SystemExit(
-                    f"turn selection for {scenario} must be ascending unique contiguous original turn numbers")
-            chosen[scenario] = list(numbers)
-            spec["prompts"] = [spec["prompts"][n - 1] for n in numbers]
-            if "upload_stages" in spec:
-                # An upload that belongs before turn n ships when turn n is run.
-                spec["upload_stages"] = [stage for stage in spec["upload_stages"]
-                                         if any(stage["before_prompt"] <= n for n in numbers)]
-            spec["confirmations"] = {n: action for n, action in spec.get("confirmations", {}).items()
-                                     if int(n) in numbers}
-        contract["diagnostic_selection"] = chosen
-        contract["diagnostic_unexecuted_turns"] = [
-            {"scenario": s, "turn": n} for s in MATRIX_IDS for n in range(1, original_counts[s] + 1)
-            if n not in chosen.get(s, [])]
-
+        contract["turn_selection"] = selection
+        contract["scenario_inputs"] = {s: spec for s, spec in contract["scenario_inputs"].items() if s in selection}
     return contract
 
 
@@ -275,7 +262,7 @@ def _git_head(root: Path) -> str:
 def _require_clean_source(root: Path) -> None:
     """A commit is an exact batch identity only when no source edits shadow it."""
     result = subprocess.run(
-        ["git", "status", "--porcelain", "--untracked-files=all"],
+        ["git", "--no-optional-locks", "status", "--porcelain", "--untracked-files=all"],
         cwd=root, text=True, capture_output=True, check=True,
     )
     if result.stdout.strip():
@@ -406,6 +393,25 @@ def _tokenizer_baseline(cfg: Any) -> dict[str, Any]:
             "note": "未配置本地分词器文件时保持历史 UTF-8 保守估算口径；新旧请求可用同一份固定分词器离线重算，Provider 实际用量分列。"}
 
 
+def _selection_scope(diagnostic_turns, turn_selection, caps, total):
+    if turn_selection is None:
+        budgets = diagnostic_call_caps(diagnostic_turns, caps, total)
+        return list(budgets) if budgets else MATRIX_IDS, budgets
+    if diagnostic_turns is not None or not isinstance(turn_selection, dict) or not turn_selection:
+        raise SystemExit("select one non-empty set of original question numbers")
+    if set(turn_selection) - set(MATRIX_IDS):
+        raise SystemExit("unknown selected matrix scenario")
+    # The early protocol runs the rewrite and its follow-up before retention.
+    order = [s for s in ("M01", "M05", "M02", "M03", "M04", "M06") if s in turn_selection]
+    budgets = diagnostic_call_caps(turn_selection, caps, total) if caps is not None else {}
+    return order, {s: budgets[s] for s in order if s in budgets}
+
+
+def original_turns(spec):
+    prompts = spec["prompts"]
+    return zip(spec.get("original_turn_numbers", range(1, len(prompts) + 1)), prompts, strict=True)
+
+
 def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
              prior_run: Path | None = None, diagnostic_turns=None, scenario_caps=None,
              dispatch_window_seconds: int | None = None, turn_selection=None) -> dict[str, Any]:
@@ -413,8 +419,8 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
         raise SystemExit("Current acceptance requires the complete M01-M06 matrix; historical supplements are read-only")
     if not 0 < call_cap <= DEFAULT_CALL_CAP:
         raise SystemExit("Current acceptance call cap must be between 1 and 800")
-    diagnostic = diagnostic_turns is not None
-    scenario_caps = diagnostic_call_caps(diagnostic_turns, scenario_caps, call_cap)
+    diagnostic = diagnostic_turns is not None or turn_selection is not None
+    scope, scenario_caps = _selection_scope(diagnostic_turns, turn_selection, scenario_caps, call_cap)
     if not diagnostic: _require_clean_source(root)
     tmp_root = (root / "tmp").resolve()
     if not run_dir.is_relative_to(tmp_root) or run_dir.exists():
@@ -457,7 +463,7 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
         "call_cap": call_cap,
         "dispatch_window_seconds": dispatch_window_seconds,
         **({"scenario_call_caps": scenario_caps} if diagnostic else {}),
-        "execution_scope": [s for s in MATRIX_IDS if s in diagnostic_turns] if diagnostic else MATRIX_IDS,
+        "execution_scope": scope,
         "supplement_of": supplement,
         "fixtures": {path.name: _sha256(path) for path in sorted(fixtures.glob("*.csv"))},
         **_frozen_matrix_contract(root, port, diagnostic_turns, turn_selection),
@@ -482,12 +488,12 @@ def _prepare(root: Path, run_dir: Path, call_cap: int, port: int,
 
 def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
                            prior_run: Path | None = None, diagnostic_turns=None, scenario_caps=None,
-                           dispatch_window_seconds: int | None = None) -> dict[str, Any]:
+                           dispatch_window_seconds: int | None = None, turn_selection=None) -> dict[str, Any]:
     """Revalidate one preflight before serving it; never regenerate its inputs."""
     if prior_run is not None or not 0 < call_cap <= DEFAULT_CALL_CAP:
         raise SystemExit("Current acceptance requires a full matrix and a call cap no greater than 800")
-    diagnostic = diagnostic_turns is not None
-    scenario_caps = diagnostic_call_caps(diagnostic_turns, scenario_caps, call_cap)
+    diagnostic = diagnostic_turns is not None or turn_selection is not None
+    scope, scenario_caps = _selection_scope(diagnostic_turns, turn_selection, scenario_caps, call_cap)
     if not diagnostic: _require_clean_source(root)
     freeze_path = run_dir / "freeze.json"
     if not freeze_path.is_file():
@@ -511,7 +517,7 @@ def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
         "call_cap": call_cap,
         "dispatch_window_seconds": dispatch_window_seconds,
         **({"scenario_call_caps": scenario_caps} if diagnostic else {}),
-        "execution_scope": [s for s in MATRIX_IDS if s in diagnostic_turns] if diagnostic else MATRIX_IDS,
+        "execution_scope": scope,
         "supplement_of": _supplement_identity(root, prior_run),
         **_frozen_matrix_contract(root, port, diagnostic_turns, turn_selection),
     }
@@ -550,7 +556,6 @@ def _load_frozen_preflight(root: Path, run_dir: Path, call_cap: int, port: int,
             or cfg.max_tokens != manifest.get("max_tokens_per_call")
             or cfg.max_tokens != P08_OUTPUT_MAX_TOKENS):
         raise SystemExit("frozen preflight Provider configuration mismatch")
-    _configure_isolation(run_dir, network_enabled=True, frozen=manifest)
     return manifest
 
 
@@ -610,7 +615,9 @@ class ProviderLedger:
                  dispatch_window_seconds: int | None = None) -> None:
         self.path, self.cap, self.count = path, cap, 0
         self.model, self.endpoint = model, endpoint
-        self.scenario_caps = diagnostic_call_caps(scenario_caps, scenario_caps, cap) if scenario_caps else {}
+        self.scenario_caps = dict(scenario_caps or {})
+        if self.scenario_caps:
+            diagnostic_call_caps(self.scenario_caps, self.scenario_caps, cap)
         self._dispatch_window_seconds = dispatch_window_seconds
         self._first_dispatch_at: float | None = None
         self._active_scenario = None
@@ -917,6 +924,7 @@ def main() -> None:
                         help="physical Provider admission window measured from the first call")
     parser.add_argument("--preflight", action="store_true")
     parser.add_argument("--authorized", action="store_true")
+    parser.add_argument("--verify-only", action="store_true", help="read back the freeze and preview dispatch with Provider disabled")
     parser.add_argument("--diagnostic-turns", type=json.loads,
                         help='original scenario prefixes, e.g. {"M01":2}; snapshot identity, never S5 acceptance')
     parser.add_argument('--turn-selection', type=json.loads,
@@ -938,10 +946,16 @@ def main() -> None:
                             args.turn_selection)
         print(_stdout_manifest("passed", manifest))
         return
-    if not args.authorized:
+    if not args.authorized and not args.verify_only:
         raise SystemExit("real Provider serving requires --authorized")
     manifest = _load_frozen_preflight(root, run_dir, args.call_cap, args.port, args.supplement_of,
-                                      args.diagnostic_turns, args.scenario_call_caps, args.dispatch_window_seconds)
+                                      args.diagnostic_turns, args.scenario_call_caps, args.dispatch_window_seconds,
+                                      args.turn_selection)
+    if args.verify_only:
+        from scripts.testing.run_p08_http_matrix import dispatch_preview
+        print(json.dumps(dispatch_preview(manifest), ensure_ascii=True))
+        return
+    _configure_isolation(run_dir, network_enabled=True, frozen=manifest)
     print(_stdout_manifest("revalidated", manifest))
 
     import data_agent.llm.client as client_module
