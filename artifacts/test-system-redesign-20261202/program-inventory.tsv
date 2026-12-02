@@ -343,7 +343,7 @@ tests/test_single_review_v8.py	61a980e2135bf09cd16a10eb69033fd82abf7062	9	0		20	
 tests/test_six_source_alignment.py	7ef3238dd1176991bd4f1733022f454c0d1a6600	4	0		4	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_slice1_r07_single_file_contract.py	169cde79d1e02916579d1fcc669c12bae95f7ea5	4	2		4	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_slice2_workspace_versions.py	5e060aff63b51f748be5e8d664381b7aa16df3b9	23	2		67	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
-tests/test_slice3_exact_calculations.py	66ad33d69deb689eefa80b6e2aef68b6f7739533	8	30	CP-AC07 CP-AC09 CP-AC10 CP-AC21 CP-AC22 CP-AC23 CP-AC24 CP-AC26 CP-AC29	49	38	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障　k17groups3 承接 CP-AC12 两个组件入口和正常 HTTP 的150组、容量、分页、换版和未知计数。其余原精算见证仍按逐节点结果。
+tests/test_slice3_exact_calculations.py	66ad33d69deb689eefa80b6e2aef68b6f7739533	8	30	CP-AC07 CP-AC09 CP-AC10 CP-AC21 CP-AC22 CP-AC23 CP-AC24 CP-AC26 CP-AC29	49	38	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障　k17groups3 承接 CP-AC12 两个组件入口和正常 HTTP 的150组、容量、分页、换版和未知计数。其余原精算见证仍按逐节点结果。　原人数、百分点／相对变化及引文更正改走一次审核；联合故障保伪协议、独立合计、未知和 D7 原观测。见执行归档。
 tests/test_slice3_hypotheses.py	9e24f5f484e3fa72b4b9a1c57a248e0856b5e300	9	4	CP-AC32 VP-H12	36	7	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_slice3_inference_limits.py	51d6919b1ffe11af66aa43da06d98f3b991dd3ee	10	28	CP-AC06 CP-AC21 IC-S01 IC-S02 VP-B06 VP-C01 VP-C02 VP-C03 VP-C04 VP-E10 VP-N01 VP-N02 VP-N03 VP-N04 VP-N05 VP-N06 VP-N07 VP-N08 VP-N09 VP-N11 VP-N12	49	33	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_slice3_method_tools.py	4501771918f07c5903beb366c2c61c49db112565	22	29	CP-AC15 IC-M10 IC-Q13 VP-I10 VP-I12	139	81	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17curve2 核 F2 两种布局、权重、成熟与零值共 48 组的整曲线／单点独立样本口径
