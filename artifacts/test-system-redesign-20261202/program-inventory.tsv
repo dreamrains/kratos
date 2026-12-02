@@ -192,7 +192,7 @@ tests/test_native_publication_grouped_analysis.py	41e77befacc88f8752784447df2941
 tests/test_native_publication_models.py	2cb776de1500502e2d98e425288303b2cc03a4a7	27	6		137	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_native_publication_products.py	b2452dacec4e97fdb11242f148a34713b13b6126	16	18		69	18	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_native_publication_statistics.py	36b76986fd43a86e77ba82c174c4ccf79917d3e4	40	7		158	15	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
-tests/test_native_publication_time_series.py	2b78388e2b58376b82c2e747f9ee31c62ed3d61a	41	29		128	46	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_native_publication_time_series.py	2b78388e2b58376b82c2e747f9ee31c62ed3d61a	41	29		128	46	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；VP-N03 原问金额三期，12 天实际不足，没有预测值或回测；正常发布与存储原限制。k17forecastcarry2 另核 auto／backtest 和已退别名。
 tests/test_native_publication_transforms.py	0003dec41f98277b03d92ce26491b5be6e65ef43	46	16		171	18	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_native_source_catalog.py	9a29c398936e3dce52eb9bcafafbad087aea278c	5	4		10	4	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_o01_current_owners.py	e9349f5031e732ba77fbaa2048c01cc0549a735c	6	0		201	2	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
@@ -262,7 +262,7 @@ tests/test_publication_runtime_tabular_attribution.py	5e2b880a9ca4dce28618206010
 tests/test_publication_runtime_tabular_catalogue.py	9c77aec5384fe7f4262e70380e7f02f277ba1956	18	5		36	5	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_tabular_exports.py	17fb1cdc6c8862722799b2cd52b783ac99f78520	12	32		117	32	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_tabular_preview.py	130bfb33cc1d6d6915dd34ff639fab86e07d39b4	7	14		35	14	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；逐行预览 1／2／默认 10／上限 50、短表、空表和错行数；收据、一次审核、SSE 与冷读，G07 退出文档导出。
-tests/test_publication_runtime_tabular_sources.py	a4ed0668cbc003a198531f72bde27e630e05244c	7	8		29	8	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_publication_runtime_tabular_sources.py	a4ed0668cbc003a198531f72bde27e630e05244c	7	8		29	8	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17review62c 中 8 个 SQL 原节点变绿。配置根上的 SQLITE、SELECT／WITH、空表、同名冲突，真实查询保持只读，三处写入失败及重启无残留。
 tests/test_publication_runtime_tabular_time_series.py	adbe105bc57e802a3b223d182c699bc15085f6d8	3	0		22	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_publication_runtime_time_synthesis.py	8adb4f4b36d5c3ca9badfb4484369b3ea4094046	7	0		69	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_publication_synthesis_arithmetic.py	f2c93a49cf7ed799f75b9fc083d9e19717b85461	5	0		6	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向

@@ -11,7 +11,6 @@ dependencies = [
     "statsmodels>=0.14",
     "scikit-learn>=1.4",
     "shap>=0.45",
-    "prophet>=1.1",
     "plotly>=5.18",
     "openpyxl>=3.1",
     "sqlalchemy>=2.0",
@@ -30,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "pillow",
     "mistune>=3.0",
     "pytest>=8.0",
     "pytest-asyncio>=0.23",

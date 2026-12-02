@@ -286,7 +286,7 @@ def test_pending_multisource_replacement_only_requires_load_for_attempted_source
 
 
 @pytest.mark.parametrize('case', ['select', 'with', 'empty', 'collision'])
-def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(detached_engine, tmp_path, case):
+def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(detached_engine, case):
     import sqlalchemy
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
@@ -294,7 +294,8 @@ def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(detached_e
     from data_agent.llm.client import Response, ToolCall
     from data_agent.agent.context import use_agent_context
     _, cfg = detached_engine
-    database = tmp_path / 'app.sqlite'
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    database = cfg.data_dir / 'app.sqlite'
     connection = 'sqlite:///' + str(database)
     db = sqlalchemy.create_engine(connection)
     with db.begin() as conn:
@@ -369,14 +370,15 @@ def test_normal_app_sql_snapshot_plan_delivery_and_failed_replacement(detached_e
 
 
 @pytest.mark.parametrize('case', ['write', 'unsupported'])
-def test_normal_app_sql_read_only_refusal_has_exact_visible_reason(http_engine, tmp_path, case):
+def test_normal_app_sql_read_only_refusal_has_exact_visible_reason(http_engine, case):
     import sqlite3
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response, ToolCall
     _, cfg = http_engine
-    database = tmp_path / 'refusal.sqlite'
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    database = cfg.data_dir / 'refusal.sqlite'
     with sqlite3.connect(database) as conn:
         conn.execute('CREATE TABLE incoming(amount INTEGER)')
         conn.executemany('INSERT INTO incoming VALUES (?)', [(7,), (13,), (22,)])
@@ -446,14 +448,15 @@ def test_sql_source_failure_clears_on_verified_retry_only_for_same_source(engine
 
 
 @pytest.mark.parametrize('case', ['persist', 'meta', 'state'])
-def test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart(detached_engine, tmp_path, monkeypatch, case):
+def test_normal_app_sql_persistence_failure_has_no_ghost_dataset_after_restart(detached_engine, monkeypatch, case):
     import sqlite3
     from data_agent.web.agent_manager import AgentManager
     from data_agent.session.history import load_session
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.llm.client import Response, ToolCall
     _, cfg = detached_engine
-    database = tmp_path / 'refusal.sqlite'
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    database = cfg.data_dir / 'refusal.sqlite'
     with sqlite3.connect(database) as conn:
         conn.execute('CREATE TABLE incoming(amount INTEGER)')
         conn.executemany('INSERT INTO incoming VALUES (?)', [(7,), (13,), (22,)])

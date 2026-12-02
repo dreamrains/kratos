@@ -412,6 +412,41 @@ def test_forecast_finite_scope_and_duplicate_sum_are_audited(engine,case):
     if case=="all_bad":assert r["status"]=="limited" and not r.get("forecast")
 
 
+def test_original_three_period_amount_forecast_discloses_the_missing_series(engine):
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.facts import load_receipt_result
+    from tests.support.publication_runtime import _NativeProductModel
+    from tests.support.review_observation import observed_turn
+
+    loop, _ = engine
+    question = "预测未来三期金额"
+    parameters = {"name": "orders", "target_col": "amount", "date_col": "day", "periods": 3}
+    limitation = "有效时间点不足以同时完成留出回测和预测，本次没有实际预测序列。"
+    author = _NativeProductModel(question, "orders", "forecast", parameters, [],
+        expected_result_available=False, product_filters=[],
+        terminal_content=[{"purpose": "limitation", "text": limitation}])
+    loop.client = loop.auxiliary_llm_client = author
+    assert loop.context.workspace.get("orders")["amount"].tolist() == [10] * 6 + [20] * 6
+    observed_turn(loop, question)
+    state = loop.context.analysis_state
+    receipt, = [r for r in state.tool_receipts if r["tool_name"] == "forecast"]
+    assert receipt["arguments"] == parameters
+    result = load_receipt_result(session_id=loop.session_id, receipt_id=receipt["id"])[2]
+    assert result["status"] == "limited" and result["reason_code"] == "insufficient_time_points"
+    assert result["observation"]["time_points"] == 12 and result["backtest"] == {}
+    assert "forecast" not in result
+    reference, = state.accepted_answers
+    saved = read_answer(loop.session_id, reference)
+    assert len(author.audit_requests) == 1 and saved["audit_status"] == "reviewed"
+    root, = [r for r in saved["source_snapshot"]["requirements"] if r["text"] == question]
+    outcome, = [o for o in saved["requirement_outcomes"] if o["requirement_id"] == root["id"]]
+    assert outcome["status"] == "partial" and limitation in saved["body"]
+    assert all(c["target"].get("business_product", {}).get("kind") != "forecast"
+               for c in saved["source_snapshot"]["claims"])
+    assert not any(t["kind"] == "claim" and t["disposition"] == "accepted" for t in saved["render_trace"])
+    assert saved["body"] == loop.messages[-1]["content"]
+
+
 @pytest.mark.parametrize("case,reason",[("short","insufficient_time_points"),("irregular","missing_time_intervals")])
 def test_forecast_rechecks_original_point_and_interval_preconditions_after_filter(engine,case,reason):
     from data_agent.tools.ml import forecast
