@@ -153,6 +153,22 @@ class TurnExecutionState:
     def elapsed_seconds(self) -> float:
         return time.monotonic() - self.started_at
 
+    @property
+    def remaining_seconds(self) -> float | None:
+        limit = self.budget.max_elapsed_seconds
+        return None if limit is None else limit - self.elapsed_seconds
+
+    @property
+    def deadline_reached(self) -> bool:
+        remaining = self.remaining_seconds
+        return remaining is not None and remaining <= 0
+
+    def ensure_time_remaining(self) -> float | None:
+        remaining = self.remaining_seconds
+        if remaining is not None and remaining <= 0:
+            raise BudgetExceeded("Time budget reached; summarize current evidence and stop calling tools.", code="elapsed_time")
+        return remaining
+
     def record_llm_round(self) -> None:
         self.llm_rounds += 1
 
@@ -162,9 +178,7 @@ class TurnExecutionState:
         args = args or {}
         is_meta = tool_name in _META_TOOLS
 
-        # --- Time budget applies to all tools ---
-        if self.budget.max_elapsed_seconds is not None and self.elapsed_seconds >= self.budget.max_elapsed_seconds:
-            raise BudgetExceeded("Time budget reached; summarize current evidence and stop calling tools.", code="elapsed_time")
+        self.ensure_time_remaining()
 
         # Meta tools: only error safety checks remain (bypass budget, fallback, resolution)
         if is_meta:

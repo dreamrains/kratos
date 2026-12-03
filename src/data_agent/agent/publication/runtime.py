@@ -469,24 +469,25 @@ def _review_once(loop, request):
     loop._publication_audit_used=True
     client=loop.auxiliary_llm_client or loop.client
     from data_agent.llm.client import LLMClient
-    if isinstance(client, LLMClient):
-        turn = getattr(loop.context, 'turn_state', None)
-        limit = getattr(getattr(turn, 'budget', None), 'max_elapsed_seconds', None)
-        timeout = min(client.timeout,600)
-        if limit is not None:
-            timeout = min(timeout, limit - turn.elapsed_seconds)
-            if timeout <= 0:
-                raise ContractError('publication_review_deadline', '本轮运行时间额度已用完，开放内容待交付。')
+    turn = getattr(loop.context, 'turn_state', None)
+    guard = turn.ensure_time_remaining if turn is not None else None
     from data_agent.agent.publication.audit import admit_review, review_frame
     from data_agent.agent.publication.live_review import INSTRUCTIONS, review_view, output_reserve, fix_scope
-    from data_agent.llm.client import bind_request_purpose, bind_request_frame
+    from data_agent.llm.client import bind_request_purpose, bind_request_frame, bind_request_guard
+    if guard is not None:
+        guard()
     frame = review_frame(request)
     with _owned_snapshots._publication_phase(loop, 'review_view', draft_digest=request['draft_digest']):
         view = review_view(request)
     with _owned_snapshots._publication_phase(loop, 'wire_encode', draft_digest=request['draft_digest']):
         encoded = encode(view)
     if isinstance(client, LLMClient):
-        client = client.for_purpose(max_tokens=output_reserve(view,client),timeout=timeout)
+        reserve = output_reserve(view, client)
+        timeout = min(client.timeout, 600)
+        remaining = guard() if guard is not None else None
+        if remaining is not None:
+            timeout = min(timeout, remaining)
+        client = client.for_purpose(max_tokens=reserve, timeout=timeout)
     started = monotonic()
     # SDK/network/queue/service waiting is inclusive wall time, not model CPU.
     with _owned_snapshots._publication_phase(loop, 'sdk_wait', draft_digest=request['draft_digest'], inclusive=True):
@@ -496,7 +497,9 @@ def _review_once(loop, request):
             interrupted = getattr(loop, '_interrupt_event', None)
             if interrupted is not None and interrupted.is_set():
                 raise ContractError('cancelled', '本轮已停止。')
-            with bind_request_purpose("publication_review"), bind_request_frame(frame):
+            if guard is not None:
+                guard()
+            with bind_request_purpose("publication_review"), bind_request_frame(frame), bind_request_guard(guard):
                 response=client.chat_once([{ "role":"user","content":encoded}],system=INSTRUCTIONS,response_format={"type":"json_object"})
         finally:
             loop._publication_review_client = None
@@ -801,11 +804,12 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
     if loop._interrupt_event.is_set():
         return None
     try:
-        from .deliveries import formal_product_owners, matches
+        from .deliveries import explicitly_requests_chart, formal_product_owners, matches
         from data_agent.agent.request_context import current_request_root
         from data_agent.session.source_revocation import identity_revoked, revoked_versions
 
         previous = getattr(loop, '_accepted_answer', None)
+        previous_service = getattr(loop, '_publication_service', None)
         if previous and previous['turn_id'] == loop._publication_turn_id:
             saved = next((m['answer_ref'] for m in loop.messages
                           if m.get('answer_id') == previous['answer_id'] and m.get('answer_ref')), None)
@@ -830,6 +834,9 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
         snapshot = _owned_snapshots.snapshot_for_turn(loop, issued_receipts=receipts)
         host = snapshot.as_dict()
         selected = getattr(loop, '_inflight_product_owners', None) or {}
+        if previous and previous['turn_id'] == loop._publication_turn_id:
+            selected = {(row['kind'], row['ref']): row['requirement_ids']
+                        for row in accepted_render_rows(previous, {'claim'}, visible=True)}
         read = loop._publication_runtime
         claims = {claim['id']: claim for claim in host['claims']}
         rows = {row['id']: row for row in read.rows}
@@ -837,8 +844,11 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
         for req in host['requirements']:
             if req['withdrawn'] or req['source_turn'] != request_id:
                 continue
-            for ref in dict.fromkeys([*req['claim_ids'], *req.get('display_product_refs', ()), *(
-                    ref for (kind, ref), ids in selected.items() if kind == 'claim' and req['id'] in ids)]):
+            selected_claims = {ref for (kind, ref), ids in selected.items()
+                               if kind == 'claim' and req['id'] in ids and ref in claims}
+            selected_receipts = {basis['receipt_id'] for ref in selected_claims
+                                 for basis in claims[ref]['basis_refs']}
+            for ref in dict.fromkeys([*req['claim_ids'], *req.get('display_product_refs', ()), *sorted(selected_claims)]):
                 claim = claims.get(ref)
                 if claim is None or claim['value'] is None:
                     continue
@@ -848,9 +858,15 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
                 if (target.get('completion_gap') or target.get('tool') == 'run_python'
                         or not all(b['receipt_id'] in receipts for b in claim['basis_refs'])):
                     continue
-                if req['id'] not in selected.get(('claim', ref), ()) and ref not in req['claim_ids']:
+                if ref not in selected_claims and ref not in req['claim_ids']:
                     row = rows.get(ref)
-                    if row is None or row['kind'] not in {'measurement', 'series'}:
+                    product_kind = target.get('business_product', {}).get('kind')
+                    if (row is None or row['kind'] not in {'measurement', 'series'}
+                            or product_kind not in {None, 'measurement', 'series'}):
+                        continue
+                    # An explicit selection already determines which view of
+                    # this same calculation answers the request.
+                    if selected_receipts.intersection(row['receipt_ids']):
                         continue
                     # A producer can return incidental diagnostics beside the
                     # actual declared result. Only exact matches qualify.
@@ -889,15 +905,38 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
                 del owners[key]
         if not owners or loop._interrupt_event.is_set():
             return None
+        reviewed_gaps = {}
+        if (previous and previous['turn_id'] == loop._publication_turn_id and previous_service is not None
+                and previous_service.current_request_id == request_id
+                and not accepted_answers.revoked_answer_products(previous, revoked)[2]):
+            # These are the published-view gap labels from the one completed
+            # review on this request. Open prose from that candidate stays private.
+            projected = {req['id']: req for req in host['requirements']
+                         if req['source_turn'] == request_id and not req['withdrawn']}
+            originals = {req['id']: req for req in previous['source_snapshot']['requirements']}
+            retained_claims = {ref for kind, ref in owners if kind == 'claim'}
+            previously_delivered = _published_product_refs(previous)
+            if (previously_delivered['claim'] <= retained_claims
+                    and not previously_delivered['artifact'] and not previously_delivered['effect']):
+                reviewed_gaps = {rid: reason for rid, reason in previous_service.reviewed_request_gaps.items()
+                                 if rid in projected and rid in originals
+                                 and continuation_requirement_identity(projected[rid]) ==
+                                     continuation_requirement_identity(originals[rid])}
         document = {'schema': SCHEMA, 'sections': [
             {'requirement_ids': ids, 'parts': [{'kind': kind, 'ref': ref}]}
             for (kind, ref), ids in owners.items()]}
         prepared = PreparedDraft(encode(document), snapshot.digest, snapshot=snapshot,
                                  product_admissions=read.admissions, product_owners=owners)
-        reason = ('执行已停止。图表未交付，停止前未能核验图产物。已保留本轮可核的结果'
-                  if tool_name == 'create_chart' else
-                  '执行已停止。已保留本轮可核的结果，结果解释和尚未交付的分析未完成')
-        issue = {'code': 'execution_stopped', 'reason': reason, 'stop_code': code}
+        reason = '执行已停止。已保留本轮可核的结果，结果解释和尚未交付的分析未完成'
+        if tool_name == 'create_chart':
+            reason = '执行已停止。图表未交付，停止前未能核验图产物。已保留本轮可核的结果'
+        elif explicitly_requests_chart(root['original_text']) and not any(
+            receipt['tool_name'] == 'create_chart' and receipt.get('request_requirement_id') in current
+            for receipt in state.tool_receipts
+        ):
+            reason = '执行已停止。图表在停止前尚未生成。已保留本轮可核的结果'
+        issue = {'code': 'execution_stopped', 'reason': reason, 'stop_code': code,
+                 'reviewed_request_gaps': reviewed_gaps}
         answer = _publish_fallback(loop, snapshot, issue, document, prepared=prepared, require_product=True)
         if commit(loop, {'role': 'assistant', 'content': answer['body']}, answer['body'], stop_code=code) is None:
             return loop._accepted_answer['body']

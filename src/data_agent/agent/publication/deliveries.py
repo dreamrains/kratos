@@ -7,6 +7,7 @@ original request is judged by the one semantic review.
 
 import data_agent.agent.delivery_contracts as _owned_delivery_contracts
 from copy import deepcopy
+import re
 from data_agent.agent.publication.contracts import ContractError, encode, prior_delivery_products
 
 
@@ -139,6 +140,24 @@ def product_admissions(requirements, available):
                 if selectable:
                     roles.add('selected')
     return admissions
+
+
+def explicitly_requests_chart(text):
+    """Read direct chart instructions for the stopped-turn notice only."""
+    english_action = r'(?:give|show|include|add|make|create|draw|generate|produce|provide|display)'
+    chinese_action = r'(?:生成|绘制|制作|画|做|给我|提供|附上|加上|输出)'
+    directive = re.compile(
+        rf"\b(?:(?P<en_cancel>do not|don't|skip|omit|cancel|no|without)\s+(?:{english_action}\s+)?"
+        rf"|{english_action}\s+)(?:(?:me|us)\s+)?(?:(?:a|an|the|any|one)\s+)?"
+        r"(?:(?:bar|line|pie|scatter|trend|comparison)\s+)?(?:charts?|plots?|graphs?|visualizations?)\b"
+        rf"|(?:(?P<zh_cancel>不用|不要|无须|无需|不必|取消|别)\s*(?:{chinese_action})?|{chinese_action})"
+        r"\s*(?:一[张幅个份])?\s*(?:(?:趋势|柱状|折线|散点|饼|对比|可视化)?图(?:表)?|可视化)",
+        re.IGNORECASE,
+    )
+    requested = False
+    for match in directive.finditer(text):
+        requested = not (match['en_cancel'] or match['zh_cancel'])
+    return requested
 
 
 def chart_publication_gap(artifact):

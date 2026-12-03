@@ -1726,19 +1726,22 @@ class AgentLoop:
 
     def _model_round(self, round_num: int, *, streaming: bool, products_changed=None):
         """The transport adapter ends at one complete, locally bound response."""
-        from data_agent.llm.client import StreamComplete, bind_request_frame, bind_request_purpose
+        from data_agent.llm.client import StreamComplete, bind_request_frame, bind_request_guard, bind_request_purpose
         from data_agent.llm.request_policy import close_stream
         from data_agent.agent.publication.turns import RequestFrame
         stream = None
         try:
-            if self.context.turn_state is None:
+            turn = self.context.turn_state
+            if turn is None:
                 from data_agent.agent.publication.contracts import ContractError
                 raise ContractError('execution_budget_state', '正常模型调用缺少原请求执行预算。')
+            turn.ensure_time_remaining()
             self._round_sources_available = bool(
                 self.context.workspace._publication_source_identities() or self._session_tickets())
             self._round_tools_cache = self._project_tools_for_round()
             yield {"type": "llm_call_start", "round": round_num, "purpose": "main"}
-            request = self._prepare_provider_request()
+            with bind_request_guard(turn.ensure_time_remaining):
+                request = self._prepare_provider_request()
             if products_changed is not None:
                 yield products_changed
                 products_changed = None
@@ -1747,7 +1750,8 @@ class AgentLoop:
             frame = RequestFrame.capture(self, tools=request["tools"])
             self._active_request_frame = frame
             response = None
-            with bind_request_purpose("main"), bind_request_frame(frame):
+            turn.ensure_time_remaining()
+            with bind_request_purpose("main"), bind_request_frame(frame), bind_request_guard(turn.ensure_time_remaining):
                 if streaming:
                     stream = self.client.stream_chat_structured(**request)
                     for event in stream:
@@ -2358,6 +2362,8 @@ class AgentLoop:
             if round_failure:
                 if round_failure == "round_cap_exceeded":
                     message = f"LLM 轮次已达到上限（{round_failure}）"
+                elif round_failure == 'elapsed_time':
+                    message = '本轮执行时间额度已用完。'
                 else:
                     message = f"LLM 请求失败（{round_failure}）"
                     if round_failure_detail:
@@ -2367,6 +2373,12 @@ class AgentLoop:
 
             if response is None:
                 yield from self._stop_events("empty_model_response", "LLM 返回为空")
+                return
+
+            if self.context.turn_state.deadline_reached:
+                self.messages.append({'role': 'assistant', 'content': response.text or '',
+                                      'publication_rejected': True})
+                yield from self._stop_events('elapsed_time', '本轮执行时间额度已用完。')
                 return
 
             budget_truncation = self._budget_truncation_message(response)
@@ -2425,6 +2437,10 @@ class AgentLoop:
                 if self._interrupt_event.is_set():
                     discard_staged_rewrite(self)
                     yield {"type": "error", "message": "本轮已停止。", "code": "cancelled"}
+                    return
+                if self.context.turn_state.deadline_reached:
+                    discard_staged_rewrite(self)
+                    yield from self._stop_events('elapsed_time', '本轮执行时间额度已用完。')
                     return
                 assistant_msg["content"] = final_text
                 blocked_confirmation = confirmation_runtime.confirmation_checkpoint(self)

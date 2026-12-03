@@ -11,7 +11,7 @@ from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, di
                         strict_loads, text_unit_spans, prior_delivery_records, prior_delivery_products)
 from .deliveries import chart_publication_gap
 from .answer_references import selected_inline_claim_refs, slice_host_bindings
-from .renderer import Renderer
+from .renderer import Renderer, preview_has_rows
 from data_agent.agent.publication.live_review import analyze_literals, literal_identity, quantity_binding_context
 
 
@@ -27,6 +27,19 @@ def _assembly_origin(node):
                 **origin['source'],
                 'unit_sha256': origin['substring_sha256'], 'text': origin['text']}
     return origin
+
+
+def _public_missing_reason(reason, withheld_text):
+    if re.search(r'\[\[|\{\{|【未解析引用】|https?://|[/\\]sessions[/\\]', reason):
+        return ''
+    withheld = {phrase.strip().casefold() for text in withheld_text
+                for phrase in re.split(r'[，,。！？!?\n；;：:]|(?<!\d)\.|\.(?!\d)', text)
+                if len(phrase.strip()) >= 4}
+    sentences = re.split(r'(?<=[。！？!?])|(?<=\.)\s+|\n+', reason.strip())
+    return ' '.join(sentence.strip() for sentence in sentences if sentence.strip()
+                    and not any(phrase in sentence.casefold()
+                                or len(phrase) > 16 and sentence.strip().casefold().startswith(phrase[:16])
+                                for phrase in withheld))
 
 
 class PublicationService:
@@ -48,6 +61,7 @@ class PublicationService:
         self.auditor = auditor
         self.prior_context = deepcopy(prior_context or {})
         self.model_view_issue = model_view_issue
+        self.reviewed_request_gaps = {}
         self._review_used = False
         self._answer_cache = None
 
@@ -512,10 +526,10 @@ class PublicationService:
         # The same ordered nodes, product positions and reference contexts
         # drive the review preview and the saved body. Review can only change
         # a decision, the accepted words, or a product's disclosed details.
-        def render_composition(target, *, approved=None, chart_votes=None, detail_votes=None, accepted_scales=()):
+        def render_composition(target, *, approved=None, product_votes=None, detail_votes=None, accepted_scales=()):
             official = approved is not None
             verdicts = approved or {}
-            chart_votes = chart_votes or {}
+            product_votes = product_votes or {}
             entries = []
             shown = set()
             for original in nodes:
@@ -533,7 +547,7 @@ class PublicationService:
                         disposition, reason = 'duplicate_reference', ''
                     else:
                         shown.add((kind, ref))
-                        decision = chart_votes.get(ref, {}) if kind == 'artifact' else {}
+                        decision = product_votes.get(ref, {})
                         vote = decision.get('disposition', 'accept')
                         disposition = 'accepted' if vote == 'accept' else vote
                         reason = decision.get('reason', '') if vote != 'accept' else ''
@@ -737,11 +751,16 @@ class PublicationService:
         coverage_gaps = {rid:[] for rid in active}
         for owners,code in default_presentation_issues:
             for rid in owners:coverage_gaps[rid].append('必要原因文字未核，保留实际数量与状态：'+code+'。')
-        chart_verdicts={part['part_id'][len('chart:'):]:decisions[part['part_id']] for part in chart_parts}
+        product_verdicts = {part['chart_artifact']['ref']: decisions[part['part_id']] for part in chart_parts}
         accepted_presentation = []
         for row in presentation_rows:
             parts = [part for part in presentation_parts if part['presentation_position']['slot']==row['slot']]
             accepted = all(decisions[part['part_id']]['disposition']=='accept' for part in parts)
+            owner = row['owner']
+            if (not accepted and row.get('readonly') and owner.get('kind') == 'claim'
+                    and row['path'] == ['value'] and preview_has_rows(claims[owner['ref']])):
+                product_verdicts[owner['ref']] = next(decisions[part['part_id']] for part in parts
+                                                       if decisions[part['part_id']]['disposition'] != 'accept')
             if accepted:
                 accepted_presentation.append(row)
             for part in parts:
@@ -789,7 +808,8 @@ class PublicationService:
             renderer.trace[-1]['source_scale_declaration'] = deepcopy(part['source_scale_declaration'])
         semantic_coverage = {rid for part in request_parts if decisions[part['part_id']]['disposition'] == 'accept'
                              for rid in part['requirement_ids']}
-        public_review_gaps = {}
+        issue = self.model_view_issue or {}
+        public_review_gaps = dict(issue.get('reviewed_request_gaps', {})) if issue.get('code') == 'execution_stopped' else {}
         for part in request_parts:
             decision = decisions[part['part_id']]
             if decision['disposition'] != 'accept':
@@ -800,23 +820,20 @@ class PublicationService:
                     owners=[rid for rid in owners if active[rid].get('request_root')]
                 for rid in owners:coverage_gaps[rid].append(decision['reason'])
                 if decision['disposition'] == 'reject' and not decision.get('issue'):
-                    reason = decision['reason'].strip()
                     # Only the original-request verdict can describe a
                     # missing deliverable. Leave rejected text in the trace.
                     withheld = (node['text'] for node in open_parts
                                 if decisions[node['part_id']]['disposition'] != 'accept'
                                 or decisions[node['part_id']].get('correction'))
-                    if (not re.search(r'\[\[|\{\{|【未解析引用】|https?://|[/\\]sessions[/\\]', reason)
-                            and not any(len(phrase) >= 8 and (reason.startswith(phrase[:min(len(phrase), 16)])
-                                        or phrase in reason)
-                                        for body in withheld
-                                        for phrase in re.split(r'[，,。！？\n；;：:]', body.strip()) if phrase)):
+                    reason = _public_missing_reason(decision['reason'], withheld)
+                    if reason:
                         public_review_gaps.update((rid, reason) for rid in owners)
             renderer.add(None,part_id=part['part_id'],kind='request',requirement_ids=part['requirement_ids'],
                 disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
                 reason=decision['reason'],semantic_reviewed=bool(not decision.get('issue') and decision['disposition'] == 'accept'))
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
-        render_composition(renderer, approved=decisions, chart_votes=chart_verdicts,
+        self.reviewed_request_gaps = public_review_gaps
+        render_composition(renderer, approved=decisions, product_votes=product_verdicts,
                            detail_votes=detail_votes, accepted_scales=accepted_scales)
         # Grouped facts enter the trace when Renderer materializes the body.
         # Coverage must consume that retained trace before deciding completion.

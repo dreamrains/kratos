@@ -43,6 +43,7 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
     status = "completed"
     errors = []
     replay_reply_id = ""
+    time_limit_stop = False
 
     def finish(terminal_status):
         notice = ""
@@ -60,7 +61,8 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
                 terminal_status = "completed"
             notice = ""
             if terminal_status == "failed":
-                notice = "**执行失败：** " + _PUBLIC_EXECUTION_FAILURE
+                notice = ("**执行停止：** 本轮执行时间额度已用完，未生成可交付的正式答复。"
+                          if time_limit_stop else "**执行失败：** " + _PUBLIC_EXECUTION_FAILURE)
                 if errors:
                     # Keep originals in the same canonical history for auditing,
                     # separate from model content and every public projection.
@@ -185,7 +187,9 @@ def _feed_events(eq: EventQueue, loop, turn_id: str, gen, runs=None):
             elif etype == "error":
                 status = "failed"
                 errors.append(str(event["message"]))
-                eq.put(SSEEvent("error", {"message": _PUBLIC_EXECUTION_FAILURE}))
+                time_limit_stop = event.get("code") == "elapsed_time"
+                public_message = "本轮执行时间额度已用完。" if time_limit_stop else _PUBLIC_EXECUTION_FAILURE
+                eq.put(SSEEvent("error", {"message": public_message}))
         if getattr(loop, "_interrupt_event", None) is not None and loop._interrupt_event.is_set():
             status = "cancelled"
         finish(status)

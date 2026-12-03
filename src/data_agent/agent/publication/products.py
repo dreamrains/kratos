@@ -236,6 +236,11 @@ def tool_display_projection(context, receipt, public_result):
     claims,artifacts,gaps,_,effects,rows,_=collect_products(context.analysis_state,context.session_id,
         receipt_ids={receipt['id']},_with_rows=True,method_members=method_members)
     excluded=_private_execution_claims(claims)
+    if receipt['tool_name'] == 'transform_data' and receipt['arguments'].get('operation') == 'group_aggregate':
+        # Group keys may be source record identifiers. Keep the produced rows
+        # available to the author and the once review, outside public progress.
+        excluded.update(claim['id'] for claim in claims
+                        if claim['basis_refs'][0]['result_path'] == ['measurement_records'])
     excluded.update(effect['id'] for effect in effects if effect.get('action')=='propose_hypotheses')
     selected=[claim for claim in claims if claim['id'] not in excluded]
     renderer=Renderer(product_detail_paths=product_detail_paths(claims,effects,

@@ -1122,6 +1122,11 @@ def _scalar_group_key(claim, requirement_ids):
                    {k: target.get(k) for k in ("curve_display", "source_unit_proof", "source_unit_proofs")}])
 
 
+def preview_has_rows(claim):
+    return (claim['target'].get('tool') == 'preview_data'
+            and claim['basis_refs'][0]['result_path'] == ['data'] and bool(claim['value']))
+
+
 def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=False, shared_comparison_scope=False):
     if claim.get('target',{}).get('tool')=='run_python':
         key=claim['basis_refs'][0]['result_path'][-1]
@@ -1131,6 +1136,8 @@ def claim_text(claim, *, context=(), include_context=True, shared_unknown_unit=F
         result+='\n\n'+_cell(_present(['limitations'],'仅证明该次原代码的实际输出；不证明专业业务方法，未声明的单位保持未知。','limitation'))
         metadata=_python_input_details(claim) if include_context else ''
         return result+('\n\n'+metadata if metadata else '')
+    if preview_has_rows(claim) and not _execution_data(claim, ['value'], claim['value']):
+        return _cell(_present(['value','unavailable'], '预览行尚未核准公开。', 'status_text'))
     curve_table = _curve_product_table(claim, context, include_context=include_context)
     if curve_table is not None:
         return curve_table

@@ -667,7 +667,15 @@ class ScriptedClient:
                 'v1原证据保留审计；当前v2独立测量不能继承旧版结论，变化关系仍需当前证据重新判断。仅为描述性判断，不能推断因果。'}
             suffix='两个候选分别是观测变化与渠道构成机制；前者只按当前原比较和changed判据，后者缺渠道字段与机制识别证据，仍未决。未决不是反证；需要同口径渠道明细并检验构成变化，当前不能称渠道造成变化。'
             known_texts |= {text+suffix for text in known_texts}
+            preview_rows = [{'date': f'2026-09-0{day} 00:00:00', 'amount': amount}
+                            for day, amount in enumerate((prior, current, current), 1)]
             for slot, part in request['parts'].items():
+                position = part.get('presentation_position', {})
+                if position.get('readonly'):
+                    assert position['role'] == 'execution_data' and position['path'] == ['value']
+                    assert json.loads(part['text']) == preview_rows
+                    decisions[slot] = {'disposition': 'accept', 'reason': '保留本版本固定输入的三个原观测点。'}
+                    continue
                 if (part['kind'] not in {'request','text','hypothesis'}
                         or part['kind']=='text' and part['text'] not in known_texts):
                     raise RuntimeError('No fixed M04 verdict for this exact segment.')

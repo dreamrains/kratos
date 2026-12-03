@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 # model-generated identifier. A stream owns this binding until it is closed.
 _request_frame = contextvars.ContextVar("llm_request_frame", default=None)
 _request_purpose = contextvars.ContextVar("llm_request_purpose", default="main")
+_request_guard = contextvars.ContextVar("llm_request_guard", default=None)
 
 
 @contextmanager
@@ -45,6 +46,15 @@ def bind_request_frame(frame):
         yield
     finally:
         _request_frame.reset(token)
+
+
+@contextmanager
+def bind_request_guard(guard):
+    token = _request_guard.set(guard)
+    try:
+        yield
+    finally:
+        _request_guard.reset(token)
 
 
 class HardRequestTimeout(TimeoutError):
@@ -381,6 +391,9 @@ class LLMClient:
 
     def _request(self, kwargs):
         # Disable nested SDK retries: every physical attempt traverses this seam.
+        guard = _request_guard.get()
+        if guard is not None:
+            guard()
         self._admit_request(kwargs)
         logger.info("LLM request budget", extra={"extra_data": {"model": self.model_id, "purpose": _request_purpose.get(), **self.last_request_budget}})
         if self._cancelled.is_set():
@@ -389,6 +402,8 @@ class LLMClient:
 
         def invoke():
             try:
+                if guard is not None:
+                    guard()
                 result_queue.put((True, (self.transport or completion)(
                     **{**kwargs, "num_retries": 0}
                 )))
@@ -517,7 +532,12 @@ class LLMClient:
         return kwargs
 
     def _pause(self, attempt):
-        if self._cancelled.wait(self.request_policy.retry_delay_seconds * (2 ** attempt)):
+        guard = _request_guard.get()
+        remaining = guard() if guard is not None else None
+        delay = self.request_policy.retry_delay_seconds * (2 ** attempt)
+        if remaining is not None:
+            delay = min(delay, remaining)
+        if self._cancelled.wait(delay):
             raise RuntimeError("LLM request cancelled during retry delay")
 
     @staticmethod

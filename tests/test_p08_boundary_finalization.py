@@ -113,7 +113,10 @@ def _run_boundary_turn(final_text, monkeypatch, substantive="run_python"):
             roots=[part for part in view['parts'].values() if part['kind']=='request']
             assert len(roots)==1 and roots[0]['text']==request
             invalid=final_text==UNBOUND_FINAL
-            assert [view['parts'][slot]['text'] for slot in roots[0]['segments']] == ([UNBOUND_FINAL] if invalid else [boundary])
+            members = [view['parts'][slot] for slot in roots[0]['segments']]
+            assert [part['text'] for part in members if part['kind']=='text'] == ([UNBOUND_FINAL] if invalid else [boundary])
+            preview, = [part for part in members if part.get('presentation_position', {}).get('readonly')]
+            assert json.loads(preview['text']) == source['value']
             decisions={slot:{'disposition':'gap' if invalid else 'accept',
                 'reason':'原F-RET7的D7行按独立七点核为.10；D30无实测/验证，只允许保留具名证据缺口与收集验证下一步。'}
                 for slot in view['parts']}

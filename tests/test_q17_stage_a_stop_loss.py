@@ -12,7 +12,7 @@ import pytest
 
 from data_agent.agent.execution_control import BudgetExceeded
 from data_agent.llm.client import LLMClient
-from data_agent.llm.request_policy import ONE_SHOT
+from data_agent.llm.request_policy import ONE_SHOT, RequestPolicy
 from data_agent.web.agent_manager import AgentManager
 from data_agent.web.app import create_app
 from tests.support.publication_runtime import read_sse_events
@@ -70,12 +70,12 @@ def _rebind(transport, call_id, arguments, **updates):
     return {**arguments, **updates}
 
 
-def _turn(transport, sid, question, file, *, expected_sha=None, terminal_lost=False):
+def _turn(transport, sid, question, file, *, expected_sha=None, terminal_lost=False, request_policy=None):
     from data_agent.config import get_config
 
     app = create_app()
     llm = LLMClient(model_id='private/q17-stage-a-offline', max_tokens=16384,
-                    transport=transport, request_policy=ONE_SHOT)
+                    transport=transport, request_policy=request_policy or ONE_SHOT)
     app.config['agent_manager'] = AgentManager(client_factory=lambda **_: llm,
                                                auxiliary_client_factory=lambda: llm.for_purpose())
     transport.app = app
@@ -113,6 +113,194 @@ def _decision(view, fn):
         slot: fn(part) for slot, part in view['parts'].items()}}, ensure_ascii=False)
 
 
+@pytest.fixture
+def two_amounts(tmp_path):
+    source = tmp_path / 'sales.csv'
+    source.write_text('amount\n10\n20\n', encoding='utf-8')
+    return source
+
+
+@pytest.mark.parametrize('streaming', [False, True], ids=['sync', 'http-sse'])
+def test_stage_a_main_transport_cannot_retry_after_deadline(engine, monkeypatch, two_amounts, streaming):
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.loop import AgentLoop
+    from data_agent.tools.registry import registry
+
+    class RetryableConnectionError(RuntimeError):
+        pass
+
+    starts = []
+    dispatched = []
+    execute = registry.execute
+
+    def record_tool(name, arguments):
+        dispatched.append(name)
+        return execute(name, arguments)
+
+    monkeypatch.setattr(registry, 'execute', record_tool)
+    monkeypatch.setattr(LLMClient, '_RETRYABLE', (RetryableConnectionError,))
+    policy = RequestPolicy(max_attempts=2, retry_delay_seconds=0)
+
+    def replay(**request):
+        turn = get_current_context().turn_state
+        starts.append((request.get('stream', False), turn.deadline_reached))
+        if len(starts) == 1:
+            turn.budget.max_elapsed_seconds = turn.elapsed_seconds
+            raise RetryableConnectionError('recoverable failure before content')
+        return _wire(request.get('stream', False), body='Late provider text.')
+
+    sid = 'stage_a_retry_deadline'
+    if streaming:
+        events, end, restored = _turn(replay, sid, 'Explain the data.', two_amounts, request_policy=policy)
+        assert end['status'] == 'failed' and end['answer_id'] is None
+        assert any(kind == 'error' and row.get('message') == '本轮执行时间额度已用完。' for kind, row in events)
+        assert '执行时间额度已用完' in end['execution_notice']
+        assert not any(kind == 'tool_call' for kind, _ in events)
+        assert not any(row.get('answer_id') for row in restored['messages'])
+    else:
+        client = LLMClient(model_id='private/q17-stage-a-offline', max_tokens=16384,
+                           transport=replay, request_policy=policy)
+        loop = AgentLoop(client=client, session_id=sid)
+        result = loop.run_turn_structured('Explain the data.')
+        assert result.content == '本轮执行时间额度已用完。'
+        assert not loop.context.analysis_state.tool_receipts and not loop.context.analysis_state.accepted_answers
+    assert starts == [(streaming, False)] and not dispatched
+
+
+@pytest.mark.parametrize('boundary', ['review-view', 'sdk-admission'])
+def test_stage_a_first_review_cannot_dispatch_after_deadline(engine, monkeypatch, two_amounts, boundary):
+    from data_agent.agent.context import get_current_context
+    from data_agent.agent.publication import live_review
+
+    starts = []
+    crossed = []
+
+    def expire():
+        turn = get_current_context().turn_state
+        crossed.append(turn.deadline_reached)
+        turn.budget.max_elapsed_seconds = turn.elapsed_seconds
+
+    if boundary == 'review-view':
+        review_view = live_review.review_view
+
+        def expire_after_build(request):
+            view = review_view(request)
+            expire()
+            return view
+
+        monkeypatch.setattr(live_review, 'review_view', expire_after_build)
+    else:
+        admit = LLMClient._admit_request
+
+        def expire_after_sdk_admission(client, request):
+            budget = admit(client, request)
+            if request.get('response_format'):
+                expire()
+            return budget
+
+        monkeypatch.setattr(LLMClient, '_admit_request', expire_after_sdk_admission)
+
+    private = 'The uploaded file is available for analysis.'
+
+    def replay(**request):
+        starts.append(('review' if request.get('response_format') else 'main',
+                       get_current_context().turn_state.deadline_reached))
+        if request.get('response_format'):
+            return _wire(False, body=_decision(json.loads(request['messages'][-1]['content']),
+                                               lambda _: {'disposition': 'accept'}))
+        return _wire(request['stream'], body=private)
+
+    events, end, restored = _turn(replay, 'stage_a_review_deadline', 'Explain the limits of the data.', two_amounts)
+    assert crossed == [False] and starts == [('main', False)]
+    assert end['status'] == 'failed' and end['answer_id'] is None
+    assert any(kind == 'error' and row.get('message') == '本轮执行时间额度已用完。' for kind, row in events)
+    assert '执行时间额度已用完' in end['execution_notice']
+    assert not any(kind == 'tool_call' for kind, _ in events)
+    assert private not in json.dumps([events, restored], ensure_ascii=False)
+
+
+def test_stage_a_short_rejected_claim_cannot_return_in_public_gap(engine, two_amounts):
+    withheld = '渠道导致下降'
+    missing = '渠道归因仍缺可对照的分渠道数据。'
+    independent = '还需要额外记录才能完成比较。'
+    reviews = []
+
+    def replay(**request):
+        if not request.get('response_format'):
+            return _wire(request['stream'], body=independent + '\n\n' + withheld)
+        view = json.loads(request['messages'][-1]['content'])
+        reviews.append(view)
+        rejected, = [part for part in view['parts'].values()
+                     if part['kind'] == 'text' and withheld in part.get('text', '')]
+
+        def assess(part):
+            if part['kind'] == 'request':
+                return {'disposition': 'gap', 'reason': missing + withheld + '。'}
+            if part is rejected:
+                return {'disposition': 'gap', 'reason': '缺少因果证据。'}
+            return {'disposition': 'accept'}
+
+        return _wire(False, body=_decision(view, assess))
+
+    events, end, restored = _turn(replay, 'stage_a_public_gap', '下降是由什么造成的？', two_amounts)
+    assert len(reviews) == 1 and end['status'] == 'completed' and end['answer_id']
+    saved, = [row for row in restored['messages'] if row.get('answer_id') == end['answer_id']]
+    assert saved['content'] == end['reply_content']
+    assert missing.rstrip('。') in saved['content'] and independent in saved['content']
+    assert withheld not in json.dumps([events, restored], ensure_ascii=False)
+
+
+@pytest.mark.parametrize('question,expects_chart', [
+    ('Give me the total amount and create a chart showing the amounts.', True),
+    ('给我金额合计，并绘制一张对比图。', True),
+    ('Give me the total amount and create a chart. Actually, do not create a chart.', False),
+    ('合计并画图。更正，不用画图。', False),
+], ids=['explicit-en', 'explicit-zh', 'withdrawn-en', 'withdrawn-zh'])
+def test_stage_a_stop_before_chart_preserves_total_and_named_gap(engine, monkeypatch, two_amounts, question, expects_chart):
+    from data_agent.agent.context import get_current_context
+    from data_agent.session.history import load_canonical_history
+    from data_agent.tools.registry import registry
+
+    starts, dispatched = [], []
+    execute = registry.execute
+
+    def expire_after_sum(name, arguments):
+        turn = get_current_context().turn_state
+        dispatched.append((name, turn.deadline_reached))
+        result = execute(name, arguments)
+        if name == 'describe_dataset':
+            turn.budget.max_elapsed_seconds = turn.elapsed_seconds
+        return result
+
+    monkeypatch.setattr(registry, 'execute', expire_after_sum)
+    sid = 'stage_a_explicit_chart_gap'
+
+    def replay(**request):
+        starts.append((bool(request.get('response_format')), get_current_context().turn_state.deadline_reached))
+        if len(starts) == 1:
+            name, arguments = 'load_data', {'source': replay.ticket, 'name': 'sales'}
+        elif len(starts) == 2:
+            name = 'describe_dataset'
+            arguments = {'name': 'sales', 'record_count': True, 'sum_columns': ['amount']}
+        else:
+            pytest.fail('a new SDK request reached the adapter after the deadline')
+        return _wire(request['stream'], calls=[{
+            'id': f'call_{len(starts)}', 'name': name, 'arguments': json.dumps(arguments)}])
+
+    events, end, restored = _turn(replay, sid, question, two_amounts)
+    assert starts == [(False, False), (False, False)]
+    assert dispatched == [('load_data', False), ('describe_dataset', False)]
+    assert [row['name'] for kind, row in events if kind == 'tool_call'] == ['load_data', 'describe_dataset']
+    assert end['status'] == 'completed' and end['run_state']['execution_stopped']
+    saved, = [row for row in restored['messages'] if row.get('answer_id') == end['answer_id']]
+    body = end['reply_content']
+    assert saved['content'] == body and saved['reply_id'] == end['reply_id']
+    assert re.search(r'amount：sum\s*\|\s*30(?:\D|$)', body) and '部分完成' in body
+    assert ('图表在停止前尚未生成' in body) is expects_chart
+    committed, = [row for row in load_canonical_history(sid).messages if row.get('answer_ref')]
+    assert committed['answer_id'] == end['answer_id']
+
+
 def _assert_weighted_retention(body, oracle):
     expected = {name[1:] + '天后': float(value) for name, value in oracle['weighted'].items()}
     rows = [line.strip('|').split('|') for line in body.splitlines() if line.startswith('| ')]
@@ -142,6 +330,54 @@ def _recorded_wire(request, row, transport):
             assert path, describe['tool_call_id']
             action['arguments'] = json.dumps(_rebind(transport, action['id'], args, path=path[0]), ensure_ascii=False)
     return _wire(request.get('stream', False), calls=actions, body=row['content'] or '')
+
+
+def _rebind_archived_author(transport, session_id, context, archived_answer, candidate):
+    """Use producer/field identities as the bridge from original to current slots."""
+    from data_agent.agent.publication.answer_references import build_reference_catalog, reference_slots
+
+    prepared = json.loads(candidate['raw_draft'])
+    markdown = prepared['submission_trace']['raw_arguments']
+    stored = archived_answer['source_snapshot']
+    catalog = build_reference_catalog(stored['claims'], requirements=stored['requirements'])
+    old = {slot: catalog[ref] for slot, ref in reference_slots(catalog).items()}
+    loop = transport.app.config['agent_manager'].get(session_id)
+    current = loop._publication_runtime.snapshot.as_dict()
+
+    def identity(row):
+        target = row['target']
+        return json.dumps([target.get('tool'), target.get('business_product'), row['scope'],
+                           [basis['result_path'] for basis in row['basis_refs']]], sort_keys=True)
+
+    original_claims = {row['id']: identity(row) for row in stored['claims']}
+    current_by_origin = {}
+    for row in current['claims']:
+        current_by_origin.setdefault(identity(row), []).append(row['id'])
+    refs = expand_answer_references(context)
+    replacements = {}
+    for token in dict.fromkeys(re.findall(r'\bq[0-9a-f]{8,64}\b', markdown)):
+        original = old.get(token)
+        if not original or original.get('kind') != 'quantity':
+            continue  # Preserve every unresolved reference in the original.
+        mapped = current_by_origin.get(original_claims[original['claim_id']], ())
+        matches = [slot for slot, ref in refs.items() if ref.get('claim_id') in mapped
+                   and ref.get('kind') == original['kind'] and ref.get('path') == original['path']]
+        if len(matches) == 1:
+            replacements[token] = matches[0]
+    markers = list(dict.fromkeys(re.findall(r'\[\[product:([^\]]+)\]\]', markdown)))
+    archived_products = [part['ref'] for section in prepared['sections'] for part in section['parts']
+                         if part['kind'] == 'claim']
+    product_slots = model_product_slots(context)
+    for slot, ref in zip(markers, archived_products):
+        mapped = current_by_origin.get(original_claims[ref], ())
+        matches = [key for key, row in product_slots.items() if row['ref'] in mapped]
+        if len(matches) == 1:
+            replacements[slot] = matches[0]
+    assert set(markers) <= replacements.keys(), [(slot, replacements.get(slot)) for slot in markers]
+    for old_slot, new_slot in replacements.items():
+        transport.rebindings.append({'field': 'author_reference', 'original': old_slot, 'replay': new_slot})
+    return re.sub(r'\b(?:q[0-9a-f]{8,64}|product_\d+)\b',
+                  lambda match: replacements.get(match[0], match[0]), markdown)
 
 
 def test_s1b_prefix_and_controlled_bad_reference_review(engine):
@@ -202,6 +438,84 @@ def test_s1b_prefix_and_controlled_bad_reference_review(engine):
     assert '2026-04-07' in end['reply_content'] and '2026-05-06' in end['reply_content']
     saved, = [row for row in readback['messages'] if row.get('answer_id') == end['answer_id']]
     assert saved['content'] == end['reply_content']
+
+
+def _s2_original_review(view):
+    def handle(row, *, family, kind=None, parameter=None, statistic=None, x=None):
+        key, = [key for key, value in row.get('correction_bindings', {}).items()
+                if value['role'].get('family') == family
+                and (kind is None or value['role'].get('kind') == kind)
+                and (parameter is None or value['role'].get('parameter') == parameter)
+                and (statistic is None or value['role'].get('statistic') == statistic)
+                and (x is None or value['role'].get('x') == x)]
+        return '{{' + key + '}}'
+
+    def decision(row):
+        text = row.get('text', '')
+        if row['kind'] == 'request':
+            return {'disposition': 'accept', 'reason': '拟合结论、模型比较、计算方法、限制及后续分析已交付。'}
+        if text.startswith('# 拟合结论'):
+            fixed = '# 拟合结论：在所比三族中幂律拟合最好'
+        elif text.startswith('- x ='):
+            maximum = handle(row, family='power', statistic='max_abs_residual')
+            first = handle(row, family='power', kind='fit_prediction', x=1)
+            fixed = ('横轴是注册后的天数，留存率按小数口径拟合。幂律最大绝对残差为 ' + maximum
+                     + '。幂律第 1 天拟合值为 ' + first + '。')
+        elif text.startswith('| 曲线族 |'):
+            exponent = handle(row, family='exponential', parameter='a')
+            fixed = ('幂律在所比三族中拟合最好。对数族在观测窗口末端给出负估计。'
+                     '指数族公式系数 a 为 ' + exponent + '，其首日拟合偏低。')
+        elif text.startswith('- 数据：'):
+            fixed = ('按注册日划分同期群，各留存天数按日新增人数加权。'
+                     '拟合按排除零值的配置运行。源数据未声明零值语义，成熟度仍待核。')
+        else:
+            return {'disposition': 'accept'}
+        return {'disposition': 'fix', 'fixed_text': fixed}
+
+    return _decision(view, decision)
+
+
+def test_s2_full_archived_candidate_and_coverage(engine):
+    source = json.loads(_original('samples/project-S2.json'))
+    attachment, = source['files']
+    archive = json.loads(_original('answer_d7357a8719c73dc4975221c6.json'))
+    candidate = json.loads(_original('candidate_31c68b08d3eee2359cb482fc.json'))
+    prefix = source['llm_outputs'][:9]
+    calls, reviews = [], []
+
+    def replay(**request):
+        assert request['num_retries'] == 0
+        if request.get('response_format'):
+            view = json.loads(request['messages'][-1]['content'])
+            reviews.append(view)
+            assert not any(row.get('reference_issue') for row in view['parts'].values())
+            return _wire(False, body=_s2_original_review(view))
+        index = len(calls)
+        calls.append(index)
+        if index < len(prefix):
+            return _recorded_wire(request, prefix[index], replay)
+        context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+        markdown = _rebind_archived_author(replay, 'stage_a_s2_full', context, archive, candidate)
+        return _wire(request['stream'], body=markdown)
+
+    _, end, cold = _turn(replay, 'stage_a_s2_full', source['question'], Path(attachment['path']),
+                        expected_sha=attachment['sha256'])
+    assert len(calls) == len(prefix) + 1 and len(reviews) == 1 and end['answer_id']
+    body = end['reply_content']
+    assert all(text in body for text in ('在所比三族中幂律拟合最好', '0.0162070487', '0.10520436',
+                                        '源数据未声明零值语义', '按日新增人数加权', '使用限制',
+                                        '拟合口径', '延伸建议', '不能外推'))
+    assert re.search(r'幂律第 1 天拟合值为 0\.184232723806052[45]', body)
+    assert '最大绝对残差为 62' not in body
+    saved, = [row for row in cold['messages'] if row.get('answer_id') == end['answer_id']]
+    assert saved['content'] == body
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.session.history import load_session
+
+    original, = [row for row in load_session('stage_a_s2_full')['messages'] if row.get('answer_id') == end['answer_id']]
+    formal = read_answer('stage_a_s2_full', original['answer_ref'])
+    assert [row['status'] for row in formal['requirement_outcomes']] == ['answered']
+    assert sum(row['kind'] == 'text' and row['disposition'] == 'accepted' for row in formal['render_trace']) == 13
 
 
 @pytest.mark.parametrize('correction', ['explicit', 'unknown_handle', 'bare_number', 'wrong_slot',
@@ -329,8 +643,8 @@ def test_s2_recorded_fit_and_controlled_correction(engine, correction):
                for row in readback['messages'])
 
 
-@pytest.mark.parametrize('echo_rejected', [False, True])
-def test_savings_card_original_prefix_and_independent_limit(engine, echo_rejected):
+@pytest.mark.parametrize('echo_rejected,full_candidate', [(False, False), (True, False), (False, True)])
+def test_savings_card_original_prefix_and_independent_limit(engine, echo_rejected, full_candidate):
     root = 'sessions/e0175d7bba5c'
     conversation = json.loads(_local_original(root + '/conversation.json'))
     archive = json.loads(_local_original(root + '/analyses/answer_f3a34ab84955f996a5d3fa4a.json'))
@@ -354,10 +668,43 @@ def test_savings_card_original_prefix_and_independent_limit(engine, echo_rejecte
             view = json.loads(request['messages'][-1]['content'])
             reviews.append(view)
             comparison, = [part for part in view['parts'].values() if limit in part.get('text', '')]
-            private, = [part for part in view['parts'].values() if private_id in part.get('text', '')]
-            assert comparison['reference_issue'] and '仅当复购范围已核' in comparison['text']
-            assert '否则不能判断' in comparison['text']
+            private, = [part for part in view['parts'].values()
+                        if part['kind'] == 'text' and private_id in part.get('text', '')]
+            assert comparison['reference_issue']
+            if not full_candidate:
+                assert '仅当复购范围已核' in comparison['text'] and '否则不能判断' in comparison['text']
             assert private['reference_issue']
+            if full_candidate:
+                assert any('按支付时间做周聚合' in row.get('text', '') for row in view['parts'].values())
+                preview, = [row for row in view['parts'].values()
+                            if row.get('presentation_position', {}).get('readonly') and private_id in row.get('text', '')]
+
+                def assess(part):
+                    text = part.get('text', '')
+                    if part['kind'] == 'request':
+                        return {'disposition': 'gap', 'reason': gap + '按周销售趋势及到期续费等待核实。'}
+                    if part is comparison:
+                        return {'disposition': 'fix', 'fixed_text': limit}
+                    if part is private:
+                        return {'disposition': 'gap', 'reason': '该段含未核内容。'}
+                    if part is preview:
+                        return {'disposition': 'gap', 'reason': '本题的总体分析无需披露逐行用户标识。'}
+                    headings = {'商品结构': '## 商品结构', '销售节奏': '## 按支付日的销售节奏',
+                                '前后两期对比': '## 前后两期的描述性对比', '用户复购': '## 样本内重复购买'}
+                    if text.startswith('## '):
+                        for term, title in headings.items():
+                            if term in text:
+                                return {'disposition': 'fix', 'fixed_text': title}
+                    if part.get('reference_issue'):
+                        if text.startswith('月卡 '):
+                            return {'disposition': 'fix', 'fixed_text': '分产品表按原始售价汇总，金额单位未声明。'}
+                        return {'disposition': 'gap', 'reason': '该段含未核引用。'}
+                    if any(phrase in text for phrase in ('按支付时间做周聚合', '增长靠拉新驱动',
+                                                         '当期不会再买', '已有3人两种卡都买')):
+                        return {'disposition': 'gap', 'reason': '该段含超出实际计算口径的结论。'}
+                    return {'disposition': 'accept'}
+
+                return _wire(False, body=_decision(view, assess))
             return _wire(False, body=_decision(view, lambda part: (
                 {'disposition': 'fix', 'fixed_text': limit} if part is comparison else
                 {'disposition': 'gap', 'reason': '该段含未核内容。'} if part is private else
@@ -370,6 +717,8 @@ def test_savings_card_original_prefix_and_independent_limit(engine, echo_rejecte
             row = dict(recorded, tool_calls=[dict(call['function'], id=call['id']) for call in recorded['tool_calls']])
             return _recorded_wire(request, row, replay)
         context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+        if full_candidate:
+            return _wire(request['stream'], body=_rebind_archived_author(replay, 'stage_a_card', context, archive, rejected))
         chosen, = [slot for slot, row in model_product_slots(context).items()
                    if row.get('target', {}).get('tool') == 'describe_dataset'
                    and row['target'].get('statistic') == 'sum' and row['target'].get('metric') == '售价']
@@ -387,9 +736,23 @@ def test_savings_card_original_prefix_and_independent_limit(engine, echo_rejecte
     assert limit in body and '部分完成' in body
     assert (gap in body) is not echo_rejected
     assert all(term not in body for term in (private_id, '否则不能判断', unproved, 'value:'))
-    assert body.index(limit) < body.index('售价合计') < body.index('原请求')
+    if full_candidate:
+        assert all(term in body for term in ('71 笔订单', '2502', '商品结构', '按支付日的销售节奏',
+                                             '前后两期的描述性对比', '限制说明'))
+        assert '后半期收入近乎腰斩' not in body and '增长靠拉新驱动' not in body
+        assert body.index('商品结构') < body.index('按支付日的销售节奏') < body.index('前后两期的描述性对比')
+        assert body.index('前后两期的描述性对比') < body.index(limit) < body.index('限制说明')
+    else:
+        assert body.index(limit) < body.index('售价合计') < body.index('原请求')
     saved, = [row for row in readback['messages'] if row.get('answer_id') == end['answer_id']]
     assert saved['content'] == body
+    if full_candidate:
+        exposed = [(kind, row.get('name')) for kind, row in events if private_id in json.dumps(row)]
+        assert not exposed
+        assert private_id not in json.dumps(readback)
+        with create_app().test_client() as http:
+            evidence = http.get('/api/sessions/stage_a_card/replies/' + end['reply_id'] + '/evidence')
+        assert evidence.status_code == 200 and private_id not in evidence.get_data(as_text=True)
 
 
 @pytest.mark.parametrize('fault', ['complete', 'notification_lost', 'cancel_before_commit',
@@ -618,16 +981,22 @@ def test_flash_original_sdk_prefix_keeps_unreviewed_python_output_internal(engin
     assert '730657' not in end['reply_content'] and '15.7488%' not in end['reply_content']
 
 
-@pytest.mark.parametrize('fault', ['budget', 'save_failed', 'cancelled'])
+@pytest.mark.parametrize('fault', ['budget', 'before_main_deadline', 'reviewed_deadline', 'save_failed', 'cancelled'])
 def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
     from data_agent.tools import curve_fitting
     from data_agent.session import history
 
-    prefix = [json.loads(_original(f'{index:04d}-response.json')) for index in range(1, 4)]
+    _, cfg = engine
+    reviewed_deadline = fault == 'reviewed_deadline'
+    prefix = [json.loads(_original(f'{index:04d}-response.json'))
+              for index in range(1, 5 if reviewed_deadline else 4)]
     question = _original('flash/prompt.txt').decode().strip()
     oracle = json.loads(_original('flash/oracle.json'))
     file = Path('reference/test_doc/游戏B留存.xlsx')
     calls = []
+    reviews = []
+    gap = '各阶段下降幅度和趋势解读尚未完成。推广渠道判断及可区分解释的下一步尚未完成。'
+    private_text = '某个渠道造成全部下降。'
     fitted_families = []
     fit = curve_fitting._fit
 
@@ -636,11 +1005,38 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
         return fit(x, y, family)
 
     monkeypatch.setattr(curve_fitting, '_fit', observe_fit)
+    if fault == 'before_main_deadline':
+        from data_agent.agent.context import get_current_context
+        from data_agent.tools.registry import registry
+
+        execute = registry.execute
+
+        def execute_until_deadline(name, arguments):
+            result = execute(name, arguments)
+            if name == 'describe_dataset' and arguments.get('sum_columns') == ['日新增']:
+                turn = get_current_context().turn_state
+                turn.budget.max_elapsed_seconds = turn.elapsed_seconds
+            return result
+
+        monkeypatch.setattr(registry, 'execute', execute_until_deadline)
 
     def replay(**request):
-        assert request['num_retries'] == 0 and not request.get('response_format')
+        assert request['num_retries'] == 0
         index = len(calls)
-        calls.append(index)
+        calls.append('review' if request.get('response_format') else 'main')
+        if request.get('response_format'):
+            assert reviewed_deadline and not reviews
+            view = json.loads(request['messages'][-1]['content'])
+            reviews.append(view)
+            loop = replay.app.config['agent_manager'].get('stage_a_native_stop')
+            execution = loop.context.turn_state
+            # The response belongs to the one review that was already in
+            # flight when the elapsed budget was reached.
+            execution.budget.max_elapsed_seconds = execution.elapsed_seconds
+            return _wire(False, body=_decision(view, lambda part: (
+                {'disposition': 'gap', 'reason': gap} if part['kind'] == 'request' else
+                {'disposition': 'gap', 'reason': '这段归因没有证据。'} if part.get('text') == private_text else
+                {'disposition': 'accept'})))
         if index < len(prefix):
             chunks = prefix[index]
             if index == 0:
@@ -653,7 +1049,7 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
                                                                 ensure_ascii=False)
             return iter(_sdk_object(chunks))
         tools = {tool['function']['name'] for tool in request.get('tools', ())}
-        if index == 3 and 'curve_fitting' not in tools:
+        if index == len(prefix) and 'curve_fitting' not in tools:
             return _wire(True, calls=[{'id': 'discover_fit', 'name': 'tool_search',
                                        'arguments': '{"keyword":"curve_fitting"}'}])
         if not any(message.get('role') == 'tool' and message.get('tool_call_id') == 'native_window'
@@ -669,6 +1065,20 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
             return _wire(True, calls=[{'id': 'window_count', 'name': 'describe_dataset',
                 'arguments': json.dumps({'name': '游戏B留存_0701_0801', 'record_count': True, 'sum_columns': ['日新增']},
                                         ensure_ascii=False)}])
+        assert fault != 'before_main_deadline', 'a new SDK request reached the adapter after the deadline'
+        if reviewed_deadline:
+            context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+            slots = model_product_slots(context)
+            products = [slot for slot, row in slots.items() if (
+                row.get('target', {}).get('tool') == 'curve_fitting'
+                and row['target'].get('business_product', {}).get('kind') == 'series'
+                and row['target'].get('curve_point') is None
+                or row.get('target', {}).get('tool') == 'describe_dataset'
+                and (row['target'].get('statistic') == 'rows' or row['target'].get('metric') == '日新增')
+                and row.get('scope', {}).get('dataset') == '游戏B留存_0701_0801')]
+            assert products
+            return _wire(request['stream'], body='\n\n'.join([
+                *('[[product:' + slot + ']]' for slot in products), private_text]))
         if fault == 'cancelled':
             run = replay.app.config['agent_manager'].runs.snapshot('stage_a_native_stop')
             with replay.app.test_client() as client:
@@ -684,12 +1094,15 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
         monkeypatch.setattr(history, 'commit_accepted_answer', fail)
     events, end, readback = _turn(replay, 'stage_a_native_stop', question, file,
                                   expected_sha=oracle['input_sha256'])
-    assert len(calls) in {6, 7}, events
+    expected_requests = {8, 9} if reviewed_deadline else {5, 6} if fault == 'before_main_deadline' else {6, 7}
+    assert len(calls) in expected_requests, events
     assert sorted(fitted_families) == ['exponential', 'logarithmic', 'power']
     tool_index, = [i for i, (kind, row) in enumerate(events)
                    if kind == 'tool_call' and row['tool_call_id'] == 'window_count']
     assert not any(kind == 'tool_call' for kind, _ in events[tool_index + 1:])
-    if fault != 'budget':
+    if fault == 'before_main_deadline':
+        assert not any(kind == 'llm_call_start' for kind, _ in events[tool_index + 1:])
+    if fault in {'save_failed', 'cancelled'}:
         assert end['status'] == ('failed' if fault == 'save_failed' else 'cancelled')
         assert not end['answer_id']
         assert not any(kind == 'text_delta' for kind, _ in events)
@@ -701,6 +1114,18 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
         assert '日活跃' not in body and 'missing\\_count' not in body
         assert body.count('实际方法') == 1 and '人数权重字段' in body
         _assert_weighted_retention(body, oracle)
+        if reviewed_deadline:
+            assert len(reviews) == 1 and calls[-1] == 'review'
+            assert all(clause in body for clause in gap.rstrip('。').split('。'))
+            assert private_text not in body
+            state = json.loads((cfg.sessions_resolved / 'stage_a_native_stop' / 'analysis_state.json').read_bytes())
+            raw, = [row for row in state['tool_receipts'] if row['tool_name'] == 'run_python']
+            actual = json.loads((cfg.sessions_resolved / 'stage_a_native_stop' / raw['detail_ref']['path']).read_bytes())['result_data']
+            assert actual['cohort_count'] == oracle['cohorts'] and actual['weight_sum'] == oracle['weight']
+            for day, expected in oracle['weighted'].items():
+                assert actual['w_' + day.lower()] == pytest.approx(float(expected), abs=0.0000005)
+        else:
+            assert not reviews and gap not in body
         swapped = body.replace('| 7天后 |', '| misplaced |').replace('| 30天后 |', '| 7天后 |')
         with pytest.raises(AssertionError):
             _assert_weighted_retention(swapped.replace('| misplaced |', '| 30天后 |'), oracle)
@@ -713,7 +1138,7 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
         with use_agent_context(loop.context):
             assert publish_stopped_turn(loop, 'elapsed_time') == body
         assert len([message for message in loop.messages if message.get('answer_id') == end['answer_id']]) == 1
-        assert len(calls) in {6, 7}
+        assert len(calls) in expected_requests
 
 
 @pytest.mark.parametrize('revoke,equal', [(None, False), ('retained_a', False), ('both', False), ('retained_a', True)])

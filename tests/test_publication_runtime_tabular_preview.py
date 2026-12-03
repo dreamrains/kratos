@@ -185,6 +185,11 @@ def test_normal_app_preview_original_count_sse_review_save_and_refresh(http_engi
             else:
                 assert counts and counts[0]['requested_rows'] == n
                 assert (counts[0]['requested_rows'] == requested) == (case != 'mismatched_count')
+            if expected and case not in {'rejected', 'mismatched_count'}:
+                rows, = [row for row in view['parts'].values()
+                         if row.get('presentation_position', {}).get('readonly')]
+                assert json.loads(rows['text']) == frame.head(expected).to_dict('records')
+                self.review_execution_data.add(rows['text'])
             response = super().review_live(view)
             if case in {'rejected','mismatched_count'}:
                 doc = json.loads(response.text)
