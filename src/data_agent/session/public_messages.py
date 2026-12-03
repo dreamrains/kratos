@@ -405,6 +405,7 @@ def public_messages(messages: list[dict], session_id: str = "", *, include_accep
     for index, message in enumerate(messages):
         item = dict(message)
         item.pop("accepted_artifacts", None)
+        item.pop("confirmation_free_input", None)
         if item.get("publication_rejected") is True or item.get("execution_internal") is True:
             continue
         formal = item.get('role') == 'assistant' and (item.get('answer_ref') or item.get('inherited_answer_ref'))

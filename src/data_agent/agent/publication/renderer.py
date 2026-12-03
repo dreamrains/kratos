@@ -240,7 +240,7 @@ def verified_limit_text(item, *, path=('verified_limits',)):
             +_cell(_present([*path,'kind'],'；未决；缺少可核当前原测量关系。','limitation')))
 
 
-def _public_gap_details(requirement, status, missing_purposes, coverage_gaps, *, has_specific_gap=False):
+def _public_gap_details(requirement, status, missing_purposes, coverage_gaps):
     """Project typed missing work, never turn a reject reason into public prose."""
     kinds={"measurement":"测量结果","comparison":"对照结果","table":"结果表","chart":"图表",
            "forecast":"实际预测序列","hypothesis":"假设检验","artifact":"产物","operation":"操作"}
@@ -269,9 +269,9 @@ def _public_gap_details(requirement, status, missing_purposes, coverage_gaps, *,
     purposes={"knowledge":"知识说明未核","interpretation":"方法与结果解释未核",
               "limitation":"限制说明未核","conditional_action":"条件性建议未核"}
     details.extend(_cell(_present(['open_purposes',p], purposes[p], 'limitation')) for p in sorted(missing_purposes))
-    if coverage_gaps and not missing_purposes and not has_specific_gap:details.append(_cell(_present(['coverage_gaps'], '原请求仍有未完成或未核的交付', 'limitation')))
+    if coverage_gaps and not missing_purposes:details.append(_cell(_present(['coverage_gaps'], '原请求仍有未完成或未核的交付', 'limitation')))
     _present(['coverage_gaps'], '原请求仍有未完成或未核的交付', 'limitation')
-    if not details and not has_specific_gap:details.append(_cell(_present(['gap'], '该需求仍有未完成或未核的交付', 'limitation')))
+    if not details:details.append(_cell(_present(['gap'], '该需求仍有未完成或未核的交付', 'limitation')))
     return details
 
 
@@ -1896,7 +1896,8 @@ class Renderer:
                 self.trace.append(previous)
             if location not in previous['owner_ranges']:previous['owner_ranges'].append(dict(location))
 
-    def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None, issue_reason=None):
+    def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None,
+                             stopped_chart=None, delivery_scope_unknown=False):
         """One public block per canonical request; every child keeps its trace."""
         groups={}
         for req,status,missing,coverage,reason in gaps:
@@ -1911,10 +1912,7 @@ class Renderer:
             labels=[]
             for req,status,missing,coverage,_ in group:
                 with _presenting({'requirement_id':req['id']},labels=self._labels, method_members=self._method_members):
-                    specific = req.get('public_review_gap')
-                    if specific:
-                        details.append(_cell(specific.rstrip('。')))
-                    details.extend(_public_gap_details(req,status,missing,coverage, has_specific_gap=bool(specific)))
+                    details.extend(_public_gap_details(req,status,missing,coverage))
                     labels.append(_present(['status',status],STATUS_LABELS[status],'status_text'))
             details=list(dict.fromkeys(details))
             if audit_status == 'unavailable':
@@ -1922,7 +1920,17 @@ class Renderer:
                     if issue_code == 'publication_product_invalidated':
                         notice = _present(['gap_context','publication_product_invalidated'], '提交前部分产物失效，相关结果与解释未完成', 'limitation')
                     elif issue_code == 'execution_stopped':
-                        notice = issue_reason
+                        notice = '执行已停止。已保留本轮可核的结果'
+                        chart_notice = {
+                            'not_generated': '图表在停止前尚未生成',
+                            'failed': '图表生成失败，未交付',
+                            'not_published': '本轮已有图产物，所求图表尚未随正式答复交付',
+                            'unverified': '图表未交付，停止前未能核验图产物',
+                        }.get(stopped_chart)
+                        if chart_notice and first.get('request_root'):
+                            notice += '。' + chart_notice
+                        if delivery_scope_unknown and first.get('request_root'):
+                            notice += '。原问其余交付范围尚未核定'
                     else:
                         notice = _present(['audit_status','unavailable'], '本轮发布前语义审核不可用，待审开放文字未发布', 'limitation')
                     details.append(_cell(notice))

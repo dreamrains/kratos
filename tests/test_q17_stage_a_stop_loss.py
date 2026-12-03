@@ -113,6 +113,12 @@ def _decision(view, fn):
         slot: fn(part) for slot, part in view['parts'].items()}}, ensure_ascii=False)
 
 
+def _chart_control(request, intent, *, source_ref=None):
+    view = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+    offered = view['stop_chart_input']
+    return 'stop_chart: ' + json.dumps({'intent': intent, 'source_ref': source_ref or offered['source_ref']})
+
+
 @pytest.fixture
 def two_amounts(tmp_path):
     source = tmp_path / 'sales.csv'
@@ -219,16 +225,20 @@ def test_stage_a_first_review_cannot_dispatch_after_deadline(engine, monkeypatch
     assert private not in json.dumps([events, restored], ensure_ascii=False)
 
 
-@pytest.mark.parametrize('echo', ['渠道导致下降', '渠道，导致下降'], ids=['verbatim', 'punctuation'])
+@pytest.mark.parametrize('echo', ['渠道导致下降', '渠道，导致下降', '下降是渠道造成的'],
+                         ids=['verbatim', 'punctuation', 'paraphrase'])
 def test_stage_a_short_rejected_claim_cannot_return_in_public_gap(engine, two_amounts, echo):
+    from data_agent.session.public_messages import read_accepted_reply
+
     withheld = '渠道导致下降'
     missing = '渠道归因仍缺可对照的分渠道数据。'
     independent = '还需要额外记录才能完成比较。'
+    diagnostic = '内部记录 CI-410'
     reviews = []
 
     def replay(**request):
         if not request.get('response_format'):
-            return _wire(request['stream'], body=independent + '\n\n' + withheld)
+            return _wire(request['stream'], body='\n\n'.join((independent, missing, withheld)))
         view = json.loads(request['messages'][-1]['content'])
         reviews.append(view)
         rejected, = [part for part in view['parts'].values()
@@ -236,7 +246,7 @@ def test_stage_a_short_rejected_claim_cannot_return_in_public_gap(engine, two_am
 
         def assess(part):
             if part['kind'] == 'request':
-                return {'disposition': 'gap', 'reason': missing + echo + '。'}
+                return {'disposition': 'gap', 'reason': diagnostic + '。' + missing + echo + '。'}
             if part is rejected:
                 return {'disposition': 'gap', 'reason': '缺少因果证据。'}
             return {'disposition': 'accept'}
@@ -248,8 +258,14 @@ def test_stage_a_short_rejected_claim_cannot_return_in_public_gap(engine, two_am
     saved, = [row for row in restored['messages'] if row.get('answer_id') == end['answer_id']]
     assert saved['content'] == end['reply_content'] and saved['reply_id'] == end['reply_id']
     assert missing.rstrip('。') in saved['content'] and independent in saved['content']
-    visible = json.dumps([events, restored], ensure_ascii=False)
-    assert withheld not in visible and echo not in visible
+    with create_app().test_client() as http:
+        evidence = http.get('/api/sessions/stage_a_public_gap/replies/' + end['reply_id'] + '/evidence')
+    assert evidence.status_code == 200 and evidence.get_json()['body'] == saved['content']
+    visible = json.dumps([events, restored, evidence.get_json()], ensure_ascii=False)
+    assert all(value not in visible for value in (withheld, echo, diagnostic))
+    accepted = read_accepted_reply(saved, 'stage_a_public_gap')
+    reason, = [row['reason'] for row in accepted['render_trace'] if row['kind'] == 'request']
+    assert diagnostic in reason and echo in reason
 
 
 @pytest.mark.parametrize('question,expects_chart', [
@@ -260,8 +276,10 @@ def test_stage_a_short_rejected_claim_cannot_return_in_public_gap(engine, two_am
     ('请算出金额合计，并画一张各笔金额柱状图', True),
     ('Give me the total amount and a bar chart of the amounts.', True),
     ('合计并画图。更正，别再画图了，只要金额合计。', False),
+    ('请算出各笔金额合计，并画各笔金额图。', True),
+    ('合计并画图。更正，不要画各笔金额图，只给金额合计。', False),
 ], ids=['explicit-en', 'explicit-zh', 'withdrawn-en', 'withdrawn-zh',
-        'named-chart-zh', 'shared-verb-en', 'revised-no-chart-zh'])
+        'named-chart-zh', 'shared-verb-en', 'revised-no-chart-zh', 'specific-profit-chart', 'specific-withdrawal'])
 def test_stage_a_stop_before_chart_preserves_total_and_named_gap(engine, monkeypatch, two_amounts, question, expects_chart):
     from data_agent.agent.context import get_current_context
     from data_agent.session.history import load_canonical_history
@@ -283,15 +301,18 @@ def test_stage_a_stop_before_chart_preserves_total_and_named_gap(engine, monkeyp
 
     def replay(**request):
         starts.append((bool(request.get('response_format')), get_current_context().turn_state.deadline_reached))
+        assert all('stop_chart:' not in (row.get('content') or '') for row in request['messages'][1:])
         if len(starts) == 1:
             name, arguments = 'load_data', {'source': replay.ticket, 'name': 'sales'}
+            body = _chart_control(request, 'required' if expects_chart else 'withdrawn')
         elif len(starts) == 2:
             name = 'describe_dataset'
             arguments = {'name': 'sales', 'record_count': True, 'sum_columns': ['amount']}
+            body = ''
         else:
             pytest.fail('a new SDK request reached the adapter after the deadline')
         return _wire(request['stream'], calls=[{
-            'id': f'call_{len(starts)}', 'name': name, 'arguments': json.dumps(arguments)}])
+            'id': f'call_{len(starts)}', 'name': name, 'arguments': json.dumps(arguments)}], body=body)
 
     events, end, restored = _turn(replay, sid, question, two_amounts)
     assert starts == [(False, False), (False, False)]
@@ -303,8 +324,222 @@ def test_stage_a_stop_before_chart_preserves_total_and_named_gap(engine, monkeyp
     assert saved['content'] == body and saved['reply_id'] == end['reply_id']
     assert re.search(r'amount：sum\s*\|\s*30(?:\D|$)', body) and '部分完成' in body
     assert ('图表在停止前尚未生成' in body) is expects_chart
+    assert '原问其余交付范围尚未核定' not in body and 'stop_chart' not in json.dumps(restored)
     committed, = [row for row in load_canonical_history(sid).messages if row.get('answer_ref')]
     assert committed['answer_id'] == end['answer_id']
+
+
+@pytest.mark.parametrize('case', ['missing', 'wrong-source', 'conflict', 'late', 'truncated', 'unspecified'])
+def test_stage_a_stop_with_missing_or_invalid_chart_intent(engine, monkeypatch, two_amounts, case):
+    from data_agent.agent.context import get_current_context
+    from data_agent.tools.registry import registry
+
+    late_response = case in {'late', 'truncated'}
+    calls, dispatched = [], []
+    execute = registry.execute
+
+    def stop_at_sum(name, arguments):
+        turn = get_current_context().turn_state
+        dispatched.append((name, turn.deadline_reached))
+        result = execute(name, arguments)
+        if name == 'describe_dataset' and not late_response:
+            turn.budget.max_elapsed_seconds = turn.elapsed_seconds
+        return result
+
+    monkeypatch.setattr(registry, 'execute', stop_at_sum)
+
+    def replay(**request):
+        turn = get_current_context().turn_state
+        calls.append((bool(request.get('response_format')), turn.deadline_reached))
+        body = ''
+        finish = None
+        if len(calls) == 1:
+            name, arguments = 'load_data', {'source': replay.ticket, 'name': 'sales'}
+            if case == 'wrong-source':
+                body = _chart_control(request, 'required', source_ref='src_' + '0' * 24)
+            elif case in {'conflict', 'unspecified'}:
+                body = _chart_control(request, 'required' if case == 'conflict' else 'unspecified')
+        else:
+            name = 'describe_dataset'
+            arguments = {'name': 'sales', 'record_count': True, 'sum_columns': ['amount']}
+            if len(calls) == 2 and case == 'conflict':
+                body = _chart_control(request, 'withdrawn')
+            elif len(calls) == 3 and late_response:
+                body = _chart_control(request, 'required')
+                if case == 'late':
+                    turn.budget.max_elapsed_seconds = turn.elapsed_seconds
+                else:
+                    finish = 'length'
+        call = {'id': 'chart_intent_' + str(len(calls)), 'name': name, 'arguments': json.dumps(arguments)}
+        return _wire(request['stream'], calls=[call], body=body, finish=finish)
+
+    question = '请给出金额合计。' if case == 'unspecified' else '请合计金额，并画每笔金额图。'
+    events, end, cold = _turn(replay, 'stage_a_unknown_chart', question, two_amounts)
+    assert calls == [(False, False)] * (3 if late_response else 2)
+    assert dispatched == [('load_data', False), ('describe_dataset', False)]
+    assert [row['name'] for kind, row in events if kind == 'tool_call'] == ['load_data', 'describe_dataset']
+    assert end['status'] == 'completed' and end['run_state']['execution_stopped']
+    saved, = [row for row in cold['messages'] if row.get('answer_id') == end['answer_id']]
+    body = end['reply_content']
+    assert saved['content'] == body and saved['reply_id'] == end['reply_id']
+    assert '部分完成' in body and re.search(r'amount：sum\s*\|\s*30(?:\D|$)', body)
+    assert ('原问其余交付范围尚未核定' in body) is (case != 'unspecified')
+    assert '图表' not in body and 'stop_chart' not in json.dumps([cold, events], ensure_ascii=False)
+
+
+def test_stage_a_stop_does_not_reuse_chart_intent_from_previous_request(engine, monkeypatch, two_amounts):
+    from data_agent.agent.context import get_current_context
+    from data_agent.tools.registry import registry
+
+    execute = registry.execute
+    prior_control = []
+    dispatched = []
+
+    def stop_at_sum(name, arguments):
+        turn = get_current_context().turn_state
+        dispatched.append((name, turn.deadline_reached))
+        result = execute(name, arguments)
+        if name == 'describe_dataset':
+            turn.budget.max_elapsed_seconds = turn.elapsed_seconds
+        return result
+
+    monkeypatch.setattr(registry, 'execute', stop_at_sum)
+    sid = 'stage_a_changed_chart_request'
+
+    def run(question, expected_intent, dataset):
+        calls = []
+
+        def replay(**request):
+            calls.append(request.get('response_format'))
+            if len(calls) == 1:
+                name, arguments = 'load_data', {'source': replay.ticket, 'name': dataset}
+                if expected_intent:
+                    prior_control.append(_chart_control(request, expected_intent))
+                body = prior_control[0]
+            else:
+                name, arguments = 'describe_dataset', {'name': dataset, 'record_count': True, 'sum_columns': ['amount']}
+                body = ''
+            call = {'id': dataset + str(len(calls)), 'name': name, 'arguments': json.dumps(arguments)}
+            return _wire(request['stream'], calls=[call], body=body)
+
+        _, end, cold = _turn(replay, sid, question, two_amounts)
+        assert calls == [None, None]
+        assert end['status'] == 'completed' and end['run_state']['execution_stopped']
+        saved, = [row for row in cold['messages'] if row.get('answer_id') == end['answer_id']]
+        assert saved['reply_id'] == end['reply_id'] and saved['content'] == end['reply_content']
+        assert re.search(r'amount：sum\s*\|\s*30(?:\D|$)', saved['content'])
+        return saved
+
+    first = run('请合计金额并画各笔金额图。', 'required', 'sales_first')
+    second = run('上次的图取消，这一次只给金额合计。', None, 'sales_second')
+    assert '图表在停止前尚未生成' in first['content']
+    assert '图表' not in second['content'] and '原问其余交付范围尚未核定' in second['content']
+    assert first['answer_id'] != second['answer_id']
+    assert dispatched == [('load_data', False), ('describe_dataset', False)] * 2
+
+
+@pytest.mark.parametrize('free_input', [False, True], ids=['selected-option', 'free-revision'])
+def test_stage_a_confirmation_changes_chart_version_only_for_free_input(engine, free_input):
+    from data_agent.agent.request_context import chart_requirement_at_stop, current_request_message, stop_chart_input
+
+    loop, _ = engine
+    loop._begin_turn_input('请合计金额并画图，先问我采用哪种口径。')
+    loop._prepare_analysis_turn('')
+    original = stop_chart_input(loop)
+    request_id = current_request_message(loop.session_id, loop.messages)['request_id']
+    loop.messages.append({'role': 'system', 'content': '', 'execution_internal': True,
+                          'stop_chart_requirement': dict(original, request_id=request_id, intent='required')})
+    answer = '更正，不要画图，只给合计。' if free_input else 'net'
+    suspension = NS(confirmation_id='scope_id', version=1, question='请选择金额口径。')
+    record = NS(question=suspension.question, response=answer,
+                options=[NS(value='net', label='按净额', description='')])
+    loop._append_confirmation_response(suspension, answer, record)
+    loop._auto_save()
+    from data_agent.session.history import load_canonical_history
+    loop.messages = list(load_canonical_history(loop.session_id).messages)
+    current = stop_chart_input(loop)
+    if free_input:
+        assert current['source_ref'] != original['source_ref'] and current['confirmation_text'] == answer
+        assert chart_requirement_at_stop(loop, request_id) is None
+    else:
+        assert current == original and chart_requirement_at_stop(loop, request_id) == 'required'
+
+
+@pytest.mark.parametrize('case', ['generation_failed', 'generated_not_published', 'withdrawn_after_attempt'])
+def test_stage_a_stopped_chart_uses_actual_output_and_formal_selection(engine, monkeypatch, tmp_path, case):
+    import plotly.graph_objects as go
+    from data_agent.agent.context import get_current_context
+    from data_agent.tools import visualization
+    from data_agent.tools.registry import registry
+
+    _, cfg = engine
+    file = tmp_path / 'two-rows.csv'
+    file.write_text('line,amount\n1,10\n2,20\n', encoding='utf-8')
+    calls, dispatched = [], []
+    execute = registry.execute
+
+    def expire_after_chart(name, arguments):
+        turn = get_current_context().turn_state
+        dispatched.append((name, turn.deadline_reached))
+        result = execute(name, arguments)
+        if name == 'create_chart':
+            turn.budget.max_elapsed_seconds = turn.elapsed_seconds
+        return result
+
+    def fail_before_write(*args, **kwargs):
+        raise OSError('controlled write failure')
+
+    monkeypatch.setattr(registry, 'execute', expire_after_chart)
+    monkeypatch.setattr(go.Figure, 'to_image', fail_before_write)
+    if case == 'generation_failed':
+        monkeypatch.setattr(visualization, '_save_chart', fail_before_write)
+
+    def replay(**request):
+        calls.append((bool(request.get('response_format')), get_current_context().turn_state.deadline_reached))
+        tools = {row['function']['name'] for row in request.get('tools', ())}
+        body = ''
+        if len(calls) == 1:
+            name, arguments = 'load_data', {'source': replay.ticket, 'name': 'sales'}
+            body = _chart_control(request, 'withdrawn' if case == 'withdrawn_after_attempt' else 'required')
+        elif len(calls) == 2:
+            name, arguments = 'describe_dataset', {'name': 'sales', 'record_count': True, 'sum_columns': ['amount']}
+        elif 'create_chart' not in tools:
+            name, arguments = 'tool_search', {'keyword': 'create_chart'}
+        else:
+            context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+            proof = next(row['ref'] for row in model_product_slots(context).values()
+                         if row.get('target', {}).get('statistic') == 'rows'
+                         and row['target'].get('tool') == 'describe_dataset')
+            name = 'create_chart'
+            arguments = {'chart_type': 'line', 'data': 'sales', 'x_col': 'line', 'y_col': 'amount',
+                         'title': '各笔金额', 'purpose': 'evidence', 'evidence_ids': proof}
+        return _wire(request['stream'], body=body, calls=[{
+            'id': 'amount_chart_' + str(len(calls)), 'name': name, 'arguments': json.dumps(arguments)}])
+
+    sid = 'stage_a_chart_at_cutoff'
+    question = '请合计金额并画每笔金额图。'
+    if case == 'withdrawn_after_attempt':
+        question += '更正，只给合计，不要画图。'
+    events, end, cold = _turn(replay, sid, question, file)
+    assert [name for name, expired in dispatched if not expired] == [
+        'load_data', 'describe_dataset', 'tool_search', 'create_chart']
+    assert all(not expired for _, expired in dispatched) and calls == [(False, False)] * 4
+    assert end['status'] == 'completed' and end['run_state']['execution_stopped']
+    saved, = [row for row in cold['messages'] if row.get('answer_id') == end['answer_id']]
+    body = end['reply_content']
+    assert saved['content'] == body and saved['reply_id'] == end['reply_id']
+    assert '部分完成' in body and re.search(r'amount：sum\s*\|\s*30(?:\D|$)', body)
+    assert not saved['accepted_artifacts'] and not end['reply_artifacts']
+    charts = list((cfg.sessions_resolved / sid / 'charts').glob('*.html'))
+    if case == 'generation_failed':
+        assert not charts and '图表生成失败，未交付' in body
+        assert any(kind == 'tool_issue' and row['code'] == 'chart_write_failed' for kind, row in events)
+    else:
+        assert len(charts) == 1
+        assert ('所求图表尚未随正式答复交付' in body) is (case == 'generated_not_published')
+    assert '图表在停止前尚未生成' not in body
+    if case == 'withdrawn_after_attempt':
+        assert '图表' not in body
 
 
 def _assert_weighted_retention(body, oracle):
@@ -419,7 +654,7 @@ def test_s1b_prefix_and_controlled_bad_reference_review(engine):
             slot, _ = daily_product(request)
             return _wire(request['stream'], body=(
                 independent + '\n仅在确认 [[value:unavailable]] 原币种后才可换算，否则不得下结论。'
-                + '\n\n## 每日订单\n\n[[product:' + slot + ']]'))
+                + '\n\n## 每日订单\n\n[[product:' + slot + ']]\n\n' + gap))
         if index == len(source['llm_outputs']) - 1:
             row = source['llm_outputs'][index]
             _, product = daily_product(request)
@@ -724,13 +959,15 @@ def test_savings_card_original_prefix_and_independent_limit(engine, echo_rejecte
             return _recorded_wire(request, row, replay)
         context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
         if full_candidate:
-            return _wire(request['stream'], body=_rebind_archived_author(replay, 'stage_a_card', context, archive, rejected))
+            original_draft = _rebind_archived_author(replay, 'stage_a_card', context, archive, rejected)
+            return _wire(request['stream'], body=original_draft + '\n\n' + gap)
         chosen, = [slot for slot, row in model_product_slots(context).items()
                    if row.get('target', {}).get('tool') == 'describe_dataset'
                    and row['target'].get('statistic') == 'sum' and row['target'].get('metric') == '售价']
         return _wire(request['stream'], body=(
             '## 两期对比\n\n' + dropped['content:11'] + '仅当复购范围已核，否则不能判断。'
-            + '\n\n## 售价合计\n\n[[product:' + chosen + ']]\n\n## 复购\n\n' + dropped['content:14']))
+            + '\n\n## 售价合计\n\n[[product:' + chosen + ']]\n\n## 复购\n\n' + dropped['content:14']
+            + ('\n\n' + gap if not echo_rejected else '')))
 
     events, end, readback = _turn(replay, 'stage_a_card', original_user, Path('reference/test_doc/省钱卡订单.xlsx'),
                                   expected_sha=sha256(raw).hexdigest())
@@ -864,16 +1101,18 @@ def test_stage_a_chart_and_formal_readback(engine, monkeypatch, tmp_path, fault)
                              if row.get('target', {}).get('metric') == '订单'
                              and row['target'].get('statistic') == 'sum']
                 calls.append('author')
-                return _wire(request['stream'], body='主表的订单合计保留如下。\n\n[[product:' + retained + ']]')
+                return _wire(request['stream'], body='主表的订单合计保留如下。\n\n[[product:' + retained + ']]\n\n' + gap)
             chart, = [slot for slot, row in slots.items() if row['kind'] == 'artifact']
             calls.append('author')
-            return _wire(request['stream'], body=explanation + '\n\n[[product:' + chart + ']]')
+            return _wire(request['stream'], body=explanation + '\n\n[[product:' + chart + ']]'
+                         + ('\n\n' + gap if fault == 'notification_lost' else ''))
         calls.append(name)
         dispatch = {'id': f'chart_call_{index}', 'name': name, 'arguments': json.dumps(args, ensure_ascii=False)}
         if fault == 'unknown_chart_effect' and name == 'create_chart':
             return _wire(request['stream'], calls=[dispatch, {'id': 'never_dispatched', 'name': 'describe_dataset',
                                                              'arguments': '{"name":"orders"}'}])
-        return _wire(request['stream'], calls=[dispatch])
+        return _wire(request['stream'], calls=[dispatch],
+                     body=_chart_control(request, 'required') if index == 0 and fault == 'unknown_chart_effect' else '')
 
     question = ('汇总主表的订单，再按原日期展示附表的订单趋势图。' if fault == 'revoked_chart' else
                 '按原日期展示每日订单趋势图，并指出峰值。' if fault in {'complete', 'missing_request_reason'} else
@@ -1159,7 +1398,8 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
         _assert_weighted_retention(body, oracle)
         if reviewed_deadline:
             assert len(reviews) == 1 and calls[-1] == 'review'
-            assert all(clause in body for clause in gap.rstrip('。').split('。'))
+            assert all(clause not in body for clause in gap.rstrip('。').split('。'))
+            assert '原问其余交付范围尚未核定' in body
             assert private_text not in body
             state = json.loads((cfg.sessions_resolved / 'stage_a_native_stop' / 'analysis_state.json').read_bytes())
             raw, = [row for row in state['tool_receipts'] if row['tool_name'] == 'run_python']

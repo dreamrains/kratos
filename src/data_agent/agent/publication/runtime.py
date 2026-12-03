@@ -37,7 +37,8 @@ def publication_prompt(loop, *, base_prompt="", rebind_repair=True):
 def _publication_prompt(loop, snapshot, baselines, base_prompt, *, rebind_repair=True):
     instruction = """<accepted_answer_contract>
 登记提供实际对象及必要原文，方法和参数由对应工具表达。工具发现不授予许可；依赖可核后再提议。正式展示按原问、有效修订和实际回执；同一结果无需重复登记。制图和文件下载使用真实产品标记；不要手写应用内的文件地址或旧答 URL。
-完成计算后不再调用工具，直接输出普通Markdown作为终稿；解释、限制及建议都写在正文里，下一步分析与条件性业务行动保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行。终稿经同一次审核、保存后成为正式答案；工具轮中的散文不会进入审核、保存或正式答案。
+完成计算后不再调用工具，直接输出普通Markdown作为终稿；解释、限制、缺项、补证说明及建议都写在正文里，下一步分析与条件性业务行动保依据、所需字段/窗口/方法、就绪或缺口，推荐不表示已执行。终稿经同一次审核、保存后成为正式答案；工具轮中的散文不会进入审核或正式答案。
+仅随工具调用的主模型响应使用私有单行 stop_chart: {"intent":"required","source_ref":"实际引用"}。intent 为 required（明确要图）、withdrawn（最后明确不画）、unspecified（已判断无明确要求），只用 stop_chart_input.source_ref，按完整原问和最后有效用户修订判断。若 stop_chart_input 提供 confirmation_text，它是最新有效自由回复。首个工具回合或该引用变化时提供，其他回合可沿用。该行只给截止后的交付说明，不影响工具准入，不写入终稿。
 开放分析先交付实际结论和可核证据。走势、结构或比较用真实图能帮助理解时主动制图；显式要图依约交付，禁止或取消以最后有效要求为准。按受众用自然语言或准确的统计术语说明实际方法，将来源、去重规则、分母、窗口和限制写在相应结论旁。工具标识和回执字段留在证据里；可计算的原值放在相关标题下，删空标题和重复限制。有缺项时说明具体缺项以及需要什么才可补齐。只按已知字段解释金额，实收、单位等缺失口径保持未知。
 局部制图失败时，若能按回执纠正则用准确来源和结果纠正；图仍未生成时，保留已取得的同口径结果，并说明图和其他实际缺项。
 终稿可选用三种写法：独立成段的[[product:产品槽名]]选择并插入该项准确产品；行内[[value:标量槽名]]引用answer_references中的标量或本次声明的派生值；正文第一个顶层围栏若为calculations，其内容是[{id,op,inputs}]数组，op限difference、ratio、percent_change、percentage_point_change、sum、product，输入只用真实标量名，声明须先于依赖它的引用。行内代码、代码围栏、引用和反斜杠转义中的标记保持字面。未解析的标记所在块保留诊断并交同一次审核，宿主不猜换对象。
@@ -53,7 +54,7 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
     output = getattr(loop.client, "max_tokens", None)
     if type(output) is not int: output = cfg.max_tokens
     policy = resolve_request_budget(model, cfg, output)
-    from data_agent.agent.request_context import current_request_root, request_source_view
+    from data_agent.agent.request_context import current_request_root, request_source_view, stop_chart_input
     from data_agent.agent.request_requirements import request_context_slots
     read = loop._publication_runtime
     source = request_source_view(loop, read.history)
@@ -78,6 +79,7 @@ product_slots列出本轮已提供的产品，都不会自动进入答复，用�
                                         completed_detail=deferred,
                                         source_claim_ids={row['claim_id'] for row in read.source_catalog.values()
                                                           if row.get('claim_id')})
+    context['stop_chart_input'] = stop_chart_input(loop)
     if cfg.publication_soft_tokens is not None:
         tokens = count_request_tokens(cfg.model_id, [{"role": "system", "content": encode(context)}],
                                       tokenizer_path=cfg.model_tokenizer)["tokens"]
@@ -804,12 +806,11 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
     if loop._interrupt_event.is_set():
         return None
     try:
-        from .deliveries import explicitly_requests_chart, formal_product_owners, matches
-        from data_agent.agent.request_context import current_request_root
+        from .deliveries import formal_product_owners, matches
+        from data_agent.agent.request_context import chart_requirement_at_stop, current_request_root
         from data_agent.session.source_revocation import identity_revoked, revoked_versions
 
         previous = getattr(loop, '_accepted_answer', None)
-        previous_service = getattr(loop, '_publication_service', None)
         if previous and previous['turn_id'] == loop._publication_turn_id:
             saved = next((m['answer_ref'] for m in loop.messages
                           if m.get('answer_id') == previous['answer_id'] and m.get('answer_ref')), None)
@@ -905,38 +906,33 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
                 del owners[key]
         if not owners or loop._interrupt_event.is_set():
             return None
-        reviewed_gaps = {}
-        if (previous and previous['turn_id'] == loop._publication_turn_id and previous_service is not None
-                and previous_service.current_request_id == request_id
-                and not accepted_answers.revoked_answer_products(previous, revoked)[2]):
-            # These are the published-view gap labels from the one completed
-            # review on this request. Open prose from that candidate stays private.
-            projected = {req['id']: req for req in host['requirements']
-                         if req['source_turn'] == request_id and not req['withdrawn']}
-            originals = {req['id']: req for req in previous['source_snapshot']['requirements']}
-            retained_claims = {ref for kind, ref in owners if kind == 'claim'}
-            previously_delivered = _published_product_refs(previous)
-            if (previously_delivered['claim'] <= retained_claims
-                    and not previously_delivered['artifact'] and not previously_delivered['effect']):
-                reviewed_gaps = {rid: reason for rid, reason in previous_service.reviewed_request_gaps.items()
-                                 if rid in projected and rid in originals
-                                 and continuation_requirement_identity(projected[rid]) ==
-                                     continuation_requirement_identity(originals[rid])}
+        chart_intent = chart_requirement_at_stop(loop, request_id)
+        stopped_chart = None
+        if chart_intent == 'required':
+            chart_receipts = {row['id'] for row in state.tool_receipts if row['tool_name'] == 'create_chart'
+                              and row.get('request_requirement_id') in current}
+            verified_charts = {row['target'].get('receipt_id') for row in host['artifacts'] if row['type'] == 'chart'}
+            stopped_chart = 'not_generated'
+            for message in reversed(loop.messages):
+                if message.get('role') != 'tool' or message.get('name') != 'create_chart':
+                    continue
+                if receipt_id := message.get('tool_receipt_ref', {}).get('receipt_id'):
+                    if receipt_id in chart_receipts:
+                        stopped_chart = 'not_published' if receipt_id in verified_charts else 'unverified'
+                        break
+                issue = message.get('tool_issue', {})
+                if issue.get('request_id') == request_id and issue.get('phase') == 'execution':
+                    stopped_chart = 'unverified' if issue.get('recoverability') == 'stop' else 'failed'
+                    break
+            if stopped_chart == 'not_generated' and tool_name == 'create_chart':
+                stopped_chart = 'unverified'
         document = {'schema': SCHEMA, 'sections': [
             {'requirement_ids': ids, 'parts': [{'kind': kind, 'ref': ref}]}
             for (kind, ref), ids in owners.items()]}
         prepared = PreparedDraft(encode(document), snapshot.digest, snapshot=snapshot,
                                  product_admissions=read.admissions, product_owners=owners)
-        reason = '执行已停止。已保留本轮可核的结果，结果解释和尚未交付的分析未完成'
-        if tool_name == 'create_chart':
-            reason = '执行已停止。图表未交付，停止前未能核验图产物。已保留本轮可核的结果'
-        elif explicitly_requests_chart(root['original_text']) and not any(
-            receipt['tool_name'] == 'create_chart' and receipt.get('request_requirement_id') in current
-            for receipt in state.tool_receipts
-        ):
-            reason = '执行已停止。图表在停止前尚未生成。已保留本轮可核的结果'
-        issue = {'code': 'execution_stopped', 'reason': reason, 'stop_code': code,
-                 'reviewed_request_gaps': reviewed_gaps}
+        issue = {'code': 'execution_stopped', 'reason': '执行已停止，仍有原请求内容未交付。',
+                 'stop_code': code, 'stopped_chart': stopped_chart, 'delivery_scope_unknown': chart_intent is None}
         answer = _publish_fallback(loop, snapshot, issue, document, prepared=prepared, require_product=True)
         if commit(loop, {'role': 'assistant', 'content': answer['body']}, answer['body'], stop_code=code) is None:
             return loop._accepted_answer['body']

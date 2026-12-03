@@ -1532,10 +1532,11 @@ class AgentLoop:
         options = {option.value: option for option in record.options}
         values = record.response if isinstance(record.response, (list, tuple)) else [record.response]
         selected = [options[value] for value in values if isinstance(value, str) and value in options]
+        only_declared_choices = bool(selected) and len(selected) == len(values)
         display = "\n".join(
             option.label + ("：" + option.description if option.description else "")
             for option in selected
-        ) if selected and len(selected) == len(values) else str(user_response)
+        ) if only_declared_choices else str(user_response)
         owner_id = current_request_message(self.session_id, self.messages).get('request_id')
         self.messages.append({"role": "user", "content": (
             f"<confirmation_response confirmation_id=\"{confirmation_id}\" suspension_id=\"{confirmation_id}\" version=\"{susp.version}\">\n"
@@ -1543,6 +1544,7 @@ class AgentLoop:
             f"User answered: {user_response}\n"
             f"</confirmation_response>"
         ), "confirmation_display": {"question": record.question, "answer": display},
+            **({'confirmation_free_input': True} if not only_declared_choices else {}),
             **({'confirmation_request_id': owner_id} if owner_id else {})})
 
     def _track_confirmed_result_for_publication(self, susp: _owned_models.SuspendedForConfirmation) -> None:
@@ -2402,6 +2404,8 @@ class AgentLoop:
                 final_text = response.text or ""
 
             if response.has_tool_calls and not terminal_response:
+                from data_agent.agent.request_context import consume_stop_chart_record
+                assistant_msg['content'] = consume_stop_chart_record(self, response)
                 assistant_msg["tool_calls"] = [
                     {
                         "id": tc.id,

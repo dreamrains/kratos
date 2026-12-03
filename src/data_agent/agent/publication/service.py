@@ -5,7 +5,6 @@ application owns receipt resolution, the one turn instance and durable commit.
 """
 from copy import deepcopy
 import re
-from unicodedata import category
 from data_agent.agent.publication.audit import review_parts, source_gap_products
 from data_agent.agent.publication.review_contract import AUDIT_REQUEST_SCHEMA
 from .contracts import (AcceptedAnswer, ContractError, PreparedDraft, SCHEMA, digest, encode,
@@ -30,31 +29,6 @@ def _assembly_origin(node):
     return origin
 
 
-def _public_missing_reason(reason, withheld_text):
-    if re.search(r'\[\[|\{\{|【未解析引用】|https?://|[/\\]sessions[/\\]', reason):
-        return ''
-
-    def comparison_text(value):
-        # Review can quote the same claim with different punctuation. Compare
-        # its text without changing the separately safe sentences we publish.
-        return ''.join(char for char in value.casefold()
-                       if not char.isspace() and not category(char).startswith('P'))
-
-    sentence_boundary = re.compile(r'(?<=[。！？!?])|(?<=\.)\s+|\n+')
-    clause_boundary = re.compile(r'[，,；;：:]|(?<!\d)\.|\.(?!\d)')
-    withheld = {comparison_text(phrase) for text in withheld_text for sentence in sentence_boundary.split(text)
-                for phrase in (sentence, *clause_boundary.split(sentence))}
-    withheld = {phrase for phrase in withheld if len(phrase) >= 4}
-    safe = []
-    for sentence in sentence_boundary.split(reason.strip()):
-        comparable = comparison_text(sentence)
-        if sentence.strip() and not any(phrase in comparable
-                                       or len(phrase) > 16 and comparable.startswith(phrase[:16])
-                                       for phrase in withheld):
-            safe.append(sentence.strip())
-    return ' '.join(safe)
-
-
 class PublicationService:
     def __init__(self, snapshot, *, auditor=None, model_view_issue=None,
                  prior_context=None, retained_text=(), current_request_id=None, execution_texts=(), product_detail_paths=None,
@@ -74,7 +48,6 @@ class PublicationService:
         self.auditor = auditor
         self.prior_context = deepcopy(prior_context or {})
         self.model_view_issue = model_view_issue
-        self.reviewed_request_gaps = {}
         self._review_used = False
         self._answer_cache = None
 
@@ -821,8 +794,6 @@ class PublicationService:
             renderer.trace[-1]['source_scale_declaration'] = deepcopy(part['source_scale_declaration'])
         semantic_coverage = {rid for part in request_parts if decisions[part['part_id']]['disposition'] == 'accept'
                              for rid in part['requirement_ids']}
-        issue = self.model_view_issue or {}
-        public_review_gaps = dict(issue.get('reviewed_request_gaps', {})) if issue.get('code') == 'execution_stopped' else {}
         for part in request_parts:
             decision = decisions[part['part_id']]
             if decision['disposition'] != 'accept':
@@ -832,20 +803,10 @@ class PublicationService:
                     # request, not already verified independent calculations.
                     owners=[rid for rid in owners if active[rid].get('request_root')]
                 for rid in owners:coverage_gaps[rid].append(decision['reason'])
-                if decision['disposition'] == 'reject' and not decision.get('issue'):
-                    # Only the original-request verdict can describe a
-                    # missing deliverable. Leave rejected text in the trace.
-                    withheld = (node['text'] for node in open_parts
-                                if decisions[node['part_id']]['disposition'] != 'accept'
-                                or decisions[node['part_id']].get('correction'))
-                    reason = _public_missing_reason(decision['reason'], withheld)
-                    if reason:
-                        public_review_gaps.update((rid, reason) for rid in owners)
             renderer.add(None,part_id=part['part_id'],kind='request',requirement_ids=part['requirement_ids'],
                 disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
                 reason=decision['reason'],semantic_reviewed=bool(not decision.get('issue') and decision['disposition'] == 'accept'))
             renderer.trace[-1]['evidence_refs'] = list(decision.get('evidence_refs', []))
-        self.reviewed_request_gaps = public_review_gaps
         render_composition(renderer, approved=decisions, product_votes=product_verdicts,
                            detail_votes=detail_votes, accepted_scales=accepted_scales)
         # Grouped facts enter the trace when Renderer materializes the body.
@@ -941,10 +902,7 @@ class PublicationService:
                               "not_computed" if req['claim_ids'] and not own['claim'] and not prior_refs[rid]
                               else "failed")
                     reason = " ".join(dict.fromkeys(reasons))
-                    displayed = dict(req)
-                    if rid in public_review_gaps:
-                        displayed['public_review_gap'] = public_review_gaps[rid]
-                    public_gaps.append((displayed,status,set(),coverage_gaps[rid],reason))
+                    public_gaps.append((req,status,set(),coverage_gaps[rid],reason))
             if rid in preserved_outcomes:
                 status,reason=(preserved_outcomes[rid][key] for key in ('status','reason'))
                 public_gaps=[(shown,status,missing,unreviewed,reason) if shown['id']==rid
@@ -974,7 +932,8 @@ class PublicationService:
                 public_gaps.append((req,'failed',set(),[],reason))
         renderer.add_requirement_gaps(public_gaps, audit_status=audit_status,
                                      issue_code=(self.model_view_issue or {}).get('code'),
-                                     issue_reason=(self.model_view_issue or {}).get('reason'))
+                                     stopped_chart=(self.model_view_issue or {}).get('stopped_chart'),
+                                     delivery_scope_unknown=(self.model_view_issue or {}).get('delivery_scope_unknown', False))
         final_body = renderer.body
         for trace in renderer.trace:
             if (trace['disposition']=='accepted' and trace.get('rendered_text')

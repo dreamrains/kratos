@@ -50,8 +50,8 @@
   "closed": [
     {
       "id": "Q17-A",
-      "what": "T1—T11、四个独立出口原例和复审等价输入通过同一候选的本地验收。已核实际截止派发、扣留断言的标点变体、明确制图及撤回、T8 原问接受与 answered 持久读回、缺审核理由对照。未采集的自然后缀及真实 Provider 验收依后续出口。",
-      "evidence": "`test_q17_stage_a_stop_loss` 及 [执行归档的阶段 A 出口](../../audit/2026-12-01-plan-section7-execution-history.md) 中的独立 SDK／HTTP／Edge 证据"
+      "what": "T1—T11 和职责复审通过同一候选的本地出口。审核诊断退出公开链，独立已审说明原位发布。止损只消费已核工具轮图表要求、真实产物与正式引用，按已确认判断或未知分支交付，零新增派发与重算。T8 正反状态和图文件可冷读。真实 Provider 自然验收依后续出口。",
+      "evidence": "`test_q17_stage_a_stop_loss` 及 [执行归档](../../audit/2026-12-01-plan-section7-execution-history.md) 中的职责复审、独立 SDK／HTTP／Edge 证据"
     },
     {
       "id": "P1-07 来源直授",
