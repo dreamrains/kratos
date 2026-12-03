@@ -98,7 +98,7 @@ tests/test_confirmation_result_references.py	74bf573fca5e8372259571911fe63091b40
 tests/test_confirmation_runtime.py	5e5fbf5a2d45c9526315f5314f10e752694a6735	52	75	IC-B04 IC-Q11 IC-Q12 IC-R01 IC-R02 IC-R03 IC-R05 IC-R06 IC-R09	197	75	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17cardgroup6 在实际接线核 195 过、2 败；原两路作者失败已实录，核 orders 当前身份、通配权限无效与单卡；HTTP 正反例与恢复见 test_shared_contract_normal_chains。
 tests/test_confirmation_service.py	3bfa22e4a948d93ab5beb66f79e9e7748018532e	30	0		46	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_confirmation_session_api.py	6e1b72fbfd2dc174429dbc0d64369a0b762ed33b	8	0		18	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
-tests/test_confirmation_statistical_scope.py	ccbdaab53d9d144019c57da4bfbcf1113c6c87f8	1	4		4	4	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_confirmation_statistical_scope.py	ccbdaab53d9d144019c57da4bfbcf1113c6c87f8	1	4		4	4	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障 原待办七种 HTTP 提议均不可派发；上传 10／20／30、实际3行、部分交付和冷读见 k17taskretire2。
 tests/test_confirmation_store.py	8bb253c79dec8518461a35e95918c1c2c73dcc87	10	0		10	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_confirmation_typed_gap.py	3adc2cb87c6a2e70a81393cd1029869b8b702813	5	0		12	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_context_compaction_recovery.py	0b91f7298c5ba3b5a2e73e7bfbb3a0cabb9cc7cb	4	0		4	0	保留独有见证	完整工具对、原话、否定修订和压缩失败
@@ -126,7 +126,7 @@ tests/test_global_capabilities.py	fd8e0bb37ea9e9ddf6e61791d2918f9bd16ebb01	4	0		
 tests/test_golden_scenarios.py	0dd54cc34788b7972c47a509432e89db6f0039ed	4	3		4	3	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_host_source_grant.py	4f43ed7d26ad24a9225b2cef79e80778cc0a9652	12	0		12	0	保留独有见证	首轮实际票据、未加载历史票据在后续准确获取，宿主未额外调用授权模型
 tests/test_hypotheses.py	cce9af456caa9de9cfc69908eeaf41d8ea68e088	3	0		17	0	保留独有见证	竞争假设原命题和来源版；测量存在不能证明命题H12 原差值 112、主命题回执及竞争解释未决见 k17hyprelation3。
-tests/test_hypothesis_delivery_lifecycle.py	cb0847e7d3d8b6196e168863dc957f1e5111d696	9	3	CP-AC05	14	7	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17owners1、k17retain5 核所选窗口、证据失效和独立命题在提交前丢图后恢复；k17sourceclaims1 验证原假设因果限制正文、旧答证据与三项独立原问。
+tests/test_hypothesis_delivery_lifecycle.py	cb0847e7d3d8b6196e168863dc957f1e5111d696	9	3	CP-AC05	14	7	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；k17owners1、k17retain5 核所选窗口、证据失效和独立命题在提交前丢图后恢复；k17sourceclaims1 验证原假设因果限制正文、旧答证据与三项独立原问。 原三类计划元数据冷恢复、单独发表的原假设、六行窗口30与全表20的实际新回执、旧答读取见 k17taskhypold3 和 k17taskmean3。
 tests/test_inline_reference_review.py	5c3863ec46669e5838473ee23e58ac1c409f0250	14	0		22	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_interaction.py	227ab6dd3b5d45273a4b49bd1bfa1ebc7c10fb19	49	10		49	10	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；六题超限与错误 JSON 按真实派发、错误阶段和零卡核验；原选项和卡的实际属主另验
 tests/test_llm_app_transport.py	a64ce18e7310251be9453eb0da741a464c986d96	1	0		4	0	保留独有见证	原请求经过真实 SDK 适配及应用，观测正常回执和故障
@@ -183,7 +183,7 @@ tests/test_n2c_s4_host_inclusion.py	c01131cc393d376a250d41b977c929727358f1f6	2	1
 tests/test_n2c_stop_target_binding.py	f5030fac08d7a674d78e30ca506497502d79ec76	5	0		6	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_n2c_structured_source_veto.py	d6ec09b15f65d76677f009d8ca414ebcb9abaf52	1	0		2	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_native_business_completion.py	24014640df24f5f96a8c1f08e9a9db3235148305	5	9		9	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
-tests/test_native_business_contracts.py	b7d6daf482fa0d0370c37a661990389375a0feaa	39	23	IC-Q14	147	26	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；原问合计 180 与已退文档请求；独立审核按原文扣无效片段、保合计与限制，旧 shell_B／part_repair 作者已删除。；M05 指定作者使用同一固定 SDK 传输，保原直接调用入口
+tests/test_native_business_contracts.py	b7d6daf482fa0d0370c37a661990389375a0feaa	39	23	IC-Q14	147	26	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；原问合计 180 与已退文档请求；独立审核按原文扣无效片段、保合计与限制，旧 shell_B／part_repair 作者已删除。；M05 指定作者使用同一固定 SDK 传输，保原直接调用入口 k17taskmean3 核前序失败、两项实际缺数据拒绝、独立计数12及恢复后合计240。
 tests/test_native_delivery_chain.py	5fe0451e70b957e7f2c733b93c2ba6b0cae542cb	11	0		29	6	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_native_input_fields.py	6f2bffaaf470263c10fa27582b7a06d011809f6f	11	0		78	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_native_producer_admission.py	2547cbe627b9fb43677c07b367052f8977c0ea31	4	3		32	6	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
@@ -192,8 +192,8 @@ tests/test_native_publication_grouped_analysis.py	41e77befacc88f8752784447df2941
 tests/test_native_publication_models.py	2cb776de1500502e2d98e425288303b2cc03a4a7	27	6		137	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障 双维度边界与两档可行目标直接读真实 ToolResult；派生写、元数据及冷验三种故障观察实际写点。
 tests/test_native_publication_products.py	b2452dacec4e97fdb11242f148a34713b13b6126	16	18		69	18	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_native_publication_statistics.py	36b76986fd43a86e77ba82c174c4ccf79917d3e4	40	7		158	15	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
-tests/test_native_publication_time_series.py	2b78388e2b58376b82c2e747f9ee31c62ed3d61a	41	29		128	46	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；VP-N03 原问金额三期，12 天实际不足，没有预测值或回测；正常发布与存储原限制。k17forecastcarry2 另核 auto／backtest 和已退别名。
-tests/test_native_publication_transforms.py	0003dec41f98277b03d92ce26491b5be6e65ef43	46	16		171	18	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_native_publication_time_series.py	2b78388e2b58376b82c2e747f9ee31c62ed3d61a	41	29		128	46	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；VP-N03 原问金额三期，12 天实际不足，没有预测值或回测；正常发布与存储原限制。k17forecastcarry2 另核 auto／backtest 和已退别名。 k17displaymethods2、k17displayforecast3 核365点及第二预测点32；仅未来的三种受限披露仍未闭合。
+tests/test_native_publication_transforms.py	0003dec41f98277b03d92ce26491b5be6e65ef43	46	16		171	18	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障 k17displayselections2 核填充0剩1，原原因的保留、拒绝、安全说明和审核不可用。field_limited 的实际受限入口未闭合。
 tests/test_native_source_catalog.py	9a29c398936e3dce52eb9bcafafbad087aea278c	5	4		10	4	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_o01_current_owners.py	e9349f5031e732ba77fbaa2048c01cc0549a735c	6	0		201	2	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_offline_tool_surface_smoke.py	0e1676175145aee6c5b986e7685a5b45ddcef847	1	1		1	1	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障　k17catalog3 使用受控短临时目录，原子进程与原 180 秒上限内 98 检查通过。
@@ -241,7 +241,7 @@ tests/test_publication_runtime_extensions.py	20b1d4a7efcff590b80251464523832fca5
 tests/test_publication_runtime_files.py	98b3584be77b186ebc3bc4dfc7f39bd4137b7cd6	57	93		239	123	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_grouped_analysis.py	8aa453c99446c153945ff53407bba449f07e6c7f	4	6		25	6	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_model_training.py	92940fd67901461452b4ab5684da1a2907c7c957	2	0		13	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
-tests/test_publication_runtime_modes.py	e77457b4870fec91ecc0d3572fe360b8821aa4ee	15	9	VP-B03	43	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_publication_runtime_modes.py	e77457b4870fec91ecc0d3572fe360b8821aa4ee	15	9	VP-B03	43	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障 原计算amount均值、先记录数再均值；实际 Python 拒绝、两方法均值15、独立任务错误结算及恢复见 k17taskmean3。
 tests/test_publication_runtime_operation_effects.py	4e5551c8c32aae74fc16648c570367e89649da65	5	14		28	15	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_planning_records.py	bc8ce5138e1f77050afd0bbb794f5e439ccfa292	9	5		70	9	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_publication_runtime_python_timeout.py	427544428dc3d6425efa8e4653e3e1a99e27df75	5	0		25	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
@@ -308,7 +308,7 @@ tests/test_s5_feedback_boundaries.py	d77e3086a24f25a753b826c28cb28d5dd4329708	14
 tests/test_s5_functional_contract.py	0200ae74e544166cb9e32c8d41c5f61ac479611e	5	0		6	4	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_s5_main_turn.py	a9476f820eb85c127589d1a4af0a717c8b8f466c	7	8		17	9	拆分保留	保原业务、源版与故障；迁同文件中过时的作者、断言或入口
 tests/test_s5_method_parameters.py	ef6de5ff1d00cfb23ca0324873d04c56cb06e6d1	5	2		10	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；同包删除无调用的旧权限桩
-tests/test_s5_native_entry.py	44f21481a9cde0cd8ce1d5b39d02f559738e928b	18	21		58	17	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_s5_native_entry.py	44f21481a9cde0cd8ce1d5b39d02f559738e928b	18	21		58	17	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障 k17displaywire2 经两种 SDK 入口核错标题、错正文、标签移位与来源换版后旧答不成立。
 tests/test_s5_native_ownership.py	fea4ffb401012136537404947f47092a3a4993aa	3	4		8	4	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_s5_open_publication_contract.py	f3eb8433d2caa0a8178e8b4167832bbba253dbe4	4	1		8	1	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_s5_public_proposal_contract.py	8bf01550f4b48d7075bbf9befdf5be5bf005eaf4	1	0		5	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
@@ -318,7 +318,7 @@ tests/test_s5_request_source_refs.py	6aa2cbbe3b33651f7b14062545b4489afd6866e7	5	
 tests/test_s5_request_tool_contract.py	d2a9a4b1289d5c83e5e4ee95e9694dbe49c9ca8d	5	2		7	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障；检查当前请求帧按已注册源给出实际工具和字段，停用 C14 模拟
 tests/test_s5_retained_publication.py	1afecd00ce48572e81ca9f413612a800837c2e2a	4	3		5	2	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_s5_schema_structure_reuse.py	bf93c207bb903ff3c94ee43fd73d5bf51dfb2a95	2	0		2	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
-tests/test_s5_typed_terminal.py	f6e9683246918a0747c9891d1beb047f2bb4a14d	13	30		34	30	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
+tests/test_s5_typed_terminal.py	f6e9683246918a0747c9891d1beb047f2bb4a14d	13	30		34	30	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障 k17displaywire2 已迁四类显示、原件换版、12／120和原Top3；旧二次作者修订位置入口退出。同文件其他原节点仍逐项核。
 tests/test_s5_whole_answer_contract.py	7bdef8f95cc42ddb3fe014ee050dc37fce685631	15	12		34	7	逐原节点判定	有 §7.7 历史失败；按首偏离定位，保独有原问与故障
 tests/test_s5_window04_repairs.py	80b9d2f4f3f90d2582e4aa9b8b815096aacd833c	6	0		28	2	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向
 tests/test_scenario_call_budget.py	b133b1be572d0ee55c83a5e1a104af6fd013b12e	4	0		5	0	逐原见证判定	按附录 A 与原件确认独有断言、调用者和去向

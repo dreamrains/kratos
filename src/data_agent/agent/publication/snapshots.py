@@ -186,9 +186,8 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                 if not items <= {item['id'] for item in rows}:
                     raise ContractError('prior_delivery', '已交付引用没有当前同一产品。')
                 carried.update(items)
-            if (not req.get('request_root') or req['withdrawn']
-                    or not carried):
-                raise ContractError('prior_delivery', '已交付产品不属于同一有效原请求。')
+            if not req.get('request_root') or req['withdrawn']:
+                raise ContractError('prior_delivery', '历史交付不属于有效原请求。')
             parts = prior.get('text_parts', [])
             if not isinstance(parts, list) or len(parts) > 256:
                 raise ContractError('prior_delivery', '旧实际文字须有界并绑定准确原答。')
@@ -203,6 +202,17 @@ def freeze_host_snapshot(*, session_id, turn_id, history_revision, requirement_r
                             or not part.get('claim_refs') or not isinstance(part.get('limitations'), list)):
                         raise ContractError('prior_delivery', '旧正式假设须保原关系和当前真实测量。')
                     text(part.get('ref'), limit=128)
+            if not carried:
+                # Only a still-applicable reviewed hypothesis can be the sole
+                # delivered member. Its evidence may never have been printed.
+                candidates = {h['part_id']: h for h in hypotheses or ()}
+                for part in parts:
+                    current = candidates.get(part.get('part_id'))
+                    if (part['kind'] != 'hypothesis' or not current or current['hypothesis_id'] != part['ref']
+                            or set(current['claim_refs']) != set(part['claim_refs'])):
+                        raise ContractError('prior_delivery', '原答片段没有同一当前假设和测量。')
+                if not parts:
+                    raise ContractError('prior_delivery', '准确原答没有可延续的交付。')
         for key in ('business_request', 'business_continuation'):
             if key not in req:
                 continue
@@ -1150,7 +1160,7 @@ def _snapshot_for_request(loop, history, root, last_request, *, with_baselines=F
     # Only final retained, currently authorized host claims can enter the
     # candidate's execution projection. Technical source-trust filtering has
     # completed; numerical products remain independently unchanged.
-    hypothesis_parts = [deepcopy(g['semantic_part']) for g in gaps if g.get('semantic_part')
+    hypothesis_parts = [deepcopy(g['semantic_part']) for g in gaps if not selected_readback and g.get('semantic_part')
         and any(r.get('business_requirement_id', r['id']) == g.get('business_requirement_id')
                 for r in scoped.answer_requirements if r.get('lifecycle_status') == 'active')]
     from data_agent.agent.context import get_current_context

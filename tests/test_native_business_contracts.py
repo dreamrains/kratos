@@ -1066,9 +1066,10 @@ def test_failed_real_predecessor_keeps_independent_result_and_allows_owned_repai
     assert len(receipts)==(4 if recover else 1)
     assert len({r['request_requirement_id'] for r in receipts})==1
     assert all(load_execution_binding(loop.context,r)['method']==r['tool_name'] for r in receipts)
-    blocked=[m for m in loop.messages if m.get('role')=='tool'
-        and m.get('tool_issue',{}).get('code')=='execution_not_authorized']
-    assert len(blocked)==2 and {m['name'] for m in blocked}=={'derive_field','describe_dataset'}
+    blocked = [(m['name'], m['tool_issue']['code'], m['tool_issue']['phase']) for m in loop.messages
+               if m.get('role') == 'tool' and m.get('tool_issue') and m['name'] in {'derive_field', 'describe_dataset'}]
+    assert blocked == [('derive_field', 'source_missing', 'admission'),
+                       ('describe_dataset', 'dataset_missing', 'admission')]
     assert sum('already_executed' in m.get('content','') for m in loop.messages if m.get('role')=='tool')==1
     failure,=[m['tool_issue'] for m in loop.messages if m.get('role')=='tool'
         and m.get('name')=='transform_data' and m.get('tool_issue')]

@@ -173,7 +173,13 @@ def partial_delivery_refs(host, request_id, baselines, *,
                     continue
                 if ref not in seen[kind]:
                     refs[kind].add(ref)
-            if any(refs.values()):
+            has_products = any(refs.values())
+            # A reviewed hypothesis may have been the entire published answer. Its
+            # supporting measurements were evidence and need not have been printed.
+            own_texts = [t for t in baseline.get('published_text', ()) if rid in t['requirement_ids']]
+            hypothesis_only = (own_texts and all(t['kind'] == 'hypothesis' for t in own_texts)
+                               and not any(rid in p.get('requirement_ids', ()) for p in baseline['published_products']))
+            if has_products or hypothesis_only:
                 prior_claims = {c['id']: c for c in baseline.get('claims', [])}
                 # Baseline texts come only from actual accepted render spans.
                 # Supporting facts must still have the exact original proof;
@@ -182,9 +188,8 @@ def partial_delivery_refs(host, request_id, baselines, *,
                 # dependency of a paragraph. A changed companion product
                 # therefore leaves its old prose readable at the exact reply
                 # but unqualified as current review evidence.
-                texts = [deepcopy(t) for t in baseline.get('published_text', ())
-                    if not changed_products
-                    and rid in t['requirement_ids'] and all(
+                texts = [deepcopy(t) for t in own_texts
+                    if not changed_products and all(
                         ref in product_maps['claim'] and prior_claims.get(ref) == product_maps['claim'][ref]
                         for ref in t.get('claim_refs', ()))]
                 # Contextual claim_refs prove the quoted facts, not the
@@ -219,9 +224,13 @@ def partial_delivery_refs(host, request_id, baselines, *,
                     or hypothesis_fragment_current(part, prior_hypotheses.get(part['part_id']),
                         current_hypotheses.get(part['part_id']), prior_claims, product_maps['claim'],
                         execution_scope=baseline.get('hypothesis_execution_scopes', {}).get(part['part_id']))]
+                if not has_products:
+                    carried_parts = {p['part_id'] for record in result.get(rid, ()) for p in record.get('text_parts', ())}
+                    texts = [t for t in texts if t['part_id'] not in carried_parts]
+                    if not texts:
+                        continue
                 for kind, identifiers in refs.items():
                     seen[kind].update(identifiers)
-                offered = set().union(*refs.values()) | {part['part_id'] for part in texts}
                 result.setdefault(rid, []).append({'answer_id': baseline['answer_id'],
                                **{key: deepcopy(baseline[key]) for key in ('answer_ref', 'reply_id') if key in baseline},
                                'products': {kind: sorted(values) for kind, values in refs.items()},

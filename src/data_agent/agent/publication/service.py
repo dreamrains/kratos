@@ -783,7 +783,8 @@ class PublicationService:
             for rid in row['requirement_ids']
             if row['kind'] in {'text', 'claim', 'artifact', 'effect', 'hypothesis'}
             or row['kind'] == 'continuation' and any(
-                record['answer_ref'] == row.get('answer_ref') and any(record['products'].values())
+                record['answer_ref'] == row.get('answer_ref') and (any(record['products'].values())
+                    or any(part['kind'] == 'hypothesis' for part in record.get('text_parts', ())))
                 for record in prior_delivery_records(active[rid])))
         delivered = {rid: {kind: set() for kind in available_products} for rid in active}
         for trace in renderer.trace:

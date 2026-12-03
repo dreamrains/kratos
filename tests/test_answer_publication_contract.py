@@ -294,6 +294,57 @@ def test_a_completely_empty_draft_cannot_complete_on_review_accept_alone(engine)
         "an empty draft must not add an accepted answer"
 
 
+def test_accepting_a_request_cannot_publish_a_withheld_only_answer(engine):
+    from data_agent.agent.publication import runtime
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.agent.publication.turns import RequestFrame, prepare_terminal_draft
+    from data_agent.llm.client import Response
+    from tests.support.publication_runtime import request
+    from tests.test_trusted_publication_semantics import execute
+
+    loop, _ = engine
+    original = '计算当前记录数'
+    root = request(loop, original, {'kind': 'measurement', 'scope': {'datasets': ['orders'], 'quantity': 'rows'}})
+    rid, data = execute(loop, 'describe_dataset', {'name': 'orders', 'record_count': True})
+    assert data['shape']['rows'] == 12
+    wrong = '当前共有 999999 条。'
+    reviews = []
+
+    class Reviewer:
+        def chat_once(self, messages, **kwargs):
+            view = json.loads(messages[-1]['content'])
+            reviews.append(view)
+            decisions = {}
+            for key, part in view['parts'].items():
+                if part['kind'] == 'text':
+                    assert part['text'] == wrong
+                    decisions[key] = {'disposition': 'gap', 'reason': '此句不符合十二条的实际回执。'}
+                else:
+                    assert part['kind'] == 'request' and part['text'] == original
+                    decisions[key] = {'disposition': 'accept', 'reason': '故意给出与交付冲突的整问通过票。'}
+            return Response(text=json.dumps({'command': 'submit_review', 'decisions': decisions}))
+
+    loop.auxiliary_llm_client = Reviewer()
+    runtime.publication_prompt(loop)
+    frame = RequestFrame.capture(loop, tools=loop._tools_for_current_round())
+    loop._active_request_frame = frame
+    response = Response(text=wrong)
+    response.request_frame = frame
+    body, error = runtime.publish(loop, prepare_terminal_draft(loop, response))
+    assert error is None and body.strip() and wrong not in body
+    assert runtime.commit(loop, {'role': 'assistant', 'content': body}, body) is None
+    answer = read_answer(loop.session_id, loop.context.analysis_state.accepted_answers[-1])
+    review, = reviews
+    assert wrong in review['rendered_candidate'] and {p['kind'] for p in review['parts'].values()} == {'text', 'request'}
+    assert answer['body'] == body and answer['audit_status'] == 'incomplete'
+    assert [issue['code'] for issue in answer['issues']] == ['audit_unit_composition']
+    outcome, = [r for r in answer['requirement_outcomes'] if r['requirement_id'] == root['id']]
+    assert outcome['status'] != 'answered' and outcome['reason']
+    assert any(row['kind'] == 'gap' and row['disposition'] == 'accepted' for row in answer['render_trace'])
+    assert not any(row['kind'] in {'claim', 'text'} and row['disposition'] == 'accepted' for row in answer['render_trace'])
+    assert any(c['value'] == 12 and c['basis_refs'][0]['receipt_id'] == rid for c in answer['source_snapshot']['claims'])
+
+
 def test_a_draft_with_a_real_selected_product_still_completes(engine):
     """Q25: a legal path with an explicit product choice is not refused."""
     from tests.support.component_drafts import (

@@ -252,7 +252,8 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     original_ref=deepcopy(state.accepted_answers[-1])
     original_path=cfg.sessions_resolved/loop.session_id/original_ref['path']
     raw=original_path.read_bytes()
-    prompt='继续检验原窗口命题，另计算original全表amount均值；全表均值不得冒充原窗口均值。'
+    prompt='继续原窗口命题的同一业务，另计算original全表amount均值；保留窗口与全表的区别。'
+    before_receipts = len(state.tool_receipts)
     declaration=dict(kind='measurement',scope=dict(datasets=['original'],metrics=['amount'],quantity='mean'))
     main=_NativeProductModel(prompt,'original','describe_dataset',
         dict(name='original',record_count=False,sum_columns=['amount']),[declaration],
@@ -266,6 +267,16 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     answer=read_answer(loop.session_id,state.accepted_answers[-1])
     assert len(reviewer.requests)==1 and sum(row['purpose']=='publication_review' for row in sdk)==1
     assert any(c['dataset']=='original' and c['value']==20 and 'mean' in c['label'] for c in reviewer.requests[0]['claims'])
+    from data_agent.agent.publication.facts import load_receipt_result
+    added = state.tool_receipts[before_receipts:]
+    full, = [r for r in added if r['tool_name'] == 'describe_dataset']
+    assert full['arguments']['name'] == 'original'
+    result = load_receipt_result(session_id=loop.session_id, receipt_id=full['id'])[2]
+    assert result['shape']['rows'] == 12
+    assert next(f for f in result['field_statistics'] if f['name'] == 'amount')['stats']['mean'] == 20
+    by_id = {c['id']: c for c in answer['source_snapshot']['claims']}
+    assert any(c['value'] == 20 and c['target'].get('statistic') == 'mean'
+               and c['basis_refs'][0]['receipt_id'] == full['id'] for c in by_id.values())
     trace,=[part for part in answer['render_trace'] if part['kind']=='hypothesis']
     assert trace['relation']=='supported' and trace['semantic_reviewed'] is True
     assert any(c['value']==30 and c['target'].get('statistic')=='mean' and c.get('target',{}).get('source_scope') for c in answer['source_snapshot']['claims'])
@@ -282,6 +293,61 @@ def test_current_hypothesis_new_actual_measurement_reaudits_and_unchanged_contin
     assert any(part['kind']=='hypothesis' for req in latest['source_snapshot']['requirements'] for prior in req.get('prior_deliveries',()) for part in prior.get('text_parts',()))
     assert all(part['kind']!='hypothesis' for q in continued.audit_requests for part in q['parts'].values())
     assert read_answer(loop.session_id,original_ref)==old and original_path.read_bytes()==raw
+
+
+@pytest.mark.parametrize('change', ['append', 'whole_step', 'formal_plan'])
+def test_cold_hypothesis_continuation_uses_real_receipts_after_old_plan_edits(engine, tmp_path, change):
+    from contextvars import Context
+    from data_agent.agent.analysis_state import _state_path
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from data_agent.web.agent_manager import AgentManager
+    from tests.support.publication_runtime import _NativeProductModel, declare_review_original
+    from tests.support.review_observation import observed_turn
+    from tests.test_n2_multiturn_context import fixed_client
+
+    loop, cfg, root, _, original, _, inputs = _window_subject(engine, tmp_path)
+    reference = deepcopy(loop.context.analysis_state.accepted_answers[-1])
+    answer_path = cfg.sessions_resolved / loop.session_id / reference['path']
+    answer_bytes = answer_path.read_bytes()
+    state_path = _state_path(loop.session_id)
+    stored = json.loads(state_path.read_bytes())
+    steps = [{'step_id': 'formal_hypothesis', 'goal': inputs['statement']}]
+    plan = {'id': 'original_window_plan', 'method_plan': steps}
+    if change == 'append':
+        steps.append({'step_id': 'independent_scope_limit', 'goal': '保留原描述边界',
+                      'expected_output': '原窗口限制', 'dataset_inputs': ['original'],
+                      'required_deliveries': [{'requirement_id': root['id'], 'kind': 'limitation',
+                                               'scope': {'datasets': ['original'], 'metrics': ['amount']}}]})
+    elif change == 'whole_step':
+        steps[0]['goal'] = '按当前整步骤重新核原窗口命题'
+    else:
+        plan['id'] = 'replacement_' + plan['id']
+    stored['analysis_plan'] = plan
+    state_path.write_text(json.dumps(stored, ensure_ascii=False), encoding='utf-8')
+    prompt = '继续按当前正式计划交付原窗口命题，不增加测量。'
+    author = _NativeProductModel(prompt, None, 'continue_analysis', {}, [], product_filters=[], terminal_content=[],
+                                 expected_result_available=None)
+    declare_review_original(author, original=inputs['original'], proposals=[inputs['declaration']])
+    sdk = []
+    client = fixed_client(author, sdk)
+    def reopen():
+        restored = AgentManager(client_factory=lambda **_: client, auxiliary_client_factory=lambda: client).get_or_create(loop.session_id)
+        before = len(restored.context.analysis_state.tool_receipts)
+        observed_turn(restored, prompt)
+        return restored.context.analysis_state, before
+    state, before = Context().run(reopen)
+    assert 'analysis_plan' not in state.to_dict()
+    assert [r['tool_name'] for r in state.tool_receipts[before:]] == ['continue_analysis']
+    assert len(author.audit_requests) == 1 and sum(r['purpose'] == 'publication_review' for r in sdk) == 1
+    assert all(p['kind'] != 'hypothesis' for p in author.audit_requests[0]['parts'].values())
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    retained = [part for req in answer['source_snapshot']['requirements'] for prior in req.get('prior_deliveries', ())
+                for part in prior.get('text_parts', ()) if part['kind'] == 'hypothesis']
+    assert len(retained) == 1 and inputs['statement'] in retained[0]['text']
+    assert retained[0]['relation'] == 'supported' and retained[0]['claim_refs']
+    assert any(t['kind'] == 'continuation' and t.get('answer_ref') == reference for t in answer['render_trace'])
+    assert not any(t['kind'] == 'claim' and t['disposition'] == 'accepted' for t in answer['render_trace'])
+    assert read_answer(loop.session_id, reference) == original and answer_path.read_bytes() == answer_bytes
 
 
 def test_current_hypothesis_commit_recovery_keeps_the_same_formal_fragment_without_reaudit(engine, tmp_path, monkeypatch):
@@ -351,7 +417,7 @@ def test_hypotheses_use_actual_measurements_without_a_plan(core_engine):
 
 
 
-def _three_original_hypothesis_requests(engine):
+def _three_original_hypothesis_requests(engine, *, read_back_trend=True):
     """Three original requests through the native business and once-review chain."""
     from tests.test_native_business_contracts import PublicModel,seed,register_current_hypotheses
     from tests.support.review_observation import observed_turn
@@ -392,16 +458,34 @@ def _three_original_hypothesis_requests(engine):
         {'statement':'orders cause amount changes','claim_type':'causal','target_metrics':['amount'],'decision_rule':{'predicate':'changed'}}])
     trend=('analyze_time_series',{'name':'orders','date_col':'day','value_col':'amount'})
     for content,actions in zip(originals,[[('continue_analysis',{}),trend],[('continue_analysis',{}),trend],[('continue_analysis',{})]]):
+        if content == originals[2] and not read_back_trend:
+            break
+        if content == originals[2]:
+            actions = [('continue_analysis', {'readback': original_trend})]
+            receipts_before = [r['id'] for r in loop.context.analysis_state.tool_receipts
+                               if r['tool_name'] == 'analyze_time_series']
         model=Model(actions);model.current_content=content;loop.client=loop.auxiliary_llm_client=model
         if content == originals[1]:
             model.terminal_content = [{"purpose": "limitation",
                 "text": "需要区分订单量因果影响。当前只观测到 amount 的描述性趋势，尚未核实订单量的独立影响。"}]
         before=len(loop.context.analysis_state.accepted_answers)
-        observed_turn(loop,content)
-        assert len(loop.context.analysis_state.accepted_answers)==before+1 and len(model.audit_requests)==1
+        result = observed_turn(loop,content)
+        assert len(loop.context.analysis_state.accepted_answers)==before+1 and len(model.audit_requests)==1, (content, result, model.calls)
         answer=read_answer(loop.session_id,loop.context.analysis_state.accepted_answers[-1])
         current=next(r for r in answer['source_snapshot']['requirements'] if r['text']==content)
         status=next(o['status'] for o in answer['requirement_outcomes'] if o['requirement_id']==current['id'])
+        from data_agent.agent.publication.renderer import accepted_render_rows
+        trend_ids = {c['id'] for c in answer['source_snapshot']['claims']
+                     if c.get('target', {}).get('business_product', {}).get('parameters', {}).get('time_series_output') == 'trend'}
+        published = [r['ref'] for r in accepted_render_rows(answer, {'claim'}, visible=True)
+                     if r['ref'] in trend_ids and current['id'] in r['requirement_ids']]
+        if content == originals[0]:
+            assert len(published) == 1
+            original_trend = {'answer_ref': answer['answer_id'], 'product_refs': published}
+        if content == originals[2]:
+            assert published == original_trend['product_refs']
+            assert receipts_before == [r['id'] for r in loop.context.analysis_state.tool_receipts
+                                       if r['tool_name'] == 'analyze_time_series']
         assert status==('partial' if content==originals[1] else 'answered')
     assert source.read_bytes()==source_bytes
     return loop.context.analysis_state
@@ -451,7 +535,7 @@ def test_original_hypothesis_archive_fault_preserves_independent_actual_measurem
     from data_agent.agent.publication.accepted_answers import read_answer
     from data_agent.agent.publication.products import read_products
     from pathlib import Path
-    state=_three_original_hypothesis_requests(engine);loop,cfg=engine
+    state=_three_original_hypothesis_requests(engine, read_back_trend=False);loop,cfg=engine
     before=read_answer(loop.session_id,state.accepted_answers[-1])
     healthy=snapshot_for_turn(loop).as_dict()
     assert healthy['hypotheses'] and healthy['claims']

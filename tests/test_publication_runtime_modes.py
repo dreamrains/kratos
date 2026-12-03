@@ -768,25 +768,86 @@ def test_original_alignment_and_separate_day_request_run_declared_plan(engine, m
         assert len(program_ids)==3
 
 
+@pytest.mark.parametrize('original', ['计算amount均值', '用实际方法计算orders的amount均值，并保留原方法适用性。'])
 @pytest.mark.parametrize('tool', ['distribution_analysis','run_python'])
-def test_ordinary_formal_mean_uses_actual_method_without_plan(engine,tool):
-    from tests.test_native_business_contracts import run,seed
-    from data_agent.agent.publication.facts import load_receipt_result,load_execution_binding
+def test_ordinary_formal_mean_uses_actual_method_without_plan(engine, tool, original):
     from data_agent.agent.publication.accepted_answers import read_answer
-    loop,_=engine;seed(loop)
-    if tool=='run_python':
-        args={'code':"result={'formal_mean':float(get_dataset('orders')['amount'].mean())}",
-              'inputs':['orders'],'outputs':[{'key':'formal_mean','kind':'measurement'}]}
-    else:args={'name':'orders','columns':'amount'}
-    model,result=run(loop,'用实际方法计算orders的amount均值，并保留原方法适用性。',[(tool,args)])
-    state=loop.context.analysis_state
-    receipt=next(r for r in reversed(state.tool_receipts) if r['tool_name']==tool)
-    raw=load_receipt_result(session_id=loop.session_id,receipt_id=receipt['id'])[2]
-    assert (raw['amount']['mean'] if tool=='distribution_analysis' else raw['result_data']['formal_mean'])==15
-    assert load_execution_binding(loop.context,receipt)['method_parameters']==registry.get(receipt['tool_name']).effective_arguments(args)
-    answer=read_answer(loop.session_id,state.accepted_answers[-1])
-    assert any(c['value']==15 for c in answer['source_snapshot']['claims'])
-    assert not hasattr(state,'analysis_plan') and 'start_analysis' not in model.calls
+    from data_agent.agent.publication.facts import load_execution_binding, load_receipt_result
+    from tests.support.publication_runtime import native_operation_request, native_tool_receipt
+    from tests.test_native_business_contracts import run, seed
+    loop, _ = engine
+    seed(loop)
+    state = loop.context.analysis_state
+    if tool == 'run_python':
+        native_operation_request(loop, original, [tool])
+        proposed = {'code': 'result=1', 'purpose': 'formal mean'}
+        outputs = [{'key': 'formal_mean', 'kind': 'measurement'}]
+        before = deepcopy(state.tool_receipts)
+        for bad, expected in [(proposed, 'invalid_tool_arguments'),
+                              (dict(proposed, inputs=['orders'], outputs=outputs), 'sandbox_read_set')]:
+            rid, refused = native_tool_receipt(loop, 'automatic', tool, bad)
+            assert not rid and refused['code'] == expected, refused
+            assert state.tool_receipts == before
+        args = {'code': "result={'formal_mean':float(get_dataset('orders')['amount'].mean())}",
+                'purpose': 'formal mean', 'inputs': ['orders'], 'outputs': outputs}
+    else:
+        args = {'name': 'orders', 'columns': 'amount'}
+    model, _ = run(loop, original, [(tool, args)], execution_data=[{'formal_mean': 15.0}])
+    receipt, = [r for r in state.tool_receipts if r['tool_name'] == tool]
+    raw = load_receipt_result(session_id=loop.session_id, receipt_id=receipt['id'])[2]
+    assert (raw['amount']['mean'] if tool == 'distribution_analysis' else raw['result_data']['formal_mean']) == 15
+    assert load_execution_binding(loop.context, receipt)['method_parameters'] == registry.get(tool).effective_arguments(args)
+    answer = read_answer(loop.session_id, state.accepted_answers[-1])
+    assert any(c['value'] == 15 and c['basis_refs'][0]['receipt_id'] == receipt['id']
+               for c in answer['source_snapshot']['claims'])
+    assert '15' in answer['body'] and len(model.audit_requests) == 1
+    assert not hasattr(state, 'analysis_plan') and 'start_analysis' not in model.calls
+
+
+@pytest.mark.parametrize('original', ['先记录数再均值', 'Analyze banner'])
+def test_only_the_requested_source_and_completed_steps_can_answer_the_original(engine, original):
+    import pandas as pd
+    from data_agent.agent.publication.accepted_answers import read_answer
+    from tests.test_native_business_contracts import run, seed
+
+    loop, cfg = engine
+    persist_original_data(loop, 'banner', pd.DataFrame({'amount': [4, 8, 12]}))
+    seed(loop, ('orders', 'banner'))
+    target, other = ('orders', 'banner') if original == '先记录数再均值' else ('banner', 'orders')
+    actions = []
+    if original == '先记录数再均值':
+        actions.append(('describe_dataset', {'name': target, 'record_count': True, 'sum_columns': ['missing']}))
+    actions.append(('describe_dataset', {'name': other, 'record_count': True, 'sum_columns': []}))
+    # Challenge the host with a reviewer who says the original is complete although no answer was selected.
+    first, _ = run(loop, original, actions, product_filters=[], terminal_content=[], batch_actions=False)
+    state = loop.context.analysis_state
+    previous, = state.accepted_answers
+    first_answer = read_answer(loop.session_id, previous)
+    path = cfg.sessions_resolved / loop.session_id / previous['path']
+    previous_bytes = path.read_bytes()
+    assert len(first.audit_requests) == 1
+    actual = [r for r in state.tool_receipts if r['tool_name'] == 'describe_dataset']
+    assert len(actual) == 1 and actual[0]['arguments']['name'] == other
+    assert not published_refs(first_answer, 'claim') and not any(r['tool_name'] == 'distribution_analysis' for r in state.tool_receipts)
+    assert first_answer['body'].strip() and all(row['status'] != 'answered' for row in first_answer['requirement_outcomes'])
+    if original == '先记录数再均值':
+        assert any(m.get('name') == 'describe_dataset' and m.get('tool_issue', {}).get('code') == 'column_missing'
+                   for m in loop.messages)
+    request_text = original + '。请从 ' + target + ' 依次核记录数与 amount 均值。'
+    next_actions = [('describe_dataset', {'name': target, 'record_count': True, 'sum_columns': []}),
+                    ('distribution_analysis', {'name': target, 'columns': 'amount'})]
+    last, _ = run(loop, request_text, next_actions, batch_actions=False, review_originals=[original],
+                  product_filters=[{'kind': 'claim', 'tool': 'describe_dataset', 'dataset': target, 'statistic': 'rows'},
+                                   {'kind': 'claim', 'tool': 'distribution_analysis', 'dataset': target, 'statistic': 'mean'}])
+    finished = read_answer(loop.session_id, state.accepted_answers[-1])
+    new = [r for r in state.tool_receipts if r['tool_name'] in {'describe_dataset', 'distribution_analysis'}][1:]
+    assert [(r['tool_name'], r['arguments']['name']) for r in new] == [(tool, target) for tool, _ in next_actions]
+    assert len(last.audit_requests) == 1 and any(r['status'] == 'answered' for r in finished['requirement_outcomes'])
+    values = {c['value'] for c in finished['source_snapshot']['claims']
+              if c['id'] in published_refs(finished, 'claim') and isinstance(c['value'], (int, float))}
+    count, mean = (12, 15) if target == 'orders' else (3, 8)
+    assert {count, mean} <= values and all(str(v) in finished['body'] for v in (count, mean))
+    assert read_answer(loop.session_id, previous) == first_answer and path.read_bytes() == previous_bytes
 
 
 def test_s1_exploration_receipt_cannot_be_claimed_by_a_later_plan(engine):
