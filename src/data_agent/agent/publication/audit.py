@@ -144,6 +144,8 @@ def _admit_segment(request, part, row, corrected, evidence):
         _text_trace(request, retained, decision, bindings, roles)
         if row.get('segment_sources_only') is True:
             decision['segment_sources_only'] = True
+        if row.get('stop_gap') is True:
+            decision['stop_gap'] = True
         if corrected is not None:
             decision['correction'] = {'text': corrected['text'], 'original_sha256': digest(part['text']),
                 'source': deepcopy(part.get('text_origin') or {'part_id': part['part_id'], 'start': 0, 'end': len(part['text'])}),

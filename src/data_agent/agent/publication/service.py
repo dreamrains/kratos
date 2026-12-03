@@ -610,6 +610,8 @@ class PublicationService:
                                  mechanical_sources=deepcopy(decision.get('mechanical_sources', {})))
                     if value and decision.get('segment_sources_only') is True:
                         trace['segment_sources_only'] = True
+                    if official and value and decision.get('stop_gap') is True:
+                        trace.update(stop_gap=True, semantic_reviewed=True)
                     if value:
                         add_reference_context(target, node, bindings, detail_votes=detail_votes)
 
@@ -632,6 +634,8 @@ class PublicationService:
                     ('host_bindings','semantic_sources','mechanical_sources','professional_proofs','professional_status',
                      'segment_sources_only','relation','evidence_refs','limitations')
                     if key in part})
+                if part.get('stop_gap') is True:
+                    target.trace[-1].update(stop_gap=True, semantic_reviewed=True)
                 if part['kind'] == 'text':
                     parent_trace=target.trace[-1]
                     eligible = {cid: [rid for rid in rids if rid in product_owners.get(('claim', cid), ())]

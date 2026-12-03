@@ -113,6 +113,14 @@ def _decision(view, fn):
         slot: fn(part) for slot, part in view['parts'].items()}}, ensure_ascii=False)
 
 
+def _dataset_product_slots(view):
+    fields = view['claim_fields']
+    scopes = view['catalog_context']['scopes']
+    claim_datasets = {row[fields.index('id')]: scopes[row[fields.index('scope_ref')]].get('dataset')
+                      for row in view['claims']}
+    return [(slot, row, claim_datasets.get(row['ref'])) for slot, row in model_product_slots(view).items()]
+
+
 def _chart_control(request, intent, *, source_ref=None):
     view = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
     offered = view['stop_chart_input']
@@ -1263,13 +1271,18 @@ def test_flash_original_sdk_prefix_keeps_unreviewed_python_output_internal(engin
     assert '730657' not in end['reply_content'] and '15.7488%' not in end['reply_content']
 
 
-@pytest.mark.parametrize('fault', ['budget', 'before_main_deadline', 'reviewed_deadline', 'save_failed', 'cancelled'])
+@pytest.mark.parametrize('fault', [
+    'budget', 'before_main_deadline', 'reviewed_deadline', 'reviewed_fixed_gap',
+    'review_reason_only', 'reviewed_unmarked_gap', 'save_failed', 'cancelled',
+])
 def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
     from data_agent.tools import curve_fitting
     from data_agent.session import history
+    from data_agent.tools.registry import registry
 
     _, cfg = engine
-    reviewed_deadline = fault == 'reviewed_deadline'
+    reviewed_deadline = fault.startswith('review')
+    keeps_gap = fault in {'reviewed_deadline', 'reviewed_fixed_gap'}
     prefix = [json.loads(_original(f'{index:04d}-response.json'))
               for index in range(1, 5 if reviewed_deadline else 4)]
     question = _original('flash/prompt.txt').decode().strip()
@@ -1277,30 +1290,37 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
     file = Path('reference/test_doc/游戏B留存.xlsx')
     calls = []
     reviews = []
-    gap = '各阶段下降幅度和趋势解读尚未完成。推广渠道判断及可区分解释的下一步尚未完成。'
+    gap = '各阶段降幅对比和趋势解读尚未完成，推广渠道判断和能区分解释的下一步也尚未交付。'
+    diagnostic = '内部审核诊断：' + gap + '下降是渠道造成的。'
     private_text = '某个渠道造成全部下降。'
+    unmarked_text = '后续可以单独调查渠道的投放结构。'
     fitted_families = []
+    dispatched_tools = []
+    stopped_counts = []
     fit = curve_fitting._fit
+    execute = registry.execute
 
     def observe_fit(x, y, family):
         fitted_families.append(family)
         return fit(x, y, family)
 
     monkeypatch.setattr(curve_fitting, '_fit', observe_fit)
-    if fault == 'before_main_deadline':
-        from data_agent.agent.context import get_current_context
-        from data_agent.tools.registry import registry
+    from data_agent.agent.context import get_current_context
 
-        execute = registry.execute
+    def counts():
+        return len(calls), len(dispatched_tools), len(fitted_families)
 
-        def execute_until_deadline(name, arguments):
-            result = execute(name, arguments)
-            if name == 'describe_dataset' and arguments.get('sum_columns') == ['日新增']:
-                turn = get_current_context().turn_state
-                turn.budget.max_elapsed_seconds = turn.elapsed_seconds
-            return result
+    def observe_dispatch(name, arguments):
+        dispatched_tools.append(name)
+        result = execute(name, arguments)
+        if (fault == 'before_main_deadline' and name == 'describe_dataset'
+                and arguments.get('sum_columns') == ['日新增']):
+            turn = get_current_context().turn_state
+            turn.budget.max_elapsed_seconds = turn.elapsed_seconds
+            stopped_counts.append(counts())
+        return result
 
-        monkeypatch.setattr(registry, 'execute', execute_until_deadline)
+    monkeypatch.setattr(registry, 'execute', observe_dispatch)
 
     def replay(**request):
         assert request['num_retries'] == 0
@@ -1315,10 +1335,24 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
             # The response belongs to the one review that was already in
             # flight when the elapsed budget was reached.
             execution.budget.max_elapsed_seconds = execution.elapsed_seconds
-            return _wire(False, body=_decision(view, lambda part: (
-                {'disposition': 'gap', 'reason': gap} if part['kind'] == 'request' else
-                {'disposition': 'gap', 'reason': '这段归因没有证据。'} if part.get('text') == private_text else
-                {'disposition': 'accept'})))
+            stopped_counts.append(counts())
+
+            def assess(part):
+                if part['kind'] == 'request':
+                    return {'disposition': 'gap', 'reason': diagnostic}
+                if part.get('text') == private_text:
+                    return {'disposition': 'gap', 'reason': '这段归因没有证据。'}
+                if gap in part.get('text', ''):
+                    if keeps_gap:
+                        decision = {'disposition': 'accept', 'segment_sources_only': True, 'stop_gap': True}
+                        assert 'stop_gap' in part['return_contract']['accept']['optional']
+                        if fault == 'reviewed_fixed_gap':
+                            decision.update(disposition='fix', fixed_text=gap)
+                        return decision
+                    return {'disposition': 'accept', 'segment_sources_only': True}
+                return {'disposition': 'accept'}
+
+            return _wire(False, body=_decision(view, assess))
         if index < len(prefix):
             chunks = prefix[index]
             if index == 0:
@@ -1350,17 +1384,24 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
         assert fault != 'before_main_deadline', 'a new SDK request reached the adapter after the deadline'
         if reviewed_deadline:
             context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
-            slots = model_product_slots(context)
-            products = [slot for slot, row in slots.items() if (
-                row.get('target', {}).get('tool') == 'curve_fitting'
-                and row['target'].get('business_product', {}).get('kind') == 'series'
-                and row['target'].get('curve_point') is None
-                or row.get('target', {}).get('tool') == 'describe_dataset'
-                and (row['target'].get('statistic') == 'rows' or row['target'].get('metric') == '日新增')
-                and row.get('scope', {}).get('dataset') == '游戏B留存_0701_0801')]
+            products = []
+            for slot, row, dataset in _dataset_product_slots(context):
+                if dataset != '游戏B留存_0701_0801':
+                    continue
+                target = row['target']
+                kind = target.get('business_product', {}).get('kind')
+                if (target.get('tool') == 'curve_fitting' and kind == 'series'
+                        or target.get('tool') == 'transform_data' and kind == 'measurement'
+                        or target.get('tool') == 'describe_dataset'
+                        and (target.get('statistic') == 'rows'
+                             or target.get('statistic') == 'sum' and target.get('metric') == '日新增')):
+                    products.append(slot)
             assert products
+            paragraphs = [private_text, unmarked_text]
+            if fault != 'review_reason_only':
+                paragraphs.append('显然，' + gap if fault == 'reviewed_fixed_gap' else gap)
             return _wire(request['stream'], body='\n\n'.join([
-                *('[[product:' + slot + ']]' for slot in products), private_text]))
+                *('[[product:' + slot + ']]' for slot in products), *paragraphs]))
         if fault == 'cancelled':
             run = replay.app.config['agent_manager'].runs.snapshot('stage_a_native_stop')
             with replay.app.test_client() as client:
@@ -1379,6 +1420,8 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
     expected_requests = {8, 9} if reviewed_deadline else {5, 6} if fault == 'before_main_deadline' else {6, 7}
     assert len(calls) in expected_requests, events
     assert sorted(fitted_families) == ['exponential', 'logarithmic', 'power']
+    if stopped_counts:
+        assert stopped_counts == [counts()]
     tool_index, = [i for i, (kind, row) in enumerate(events)
                    if kind == 'tool_call' and row['tool_call_id'] == 'window_count']
     assert not any(kind == 'tool_call' for kind, _ in events[tool_index + 1:])
@@ -1398,9 +1441,11 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
         _assert_weighted_retention(body, oracle)
         if reviewed_deadline:
             assert len(reviews) == 1 and calls[-1] == 'review'
-            assert all(clause not in body for clause in gap.rstrip('。').split('。'))
-            assert '原问其余交付范围尚未核定' in body
-            assert private_text not in body
+            assert (gap in body) is keeps_gap
+            candidate_has_gap = any(gap in part.get('text', '') for part in reviews[0]['parts'].values())
+            assert candidate_has_gap is (fault != 'review_reason_only')
+            if not keeps_gap:
+                assert '原问其余交付范围尚未核定' in body
             state = json.loads((cfg.sessions_resolved / 'stage_a_native_stop' / 'analysis_state.json').read_bytes())
             raw, = [row for row in state['tool_receipts'] if row['tool_name'] == 'run_python']
             actual = json.loads((cfg.sessions_resolved / 'stage_a_native_stop' / raw['detail_ref']['path']).read_bytes())['result_data']
@@ -1413,7 +1458,26 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
         with pytest.raises(AssertionError):
             _assert_weighted_retention(swapped.replace('| misplaced |', '| 30天后 |'), oracle)
         saved, = [row for row in readback['messages'] if row.get('answer_id') == end['answer_id']]
-        assert saved['content'] == body
+        assert saved['content'] == body and saved['reply_id'] == end['reply_id']
+        if reviewed_deadline:
+            from data_agent.session.public_messages import read_accepted_reply
+
+            formal = read_accepted_reply(saved, 'stage_a_native_stop')
+            answers = cfg.sessions_resolved / 'stage_a_native_stop' / 'analyses'
+            assert len(list(answers.glob('answer_*.json'))) == 1
+            assert [item['status'] for item in formal['requirement_outcomes']] == ['partial']
+            assert formal['body'] == body
+            if keeps_gap:
+                trace, = [row for row in formal['render_trace'] if row.get('stop_gap') is True]
+                assert trace['semantic_reviewed'] is True and body[trace['start']:trace['end']] == gap
+            with create_app().test_client() as http:
+                evidence = http.get('/api/sessions/stage_a_native_stop/replies/' + end['reply_id'] + '/evidence')
+            assert evidence.status_code == 200 and evidence.get_json()['body'] == body
+            streamed = ''.join(row['text'] for kind, row in events if kind == 'text_delta')
+            assert streamed == body
+            visible = json.dumps([events, readback, evidence.get_json()], ensure_ascii=False)
+            assert all(value not in visible for value in (private_text, unmarked_text, diagnostic, '下降是渠道造成的。', '显然，', 'stop_gap'))
+            assert (gap in visible) is keeps_gap
         from data_agent.agent.context import use_agent_context
         from data_agent.agent.publication.runtime import publish_stopped_turn
 
@@ -1422,6 +1486,16 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
             assert publish_stopped_turn(loop, 'elapsed_time') == body
         assert len([message for message in loop.messages if message.get('answer_id') == end['answer_id']]) == 1
         assert len(calls) in expected_requests
+        if reviewed_deadline:
+            record = {
+                'case': fault, 'input_sha256': oracle['input_sha256'], 'sealed_sdk_responses': len(prefix),
+                'model_dispatches': calls, 'tool_dispatches': dispatched_tools,
+                'native_fit_families': fitted_families, 'counts_at_stop': stopped_counts[0],
+                'counts_after_repeat': counts(), 'answer_id': end['answer_id'], 'reply_id': end['reply_id'],
+                'formal_body_sha256': sha256(body.encode()).hexdigest(), 'named_gap_retained': keeps_gap,
+            }
+            (cfg.sessions_resolved.parent / 'flash-stop-observed.json').write_text(
+                json.dumps(record, ensure_ascii=False, indent=2), encoding='utf-8')
 
 
 @pytest.mark.parametrize('revoke,equal', [(None, False), ('retained_a', False), ('both', False), ('retained_a', True)])
@@ -1487,3 +1561,98 @@ def test_stopped_delivery_follows_live_source_revocation(engine, tmp_path, revok
         assert not any('33' in row.get('content', '') for row in after if row['role'] == 'assistant')
         assert len([row for row in loop.messages if row.get('answer_id') == end['answer_id']]) == 1
         assert len(dispatch) == 5
+
+
+@pytest.mark.parametrize('change', ['unchanged', 'revoked', 'revised', 'new_delivery'])
+def test_stopped_reviewed_gap_follows_current_composition(engine, tmp_path, monkeypatch, change):
+    from data_agent.agent.context import use_agent_context
+    from data_agent.agent.publication import runtime
+    from data_agent.session.source_revocation import revoke_dataset_version
+
+    files = [tmp_path / 'first.csv', tmp_path / 'second.csv']
+    files[0].write_text('amount\n11\n22\n', encoding='utf-8')
+    files[1].write_text('amount\n31\n44\n', encoding='utf-8')
+    sid = 'stage_a_reviewed_gap_scope'
+    gap = '第一份金额逐笔占比尚未交付'
+    second_gap = '第二份金额合计尚未交付'
+    dispatch = []
+    admitted = []
+    publish = runtime.publish
+
+    def observe_candidate(loop, draft):
+        result = publish(loop, draft)
+        answer = loop._accepted_answer
+        admitted.extend(runtime.rendered_text(answer, row) for row in answer['render_trace']
+                        if row.get('stop_gap') is True and row['disposition'] == 'accepted')
+        return result
+
+    monkeypatch.setattr(runtime, 'publish', observe_candidate)
+
+    def replay(**request):
+        reviewed = bool(request.get('response_format'))
+        assert request['num_retries'] == 0
+        dispatch.append('review' if reviewed else 'main')
+        if reviewed:
+            view = json.loads(request['messages'][-1]['content'])
+            loop = replay.app.config['agent_manager'].get(sid)
+            if change == 'revoked':
+                with use_agent_context(loop.context):
+                    version = loop.context.workspace._publication_source_identities()['first']['version_id']
+                revoke_dataset_version(sid, 'first', version, delete=False)
+            elif change == 'revised':
+                # Inject a newer effective revision after the original review
+                # was dispatched, before its otherwise valid decision arrives.
+                state = loop.context.analysis_state
+                state.requirement_revision += 1
+                loop.context.requirement_revision = state.requirement_revision
+            turn = loop.context.turn_state
+            turn.budget.max_elapsed_seconds = turn.elapsed_seconds
+
+            def assess(part):
+                if part['kind'] == 'request':
+                    return {'disposition': 'gap', 'reason': '逐笔占比未交付。'}
+                if change == 'new_delivery' and second_gap in part.get('text', ''):
+                    return {'disposition': 'accept', 'segment_sources_only': True, 'stop_gap': True}
+                if gap in part.get('text', ''):
+                    assert part['text'].startswith(gap + '（以合计33为分母）')
+                    assert part.get('retained_bindings')
+                    return {'disposition': 'accept', 'segment_sources_only': True, 'stop_gap': True}
+                return {'disposition': 'accept'}
+
+            return _wire(False, body=_decision(view, assess))
+        index = len(dispatch) - 1
+        if index < 4:
+            dataset = files[index % 2].stem
+            name, args = (('load_data', {'name': dataset, 'source': replay.tickets[dataset]})
+                          if index < 2 else ('describe_dataset', {'name': dataset, 'sum_columns': ['amount']}))
+            return _wire(True, calls=[{'id': f'gap_scope_{index}', 'name': name, 'arguments': json.dumps(args)}])
+        assert index == 4
+        context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+        slots = {dataset: (slot, row['ref']) for slot, row, dataset in _dataset_product_slots(context)
+                 if row.get('target', {}).get('statistic') == 'sum'}
+        assert set(slots) == {'first', 'second'}
+        rows = ['[[product:' + slots['first'][0] + ']]']
+        if change == 'new_delivery':
+            rows.append(second_gap + '。')
+        else:
+            rows.append('[[product:' + slots['second'][0] + ']]')
+            quantity, = [key for key, row in expand_answer_references(context).items()
+                         if row.get('claim_id') == slots['first'][1] and row.get('value') == 33
+                         and row['kind'] == 'quantity']
+            rows.append(gap + '（以合计[[value:' + quantity + ']]为分母）。')
+        return _wire(True, body='\n\n'.join(rows))
+
+    question = '请分别给出 first 和 second 的 amount 合计，再列出两份各自的逐笔占比。'
+    events, end, restored = _turn(replay, sid, question, files)
+    assert dispatch == ['main'] * 5 + ['review']
+    accepted, = admitted
+    assert (second_gap if change == 'new_delivery' else gap) in accepted
+    assert [row['name'] for kind, row in events if kind == 'tool_call'] == [
+        'load_data', 'load_data', 'describe_dataset', 'describe_dataset']
+    assert end['status'] == 'completed' and end['run_state']['execution_stopped']
+    saved, = [row for row in restored['messages'] if row.get('answer_id') == end['answer_id']]
+    body = saved['content']
+    assert body == end['reply_content'] == ''.join(row['text'] for kind, row in events if kind == 'text_delta')
+    assert '75' in body and ('33' in body) is (change != 'revoked')
+    assert (gap in body) is (change == 'unchanged')
+    assert second_gap not in body

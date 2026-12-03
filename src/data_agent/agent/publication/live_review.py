@@ -27,6 +27,8 @@ INSTRUCTIONS = (
     '合法叶值仍须核整句关系及产品依赖。unbound_quantities列出本段宿主未绑定来源的数字：对照已核事实与原问核对，不符则fix或gap。通用知识可表达已有数字，数据或混合义务须有实际依据。'
     '仅当保留的段落可独立成立，只依赖本段 sources、原问和已列规则时，可返回 segment_sources_only:true。'
     '若这段还依赖其他产品、历史材料、缺口或全文结构，省略此字段。'
+    '仅在 accept 或 fix 后的整段只说明当前有效原问中实际未交付的具名内容，且本段来源足以支持时，同时返回 stop_gap:true 和 segment_sources_only:true。'
+    '对照完整原问及实际保留组合核对未交付。图表等机械缺项由宿主结算。条件、分析、归因、建议或一般补证文字混在此段时，省略 stop_gap。'
     'hypothesis 核关系和限制。kind=hypothesis 的原义务由本次正式关系及当前测量交付；候选本身不是事实。'
     '原问要求证明时，仅有据的supported/refuted可完成；原问允许未决或争议时，可交付unresolved/contested及证据，不能宣称命题成立。'
     'hypothesis的accept还须符合原问允许的证明强度：要求证明而关系未决时给gap，不能借其他未完工作掩盖该缺口。'
@@ -172,7 +174,7 @@ def _decision_fields(part, disposition):
     if disposition=='gap' and part['kind']=='text':
         optional.add('fixed_text')
     if disposition in {'accept', 'fix'} and part['kind']=='text':
-        optional.add('segment_sources_only')
+        optional.update(('segment_sources_only', 'stop_gap'))
     return required, optional
 
 
@@ -484,6 +486,8 @@ def prepare_decision(request, part, authored):
     fields(row, *_decision_fields(part, disposition))
     if 'segment_sources_only' in row and row['segment_sources_only'] is not True:
         raise ContractError('audit_evidence', '独立段落证明须明确确认本段来源足以支持全文。')
+    if 'stop_gap' in row and (row['stop_gap'] is not True or row.get('segment_sources_only') is not True):
+        raise ContractError('audit_evidence', '止损缺项须明确确认本段可独立成立。')
     if 'reason' in row:
         text(row['reason'], limit=MAX_REASON_CHARS)
     corrected = evidence = None

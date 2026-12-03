@@ -601,22 +601,54 @@ def _retain_unchanged_deliveries(loop, previous, fresh, answer):
         retain_from=answer)
 
 
+def _reviewed_text_sources(part):
+    mechanical = part.get('mechanical_sources', {})
+    return (set(part.get('claim_refs', ())) | set(part.get('inline_claim_refs', ()))
+            | set(part.get('semantic_sources', ())) | set(mechanical.get('claims', ()))
+            | set(mechanical.get('requirements', ()))
+            | {row['ref'] for row in mechanical.get('products', ())})
+
+
 def _independent_reviewed_text(answer, current, owners, *, state, execution_texts=(),
-                               quantity_refs=None, product_detail_paths=None):
+                               quantity_refs=None, product_detail_paths=None, stop_gaps_only=False):
     """Keep exact reviewed spans whose full original support remains available."""
     _render_spans = {}
     old = answer['source_snapshot']
     projected = {r['id']:r for r in current['requirements'] if not r['withdrawn']}
+    if stop_gaps_only:
+        fence = ('session_id', 'turn_id', 'requirement_revision', 'confirmation_refs')
+        if any(old[key] != current[key] for key in fence):
+            return []
+        old_requirements = {r['id']: r for r in old['requirements'] if not r['withdrawn']}
+        applicable = {rid for rid in projected.keys() & old_requirements.keys()
+                      if continuation_requirement_identity(old_requirements[rid]) ==
+                      continuation_requirement_identity(projected[rid])
+                      and prior_delivery_records(old_requirements[rid]) == prior_delivery_records(projected[rid])}
+        if not any(projected[rid].get('request_root') for rid in applicable):
+            return []
     required = ('gap', 'gap_context', 'pending_deliveries', 'claim_ids', 'artifact_ids', 'effect_ids', 'prior_deliveries')
     unchanged = {r['id'] for r in old['requirements'] if r['id'] in projected and all(
         r.get(key) == projected[r['id']].get(key) for key in required)}
     lost_owners = {}
+    reviewed_products = {}
     for product in accepted_render_rows(answer, {'claim','artifact','effect'}, visible=True, spans=_render_spans):
-        still_owned = owners.get((product['kind'],product['ref']), ())
+        key = (product['kind'], product['ref'])
+        if stop_gaps_only and not product.get('inline'):
+            reviewed_products.setdefault(key, set()).update(product['requirement_ids'])
+        still_owned = owners.get(key, ())
         lost = set(product['requirement_ids']) - set(still_owned)
         unchanged.difference_update(lost)
         lost_owners.setdefault(product['ref'], set()).update(lost)
-    evidence = {row['id'] for key in ('claims','artifacts','effects') for row in current.get(key, ())}
+    evidence = {row['id']: row for key in ('claims','artifacts','effects') for row in current.get(key, ())}
+    if stop_gaps_only:
+        # Removing deliveries cannot fill an approved gap. A newly shown
+        # product or expanded ownership may fill it and needs a fresh review.
+        if any(not set(ids) <= reviewed_products.get(key, set()) for key, ids in owners.items()):
+            return []
+        original_evidence = {row['id']: row for key in ('claims','artifacts','effects') for row in old.get(key, ())}
+        evidence = {ref: row for ref, row in evidence.items() if original_evidence.get(ref) == row}
+        if any(ref not in evidence for _, ref in owners):
+            return []
     retained = []
     context_traces=None
     verified_contexts=set()
@@ -625,17 +657,19 @@ def _independent_reviewed_text(answer, current, owners, *, state, execution_text
                        and answer.get('review_context', {}).get('wire_protocol') == PROTOCOL
                        and answer.get('audit_status') == 'reviewed')
     for part in accepted_render_rows(answer, {'text', 'hypothesis'}, visible=True, spans=_render_spans):
+        if stop_gaps_only and (part['kind'] != 'text' or part.get('stop_gap') is not True
+                               or part.get('segment_sources_only') is not True
+                               or part.get('semantic_reviewed') is not True):
+            continue
         if part.get('semantic_reviewed') is not True and not (
                 markdown_review and part['kind'] == 'text'
                 and 'semantic_reviewed' not in part and part.get('purpose') is None):
             continue
         requirements = set(part['requirement_ids'])
-        mechanical = part.get('mechanical_sources', {})
-        refs = (set(part.get('claim_refs', ())) | set(part.get('inline_claim_refs', ()))
-                | set(part.get('semantic_sources', ()))
-                | set(mechanical.get('claims', ())) | set(mechanical.get('requirements', ())))
-        refs.update(row['ref'] for row in mechanical.get('products', ()))
+        refs = _reviewed_text_sources(part)
         scope = projected.keys() if part.get('segment_sources_only') is True else unchanged
+        if stop_gaps_only:
+            scope = applicable
         if part['kind']=='hypothesis':
             old_part = next((row for row in old.get('hypotheses', ()) if row['part_id']==part['part_id']), None)
             current_part = next((row for row in current.get('hypotheses', ()) if row['part_id']==part['part_id']), None)
@@ -651,10 +685,12 @@ def _independent_reviewed_text(answer, current, owners, *, state, execution_text
             # context-only measurements need not become extra public duties.
             scope = projected.keys()
 
-        if (not requirements <= scope or not refs <= evidence | scope
+        if (not requirements <= scope or not refs <= evidence.keys() | scope
                 or any(requirements & lost_owners.get(ref, set()) for ref in refs)):
             continue
-        if part.get('host_bindings'):
+        # An admitted stop gap already carries exact verified text and unchanged
+        # operands. Recompiling a bound expression here would evaluate it again.
+        if part.get('host_bindings') and not stop_gaps_only:
             from .answer_references import validate_host_bindings
             try:
                 validate_host_bindings({'claims':current['claims'], 'requirements':current['requirements'],
@@ -732,7 +768,8 @@ def _retained_product_presentations(answer,snapshot,owners,detail_paths):
     return retained
 
 
-def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_from=None, require_product=False):
+def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_from=None,
+                      require_product=False, stopped_review=None):
     """Retain a prepared composition or previously admitted independent products."""
     _render_spans = {}
     from data_agent.agent.publication.deliveries import formal_product_owners
@@ -756,10 +793,11 @@ def _publish_fallback(loop, snapshot, issue, document, *, prepared=None, retain_
     draft = PreparedDraft(encode(document), snapshot.digest, snapshot=snapshot,
         product_admissions=prepared.product_admissions if prepared else read.admissions, product_owners=owners,
         literal_evidence=prepared.literal_evidence if prepared else None)
-    retained_text = _independent_reviewed_text(retain_from, snapshot.as_dict(), owners,
+    reviewed = stopped_review if stopped_review is not None else retain_from
+    retained_text = _independent_reviewed_text(reviewed, snapshot.as_dict(), owners,
         state=loop.context.analysis_state, execution_texts=read.execution_texts,
-        quantity_refs=read.quantity_refs,
-        product_detail_paths=read.product_detail_paths) if retain_from else []
+        quantity_refs=read.quantity_refs, product_detail_paths=read.product_detail_paths,
+        stop_gaps_only=stopped_review is not None) if reviewed else []
     retained_presentation=(_retained_product_presentations(retain_from,snapshot,owners,
         read.product_detail_paths) if retain_from else [])
     service = PublicationService(snapshot, model_view_issue=issue,
@@ -811,7 +849,9 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
         from data_agent.session.source_revocation import identity_revoked, revoked_versions
 
         previous = getattr(loop, '_accepted_answer', None)
-        if previous and previous['turn_id'] == loop._publication_turn_id:
+        if previous and previous['turn_id'] != loop._publication_turn_id:
+            previous = None
+        if previous:
             saved = next((m['answer_ref'] for m in loop.messages
                           if m.get('answer_id') == previous['answer_id'] and m.get('answer_ref')), None)
             if saved is not None:
@@ -835,7 +875,7 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
         snapshot = _owned_snapshots.snapshot_for_turn(loop, issued_receipts=receipts)
         host = snapshot.as_dict()
         selected = getattr(loop, '_inflight_product_owners', None) or {}
-        if previous and previous['turn_id'] == loop._publication_turn_id:
+        if previous:
             selected = {(row['kind'], row['ref']): row['requirement_ids']
                         for row in accepted_render_rows(previous, {'claim'}, visible=True)}
         read = loop._publication_runtime
@@ -933,7 +973,8 @@ def publish_stopped_turn(loop, code, *, tool_name=None):
                                  product_admissions=read.admissions, product_owners=owners)
         issue = {'code': 'execution_stopped', 'reason': '执行已停止，仍有原请求内容未交付。',
                  'stop_code': code, 'stopped_chart': stopped_chart, 'delivery_scope_unknown': chart_intent is None}
-        answer = _publish_fallback(loop, snapshot, issue, document, prepared=prepared, require_product=True)
+        answer = _publish_fallback(loop, snapshot, issue, document, prepared=prepared, require_product=True,
+                                   stopped_review=previous)
         if commit(loop, {'role': 'assistant', 'content': answer['body']}, answer['body'], stop_code=code) is None:
             return loop._accepted_answer['body']
     except (ValueError, OSError, TypeError, KeyError):
@@ -1034,7 +1075,10 @@ def _commit(loop,assistant_msg,final_text, *, stop_code=None):
         if stop_code:
             from data_agent.session.source_revocation import revoked_versions
             _, denied, _ = accepted_answers.revoked_answer_products(answer, revoked_versions(loop.session_id))
-            if any(refs & denied for refs in _published_product_refs(answer).values()):
+            stopped_gaps = (row for row in accepted_render_rows(answer, {'text'}, visible=True)
+                            if row.get('stop_gap') is True)
+            if (any(refs & denied for refs in _published_product_refs(answer).values())
+                    or any(_reviewed_text_sources(row) & denied for row in stopped_gaps)):
                 raise ContractError('publication_source_revoked', '正式提交前产物来源已撤权。')
         metadata = loop._build_session_meta()
         attempt = getattr(loop, '_web_publication_attempt', None)
