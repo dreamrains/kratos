@@ -810,7 +810,7 @@ class PublicationService:
                             and not any(len(phrase) >= 8 and (reason.startswith(phrase[:min(len(phrase), 16)])
                                         or phrase in reason)
                                         for body in withheld
-                                        for phrase in re.split(r'[。！？\n；]', body.strip()) if phrase)):
+                                        for phrase in re.split(r'[，,。！？\n；;：:]', body.strip()) if phrase)):
                         public_review_gaps.update((rid, reason) for rid in owners)
             renderer.add(None,part_id=part['part_id'],kind='request',requirement_ids=part['requirement_ids'],
                 disposition='accepted' if decision['disposition']=='accept' else decision['disposition'],
@@ -943,7 +943,8 @@ class PublicationService:
             if not accepted:
                 public_gaps.append((req,'failed',set(),[],reason))
         renderer.add_requirement_gaps(public_gaps, audit_status=audit_status,
-                                     issue_code=(self.model_view_issue or {}).get('code'))
+                                     issue_code=(self.model_view_issue or {}).get('code'),
+                                     issue_reason=(self.model_view_issue or {}).get('reason'))
         final_body = renderer.body
         for trace in renderer.trace:
             if (trace['disposition']=='accepted' and trace.get('rendered_text')

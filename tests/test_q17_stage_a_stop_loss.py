@@ -36,6 +36,15 @@ def _original(name):
     return raw
 
 
+def _local_original(source):
+    manifest = json.loads((EVIDENCE / 'manifest.json').read_bytes())
+    record, = [row for row in manifest['entries'] if row.get('source') == source]
+    assert record['location'] == 'local-workspace'
+    raw = Path(source).read_bytes()
+    assert len(raw) == record['bytes'] and sha256(raw).hexdigest() == record['sha256']
+    return raw
+
+
 def _sdk_object(value):
     if isinstance(value, dict):
         return NS(**{key: _sdk_object(item) for key, item in value.items()})
@@ -54,13 +63,23 @@ def _wire(stream, *, calls=(), body='', finish=None):
     return iter((NS(choices=[NS(delta=NS(content=body, tool_calls=calls), finish_reason=finish)]),))
 
 
-def _turn(transport, sid, question, file, *, expected_sha=None):
+def _rebind(transport, call_id, arguments, **updates):
+    for field, value in updates.items():
+        transport.rebindings.append({'tool_call_id': call_id, 'field': field,
+                                     'original': arguments[field], 'replay': value})
+    return {**arguments, **updates}
+
+
+def _turn(transport, sid, question, file, *, expected_sha=None, terminal_lost=False):
+    from data_agent.config import get_config
+
     app = create_app()
     llm = LLMClient(model_id='private/q17-stage-a-offline', max_tokens=16384,
                     transport=transport, request_policy=ONE_SHOT)
     app.config['agent_manager'] = AgentManager(client_factory=lambda **_: llm,
                                                auxiliary_client_factory=lambda: llm.for_purpose())
     transport.app = app
+    transport.rebindings = []
     files = file if isinstance(file, (list, tuple)) else [file]
     with app.test_client() as http:
         uploads = []
@@ -77,10 +96,15 @@ def _turn(transport, sid, question, file, *, expected_sha=None):
         transport.ticket = next(iter(transport.tickets.values()))
         events = read_sse_events(http.post('/api/chat', json={
             'session_id': sid, 'message': question, 'uploads': uploads}))
-        end, = [row for kind, row in events if kind == 'turn_end']
+        terminals = [row for kind, row in events if kind == 'turn_end']
+        assert len(terminals) == (0 if terminal_lost else 1)
+        end = None if terminal_lost else terminals[0]
     with create_app().test_client() as cold:
         restored = cold.get('/api/sessions/' + sid)
         assert restored.status_code == 200
+    if transport.rebindings:
+        evidence = get_config().sessions_resolved.parent / (sid + '-replay-identity-map.json')
+        evidence.write_text(json.dumps(transport.rebindings, ensure_ascii=False, indent=2), encoding='utf-8')
     return events, end, restored.get_json()
 
 
@@ -101,12 +125,13 @@ def _assert_weighted_retention(body, oracle):
         assert float(measures[-1]) == pytest.approx(value, rel=1e-10)
 
 
-def _recorded_wire(request, row, ticket):
+def _recorded_wire(request, row, transport):
     actions = [dict(action) for action in row['tool_calls']]
     for action in actions:
         args = json.loads(action['arguments'])
         if action['name'] == 'load_data':
-            action['arguments'] = json.dumps({**args, 'source': ticket}, ensure_ascii=False)
+            action['arguments'] = json.dumps(_rebind(transport, action['id'], args, source=transport.ticket),
+                                             ensure_ascii=False)
         if action['name'] == 'read_file' and args['path'].startswith('tool_outputs/'):
             # Rebind only to the original producer at this position. The
             # describe receipt and this exact output are unique in the prefix.
@@ -115,7 +140,7 @@ def _recorded_wire(request, row, ticket):
                          and message.get('tool_call_id') == 'call_24e858f536be4cd7aebcd835']
             path = re.search(r'tool_outputs/result-[\w-]+_detail\.json', describe['content'])
             assert path, describe['tool_call_id']
-            action['arguments'] = json.dumps({**args, 'path': path[0]}, ensure_ascii=False)
+            action['arguments'] = json.dumps(_rebind(transport, action['id'], args, path=path[0]), ensure_ascii=False)
     return _wire(request.get('stream', False), calls=actions, body=row['content'] or '')
 
 
@@ -162,9 +187,9 @@ def test_s1b_prefix_and_controlled_bad_reference_review(engine):
             # tr_bc125ab9f5ea, path measurement_records, is the original
             # resample's output. Its subject is still the upstream source.
             assert args['evidence_ids'] == 'c_2989d90a48aca0e2df4543c0'
-            chart['arguments'] = json.dumps({**args, 'evidence_ids': product['ref']}, ensure_ascii=False)
+            chart['arguments'] = json.dumps(_rebind(replay, chart['id'], args, evidence_ids=product['ref']), ensure_ascii=False)
             return _wire(request['stream'], calls=actions, body=row['content'] or '')
-        return _recorded_wire(request, source['llm_outputs'][index], replay.ticket)
+        return _recorded_wire(request, source['llm_outputs'][index], replay)
 
     events, end, readback = _turn(replay, 'stage_a_s1b', source['question'], Path(attachment['path']),
                                   expected_sha=attachment['sha256'])
@@ -179,7 +204,8 @@ def test_s1b_prefix_and_controlled_bad_reference_review(engine):
     assert saved['content'] == end['reply_content']
 
 
-@pytest.mark.parametrize('correction', ['explicit', 'unknown_handle', 'bare_number', 'bad_root', 'timeout'])
+@pytest.mark.parametrize('correction', ['explicit', 'unknown_handle', 'bare_number', 'wrong_slot',
+                                        'bad_root', 'truncated', 'timeout', 'equal_wrong_role'])
 def test_s2_recorded_fit_and_controlled_correction(engine, correction):
     source = json.loads(_original('samples/project-S2.json'))
     attachment, = source['files']
@@ -189,9 +215,17 @@ def test_s2_recorded_fit_and_controlled_correction(engine, correction):
     assert set(original_failures) == {'s3p0', 's6p0', 's9p0'}
     assert any(item['code'] == 'audit_unit_composition' for item in archive['issues'])
     assert any(item['status'] == 'partial' for item in archive['requirement_outcomes'])
+    assert len(archive['render_trace']) == 33
+    assert sum(row['disposition'] == 'accepted' for row in archive['render_trace']) == 28
+    assert any(row['part_id'] == 's8p0' and row['disposition'] != 'accepted' for row in archive['render_trace'])
+    assert '实际最大绝对残差为 0.0162070487' in original_failures['s3p0']['submitted_decision']['reason']
+    assert '指数族公式系数 a' in original_failures['s6p0']['submitted_decision']['reason']
+    assert '源数据未声明零值语义' in original_failures['s9p0']['submitted_decision']['fixed_text']
     prefix = source['llm_outputs'][:9]
     actions, reviews = [], []
     independent = '本次拟合只描述当前观测范围。'
+    maturity_claim = '零值一定是未到期占位，不能按真实留存为零解释。'
+    maturity_limit = '源数据未声明零值语义。拟合按排除零值的配置执行，成熟度仍需核实。'
 
     def replay(**request):
         assert request['num_retries'] == 0
@@ -200,6 +234,8 @@ def test_s2_recorded_fit_and_controlled_correction(engine, correction):
             reviews.append(view)
             if correction == 'bad_root':
                 return _wire(False, body='[]')
+            if correction == 'truncated':
+                return _wire(False, body='{"command":"submit_review","decisions":', finish='length')
             if correction == 'timeout':
                 raise TimeoutError('controlled timeout during the one review')
             part, = [part for part in view['parts'].values()
@@ -215,18 +251,30 @@ def test_s2_recorded_fit_and_controlled_correction(engine, correction):
             exponent, = [key for key, row in offered.items()
                          if row['role'].get('family') == 'exponential'
                          and row['role'].get('parameter') == 'a']
-            suffix = {'explicit': '{{' + fitted + '}}', 'unknown_handle': '{{b99999}}',
-                      'bare_number': '0.1842327238060525'}[correction]
+            if correction == 'equal_wrong_role':
+                parameter, = [key for key, row in offered.items()
+                              if row['role'].get('family') == 'power' and row['role'].get('parameter') == 'a']
+                assert round(float(offered[parameter]['literal']), 8) == round(float(offered[fitted]['literal']), 8)
+                fitted = parameter
+            suffix = {'unknown_handle': '{{b99999}}', 'bare_number': '0.1842327238060525'}.get(
+                correction, '{{' + fitted + '}}')
             fixed = ('幂律在第 1 天的拟合值为 ' + suffix + '。最大绝对残差为 {{' + maximum
                      + '}}。指数族参数 a 为 {{' + exponent + '}}。')
-            return _wire(False, body=_decision(view, lambda row: (
+            decision = _decision(view, lambda row: (
                 {'disposition': 'fix', 'fixed_text': fixed}
-                if row is part else {'disposition': 'accept', 'reason': '保留原范围。'}
-                if row['kind'] == 'request' else {'disposition': 'accept'})))
+                if row is part else {'disposition': 'fix', 'fixed_text': maturity_limit}
+                if row.get('text') == maturity_claim else {'disposition': 'accept', 'reason': '保留原范围。'}
+                if row['kind'] == 'request' else {'disposition': 'accept'}))
+            if correction == 'wrong_slot':
+                response = json.loads(decision)
+                affected = next(slot for slot, row in view['parts'].items() if row is part)
+                response['decisions']['outside_current_review'] = response['decisions'].pop(affected)
+                decision = json.dumps(response, ensure_ascii=False)
+            return _wire(False, body=decision)
         index = len(actions)
         actions.append(index)
         if index < len(prefix):
-            return _recorded_wire(request, prefix[index], replay.ticket)
+            return _recorded_wire(request, prefix[index], replay)
         context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
         slot, ref = next((slot, row['ref']) for slot, row in model_product_slots(context).items()
                          if row.get('target', {}).get('business_product', {}).get('kind') == 'fit')
@@ -242,7 +290,7 @@ def test_s2_recorded_fit_and_controlled_correction(engine, correction):
         return _wire(request['stream'], body=(
             '幂律在第 1 天的拟合值为 [[value:' + value + ']]。最大绝对残差为 [[value:' + value
             + ']]。指数族参数 a 为 [[value:' + coefficient + ']]。\n\n' + independent
-            + '\n\n[[product:' + slot + ']]'))
+            + '\n\n' + maturity_claim + '\n\n[[product:' + slot + ']]'))
 
     _, end, readback = _turn(replay, 'stage_a_s2', source['question'], Path(attachment['path']),
                              expected_sha=attachment['sha256'])
@@ -253,17 +301,258 @@ def test_s2_recorded_fit_and_controlled_correction(engine, correction):
                float(row['literal']) == pytest.approx(.1842327238060525, abs=1e-14, rel=0)
                for row in part.get('correction_bindings', {}).values()), part
     answer = end['reply_content']
-    assert (independent in answer) is (correction not in {'bad_root', 'timeout'})
+    reviewed = correction not in {'bad_root', 'truncated', 'timeout'}
+    assert (independent in answer) is reviewed
+    assert (maturity_limit in answer) is reviewed and maturity_claim not in answer
     assert '幂律在第 1 天的拟合值为 0.1396348099534823' not in answer
     match = re.search(r'幂律在第 1 天的拟合值为 ([0-9.]+)。', answer)
     if correction == 'explicit':
         assert match and float(match[1]) == pytest.approx(.1842327238060525, abs=1e-14, rel=0)
         assert '最大绝对残差为 0.0162070487。' in answer
         assert '指数族参数 a 为 0.10520436。' in answer
+    elif correction == 'equal_wrong_role':
+        from data_agent.session.history import load_session
+        from data_agent.agent.publication.accepted_answers import read_answer
+
+        messages = load_session('stage_a_s2')['messages']
+        saved = read_answer('stage_a_s2', next(row['answer_ref'] for row in messages
+                                              if row.get('answer_id') == end['answer_id']))
+        assert match and round(float(match[1]), 8) == .18423272
+        corrected, = [row for row in saved['render_trace'] if row.get('host_bindings')]
+        assert corrected['host_bindings'][0]['proof']['path'] != next(
+            row['path'] for row in part['correction_bindings'].values()
+            if row['role'].get('family') == 'power' and row['role'].get('kind') == 'fit_prediction'
+            and float(row['literal']) == pytest.approx(.1842327238060525, abs=1e-14, rel=0))
     else:
         assert match is None
     assert any(row.get('answer_id') == end['answer_id'] and row['content'] == answer
                for row in readback['messages'])
+
+
+@pytest.mark.parametrize('echo_rejected', [False, True])
+def test_savings_card_original_prefix_and_independent_limit(engine, echo_rejected):
+    root = 'sessions/e0175d7bba5c'
+    conversation = json.loads(_local_original(root + '/conversation.json'))
+    archive = json.loads(_local_original(root + '/analyses/answer_f3a34ab84955f996a5d3fa4a.json'))
+    rejected = json.loads(_local_original(root + '/publication_rejected/candidate_19207847b4553df40e5db778.json'))
+    dropped = {row['part_id']: row['submitted_part']['text'] for row in rejected['reasons']
+               if row.get('code') == 'value_reference_unknown'}
+    assert set(dropped) == {'content:5', 'content:11', 'content:14'}
+    limit = '这只是描述性算术对比，不能证明任何活动或渠道的因果效果。'
+    assert limit in dropped['content:11'] and limit not in archive['body']
+    original_user = conversation[0]['content']
+    prefix = [row for row in conversation if row.get('tool_calls')]
+    raw = _local_original('reference/test_doc/省钱卡订单.xlsx')
+    calls, reviews = [], []
+    private_id = re.search(r'user_id (\d+)', dropped['content:14'])[1]
+    gap = '复购订单人数及比例缺少可核依据。'
+    unproved = '下滑不是周末占比差异造成的'
+
+    def replay(**request):
+        assert request['num_retries'] == 0
+        if request.get('response_format'):
+            view = json.loads(request['messages'][-1]['content'])
+            reviews.append(view)
+            comparison, = [part for part in view['parts'].values() if limit in part.get('text', '')]
+            private, = [part for part in view['parts'].values() if private_id in part.get('text', '')]
+            assert comparison['reference_issue'] and '仅当复购范围已核' in comparison['text']
+            assert '否则不能判断' in comparison['text']
+            assert private['reference_issue']
+            return _wire(False, body=_decision(view, lambda part: (
+                {'disposition': 'fix', 'fixed_text': limit} if part is comparison else
+                {'disposition': 'gap', 'reason': '该段含未核内容。'} if part is private else
+                {'disposition': 'gap', 'reason': unproved + '。' if echo_rejected else gap} if part['kind'] == 'request' else
+                {'disposition': 'accept'})))
+        index = len(calls)
+        calls.append(index)
+        if index < len(prefix):
+            recorded = prefix[index]
+            row = dict(recorded, tool_calls=[dict(call['function'], id=call['id']) for call in recorded['tool_calls']])
+            return _recorded_wire(request, row, replay)
+        context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+        chosen, = [slot for slot, row in model_product_slots(context).items()
+                   if row.get('target', {}).get('tool') == 'describe_dataset'
+                   and row['target'].get('statistic') == 'sum' and row['target'].get('metric') == '售价']
+        return _wire(request['stream'], body=(
+            '## 两期对比\n\n' + dropped['content:11'] + '仅当复购范围已核，否则不能判断。'
+            + '\n\n## 售价合计\n\n[[product:' + chosen + ']]\n\n## 复购\n\n' + dropped['content:14']))
+
+    events, end, readback = _turn(replay, 'stage_a_card', original_user, Path('reference/test_doc/省钱卡订单.xlsx'),
+                                  expected_sha=sha256(raw).hexdigest())
+    assert len(calls) == len(prefix) + 1 and len(reviews) == 1
+    assert [row['name'] for kind, row in events if kind == 'tool_call'] == [
+        call['function']['name'] for message in prefix for call in message['tool_calls']]
+    assert end['status'] == 'completed' and end['answer_id']
+    body = end['reply_content']
+    assert limit in body and '部分完成' in body
+    assert (gap in body) is not echo_rejected
+    assert all(term not in body for term in (private_id, '否则不能判断', unproved, 'value:'))
+    assert body.index(limit) < body.index('售价合计') < body.index('原请求')
+    saved, = [row for row in readback['messages'] if row.get('answer_id') == end['answer_id']]
+    assert saved['content'] == body
+
+
+@pytest.mark.parametrize('fault', ['complete', 'notification_lost', 'cancel_before_commit',
+                                   'unknown_chart_effect', 'revoked_chart'])
+def test_stage_a_chart_and_formal_readback(engine, monkeypatch, tmp_path, fault):
+    import plotly.graph_objects as go
+    from data_agent.session import history
+    from data_agent.tools import visualization
+    from data_agent.web.event_bus import EventQueue
+
+    _, cfg = engine
+    sid = 'stage_a_chart'
+    file = tmp_path / 'orders.csv'
+    file.write_text('日期,订单\n2025-01-01,12\n2025-01-02,17\n2025-01-03,14\n', encoding='utf-8')
+    second = tmp_path / 'revoked_orders.csv'
+    if fault == 'revoked_chart':
+        second.write_text('日期,订单\n2025-01-01,901\n2025-01-02,902\n', encoding='utf-8')
+    calls, reviews, dropped, failed_writes = [], [], [], []
+    explanation = '日表显示订单在第二天达到观测期峰值。'
+    gap = ('附表订单图未生成，附表当前无读取权限。' if fault == 'revoked_chart' else
+           '本轮未取得渠道数据，渠道归因尚未完成。')
+    def no_png(*args, **kw):
+        raise OSError('PNG unavailable')
+
+    monkeypatch.setattr(go.Figure, 'to_image', no_png)
+    if fault == 'notification_lost':
+        send = EventQueue.put
+
+        def drop_terminal(queue, event):
+            if event.event == 'turn_end' and event.data['session_id'] == sid:
+                dropped.append(event.data)
+            else:
+                send(queue, event)
+
+        monkeypatch.setattr(EventQueue, 'put', drop_terminal)
+    elif fault == 'cancel_before_commit':
+        commit = history.commit_accepted_answer
+
+        def cancel_commit(*args, **kw):
+            kw['interrupt_event'].set()
+            return commit(*args, **kw)
+
+        monkeypatch.setattr(history, 'commit_accepted_answer', cancel_commit)
+    elif fault == 'unknown_chart_effect':
+        def unknown_effect(*args):
+            failed_writes.append(args[1])
+            raise RuntimeError('controlled unknown output state')
+
+        monkeypatch.setattr(visualization, '_save_chart', unknown_effect)
+
+    def replay(**request):
+        assert request['num_retries'] == 0
+        if request.get('response_format'):
+            view = json.loads(request['messages'][-1]['content'])
+            reviews.append(view)
+            return _wire(False, body=_decision(view, lambda part: (
+                {'disposition': 'gap', 'reason': gap} if part['kind'] == 'request' and fault != 'complete' else
+                {'disposition': 'accept'})))
+        tools = {tool['function']['name'] for tool in request.get('tools', ())}
+        context = json.loads(request['messages'][0]['content'].split('</accepted_answer_contract>\n', 1)[1])
+        slots = model_product_slots(context)
+        index = len(calls)
+        if index == 0:
+            name, args = 'load_data', {'name': 'orders', 'source': replay.ticket}
+        elif index == 1 and fault == 'revoked_chart':
+            name, args = 'load_data', {'name': second.stem, 'source': replay.tickets[second.stem]}
+        elif 'describe_dataset' not in calls:
+            name, args = 'describe_dataset', {'name': 'orders', 'record_count': True, 'sum_columns': ['订单']}
+        elif 'create_chart' not in tools:
+            name, args = 'tool_search', {'keyword': 'create_chart'}
+        elif calls.count('create_chart') < (2 if fault == 'notification_lost' else 1):
+            evidence = next(row['ref'] for row in slots.values()
+                            if row.get('target', {}).get('statistic') == 'rows'
+                            and row['target'].get('tool') == 'describe_dataset')
+            name, args = 'create_chart', {'chart_type': 'line', 'data': 'orders', 'x_col': '日期', 'y_col': '订单',
+                                          'title': '每日订单趋势', 'purpose': 'evidence', 'evidence_ids': evidence}
+            if fault == 'notification_lost' and name not in calls:
+                args['evidence_ids'] = 'c_' + '0' * 24
+            if fault == 'revoked_chart':
+                from data_agent.agent.context import use_agent_context
+                from data_agent.session.source_revocation import revoke_dataset_version
+
+                loop = replay.app.config['agent_manager'].get(sid)
+                with use_agent_context(loop.context):
+                    version = loop.context.workspace._publication_source_identities()[second.stem]['version_id']
+                revoke_dataset_version(sid, second.stem, version, delete=False)
+                args['data'] = second.stem
+        else:
+            assert fault != 'unknown_chart_effect'
+            if fault == 'revoked_chart':
+                retained, = [slot for slot, row in slots.items()
+                             if row.get('target', {}).get('metric') == '订单'
+                             and row['target'].get('statistic') == 'sum']
+                calls.append('author')
+                return _wire(request['stream'], body='主表的订单合计保留如下。\n\n[[product:' + retained + ']]')
+            chart, = [slot for slot, row in slots.items() if row['kind'] == 'artifact']
+            calls.append('author')
+            return _wire(request['stream'], body=explanation + '\n\n[[product:' + chart + ']]')
+        calls.append(name)
+        dispatch = {'id': f'chart_call_{index}', 'name': name, 'arguments': json.dumps(args, ensure_ascii=False)}
+        if fault == 'unknown_chart_effect' and name == 'create_chart':
+            return _wire(request['stream'], calls=[dispatch, {'id': 'never_dispatched', 'name': 'describe_dataset',
+                                                             'arguments': '{"name":"orders"}'}])
+        return _wire(request['stream'], calls=[dispatch])
+
+    question = ('汇总主表的订单，再按原日期展示附表的订单趋势图。' if fault == 'revoked_chart' else
+                '按原日期展示每日订单趋势图，并指出峰值。' if fault == 'complete' else
+                '按原日期展示每日订单趋势图，并核渠道能否解释变化。')
+    files = [file, second] if fault == 'revoked_chart' else file
+    events, end, cold = _turn(replay, sid, question, files,
+                              terminal_lost=fault == 'notification_lost')
+    offers = [row for kind, row in events if kind == 'tool_call']
+    assert [row['name'] for row in offers] == [name for name in calls if name != 'author']
+    assert not any(row['tool_call_id'] == 'never_dispatched' for row in offers)
+    assert all('arguments' not in row for row in offers)
+    saved = [row for row in cold['messages'] if row.get('answer_id')]
+    if fault == 'cancel_before_commit':
+        assert len(reviews) == 1 and end['status'] == 'cancelled'
+        assert not saved and not any(kind == 'text_delta' for kind, _ in events)
+        return
+    if fault == 'unknown_chart_effect':
+        assert failed_writes and not reviews and 'author' not in calls
+        assert not list((cfg.sessions_resolved / sid / 'charts').glob('*.html'))
+        answer, = saved
+        assert end['run_state']['execution_stopped'] and '43' in answer['content']
+        assert '图表未交付，停止前未能核验图产物' in answer['content']
+        assert 'controlled unknown output state' not in answer['content'] and explanation not in answer['content']
+        return
+    if fault == 'revoked_chart':
+        answer, = saved
+        assert len(reviews) == 1 and 'author' in calls
+        assert end['status'] == 'completed' and '43' in answer['content'] and gap in answer['content']
+        assert '901' not in answer['content'] and '902' not in answer['content']
+        assert not list((cfg.sessions_resolved / sid / 'charts').glob('*.html'))
+        assert any(kind == 'tool_issue' and row['name'] == 'create_chart' for kind, row in events)
+        return
+    if fault == 'notification_lost':
+        original, = dropped
+        failure, = [row for kind, row in events if kind == 'tool_issue']
+        assert failure['name'] == 'create_chart' and failure['code'] == 'chart_evidence_reference_unknown'
+        chart_calls = [row['tool_call_id'] for row in offers if row['name'] == 'create_chart']
+        history_tools = [row for row in history.load_session(sid)['messages'] if row.get('name') == 'create_chart']
+        assert history_tools[-1]['tool_call_id'] == chart_calls[-1] and chart_calls[0] in history_tools[-1]['resolves']
+    else:
+        original = end
+    answer, = saved
+    assert len(reviews) == 1 and original['status'] == 'completed'
+    assert answer['answer_id'] == original['answer_id'] and answer['content'] == original['reply_content']
+    assert explanation in answer['content']
+    assert (gap in answer['content'] and '部分完成' in answer['content']) is (fault != 'complete')
+    chart_path, = (cfg.sessions_resolved / sid / 'charts').glob('*.html')
+    metadata = json.loads(chart_path.with_suffix('.json').read_bytes())
+    trace, = metadata['figure']['data']
+    from tests.support.chart_publication import _chart_aggregation_values
+    assert _chart_aggregation_values(trace['y']) == [12, 17, 14]
+    with create_app().test_client() as http:
+        artifact = http.get('/api/files/sessions/' + sid + '/charts/' + chart_path.name)
+        assert artifact.status_code == 200 and artifact.data == chart_path.read_bytes()
+        chart_text = artifact.get_data(as_text=True)
+        assert '每日订单趋势' in chart_text and '实际数值范围' in chart_text
+        assert '源记录数=3' in chart_text
+        state = http.get('/api/sessions/' + sid + '/run-state').get_json()
+        assert state['answer_id'] == answer['answer_id'] and state['status'] == 'completed'
 
 
 @pytest.mark.parametrize('stop_after', [4, 8])
@@ -287,7 +576,8 @@ def test_flash_original_sdk_prefix_keeps_unreviewed_python_output_internal(engin
                     for call in choice['delta'].get('tool_calls') or ():
                         operation = call['function']
                         arguments = json.loads(operation['arguments'])
-                        operation['arguments'] = json.dumps({**arguments, 'source': replay.ticket}, ensure_ascii=False)
+                        operation['arguments'] = json.dumps(_rebind(replay, call['id'], arguments, source=replay.ticket),
+                                                            ensure_ascii=False)
         elif index in {4, 5, 6}:
             # These original reads address three offsets in the same program
             # detail. Rebind its path and digest as a pair to that receipt.
@@ -301,9 +591,10 @@ def test_flash_original_sdk_prefix_keeps_unreviewed_python_output_internal(engin
             assert arguments['path'] == 'tool_outputs/result-2d04df7c7079-c531d23cfdda_detail.json'
             assert arguments['expected_sha256'] == '50d427731cea9eb6e2f522252102663891dfc8c8da4759cee332af0f7fb0f70d'
             detail = receipt['detail_ref']
-            original_fragments[0]['arguments'] = json.dumps({
-                **arguments, 'path': detail['path'],
-                'expected_sha256': detail['sha256'].removeprefix('sha256:')}, ensure_ascii=False)
+            call_id, = [call['id'] for chunk in chunks for choice in chunk['choices']
+                        for call in (choice['delta'].get('tool_calls') or ()) if call.get('id')]
+            original_fragments[0]['arguments'] = json.dumps(_rebind(replay, call_id, arguments,
+                path=detail['path'], expected_sha256=detail['sha256'].removeprefix('sha256:')), ensure_ascii=False)
             for row in original_fragments[1:]:
                 row['arguments'] = ''
         return iter(_sdk_object(chunks))
@@ -358,7 +649,8 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
                         for call in choice['delta'].get('tool_calls') or ():
                             operation = call['function']
                             args = json.loads(operation['arguments'])
-                            operation['arguments'] = json.dumps({**args, 'source': replay.ticket}, ensure_ascii=False)
+                            operation['arguments'] = json.dumps(_rebind(replay, call['id'], args, source=replay.ticket),
+                                                                ensure_ascii=False)
             return iter(_sdk_object(chunks))
         tools = {tool['function']['name'] for tool in request.get('tools', ())}
         if index == 3 and 'curve_fitting' not in tools:
@@ -407,6 +699,7 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
         assert '部分完成' in body and '730657' in body and re.search(r'\|\s*32\s*\|', body)
         assert '2020-07-01' in body and '2020-08-01' in body
         assert '日活跃' not in body and 'missing\\_count' not in body
+        assert body.count('实际方法') == 1 and '人数权重字段' in body
         _assert_weighted_retention(body, oracle)
         swapped = body.replace('| 7天后 |', '| misplaced |').replace('| 30天后 |', '| 7天后 |')
         with pytest.raises(AssertionError):
@@ -423,14 +716,14 @@ def test_flash_controlled_native_measurement_stop(engine, monkeypatch, fault):
         assert len(calls) in {6, 7}
 
 
-@pytest.mark.parametrize('revoke', [None, 'retained_a', 'both'])
-def test_stopped_delivery_follows_live_source_revocation(engine, tmp_path, revoke):
+@pytest.mark.parametrize('revoke,equal', [(None, False), ('retained_a', False), ('both', False), ('retained_a', True)])
+def test_stopped_delivery_follows_live_source_revocation(engine, tmp_path, revoke, equal):
     from data_agent.agent.context import use_agent_context
     from data_agent.session.source_revocation import revoke_dataset_version, revoked_versions
 
     first, second = [tmp_path / f'retained_{suffix}.csv' for suffix in ('a', 'b')]
     first.write_text('amount\n11\n22\n', encoding='utf-8')
-    second.write_text('amount\n31\n44\n', encoding='utf-8')
+    second.write_text('amount\n15\n18\n' if equal else 'amount\n31\n44\n', encoding='utf-8')
     sid = 'stage_a_revoke'
     dispatch = []
 
@@ -466,4 +759,23 @@ def test_stopped_delivery_follows_live_source_revocation(engine, tmp_path, revok
     assert end['run_state']['execution_stopped'] and end['answer_id']
     saved, = [row for row in readback['messages'] if row.get('answer_id') == end['answer_id']]
     assert saved['content'] == end['reply_content']
-    assert '75' in saved['content'] and ('33' in saved['content']) is (revoke is None)
+    public = saved['content'].replace('\\_', '_')
+    assert 'retained_b' in public
+    assert ('retained_a' in public) is (revoke is None)
+    assert ('33' if equal else '75') in public
+    if not equal:
+        assert ('33' in public) is (revoke is None)
+    if revoke is None:
+        from data_agent.agent.publication.runtime import publish_stopped_turn
+
+        loop = replay.app.config['agent_manager'].get(sid)
+        with use_agent_context(loop.context):
+            identity = loop.context.workspace._publication_source_identities()[first.stem]
+            revoke_dataset_version(sid, first.stem, identity['version_id'], delete=False)
+            repeated = publish_stopped_turn(loop, 'elapsed_time')
+        with create_app().test_client() as http:
+            after = http.get('/api/sessions/' + sid).get_json()['messages']
+        assert '33' not in (repeated or '') and '75' in repeated
+        assert not any('33' in row.get('content', '') for row in after if row['role'] == 'assistant')
+        assert len([row for row in loop.messages if row.get('answer_id') == end['answer_id']]) == 1
+        assert len(dispatch) == 5

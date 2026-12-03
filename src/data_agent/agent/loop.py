@@ -2104,7 +2104,8 @@ class AgentLoop:
             events.append({"type": "tool_result", "tool_call_id": tc.id, "name": tc.name,
                 "web": public_result, "duration_ms": int((time.monotonic() - started) * 1000)})
             if failed and data.get("recoverability", "stop") == "stop":
-                events.append({"type": "error", "code": data.get("code") or data.get("error_type"), "message": data.get("error", "工具执行未完成。")})
+                events.append({"type": "error", "code": data.get("code") or data.get("error_type"),
+                               "message": data.get("error", "工具执行未完成。"), "tool_name": tc.name})
             if failed and data.get("recoverability") == "finalize" and not getattr(self, "_turn_budget_exhaustion", None):
                 events.append({"type": "error", "code": data.get("code"), "message": data.get("error", "工具执行已停止。")})
             if receipt:
@@ -2289,7 +2290,7 @@ class AgentLoop:
         self._prepare_analysis_turn(user_input)
         yield from self._run_events(user_input, streaming=True)
 
-    def _stop_events(self, code, message):
+    def _stop_events(self, code, message, *, tool_name=None):
         from data_agent.agent.publication.runtime import publish_stopped_turn
 
         if self._interrupt_event.is_set():
@@ -2299,7 +2300,7 @@ class AgentLoop:
                               'execution_internal': True,
                               'execution_error': {'turn_id': self._publication_turn_id, 'messages': [message],
                                                   'code': code}})
-        body = publish_stopped_turn(self, code)
+        body = publish_stopped_turn(self, code, tool_name=tool_name)
         if body is None:
             yield {"type": "error", "code": code, "message": message}
         else:
@@ -2467,7 +2468,8 @@ class AgentLoop:
             if suspended:
                 return
             if hard_stop:
-                yield from self._stop_events(hard_stop.get("code") or "tool_execution_stopped", hard_stop["message"])
+                yield from self._stop_events(hard_stop.get("code") or "tool_execution_stopped",
+                                             hard_stop["message"], tool_name=hard_stop.get("tool_name"))
                 return
             if self._turn_budget_exhaustion:
                 stop = self._turn_budget_exhaustion

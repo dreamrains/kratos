@@ -1889,7 +1889,7 @@ class Renderer:
                 self.trace.append(previous)
             if location not in previous['owner_ranges']:previous['owner_ranges'].append(dict(location))
 
-    def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None):
+    def add_requirement_gaps(self, gaps, *, audit_status=None, issue_code=None, issue_reason=None):
         """One public block per canonical request; every child keeps its trace."""
         groups={}
         for req,status,missing,coverage,reason in gaps:
@@ -1915,7 +1915,7 @@ class Renderer:
                     if issue_code == 'publication_product_invalidated':
                         notice = _present(['gap_context','publication_product_invalidated'], '提交前部分产物失效，相关结果与解释未完成', 'limitation')
                     elif issue_code == 'execution_stopped':
-                        notice = '执行已停止。已保留本轮可核的结果，结果解释和尚未交付的分析未完成'
+                        notice = issue_reason
                     else:
                         notice = _present(['audit_status','unavailable'], '本轮发布前语义审核不可用，待审开放文字未发布', 'limitation')
                     details.append(_cell(notice))

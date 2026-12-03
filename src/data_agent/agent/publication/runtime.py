@@ -796,7 +796,7 @@ def _published_quantities(answer):
         for row in quantity_members(trace.get('host_bindings',()))}
 
 
-def publish_stopped_turn(loop, code):
+def publish_stopped_turn(loop, code, *, tool_name=None):
     """Use the formal fallback only for this turn's independently qualified results."""
     if loop._interrupt_event.is_set():
         return None
@@ -869,11 +869,23 @@ def publish_stopped_turn(loop, code):
         from .renderer import Renderer
         for key, ids in list(owners.items()):
             claim = claims[key[1]]
-            if not claim['target'].get('curve_point') or key in selected:
+            if key in selected:
+                continue
+            path = claim['basis_refs'][0]['result_path']
+            if not (claim['target'].get('curve_point') or
+                    claim['target'].get('tool') == 'curve_fitting' and path == ['effective_n']):
                 continue
             whole = [claims[ref] for (_, ref), parent_ids in owners.items()
                      if set(ids) <= set(parent_ids) and isinstance(claims[ref]['value'], list)]
-            if Renderer._curve_cell_covered(claim, whole):
+            # The series already shows this receipt's fitted input count in
+            # its method. The separate execution diagnostic repeats it.
+            count_in_series = path == ['effective_n'] and any(
+                table['target'].get('tool') == 'curve_fitting'
+                and len(table['basis_refs']) == 1
+                and table['basis_refs'][0] == {**claim['basis_refs'][0], 'result_path': ['points']}
+                and table['target'].get('curve_observation', {}).get('effective_n') == claim['value']
+                for table in whole)
+            if count_in_series or Renderer._curve_cell_covered(claim, whole):
                 del owners[key]
         if not owners or loop._interrupt_event.is_set():
             return None
@@ -882,7 +894,10 @@ def publish_stopped_turn(loop, code):
             for (kind, ref), ids in owners.items()]}
         prepared = PreparedDraft(encode(document), snapshot.digest, snapshot=snapshot,
                                  product_admissions=read.admissions, product_owners=owners)
-        issue = {'code': 'execution_stopped', 'reason': '执行已停止，其余结果与解释尚未核定。', 'stop_code': code}
+        reason = ('执行已停止。图表未交付，停止前未能核验图产物。已保留本轮可核的结果'
+                  if tool_name == 'create_chart' else
+                  '执行已停止。已保留本轮可核的结果，结果解释和尚未交付的分析未完成')
+        issue = {'code': 'execution_stopped', 'reason': reason, 'stop_code': code}
         answer = _publish_fallback(loop, snapshot, issue, document, prepared=prepared, require_product=True)
         if commit(loop, {'role': 'assistant', 'content': answer['body']}, answer['body'], stop_code=code) is None:
             return loop._accepted_answer['body']
